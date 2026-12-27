@@ -32,36 +32,36 @@ RFC 9904 adds four recommendation columns to each of two IANA registries (separa
 
 ## 2. Initial DNS Security Algorithm Numbers Values (Table 2)
 
-| No. | Mnemonic | Use Signing | Use Validation | Impl Signing | Impl Validation |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | `RSAMD5` | `MUST NOT` | `MUST NOT` | `MUST NOT` | `MUST NOT` |
-| 3 | `DSA` | `MUST NOT` | `MUST NOT` | `MUST NOT` | `MUST NOT` |
-| 5 | `RSASHA1` | `NOT RECOMMENDED` | `RECOMMENDED` | `NOT RECOMMENDED` | `MUST` |
-| 6 | `DSA-NSEC3-SHA1` | `MUST NOT` | `MUST NOT` | `MUST NOT` | `MUST NOT` |
-| 7 | `RSASHA1-NSEC3-SHA1` | `NOT RECOMMENDED` | `RECOMMENDED` | `NOT RECOMMENDED` | `MUST` |
-| 8 | `RSASHA256` | `RECOMMENDED` | `RECOMMENDED` | `MUST` | `MUST` |
-| 10 | `RSASHA512` | `NOT RECOMMENDED` | `RECOMMENDED` | `NOT RECOMMENDED` | `MUST` |
-| 12 | `ECC-GOST` | `MUST NOT` | `MAY` | `MUST NOT` | `MAY` |
-| 13 | `ECDSAP256SHA256` | `RECOMMENDED` | `RECOMMENDED` | `MUST` | `MUST` |
-| 14 | `ECDSAP384SHA384` | `MAY` | `RECOMMENDED` | `MAY` | `RECOMMENDED` |
-| 15 | `ED25519` | `RECOMMENDED` | `RECOMMENDED` | `RECOMMENDED` | `RECOMMENDED` |
-| 16 | `ED448` | `MAY` | `RECOMMENDED` | `MAY` | `RECOMMENDED` |
-| 17 | `SM2SM3` | `MAY` | `MAY` | `MAY` | `MAY` |
-| 23 | `ECC-GOST12` | `MAY` | `MAY` | `MAY` | `MAY` |
-| 253 | `PRIVATEDNS` | `MAY` | `MAY` | `MAY` | `MAY` |
-| 254 | `PRIVATEOID` | `MAY` | `MAY` | `MAY` | `MAY` |
+| No. | Mnemonic             | Use Signing       | Use Validation | Impl Signing      | Impl Validation |
+| :-- | :------------------- | :---------------- | :------------- | :---------------- | :-------------- |
+| 1   | `RSAMD5`             | `MUST NOT`        | `MUST NOT`     | `MUST NOT`        | `MUST NOT`      |
+| 3   | `DSA`                | `MUST NOT`        | `MUST NOT`     | `MUST NOT`        | `MUST NOT`      |
+| 5   | `RSASHA1`            | `NOT RECOMMENDED` | `RECOMMENDED`  | `NOT RECOMMENDED` | `MUST`          |
+| 6   | `DSA-NSEC3-SHA1`     | `MUST NOT`        | `MUST NOT`     | `MUST NOT`        | `MUST NOT`      |
+| 7   | `RSASHA1-NSEC3-SHA1` | `NOT RECOMMENDED` | `RECOMMENDED`  | `NOT RECOMMENDED` | `MUST`          |
+| 8   | `RSASHA256`          | `RECOMMENDED`     | `RECOMMENDED`  | `MUST`            | `MUST`          |
+| 10  | `RSASHA512`          | `NOT RECOMMENDED` | `RECOMMENDED`  | `NOT RECOMMENDED` | `MUST`          |
+| 12  | `ECC-GOST`           | `MUST NOT`        | `MAY`          | `MUST NOT`        | `MAY`           |
+| 13  | `ECDSAP256SHA256`    | `RECOMMENDED`     | `RECOMMENDED`  | `MUST`            | `MUST`          |
+| 14  | `ECDSAP384SHA384`    | `MAY`             | `RECOMMENDED`  | `MAY`             | `RECOMMENDED`   |
+| 15  | `ED25519`            | `RECOMMENDED`     | `RECOMMENDED`  | `RECOMMENDED`     | `RECOMMENDED`   |
+| 16  | `ED448`              | `MAY`             | `RECOMMENDED`  | `MAY`             | `RECOMMENDED`   |
+| 17  | `SM2SM3`             | `MAY`             | `MAY`          | `MAY`             | `MAY`           |
+| 23  | `ECC-GOST12`         | `MAY`             | `MAY`          | `MAY`             | `MAY`           |
+| 253 | `PRIVATEDNS`         | `MAY`             | `MAY`          | `MAY`             | `MAY`           |
+| 254 | `PRIVATEOID`         | `MAY`             | `MAY`          | `MAY`             | `MAY`           |
 
 ## 3. Initial Digest Algorithms Values (Table 3)
 
-| Value | Description | Use Delegation | Use Validation | Impl Delegation | Impl Validation |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| 0 | `NULL (CDS only)` | `MUST NOT` | `MUST NOT` | `MUST NOT` | `MUST NOT` |
-| 1 | `SHA-1` | `MUST NOT` | `RECOMMENDED` | `MUST NOT` | `MUST` |
-| 2 | `SHA-256` | `RECOMMENDED` | `RECOMMENDED` | `MUST` | `MUST` |
-| 3 | `GOST R 34.11-94` | `MUST NOT` | `MAY` | `MUST NOT` | `MAY` |
-| 4 | `SHA-384` | `MAY` | `RECOMMENDED` | `MAY` | `RECOMMENDED` |
-| 5 | `GOST R 34.11-2012` | `MAY` | `MAY` | `MAY` | `MAY` |
-| 6 | `SM3` | `MAY` | `MAY` | `MAY` | `MAY` |
+| Value | Description         | Use Delegation | Use Validation | Impl Delegation | Impl Validation |
+| :---- | :------------------ | :------------- | :------------- | :-------------- | :-------------- |
+| 0     | `NULL (CDS only)`   | `MUST NOT`     | `MUST NOT`     | `MUST NOT`      | `MUST NOT`      |
+| 1     | `SHA-1`             | `MUST NOT`     | `RECOMMENDED`  | `MUST NOT`      | `MUST`          |
+| 2     | `SHA-256`           | `RECOMMENDED`  | `RECOMMENDED`  | `MUST`          | `MUST`          |
+| 3     | `GOST R 34.11-94`   | `MUST NOT`     | `MAY`          | `MUST NOT`      | `MAY`           |
+| 4     | `SHA-384`           | `MAY`          | `RECOMMENDED`  | `MAY`           | `RECOMMENDED`   |
+| 5     | `GOST R 34.11-2012` | `MAY`          | `MAY`          | `MAY`           | `MAY`           |
+| 6     | `SM3`               | `MAY`          | `MAY`          | `MAY`           | `MAY`           |
 
 IANA also marked Digest Algorithms values `128-252` as `Reserved`, values `253-254` as `Reserved for Private Use`, and deleted the obsolete `Status` column.
 

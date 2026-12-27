@@ -45,15 +45,16 @@ See the [live template and native host guide](../id/book/development/app-develop
 
 ## Development
 
-Run the package's node test suites (the `test/*.test.mjs` files, starting
-with the store suite) with:
+Run the package's node test suites (`test/*.test.mjs`, `super/*.test.mjs`,
+and `player/run-trail.test.mjs`) with:
 
 ```sh
 npm test
 ```
 
-That is `node --test test/*.test.mjs` from this directory; it exits
-non-zero when any suite fails. Install the package dependencies first
+That runs `node --test test/*.test.mjs super/*.test.mjs player/run-trail.test.mjs`
+from this directory (use `npm run test:super` for the focused SuperWorld and
+cabinet-cache subset); it exits non-zero when any suite fails. Install the package dependencies first
 (`npm install` or `bun install`) — several suites import the declared
 dependencies. The live suites are included but skip their Wasm cases
 unless `LIVE_WASM` is set, as described below; the browser checks below
@@ -187,7 +188,7 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
 | `?blob=FILE_ID`                                  | Verified content download by file descriptor ID or content ID                            |
-| `?name=OWNER/PATH`, `&version=1.2`              | The object a name points at now, or at a version. Says which rule chose it               |
+| `?name=OWNER/PATH`, `&version=1.2`               | The object a name points at now, or at a version. Says which rule chose it               |
 | `?name=OWNER/PATH&history=1`                     | Every binding of a name, newest first                                                    |
 | `?names=ID`                                      | Names that point at this object now                                                      |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
@@ -799,14 +800,14 @@ minutes in `src/index.ts`.
 ## Deploy
 
 Image and Worker releases run through GitHub Actions
-(`.github/workflows/id-explorer-deploy.yml`): the image is built in
+([`.github/workflows/id-explorer-deploy.yml`](../../.github/workflows/id-explorer-deploy.yml)): the image is built in
 Actions (no sandbox/laptop builds) and pushed to the account
 registry, then the Worker is released with `deploy.mjs`. The
 workflow runs on pushes to `main` touching this package or the listed
 starter paths, on published GitHub releases (`release: [published]`),
 and on manual `workflow_dispatch`. Neither `wrangler.jsonc` (`id-explorer`)
 nor `wrangler.launchpad.jsonc` (`id-launchpad`) declares any Cloudflare
-Cron Triggers (no Surface 7 cron rows in `doc/fleet-schedule-registry.md`).
+Cron Triggers (no Surface 7 cron rows in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
 
@@ -822,8 +823,8 @@ node ../id/examples/roc-web-wasm/test/portions.mjs
 node deploy.mjs --dry-run
 ```
 
-For the optional end-to-end test, install the Playwright version used by
-`pkgs/id/e2e` with `npm install --no-save playwright-core@1.63.0`, then run
+For the optional end-to-end test (`playwright-core` `1.66.1` is already
+declared in `package.json` `devDependencies` and installed by `npm install`), run
 `nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes. `node test/realms-browser.mjs` exercises Loomdeep with an isolated synthetic-user store and prints the exact checkout SHA and covered-app denominator; it never writes production data. That acceptance currently covers Loomdeep only, not the full packaged catalog.
 It drives the compiled apps with a simulated static binding at phone and
 desktop widths, with no account or production traffic.
@@ -992,9 +993,9 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 
 ### Scheduled CI coverage
 
-Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
 
-- `.github/workflows/vm-bench.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
-- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output (`pkgs/id/docs.nix`) without deploying GitHub Pages.
+- [`.github/workflows/vm-bench.yml`](../../.github/workflows/vm-bench.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
+- [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output ([`pkgs/id/docs.nix`](../id/docs.nix)) without deploying GitHub Pages.
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

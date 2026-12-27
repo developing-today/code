@@ -11,8 +11,8 @@ use id_core::recovery_codes::{RecoveryCode, RecoverySeed, RecoverySlot};
 
 #[test]
 fn published_5888_vector_matches_every_derived_artifact() {
-    let identity: [u8; 32] = std::array::from_fn(|i| i as u8);
-    let seed = RecoverySeed::from_entropy(std::array::from_fn(|i| i as u8));
+    let identity: [u8; 32] = std::array::from_fn(|i| u8::try_from(i).unwrap());
+    let seed = RecoverySeed::from_entropy(std::array::from_fn(|i| u8::try_from(i).unwrap()));
     let slot = RecoverySlot::new(0).unwrap();
 
     assert_eq!(

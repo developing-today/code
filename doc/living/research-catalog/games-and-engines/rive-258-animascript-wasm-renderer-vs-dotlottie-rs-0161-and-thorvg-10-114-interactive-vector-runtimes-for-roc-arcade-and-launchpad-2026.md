@@ -36,13 +36,13 @@ Interactive vector animation has converged around two distinct runtime ecosystem
 
 ## 3. Comparison: Rive (`2.58`) vs. `dotlottie-rs` (`0.1.61`) + `ThorVG` (`1.0`–`1.1.4`)
 
-| Dimension | Rive (`2.54`–`2.58` + AnimaScript) | `dotlottie-rs` (`0.1.61`) + `ThorVG` (`1.0`–`1.1.4`) |
-| :--- | :--- | :--- |
-| **Runtime License** | MIT (web, iOS, Android, C++, Defold, Unity, Unreal, Flutter) | MIT (Rust core on `crates.io`, C ABI, Wasm, Swift/Kotlin/Web) |
-| **Editor / Format Openness** | Proprietary Editor & CLI; free exports include splash screen | Open `.lottie` container + open `ThorVG` SVG/Lottie; best state-machine GUI is SaaS (Lottie Creator) |
-| **Scripting & State Machines** | Full state machines + Data Binding + **AnimaScript (TS -> Wasm)** & Luau | Declarative state machines + typed Bezier/color/text slots + themes (no general-purpose embedded Wasm VM) |
-| **Rendering Backends** | Custom GPU Rive Renderer (WebGPU/WebGL2/Metal/Vulkan) + Vector Feathering | `ThorVG` 1.0+ CPU (partial rendering) + WebGPU/Vulkan backends |
-| **Rust / Nix Ergonomics** | Primarily C++ / JS / mobile bindings (no first-class pure-Rust `crates.io` player) | First-class Rust crate (`dotlottie-rs` on `crates.io`, MSRV 1.89, feature-gated `tvg-cpu`/`c_api`) |
+| Dimension                      | Rive (`2.54`–`2.58` + AnimaScript)                                                 | `dotlottie-rs` (`0.1.61`) + `ThorVG` (`1.0`–`1.1.4`)                                                      |
+| :----------------------------- | :--------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| **Runtime License**            | MIT (web, iOS, Android, C++, Defold, Unity, Unreal, Flutter)                       | MIT (Rust core on `crates.io`, C ABI, Wasm, Swift/Kotlin/Web)                                             |
+| **Editor / Format Openness**   | Proprietary Editor & CLI; free exports include splash screen                       | Open `.lottie` container + open `ThorVG` SVG/Lottie; best state-machine GUI is SaaS (Lottie Creator)      |
+| **Scripting & State Machines** | Full state machines + Data Binding + **AnimaScript (TS -> Wasm)** & Luau           | Declarative state machines + typed Bezier/color/text slots + themes (no general-purpose embedded Wasm VM) |
+| **Rendering Backends**         | Custom GPU Rive Renderer (WebGPU/WebGL2/Metal/Vulkan) + Vector Feathering          | `ThorVG` 1.0+ CPU (partial rendering) + WebGPU/Vulkan backends                                            |
+| **Rust / Nix Ergonomics**      | Primarily C++ / JS / mobile bindings (no first-class pure-Rust `crates.io` player) | First-class Rust crate (`dotlottie-rs` on `crates.io`, MSRV 1.89, feature-gated `tvg-cpu`/`c_api`)        |
 
 ## 4. Cross-Platform, Wasm, Android & Packaging Implications
 

@@ -7,13 +7,13 @@
 
 ## 1. Module Identity and Dependencies
 
-| Attribute | Value |
-| :--- | :--- |
-| Module Name | `ietf-isis-sr-mpls` |
-| Revision | `2025-12-09` |
-| XML Namespace | `urn:ietf:params:xml:ns:yang:ietf-isis-sr-mpls` |
-| Prefix | `isis-sr-mpls` |
-| Maintained by IANA | No (`N`) |
+| Attribute          | Value                                           |
+| :----------------- | :---------------------------------------------- |
+| Module Name        | `ietf-isis-sr-mpls`                             |
+| Revision           | `2025-12-09`                                    |
+| XML Namespace      | `urn:ietf:params:xml:ns:yang:ietf-isis-sr-mpls` |
+| Prefix             | `isis-sr-mpls`                                  |
+| Maintained by IANA | No (`N`)                                        |
 
 The module augments `ietf-isis` (RFC 9130) and imports common Segment Routing groupings from `ietf-segment-routing-common` and `ietf-segment-routing-mpls` (RFC 9020).
 

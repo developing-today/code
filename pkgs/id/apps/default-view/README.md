@@ -9,7 +9,7 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 - **Web Interface**: `mode = "adapter"`, `route = "/default-view"`, `wasm_bundle = "web/default-view-web.wasm"`
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `[platforms].purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports empty `wants = "{}"`; `"layout.self"` appears only as layout metadata `caps: ["layout.self"]` in `core/App.roc`)
+- **Purity & Permissions**: `[platforms].purity = "pure"`, `permissions = ["layout.self"]` (zero `RocCap`, zero `plaza_wants`; `roc-web-wasm` exports `wants = |_model| "{}"` at `core/App.roc:144`; `"layout.self"` appears only as layout metadata `caps: ["layout.self"]` at `core/App.roc:950`)
 
 ## Workspace Regions
 

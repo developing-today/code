@@ -67,7 +67,7 @@ Use submit-all on the page to answer the set in one pass.
 
 ### Step 3: Confirm the fan-out
 
-Resolutions land in the aggregator's decisions store through `recordResolutions` in `aggregator/src/decisions.ts`. The store exports them as decision resolution records for the ledger and fleet-feed path. `scripts/sync-decision-events.ts` drains the decision-event outbox to Turso (the `fleet-platform` store) and to the decision-events Worker, which fans new batches out to the set page's live subscribers. The dropped-thread catcher applies the resolutions to the Muse-side ledger per question.
+Resolutions land in the aggregator's decisions store through `recordResolutions` in `aggregator/src/decisions.ts`. The store exports them as decision resolution records for the ledger and fleet-feed path. `scripts/sync-decision-events.ts` drains the decision-event outbox to the `fleet-platform` store (Cloudflare D1 via `d1-gateway` by default, with a Turso rollback override via `DECISION_EVENTS_TURSO_URL` / `FLEET_PLATFORM_URL`) and to the decision-events Worker, which fans new batches out to the set page's live subscribers. The dropped-thread catcher applies the resolutions to the Muse-side ledger per question.
 
 ## Path C: answer from the console
 

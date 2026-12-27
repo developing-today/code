@@ -331,18 +331,9 @@ function deleteDispatchRecordStmt(repo: string): Stmt {
 
 /** Fail a queue row through the bounded-backoff transition and drop
  * its dispatch record, as one batch. */
-async function failRow(
-  env: SyncDispatchEnv,
-  row: SyncQueueRow,
-  message: string,
-  nowIso: string,
-): Promise<void> {
+async function failRow(env: SyncDispatchEnv, row: SyncQueueRow, message: string, nowIso: string): Promise<void> {
   const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
-  const transition = nextSyncStateOnFailure(
-    { attempts: row.attempts, maxAttempts: row.max_attempts },
-    message,
-    nowIso,
-  );
+  const transition = nextSyncStateOnFailure({ attempts: row.attempts, maxAttempts: row.max_attempts }, message, nowIso);
   await q.batch([markSyncFailureStmt(row.repo, transition, nowIso), deleteDispatchRecordStmt(row.repo)]);
 }
 
@@ -390,9 +381,7 @@ export async function runSyncDispatch(
   const workflowOwner = REHOST_SYNC_WORKFLOW_REPO.split("/")[0] ?? "";
   const workflowInstallation = await installationForOwner(config, workflowOwner, fetchFn, nowMs);
   if (workflowInstallation === null) {
-    console.error(
-      `github-ci sync dispatcher: no configured installation owns ${workflowOwner}; skipping pass`,
-    );
+    console.error(`github-ci sync dispatcher: no configured installation owns ${workflowOwner}; skipping pass`);
     return summary;
   }
   const workflowToken = await installationToken(config, workflowInstallation, fetchFn, nowMs);
@@ -412,9 +401,7 @@ export async function runSyncDispatch(
     const list = (body as { workflow_runs?: unknown })?.workflow_runs;
     runsCache = Array.isArray(list)
       ? list
-          .filter(
-            (r): r is Record<string, unknown> => typeof r === "object" && r !== null && typeof r.id === "number",
-          )
+          .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null && typeof r.id === "number")
           .map((r) => ({
             id: r.id as number,
             status: typeof r.status === "string" ? r.status : null,

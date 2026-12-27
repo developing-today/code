@@ -28,9 +28,9 @@ Keep the live queue and its backup copy distinct:
 
 - **Live queue database:** D1 `fleet-queue`
   (`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), the queue's current
-  source of truth. The former live Turso `fleet-queue` database is
-  retained only for the rollback window; it is not the active source
-  or backup input.
+  source of truth. The former live Turso `fleet-queue` database was
+  deleted on 2026-12-24; it is not an available rollback source or
+  backup input.
 - **Backup D1 database:** D1 `fleet-queue-backup`, a separate copy,
   never the live queue plane.
 
@@ -41,8 +41,8 @@ The daily D1-to-D1 export from live D1 `fleet-queue` into D1
 when `amd-6` is offline) and as the laptop user timer
 `fleet-queue-backup-export-d1.timer` (daily at 02:15 plus up to 30
 minutes randomized delay), tracked in `doc/fleet-schedule-registry.md`. The former Turso-to-D1 timer is
-retired and must remain disabled unless the queue is deliberately
-rolled back to Turso. On 2026-12-11 the D1 timer was enabled; its
+retired and must remain disabled now that the former live Turso
+`fleet-queue` database has been deleted. On 2026-12-11 the D1 timer was enabled; its
 service completed successfully with 40 tables / 883,923 rows and
 read-back counts matching at 2026-12-11T08:17:13Z. The subsequent D1
 scratch restore drill passed on 2026-12-11 (39 tables / 912,498 rows
@@ -82,9 +82,11 @@ Provisioning the backup D1 database the first time is an explicit act:
 exported — see the module header). The scheduled wrapper never passes
 `--create`.
 
-## Restore: D1 copy back into a live Turso store
+## Restore (historical Turso target): D1 copy back into a Turso store
 
-This is the disaster path for a lost or corrupted queue database.
+This is the historical Turso-target restore procedure (`bin/restore_drill.py`);
+for the active Cloudflare D1 `fleet-queue` disaster recovery path, use the CF-3
+D1-to-D1 restore procedure (`bin/restore_drill_d1.py`) in the next section.
 Per the #8575 wipe test, the restored store only needs to serve
 coordination again — durable truth is on GitHub, and lanes re-claim
 in-flight work — but the restore is still verified like it matters,

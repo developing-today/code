@@ -95,11 +95,11 @@ merge. Continued observation of scheduled waves remains tracked on
 
 The hermetic Python regression suite
 (`pkgs/lane-overlap-check/test_lane_overlap_check.py`) runs in GitHub
-Actions via `.github/workflows/reports-index-lane-overlap-tests.yml`
-(inventoried in `doc/fleet-schedule-registry.md` Surface 4) daily at
+Actions via [`.github/workflows/reports-index-lane-overlap-tests.yml`](../../.github/workflows/reports-index-lane-overlap-tests.yml)
+(inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4) daily at
 07:53 UTC (`53 7 * * *`) and on `workflow_dispatch` with a 10-minute
 timeout on Python 3.12 (no `push` or `pull_request` triggers),
 alongside `pkgs/reports-index/tests/test_reports_index.py`.
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass
 whenever this schedule or entrypoint changes.

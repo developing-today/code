@@ -31,12 +31,12 @@ RFC 9910 defines hierarchical lookup paths of the form:
 
 where `<resource>` is `ips`, `autnums`, or reverse `domains`, and `<relation>` is one of four tree relations:
 
-| Relation | Cardinality | Semantics | Response Shape |
-| --- | --- | --- | --- |
-| `rdap-up` | Single | Immediate parent covering `<object>` | Direct RDAP object, or HTTP `404` |
-| `rdap-top` | Single | Least-specific covering object in registry | Direct RDAP object, or HTTP `404` |
-| `rdap-down` | Multiple | Immediate child allocations/assignments | `ipSearchResults` / `autnumSearchResults` (HTTP `404` with empty array if none) |
-| `rdap-bottom` | Multiple | Most-specific covering objects (may include less-specific residual object) | `ipSearchResults` / `autnumSearchResults` (HTTP `404` with empty array if none) |
+| Relation      | Cardinality | Semantics                                                                  | Response Shape                                                                  |
+| ------------- | ----------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `rdap-up`     | Single      | Immediate parent covering `<object>`                                       | Direct RDAP object, or HTTP `404`                                               |
+| `rdap-top`    | Single      | Least-specific covering object in registry                                 | Direct RDAP object, or HTTP `404`                                               |
+| `rdap-down`   | Multiple    | Immediate child allocations/assignments                                    | `ipSearchResults` / `autnumSearchResults` (HTTP `404` with empty array if none) |
+| `rdap-bottom` | Multiple    | Most-specific covering objects (may include less-specific residual object) | `ipSearchResults` / `autnumSearchResults` (HTTP `404` with empty array if none) |
 
 ### 3.1 Status Filtering and Link Relations
 

@@ -12,7 +12,7 @@ Saves use legacy `PP1` tapes (`Tape.write` / `Tape.replay` over 90 seeds, 3 leve
 
 ## Platforms and build
 
-`app.toml` (`id = "pipe-puzzle"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, web route `/pipe-puzzle`) declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/pipe-puzzle-web.wasm"`. In `game/Game.roc`, `Game.program` exports `init`, `update`, `view`, `layout`, `records` (`Record.completion` with `filled`, `pours`, `beats`, `hints`, `undos`, and `attempts` fields), `wants`, `snapshot`, and `restore`. `wants` delegates to `RocCap.beat_subscription(started(m) and m.phase == "in_progress", 500)` (`time.tick:500` once a real move starts the run, excluding rejected inputs and Help) and `game/Game.roc` defines 45 `expect` checks.
+`app.toml` (`id = "pipe-puzzle"`, `name = "Pipe Puzzle"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/pipe-puzzle"`) declares `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/pipe-puzzle-web.wasm"`. In `game/Game.roc`, `Game.program` exports `init`, `update`, `view`, `layout`, `records` (`Record.completion` with `filled`, `pours`, `beats`, `hints`, `undos`, and `attempts` fields), `wants`, `snapshot`, and `restore`. `wants` delegates to `RocCap.beat_subscription(started(m) and m.phase == "in_progress", 500)` (`time.tick:500` once a real move starts the run, excluding rejected inputs and Help) and `game/Game.roc` defines 45 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -24,3 +24,10 @@ bash stdio/build.sh
 ```
 
 Click/tap a tile to rotate it (the cursor walks there). The verbatim, state-aware button row under the board is `Buttons: [Up] [Left] [Down] [Right] [Rotate] [Undo] [Pour] [Hint] [Level] [Reset]` before play starts, `Buttons: [Up] [Left] [Down] [Right] [Rotate] [Undo] [Pour] [Hint] [Reset] [Help]` during play, and `Buttons: [Next] [Rematch] [Help]` after a win or loss; every label works as a click at its exact span and as typed text. WASD/arrow keys, `X`/`U`/`F`/`G`/`V`/`R`/`N`/`H`, and case-insensitive word aliases (`rotate`, `undo`, `pour`, `hint`, `level`, `rematch`, `next`, `help`, `reset`) also work as text input.
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
+- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:564-565` (`wants = |m| RocCap.beat_subscription(started(m) and m.phase == "in_progress", 500)`).
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).

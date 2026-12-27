@@ -139,7 +139,7 @@ const snapshot = (m) => `twinstick-arena v1 ${m.seed} ${m.t} ${m.log.length ? m.
 function records(m) {
   return { tick: m.t, wave: m.wave, phase: m.phase, score: m.score, multiplier: m.mult, lives: m.lives,
     enemies: m.enemies.length, queued: m.queue.length, hostages: m.hostages.length, rescued: m.rescued,
-    lost: m.lost, kills: m.kills, bullets: m.bullets.filter((b) => b.on).length, player: { x: m.px, y: m.py } };
+    lost: m.lost, kills: m.kills, hints: 0, hint_debt: 0, bullets: m.bullets.filter((b) => b.on).length, player: { x: m.px, y: m.py } };
 }
 // The scripted pilot used by the Roc goldens: circle the arena in
 // 20-tick legs and aim at the first enemy in spawn order.
@@ -228,7 +228,7 @@ for (const seed of [0, 1, 7, 42, 2026]) {
       checked++;
     }
     if (done(m)) {
-      assert.match(app.view(), m.phase === "won" ? /All 5 waves cleared/i : /game over on wave \d/i);
+      assert.match(app.view(), m.phase === "won" ? /YOU WIN - all 5 waves cleared/ : /GAME OVER on wave \d/);
       assert.deepEqual(app.wants().subscribe, []);
     }
   }

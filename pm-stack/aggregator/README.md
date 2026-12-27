@@ -1370,7 +1370,6 @@ in **Surface 2b** of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule
 - [`systemd/drop-service-drill.timer`](systemd/drop-service-drill.timer) (`OnCalendar=Fri 04:07`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
 - [`systemd/standing-refresh.timer`](systemd/standing-refresh.timer) (`OnCalendar=hourly`, `RandomizedDelaySec=120`, `Persistent=true`, `#13983`)
 
-
 Scheduled GitHub Actions CI exercising the aggregator is tracked in **Surface 4**
 of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
 

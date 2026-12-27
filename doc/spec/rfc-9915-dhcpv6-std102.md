@@ -25,10 +25,10 @@ RFC 9915 elevates the unified Dynamic Host Configuration Protocol for IPv6 (DHCP
   - UDP destination ports: `546` (clients), `547` (servers and relay agents).
   - Well-known IPv6 multicast addresses: `All_DHCP_Relay_Agents_and_Servers` (`ff02::1:2`, link-scoped) and `All_DHCP_Servers` (`ff05::1:3`, site-scoped).
 - **Message Exchanges (Sections 5 & 18):**
-  - *4-Message Stateful Exchange:* `Solicit` -> `Advertise` -> `Request` -> `Reply` (for `IA_NA` / `IA_PD` leases).
-  - *2-Message Exchanges:* `Solicit` (with `OPTION_RAPID_COMMIT`) -> `Reply`; `Information-request` -> `Reply` (stateless DHCPv6); `Renew`, `Rebind`, `Confirm`, `Release`, `Decline` -> `Reply`.
-  - *Server-Initiated:* `Reconfigure` (authenticated via Reconfiguration Key Authentication Protocol, RKAP, Section 20.4).
-  - *Relay Encapsulation:* `Relay-forward` / `Relay-reply` carrying `OPTION_RELAY_MSG` and `OPTION_INTERFACE_ID` (supporting multi-hop relays and Lightweight DHCPv6 Relay Agents per RFC 6221).
+  - _4-Message Stateful Exchange:_ `Solicit` -> `Advertise` -> `Request` -> `Reply` (for `IA_NA` / `IA_PD` leases).
+  - _2-Message Exchanges:_ `Solicit` (with `OPTION_RAPID_COMMIT`) -> `Reply`; `Information-request` -> `Reply` (stateless DHCPv6); `Renew`, `Rebind`, `Confirm`, `Release`, `Decline` -> `Reply`.
+  - _Server-Initiated:_ `Reconfigure` (authenticated via Reconfiguration Key Authentication Protocol, RKAP, Section 20.4).
+  - _Relay Encapsulation:_ `Relay-forward` / `Relay-reply` carrying `OPTION_RELAY_MSG` and `OPTION_INTERFACE_ID` (supporting multi-hop relays and Lightweight DHCPv6 Relay Agents per RFC 6221).
 - **Identity & Extensibility (Sections 11, 18.1, 21):**
   - **DUID Types:** `DUID-LLT` (link-layer + time), `DUID-EN` (enterprise number), `DUID-LL` (link-layer), and `DUID-UUID`. Each client and server has exactly one DUID.
   - **Single-Transaction Multi-IA Model (Section 18.1):** Clients SHOULD request all required IA options (`IA_NA`, `IA_PD`) in a single transaction (per RFC 7550).

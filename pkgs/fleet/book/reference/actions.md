@@ -44,8 +44,9 @@ partitioned from the broker):
 ## Commands
 
 - `fleet actions exec start --repo OWNER/REPO --timeout S
-[--max-lifespan S] [--ref R] [--target-repo OWNER/REPO]
-[--hide-logs] [--detach] [--broker-url URL]` — open, claim
+[--max-lifespan S] [--workflow FILE] [--ref R]
+[--target-repo OWNER/REPO] [--context TEXT] [--hide-logs]
+[--detach] [--broker-url URL]` — open, claim
   (the #13765 coordinator claim is attempted first; while those
   verbs are not live the session proceeds on the singular path
   and the output names it via `placement_path`), dispatch, bind,
@@ -81,10 +82,25 @@ OWNER/REPO] [--lease S] [--max-lifespan S] [--timeout S]
   `fleet-exec-put` on the session PATH, and enforces the lease
   locally.
 - `fleet actions put <file>` — the egress helper: copy the file
-  into the session outbox (uploaded as the run's
-  `fleet-exec-out` artifact) and, when the workflow populated the
-  `FLEET_EXEC_R2_*` environment from masked repo secrets, PUT it
-  to R2 under `fleet-exec/<handle>/` with a SigV4 signature.
+  into the session outbox (`FLEET_EXEC_OUTBOX`, uploaded as the run's
+  `fleet-exec-out` artifact) and, when the workflow populated the R2
+  egress variables from masked repo secrets, PUT it to R2 under
+  `fleet-exec/<handle>/` with a SigV4 signature.
+
+## Environment variables
+
+- `FLEET_ACTIONS_EXEC_BROKER_URL` — fallback broker URL when
+  `--broker-url` is omitted (default `https://exec.security.cab`).
+- `FLEET_SEAT` — overrides the seat identity recorded on session open
+  (defaults to `<USER>@<HOSTNAME>`).
+- `FLEET_EXEC_OUTBOX` — session outbox directory injected by
+  `fleet actions agent` and required by `fleet actions put`
+  (`fleet-exec-put`).
+- `FLEET_EXEC_HANDLE` — session handle injected by `fleet actions agent`
+  for R2 key prefixing (defaults to `session` if unset).
+- `FLEET_EXEC_R2_ACCESS_KEY_ID`, `FLEET_EXEC_R2_SECRET_ACCESS_KEY`,
+  `FLEET_EXEC_R2_ENDPOINT`, `FLEET_EXEC_R2_BUCKET` — optional R2
+  egress credentials read by `fleet actions put`.
 
 ## Log visibility
 

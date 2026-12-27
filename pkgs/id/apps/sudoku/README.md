@@ -87,3 +87,16 @@ state-aware button rows, case/bracket-insensitive aliases with
 extra-argument refusals, `next` escalating the level after a win, and
 legacy/forged snapshot handling. Inline expects play a button-only win
 and a three-mistake loss to completion.
+## Host ABI & Platform Contracts
+
+`sudoku` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/sudoku"`, `wasm_bundle = "web/sudoku-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/sudoku`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program`.
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` (`game/Game.roc:795-796`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

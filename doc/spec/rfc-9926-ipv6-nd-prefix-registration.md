@@ -17,24 +17,31 @@ Prerequisite: RFC 8505 baseline registration support.
 ## 2. Wire Format Changes (Sections 5, 7, 13)
 
 ### 2.1 P-Field Assignment (`P-Field = 3`, Sections 7.1, 13.1)
+
 Assigns the final value of the 2-bit `P-Field` (RATInd) across EARO, EDAR, and RPL Target Option (RTO):
+
 - `0`: Registration for a Unicast Address
 - `1`: Registration for a Multicast Address
 - `2`: Registration for an Anycast Address
 - `3`: **Registration for a Unicast Prefix** (new)
 
 ### 2.2 NS(EARO) Byte Repurposing (Section 7.2)
+
 In `NS(EARO)` (where the 8-bit `NA Status` byte is unused), RFC 9926 repurposes those 8 bits into:
+
 - **Bit 0 (MSB) -- `F` (Forwarding Flag):** `F=1` indicates the registering node requests topologically correct source-routed forwarding (supporting BCP 38 / ingress filtering compliance).
 - **Bits 1..7 -- `Prefix Length` (7-bit unsigned):** Valid range `16..120` for prefix registrations (`P-Field == 3`); value `0` represents a truncated `128` for single-address registrations.
 - **Target Address (Section 4):** Carries a derived address with a non-zero Interface Identifier (IID) if the registering node owns an address in the prefix; otherwise carries the zero-padded prefix.
 
 ### 2.3 EDAR / EDAC Format (Section 7.3)
+
 For `P-Field == 3`, the 16-byte Registered Address field in EDAR and EDAC is split into:
+
 - **Bytes 0..14 (15 bytes):** Zero-padded IPv6 `Prefix` (up to 120 bits).
 - **Byte 15:** 1 reserved bit `r` (MSB, set to 0) + 7-bit `Prefix Length` (`16..120`).
 
 ### 2.4 6CIO Capability Bit (Sections 5, 13.2)
+
 - Registers bit `16` in the 6LoWPAN Capability Bits (6CIO, updating RFC 7400) as the **`F` bit ("Registration for prefixes supported")**.
 - Corrects bit `9` description to `"AP-ND Enabled (A bit)"`.
 

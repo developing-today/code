@@ -104,3 +104,10 @@ Built as a **featured** multi-chapter puzzle entry in the `roc-world` arcade cat
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lexicon-ledger-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns the empty v1 envelope `{"v":1,"subscribe":[],"requests":[]}`; graph triples are emitted passively in `records` JSON)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (52 `expect` checks via `roc test pkgs/id/apps/lexicon-ledger/game/main.roc`)
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1607-1608` implements `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (graph triples are emitted passively in `records` JSON without host capability requests).
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).

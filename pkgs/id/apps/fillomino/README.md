@@ -78,12 +78,13 @@ after the win or giving up) leave the state unchanged.
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `fillomino` (`version = "0.1.0"`,
+- **App ID / Route**: `fillomino` (`name = "Fillomino"`, `version = "0.1.0"`,
+  `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`,
   `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
-  `/fillomino`, `wasm_bundle = "web/fillomino-web.wasm"`).
+  `/fillomino` (`mode = "adapter"`), `wasm_bundle = "web/fillomino-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:557`).
 
 From the repository root (remote CI is the supported verification path):
 
@@ -99,8 +100,17 @@ node pkgs/id/apps/fillomino/test-web.mjs
   tests in `game/Game.roc`.
 - `program/build.sh` outputs `program/fillomino.wasm` and `web/build.sh`
   outputs `web/fillomino-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
-  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`);
+  `web/build.sh` also checks `wasm_size_budget fillomino fillomino-web.wasm`.
 - `stdio/build.sh` outputs `stdio/fillomino-stdio` (`--target=x64musl`).
+- All three `build.sh` scripts reject any CLI arguments (`exit 2`), and
+  `test-web.mjs` throws on unexpected arguments (`process.argv.length !== 2`).
+- `test-web.mjs` loads `web/fillomino-web.wasm` via
+  `../../examples/roc-web-wasm/web/runtime.mjs` (`WebWasmApp`), verifies seeds
+  `0n` through `8n` with an independent exhaustive unique-solution search
+  (digits `1`–`9`), plays each solution with pointer clicks, verifies snapshot
+  round-trips, rejects illegal and post-win moves, and confirms `solution`
+  never appears in `records`.
 
-All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc`,
-`web/main.roc`, and `stdio/main.roc` exposing `Game.stdio_program`) only expose it.
+All game rules live in `game/Game.roc`; `program/main.roc` and `web/main.roc`
+expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.

@@ -29,14 +29,14 @@ Choosing a synchronization and RPC stack for `id`, `Launchpad`, and Cloudflare W
 
 ## Wire Mechanics, State Models & Comparison
 
-| Dimension | Braid-HTTP (`draft-05`) | Cap'n Web (Cloudflare) | CRDT Engine (`Automerge` / `Loro` / `Yjs`) |
-| :-- | :-- | :-- | :-- |
-| Primary abstraction | Versioned HTTP resources (`Version` + `Parents` DAG) | Promise-pipelined object capabilities (RPC) | Convergent local-first replicated document |
-| Wire framing | RFC 8941 Structured Fields, `209 Multiresponse`, `Incremental: ?1` (RFC 10036) | JSON-based RPC over HTTP batch, WebSocket, or `postMessage()` | Binary delta/snapshot sync over any transport |
-| Subscription & liveness | `Subscribe: stream, long-poll`, `Heartbeats`, `105` + `Origin-Status` (`up`/`down`) | Bidirectional WebSocket or one-shot HTTP batch | Application-managed transport (Iroh/WS/Braid) |
-| Conflict resolution | Pluggable `Merge-Type` (`simpleton` server rebase or `dt`/Antimatter CRDT) | Application/server-defined method semantics | Built-in CRDT (Fugue/RGA/per-field LWW) |
-| E2EE & zero-knowledge relay | Server cannot run `simpleton` rebase or HTTP diff caching on ciphertext | Relay can forward opaque payloads or terminate capabilities | Native: relays only see authenticated ciphertext blobs |
-| Standardization & maturity | Individual IETF Internet-Drafts (not RFCs); `braid_http_rs` at `draft-04` | MIT production OSS library from Cloudflare (`< 10 kB` min+gzip) | Production-hardened libraries with Rust/JS/Wasm bindings |
+| Dimension                   | Braid-HTTP (`draft-05`)                                                             | Cap'n Web (Cloudflare)                                          | CRDT Engine (`Automerge` / `Loro` / `Yjs`)               |
+| :-------------------------- | :---------------------------------------------------------------------------------- | :-------------------------------------------------------------- | :------------------------------------------------------- |
+| Primary abstraction         | Versioned HTTP resources (`Version` + `Parents` DAG)                                | Promise-pipelined object capabilities (RPC)                     | Convergent local-first replicated document               |
+| Wire framing                | RFC 8941 Structured Fields, `209 Multiresponse`, `Incremental: ?1` (RFC 10036)      | JSON-based RPC over HTTP batch, WebSocket, or `postMessage()`   | Binary delta/snapshot sync over any transport            |
+| Subscription & liveness     | `Subscribe: stream, long-poll`, `Heartbeats`, `105` + `Origin-Status` (`up`/`down`) | Bidirectional WebSocket or one-shot HTTP batch                  | Application-managed transport (Iroh/WS/Braid)            |
+| Conflict resolution         | Pluggable `Merge-Type` (`simpleton` server rebase or `dt`/Antimatter CRDT)          | Application/server-defined method semantics                     | Built-in CRDT (Fugue/RGA/per-field LWW)                  |
+| E2EE & zero-knowledge relay | Server cannot run `simpleton` rebase or HTTP diff caching on ciphertext             | Relay can forward opaque payloads or terminate capabilities     | Native: relays only see authenticated ciphertext blobs   |
+| Standardization & maturity  | Individual IETF Internet-Drafts (not RFCs); `braid_http_rs` at `draft-04`           | MIT production OSS library from Cloudflare (`< 10 kB` min+gzip) | Production-hardened libraries with Rust/JS/Wasm bindings |
 
 ### Key Protocol Mechanics
 

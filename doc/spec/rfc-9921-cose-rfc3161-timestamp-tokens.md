@@ -21,10 +21,10 @@ RFC 9921 defines two COSE (RFC 9052) header parameters that carry DER-encoded RF
 
 ## 3. Registered COSE Header Parameters
 
-| Name | IANA COSE Label | Value Type | Header Bucket | Mode | Imprint Input |
-| --- | --- | --- | --- | --- | --- |
-| `3161-ttc` | `269` | `bstr` | Protected Header | Timestamp, Then COSE (TTC) | Raw COSE `payload` bytes (excluding CBOR `bstr` framing) |
-| `3161-ctt` | `270` | `bstr` | Unprotected Header | COSE, Then Timestamp (CTT) | CBOR-encoded `signature` field (`COSE_Sign1`) or `signatures` array (`COSE_Sign`) |
+| Name       | IANA COSE Label | Value Type | Header Bucket      | Mode                       | Imprint Input                                                                     |
+| ---------- | --------------- | ---------- | ------------------ | -------------------------- | --------------------------------------------------------------------------------- |
+| `3161-ttc` | `269`           | `bstr`     | Protected Header   | Timestamp, Then COSE (TTC) | Raw COSE `payload` bytes (excluding CBOR `bstr` framing)                          |
+| `3161-ctt` | `270`           | `bstr`     | Unprotected Header | COSE, Then Timestamp (CTT) | CBOR-encoded `signature` field (`COSE_Sign1`) or `signatures` array (`COSE_Sign`) |
 
 - **Encoding:** The value of both parameters is a CBOR `bstr` containing the raw DER-encoded RFC 3161 `TimeStampToken`.
 - **Hash Algorithm Alignment:** The hash algorithm used in `TSTInfo.messageImprint.hashAlgorithm` SHOULD match the hash algorithm used by the COSE signing operation.

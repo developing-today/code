@@ -69,11 +69,11 @@ acme-nodeid-record = {
 
 ## 6. IANA Registrations
 
-| Registry | Registered Entry | Details |
-| :--- | :--- | :--- |
-| ACME Identifier Types | `bundleEID` | Singleton BPv7 Endpoint ID |
-| ACME Validation Methods | `bp-nodeid-00` | Identifier Type: `bundleEID`, ACME: `Y` |
-| Bundle Administrative Record Types (BPv7) | `255` (`0xFF`) | `ACME Node ID Validation` |
+| Registry                                  | Registered Entry | Details                                 |
+| :---------------------------------------- | :--------------- | :-------------------------------------- |
+| ACME Identifier Types                     | `bundleEID`      | Singleton BPv7 Endpoint ID              |
+| ACME Validation Methods                   | `bp-nodeid-00`   | Identifier Type: `bundleEID`, ACME: `Y` |
+| Bundle Administrative Record Types (BPv7) | `255` (`0xFF`)   | `ACME Node ID Validation`               |
 
 ## 7. Conformance Checklist
 

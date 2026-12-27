@@ -233,6 +233,30 @@ hard-deleted while the account lives.
   silently undoes an unlink — while the account stays reachable
   via the other doors.
 
+### Account, passkey, merge, and step-up HTTP routes (`src/lib.rs`)
+
+Beyond OIDC/SAML door login, the router exposes self-service account
+management and passkey/factor endpoints:
+
+- **Account & door links** (`src/account.rs`, `src/doors.rs`): `GET /account`,
+  `GET /account/links`, `POST /account/doors/{name}/start`,
+  `POST /account/doors/{name}/unlink`, `GET /account/pending`,
+  `POST /account/pending/approve`, and `POST /account/pending/reject`.
+- **Passkeys** (`src/account.rs`): `GET /account/passkeys`,
+  `POST /account/passkeys/register/begin`,
+  `POST /account/passkeys/register/finish`, `POST /account/passkeys/attach`,
+  `POST /account/passkeys/detach`, `POST /account/passkeys/rename`,
+  `POST /account/passkeys/rebind`, `POST /account/passkeys/revoke`,
+  `POST /account/passkeys/login/begin`, and
+  `POST /account/passkeys/login/finish`.
+- **Account merge & profile** (`src/merge.rs`): `GET /account/merge`,
+  `POST /account/merge/offer`, `POST /account/merge/claim`,
+  `POST /account/merge/confirm`, `POST /account/merge/cancel`,
+  `GET /account/profile`, and `POST /account/profile/repoint`.
+- **Step-up factors** (`src/factors.rs`): `GET /account/factors`,
+  `POST /account/factors/set`, `POST /account/factors/clear`,
+  `POST /factor/passkey/begin`, and `POST /factor/passkey/finish`.
+
 ## Key rollover (Slice 5)
 
 The signer is a _set_ of keys, one per published certificate.

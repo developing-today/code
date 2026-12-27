@@ -52,13 +52,13 @@ Key verified release milestones from `25.8` through `26.12` (Dec 17, 2026):
 
 ## 3. Comparison: ClickHouse OSS (`26.12`) vs. DuckDB/DuckLake vs. PostgreSQL (`19`)
 
-| Dimension | ClickHouse OSS (`26.12`) | DuckDB `2.0` + DuckLake `1.1` | PostgreSQL (`18`–`19`) |
-| :--- | :--- | :--- | :--- |
-| **License & Governance** | Apache-2.0 core; `SharedMergeTree` closed-source Cloud-only | MIT (fully open) | PostgreSQL License (fully open) |
-| **Sweet Spot** | High-concurrency real-time OLAP, logs/traces, streaming (`SELECT STREAM`), massive `QBit` vector scans | Embedded / single-node analytics, R2 lakehouse (`DuckLake`), lightweight CLI/Wasm | OLTP, ACID transactions, relational authority, moderate analytics |
-| **Object-Storage Compute Separation** | Weak in FOSS (`s3_plain_rewritable` single-writer) unless querying open Iceberg/Vortex | Native stateless compute over R2/S3 Parquet + SQL catalog | Via Neon Pageserver or external FDW/lakehouse extensions |
-| **Compression & Vectors** | Adaptive codecs (`Wallaby`, `MinLZ`, `MISA77`) + `QBit` bit-plane & RaBitQ two-stage vectors | Parquet ZSTD/ALP + `vss` HNSW | TOAST + `pgvector` / `pgvectorscale` |
-| **Edge / Wasm / Android** | Server/cluster C++ daemon (`chDB` in-process Python/C++/Rust); no Wasm/Android | Native Rust/C++/Wasm/Android embedded library | Server daemon (PGlite for Wasm) |
+| Dimension                             | ClickHouse OSS (`26.12`)                                                                               | DuckDB `2.0` + DuckLake `1.1`                                                     | PostgreSQL (`18`–`19`)                                            |
+| :------------------------------------ | :----------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| **License & Governance**              | Apache-2.0 core; `SharedMergeTree` closed-source Cloud-only                                            | MIT (fully open)                                                                  | PostgreSQL License (fully open)                                   |
+| **Sweet Spot**                        | High-concurrency real-time OLAP, logs/traces, streaming (`SELECT STREAM`), massive `QBit` vector scans | Embedded / single-node analytics, R2 lakehouse (`DuckLake`), lightweight CLI/Wasm | OLTP, ACID transactions, relational authority, moderate analytics |
+| **Object-Storage Compute Separation** | Weak in FOSS (`s3_plain_rewritable` single-writer) unless querying open Iceberg/Vortex                 | Native stateless compute over R2/S3 Parquet + SQL catalog                         | Via Neon Pageserver or external FDW/lakehouse extensions          |
+| **Compression & Vectors**             | Adaptive codecs (`Wallaby`, `MinLZ`, `MISA77`) + `QBit` bit-plane & RaBitQ two-stage vectors           | Parquet ZSTD/ALP + `vss` HNSW                                                     | TOAST + `pgvector` / `pgvectorscale`                              |
+| **Edge / Wasm / Android**             | Server/cluster C++ daemon (`chDB` in-process Python/C++/Rust); no Wasm/Android                         | Native Rust/C++/Wasm/Android embedded library                                     | Server daemon (PGlite for Wasm)                                   |
 
 ## 4. Cross-Platform, Kubernetes (Talos/LINSTOR) & Cloudflare R2 Implications
 

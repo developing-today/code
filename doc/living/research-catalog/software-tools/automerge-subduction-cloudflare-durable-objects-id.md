@@ -42,13 +42,13 @@ By December 2026, **`automerge-repo 3.0`** shipped atop **`Subduction`** and **`
 
 ### Durable Objects SQLite Storage vs. Native `redb`
 
-| Dimension | Cloudflare SQLite-Backed Durable Object | Native `redb` Server Backend | Implications for `id` |
-| :--- | :--- | :--- | :--- |
-| Max storage per unit | 10 GB per DO (Workers Paid); 5 GB account total on Free | Disk-bound (NVMe/local volume) | Shard DOs by document or workspace ID (`getByName()`), never one global DO |
-| Max entry / fragment size | 8 MB max SQLite BLOB/row (note: Nov 2026 KV-API guidance cites 2 MB; legacy KV DOs cap at 128 KiB) | Unbounded by KV cap (memory/disk bound) | Enforce `<= 500 KB`–`1 MB` Sedimentree fragment ceilings; spill large blobs to R2 |
-| Network transport | WebSocket (32 MiB max received frame) + HTTP long-poll | `subduction_hyper` / `axum` WebSocket + `iroh 1.0` QUIC | Browser/Wasm clients hit DO over WebSocket; native peers sync directly over `iroh 1.0` |
-| Compute & concurrency | 30s default CPU (configurable to 5 min); 1,000 RPS soft limit; 6 outgoing connections; shared isolates possible | Dedicated OS threads + write batching | Keep DO handlers thin (index + fragment store + relay); avoid heavy CRDT merges inside DOs |
-| Bound SQL parameters | 100 per query (`100 KB` max SQL statement) | Embedded B-tree KV API | Batch fragment lookups in chunks of `<= 90` hashes per `IN (...)` query |
+| Dimension                 | Cloudflare SQLite-Backed Durable Object                                                                         | Native `redb` Server Backend                            | Implications for `id`                                                                      |
+| :------------------------ | :-------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------ | :----------------------------------------------------------------------------------------- |
+| Max storage per unit      | 10 GB per DO (Workers Paid); 5 GB account total on Free                                                         | Disk-bound (NVMe/local volume)                          | Shard DOs by document or workspace ID (`getByName()`), never one global DO                 |
+| Max entry / fragment size | 8 MB max SQLite BLOB/row (note: Nov 2026 KV-API guidance cites 2 MB; legacy KV DOs cap at 128 KiB)              | Unbounded by KV cap (memory/disk bound)                 | Enforce `<= 500 KB`–`1 MB` Sedimentree fragment ceilings; spill large blobs to R2          |
+| Network transport         | WebSocket (32 MiB max received frame) + HTTP long-poll                                                          | `subduction_hyper` / `axum` WebSocket + `iroh 1.0` QUIC | Browser/Wasm clients hit DO over WebSocket; native peers sync directly over `iroh 1.0`     |
+| Compute & concurrency     | 30s default CPU (configurable to 5 min); 1,000 RPS soft limit; 6 outgoing connections; shared isolates possible | Dedicated OS threads + write batching                   | Keep DO handlers thin (index + fragment store + relay); avoid heavy CRDT merges inside DOs |
+| Bound SQL parameters      | 100 per query (`100 KB` max SQL statement)                                                                      | Embedded B-tree KV API                                  | Batch fragment lookups in chunks of `<= 90` hashes per `IN (...)` query                    |
 
 ### Author Masking, Rolling Signatures & Revocation Policy
 

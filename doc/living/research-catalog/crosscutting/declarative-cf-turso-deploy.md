@@ -4,7 +4,7 @@
 - **Category:** `crosscutting`
 - **Lane:** `lane-4` (`databases-authz-infra`)
 - **Tracking Issue(s):** `#20785`, `#27686`, `#8805`, `#25896`, `#4988`
-- **Related Entries:** [`../software-tools/cloudflare-workerd.md`](../software-tools/cloudflare-workerd.md), [`../software-tools/turso-libsql.md`](../software-tools/turso-libsql.md), [`../topics-concepts/version-algebra-git-tags.md`](../topics-concepts/version-algebra-git-tags.md), [`../software-tools/spiffe-spire-workload-identity.md`](../software-tools/spiffe-spire-workload-identity.md), [`../software-tools/duckdb-iceberg-lakehouse-edge.md`](../software-tools/duckdb-iceberg-lakehouse-edge.md)
+- **Related Entries:** [`../software-tools/cloudflare-workerd.md`](../software-tools/cloudflare-workerd.md), [`../software-tools/turso-libsql.md`](../software-tools/turso-libsql.md), [`../topics-concepts/version-algebra-git-tags.md`](../topics-concepts/version-algebra-git-tags.md), [`../databases-authz-infra/spiffe-spire-workload-identity-k8s-talos-2026.md`](../databases-authz-infra/spiffe-spire-workload-identity-k8s-talos-2026.md), [`../software-tools/duckdb-duckpgq-iceberg-r2-edge-analytics.md`](../software-tools/duckdb-duckpgq-iceberg-r2-edge-analytics.md)
 - **Last Updated:** `2026-12-20`
 - **Last Researched:** `2026-12-20`
 - **Next Refresh:** `2027-03-20`

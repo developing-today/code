@@ -215,9 +215,9 @@ impl TypedValue {
     /// A tuple value: [`TYPE_TUPLE`] carrying `count u64` followed by
     /// the wire encoding of each element (tag, body, length, bytes),
     /// inheriting this value's profile.
-    pub fn tuple(elements: Vec<Self>) -> Self {
+    pub fn tuple(elements: &[Self]) -> Self {
         let mut payload = (elements.len() as u64).to_be_bytes().to_vec();
-        for element in &elements {
+        for element in elements {
             element.encode_element(&mut payload);
         }
         Self {
@@ -301,6 +301,7 @@ impl TypedValue {
 
     /// The payload as UTF-8 text. Rejects any non-text tag, and
     /// rejects invalid UTF-8 rather than coercing lossily.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn as_text(&self) -> Result<&str, ValueError> {
         self.require_builtin(TYPE_TEXT, "text")?;
         std::str::from_utf8(&self.payload).map_err(|_| ValueError::InvalidUtf8)
@@ -372,6 +373,7 @@ impl TypedValue {
 
     /// Decode the canonical wire form. Validates the payload shape of
     /// recognized built-in types; any other type is preserved opaque.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode(bytes: &[u8]) -> Result<Self, ValueError> {
         let mut cursor = Cursor { bytes, pos: 0 };
         let version = cursor.byte()?;
@@ -489,6 +491,7 @@ impl TypedValue {
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn decode_type_id(cursor: &mut Cursor<'_>, profile: &str) -> Result<TypeId, ValueError> {
     let name = match cursor.byte()? {
         TAG_REGISTERED => {
@@ -511,6 +514,7 @@ fn decode_type_id(cursor: &mut Cursor<'_>, profile: &str) -> Result<TypeId, Valu
 /// Parse `count u64` followed by that many nested elements from the
 /// middle of a tuple payload. Nested elements inherit the enclosing
 /// `profile`, so only their tag, body, length and bytes appear.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn parse_elements(
     cursor: &mut Cursor<'_>,
     depth: usize,
@@ -703,6 +707,7 @@ impl<'a> Cursor<'a> {
         Ok(u64::from_be_bytes(buf))
     }
 
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn field(&mut self) -> Result<&'a [u8], ValueError> {
         let len = self.u64()?;
         if len > self.remaining() as u64 {
@@ -751,7 +756,7 @@ mod tests {
         assert!(int.is_integer());
         assert_eq!(int.payload_len(), 8);
 
-        let tuple = TypedValue::tuple(vec![null, int]);
+        let tuple = TypedValue::tuple(&[null, int]);
         assert!(tuple.is_tuple());
         assert!(tuple.is_builtin());
 

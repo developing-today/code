@@ -1,3 +1,9 @@
+//! ABI.md drift audit (2026-12-26T19:04:58Z, base 5d780b97e6da): pure safe Rust
+//! integration test for `MetaProtocolAdmission` empty `GatePolicy` allowlist;
+//! zero FFI exports, host shims, or Roc platform bindings. No drift against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! or `pkgs/id/examples/roc-stdio/platform.roc` (Refs #20792, Refs #20785).
+//!
 //! Empty GatePolicy allowlist oracle for MetaProtocolAdmission
 //! (P-ING-03, issue #10192).
 //!

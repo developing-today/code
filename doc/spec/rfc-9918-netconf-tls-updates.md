@@ -41,10 +41,10 @@ identity checks, and client identity checks. Implementations supporting TLS 1.3
 
 ### 2.2 TLS Version and Cipher Suite Requirements (Section 4)
 
-| Protocol Version | Normative Requirement | Cipher Suite Policy |
-| --- | --- | --- |
-| TLS 1.2 (RFC 5246) | **MUST** support mutually authenticated TLS 1.2 | Recommended to support cipher suites in Section 4.2 of RFC 9325; **MAY** add other TLS 1.2 cipher suites providing mutual authentication and confidentiality per RFC 6241. |
-| TLS 1.3 (RFC 9846) | **SHOULD** support mutually authenticated TLS 1.3; if implemented, **MUST** prefer negotiating TLS 1.3 over earlier versions | **REQUIRED** to support mandatory-to-implement cipher suites in Section 9.1 of RFC 9846; **MAY** add other suites providing mutual authentication and confidentiality. |
+| Protocol Version   | Normative Requirement                                                                                                        | Cipher Suite Policy                                                                                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TLS 1.2 (RFC 5246) | **MUST** support mutually authenticated TLS 1.2                                                                              | Recommended to support cipher suites in Section 4.2 of RFC 9325; **MAY** add other TLS 1.2 cipher suites providing mutual authentication and confidentiality per RFC 6241. |
+| TLS 1.3 (RFC 9846) | **SHOULD** support mutually authenticated TLS 1.3; if implemented, **MUST** prefer negotiating TLS 1.3 over earlier versions | **REQUIRED** to support mandatory-to-implement cipher suites in Section 9.1 of RFC 9846; **MAY** add other suites providing mutual authentication and confidentiality.     |
 
 ## 3. Security Considerations (Section 5)
 

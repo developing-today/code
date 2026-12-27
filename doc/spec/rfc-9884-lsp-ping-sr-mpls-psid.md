@@ -17,14 +17,14 @@ RFC 9884 defines Label Switched Path (LSP) Ping extensions (RFC 8029, RFC 8287) 
 
 RFC 9884 defines six new Target FEC Stack sub-TLVs valid in Target FEC Stack TLV (Type 1), Reverse-Path Target FEC Stack TLV (Type 16), and Reply Path TLV (Type 21):
 
-| Sub-Type | Sub-TLV Name | Value Length (octets) | Key Fields |
-| --- | --- | --- | --- |
-| `49` | SR Policy Associated PSID - IPv4 | `12` | Headend (4B), Color (4B), Endpoint (4B) |
-| `50` | SR Candidate Path Associated PSID - IPv4 | `40` | Headend (4B), Color (4B), Endpoint (4B), Protocol-Origin (1B), Reserved (3B), Originator (20B), Discriminator (4B) |
-| `51` | SR Segment List Associated PSID - IPv4 | `44` | Type 50 fields + Segment-List-ID (4B) |
-| `52` | SR Policy Associated PSID - IPv6 | `36` | Headend (16B), Color (4B), Endpoint (16B) |
-| `53` | SR Candidate Path Associated PSID - IPv6 | `64` | Headend (16B), Color (4B), Endpoint (16B), Protocol-Origin (1B), Reserved (3B), Originator (20B), Discriminator (4B) |
-| `54` | SR Segment List Associated PSID - IPv6 | `68` | Type 53 fields + Segment-List-ID (4B) |
+| Sub-Type | Sub-TLV Name                             | Value Length (octets) | Key Fields                                                                                                           |
+| -------- | ---------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `49`     | SR Policy Associated PSID - IPv4         | `12`                  | Headend (4B), Color (4B), Endpoint (4B)                                                                              |
+| `50`     | SR Candidate Path Associated PSID - IPv4 | `40`                  | Headend (4B), Color (4B), Endpoint (4B), Protocol-Origin (1B), Reserved (3B), Originator (20B), Discriminator (4B)   |
+| `51`     | SR Segment List Associated PSID - IPv4   | `44`                  | Type 50 fields + Segment-List-ID (4B)                                                                                |
+| `52`     | SR Policy Associated PSID - IPv6         | `36`                  | Headend (16B), Color (4B), Endpoint (16B)                                                                            |
+| `53`     | SR Candidate Path Associated PSID - IPv6 | `64`                  | Headend (16B), Color (4B), Endpoint (16B), Protocol-Origin (1B), Reserved (3B), Originator (20B), Discriminator (4B) |
+| `54`     | SR Segment List Associated PSID - IPv6   | `68`                  | Type 53 fields + Segment-List-ID (4B)                                                                                |
 
 ### 2.1 Field Rules and Selection Precedence
 

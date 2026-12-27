@@ -46,7 +46,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/qotd/stdio/build.sh
 From `pkgs/id/apps/qotd` inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 20 inline expect tests in core/App.roc
+roc test core/main.roc  # 24 inline expect tests in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

@@ -62,6 +62,9 @@ Model : {
     dragon_slain : U64,
     wins : U64,
     prestige : U64,
+    hints_used : U64,
+    undos_used : U64,
+    assist_debt : U64,
     events : List(Str),
     command_log : List(Str),
     notice : Str,
@@ -122,6 +125,19 @@ max_command_log = 2000
 
 max_event_log : U64
 max_event_log = 24
+
+# Assist economy: hints and undos are capped per saga and each costs
+# score. The debt is recorded on the DI1 tape itself ('hint' commands and
+# 'assist' undo markers), and reset/next carry it over, so neither undo
+# nor reset nor a snapshot restore can refund it.
+max_hints : U64
+max_hints = 20
+
+max_undos : U64
+max_undos = 20
+
+assist_cost : U64
+assist_cost = 25
 
 xp_for_next : U64 -> U64
 xp_for_next = |level| level * 40
@@ -591,6 +607,9 @@ init = |seed| {
         dragon_slain: 0,
         wins: 0,
         prestige: 0,
+        hints_used: 0,
+        undos_used: 0,
+        assist_debt: 0,
         events: ["Day 1: Arrived at the Red Dragon Inn in Redbrook."],
         command_log: [],
         notice: "Welcome to the Red Dragon Inn! Type 'forest' to hunt, 'talk' for quests, or 'help'.",
@@ -700,7 +719,7 @@ record_cmd = |m, raw_cmd| {
 
 sanitize_cmd : Str -> Str
 sanitize_cmd = |raw| {
-    bytes = List.keep_if(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| b != 58 and b != 59 and b != 10 and b != 13)
+    bytes = List.map(Str.to_utf8(RocText.lowercase(Str.trim(raw))), |b| if b == 58 or b == 59 or b == 9 or b == 10 or b == 13 { 32 } else { b })
     match Str.from_utf8(bytes) {
         Ok(s) => s
         Err(_) => ""
@@ -769,7 +788,15 @@ canonical_cmd = |raw| {
     } else if joined == "rematch" {
         "next"
     } else if verb == "go" {
-        if arg1 == "" { "go" } else { "go ${canonical_place(arg1)}" }
+        if List.len(parts) > 2 {
+            joined
+        } else if arg1 == "" {
+            "go"
+        } else {
+            "go ${canonical_place(arg1)}"
+        }
+    } else if verb == "bank" and List.len(parts) > 3 {
+        joined
     } else if verb == "bank" {
         action = match arg1 {
             "dep" => "deposit"
@@ -1038,35 +1065,138 @@ grant_loot_items = |inv, grants| {
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = canonical_cmd(raw)
-    if cmd == "" or cmd == "tick" {
+    if cmd == "" {
+        { ..m, inspect: "", notice: "Empty command. Nothing happened. Type 'help' for commands or send a Buttons label verbatim." }
+    } else if cmd == "tick" {
         m
     } else if cmd == "reset" {
-        fresh = init(m.seed)
-        { ..fresh, notice: "New adventure started at the Red Dragon Inn (seed ${m.seed.to_str()})." }
+        cmd_reset(m)
     } else if cmd == "undo" {
         cmd_undo(m)
+    } else if !arity_ok(cmd) {
+        record_cmd({ ..m, inspect: "", notice: "Too many words: '${cmd}' was not acted on. Send one command exactly as shown in Buttons/help (e.g. 'forest', 'go inn', 'bank deposit 10')." }, cmd)
     } else if List.len(m.command_log) >= max_command_log {
-        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' for a new run." }
+        { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'undo' to make room." }
     } else {
         next = dispatch(m, cmd)
         record_cmd(next, cmd)
     }
 }
 
-# Undo pops the last recorded command and replays the truncated DI1 tape
-# from init(seed). Undo itself is never recorded, so the snapshot of the
-# undone state is exactly the truncated tape and restores byte-for-byte
-# (only the notice differs, as with 'reset'). Works from terminal phases
-# too: undoing the killing blow, the deadline-crossing 'nextday', or a
-# 'next' rematch returns to the moment before it. It also shrinks a full
-# tape, so it is handled before the command-log cap check in update.
+# Extra words are never silently ignored or acted on: zero-argument
+# verbs take no arguments, 'go'/'order' take at most one, 'bank' at most
+# two. 'buy'/'equip' take an item phrase (unknown phrases get a
+# not-sold/not-in-bag notice); unknown verbs get the unknown notice.
+arity_ok : Str -> Bool
+arity_ok = |cmd| {
+    parts = List.keep_if(Str.split_on(cmd, " "), |part| part != "")
+    verb = List.first(parts) ?? ""
+    zero_arg = ["forest", "attack", "heal", "flee", "rest", "talk", "challenge", "dragon", "nextday", "next", "hint", "forage", "brew", "repair", "story", "inv", "quests", "graph", "legend", "help", "records", "reset", "undo", "tick", "assist"]
+    if List.contains(zero_arg, verb) {
+        List.len(parts) == 1
+    } else if verb == "go" or verb == "order" {
+        List.len(parts) <= 2
+    } else if verb == "bank" {
+        List.len(parts) <= 3
+    } else {
+        Bool.True
+    }
+}
+
+# Reset starts a fresh hero but preserves the saga setup: seed, wins
+# (dragon difficulty/deadline), prestige, and assist debt/caps. It is
+# recorded on the tape like 'next', so a snapshot replays it exactly and
+# undoing it returns to the pre-reset hero (at assist cost). At a full
+# tape it is refused rather than silently dropping the marker.
+cmd_reset : Model -> Model
+cmd_reset = |m| {
+    if List.len(m.command_log) >= max_command_log {
+        { ..m, inspect: "", notice: "Command tape full (${max_command_log.to_str()}); 'reset' needs room to record. Type 'undo' first." }
+    } else {
+        fresh = init(m.seed)
+        carried = {
+            ..fresh,
+            wins: m.wins,
+            prestige: m.prestige,
+            hints_used: m.hints_used,
+            undos_used: m.undos_used,
+            assist_debt: m.assist_debt,
+            command_log: m.command_log,
+            notice: "New adventure started at the Red Dragon Inn (seed ${m.seed.to_str()}, wins ${m.wins.to_str()}, prestige ${m.prestige.to_str()}, assist debt ${m.assist_debt.to_str()} carried over).",
+        }
+        record_cmd(carried, "reset")
+    }
+}
+
+# A hint names the next objective, capped at max_hints per saga and
+# costing assist_cost score each. The 'hint' command itself is on the
+# tape, so replay/restore re-charges it; undoing a hint swaps it for an
+# 'assist' marker of equal cost, so the debt is never refunded.
+cmd_hint : Model -> Model
+cmd_hint = |m| {
+    if m.hints_used >= max_hints {
+        { ..m, inspect: "", notice: "No hints left (${max_hints.to_str()} used). The GOAL line, 'help', and 'legend' still show the way." }
+    } else {
+        {
+            ..m,
+            inspect: "",
+            hints_used: m.hints_used + 1,
+            assist_debt: m.assist_debt + assist_cost,
+            notice: "${hint_text(m)} (-${assist_cost.to_str()} score; ${(max_hints - (m.hints_used + 1)).to_str()} hints left)",
+        }
+    }
+}
+
+# The 'assist' tape marker left by undo: replaying it re-charges the
+# undo cost and cap slot. Typing it by hand only ever costs the typer.
+cmd_assist : Model -> Model
+cmd_assist = |m| {
+    {
+        ..m,
+        inspect: "",
+        undos_used: m.undos_used + 1,
+        assist_debt: m.assist_debt + assist_cost,
+        notice: "Assist marker recorded (-${assist_cost.to_str()} score; undo debt cannot be refunded).",
+    }
+}
+
+last_non_assist_index : List(Str) -> Try(U64, [None])
+last_non_assist_index = |cmds| {
+    List.fold(List.map_with_index(cmds, |c, i| { c, i }), Err(None), |acc, e| {
+        if e.c == "assist" { acc } else { Ok(e.i) }
+    })
+}
+
+remove_at : List(Str), U64 -> List(Str)
+remove_at = |cmds, idx| {
+    List.map(List.keep_if(List.map_with_index(cmds, |c, i| { c, i }), |e| e.i != idx), |e| e.c)
+}
+
+can_undo : Model -> Bool
+can_undo = |m| m.undos_used < max_undos and last_non_assist_index(m.command_log) != Err(None)
+
+left_of : U64, U64 -> U64
+left_of = |used, cap| if used >= cap { 0 } else { cap - used }
+
+# Undo removes the last non-assist command from the tape, appends an
+# 'assist' marker (the undo cost/cap slot), and replays. Capped at
+# max_undos per saga; the marker stays on the tape through reset/next/
+# restore, so the debt cannot be refunded. Works from terminal phases
+# (undoing the killing blow or the fatal 'nextday') and on a full tape
+# (the marker replaces the removed command, so length is unchanged).
 cmd_undo : Model -> Model
 cmd_undo = |m| {
-    match List.last(m.command_log) {
-        Err(_) => { ..m, notice: "Nothing to undo yet. Type 'hint' for your next objective or 'help' for commands." }
-        Ok(last_cmd) => {
-            replayed = play(init(m.seed), List.drop_last(m.command_log, 1))
-            { ..replayed, notice: "Undid '${last_cmd}'. ${replayed.notice}" }
+    if m.undos_used >= max_undos {
+        { ..m, inspect: "", notice: "No undos left (${max_undos.to_str()} used, -${assist_cost.to_str()} score each). Type 'next' or 'reset' to start a new hero." }
+    } else {
+        match last_non_assist_index(m.command_log) {
+            Err(_) => { ..m, inspect: "", notice: "Nothing to undo yet. Type 'hint' for your next objective or 'help' for commands." }
+            Ok(idx) => {
+                removed = List.get(m.command_log, idx) ?? ""
+                new_log = List.append(remove_at(m.command_log, idx), "assist")
+                replayed = play(init(m.seed), new_log)
+                { ..replayed, inspect: "", notice: "Undid '${removed}' (assist debt ${replayed.assist_debt.to_str()} total; ${left_of(replayed.undos_used, max_undos).to_str()} undos left)." }
+            }
         }
     }
 }
@@ -1097,7 +1227,11 @@ dispatch = |m, cmd| {
     } else if cmd == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
     } else if cmd == "hint" {
-        { ..m, inspect: "", notice: hint_text(m) }
+        cmd_hint(m)
+    } else if cmd == "assist" {
+        # Undo markers charge even in terminal phases, where play
+        # commands are refused below.
+        cmd_assist(m)
     } else if cmd == "next" and (m.phase == "won" or m.phase == "lost") {
         cmd_next_run(m)
     } else if m.phase == "won" {
@@ -1129,8 +1263,9 @@ dispatch = |m, cmd| {
             "challenge" => cmd_challenge(base)
             "dragon" => cmd_dragon(base)
             "nextday" => cmd_nextday(base)
-            "next" => { ..base, notice: hint_text(base) }
-            "hint" => { ..base, notice: hint_text(base) }
+            "next" => cmd_hint(base)
+            "hint" => cmd_hint(base)
+            "assist" => cmd_assist(base)
             "forage" => cmd_inn_action(base, Inn.Action.Forage, "Foraged +2 wood, +1 herb.")
             "brew" => cmd_inn_action(base, Inn.Action.Batch, "Brewed a cellar batch (+4 inn coins).")
             "repair" => cmd_inn_action(base, Inn.Action.Repair, "Repaired the inn (+3 inn coins, +2 renown).")
@@ -1414,7 +1549,9 @@ cmd_heal = |m| {
             { ..after, mode: ForestFight(enc) }
         }
         MasterDuel(duel) => {
-            if tonic_count(m) == 0 {
+            if duel.challenger.health.hp >= duel.challenger.health.max_hp {
+                { ..m, notice: "You are already at full HP; tonic saved." }
+            } else if tonic_count(m) == 0 {
                 { ..m, notice: "No Red Tonics left! Buy more at the Armory." }
             } else {
                 next_inv = match Inventory.remove_item(m.inv, "tonic", 1) {
@@ -1433,7 +1570,9 @@ cmd_heal = |m| {
             }
         }
         DragonFight(fight) => {
-            if tonic_count(m) == 0 {
+            if m.hero_hp.hp >= m.hero_hp.max_hp {
+                { ..m, notice: "You are already at full HP; tonic saved." }
+            } else if tonic_count(m) == 0 {
                 { ..m, notice: "No Red Tonics left! Buy more at the Armory." }
             } else {
                 next_inv = match Inventory.remove_item(m.inv, "tonic", 1) {
@@ -1629,10 +1768,13 @@ cmd_rest = |m| {
         gold = hero_gold(m)
         if m.hero_hp.hp >= m.hero_hp.max_hp and m.hero_hp.mana >= m.hero_hp.max_mana {
             { ..m, location: Inn, notice: "You feel well rested at the Red Dragon Inn." }
+        } else if gold < inn_rest_cost and m.hero_hp.hp * 2 < m.hero_hp.max_hp {
+            # A broke hero may nap by the hearth, but only up to half HP:
+            # full recovery still costs the room (or the healer/tonics).
+            healed = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2 - m.hero_hp.hp)
+            { ..m, location: Inn, hero_hp: healed.state, notice: "Barnaby lets you nap by the hearth (+${healed.restored.to_str()} HP, up to half). A room (${inn_rest_cost.to_str()}g) restores fully." }
         } else if gold < inn_rest_cost {
-            # Allow a modest nap for free if broke
-            healed = Health.heal(m.hero_hp, m.hero_hp.max_hp / 2)
-            { ..m, location: Inn, hero_hp: healed.state, notice: "Barnaby lets you nap by the hearth (+${healed.restored.to_str()} HP)." }
+            { ..m, location: Inn, notice: "Barnaby shakes his head: the hearth nap only mends you to half HP. A room costs ${inn_rest_cost.to_str()}g (you have ${gold.to_str()}g); earn gold in the 'forest'." }
         } else {
             next_bank = match hero_pay(m.bank, "inn", inn_rest_cost, "inn room") {
                 Ok(nb) => nb
@@ -1876,8 +2018,9 @@ cmd_inn_order = |m, kind| {
 # Next Objective, Danger Warnings, Buttons, Next Run
 # ---------------------------------------------------------------------------
 
-# The single next objective, named with the exact command to type. Used by
-# the 'hint' command and printed live in the main view.
+# The single next objective, named with the exact command to type. Only
+# revealed by the paid, capped 'hint' command (cmd_hint) - the main view
+# shows the GOAL line and hint price/remaining count, not the objective.
 hint_text : Model -> Str
 hint_text = |m| {
     deadline = dragon_deadline_for(m.wins)
@@ -1982,22 +2125,31 @@ danger_line = |m| {
     } else {
         w1
     }
+    w2b = if m.phase == "in_progress" and m.hero_hp.lives <= 1 {
+        List.append(w2, "last life - one more death ends this hero")
+    } else {
+        w2
+    }
     w3 = match m.mode {
         ForestFight(enc) => {
             if Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp {
-                List.append(w2, "${enc.name}'s next hit can kill you")
+                List.append(w2b, "${enc.name}'s next hit can kill you")
             } else {
-                w2
+                w2b
             }
         }
         DragonFight(fight) => {
+            tele_w = match fight.telegraph {
+                Charging(t) => List.append(w2b, "${t.attack_name} lands in ${t.remaining_ticks.to_str()} tick(s)")
+                None => w2b
+            }
             if fight.enraged {
-                List.append(w2, "Vermithrax is ENRAGED - finish it or 'flee'")
+                List.append(tele_w, "Vermithrax is ENRAGED - finish it or 'flee'")
             } else {
-                w2
+                tele_w
             }
         }
-        _ => w2
+        _ => w2b
     }
     w4 = if m.phase == "in_progress" and m.dragon_slain == 0 and days_left <= 3 {
         List.append(w3, "Vermithrax burns Redbrook after day ${deadline.to_str()} (${days_left.to_str()} day(s) left)")
@@ -2010,11 +2162,12 @@ danger_line = |m| {
         w4
     }
     severe_mode = match m.mode {
-        DragonFight(fight) => fight.enraged
+        DragonFight(fight) => fight.enraged or fight.telegraph != None
         ForestFight(enc) => Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp
         _ => Bool.False
     }
     severe = m.phase == "lost" or
+        (m.phase == "in_progress" and m.hero_hp.lives <= 1) or
         (m.phase == "in_progress" and m.hero_hp.hp * 4 <= m.hero_hp.max_hp) or
         (m.phase == "in_progress" and m.dragon_slain == 0 and days_left <= 1) or
         severe_mode
@@ -2030,8 +2183,9 @@ danger_line = |m| {
 # Declared button row for host default-controls decks, the text box, and
 # the Quake terminal: every bracketed label is a complete command that can
 # be sent verbatim (multi-word labels included, e.g. [bank deposit 10]),
-# chosen for the current mode and location. [undo] is appended whenever
-# the tape is non-empty. The same list is exported as records "buttons"
+# chosen for the current mode and location. [undo] is appended only
+# while an undo is actually available (cap not spent, a non-assist
+# command on the tape), and [hint] drops out once hints are spent. The same list is exported as records "buttons"
 # for hosts that prefer structured controls over parsing the text row.
 buttons_list : Model -> List(Str)
 buttons_list = |m| {
@@ -2046,17 +2200,22 @@ buttons_list = |m| {
                 Inn => ["forest", "talk", "rest", "forage", "hint", "nextday"]
                 Forest => ["forest", "rest", "hint", "nextday", "help"]
                 Armory => ["buy tonic", "inv", "talk", "forest", "hint"]
-                Bank => ["bank deposit 10", "bank withdraw 10", "inv", "forest", "hint"]
+                Bank => if vault_gold(m) > 0 { ["bank deposit 10", "bank withdraw 10", "inv", "forest", "hint"] } else { ["bank deposit 10", "inv", "forest", "hint"] }
                 Healer => ["heal", "rest", "forest", "hint", "help"]
                 Master => ["challenge", "talk", "forest", "hint", "help"]
                 DragonLair => ["dragon", "forest", "rest", "hint", "help"]
             }
         }
     }
-    if List.len(m.command_log) > 0 {
-        List.append(base, "undo")
+    hinted = if m.hints_used >= max_hints {
+        List.keep_if(base, |c| c != "hint")
     } else {
         base
+    }
+    if can_undo(m) {
+        List.append(hinted, "undo")
+    } else {
+        hinted
     }
 }
 
@@ -2078,6 +2237,9 @@ cmd_next_run = |m| {
         ..fresh,
         wins: new_wins,
         prestige: m.prestige,
+        hints_used: m.hints_used,
+        undos_used: m.undos_used,
+        assist_debt: m.assist_debt,
         rng: Combat.step_seed(m.rng),
         command_log: m.command_log,
         events: append_event(fresh.events, "A new hero arrives in Redbrook (wins ${new_wins.to_str()}, prestige ${m.prestige.to_str()} carried over)."),
@@ -2127,11 +2289,11 @@ status_header = |m| {
     deadline = dragon_deadline_for(m.wins)
     days_left = if m.inn_state.day >= deadline { 0 } else { deadline - m.inn_state.day }
     goal = if m.phase == "won" {
-        "Goal: complete - type 'next' for a harder hero"
+        "GOAL: complete - type 'next' for a harder hero"
     } else if m.phase == "lost" {
-        "Goal: failed - type 'next' for a new hero"
+        "GOAL: failed - type 'next' for a new hero"
     } else {
-        "Goal: slay Vermithrax by day ${deadline.to_str()} (${days_left.to_str()} day(s) left)"
+        "GOAL: slay Vermithrax by day ${deadline.to_str()} (${days_left.to_str()} day(s) left)"
     }
     banner = "=== DRAGON INN DOOR ===  Day ${m.inn_state.day.to_str()} | ${location_name(m.location)} | Fights ${m.fights_left.to_str()}/${m.max_fights.to_str()}"
     line1 = "HP ${m.hero_hp.hp.to_str()}/${m.hero_hp.max_hp.to_str()} (Lives ${m.hero_hp.lives.to_str()}) | LVL ${m.level.to_str()} | XP ${m.xp.to_str()}/${xp_for_next(m.level).to_str()} | Slain ${m.dragon_slain.to_str()}"
@@ -2181,8 +2343,9 @@ view_main = |m| {
             map_block
         }
     }
-    hint = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | hint | next | undo | inv | quests | graph | help"
-    "${header}\n${body}\n> ${m.notice}\nNext: ${hint_text(m)}\n${button_row(m)}\n${hint}"
+    cmds_line = "Cmd: go <place> | forest | talk | rest | buy | equip | bank | challenge | dragon | nextday | hint | next | undo | inv | quests | graph | help"
+    assist_line = "Hint: type 'hint' for the next objective (${left_of(m.hints_used, max_hints).to_str()} left, -${assist_cost.to_str()} score each) | Undo: ${left_of(m.undos_used, max_undos).to_str()} left (-${assist_cost.to_str()} score each) | Assist debt ${m.assist_debt.to_str()}"
+    "${header}\n${body}\n> ${m.notice}\n${assist_line}\n${button_row(m)}\n${cmds_line}"
 }
 
 view_inventory : Model -> Str
@@ -2246,9 +2409,9 @@ view_help = |m| {
         "  forage | brew | repair | story | order <provisions|preserves|crates>",
         "  challenge               Duel Master Turgon to level up",
         "  dragon                  Face Vermithrax the Red (3-phase boss)",
-        "  hint                    Name your next objective (also printed live as Next:)",
+        "  hint                    Name your next objective (20 per saga, -25 score each)",
         "  next | rematch          After a win/loss: new hero, harder dragon (wins carry over)",
-        "  undo                    Take back the last command (replays the tape without it)",
+        "  undo                    Take back the last command (20 per saga, -25 score each; debt never refunded)",
         "  nextday | graph | legend | reset | help | records",
         button_row(m),
     ], "\n")
@@ -2313,7 +2476,14 @@ graph_triples = |m| {
 }
 
 score_of : Model -> U64
-score_of = |m| m.xp + m.dragon_slain * 1000 + m.wins * 1000 + m.level * 100 + m.kills * 10 + m.prestige
+score_of = |m| {
+    # Prestige carries across heroes, so only its first 100 points count:
+    # re-levelling a fresh hero cannot farm score. Assist debt (hints +
+    # undos) is subtracted, floored at zero.
+    prestige_pts = if m.prestige > 100 { 100 } else { m.prestige }
+    raw = m.xp + m.dragon_slain * 1000 + m.wins * 1000 + m.level * 100 + m.kills * 10 + prestige_pts
+    if raw > m.assist_debt { raw - m.assist_debt } else { 0 }
+}
 
 # Arcade grade from the live score: F at the starting 100, D/C/B as the
 # hero levels and kills, A for a dragon slaying, S for a slaying with
@@ -2375,6 +2545,9 @@ records = |m| {
         "\"dragon_slain\":${m.dragon_slain.to_str()}",
         "\"prestige\":${m.prestige.to_str()}",
         "\"wins\":${m.wins.to_str()}",
+        "\"hints_used\":${m.hints_used.to_str()}",
+        "\"undos_used\":${m.undos_used.to_str()}",
+        "\"assist_debt\":${m.assist_debt.to_str()}",
         "\"renown\":${m.inn_state.renown.to_str()}",
         "\"score\":${pts.to_str()}",
         "\"grade\":${JsonText.quote(grade_of(m))}",
@@ -2435,6 +2608,9 @@ same_model = |a, b| {
         a.dragon_slain == b.dragon_slain and
         a.wins == b.wins and
         a.prestige == b.prestige and
+        a.hints_used == b.hints_used and
+        a.undos_used == b.undos_used and
+        a.assist_debt == b.assist_debt and
         a.phase == b.phase and
         a.notice == b.notice and
         hero_gold(a) == hero_gold(b) and
@@ -2442,7 +2618,7 @@ same_model = |a, b| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (49 tests)
+# Unit & Property Expect Tests (54 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: health, inventory, currency conservation, day 1, full quota.
@@ -2746,8 +2922,8 @@ expect {
     combat_v = view(update(init(0), 1, "forest"))
     Str.contains(v, "Score 100") and
         Str.contains(v, "Renown 0/4") and
-        Str.contains(v, "Goal: slay Vermithrax by day 30") and
-        Str.contains(v, "Next: Objective:") and
+        Str.contains(v, "GOAL: slay Vermithrax by day 30") and
+        Str.contains(v, "Hint: type 'hint' for the next objective (20 left, -25 score each)") and
         Str.contains(v, "Grade F") and
         Str.contains(v, "Buttons: [forest] [talk] [rest] [forage] [hint] [nextday]") and
         Str.contains(combat_v, "Buttons: [attack] [heal] [flee] [hint] [help] [undo]")
@@ -2835,12 +3011,13 @@ expect {
     unbought = update(bought, 1, "undo")
     empty_undo = update(init(0), 1, "undo")
     fought.hero_hp.hp == 36 and undone.hero_hp.hp == 40 and
-        undone.command_log == ["talk", "forest"] and
-        snapshot(undone) == "DI1:0:2:talk;forest" and
+        undone.command_log == ["talk", "forest", "assist"] and
+        snapshot(undone) == "DI1:0:3:talk;forest;assist" and
+        undone.assist_debt == 25 and undone.undos_used == 1 and
         restore(snapshot(undone)).command_log == undone.command_log and
         restore(snapshot(undone)).hero_hp.hp == undone.hero_hp.hp and
         Str.contains(undone.notice, "Undid 'attack'") and
-        redone.hero_hp.hp == fought.hero_hp.hp and redone.command_log == fought.command_log and
+        redone.hero_hp.hp == fought.hero_hp.hp and redone.command_log == ["talk", "forest", "assist", "attack"] and redone.assist_debt == 25 and
         hero_gold(unbought) == 120 and Inventory.count_by_id(unbought.inv, "dagger") == 0 and
         Str.contains(empty_undo.notice, "Nothing to undo") and empty_undo.command_log == []
 }
@@ -2928,4 +3105,114 @@ expect {
         Str.contains(no_amount.notice, "How much?") and vault_gold(no_amount) == 0 and
         Str.contains(bad_amount.notice, "Invalid amount 'lots'") and vault_gold(bad_amount) == 0 and
         Str.contains(unknown.notice, "Nothing happened") and unknown.command_log == ["xyzzy"]
+}
+
+# 48. Extra words are rejected with a notice and never acted on (reset
+# junk does not wipe, forest/go/bank/hint/undo junk do nothing, ';'
+# cannot smuggle a second command); valid input is case-insensitive.
+expect {
+    talked = play(init(0), ["talk", "RESET JUNK"])
+    f = update(init(0), 1, "forest junk")
+    g = update(init(0), 1, "go armory junk")
+    b = update(init(0), 1, "bank deposit 10 junk")
+    h = update(init(0), 1, "hint junk")
+    u = play(init(0), ["forest", "undo junk"])
+    semi = update(init(0), 1, "forest;attack")
+    caps = play(init(0), ["GO ARMORY", "FoReSt"])
+    Quest.get_status(talked.journal, "q_forest") == Ok(Active) and
+        talked.command_log == ["talk", "reset junk"] and
+        Str.contains(talked.notice, "Too many words") and
+        f.mode == Explore and f.fights_left == 10 and
+        g.location == Inn and vault_gold(b) == 0 and hero_gold(b) == 120 and
+        h.hints_used == 0 and h.assist_debt == 0 and
+        u.mode != Explore and u.undos_used == 0 and
+        semi.mode == Explore and Str.contains(semi.notice, "Too many words") and
+        caps.location == Forest and caps.mode != Explore and caps.fights_left == 9
+}
+
+# 49. Hint/undo caps and cost: debt is charged, undoing a hint swaps it
+# for an equal-cost assist marker (no refund), reset preserves the debt,
+# and both caps refuse with a notice and drop their button.
+expect {
+    hinted = update(init(0), 1, "hint")
+    unhinted = update(hinted, 1, "undo")
+    reset = play(init(0), ["hint", "reset"])
+    unreset = update(reset, 1, "undo")
+    capped_hints = play(init(0), List.repeat("hint", 21))
+    capped_undos = play(init(0), List.concat(List.repeat("assist", 20), ["forest"]))
+    refused_undo = update(capped_undos, 1, "undo")
+    won_assist = update({ ..init(0), phase: "won" }, 1, "assist")
+    hinted.hints_used == 1 and hinted.assist_debt == 25 and score_of(hinted) == 75 and
+        unhinted.command_log == ["assist"] and unhinted.assist_debt == 25 and
+        unhinted.hints_used == 0 and unhinted.undos_used == 1 and
+        reset.assist_debt == 25 and reset.hints_used == 1 and reset.inn_state.day == 1 and
+        reset.command_log == ["hint", "reset"] and
+        unreset.hints_used == 1 and unreset.assist_debt == 50 and
+        capped_hints.hints_used == 20 and capped_hints.assist_debt == 500 and
+        score_of(capped_hints) == 0 and Str.contains(capped_hints.notice, "No hints left") and
+        !List.contains(buttons_list(capped_hints), "hint") and
+        refused_undo.mode != Explore and Str.contains(refused_undo.notice, "No undos left") and
+        !List.contains(buttons_list(capped_undos), "undo") and
+        won_assist.assist_debt == 25 and won_assist.undos_used == 1
+}
+
+# 50. Legacy alias tapes still restore (and re-charge hints), forged
+# assist markers only ever add debt, reset/next saga tapes restore
+# byte-for-byte, prestige score contribution is capped, and reset
+# preserves wins/prestige/debt setup.
+expect {
+    legacy_hint = restore("DI1:0:1:goal")
+    forged = restore("DI1:0:3:assist;assist;assist")
+    saga = play(init(7), ["talk", "hint", "reset", "forest"])
+    lost_next = play(init(0), List.concat(List.repeat("nextday", 30), ["hint", "next"]))
+    rich_prestige = { ..init(0), prestige: 1000 }
+    veteran = { ..init(0), wins: 2, prestige: 150, hints_used: 1, assist_debt: 25 }
+    veteran_reset = update(veteran, 1, "reset")
+    legacy_hint.hints_used == 1 and legacy_hint.assist_debt == 25 and
+        snapshot(legacy_hint) == "DI1:0:1:hint" and
+        forged.assist_debt == 75 and forged.undos_used == 3 and score_of(forged) == 25 and
+        same_model(restore(snapshot(saga)), saga) and
+        lost_next.phase == "in_progress" and lost_next.assist_debt == 25 and
+        lost_next.hints_used == 1 and same_model(restore(snapshot(lost_next)), lost_next) and
+        score_of(rich_prestige) == 200 and grade_of(rich_prestige) == "D" and
+        veteran_reset.wins == 2 and veteran_reset.prestige == 150 and
+        veteran_reset.assist_debt == 25 and veteran_reset.command_log == ["reset"] and
+        score_of(veteran_reset) == 2175
+}
+
+# 51. Every declared button label works verbatim from its state (no
+# unknown/too-many-words rejection), and rows are state-aware: bank
+# withdraw only with vault gold, terminal row, spent hints drop out.
+expect {
+    start = init(0)
+    fight = update(start, 1, "forest")
+    bank_empty = update(start, 1, "go bank")
+    won = { ..init(0), phase: "won", dragon_slain: 1 }
+    sendable = |from, labels| List.all(labels, |c| {
+        n = update(from, 1, c).notice
+        !Str.contains(n, "Unknown command") and !Str.contains(n, "Too many words") and !Str.contains(n, "No place")
+    })
+    sendable(start, buttons_list(start)) and
+        sendable(fight, buttons_list(fight)) and
+        buttons_list(bank_empty) == ["bank deposit 10", "inv", "forest", "hint", "undo"] and
+        buttons_list(won) == ["next", "reset", "hint", "help"] and
+        sendable(won, buttons_list(won))
+}
+
+# 52. No free full heal: the broke hearth nap mends only to half HP and
+# then refuses; a tonic at full HP in the dragon fight is not consumed;
+# last-life danger is flagged.
+expect {
+    banked = update(init(0), 1, "bank deposit 115")
+    hurt = { ..banked, hero_hp: Health.apply_damage(banked.hero_hp, 30).state }
+    napped = update(hurt, 1, "rest")
+    renapped = update(napped, 1, "rest")
+    lair = update(init(0), 1, "dragon")
+    healed_full = update(lair, 1, "heal")
+    last_life = { ..init(0), hero_hp: { ..init(0).hero_hp, lives: 1 } }
+    hero_gold(banked) == 5 and hurt.hero_hp.hp == 10 and
+        napped.hero_hp.hp == 20 and hero_gold(napped) == 5 and
+        renapped.hero_hp.hp == 20 and Str.contains(renapped.notice, "only mends you to half") and
+        tonic_count(healed_full) == 1 and Str.contains(healed_full.notice, "tonic saved") and
+        Str.contains(view(last_life), "DANGER:") and Str.contains(view(last_life), "last life")
 }

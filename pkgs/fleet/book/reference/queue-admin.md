@@ -523,3 +523,14 @@ placement load (broker coordinator /placement-load):
 owner=dezren39 cap=40 gh_running=3 gh_queued=1 claims_active=2 occupancy=6 load_read_at=2026-11-27T03:40:00Z load_source=BrokerCoordGh
 owner=developing-today cap=20 gh_running=0 gh_queued=0 claims_active=0 occupancy=0 load_read_at=- load_source=-
 ```
+
+## Broker environment variables
+
+These variables configure broker-side endpoints, secrets lookup, and sweep inputs in `fleet-queue`.
+
+| Variable                            | Default                                                        | Meaning                                                                                                                                                                                                                                                |
+| ----------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `FLEET_ALERTS_URL`                  | `http://127.0.0.1:4870/api/alerts`                             | Full URL (path included) for `needs-user` alert delivery (`needs_user::alerts_url()`). Empty or whitespace-only values fall back to the loopback default; the intake token is resolved through `fleet-secrets` as `pm-aggregator.alerts-intake-token`. |
+| `FLEET_CLOSURE_LOG`                 | `<fleet state dir>/closure-records.jsonl`                      | Path to the JSONL closure log read by the closed-bound sweep (`closed_bound::closure_log_text()`). Non-empty values override the default path; a missing file is treated as an empty log.                                                              |
+| `FLEET_ACTIONS_EXEC_APPLY_KEY_NAME` | `pm-aggregator.actions-exec-apply-key`                         | `fleet-secrets` key name for the HMAC applier key used to verify signed `/actions-exec-extend-decide` envelopes (600 s replay window, 60 s future clock-skew allowance). Non-empty values override the default secret name for key rotation.           |
+| `FLEET_ACTIONS_EXEC_JWKS_URL`       | `https://token.actions.githubusercontent.com/.well-known/jwks` | Override for the GitHub Actions OIDC JWKS endpoint cached by the broker (600 s TTL) when verifying Actions OIDC tokens.                                                                                                                                |

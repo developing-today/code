@@ -144,3 +144,16 @@ bank/tier/undo/debt/attempt off. Snapshot fields are bounds-checked
 against reachable play before any arithmetic: score by the rounds that
 can have paid it, bank by 1740 per tier, streak by rounds played, and a
 win only at round 9 with the goal met net of debt.
+## Host ABI & Platform Contracts
+
+`color-contrast-palette` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/color-contrast-palette"`, `wasm_bundle = "web/color-contrast-palette-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `App.program` via `Panel.keep_status`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text/semantic protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** (`web/main.roc` -> `App.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/color-contrast-palette`.
+- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program`): Exposes the line-mode stdio entrypoint directly from `App.stdio_program`.
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` (`core/App.roc:56-57`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

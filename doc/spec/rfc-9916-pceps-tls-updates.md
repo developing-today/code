@@ -54,12 +54,12 @@ identity verification, and failure handling.
 
 ## 3. Compliance and Audit Checklist
 
-| Check ID | Requirement | Verification Target |
-| --- | --- | --- |
-| PCEPS-9916-01 | Prefer latest supported TLS version during handshake | TLS client/server `supported_versions` negotiation order |
-| PCEPS-9916-02 | Reject or disable TLS 1.3 `early_data` (0-RTT) extension | TLS 1.3 session configuration and handshake tests |
-| PCEPS-9916-03 | Preserve RFC 8253 framing, identity, and failure rules | Existing PCEPS TLS 1.2 / TLS 1.3 interoperability suite |
-| PCEPS-9916-04 | Follow BCP 195 (RFC 9325) secure TLS configuration guidance | Cipher suite and certificate validation policy checks |
+| Check ID      | Requirement                                                 | Verification Target                                      |
+| ------------- | ----------------------------------------------------------- | -------------------------------------------------------- |
+| PCEPS-9916-01 | Prefer latest supported TLS version during handshake        | TLS client/server `supported_versions` negotiation order |
+| PCEPS-9916-02 | Reject or disable TLS 1.3 `early_data` (0-RTT) extension    | TLS 1.3 session configuration and handshake tests        |
+| PCEPS-9916-03 | Preserve RFC 8253 framing, identity, and failure rules      | Existing PCEPS TLS 1.2 / TLS 1.3 interoperability suite  |
+| PCEPS-9916-04 | Follow BCP 195 (RFC 9325) secure TLS configuration guidance | Cipher suite and certificate validation policy checks    |
 
 ## 4. Security and IANA Considerations
 

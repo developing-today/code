@@ -11,6 +11,7 @@
 ## 1. Problem Statement
 
 RFC 8928 (Address Protected Neighbor Discovery for Low-Power and Lossy Networks, AP-ND) defined the `C-flag` in the Extended Address Registration Option (EARO) flags byte to indicate that the Registration Ownership Verifier (ROVR) field contains a Crypto-ID usable for ownership proof challenges. However:
+
 1. RFC 8928 placed the `C-flag` at **bit 3** of the EARO flags byte without registering it with IANA.
 2. RFC 9685 subsequently registered the 2-bit `P-Field` (Registration Address Type Indicator / RATInd) with IANA at **bits 2..3**, creating a direct wire-level bit collision on bit 3.
 3. RFC 8928 also inconsistently expanded EARO as "Enhanced Address Registration Option" instead of "Extended Address Registration Option".
@@ -34,10 +35,12 @@ Bit:   0   1   2   3   4   5   6   7
 - **Bit 7 (`T`):** TID present flag (must be `1` for EARO).
 
 This repositioned flags byte applies identically to both:
+
 - **`NS(EARO)` (Figure 1):** Bits 16..23 carry `F` (1-bit Forwarding Flag) + `Prefix Length` (7 bits) per RFC 9926.
 - **`NA(EARO)` (Figure 2):** Bits 16..23 carry 2 reserved bits `r` + 6-bit `Status`.
 
 ### Terminology Fix
+
 Updates all occurrences in RFC 8928 from "Enhanced Address Registration Option" to **"Extended Address Registration Option (EARO)"**.
 
 ## 3. Operational, Security, and IANA Considerations (Sections 4-6)

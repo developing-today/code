@@ -29,11 +29,11 @@ When using the original `CsrAttrs` representation without the new template attri
 
 RFC 9908 defines ASN.1 module `CRITemplateModule` (`id-mod-critemplate`, OID `1.2.840.113549.1.9.16.0.82`) and registers two S/MIME Attributes OIDs under `id-aa` (`1.2.840.113549.1.9.16.2`):
 
-| Symbol | OID | Role |
-| --- | --- | --- |
-| `id-mod-critemplate` | `1.2.840.113549.1.9.16.0.82` | ASN.1 module identifier for `CRITemplateModule` |
+| Symbol                                   | OID                          | Role                                                         |
+| ---------------------------------------- | ---------------------------- | ------------------------------------------------------------ |
+| `id-mod-critemplate`                     | `1.2.840.113549.1.9.16.0.82` | ASN.1 module identifier for `CRITemplateModule`              |
 | `id-aa-certificationRequestInfoTemplate` | `1.2.840.113549.1.9.16.2.61` | Carries `CertificationRequestInfoTemplate` inside `CsrAttrs` |
-| `id-aa-extensionReqTemplate` | `1.2.840.113549.1.9.16.2.62` | Carries `ExtensionReqTemplate` inside `attributes` |
+| `id-aa-extensionReqTemplate`             | `1.2.840.113549.1.9.16.2.62` | Carries `ExtensionReqTemplate` inside `attributes`           |
 
 ### 3.1 `CertificationRequestInfoTemplate`
 

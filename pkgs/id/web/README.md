@@ -194,7 +194,7 @@ web/
 │   ├── image-browser.ts         # Image browser, image-node-view.ts, image-upload.ts
 │   ├── identity-session.ts      # Identity session, identity-refresh.ts, settings-identity.ts, capability-grants.ts
 │   ├── home.ts                  # Home page (world list, tagged documents, global chat, header-subtitle.ts)
-│   ├── navigation.ts            # SPA navigation, asset-reload.ts, server-opener.ts, tags-response.ts
+│   ├── navigation.ts            # SPA navigation, asset-reload.ts, server-opener.ts, server-switch.ts, tags-response.ts
 │   ├── sw.ts                    # Service worker, sw-policy.ts, offline-working-set.ts
 │   ├── world.ts                 # World surface (bridge client, shell-contract.ts, screen-codec.ts, phaser-scene-adapter.ts)
 │   ├── world-*.ts               # World helpers (documents-list, form, http, keyboard, seed, snapshot-store, surface, test-connect, ticket, ticket-preflight, viewport)
@@ -321,7 +321,7 @@ The `/ws/tags` endpoint provides real-time tag change notifications. Clients rec
 | `del_all`  | All tags were removed from a subject        |
 | `transfer` | Tags were moved from one subject to another |
 
-The `value` field is omitted from `Set` events when the tag has no value (key-only tags). The `ns` field indicates the namespace (`global` for the default namespace).
+The `value` field is omitted from `set` and `del` events when the tag has no value (key-only tags). The `ns` field indicates the namespace (`global` for the default namespace).
 
 ### Tags REST API
 
@@ -358,19 +358,21 @@ Query syntax: `key:` (key only), `:value` (value only), `key:value` (pair), `"li
 { "subject": "readme.md", "key": "author", "value": "Jane" }
 ```
 
+Optional fields: `value_b64` (standard base64 for binary values; mutually exclusive with `value`) and `ns` (namespace, default `global`).
+
 #### DELETE /api/tags
 
 ```json
 { "subject": "readme.md", "key": "author", "all": false }
 ```
 
-Set `"all": true` to delete all tags for the subject.
+Set `"all": true` to delete all tags for the subject, or `"all_values": true` to delete every tag with this `subject` and `key` regardless of value. Optional fields: `value` or `value_b64` (mutually exclusive, to match a specific tag value) and `ns` (namespace, default `global`).
 
 ## Scheduled CI coverage
 
 Scheduled GitHub Actions workflows covering `pkgs/id/web` and repository contract guards are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
 
-- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `push` (`main`) when watched files change (including `pkgs/id/web/src/world.ts`, `pkgs/id/contract/shell-contract.v1.json`, `pkgs/id/book/**`, and `pkgs/id/docs.nix`). It builds `.#id-docs` without deploying GitHub Pages (site deployment is handled by `mcpx-docs`).
+- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, on `pull_request` (for watched app/roster paths), and on `push` (`main`) when watched files change (including `pkgs/id/web/src/world.ts`, `pkgs/id/contract/shell-contract.v1.json`, `pkgs/id/book/**`, and `pkgs/id/docs.nix`). It builds `.#id-docs` without deploying GitHub Pages (site deployment is handled by `mcpx-docs`).
 - `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix) to execute repository guard suites under `scripts/tests/`.
 
 Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

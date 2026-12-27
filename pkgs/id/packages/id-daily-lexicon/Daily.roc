@@ -1,3 +1,9 @@
+# ABI.md drift audit (Run 117, 2026-12-27T02:03:55Z, base_sha 0be9176594cd): pure,
+# host-independent Roc library module (`Daily` puzzle grading and replay) with no
+# platform binding or FFI host surface; zero drift against
+# `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+# and `pkgs/id/examples/roc-stdio/platform.roc`.
+# Refs #20792, Refs #20785
 ## One host-independent daily puzzle with replayable, duplicate-aware feedback.
 Daily := {}.{
     Mark := [Exact, Present, Absent].{}

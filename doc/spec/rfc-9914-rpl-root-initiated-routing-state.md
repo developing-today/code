@@ -16,19 +16,19 @@ RFC 9914 enables the RPL Root (acting for an internal or external PCE) to instal
 
 ## 2. Protocol Extensions and Wire Formats (Sections 4--5 & 11)
 
-| Registry / Structure | Code / Bit | Name | Purpose |
-| --- | --- | --- | --- |
-| RPL Control Codes | `0x09` | `P-DAO-REQ` | Ingress node requests Track creation/refresh/teardown (`K`, `R` flags, `ReqLifetime`, `PDRSequence`) |
-| RPL Control Codes | `0x0A` | `PDR-ACK` | Root acknowledges Track lifecycle (`Track Lifetime`, `PDR-ACK Status` `E|R|Value`: `0` Unqualified Acceptance / `0` Unqualified Rejection / `1` Transient Failure) |
-| RPL Control Message Options | `0x0F` | `SM-VIO` | Storing Mode Via Information Option (strict hop-by-hop segment; `P-RouteID`, `Seg. Sequence`, `Seg. Lifetime`, compressed SRH-6LoRH Via Addresses) |
-| RPL Control Message Options | `0x10` | `NSM-VIO` | Non-Storing Mode Via Information Option (loose source-routed protection path installed at Track ingress; egress is implicit Target) |
-| RPL Control Message Options | `0x11` | `SIO` | Sibling Information Option (`S` same-DODAG, `B` bidirectional symmetry, `Comp.`, `Opaque`, `Step in Rank`) advertised to Root for PCE topology |
-| DAO / DAO-ACK Flags | Bit `2` / Bit `1` | `P` (Projected) | Distinguishes P-DAO and P-DAO-ACK from standard DAO/DAO-ACK |
-| DODAG Config Option Flags | Bit `0` | `D` (Projected Routes Support) | Signals Root accepts `P-DAO-REQ` for MOP 0..6 (implicit for MOP 7) |
-| RPL Option Flags (RFC 6553) | Bit `3` | `P` (Projected-Route) | Signals Track forwarding in RPI (`O`, `R`, `F`, and `SenderRank` MUST be 0 when `P=1`) |
-| 6LoRH Type (RFC 8138) | `8` (Elective & Critical) | `P-RPI-6LoRH` | Compresses RPI along P-Routes (Critical unless SRH-6LoRH controls routing) |
-| ICMPv6 Type 1 Code | `9` | `Error in P-Route` | Sent (throttled) to Root on P-Route drop/forwarding failure |
-| RPL Rejection Status | `2`, `3`, `4`, `5` | `Out of Resources`, `Error in VIO`, `Predecessor Unreachable`, `Unreachable Target` | Negative P-DAO-ACK status codes |
+| Registry / Structure        | Code / Bit                | Name                                                                                | Purpose                                                                                                                                            |
+| --------------------------- | ------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RPL Control Codes           | `0x09`                    | `P-DAO-REQ`                                                                         | Ingress node requests Track creation/refresh/teardown (`K`, `R` flags, `ReqLifetime`, `PDRSequence`)                                               |
+| RPL Control Codes           | `0x0A`                    | `PDR-ACK`                                                                           | Root acknowledges Track lifecycle (`Track Lifetime`, `PDR-ACK Status` `E                                                                           | R   | Value`: `0`Unqualified Acceptance /`0`Unqualified Rejection /`1` Transient Failure) |
+| RPL Control Message Options | `0x0F`                    | `SM-VIO`                                                                            | Storing Mode Via Information Option (strict hop-by-hop segment; `P-RouteID`, `Seg. Sequence`, `Seg. Lifetime`, compressed SRH-6LoRH Via Addresses) |
+| RPL Control Message Options | `0x10`                    | `NSM-VIO`                                                                           | Non-Storing Mode Via Information Option (loose source-routed protection path installed at Track ingress; egress is implicit Target)                |
+| RPL Control Message Options | `0x11`                    | `SIO`                                                                               | Sibling Information Option (`S` same-DODAG, `B` bidirectional symmetry, `Comp.`, `Opaque`, `Step in Rank`) advertised to Root for PCE topology     |
+| DAO / DAO-ACK Flags         | Bit `2` / Bit `1`         | `P` (Projected)                                                                     | Distinguishes P-DAO and P-DAO-ACK from standard DAO/DAO-ACK                                                                                        |
+| DODAG Config Option Flags   | Bit `0`                   | `D` (Projected Routes Support)                                                      | Signals Root accepts `P-DAO-REQ` for MOP 0..6 (implicit for MOP 7)                                                                                 |
+| RPL Option Flags (RFC 6553) | Bit `3`                   | `P` (Projected-Route)                                                               | Signals Track forwarding in RPI (`O`, `R`, `F`, and `SenderRank` MUST be 0 when `P=1`)                                                             |
+| 6LoRH Type (RFC 8138)       | `8` (Elective & Critical) | `P-RPI-6LoRH`                                                                       | Compresses RPI along P-Routes (Critical unless SRH-6LoRH controls routing)                                                                         |
+| ICMPv6 Type 1 Code          | `9`                       | `Error in P-Route`                                                                  | Sent (throttled) to Root on P-Route drop/forwarding failure                                                                                        |
+| RPL Rejection Status        | `2`, `3`, `4`, `5`        | `Out of Resources`, `Error in VIO`, `Predecessor Unreachable`, `Unreachable Target` | Negative P-DAO-ACK status codes                                                                                                                    |
 
 ## 3. Installation, Forwarding Precedence, and Loop Avoidance (Sections 3.2 & 6)
 

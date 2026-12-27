@@ -55,11 +55,11 @@ gains `challenge_*` fields; idle output is unchanged.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "docs-viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, web adapter route `/docs-viewer`):
+Declared in `app.toml` (`id = "docs-viewer"`, `name = "Docs Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/docs-viewer`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/docs-viewer-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`, verified in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:119`; 15 inline `expect` checks in `core/App.roc`)
 
 ## Checks
 

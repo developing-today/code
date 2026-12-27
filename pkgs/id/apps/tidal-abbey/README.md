@@ -28,7 +28,7 @@ Once won or flooded, move/ring/recall/hint inputs answer with the WIN/LOSE state
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "tidal-abbey"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/tidal-abbey`, `wasm_bundle = "web/tidal-abbey-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; 38 inline `expect` checks in `game/Game.roc`, covering the full WIN route, the flooded LOSE, DANGER, hint cost, aliases, invalid-input notices, next-level escalation and legacy `TA1` restore):
+Declared in `app.toml` (`id = "tidal-abbey"`, `name = "Tidal Abbey"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, route `/tidal-abbey`, `wasm_bundle = "web/tidal-abbey-web.wasm"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; `game/Game.roc:293` returns `wants = |_m| "{}"` and defines 38 inline `expect` checks covering the full WIN route, the flooded LOSE, DANGER, hint cost, aliases, invalid-input notices, next-level escalation and legacy `TA1` restore):
 
 | Platform       | Entrypoint         | Build script            | Output                     |
 | -------------- | ------------------ | ----------------------- | -------------------------- |

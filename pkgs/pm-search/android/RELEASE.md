@@ -39,3 +39,16 @@ name, never a new key under the same package.
 
 Migrating PM signing to a signer host alongside the Launchpad's is a
 recorded follow-up (#30595), not a release blocker.
+
+## Schedule & CI registry posture
+
+- **Release workflow (manual only, not scheduled):**
+  [`.github/workflows/pm-search-release.yml`](../../../.github/workflows/pm-search-release.yml)
+  declares `workflow_dispatch` only (`publish` defaults to `false`, `30 min`
+  timeout) with no `schedule` or tag-push triggers per
+  [`.github/ci-policy.md`](../../../.github/ci-policy.md).
+- **Backend schedule registry (Surface 7):** the companion `pm-search-door`
+  Worker's `*/10 * * * *` KV snapshot refresh trigger
+  ([`../worker/wrangler.toml`](../worker/wrangler.toml), `#30686`) is
+  cataloged in
+  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

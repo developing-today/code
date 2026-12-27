@@ -3740,7 +3740,10 @@ mod tests {
         let rec = resolve_portable_run_reference("developing-today/code#12345", &registry(), &gh)
             .unwrap();
         assert_eq!(rec["state"], json!("running"));
-        assert_eq!(gh.run_read_tokens.borrow().as_slice(), ["ambient-actions-read"]);
+        assert_eq!(
+            gh.run_read_tokens.borrow().as_slice(),
+            ["ambient-actions-read"]
+        );
         assert!(gh.mint_calls.borrow().is_empty());
         assert!(gh.posts.borrow().is_empty());
     }

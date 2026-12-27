@@ -27,6 +27,8 @@ Model : {
     game_patience : U64,
     game_seed : U64,
     game_hint : Bool,
+    game_debt : U64,
+    game_assisted : Bool,
     chal_status : U64,
     chal_round : U64,
     chal_level : U64,
@@ -36,6 +38,9 @@ Model : {
     chal_best : U64,
     chal_seed : U64,
     chal_hints : U64,
+    chal_debt : U64,
+    chal_assisted : Bool,
+    last_game : U64,
 }
 
 App := {}.{
@@ -68,11 +73,11 @@ App := {}.{
 app_id = "lounge"
 history_cap = 32
 max_ascii_cols = 78
-button_row = "[Challenge] [Hint] [Next] [Help]"
-ws_help = "Lounge: challenge [seed] arcade (play <seed> also works), answer|guess <number>, hint, next, restart, quit, [play] host-the-shift game ([greet] [serve] [music] [quiet] [hint]), status, example, reset, preset save|load|del <name>, preset defaults, presets, history [clear], pin a|b [seq], pin clear, compare, undo, redo, export csv|md|json|graph."
+button_row = "Buttons: [challenge] [play] [help] [status]"
+ws_help = "Lounge: challenge (optional seed) arcade, play (optional seed) also starts the challenge, answer or guess NUMBER, hint, next, restart, quit, plain play hosts a shift (greet, serve, music, quiet, hint), status, example, reset, preset save/load/del NAME, preset defaults, presets, history (optional clear), pin a/b (optional seq), pin clear, compare, undo, redo, export csv/md/json/graph. Buttons rows list exact commands you can type or tap."
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     joins: 0,
     denied: 0,
     cap: RocCap.empty,
@@ -88,8 +93,10 @@ init = |_seed| {
     game_best: 0,
     game_served: 0,
     game_patience: 0,
-    game_seed: 0,
+    game_seed: seed % 100000,
     game_hint: Bool.False,
+    game_debt: 0,
+    game_assisted: Bool.False,
     chal_status: 0,
     chal_round: 0,
     chal_level: 0,
@@ -97,8 +104,71 @@ init = |_seed| {
     chal_lives: 0,
     chal_streak: 0,
     chal_best: 0,
-    chal_seed: 0,
+    chal_seed: if seed == 0 { 42 } else { seed % 100000 },
     chal_hints: 0,
+    chal_debt: 0,
+    chal_assisted: Bool.False,
+    last_game: 0,
+}
+
+## Small numeric helpers (U64 subtraction must never underflow).
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
+clamp_u64 : U64, U64, U64 -> U64
+clamp_u64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
+
+## A replayed run (restart after seeing answers/wants) cannot grade
+## above C, so revealing an answer then restarting cannot farm an S.
+cap_grade : Str, Bool -> Str
+cap_grade = |grade, assisted|
+    if assisted and (grade == "S" or grade == "A" or grade == "B") { "C" } else { grade }
+
+game_finished : Model -> Bool
+game_finished = |m| m.game_total > 0 and m.game_round > m.game_total
+
+game_abandoned : Model -> Bool
+game_abandoned = |m| m.game_total > 0 and m.game_round == 0
+
+chal_finished : Model -> Bool
+chal_finished = |m| m.chal_status == 2 or m.chal_status == 3
+
+## State-aware button row. Every label is verbatim a typed command, so
+## the default-controls deck, the text box, and the Quake terminal all
+## drive the same commands, and button-only play can finish a game:
+## the challenge offers three answer buttons (one correct), the shift
+## offers the four guest actions.
+buttons_line : Model -> Str
+buttons_line = |m| {
+    if m.chal_status == 1 {
+        chal_choices_line(m)
+    } else if game_active(m) {
+        "Buttons: [greet] [serve] [music] [quiet] [hint] [restart] [quit]"
+    } else if chal_finished(m) and (m.last_game == 2 or !game_finished(m)) {
+        "Buttons: [next] [restart] [quit] [play] [help]"
+    } else if game_finished(m) {
+        "Buttons: [next] [play] [challenge] [quit] [help]"
+    } else if m.chal_level > 0 and m.last_game == 2 {
+        "Buttons: [challenge] [restart] [play] [help]"
+    } else if game_abandoned(m) {
+        "Buttons: [restart] [play] [challenge] [help]"
+    } else {
+        button_row
+    }
+}
+
+## Refusal feedback that keeps the current game prompt (and, via view,
+## the button row) on screen instead of silently dropping the player.
+refuse : Model, Str -> Model
+refuse = |model, msg| {
+    lines = if model.chal_status == 1 {
+        [chal_prompt(model)]
+    } else if game_active(model) {
+        [game_prompt(model)]
+    } else {
+        []
+    }
+    { ..model, workspace_view: Lines(lines), ok: Bool.False, message: msg }
 }
 
 status_input : U64, U64, Str -> Str
@@ -121,11 +191,16 @@ update = |model, _pid, ev| {
     if Str.starts_with(trimmed, "{") {
         handle_json_event(model, ev)
     } else if trimmed == "" {
-        model
+        refuse(model, "Enter a command, like challenge, play, or help.")
     } else {
         handle_text_command(model, trimmed)
     }
 }
+
+## Host events must not erase an in-progress game screen.
+keep_view : Model -> ViewMode
+keep_view = |model|
+    if model.chal_status == 1 or game_active(model) { model.workspace_view } else { Status }
 
 handle_json_event : Model, Str -> Model
 handle_json_event = |model, ev| {
@@ -142,7 +217,7 @@ handle_json_event = |model, ev| {
                     ..model,
                     joins: model.joins + 1,
                     cap: RocCap.attach(issued.session, issued.id, request),
-                    workspace_view: Status,
+                    workspace_view: keep_view(model),
                     ok: Bool.True,
                     message: "",
                 }
@@ -153,7 +228,7 @@ handle_json_event = |model, ev| {
                 {
                     ..model,
                     cap: RocCap.attach(issued.session, issued.id, request),
-                    workspace_view: Status,
+                    workspace_view: keep_view(model),
                 }
             } else if cap == "result" {
                 id = string_field(event, "id")
@@ -165,7 +240,7 @@ handle_json_event = |model, ev| {
                         ..model,
                         denied,
                         cap: RocCap.done(model.cap, id),
-                        workspace_view: Status,
+                        workspace_view: keep_view(model),
                     }
                     if ok { next } else { record_state(next, "denied") }
                 } else if answered == "time.now" {
@@ -174,7 +249,7 @@ handle_json_event = |model, ev| {
                         ..model,
                         cap: RocCap.done(model.cap, id),
                         last_now,
-                        workspace_view: Status,
+                        workspace_view: keep_view(model),
                     }
                     if ok { record_state(next, "tick") } else { next }
                 } else {
@@ -188,11 +263,12 @@ handle_json_event = |model, ev| {
 }
 
 
-## Host-the-shift game: 10 guests arrive one at a time, each wanting one
+## Host-the-shift game: guests arrive one at a time, each wanting one
 ## of greet / serve / music / quiet (clued by their line). Match it for
 ## 100 + streak bonus; a miss costs patience (3 misses end the shift
-## early). [hint] names the want for 25. Score 600+ wins; [next] is a
-## busier 12-guest shift.
+## early). hint names the want for 25 (unpaid cost becomes hint debt,
+## never free). Scoring 60+ per guest wins, S-F grade; next escalates
+## 10 -> 12 -> 14 -> 16 guests with the target rising to match.
 guest_names : List(Str)
 guest_names = ["Ada", "Bo", "Cy", "Dee", "Eli", "Fay", "Gil", "Hal", "Ida", "Jay", "Kim", "Lou"]
 
@@ -211,61 +287,126 @@ game_active : Model -> Bool
 game_active = |m| m.game_round >= 1 and m.game_round <= m.game_total
 
 guest_want : Model -> U64
-guest_want = |m| (m.game_seed * 31 + m.game_round * 17 + m.game_round * m.game_round * 7) % 4
+guest_want = |m| ((m.game_seed % 100000) * 31 + m.game_round * 17 + m.game_round * m.game_round * 7) % 4
 
 guest_name : Model -> Str
-guest_name = |m| List.get(guest_names, (m.game_seed + m.game_round * 5) % List.len(guest_names)) ?? "Guest"
+guest_name = |m| List.get(guest_names, ((m.game_seed % 100000) + m.game_round * 5) % List.len(guest_names)) ?? "Guest"
 
-game_grade : U64 -> Str
-game_grade = |score| if score >= 1200 { "S" } else if score >= 900 { "A" } else if score >= 600 { "B" } else if score >= 350 { "C" } else { "D" }
+game_target : U64 -> U64
+game_target = |total| total * 60
+
+game_max_score : U64 -> U64
+game_max_score = |total| total * 100 + 25 * total * (if total == 0 { 0 } else { total - 1 }) / 2
+
+game_grade : U64, U64, Bool -> Str
+game_grade = |score, total, assisted| {
+    grade = if score >= total * 120 {
+        "S"
+    } else if score >= total * 90 {
+        "A"
+    } else if score >= total * 60 {
+        "B"
+    } else if score >= total * 35 {
+        "C"
+    } else if score >= total * 20 {
+        "D"
+    } else {
+        "F"
+    }
+    cap_grade(grade, assisted)
+}
+
+game_final_line : Model -> Str
+game_final_line = |m| {
+    result = if m.game_score >= game_target(m.game_total) { "SHIFT WON" } else { "SHIFT LOST" }
+    replay = if m.game_assisted { " Replay: grade capped at C." } else { "" }
+    "${result}: score ${m.game_score.to_str()} grade ${game_grade(m.game_score, m.game_total, m.game_assisted)}, ${m.game_served.to_str()} delighted, best streak ${m.game_best.to_str()}.${replay}"
+}
 
 game_prompt : Model -> Str
 game_prompt = |m| {
     clue = List.get(guest_clues, guest_want(m)) ?? ""
     hint = if m.game_hint { " Hint: they want ${List.get(want_names, guest_want(m)) ?? ""}." } else { "" }
-    danger = if m.game_patience == 1 { " DANGER: one more miss ends the shift." } else { "" }
-    "SHIFT guest ${m.game_round.to_str()}/${m.game_total.to_str()} score ${m.game_score.to_str()} streak ${m.game_streak.to_str()} patience ${m.game_patience.to_str()} (600 wins).\n${guest_name(m)} ${clue}.${hint}${danger}\n[greet] [serve] [music] [quiet] [hint]\n${button_row}"
+    danger = if m.game_patience == 1 {
+        "DANGER: one more miss ends the shift now!"
+    } else {
+        "DANGER: a miss costs 1 patience; at 0 the shift ends early."
+    }
+    debt = if m.game_debt > 0 { " hint-debt ${m.game_debt.to_str()}" } else { "" }
+    "SHIFT guest ${m.game_round.to_str()}/${m.game_total.to_str()} score ${m.game_score.to_str()} streak ${m.game_streak.to_str()} patience ${m.game_patience.to_str()}${debt}\nGOAL: score ${game_target(m.game_total).to_str()}+ by matching each guest's want.\n${danger}\n${guest_name(m)} ${clue}.${hint}\n${buttons_line(m)}"
 }
 
-start_game : Model -> Model
-start_game = |model| {
-    busier = model.game_total >= 10 and model.game_round > model.game_total
-    total = if busier { 12 } else { 10 }
-    seed = model.game_seed + model.joins + model.game_score + 3
-    ready = { ..model, game_round: 1, game_total: total, game_score: 0, game_streak: 0, game_best: 0, game_served: 0, game_patience: 3, game_seed: seed, game_hint: Bool.False, ok: Bool.True }
-    { ..ready, workspace_view: Lines([game_prompt(ready)]), message: "Shift started: read each guest and pick what they want." }
+start_game : Model, U64, U64, Bool -> Model
+start_game = |model, total, seed, assisted| {
+    ready = { ..model, game_round: 1, game_total: total, game_score: 0, game_streak: 0, game_best: 0, game_served: 0, game_patience: 3, game_seed: seed % 100000, game_hint: Bool.False, game_debt: 0, game_assisted: assisted, last_game: 1, ok: Bool.True }
+    { ..ready, workspace_view: Lines([game_prompt(ready)]), message: "Shift started: ${total.to_str()} guests, score ${game_target(total).to_str()}+ to win. Read each guest and pick what they want." }
 }
+
+game_seed_next : Model, U64 -> U64
+game_seed_next = |model, salt|
+    (model.game_seed % 100000 + model.joins % 100000 + model.game_score % 100000 + salt) % 100000
+
+play_cmd : Model -> Model
+play_cmd = |model| {
+    if model.chal_status == 1 {
+        refuse(model, "A challenge is running. Answer it, or quit before hosting a shift.")
+    } else if game_active(model) {
+        refuse(model, "A shift is already running. Serve the guest, restart it, or quit first.")
+    } else {
+        start_game(model, 10, game_seed_next(model, 3), Bool.False)
+    }
+}
+
+game_progress : Model -> Bool
+game_progress = |m|
+    m.game_round > 1 or m.game_served > 0 or m.game_patience < 3 or m.game_debt > 0 or m.game_hint or game_finished(m)
+
+restart_game : Model -> Model
+restart_game = |model|
+    start_game(model, model.game_total, model.game_seed, model.game_assisted or game_progress(model))
 
 game_hint_cmd : Model -> Model
 game_hint_cmd = |model| {
     if !game_active(model) {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter play to start a shift first." }
+        refuse(model, "No shift running. Enter play to host one, or challenge for the arcade run.")
     } else if model.game_hint {
-        { ..model, workspace_view: Lines([game_prompt(model)]), ok: Bool.True, message: "" }
+        { ..model, workspace_view: Lines([game_prompt(model)]), ok: Bool.True, message: "Hint already shown for this guest (no extra charge)." }
     } else {
-        next = { ..model, game_hint: Bool.True, game_score: if model.game_score >= 25 { model.game_score - 25 } else { 0 } }
-        { ..next, workspace_view: Lines([game_prompt(next)]), ok: Bool.True, message: "Hint (-25)." }
+        # Hints are never free: any part the score cannot pay becomes
+        # hint debt, repaid out of the next points earned.
+        paid = min_u64(model.game_score, 25)
+        unpaid = 25 - paid
+        next = { ..model, game_hint: Bool.True, game_score: model.game_score - paid, game_debt: model.game_debt + unpaid }
+        note = if unpaid > 0 { " (${unpaid.to_str()} added to hint debt)" } else { "" }
+        { ..next, workspace_view: Lines([game_prompt(next)]), ok: Bool.True, message: "Hint (-25)${note}." }
     }
 }
 
 serve_guest : Model, U64 -> Model
 serve_guest = |model, action| {
     if !game_active(model) {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter play to start a shift first." }
+        if model.chal_status == 1 {
+            refuse(model, "A challenge is running: answer with a number, or quit before hosting a shift.")
+        } else {
+            refuse(model, "No shift running. Enter play to host one first.")
+        }
     } else {
         want = guest_want(model)
         hit = action == want
         streak = if hit { model.game_streak + 1 } else { 0 }
         points = if hit { 100 + model.game_streak * 25 } else { 0 }
+        repay = min_u64(model.game_debt, points)
         patience = if hit { model.game_patience } else if model.game_patience > 0 { model.game_patience - 1 } else { 0 }
         verdict = if hit {
-            "${guest_name(model)} is delighted (+${points.to_str()})."
+            repaid = if repay > 0 { " (hint debt repaid ${repay.to_str()})" } else { "" }
+            "${guest_name(model)} is delighted (+${points.to_str()})${repaid}."
         } else {
             "${guest_name(model)} wanted ${List.get(want_names, want) ?? ""}; patience drops to ${patience.to_str()}."
         }
         advanced = {
             ..model,
-            game_score: model.game_score + points,
+            game_score: model.game_score + points - repay,
+            game_debt: model.game_debt - repay,
             game_streak: streak,
             game_best: if streak > model.game_best { streak } else { model.game_best },
             game_served: model.game_served + (if hit { 1 } else { 0 }),
@@ -274,29 +415,31 @@ serve_guest = |model, action| {
             ok: Bool.True,
         }
         if patience == 0 or model.game_round >= model.game_total {
-            done = { ..advanced, game_round: model.game_total + 1 }
-            result = if done.game_score >= 600 { "SHIFT WON" } else { "SHIFT LOST" }
-            { ..done, workspace_view: Lines([verdict, "${result}: score ${done.game_score.to_str()} grade ${game_grade(done.game_score)}, ${done.game_served.to_str()} delighted, best streak ${done.game_best.to_str()}.", "[next] busier shift [play] new shift"]), message: "" }
+            done = { ..advanced, game_round: model.game_total + 1, last_game: 1 }
+            { ..done, workspace_view: Lines([verdict, game_final_line(done), buttons_line(done)]), message: "" }
         } else {
             ready = { ..advanced, game_round: model.game_round + 1 }
-            { ..ready, workspace_view: Lines(["${verdict}", game_prompt(ready)]), message: "" }
+            { ..ready, workspace_view: Lines([verdict, game_prompt(ready)]), message: "" }
         }
     }
 }
 
 ## Arcade challenge: 6 escalating lounge-arithmetic rounds (joins, denied
 ## greetings, snacks, 5-second clock ticks, hosts, final rush), fully
-## deterministic from the seed (default 42). Finish all 6 rounds before
-## 3 lives run out to WIN; a wrong answer names both answers, costs a
-## life, and advances. Points escalate 100/150/200/250/300/400 plus
-## 25 per current streak (perfect run: 1775). Hints escalate in cost
-## and detail: 30 (operation), 60 (formula), 120 (answer range).
-## chal_status: 0 idle, 1 running, 2 won, 3 game over. [next] after a
-## finished run starts the next level (bigger numbers, +50/round);
-## [restart] replays the same seed/level; [quit] leaves the challenge.
-## Plain [play] stays the host-the-shift game above; [play <seed>] is
-## the challenge alias, and hint/next dispatch here only while a
-## challenge is running or finished, preserving the shift commands.
+## deterministic from the seed (host/init seed, else 42). Finish all 6
+## rounds before 3 lives run out to WIN; a wrong answer names both
+## answers, costs a life, and advances. Points escalate by round plus
+## 25 per current streak; final S-F grade. Hints escalate in cost and
+## detail (operation, formula, answer range) and are never free:
+## unpaid cost becomes hint debt repaid from later points.
+## chal_status: 0 idle, 1 running, 2 won, 3 game over. next after a
+## finished run starts the next level (bigger numbers, +50/round, cap
+## level 20); restart replays the same seed/level but a replay after
+## seeing answers grades at most C; quit leaves, preserving setup for
+## restart. Plain play stays the host-the-shift game; play with a seed
+## is the challenge alias. The two games refuse to start over each
+## other, and every screen carries a state-aware Buttons row whose
+## labels are exactly typed commands.
 chal_total : U64
 chal_total = 6
 
@@ -310,14 +453,17 @@ chal_ops = [
     "guests times snacks each, plus the staff snacks",
 ]
 
+chal_max_level : U64
+chal_max_level = 20
+
 chal_level_extra : Model -> U64
-chal_level_extra = |m| if m.chal_level == 0 { 0 } else { m.chal_level - 1 }
+chal_level_extra = |m| if m.chal_level == 0 { 0 } else { min_u64(m.chal_level, chal_max_level) - 1 }
 
 chal_a : Model -> U64
-chal_a = |m| 3 + ((m.chal_seed * 7 + m.chal_round * 11 + m.chal_round * m.chal_round * 3 + m.chal_level * 5) % 10) + chal_level_extra(m) * 2
+chal_a = |m| 3 + (((m.chal_seed % 100000) * 7 + m.chal_round * 11 + m.chal_round * m.chal_round * 3 + m.chal_level * 5) % 10) + chal_level_extra(m) * 2
 
 chal_b : Model -> U64
-chal_b = |m| 2 + ((m.chal_seed * 3 + m.chal_round * 7 + m.chal_round * m.chal_round * 5 + m.chal_level * 2) % 8) + chal_level_extra(m)
+chal_b = |m| 2 + (((m.chal_seed % 100000) * 3 + m.chal_round * 7 + m.chal_round * m.chal_round * 5 + m.chal_level * 2) % 8) + chal_level_extra(m)
 
 chal_answer_value : Model -> U64
 chal_answer_value = |m| {
@@ -378,48 +524,142 @@ chal_hint_text = |m| {
     }
 }
 
-chal_prompt : Model -> Str
-chal_prompt = |m| {
-    danger = if m.chal_lives == 1 { "\nDANGER: one life left - one more wrong answer ends the run!" } else { "" }
-    "CHALLENGE level ${m.chal_level.to_str()} round ${m.chal_round.to_str()}/${chal_total.to_str()} score ${m.chal_score.to_str()} lives ${m.chal_lives.to_str()} streak ${m.chal_streak.to_str()}\nGoal: finish ${chal_total.to_str()} rounds before your lives run out.\n${chal_question(m)}${danger}${chal_hint_text(m)}\nanswer <number> (or guess <number>); hint costs 30, then 60, then 120.\n${button_row}"
+chal_max_score : U64 -> U64
+chal_max_score = |level|
+    if level == 0 { 0 } else { 1775 + (min_u64(level, chal_max_level) - 1) * 300 }
+
+chal_grade : U64, U64, Bool -> Str
+chal_grade = |score, level, assisted| {
+    best = chal_max_score(level)
+    grade = if best > 0 and score * 100 >= best * 90 {
+        "S"
+    } else if best > 0 and score * 100 >= best * 75 {
+        "A"
+    } else if best > 0 and score * 100 >= best * 60 {
+        "B"
+    } else if best > 0 and score * 100 >= best * 45 {
+        "C"
+    } else if best > 0 and score * 100 >= best * 30 {
+        "D"
+    } else {
+        "F"
+    }
+    cap_grade(grade, assisted)
 }
 
-start_challenge : Model, U64, U64 -> Model
-start_challenge = |model, seed, level| {
+chal_final_line : Model -> Str
+chal_final_line = |m| {
+    replay = if m.chal_assisted { " Replay: grade capped at C." } else { "" }
+    grade = chal_grade(m.chal_score, m.chal_level, m.chal_assisted)
+    if m.chal_status == 2 {
+        "WIN: challenge complete! Final score ${m.chal_score.to_str()} grade ${grade}, lives left ${m.chal_lives.to_str()}, best streak ${m.chal_best.to_str()}.${replay}"
+    } else {
+        "GAME OVER: out of lives on round ${m.chal_round.to_str()}/${chal_total.to_str()}. Final score ${m.chal_score.to_str()} grade ${grade}, best streak ${m.chal_best.to_str()}.${replay}"
+    }
+}
+
+## Three answer buttons for button-only play: the correct answer plus
+## two near misses, rotated by seed/round so the slot is not fixed.
+chal_choices_line : Model -> Str
+chal_choices_line = |m| {
+    ans = chal_answer_value(m)
+    delta = 1 + (((m.chal_seed % 100000) * 3 + m.chal_round * 7) % 9)
+    low = if ans > delta { ans - delta } else { ans + delta + 3 }
+    high = ans + delta + 2
+    match ((m.chal_seed % 100000) + m.chal_round) % 3 {
+        0 => "Buttons: [answer ${ans.to_str()}] [answer ${low.to_str()}] [answer ${high.to_str()}] [hint] [restart] [quit]"
+        1 => "Buttons: [answer ${low.to_str()}] [answer ${ans.to_str()}] [answer ${high.to_str()}] [hint] [restart] [quit]"
+        _ => "Buttons: [answer ${low.to_str()}] [answer ${high.to_str()}] [answer ${ans.to_str()}] [hint] [restart] [quit]"
+    }
+}
+
+chal_prompt : Model -> Str
+chal_prompt = |m| {
+    danger = if m.chal_lives == 1 {
+        "DANGER: one life left - one more wrong answer ends the run!"
+    } else {
+        "DANGER: a wrong answer costs 1 of your 3 lives."
+    }
+    debt = if m.chal_debt > 0 { " hint-debt ${m.chal_debt.to_str()}" } else { "" }
+    "CHALLENGE level ${m.chal_level.to_str()} round ${m.chal_round.to_str()}/${chal_total.to_str()} score ${m.chal_score.to_str()} lives ${m.chal_lives.to_str()} streak ${m.chal_streak.to_str()}${debt}\nGOAL: finish ${chal_total.to_str()} rounds before your lives run out.\n${danger}\n${chal_question(m)}${chal_hint_text(m)}\nanswer <number> or guess <number>; hint costs 30, then 60, then 120.\n${buttons_line(m)}"
+}
+
+start_challenge : Model, U64, U64, Bool -> Model
+start_challenge = |model, seed, level, assisted| {
+    capped_level = clamp_u64(level, 1, chal_max_level)
     ready = {
         ..model,
         chal_status: 1,
         chal_round: 1,
-        chal_level: if level == 0 { 1 } else { level },
+        chal_level: capped_level,
         chal_score: 0,
         chal_lives: 3,
         chal_streak: 0,
         chal_best: 0,
         chal_seed: seed % 100000,
         chal_hints: 0,
+        chal_debt: 0,
+        chal_assisted: assisted,
+        last_game: 2,
         ok: Bool.True,
     }
-    { ..ready, workspace_view: Lines([chal_prompt(ready)]), message: "Challenge started: finish ${chal_total.to_str()} rounds before your 3 lives run out." }
+    max_note = if level > chal_max_level { " Max level reached: same size, new seed." } else { "" }
+    { ..ready, workspace_view: Lines([chal_prompt(ready)]), message: "Challenge started (seed ${ready.chal_seed.to_str()}, level ${capped_level.to_str()}): finish ${chal_total.to_str()} rounds before your 3 lives run out.${max_note}" }
+}
+
+challenge_guard : Model -> [Clear, Blocked(Model)]
+challenge_guard = |model| {
+    if model.chal_status == 1 {
+        Blocked(refuse(model, "A challenge is already running. Answer it, restart it, or quit first."))
+    } else if game_active(model) {
+        Blocked(refuse(model, "A shift is running. Serve the guest, or quit before starting a challenge."))
+    } else {
+        Clear
+    }
+}
+
+challenge_default_cmd : Model -> Model
+challenge_default_cmd = |model| match challenge_guard(model) {
+    Blocked(blocked) => blocked
+    Clear => {
+        # First run uses the host/init seed (42 when none was given);
+        # a fresh challenge after a run gets a new seed so memorised
+        # answers cannot be farmed at level 1. Use next to escalate,
+        # or restart to replay the same seed/level as a capped replay.
+        seed = if model.chal_level == 0 {
+            if model.chal_seed == 0 { 42 } else { model.chal_seed }
+        } else {
+            (model.chal_seed + 101) % 100000
+        }
+        start_challenge(model, seed, 1, Bool.False)
+    }
 }
 
 start_challenge_cmd : Model, Str -> Model
-start_challenge_cmd = |model, seed_str| match U64.from_str(seed_str) {
-    Ok(seed) => start_challenge(model, seed, 1)
-    Err(_) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: challenge [seed] with a whole-number seed, like challenge 42." }
+start_challenge_cmd = |model, seed_str| match challenge_guard(model) {
+    Blocked(blocked) => blocked
+    Clear => match U64.from_str(seed_str) {
+        Ok(seed) => start_challenge(model, seed, 1, Bool.False)
+        Err(_) => refuse(model, "Use: challenge with an optional whole-number seed, like challenge 42.")
+    }
 }
 
 chal_hint_cmd : Model -> Model
 chal_hint_cmd = |model| {
     if model.chal_hints >= 3 {
-        { ..model, workspace_view: Lines([chal_prompt(model)]), ok: Bool.True, message: "No more hints this round." }
+        refuse(model, "No more hints this round. Pick an answer button or type answer <number>.")
     } else {
         cost = match model.chal_hints {
             0 => 30
             1 => 60
             _ => 120
         }
-        next = { ..model, chal_hints: model.chal_hints + 1, chal_score: if model.chal_score >= cost { model.chal_score - cost } else { 0 } }
-        { ..next, workspace_view: Lines([chal_prompt(next)]), ok: Bool.True, message: "Hint ${next.chal_hints.to_str()} (-${cost.to_str()})." }
+        # Never free: unpaid hint cost becomes debt repaid from points.
+        paid = min_u64(model.chal_score, cost)
+        unpaid = cost - paid
+        next = { ..model, chal_hints: model.chal_hints + 1, chal_score: model.chal_score - paid, chal_debt: model.chal_debt + unpaid }
+        note = if unpaid > 0 { " (${unpaid.to_str()} added to hint debt)" } else { "" }
+        { ..next, workspace_view: Lines([chal_prompt(next)]), ok: Bool.True, message: "Hint ${next.chal_hints.to_str()} (-${cost.to_str()})${note}." }
     }
 }
 
@@ -433,27 +673,40 @@ chal_base_points = |round| match round {
     _ => 400
 }
 
+chal_answer_usage : Model -> Model
+chal_answer_usage = |model|
+    refuse(model, "Use: answer <number> with one whole number, like answer 12.")
+
 chal_answer_cmd : Model, Str -> Model
 chal_answer_cmd = |model, value_str| {
     if model.chal_status != 1 {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "No challenge running. Enter challenge to start one." }
+        if game_active(model) {
+            refuse(model, "A shift is running: pick greet, serve, music, or quiet, or quit first.")
+        } else if chal_finished(model) {
+            refuse(model, "That challenge is finished. Enter next for a harder level, restart to replay it, or quit.")
+        } else {
+            refuse(model, "No challenge running. Enter challenge to start one.")
+        }
     } else {
         match U64.from_str(value_str) {
-            Err(_) => { ..model, workspace_view: Lines([chal_prompt(model)]), ok: Bool.False, message: "Answer with a whole number, like answer 12." }
+            Err(_) => refuse(model, "Answer with one whole number (0 or more), like answer 12. No life lost.")
             Ok(value) => {
                 correct = chal_answer_value(model)
                 hit = value == correct
                 points = if hit { chal_base_points(model.chal_round) + chal_level_extra(model) * 50 + model.chal_streak * 25 } else { 0 }
+                repay = min_u64(model.chal_debt, points)
                 streak = if hit { model.chal_streak + 1 } else { 0 }
                 lives = if hit { model.chal_lives } else if model.chal_lives > 0 { model.chal_lives - 1 } else { 0 }
                 verdict = if hit {
-                    "Correct: ${value.to_str()} (+${points.to_str()} points)."
+                    repaid = if repay > 0 { " (hint debt repaid ${repay.to_str()})" } else { "" }
+                    "Correct: ${value.to_str()} (+${points.to_str()} points)${repaid}."
                 } else {
                     "Wrong: you answered ${value.to_str()}; correct answer was ${correct.to_str()}. Lives left: ${lives.to_str()}."
                 }
                 advanced = {
                     ..model,
-                    chal_score: model.chal_score + points,
+                    chal_score: model.chal_score + points - repay,
+                    chal_debt: model.chal_debt - repay,
                     chal_lives: lives,
                     chal_streak: streak,
                     chal_best: if streak > model.chal_best { streak } else { model.chal_best },
@@ -461,11 +714,11 @@ chal_answer_cmd = |model, value_str| {
                     ok: Bool.True,
                 }
                 if lives == 0 {
-                    done = { ..advanced, chal_status: 3 }
-                    { ..done, workspace_view: Lines([verdict, "GAME OVER: out of lives on round ${done.chal_round.to_str()}/${chal_total.to_str()}. Final score ${done.chal_score.to_str()}, best streak ${done.chal_best.to_str()}.", "[next] harder level [restart] same seed [quit] leave", button_row]), message: "" }
+                    done = { ..advanced, chal_status: 3, last_game: 2 }
+                    { ..done, workspace_view: Lines([verdict, chal_final_line(done), buttons_line(done)]), message: "" }
                 } else if model.chal_round >= chal_total {
-                    done = { ..advanced, chal_status: 2 }
-                    { ..done, workspace_view: Lines([verdict, "WIN: challenge complete! Final score ${done.chal_score.to_str()}, lives left ${done.chal_lives.to_str()}, best streak ${done.chal_best.to_str()}.", "[next] harder level [restart] same seed [quit] leave", button_row]), message: "" }
+                    done = { ..advanced, chal_status: 2, last_game: 2 }
+                    { ..done, workspace_view: Lines([verdict, chal_final_line(done), buttons_line(done)]), message: "" }
                 } else {
                     ready = { ..advanced, chal_round: model.chal_round + 1 }
                     { ..ready, workspace_view: Lines([verdict, chal_prompt(ready)]), message: "" }
@@ -479,102 +732,213 @@ hint_cmd : Model -> Model
 hint_cmd = |model| {
     if model.chal_status == 1 {
         chal_hint_cmd(model)
-    } else if model.chal_status != 0 and !game_active(model) {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Challenge finished. Enter next for a harder level, restart, or quit." }
-    } else {
+    } else if game_active(model) {
         game_hint_cmd(model)
+    } else if chal_finished(model) {
+        refuse(model, "Challenge finished. Enter next for a harder level, restart to replay, or quit.")
+    } else if game_finished(model) or game_abandoned(model) {
+        refuse(model, "Shift over. Enter next for a busier shift, restart to replay, or play for a fresh one.")
+    } else {
+        refuse(model, "Nothing to hint yet. Enter challenge or play to start a game.")
     }
 }
 
 next_cmd : Model -> Model
 next_cmd = |model| {
-    if model.chal_status == 2 or model.chal_status == 3 {
-        start_challenge(model, model.chal_seed + 101, model.chal_level + 1)
-    } else if model.chal_status == 1 {
-        { ..model, workspace_view: Lines([chal_prompt(model)]), ok: Bool.False, message: "Finish this challenge first, or quit to leave it." }
-    } else if model.game_round > model.game_total and model.game_total > 0 {
-        start_game(model)
+    if model.chal_status == 1 {
+        refuse(model, "Finish this challenge first, or quit to leave it.")
+    } else if game_active(model) {
+        refuse(model, "Finish this shift first, or quit to leave it.")
+    } else if chal_finished(model) and (model.last_game == 2 or !game_finished(model)) {
+        start_challenge(model, model.chal_seed + 101, model.chal_level + 1, Bool.False)
+    } else if game_finished(model) {
+        # Escalate: 10 -> 12 -> 14 -> 16 guests, target rises with size.
+        start_game(model, min_u64(model.game_total + 2, 16), game_seed_next(model, 7), Bool.False)
+    } else if game_abandoned(model) {
+        refuse(model, "That shift was left unfinished. Enter restart to replay it or play for a fresh shift.")
     } else {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Finish the shift first, or enter play to start one." }
+        refuse(model, "Nothing to advance yet. Enter challenge or play to start a game.")
     }
 }
 
+chal_progress : Model -> Bool
+chal_progress = |m|
+    m.chal_round > 1 or m.chal_score > 0 or m.chal_lives < 3 or m.chal_hints > 0 or m.chal_debt > 0 or chal_finished(m)
+
+restart_challenge : Model -> Model
+restart_challenge = |model|
+    start_challenge(model, model.chal_seed, model.chal_level, model.chal_assisted or chal_progress(model))
+
 restart_cmd : Model -> Model
 restart_cmd = |model| {
-    if model.chal_status != 0 {
-        start_challenge(model, model.chal_seed, model.chal_level)
+    if model.chal_status == 1 {
+        restart_challenge(model)
+    } else if game_active(model) {
+        restart_game(model)
+    } else if model.last_game == 2 and model.chal_level > 0 {
+        restart_challenge(model)
+    } else if model.last_game == 1 and model.game_total > 0 {
+        restart_game(model)
+    } else if model.chal_level > 0 {
+        restart_challenge(model)
+    } else if model.game_total > 0 {
+        restart_game(model)
     } else {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "No challenge to restart. Enter challenge to start one." }
+        refuse(model, "Nothing to restart. Enter challenge or play to start a game.")
     }
 }
 
 quit_cmd : Model -> Model
 quit_cmd = |model| {
-    if model.chal_status != 0 {
-        { ..model, chal_status: 0, chal_round: 0, chal_hints: 0, workspace_view: Status, ok: Bool.True, message: "Left the challenge. Score was ${model.chal_score.to_str()}." }
+    if model.chal_status == 1 {
+        { ..model, chal_status: 0, chal_round: 0, chal_hints: 0, chal_assisted: model.chal_assisted or chal_progress(model), workspace_view: Lines([]), ok: Bool.True, message: "Left the challenge. Score was ${model.chal_score.to_str()}. Restart replays seed ${model.chal_seed.to_str()} level ${model.chal_level.to_str()}." }
     } else if game_active(model) {
-        { ..model, game_round: model.game_total + 1, workspace_view: Status, ok: Bool.True, message: "Left the shift." }
+        { ..model, game_round: 0, game_hint: Bool.False, game_assisted: model.game_assisted or game_progress(model), workspace_view: Lines([]), ok: Bool.True, message: "Left the shift. Score was ${model.game_score.to_str()}. Restart replays the same shift; play starts a fresh one." }
+    } else if chal_finished(model) and (model.last_game == 2 or !game_finished(model)) {
+        { ..model, chal_status: 0, chal_round: 0, chal_hints: 0, chal_debt: 0, workspace_view: Lines([]), ok: Bool.True, message: "Left the finished challenge. Restart replays seed ${model.chal_seed.to_str()} level ${model.chal_level.to_str()}." }
+    } else if game_finished(model) or game_abandoned(model) {
+        { ..model, game_round: 0, game_total: 0, game_score: 0, game_streak: 0, game_best: 0, game_served: 0, game_patience: 0, game_hint: Bool.False, game_debt: 0, game_assisted: Bool.False, workspace_view: Lines([]), ok: Bool.True, message: "Left the shift. Enter play for a fresh shift or challenge for the arcade run." }
     } else {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Nothing to quit. Enter challenge or play to start a game." }
+        refuse(model, "Nothing to quit. Enter challenge or play to start a game.")
     }
 }
+
+reset_cmd : Model -> Model
+reset_cmd = |model| {
+    if model.chal_status == 1 or game_active(model) {
+        refuse(model, "A game is running. Quit it before reset, so progress is not wiped by accident.")
+    } else {
+        init(0)
+    }
+}
+
+status_cmd : Model -> Model
+status_cmd = |model| {
+    if model.chal_status == 1 {
+        { ..model, workspace_view: Lines([chal_prompt(model)]), ok: Bool.True, message: "" }
+    } else if game_active(model) {
+        { ..model, workspace_view: Lines([game_prompt(model)]), ok: Bool.True, message: "" }
+    } else if chal_finished(model) and (model.last_game == 2 or !game_finished(model)) {
+        { ..model, workspace_view: Lines([chal_final_line(model), buttons_line(model)]), ok: Bool.True, message: "" }
+    } else if game_finished(model) {
+        { ..model, workspace_view: Lines([game_final_line(model), buttons_line(model)]), ok: Bool.True, message: "" }
+    } else {
+        { ..model, workspace_view: Status, ok: Bool.True, message: "" }
+    }
+}
+
+help_cmd : Model -> Model
+help_cmd = |model| {
+    lines = if model.chal_status == 1 {
+        [ws_help, chal_prompt(model)]
+    } else if game_active(model) {
+        [ws_help, game_prompt(model)]
+    } else {
+        [ws_help, buttons_line(model)]
+    }
+    { ..model, workspace_view: Lines(lines), ok: Bool.True, message: "JSON events: players/joined, time.tick, result." }
+}
+
+## Typed commands are forgiving about case and copied button brackets:
+## "Challenge", "ANSWER 12", and "[answer 12]" all mean the same as the
+## exact button labels. Only the first two words are normalised, so
+## preset names keep their case.
+lower_ascii : Str -> Str
+lower_ascii = |text|
+    Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
+norm_word : Str -> Str
+norm_word = |word|
+    lower_ascii(Str.join_with(Str.split_on(Str.join_with(Str.split_on(word, "["), ""), "]"), ""))
+
+normalize_words : List(Str) -> List(Str)
+normalize_words = |words| {
+    if List.len(words) == 0 {
+        []
+    } else if List.len(words) == 1 {
+        [norm_word(arg(words, 0))]
+    } else {
+        List.concat([norm_word(arg(words, 0)), norm_word(arg(words, 1))], List.drop_first(words, 2))
+    }
+}
+
+usage : Model, Str -> Model
+usage = |model, text| refuse(model, "Use: ${text} (no extra words).")
 
 handle_text_command : Model, Str -> Model
 handle_text_command = |model, trimmed| {
     if Str.count_utf8_bytes(trimmed) > 512 {
-        { ..model, ok: Bool.False, message: "Command too long (max 512 UTF-8 bytes)." }
+        refuse(model, "Command too long (max 512 UTF-8 bytes).")
     } else if Str.contains(trimmed, "\n") or Str.contains(trimmed, "\r") {
-        { ..model, ok: Bool.False, message: "Enter one command per line." }
+        refuse(model, "Enter one command per line.")
     } else {
-        words = List.drop_if(Str.split_on(trimmed, " "), |w| w == "")
+        words = normalize_words(List.drop_if(Str.split_on(trimmed, " "), |w| w == ""))
         match words {
-            ["challenge"] => start_challenge(model, 42, 1)
+            ["challenge"] => challenge_default_cmd(model)
             ["challenge", seed_str] => start_challenge_cmd(model, seed_str)
-            ["challenge", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: challenge [seed]" }
+            ["challenge", ..] => usage(model, "challenge with an optional seed")
             ["answer", value_str] => chal_answer_cmd(model, value_str)
             ["guess", value_str] => chal_answer_cmd(model, value_str)
-            ["answer", ..] => chal_answer_cmd(model, "")
-            ["guess", ..] => chal_answer_cmd(model, "")
+            ["answer", ..] => chal_answer_usage(model)
+            ["guess", ..] => chal_answer_usage(model)
             ["restart"] => restart_cmd(model)
+            ["restart", ..] => usage(model, "restart")
             ["quit"] => quit_cmd(model)
-            ["play"] => start_game(model)
-            ["play", "challenge"] => start_challenge(model, 42, 1)
+            ["quit", ..] => usage(model, "quit")
+            ["play"] => play_cmd(model)
+            ["play", "challenge"] => challenge_default_cmd(model)
             ["play", seed_str] => start_challenge_cmd(model, seed_str)
-            ["game"] => start_game(model)
+            ["play", ..] => usage(model, "play with an optional seed")
+            ["game"] => play_cmd(model)
+            ["game", ..] => usage(model, "game")
             ["greet"] => serve_guest(model, 0)
+            ["greet", ..] => usage(model, "greet")
             ["serve"] => serve_guest(model, 1)
+            ["serve", ..] => usage(model, "serve")
             ["music"] => serve_guest(model, 2)
+            ["music", ..] => usage(model, "music")
             ["quiet"] => serve_guest(model, 3)
+            ["quiet", ..] => usage(model, "quiet")
             ["hint"] => hint_cmd(model)
+            ["hint", ..] => usage(model, "hint")
             ["next"] => next_cmd(model)
-            ["help"] => { ..model, workspace_view: Lines([ws_help, button_row]), ok: Bool.True, message: "JSON events: players/joined, time.tick, result." }
-            ["status"] => { ..model, workspace_view: Status, ok: Bool.True, message: "" }
-            ["reset"] => init(0)
+            ["next", ..] => usage(model, "next")
+            ["help"] => help_cmd(model)
+            ["help", ..] => usage(model, "help")
+            ["status"] => status_cmd(model)
+            ["status", ..] => usage(model, "status")
+            ["reset"] => reset_cmd(model)
+            ["reset", ..] => usage(model, "reset")
             ["example"] => apply_example(model)
+            ["example", ..] => usage(model, "example")
             ["preset", "save", ..] => save_preset(model, join_from(words, 2))
             ["preset", "load", ..] => load_preset(model, join_from(words, 2))
             ["preset", "del", ..] => delete_preset(model, join_from(words, 2))
             ["preset", "defaults"] => load_default_presets(model)
-            ["preset", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: preset save|load|del <name> | preset defaults" }
+            ["preset", ..] => refuse(model, "Use: preset save, load, or del plus a name, or preset defaults.")
             ["presets"] => show_presets(model)
+            ["presets", ..] => usage(model, "presets")
             ["history"] => show_history(model)
             ["history", "clear"] => { ..model, workspace: Workspace.clear_history(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared history." }
-            ["history", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: history | history clear" }
+            ["history", ..] => refuse(model, "Use: history, or history clear.")
             ["pin", "a"] => pin_current(model, SlotA)
             ["pin", "b"] => pin_current(model, SlotB)
             ["pin", "a", seq_str] => pin_by_seq(model, SlotA, seq_str)
             ["pin", "b", seq_str] => pin_by_seq(model, SlotB, seq_str)
             ["pin", "clear"] => { ..model, workspace: Workspace.clear_slots(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared comparison slots." }
-            ["pin", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: pin a|b [seq] | pin clear" }
+            ["pin", ..] => refuse(model, "Use: pin a or pin b with an optional sequence, or pin clear.")
             ["compare"] => show_compare(model)
+            ["compare", ..] => usage(model, "compare")
             ["undo"] => do_undo(model)
+            ["undo", ..] => usage(model, "undo")
             ["redo"] => do_redo(model)
+            ["redo", ..] => usage(model, "redo")
             ["export", "csv"] => export_workspace(model, Csv)
             ["export", "md"] => export_workspace(model, Md)
             ["export", "json"] => export_workspace(model, Json)
             ["export", "graph"] => export_workspace(model, Graph)
-            ["export", ..] => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Use: export csv | export md | export json | export graph" }
-            _ => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Unknown command. Use help, or play to host a shift." }
+            ["export", ..] => refuse(model, "Use: export csv, export md, export json, or export graph.")
+            _ => refuse(model, "Unknown command \"${arg(words, 0)}\". Use help, challenge, or play.")
         }
     }
 }
@@ -587,6 +951,15 @@ arg = |parts, index| List.get(parts, index) ?? ""
 
 apply_example : Model -> Model
 apply_example = |model| {
+    if model.chal_status == 1 or game_active(model) {
+        refuse(model, "A game is running. Quit it before running the example demo.")
+    } else {
+        apply_example_events(model)
+    }
+}
+
+apply_example_events : Model -> Model
+apply_example_events = |model| {
     m1 = handle_json_event(model, "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":1,\"name\":\"Alice\"}}")
     m2 = handle_json_event(m1, "{\"cap\":\"result\",\"id\":\"r0\",\"ok\":true}")
     m3 = handle_json_event(m2, "{\"cap\":\"time.tick\",\"now\":5000,\"interval\":5000}")
@@ -631,15 +1004,22 @@ parse_status_input = |text| {
 apply_snapshot : Model, Workspace.State, Str, Str -> Model
 apply_snapshot = |model, next_ws, input, msg| {
     parsed = parse_status_input(input)
+    in_game = model.chal_status == 1 or game_active(model)
     {
         ..model,
         joins: parsed.joins,
         denied: parsed.denied,
         last_now: parsed.last_now,
         workspace: next_ws,
-        workspace_view: Status,
+        workspace_view: if model.chal_status == 1 {
+            Lines([chal_prompt(model)])
+        } else if game_active(model) {
+            Lines([game_prompt(model)])
+        } else {
+            Status
+        },
         ok: Bool.True,
-        message: msg,
+        message: if in_game { "${msg} (game unchanged)" } else { msg },
     }
 }
 
@@ -818,7 +1198,15 @@ view = |model| {
             } else {
                 ["Error: ${model.message}"]
             }
-            all = List.concat(List.prepend(extra, header), footer)
+            body = List.concat(List.prepend(extra, header), footer)
+            # Every line view ends with the state-aware button row
+            # unless the prompt already carries it, so a refusal or a
+            # workspace screen never strands button-only players.
+            all = if Str.contains(Str.join_with(body, "\n"), "\nButtons:") {
+                body
+            } else {
+                List.append(body, buttons_line(model))
+            }
             to_ascii_view(Str.join_with(all, "\n"), max_ascii_cols)
         }
     }
@@ -827,10 +1215,10 @@ view = |model| {
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| {
     text = view(model)
-    if Str.contains(text, button_row) {
+    if Str.contains(text, "\nButtons:") {
         text
     } else {
-        "${text}\n${button_row}"
+        "${text}\n${buttons_line(model)}"
     }
 }
 
@@ -843,6 +1231,9 @@ records = |model| encode_or_crash(
         { key: "game_score", value: RocJson.Number(model.game_score.to_str()) },
         { key: "game_served", value: RocJson.Number(model.game_served.to_str()) },
         { key: "game_round", value: RocJson.Number(model.game_round.to_str()) },
+        { key: "chal_status", value: RocJson.Number(model.chal_status.to_str()) },
+        { key: "chal_round", value: RocJson.Number(model.chal_round.to_str()) },
+        { key: "chal_score", value: RocJson.Number(model.chal_score.to_str()) },
     ]),
 )
 
@@ -905,6 +1296,8 @@ snapshot = |model| encode_or_crash(
         { key: "game_patience", value: RocJson.Number(model.game_patience.to_str()) },
         { key: "game_seed", value: RocJson.Number(model.game_seed.to_str()) },
         { key: "game_hint", value: RocJson.Bool(model.game_hint) },
+        { key: "game_debt", value: RocJson.Number(model.game_debt.to_str()) },
+        { key: "game_assisted", value: RocJson.Bool(model.game_assisted) },
         { key: "chal_status", value: RocJson.Number(model.chal_status.to_str()) },
         { key: "chal_round", value: RocJson.Number(model.chal_round.to_str()) },
         { key: "chal_level", value: RocJson.Number(model.chal_level.to_str()) },
@@ -914,6 +1307,9 @@ snapshot = |model| encode_or_crash(
         { key: "chal_best", value: RocJson.Number(model.chal_best.to_str()) },
         { key: "chal_seed", value: RocJson.Number(model.chal_seed.to_str()) },
         { key: "chal_hints", value: RocJson.Number(model.chal_hints.to_str()) },
+        { key: "chal_debt", value: RocJson.Number(model.chal_debt.to_str()) },
+        { key: "chal_assisted", value: RocJson.Bool(model.chal_assisted) },
+        { key: "last_game", value: RocJson.Number(model.last_game.to_str()) },
         { key: "slot_a", value: encode_slot_json(model.workspace.slot_a) },
         { key: "slot_b", value: encode_slot_json(model.workspace.slot_b) },
     ]),
@@ -928,6 +1324,129 @@ decode_entry_json = |val| match val {
         summary: Line.sanitize(string_field(val, "summary")),
     })
     _ => Err(Invalid)
+}
+
+## Bound a restored model to states reachable by playing. Legacy
+## snapshots (no game/chal fields, or only the first-pass fields)
+## restore exactly as before; forged values are clamped to the
+## nearest reachable state instead of minting score, lives, patience,
+## rounds, or levels, and an unknown chal_status idles the challenge.
+sanitize_restored : Model -> Model
+sanitize_restored = |m| {
+    chal_ok = m.chal_status <= 3
+    chal_status0 = if chal_ok { m.chal_status } else { 0 }
+    chal_level0 = if !chal_ok {
+        0
+    } else if chal_status0 != 0 and m.chal_level == 0 {
+        1
+    } else {
+        clamp_u64(m.chal_level, 0, chal_max_level)
+    }
+    chal_round0 = match chal_status0 {
+        0 => 0
+        2 => chal_total
+        _ => clamp_u64(m.chal_round, 1, chal_total)
+    }
+    chal_lives0 = match chal_status0 {
+        3 => 0
+        0 => clamp_u64(m.chal_lives, 0, 3)
+        _ => clamp_u64(m.chal_lives, 1, 3)
+    }
+    chal_streak0 = match chal_status0 {
+        1 => min_u64(m.chal_streak, chal_round0 - 1)
+        2 => clamp_u64(m.chal_streak, 1, chal_total)
+        3 => 0
+        _ => min_u64(m.chal_streak, chal_total)
+    }
+    chal_best_bound = if chal_status0 == 1 { chal_round0 - 1 } else { chal_total }
+    game_total0 = if m.game_total == 0 {
+        0
+    } else if m.game_total <= 10 {
+        10
+    } else if m.game_total <= 12 {
+        12
+    } else if m.game_total <= 14 {
+        14
+    } else {
+        16
+    }
+    game_round0 = if game_total0 == 0 { 0 } else { min_u64(m.game_round, game_total0 + 1) }
+    game_active0 = game_round0 >= 1 and game_round0 <= game_total0
+    served_bound = if game_round0 == 0 or game_round0 > game_total0 {
+        game_total0
+    } else {
+        game_round0 - 1
+    }
+    game_served0 = min_u64(m.game_served, served_bound)
+    game_streak0 = min_u64(m.game_streak, game_served0)
+    # Both games active at once is unreachable (starting one refuses
+    # while the other runs); keep the most recently played one.
+    both_active = chal_status0 == 1 and game_active0
+    keep_chal = both_active and m.last_game != 1
+    chal_status = if both_active and !keep_chal { 0 } else { chal_status0 }
+    game_round = if keep_chal { 0 } else { game_round0 }
+    last_game = if chal_status == 1 {
+        2
+    } else if game_round >= 1 and game_round <= game_total0 {
+        1
+    } else if m.last_game == 1 or m.last_game == 2 {
+        m.last_game
+    } else if chal_status == 2 or chal_status == 3 {
+        2
+    } else if game_total0 > 0 and game_round > game_total0 {
+        1
+    } else {
+        0
+    }
+    {
+        ..m,
+        game_round,
+        game_total: game_total0,
+        game_score: min_u64(m.game_score, game_max_score(game_total0)),
+        game_streak: game_streak0,
+        game_best: clamp_u64(m.game_best, game_streak0, game_served0),
+        game_served: game_served0,
+        game_patience: if game_total0 == 0 {
+            0
+        } else if game_active0 {
+            clamp_u64(m.game_patience, 1, 3)
+        } else {
+            clamp_u64(m.game_patience, 0, 3)
+        },
+        game_seed: m.game_seed % 100000,
+        game_hint: m.game_hint and game_active0 and !keep_chal,
+        game_debt: min_u64(m.game_debt, game_total0 * 25),
+        chal_status,
+        chal_round: if chal_status == 0 { 0 } else { chal_round0 },
+        chal_level: chal_level0,
+        chal_score: if chal_ok { min_u64(m.chal_score, chal_max_score(chal_level0)) } else { 0 },
+        chal_lives: if chal_ok { chal_lives0 } else { 0 },
+        chal_streak: if chal_ok { chal_streak0 } else { 0 },
+        chal_best: if chal_ok { clamp_u64(m.chal_best, chal_streak0, chal_best_bound) } else { 0 },
+        chal_seed: if chal_ok { m.chal_seed % 100000 } else { 0 },
+        chal_hints: if chal_status == 1 { clamp_u64(m.chal_hints, 0, 3) } else { 0 },
+        chal_debt: if chal_ok { min_u64(m.chal_debt, 1260) } else { 0 },
+        chal_assisted: m.chal_assisted and chal_ok,
+        last_game,
+    }
+}
+
+## A restored game shows its prompt/final line immediately instead of
+## a bare header; a legacy snapshot with no game keeps the exact
+## legacy status view.
+restored_view : Model -> ViewMode
+restored_view = |m| {
+    if m.chal_status == 1 {
+        Lines([chal_prompt(m)])
+    } else if game_active(m) {
+        Lines([game_prompt(m)])
+    } else if chal_finished(m) and (m.last_game == 2 or !game_finished(m)) {
+        Lines([chal_final_line(m), buttons_line(m)])
+    } else if game_finished(m) {
+        Lines([game_final_line(m), buttons_line(m)])
+    } else {
+        Status
+    }
 }
 
 restore : Str -> Model
@@ -968,7 +1487,7 @@ restore = |text| match RocJson.decode(text) {
                 Ok(e) => Workspace.pin_slot_b(ws2, e)
                 Err(_) => ws2
             }
-            {
+            raw = {
                 joins,
                 denied,
                 cap: RocCap.from_pending(counter, reqs),
@@ -986,6 +1505,8 @@ restore = |text| match RocJson.decode(text) {
                 game_patience: num_of(number_field(doc, "game_patience")),
                 game_seed: num_of(number_field(doc, "game_seed")),
                 game_hint: bool_field(doc, "game_hint"),
+                game_debt: num_of(number_field(doc, "game_debt")),
+                game_assisted: bool_field(doc, "game_assisted"),
                 chal_status: num_of(number_field(doc, "chal_status")),
                 chal_round: num_of(number_field(doc, "chal_round")),
                 chal_level: num_of(number_field(doc, "chal_level")),
@@ -995,7 +1516,12 @@ restore = |text| match RocJson.decode(text) {
                 chal_best: num_of(number_field(doc, "chal_best")),
                 chal_seed: num_of(number_field(doc, "chal_seed")),
                 chal_hints: num_of(number_field(doc, "chal_hints")),
+                chal_debt: num_of(number_field(doc, "chal_debt")),
+                chal_assisted: bool_field(doc, "chal_assisted"),
+                last_game: num_of(number_field(doc, "last_game")),
             }
+            clean = sanitize_restored(raw)
+            { ..clean, workspace_view: restored_view(clean) }
         }
         _ => init(0)
     }
@@ -1249,7 +1775,9 @@ expect {
 expect {
     m1 = update(init(0), 1, "play")
     game_active(m1) and m1.game_total == 10 and m1.game_patience == 3
-    and Str.contains(view(m1), "[greet]")
+    and Str.contains(view(m1), "Buttons: [greet] [serve] [music] [quiet] [hint] [restart] [quit]")
+    and Str.contains(view(m1), "GOAL: score 600+")
+    and Str.contains(view(m1), "DANGER: a miss costs 1 patience")
     and Str.contains(view(m1), "SHIFT guest 1/10")
     and !update(init(0), 1, "greet").ok
     and !update(init(0), 1, "bogus-command").ok
@@ -1257,11 +1785,13 @@ expect {
 expect {
     done = List.fold(List.repeat(0, 10), update(init(0), 1, "play"), |m, _x| serve_guest(m, guest_want(m)))
     done.game_served == 10
-    and done.game_score >= 600
+    and done.game_score == 2125
     and Str.contains(view(done), "SHIFT WON")
-    and Str.contains(view(done), "grade")
+    and Str.contains(view(done), "grade S")
+    and Str.contains(view(done), "Buttons: [next] [play] [challenge] [quit] [help]")
     and !game_active(done)
     and update(done, 1, "next").game_total == 12
+    and Str.contains(view(update(done, 1, "next")), "GOAL: score 720+")
     and restore(snapshot(done)).game_score == done.game_score
 }
 expect {
@@ -1271,6 +1801,8 @@ expect {
     done.game_patience == 0
     and !game_active(done)
     and Str.contains(view(done), "SHIFT LOST")
+    and Str.contains(view(done), "grade F")
+    and Str.contains(view(miss(miss(update(init(0), 1, "play")))), "DANGER: one more miss ends the shift now!")
     and update(update(init(0), 1, "play"), 1, "hint").game_hint
 }
 
@@ -1287,14 +1819,18 @@ expect {
     m1.chal_status == 1
     and m1.chal_seed == 42
     and Str.contains(view(m1), "CHALLENGE level 1 round 1/6")
-    and Str.contains(view(m1), "Goal: finish 6 rounds")
+    and Str.contains(view(m1), "GOAL: finish 6 rounds")
+    and Str.contains(view(m1), "DANGER: a wrong answer costs 1 of your 3 lives.")
+    and Str.contains(view(m1), "[answer 12]")
+    and Str.contains(view(m1), "[hint] [restart] [quit]")
     and m7.chal_status == 2
     and m7.chal_score == 1775
     and m7.chal_lives == 3
     and m7.chal_streak == 6
     and m7.chal_best == 6
     and Str.contains(view(m7), "WIN: challenge complete!")
-    and Str.contains(view(m7), "Final score 1775")
+    and Str.contains(view(m7), "Final score 1775 grade S")
+    and Str.contains(view(m7), "Buttons: [next] [restart] [quit] [play] [help]")
 }
 
 ## Arcade challenge: three wrong answers lose, DANGER at one life,
@@ -1312,10 +1848,12 @@ expect {
     and m4.chal_lives == 0
     and m4.chal_score == 0
     and Str.contains(view(m4), "GAME OVER: out of lives on round 3/6")
+    and Str.contains(view(m4), "grade F")
     and Str.contains(view(m4), "correct answer was 48")
 }
 
-## Arcade challenge: hints escalate 30, then 60, then 120 (floored at 0).
+## Arcade challenge: hints escalate 30, then 60, then 120; unpaid cost
+## becomes hint debt repaid from the next points, never free.
 expect {
     m1 = update(update(init(0), 1, "challenge"), 1, "answer 12")
     h1 = update(m1, 1, "hint")
@@ -1328,8 +1866,12 @@ expect {
     and Str.contains(view(h2), "Hint 2 (-60): work out (6 + 4) - 4")
     and h3.chal_score == 0
     and h3.chal_hints == 3
+    and h3.chal_debt == 110
     and Str.contains(view(h3), "Hint 3 (-120): the answer is from 0 to 9")
-    and update(h3, 1, "hint").chal_score == 0
+    and Str.contains(view(h3), "hint-debt 110")
+    and !update(h3, 1, "hint").ok
+    and update(h3, 1, "answer 6").chal_score == 65
+    and update(h3, 1, "answer 6").chal_debt == 0
 }
 
 ## Arcade challenge: next after game over starts a harder level;
@@ -1352,16 +1894,22 @@ expect {
     and mid.chal_round == 1
     and mid.chal_score == 0
     and mid.chal_seed == 42
+    and mid.chal_assisted
+    and again.chal_assisted
     and !update(init(0), 1, "restart").ok
     and !update(update(init(0), 1, "challenge"), 1, "next").ok
 }
 
-## Arcade challenge: declared button row in layout and in view text.
+## Buttons row is verbatim, state-aware, and labels are exact typed
+## commands (no capitalised or dead buttons) in view and layout.
 expect {
-    Str.contains(layout(init(0), 80, 24), "[Challenge] [Hint] [Next] [Help]")
-    and Str.contains(view(update(init(0), 1, "help")), "[Challenge] [Hint] [Next] [Help]")
-    and Str.contains(view(update(init(0), 1, "challenge")), "[Challenge] [Hint] [Next] [Help]")
-    and Str.contains(layout(update(init(0), 1, "play"), 80, 24), "[Challenge] [Hint] [Next] [Help]")
+    Str.contains(layout(init(0), 80, 24), "Buttons: [challenge] [play] [help] [status]")
+    and Str.contains(view(update(init(0), 1, "help")), "Buttons: [challenge] [play] [help] [status]")
+    and Str.contains(view(update(init(0), 1, "challenge")), "Buttons: [answer")
+    and Str.contains(layout(update(init(0), 1, "play"), 80, 24), "Buttons: [greet] [serve] [music] [quiet] [hint] [restart] [quit]")
+    and !Str.contains(layout(update(init(0), 1, "challenge"), 80, 24), "[Challenge]")
+    and is_escape_free_ascii_78(view(update(init(0), 1, "challenge")))
+    and is_escape_free_ascii_78(view(update(init(0), 1, "play")))
 }
 
 ## Arcade challenge: legacy snapshot (no chal_* fields) restores idle;
@@ -1378,6 +1926,8 @@ expect {
     and restored.chal_round == 2
     and restored.chal_score == 100
     and restored.chal_seed == 42
+    and Str.contains(view(restored), "CHALLENGE level 1 round 2/6")
+    and Str.contains(view(restored), "[answer 6]")
     and update(restored, 1, "answer 6").chal_score == 275
 }
 
@@ -1395,6 +1945,9 @@ expect {
     and quit.ok
     and quit.chal_status == 0
     and quit.chal_round == 0
+    and Str.contains(view(quit), "Left the challenge.")
+    and Str.contains(view(quit), "Buttons: [challenge] [restart] [play] [help]")
+    and update(quit, 1, "restart").chal_seed == 42
     and view(update(quit, 1, "status")) == "lounge joins=0 denied=0 last="
     and after.joins == 1
     and !update(init(0), 1, "quit").ok
@@ -1413,4 +1966,183 @@ expect {
     and !bad_answer.ok
     and bad_answer.chal_lives == 3
     and bad_answer.chal_round == 1
+}
+
+## Button-only play: shift won and lost using only button labels.
+expect {
+    win = List.fold(["serve", "quiet", "quiet", "serve", "serve", "quiet", "quiet", "serve", "serve", "quiet"], update(init(0), 1, "play"), |m, cmd| update(m, 1, cmd))
+    lose = List.fold(["greet", "greet", "greet"], update(init(0), 1, "play"), |m, cmd| update(m, 1, cmd))
+    win.game_served == 10
+    and Str.contains(view(win), "SHIFT WON")
+    and Str.contains(view(win), "grade S")
+    and lose.game_patience == 0
+    and Str.contains(view(lose), "SHIFT LOST")
+    and Str.contains(view(lose), "grade F")
+}
+
+## Button-only play: challenge won by tapping the correct answer
+## button each round (each label is present before it is used), and
+## lost by tapping a wrong answer button three times.
+expect {
+    m1 = update(init(0), 1, "challenge")
+    m2 = update(m1, 1, "answer 12")
+    m3 = update(m2, 1, "answer 6")
+    m4 = update(m3, 1, "answer 48")
+    m5 = update(m4, 1, "answer 26")
+    m6 = update(m5, 1, "answer 36")
+    m7 = update(m6, 1, "answer 118")
+    wrong1 = if Str.contains(view(m1), "[answer 4]") { "answer 4" } else { "answer 999" }
+    l1 = update(m1, 1, wrong1)
+    l2 = update(l1, 1, "answer 999")
+    l3 = update(l2, 1, "answer 999")
+    Str.contains(view(m1), "[answer 12]")
+    and Str.contains(view(m2), "[answer 6]")
+    and Str.contains(view(m3), "[answer 48]")
+    and Str.contains(view(m4), "[answer 26]")
+    and Str.contains(view(m5), "[answer 36]")
+    and Str.contains(view(m6), "[answer 118]")
+    and m7.chal_status == 2
+    and Str.contains(view(m7), "grade S")
+    and l1.chal_lives == 2
+    and l3.chal_status == 3
+    and Str.contains(view(l3), "GAME OVER")
+}
+
+## Hints are never free in the shift either: at score 0 the cost is
+## debt, repaid from the first points earned.
+expect {
+    hinted = update(update(init(0), 1, "play"), 1, "hint")
+    served = update(hinted, 1, "serve")
+    hinted.game_hint
+    and hinted.game_score == 0
+    and hinted.game_debt == 25
+    and Str.contains(view(hinted), "hint-debt 25")
+    and served.game_score == 75
+    and served.game_debt == 0
+    and update(hinted, 1, "hint").game_debt == 25
+}
+
+## Games refuse to hijack each other; reset/example refuse mid-game;
+## refusals keep the prompt and buttons on screen.
+expect {
+    chal = update(init(0), 1, "challenge")
+    shift = update(init(0), 1, "play")
+    !update(chal, 1, "play").ok
+    and !update(chal, 1, "challenge").ok
+    and !update(chal, 1, "challenge 7").ok
+    and update(chal, 1, "challenge").chal_lives == 3
+    and !update(shift, 1, "challenge").ok
+    and !update(shift, 1, "play").ok
+    and !update(chal, 1, "reset").ok
+    and !update(shift, 1, "example").ok
+    and Str.contains(view(update(chal, 1, "play")), "Buttons: [answer")
+    and Str.contains(view(update(shift, 1, "bogus")), "Buttons: [greet]")
+    and Str.contains(view(update(chal, 1, "status")), "CHALLENGE level 1 round 1/6")
+    and Str.contains(view(update(chal, 1, "help")), "Buttons: [answer")
+    and Str.contains(view(update(chal, 0, "{\"cap\":\"time.tick\"}")), "Buttons: [answer")
+}
+
+## Case, copied brackets, empty and extra-word inputs all get feedback
+## or work; extra words never cost a life.
+expect {
+    caps = update(init(0), 1, "Challenge")
+    bracketed = update(caps, 1, "[answer 12]")
+    extra = update(caps, 1, "answer 12 please")
+    empty = update(caps, 1, "")
+    caps.chal_status == 1
+    and bracketed.chal_score == 100
+    and bracketed.chal_round == 2
+    and !extra.ok
+    and extra.chal_lives == 3
+    and extra.chal_round == 1
+    and !empty.ok
+    and Str.contains(view(empty), "Enter a command")
+    and update(init(0), 1, "PLAY").game_total == 10
+    and !update(init(0), 1, "hint now").ok
+}
+
+## Restart after seeing answers replays the same setup but grades at
+## most C; quit preserves the setup for restart in both games.
+expect {
+    lost = update(update(update(update(init(0), 1, "challenge"), 1, "answer 999"), 1, "answer 999"), 1, "answer 999")
+    replay = List.fold(["answer 12", "answer 6", "answer 48", "answer 26", "answer 36", "answer 118"], update(lost, 1, "restart"), |m, cmd| update(m, 1, cmd))
+    quit_shift = update(update(update(init(0), 1, "play"), 1, "serve"), 1, "quit")
+    resumed = update(quit_shift, 1, "restart")
+    replay.chal_status == 2
+    and replay.chal_score == 1775
+    and replay.chal_assisted
+    and Str.contains(view(replay), "grade C")
+    and Str.contains(view(replay), "Replay: grade capped at C.")
+    and Str.contains(view(quit_shift), "Buttons: [restart] [play] [challenge] [help]")
+    and resumed.game_total == 10
+    and resumed.game_round == 1
+    and resumed.game_seed == 3
+    and resumed.game_assisted
+}
+
+## Escalation: shift next keeps growing (12 then 14 guests, target
+## rising); challenge level caps at 20 with a notice; init seed is used.
+expect {
+    shift10 = List.fold(List.repeat(0, 10), update(init(0), 1, "play"), |m, _x| serve_guest(m, guest_want(m)))
+    shift12 = List.fold(List.repeat(0, 12), update(shift10, 1, "next"), |m, _x| serve_guest(m, guest_want(m)))
+    shift14 = update(shift12, 1, "next")
+    capped = update(restore("{\"chal_status\":2,\"chal_round\":6,\"chal_level\":20,\"chal_score\":0,\"chal_lives\":3,\"chal_streak\":1,\"chal_best\":1,\"chal_seed\":10,\"last_game\":2}"), 1, "next")
+    shift12.game_total == 12
+    and shift14.game_total == 14
+    and Str.contains(view(shift14), "GOAL: score 840+")
+    and capped.chal_level == 20
+    and capped.chal_seed == 111
+    and Str.contains(view(capped), "Max level reached")
+    and update(init(7), 1, "challenge").chal_seed == 7
+    and update(init(7), 1, "play").game_seed == 10
+    and update(init(0), 1, "play").game_seed == 3
+}
+
+## Forged snapshots are bounded to reachable states: no minted lives,
+## score, rounds, levels, patience, or guests; unknown status idles.
+expect {
+    forged_chal = restore("{\"chal_status\":1,\"chal_round\":99,\"chal_level\":999,\"chal_score\":999999,\"chal_lives\":99,\"chal_streak\":99,\"chal_best\":99,\"chal_seed\":999999999,\"chal_hints\":99,\"chal_debt\":999999,\"last_game\":2}")
+    forged_win = restore("{\"chal_status\":2,\"chal_round\":1,\"chal_level\":1,\"chal_score\":999999,\"chal_lives\":0,\"chal_streak\":0,\"chal_best\":0,\"chal_seed\":42,\"last_game\":2}")
+    forged_game = restore("{\"game_round\":999,\"game_total\":999,\"game_score\":999999,\"game_streak\":99,\"game_best\":99,\"game_served\":99,\"game_patience\":99,\"game_seed\":999999999,\"game_debt\":999999,\"last_game\":1}")
+    bogus = restore("{\"chal_status\":99,\"chal_round\":6,\"chal_level\":20,\"chal_score\":7475,\"chal_lives\":3,\"chal_seed\":42}")
+    both = restore("{\"game_round\":1,\"game_total\":10,\"game_patience\":3,\"game_seed\":3,\"chal_status\":1,\"chal_round\":1,\"chal_level\":1,\"chal_lives\":3,\"chal_seed\":42,\"last_game\":2}")
+    forged_chal.chal_level == 20
+    and forged_chal.chal_round == 6
+    and forged_chal.chal_lives == 3
+    and forged_chal.chal_score == 7475
+    and forged_chal.chal_seed == 99999
+    and forged_chal.chal_hints == 3
+    and forged_chal.chal_debt == 1260
+    and forged_chal.chal_streak == 5
+    and Str.contains(view(forged_chal), "Buttons: [answer")
+    and forged_win.chal_round == 6
+    and forged_win.chal_lives == 1
+    and forged_win.chal_score == 1775
+    and Str.contains(view(forged_win), "WIN: challenge complete!")
+    and forged_game.game_total == 16
+    and forged_game.game_round == 17
+    and forged_game.game_score == 4600
+    and forged_game.game_patience == 3
+    and forged_game.game_served == 16
+    and forged_game.game_debt == 400
+    and bogus.chal_status == 0
+    and bogus.chal_score == 0
+    and both.chal_status == 1
+    and !game_active(both)
+}
+
+## Additive snapshot fields round-trip debt/assisted/setup, and a
+## first-pass snapshot without them still restores the run.
+expect {
+    hinted = update(update(init(0), 1, "challenge"), 1, "hint")
+    restored = restore(snapshot(hinted))
+    first_pass = restore("{\"chal_status\":1,\"chal_round\":2,\"chal_level\":1,\"chal_score\":100,\"chal_lives\":3,\"chal_streak\":1,\"chal_best\":1,\"chal_seed\":42,\"chal_hints\":0}")
+    hinted.chal_debt == 30
+    and restored.chal_debt == 30
+    and restored.chal_hints == 1
+    and Str.contains(view(restored), "hint-debt 30")
+    and first_pass.chal_status == 1
+    and first_pass.chal_debt == 0
+    and update(first_pass, 1, "answer 6").chal_score == 275
+    and Str.contains(snapshot(hinted), "\"chal_debt\"")
 }

@@ -30,3 +30,8 @@ cargo run -- \
 
 The local file is owned by the Turso sync SDK. Never inspect it with SQLite,
 `tursodb`, or any other database opener while it is a synced replica.
+
+## Scheduled verification & fleet registry
+
+- **One-shot harness vs. scheduled CI:** This harness is operator-invoked on demand and does not run on a schedule. For scheduled verification of repo scripts and Atlas search, see [`.github/workflows/scripts-test.yml`](../../.github/workflows/scripts-test.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `5–15 min` per-job timeouts) and [`.github/workflows/atlas-search-pr.yml`](../../.github/workflows/atlas-search-pr.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `30 min` timeout).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).

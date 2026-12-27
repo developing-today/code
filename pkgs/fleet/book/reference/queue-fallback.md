@@ -222,3 +222,10 @@ Exit codes: 0 unblocked · 2 usage / missing `--worker` or `--reason` · 3 GitHu
 $ fleet queue fallback unblock code 13165 --worker repo-worker-code --reason "blocking PR merged; override the stale block"
 {"mode": "fallback", "repo": "developing-today/code", "number": 13165, "blocked": false, "last_unblock": {"worker": "repo-worker-code", "ts": "2026-11-23T04:55:00Z"}, "claim": {"state": "free", "claimable": true}}
 ```
+
+## Environment variables
+
+| Variable                | Default | Meaning                                                                                                                                                                                                                                                |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `FLEET_FALLBACK_WORKER` | unset   | Fallback worker identity used when `--worker` is omitted on fallback verbs that accept it.                                                                                                                                                             |
+| `FLEET_QUEUE_GH_BIN`    | `gh`    | Override for the GitHub CLI binary invoked by the fallback runner (`GhRunner::system()`) on fallback creation, outbox, and replay paths. Empty or whitespace-only values are ignored and fall back to `gh`; commands execute directly without a shell. |

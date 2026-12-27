@@ -35,7 +35,7 @@ Declared in `app.toml`:
 - **App ID, Metadata & Route:** `id = "aquarium-stocking"`, `name = "Aquarium Stocking & Water-Change Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/aquarium-stocking"`, `wasm_bundle = "web/aquarium-stocking-web.wasm"`.
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
 - **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Tests & Build:** `roc test core/main.roc` (34 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands), `bash web/build.sh`, and `node test-web.mjs` (from `pkgs/id/apps/aquarium-stocking/`; `program/main.roc`, `stdio/main.roc`, and `web/main.roc` are present, and no `program/build.sh` or `stdio/build.sh` scripts exist).
+- **Tests & Build:** `roc test core/main.roc` (34 inline `expect` tests in `core/App.roc`, including Tank Rescue win/lose completion playthroughs via button-label commands), `bash program/build.sh`, `bash web/build.sh`, `bash stdio/build.sh`, and `node test-web.mjs` (from `pkgs/id/apps/aquarium-stocking/`; `program/main.roc`, `stdio/main.roc`, and `web/main.roc` are present alongside their checked-in `build.sh` scripts).
 
 ## Host ABI & Platform Contracts
 

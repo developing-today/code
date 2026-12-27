@@ -27,14 +27,15 @@ Multi-platform Roc issue & project tracker (`roc-world`, `roc-web-wasm`, `roc-st
 Rules: 3 lives for the whole campaign — a wrong answer costs a life, resets the streak, and retries the same question, with a `DANGER: last life!` warning at 1 life. A correct answer scores `100 + 50·(round−1) + 25·streak + 50·(level−1)`. Clearing round 5 wins (grades S ≥ 1100, A ≥ 900, B ≥ 700, C ≥ 500, else D; a perfect level-1 run scores 1250 = S); losing the last life loses (grade capped at C). Tracker commands (`create`, `move`, `link`, `board`) keep working during a challenge, and challenge play never touches issues, edges, `records`, or the audit count. Snapshots gain an additive `"challenge"` field (including the seed rotation) only while a challenge is non-idle, so idle snapshots are byte-identical to the legacy `JIR1` format and legacy snapshots restore idle. Restored challenge fields are clamped to reachable states (round/lives/streak/best/hints caps, score capped at the maximum earnable for the rounds cleared minus hint costs, level capped), so a tampered snapshot cannot forge an unreachable score or overflow-sized fields.
 
 The five rounds cover, in escalating order: an adjacent status transition, priority triage, which blocker holds a release, remaining story points, and a combined blocker/transition/cycle puzzle. Issue ids and story points scale with the level, and the option order rotates by `(seed + level - 1) % 4`, so a memorized answer sequence from one seed or level does not replay verbatim on the next.
+
 ## Manifest Contract (`app.toml`)
 
-- **App ID / Version**: `jira` (`0.1.0`), genres `social`, `collaboration` (`primary_genre = "social"`)
+- **App ID / Name / Version**: `jira` (`name = "Jira Tracker"`, `version = "0.1.0"`), genres `social`, `collaboration` (`primary_genre = "social"`)
 - **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"` (`core/App.roc` core logic, `program/main.roc` world entry)
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/jira"`, `wasm_bundle = "web/jira-web.wasm"`
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "impure"`, `permissions = ["issues", "layout.self"]` (`core/App.roc` `wants` subscribes to `["issues"]` with empty `requests`, and `layout.self` authorizes composable `id-layout` self-layout rendering)
+- **Purity & Permissions**: `purity = "impure"`, `permissions = ["issues", "layout.self"]` (`core/App.roc:920` `wants` subscribes to `["issues"]` with empty `requests`, and `layout.self` authorizes composable `id-layout` self-layout rendering)
 
 ## Build & Verification
 

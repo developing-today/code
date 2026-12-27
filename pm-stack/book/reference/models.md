@@ -36,7 +36,7 @@ The aggregator, the console, dispatch, and the projector make **no LLM calls and
 - **What it is:** The only in-tree inference calls in `pm-stack/`: the `voice-line` Worker's speech models, in `pm-stack/voice-line-worker/src/session.ts`.
 - **Shape:** Speech-to-text is `STT_MODEL = "@cf/openai/whisper-large-v3-turbo"`; text-to-speech is `TTS_MODEL = "@cf/myshell-ai/melotts"`. Both run through `env.AI.run(...)`.
 - **Behaviour:** Push-to-talk runs over a WebSocket in a Durable Object: speech in, transcription, answer, speech out.
-- **The answer is not an LLM:** Between transcription and speech, `matchIntent(transcript)` and `buildAnswer(intent, snapshot)` run over a Turso queue snapshot in the same file — template answers for recognised intents, for example `queue_state`.
+- **The answer is not an LLM:** Between transcription and speech, `matchIntent(transcript)` and `buildAnswer(intent, snapshot)` in `pm-stack/voice-line-worker/src/intent.ts` run over a queue snapshot read from the D1 `voice-line-ledger` via `d1-gateway` (`LEDGER_BACKEND = "d1-gateway"`, `D1GW` service binding; the former Turso database was retired under #16852) — template answers for recognised intents, for example `queue_state`.
 - **Failure shapes:** None recorded in the survey.
 
 ## The Atlas embedding dependency

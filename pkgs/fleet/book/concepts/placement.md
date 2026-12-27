@@ -264,8 +264,11 @@ directory (waiters poll every 50 ms up to 15 s; a lock older than 120 s is
 stale and is broken) and written by rename of a temp file, with keys
 recursively sorted.
 
-A record carries the job, the surface (null in the queued case), the runner
-repo, the decision reasoning, the run id and URL, the state
+A record carries the job, `placement_path` (`"coordinator"` when served by
+the central placement coordinator, or `"singular-fallback"` with
+`coord_error` when the coordinator is unreachable or disabled), the
+surface (null in the queued case), the runner repo, the decision
+reasoning, `owner_load_coverage`, the run id and URL, the state
 (`queued|dispatched|running|succeeded|failed|cancelled`), `submitted_by`,
 timestamps, and — when the run is known — the **portable id**
 `OWNER/REPO#RUN_ID` (for example `developing-today/fleet#45146933211`). The
@@ -293,3 +296,33 @@ completed with conclusion `success|skipped|neutral` → `succeeded`,
 `cancelled` → `cancelled`, anything else → `failed`. Note that
 a help flag after the subcommand prints the session usage —
 `session status --help` is a help request, never a handle lookup.
+
+## Coordinator, mirror, and environment overrides
+
+Before dispatching, the client consults the queue backend's central
+placement coordinator (`placement/coordinator.rs`) over a bounded
+roundtrip (`COORD_BUDGET = 5s`). A Blacksmith claim reserves
+`CLAIM_ESTIMATE_MINUTES = 10.0` against the fleet-wide budget until the
+run settles on release. Every coordinator call is best-effort: when the
+coordinator is unreachable or disabled, the client falls back to the
+pre-coordinator singular path and records
+`placement_path: "singular-fallback"` alongside `coord_error`.
+
+The broker session mirror (`placement/remote.rs`) follows the same
+best-effort bounded transport (`REMOTE_BUDGET = 5s`, `SYNC_BATCH = 100`
+local records per migration sweep), so a dispatch neither stalls nor
+fails if the broker is unreachable.
+
+Operator environment variables:
+
+- `FLEET_PLACE_REGISTRY`: strict override path for `fleet-surfaces.json`
+  (equivalent to `--registry`).
+- `FLEET_PLACE_STATE`: directory holding `sessions.json` (defaults to
+  `~/.local/state/fleet-place`).
+- `FLEET_PLACE_COORD=off`: disables the central placement coordinator
+  client and forces `"singular-fallback"`.
+- `FLEET_PLACE_REMOTE=off`: disables the best-effort broker session
+  mirror.
+- `FLEET_PAPERWORK`: path to the `fleet_paperwork.py` helper used for
+  GitHub App installation tokens (defaults to
+  `$HOME/git/code/infra/fleet-paperwork/fleet_paperwork.py`).

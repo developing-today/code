@@ -7,13 +7,13 @@
 
 ## 1. Module Identity and Dependencies
 
-| Attribute | Value |
-| :--- | :--- |
-| Module Name | `ietf-ospf-sr-mpls` |
-| Revision | `2025-12-09` |
-| XML Namespace | `urn:ietf:params:xml:ns:yang:ietf-ospf-sr-mpls` |
-| Prefix | `ospf-sr-mpls` |
-| Maintained by IANA | No (`N`) |
+| Attribute          | Value                                           |
+| :----------------- | :---------------------------------------------- |
+| Module Name        | `ietf-ospf-sr-mpls`                             |
+| Revision           | `2025-12-09`                                    |
+| XML Namespace      | `urn:ietf:params:xml:ns:yang:ietf-ospf-sr-mpls` |
+| Prefix             | `ospf-sr-mpls`                                  |
+| Maintained by IANA | No (`N`)                                        |
 
 The module augments `ietf-ospf` (RFC 9129) and `ietf-ospfv3-extended-lsa` (RFC 9587), and imports common SR groupings from `ietf-segment-routing-common` and `ietf-segment-routing-mpls` (RFC 9020).
 

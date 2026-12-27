@@ -57,13 +57,17 @@ Declared in `app.toml`:
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/html-viewer"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/html-viewer-web.wasm"`
-- **Purity & permissions**: `purity = "impure"`, `permissions = ["http.fetch"]` (note: current `core/App.roc` returns `wants = |_model| "{}"`, defines 17 inline `expect` tests, and does not yet issue runtime `http.fetch` capability requests)
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["http.fetch"]` (note: current `core/App.roc:150` returns `wants = |_model| "{}"`, defines 17 inline `expect` tests, and does not yet issue runtime `http.fetch` capability requests — a manifest-vs-code discrepancy until `http.fetch` is wired or `app.toml` is downgraded to `purity = "pure"` / `permissions = []`)
 
 ## Build & Test
 
+From the repository root inside `nix develop ./pkgs/id`:
+
 ```bash
-roc test pkgs/id/apps/html-viewer/core/main.roc
-bash pkgs/id/apps/html-viewer/program/build.sh
-bash pkgs/id/apps/html-viewer/web/build.sh
-bash pkgs/id/apps/html-viewer/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/html-viewer/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/stdio/build.sh
 ```
+
+The build scripts emit `program/html-viewer.wasm`, `web/html-viewer-web.wasm`, and `stdio/html-viewer-stdio`.

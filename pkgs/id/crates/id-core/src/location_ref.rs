@@ -1,3 +1,5 @@
+//! Typed location values, carried inside an explicit tenant/namespace scope.
+//!
 //! Typed location values: R2, laptop and Drive locators, always
 //! carried inside an explicit tenant/namespace scope (slice
 //! A9115-locator-types, issue #10200; parent #9115; settled design:

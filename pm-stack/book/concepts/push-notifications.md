@@ -82,7 +82,7 @@ One consequence is stated plainly: if the laptop dies, the heartbeat leg sends n
 
 1. A set is raised through the alert throat (`POST /api/alerts`, `decisionSet` extension) or through `POST /api/decision-sets`. The engine sends one push for the whole set. The tap opens `/decisions/\<setId\>?t=\<token\>`. A decision-set push carries no tappable answers by design: the page is the answer surface.
 2. Submit, defer, or request-info on the page records resolutions in the decisions store, first resolution wins, and prunes drafts.
-3. `scripts/sync-decision-events.ts` drains the decision-event outbox to Turso and to the decision-events Worker, which pushes new batches live to the set page's WebSocket subscribers. The page also polls `/api/decisions/\<setId\>/events`.
+3. `scripts/sync-decision-events.ts` drains the decision-event outbox to `fleet-platform` (via `d1-gateway` by default, with Turso rollback override) and to the decision-events Worker, which pushes new batches live to the set page's WebSocket subscribers. The page also polls `/api/decisions/\<setId\>/events`.
 
 ### Other taps
 

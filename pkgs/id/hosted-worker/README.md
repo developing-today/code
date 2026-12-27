@@ -12,10 +12,15 @@ declarative production deployment uses `wrangler.deploy.toml` and
 `.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
 `TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
 (`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`),
-`REGISTRY_CACHE_TTL_MS = "30000"` (#29625, allowing bodyless data-plane
-requests to route on a 30 s cached registry row while `UserDO` verifies
-the forwarded `x-hosted-registry-stamp` at least every 10 s and
-`POST /v1/registry/drop` clears it on rebind), and both
+`REGISTRY_CACHE_TTL_MS = "30000"` (#29625, #30040, #30203: allowing
+bodyless requests and replayable bodies up to 1 MiB
+(`REGISTRY_REPLAY_BODY_MAX`) to route on a 30 s cached registry row with
+`x-hosted-registry-cached: 1`, while `UserDO` verifies the forwarded
+`x-hosted-registry-stamp` at least every 10 s on reads and 1 s on writes
+(`REGISTRY_WRITE_VERIFY_MAX_AGE_MS`), tenant Workers gate on
+`x-hosted-registry-verified: 1` or query `TenantOpsDO`
+`GET /v1/tenant/registry-stamp`, and `POST /v1/registry/drop` clears the
+cache on rebind), and both
 cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep
 plus holder/meter steps, and `41 * * * *` for hourly holder backfill and
 metering rollup, #29651) while omitting account-entitled bindings
@@ -354,8 +359,12 @@ without that pinned key, the route stays closed.
   (`503 tenant_ops_unavailable`) when unconfigured (operator and
   platform roles are never minted at the front door). The Turso
   management API sits behind a provider seam; unconfigured, it
-  fails closed. `test/tenant-ops.test.ts` exercises the machine
-  against the real tenancy migrations.
+  fails closed. It also serves the internal
+  `GET /v1/tenant/registry-stamp` verification route (#30203) for
+  tenant Workers, refusing front-door callers (`x-hosted-front-door: 1`)
+  with `404 not_found` and unbound `TENANCY_DB` with
+  `503 tenancy_db_unavailable`. `test/tenant-ops.test.ts` exercises the
+  machine against the real tenancy migrations.
 
 ## Local reality check (verified 2026-11-03, wrangler dev / workerd)
 

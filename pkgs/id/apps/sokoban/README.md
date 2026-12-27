@@ -54,7 +54,7 @@ crates on goals and `@` or `+` for the player.
 
 ## State and replay overlay export
 
-`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 56 `expect` checks).
+`app.toml` (`id = "sokoban"`, `name = "Sokoban Episodes"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc:791` returns `wants = |_model| "{}"` and contains 56 `expect` checks).
 `snapshot` holds the seed and the canonical history of every step, undo,
 restart, hint, give-up, next and episode change; `restore` replays it from
 the seed and restores a fresh seed-zero game if any command does not apply

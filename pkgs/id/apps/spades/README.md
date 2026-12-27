@@ -84,3 +84,10 @@ as assists); `hint` suggests your bid/card on your turn for -5 points;
 `next` rematches after this match ends (target escalating on a home
 win, easing on a loss) and `reset` replays the same setup. The declared
 `Buttons: [...]` row always lists exact commands valid now.
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
+- **Manifest (`app.toml`):** `id = "spades"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/spades"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spades-web.wasm"`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
+- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc` declares `wants = |_model| "{}"` (no host capability requests or runtime ABI drift)

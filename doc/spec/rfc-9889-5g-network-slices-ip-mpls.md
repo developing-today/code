@@ -31,10 +31,10 @@ RFC 9889 describes a pragmatic realization of RFC 9543 Network Slices over exist
 
 ## 4. Domain Handoff Mechanisms (Section 4)
 
-| Handoff Type | Mechanism | Operational Notes |
-| :--- | :--- | :--- |
-| **VLAN / QinQ** | 802.1Q or 802.1ad tags mapped at PE via local SDP mapping tables | Straightforward demarcation to L2VPN/L3VPN ACs; requires tag coordination per SDP. |
-| **IP Handoff** | Map S-NSSAI to IP prefix, DSCP, or SRv6 locator; or embed 32-bit S-NSSAI (8-bit SST + 24-bit SD) in lower 32 bits of an NF IPv6 `/96` (Appendix A, BCP 198 / RFC 7608) | Avoids per-slice L2 VLAN sprawl; requires strict IPv6 addressing plan discipline. |
+| Handoff Type           | Mechanism                                                                                                                                                                                   | Operational Notes                                                                          |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :----------------------------------------------------------------------------------------- |
+| **VLAN / QinQ**        | 802.1Q or 802.1ad tags mapped at PE via local SDP mapping tables                                                                                                                            | Straightforward demarcation to L2VPN/L3VPN ACs; requires tag coordination per SDP.         |
+| **IP Handoff**         | Map S-NSSAI to IP prefix, DSCP, or SRv6 locator; or embed 32-bit S-NSSAI (8-bit SST + 24-bit SD) in lower 32 bits of an NF IPv6 `/96` (Appendix A, BCP 198 / RFC 7608)                      | Avoids per-slice L2 VLAN sprawl; requires strict IPv6 addressing plan discipline.          |
 | **MPLS Label Handoff** | RFC 4364 Inter-AS Option A (back-to-back VRF), Option B (eBGP VPNv4/v6 with BGP communities and Route Targets), or Option C (SAFI-4 labeled unicast + non-overlapping service label ranges) | Scales multi-domain/multi-operator slice stitching across RAN, backhaul, and core domains. |
 
 ## 5. QoS and Underlay Models (Sections 5-6)

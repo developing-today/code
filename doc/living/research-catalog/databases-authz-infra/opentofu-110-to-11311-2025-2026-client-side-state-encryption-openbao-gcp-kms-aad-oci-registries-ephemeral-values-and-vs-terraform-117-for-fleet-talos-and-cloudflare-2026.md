@@ -16,6 +16,7 @@ By December 2026, **OpenTofu `1.13.11`** (released November 30, 2026) and **Hash
 4. **Permissive MPL 2.0 governance**: Hosted under the Linux Foundation / CNCF Sandbox with **3,900+ providers** and **23,600+ modules**, avoiding BSL 1.1 commercial restrictions and the March 2026 retirement of the HCP Terraform free tier.
 
 Two operational constraints require explicit discipline in `developing-today/code`:
+
 - **Short minor-release support windows**: OpenTofu `1.11` reached EOL on August 1, 2026; **`1.12` reaches EOL on February 1, 2027**; and **`1.13` reaches EOL on August 1, 2027**. Plan routine minor upgrades every 6–10 months.
 - **One-way state migration**: OpenTofu reads existing Terraform state cleanly (`tofu init -upgrade` → `tofu plan` → `tofu apply`), but once OpenTofu writes state, OpenTofu's own documentation warns that Terraform may not reliably read it back.
 
@@ -23,30 +24,30 @@ Two operational constraints require explicit discipline in `developing-today/cod
 
 ## Governance, License & Version Cadence (December 2026)
 
-| Dimension | OpenTofu (`1.13.11`) | HashiCorp Terraform (`1.17.3`) |
-| --- | --- | --- |
-| **License & Steward** | **MPL 2.0** (Linux Foundation / CNCF Sandbox with special CNCF license exception) | **BSL 1.1** (HashiCorp, acquired by IBM in February 2025) |
-| **Latest Release (Dec 2026)** | **`1.13.11`** (Nov 30, 2026; `1.13.10` on Nov 23 patched a Go toolchain security advisory) | **`1.17.3`** (Dec 2, 2026) |
-| **Registry Ecosystem** | **3,900+ providers**, **23,600+ modules** | HashiCorp Registry (HCP Terraform free tier ended March 2026) |
-| **Support Window / EOL** | `1.11` EOL Aug 1, 2026; **`1.12` EOL Feb 1, 2027**; **`1.13` EOL Aug 1, 2027** | Commercial/enterprise lifecycle via IBM/HashiCorp |
+| Dimension                     | OpenTofu (`1.13.11`)                                                                       | HashiCorp Terraform (`1.17.3`)                                |
+| ----------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| **License & Steward**         | **MPL 2.0** (Linux Foundation / CNCF Sandbox with special CNCF license exception)          | **BSL 1.1** (HashiCorp, acquired by IBM in February 2025)     |
+| **Latest Release (Dec 2026)** | **`1.13.11`** (Nov 30, 2026; `1.13.10` on Nov 23 patched a Go toolchain security advisory) | **`1.17.3`** (Dec 2, 2026)                                    |
+| **Registry Ecosystem**        | **3,900+ providers**, **23,600+ modules**                                                  | HashiCorp Registry (HCP Terraform free tier ended March 2026) |
+| **Support Window / EOL**      | `1.11` EOL Aug 1, 2026; **`1.12` EOL Feb 1, 2027**; **`1.13` EOL Aug 1, 2027**             | Commercial/enterprise lifecycle via IBM/HashiCorp             |
 
-*Sources: [StackGuardian (Aug 21, 2026)](https://www.stackguardian.io/post/opentofu-vs-terraform), [Scalr (Dec 4, 2026)](https://scalr.com/learning-center/opentofu-vs-terraform), [Oreon IT (Dec 14, 2026)](https://www.oreonit.com/terraform-vs-opentofu/), [Hidde de Smet (Nov 23, 2026)](https://hiddedesmet.com/opentofu-beyond-the-terraform-fork), [MeteorOps (Dec 10, 2026)](https://meteorops.com/blog/opentofu-vs-terraform), [OpenTofu GitHub Releases](https://github.com/opentofu/opentofu/releases).*
+_Sources: [StackGuardian (Aug 21, 2026)](https://www.stackguardian.io/post/opentofu-vs-terraform), [Scalr (Dec 4, 2026)](https://scalr.com/learning-center/opentofu-vs-terraform), [Oreon IT (Dec 14, 2026)](https://www.oreonit.com/terraform-vs-opentofu/), [Hidde de Smet (Nov 23, 2026)](https://hiddedesmet.com/opentofu-beyond-the-terraform-fork), [MeteorOps (Dec 10, 2026)](https://meteorops.com/blog/opentofu-vs-terraform), [OpenTofu GitHub Releases](https://github.com/opentofu/opentofu/releases)._
 
 ---
 
 ## OpenTofu Release Evolution (`1.7` through `1.13.11`)
 
-| Release | Date | Key Capabilities & Operational Changes |
-| --- | --- | --- |
-| **`1.7`** | Apr 2024 | Native **client-side state & plan encryption** (PBKDF2, AWS KMS, GCP KMS, Azure Key Vault, OpenBao, Vault Transit); independent policies for state, saved plans, and `terraform_remote_state`. |
-| **`1.8`** | Jul 2024 | Early/dynamic evaluation of variables and locals inside `backend` blocks and module `source` attributes. |
-| **`1.9`–`1.10`** | Jun 2025 | `-exclude`, `-target-file`, and `-exclude-file` flags; **OCI registry support** for providers and modules; **native S3 state locking** without DynamoDB. |
-| **`1.11`** | Dec 2025 | **Ephemeral resources & write-only attributes** (keeping secrets out of state); **`enabled` lifecycle meta-argument** replacing `count = var.x ? 1 : 0`. |
-| **`1.12`** | May 14, 2026 | **Dynamic `prevent_destroy`** (expression/variable-driven); **`-json-into=FILENAME`** (human terminal output + simultaneous machine JSON); cross-platform provider checksums on `tofu init`. |
-| **`1.13.0`** | Sep 30, 2026 | Official **Windows ARM64** builds; **`convert` & `assume...`** planning functions; experimental built-in linting (`-lint`) and Symbol Libraries; **KMS AAD extensions** (GCP KMS authenticated data, AWS KMS encryption context, OpenBao associated data); security fixes (`connection.script_path` injection closed, SSH proxy errors report cleanly instead of crashing). **Breaking changes**: `winrm` provisioner removed (use OpenSSH), `base64gzip` output changed, macOS 13 Ventura minimum, last release shipping 32-bit builds. |
-| **`1.13.10`–`1.13.11`** | Nov 23–30, 2026 | Patch releases addressing a Go toolchain security advisory (`1.13.10`) and stability fixes (`1.13.11`). |
+| Release                 | Date            | Key Capabilities & Operational Changes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`1.7`**               | Apr 2024        | Native **client-side state & plan encryption** (PBKDF2, AWS KMS, GCP KMS, Azure Key Vault, OpenBao, Vault Transit); independent policies for state, saved plans, and `terraform_remote_state`.                                                                                                                                                                                                                                                                                                                                           |
+| **`1.8`**               | Jul 2024        | Early/dynamic evaluation of variables and locals inside `backend` blocks and module `source` attributes.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **`1.9`–`1.10`**        | Jun 2025        | `-exclude`, `-target-file`, and `-exclude-file` flags; **OCI registry support** for providers and modules; **native S3 state locking** without DynamoDB.                                                                                                                                                                                                                                                                                                                                                                                 |
+| **`1.11`**              | Dec 2025        | **Ephemeral resources & write-only attributes** (keeping secrets out of state); **`enabled` lifecycle meta-argument** replacing `count = var.x ? 1 : 0`.                                                                                                                                                                                                                                                                                                                                                                                 |
+| **`1.12`**              | May 14, 2026    | **Dynamic `prevent_destroy`** (expression/variable-driven); **`-json-into=FILENAME`** (human terminal output + simultaneous machine JSON); cross-platform provider checksums on `tofu init`.                                                                                                                                                                                                                                                                                                                                             |
+| **`1.13.0`**            | Sep 30, 2026    | Official **Windows ARM64** builds; **`convert` & `assume...`** planning functions; experimental built-in linting (`-lint`) and Symbol Libraries; **KMS AAD extensions** (GCP KMS authenticated data, AWS KMS encryption context, OpenBao associated data); security fixes (`connection.script_path` injection closed, SSH proxy errors report cleanly instead of crashing). **Breaking changes**: `winrm` provisioner removed (use OpenSSH), `base64gzip` output changed, macOS 13 Ventura minimum, last release shipping 32-bit builds. |
+| **`1.13.10`–`1.13.11`** | Nov 23–30, 2026 | Patch releases addressing a Go toolchain security advisory (`1.13.10`) and stability fixes (`1.13.11`).                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
-*Sources: [OpenTofu State & Plan Encryption Docs](https://opentofu.org/docs/language/state/encryption/), [3iDATA (May 31, 2026)](https://3idata.com/blog/terraform-vs-opentofu-2026/), [OpenTofu: The Definitive Reference (Dec 18, 2026)](https://leanpub.com/opentofuthedefinitivereference/sample.pdf), [OpenTofu Blog (Dec 9, 2026)](https://opentofu.org/blog/), [DevToolHub (Oct 8, 2026)](https://devtoolhub.com/opentofu-1-13-whats-new/).*
+_Sources: [OpenTofu State & Plan Encryption Docs](https://opentofu.org/docs/language/state/encryption/), [3iDATA (May 31, 2026)](https://3idata.com/blog/terraform-vs-opentofu-2026/), [OpenTofu: The Definitive Reference (Dec 18, 2026)](https://leanpub.com/opentofuthedefinitivereference/sample.pdf), [OpenTofu Blog (Dec 9, 2026)](https://opentofu.org/blog/), [DevToolHub (Oct 8, 2026)](https://devtoolhub.com/opentofu-1-13-whats-new/)._
 
 ---
 
@@ -126,20 +127,20 @@ terraform {
 
 ## Divergence Matrix: OpenTofu `1.13.11` vs. Terraform `1.15`–`1.17.3`
 
-| Capability | OpenTofu (`1.13.11`) | Terraform (`1.15`–`1.17.3`) | Impact on `developing-today/code` |
-| --- | --- | --- | --- |
-| **Client-side state & plan encryption (+ KMS AAD)** | Native (`1.7`–`1.13`) | Not built into CLI | **High** — protects GCS/R2 state and CI plan artifacts end-to-end |
-| **Dynamic variables/locals in `backend` & `source`** | Native (`1.8`) | Restricted (static backend blocks) | **High** — eliminates Terragrunt/wrapper boilerplate across `Fleet` envs |
-| **`provider` `for_each`** | Native | Not available | **Medium** — cleaner multi-region GCP / multi-zone Cloudflare configs |
-| **OCI registries for providers & modules** | Native (`1.10`) | Not native in OSS CLI | **High** — unified supply chain with Artifact Registry / GHCR |
-| **`-exclude` / `-exclude-file`** | Native (`1.9`–`1.10`) | Not available | **Medium** — safer blast-radius isolation during cluster incidents |
-| **Ephemeral resources & write-only attributes** | Native (`1.11`) | Native (`1.10`–`1.11`) | **Parity** — keep Talos/OpenBao/Cloudflare secrets out of state |
-| **Dynamic `prevent_destroy` & `enabled`** | Native (`1.11`–`1.12`) | Partial/divergent syntax | **Medium** — single module for prod vs. ephemeral staging |
-| **HCP Stacks, `actions`, `terraform query`** | Not present | Terraform-only (`1.14`–`1.17`) | **Low** — `Fleet` uses Flux/Crossplane for Day-2 reconciliation |
-| **Import blocks inside child modules** | Not present | Terraform-only | **Low** — root-module imports suffice for bootstrap stacks |
-| **Terraform Policy (`1.17`, Oct 2026)** | Use OPA / Conftest via `-json-into` | Terraform-only (`1.17`) | **Low** — repo already standardizes on OPA Rego v1 |
+| Capability                                           | OpenTofu (`1.13.11`)                | Terraform (`1.15`–`1.17.3`)        | Impact on `developing-today/code`                                        |
+| ---------------------------------------------------- | ----------------------------------- | ---------------------------------- | ------------------------------------------------------------------------ |
+| **Client-side state & plan encryption (+ KMS AAD)**  | Native (`1.7`–`1.13`)               | Not built into CLI                 | **High** — protects GCS/R2 state and CI plan artifacts end-to-end        |
+| **Dynamic variables/locals in `backend` & `source`** | Native (`1.8`)                      | Restricted (static backend blocks) | **High** — eliminates Terragrunt/wrapper boilerplate across `Fleet` envs |
+| **`provider` `for_each`**                            | Native                              | Not available                      | **Medium** — cleaner multi-region GCP / multi-zone Cloudflare configs    |
+| **OCI registries for providers & modules**           | Native (`1.10`)                     | Not native in OSS CLI              | **High** — unified supply chain with Artifact Registry / GHCR            |
+| **`-exclude` / `-exclude-file`**                     | Native (`1.9`–`1.10`)               | Not available                      | **Medium** — safer blast-radius isolation during cluster incidents       |
+| **Ephemeral resources & write-only attributes**      | Native (`1.11`)                     | Native (`1.10`–`1.11`)             | **Parity** — keep Talos/OpenBao/Cloudflare secrets out of state          |
+| **Dynamic `prevent_destroy` & `enabled`**            | Native (`1.11`–`1.12`)              | Partial/divergent syntax           | **Medium** — single module for prod vs. ephemeral staging                |
+| **HCP Stacks, `actions`, `terraform query`**         | Not present                         | Terraform-only (`1.14`–`1.17`)     | **Low** — `Fleet` uses Flux/Crossplane for Day-2 reconciliation          |
+| **Import blocks inside child modules**               | Not present                         | Terraform-only                     | **Low** — root-module imports suffice for bootstrap stacks               |
+| **Terraform Policy (`1.17`, Oct 2026)**              | Use OPA / Conftest via `-json-into` | Terraform-only (`1.17`)            | **Low** — repo already standardizes on OPA Rego v1                       |
 
-*Sources: [MeteorOps (Dec 10, 2026)](https://meteorops.com/blog/opentofu-vs-terraform), [Encore.dev (Nov 5, 2026)](https://encore.dev/articles/opentofu-vs-terraform), [Scalr (Dec 4, 2026)](https://scalr.com/learning-center/opentofu-vs-terraform), [Oreon IT (Dec 14, 2026)](https://www.oreonit.com/terraform-vs-opentofu/).*
+_Sources: [MeteorOps (Dec 10, 2026)](https://meteorops.com/blog/opentofu-vs-terraform), [Encore.dev (Nov 5, 2026)](https://encore.dev/articles/opentofu-vs-terraform), [Scalr (Dec 4, 2026)](https://scalr.com/learning-center/opentofu-vs-terraform), [Oreon IT (Dec 14, 2026)](https://www.oreonit.com/terraform-vs-opentofu/)._
 
 ---
 

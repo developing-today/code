@@ -72,3 +72,9 @@ provider tokens. The install command leaves timer state unchanged unless `--enab
 service start tests execution only; record a scheduled firing as observed
 only after the explicitly enabled timer fires on its cadence and
 `latest.log`/`history.jsonl` agree.
+
+Nightly CI runs `bash pm-stack/opencode-scheduled-jobs/test.sh` via
+[`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, job `test`, step
+`Test the OpenCode scheduled jobs contract`, `#18092`), catalogued under
+**Surface 4** in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).

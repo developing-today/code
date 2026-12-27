@@ -32,15 +32,15 @@ Selecting between **Loro (`1.0` → `1.20.0`)** and **Automerge (`3.0` → `3.5.
 
 ## Head-to-Head Selection Matrix (`id` & `launchpad`)
 
-| Dimension | Loro (`1.0` / `1.20.0`) | Automerge (`3.0` / `3.5.0`) | Yjs (`13.6.33`, Reference Baseline) |
-| :-- | :-- | :-- | :-- |
-| Core language & license | Rust + Wasm + Swift (MIT) | Rust + Wasm + Swift/C (MIT) | Pure JavaScript (MIT) |
-| Wasm / JS bundle (min+gz) | ~`1.54 MB` (PkgPulse `1.20.0` build; ~`894 KB` on Loro's own benchmark build) | ~`1.15 MB` (PkgPulse `3.5.0` build) | ~`29 KB` (pure JS, zero Wasm init) |
-| Text CRDT algorithm | **Fugue** (maximal non-interleaving) + rich text | RGA-derived columnar text | YATA (mature, GC-enabled) |
-| Hierarchical / Folder Tree | **Native Kleppmann Movable Tree** (cycle-free by construction) | No native movable tree (requires app-level cycle repair or flat maps) | No native movable tree |
-| Version history & compaction | Full DAG (`checkout`, `fork`, `revert`) + **Shallow Snapshots** (`depth=1`) | Full first-class change DAG (hash, parents, actor, timestamp) | GC drops old history by default; no native branch/merge |
-| Sync & E2EE ecosystem | Transport/E2EE agnostic (bring Iroh / WebSocket / MLS) | `@automerge/automerge-repo` + Keyhive E2EE ecosystem | `y-websocket`, `y-webrtc`, `y-indexeddb` |
-| Web editor bindings | ProseMirror / CodeMirror (pre-1.0) | ProseMirror / CodeMirror (beta / pre-1.0) | Mature Tiptap, ProseMirror, CodeMirror, Monaco |
+| Dimension                    | Loro (`1.0` / `1.20.0`)                                                       | Automerge (`3.0` / `3.5.0`)                                           | Yjs (`13.6.33`, Reference Baseline)                     |
+| :--------------------------- | :---------------------------------------------------------------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------ |
+| Core language & license      | Rust + Wasm + Swift (MIT)                                                     | Rust + Wasm + Swift/C (MIT)                                           | Pure JavaScript (MIT)                                   |
+| Wasm / JS bundle (min+gz)    | ~`1.54 MB` (PkgPulse `1.20.0` build; ~`894 KB` on Loro's own benchmark build) | ~`1.15 MB` (PkgPulse `3.5.0` build)                                   | ~`29 KB` (pure JS, zero Wasm init)                      |
+| Text CRDT algorithm          | **Fugue** (maximal non-interleaving) + rich text                              | RGA-derived columnar text                                             | YATA (mature, GC-enabled)                               |
+| Hierarchical / Folder Tree   | **Native Kleppmann Movable Tree** (cycle-free by construction)                | No native movable tree (requires app-level cycle repair or flat maps) | No native movable tree                                  |
+| Version history & compaction | Full DAG (`checkout`, `fork`, `revert`) + **Shallow Snapshots** (`depth=1`)   | Full first-class change DAG (hash, parents, actor, timestamp)         | GC drops old history by default; no native branch/merge |
+| Sync & E2EE ecosystem        | Transport/E2EE agnostic (bring Iroh / WebSocket / MLS)                        | `@automerge/automerge-repo` + Keyhive E2EE ecosystem                  | `y-websocket`, `y-webrtc`, `y-indexeddb`                |
+| Web editor bindings          | ProseMirror / CodeMirror (pre-1.0)                                            | ProseMirror / CodeMirror (beta / pre-1.0)                             | Mature Tiptap, ProseMirror, CodeMirror, Monaco          |
 
 ## Answering the 2 Key `r2` Questions
 

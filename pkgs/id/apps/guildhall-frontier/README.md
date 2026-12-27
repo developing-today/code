@@ -39,8 +39,8 @@ Declared in `app.toml` and `game/Game.roc`:
 - **Identity & genres**: `id = "guildhall-frontier"`, `name = "Guildhall Frontier"`, `version = "0.1.0"`, `primary_genre = "mmorpg"`, `genres = ["mmorpg", "sandbox", "economy"]`
 - **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/guildhall-frontier"`), `wasm_bundle = "web/guildhall-frontier-web.wasm"`
 - **Supported platforms (3)**: `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`)
-- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` returns `wants = |_m| "{"v":1,"subscribe":["players","chat"],"requests":[]}"`
-- **Entrypoints**: `program/main.roc`, `stdio/main.roc`, and `web/main.roc` (`web/build.sh` builds the WASM bundle; no `program/build.sh` or `stdio/build.sh` scripts exist)
+- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` returns `wants = |_m| "{"v":1,"subscribe":["players","chat"],"requests":[]}"` (per `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`, `"players"` parses as `Subscription::Players`, while `"chat"` parses as `Subscription::Unknown("chat")`; `"graph"`, `"graph.read"`, and `"chat.say"` are declared in `app.toml` but not currently requested in `wants`)
+- **Entrypoints**: `program/main.roc`, `stdio/main.roc`, and `web/main.roc` (`web/build.sh` builds the WASM bundle and `stdio/build.sh` builds the `roc-stdio` binary via `../../../scripts/build-midway.sh`; no `program/build.sh` script exists)
 
 ## Verification
 
@@ -52,5 +52,6 @@ roc check pkgs/id/apps/guildhall-frontier/program/main.roc
 roc check pkgs/id/apps/guildhall-frontier/web/main.roc
 roc check pkgs/id/apps/guildhall-frontier/stdio/main.roc
 bash pkgs/id/apps/guildhall-frontier/web/build.sh
+bash pkgs/id/apps/guildhall-frontier/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app guildhall-frontier
 ```

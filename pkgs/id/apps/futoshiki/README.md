@@ -50,11 +50,14 @@ bash apps/futoshiki/web/build.sh
 bash apps/futoshiki/stdio/build.sh
 ```
 
-The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+- `program/build.sh` outputs `program/futoshiki.wasm` and `web/build.sh` outputs `web/futoshiki-web.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`); `web/build.sh` also checks `wasm_size_budget futoshiki futoshiki-web.wasm`.
+- `stdio/build.sh` outputs `stdio/futoshiki-stdio` (`--target=x64musl`).
+
+The layout follows the other games here: the game lives in `core/App.roc`; `program/main.roc` and `web/main.roc` expose `App.program`, while `stdio/main.roc` exposes `App.stdio_program`.
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `version = "0.1.0"`, `route = "/futoshiki"`)
+- **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `name = "Futoshiki"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/futoshiki"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/futoshiki-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (22 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:290`)
+- **Entrypoints & tests:** `program/main.roc`, `web/main.roc` (`App.program`), `stdio/main.roc` (`App.stdio_program`), and `core/App.roc` (22 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)
