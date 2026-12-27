@@ -102,7 +102,7 @@ export async function hostedReplica(origin) {
     issue(sender, pair) {
       const key = random();
       tickets.set(key, { pair, sender, parts: new Set(["data", "control"]) });
-      const grants = { target: pair.target };
+      const grants = { target: pair.target, presence: pair.presence === true };
       for (const channel of ["data", "control"]) {
         const path = "/" + random();
         local.set(path, { sender, key, channel });
