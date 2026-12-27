@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Packr } from "msgpackr";
 import type { GraphResume } from "./collab-graph-live";
 import { replicaTransport } from "./collab-graph-transport";
 
@@ -44,10 +45,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-async function setup() {
+async function setup(presence = false) {
   vi.stubGlobal("WebSocket", Socket);
   const controller = new AbortController();
-  const joining = replicaTransport(async () => pair).join(opening, resume, controller.signal);
+  const joining = replicaTransport(async () => ({ ...pair, presence })).join(opening, resume, controller.signal);
   await Promise.resolve();
   const [data, meta] = Socket.all;
   return { data, meta, controller, joining, async admit(changed = target) {
@@ -62,6 +63,61 @@ async function setup() {
 }
 
 describe("paired replica transport", () => {
+  const wire = new Packr({ useRecords: false });
+  const encoded = (fields: unknown[]) => Uint8Array.from(wire.pack(fields)).buffer;
+  it("does not activate cursors for an older grant", async () => {
+    const { admit } = await setup();
+    expect((await admit()).presence).toBeUndefined();
+  });
+
+  it("keeps cursor bursts out of the proof queue and off the control socket", async () => {
+    const { admit, data, meta } = await setup(true);
+    const link = await admit();
+    const page = link.page();
+    data.emit(encoded([4, 8, 1, 1]));
+    meta.reply({ type: "page", page: null });
+    await page;
+    const receive = vi.fn();
+    link.presence!.listen(receive);
+    expect(receive).not.toHaveBeenCalled();
+    const next = link.next(0);
+    meta.reply({ type: "evidence", header: [1], batch: { sequence: 0 } });
+    const id = 4294967295;
+    for (let i = 0; i < 100; i++) data.emit(encoded([4, id, i, 0, "Lee", 5]));
+    expect(receive).toHaveBeenLastCalledWith({ tag: 4, id, head: 99, anchor: 0, name: "Lee", idle: 5 });
+    data.emit(encoded([6, id]));
+    expect(receive).toHaveBeenLastCalledWith({ tag: 6, id });
+    expect(receive).toHaveBeenCalledTimes(101);
+    const step = encoded([1, 0, [], 7]);
+    data.emit(step);
+    expect((await next)?.signed.frame).toEqual(new Uint8Array(step));
+    link.presence!.send(11, 13, 2);
+    expect(data.sent).toEqual([new Uint8Array(encoded([4, 11, 13, 2]))]);
+    data.bufferedAmount = 70_000;
+    link.presence!.send(11, 9, 7);
+    expect(data.sent).toHaveLength(1);
+    expect(meta.sent).toHaveLength(2);
+    link.close();
+    data.emit(encoded([4, 9, 8, 0]));
+    link.presence!.send(11, 7, 7);
+    expect(receive).toHaveBeenCalledTimes(101);
+    expect(data.sent).toHaveLength(1);
+  });
+
+  it.each([
+    [4, 1, -1, 2], [4, 0, 1, 2], [4, 1, 1, 1, {}], [4, 1, 2, 3, "A", -3],
+    [6, "spoof"], [6, 42, 1], [4, 1, 1, 1, "x".repeat(513)], [4, 2, 1, 2, "bad\nname"],
+  ].map(fields => ({ fields })))("refuses malformed presence without consuming evidence %#", async ({ fields }) => {
+    const { admit, data, meta } = await setup(true);
+    const link = await admit();
+    const receive = vi.fn();
+    link.presence!.listen(receive);
+    data.emit(encoded(fields));
+    expect(link.signal.aborted).toBe(true);
+    expect(meta.readyState).toBe(3);
+    expect(receive).not.toHaveBeenCalled();
+  });
+
   it("splits step bytes and reservations and handles either evidence ordering", async () => {
     const { admit, data, meta } = await setup();
     const link = await admit();

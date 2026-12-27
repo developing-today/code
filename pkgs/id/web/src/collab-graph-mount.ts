@@ -85,7 +85,8 @@ export function installGraphEditor(root: HTMLElement) {
     try {
       const through = saved.snapshot.through;
       const version = through?.session === opening.session ? through.version : opening.initialVersion;
-      editor = initEditor(body, pm, version, saved.descriptor.mode, undefined, undefined, "graph");
+      editor = initEditor(body, pm, version, saved.descriptor.mode,
+        (head, anchor) => live?.sendCursor(head, anchor), undefined, "graph");
       live = await openGraphLive(editor, saved, opening, host, replicaTransport(connect), body, update);
       if (closed) {
         live.close();

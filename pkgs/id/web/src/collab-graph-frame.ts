@@ -17,7 +17,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const frameLimit = 1024 * 1024;
 const wire = new Packr({ useRecords: false, structuredClone: false });
 
-function decode(frame: Uint8Array) {
+function reader(frame: Uint8Array) {
   requireGraph(frame instanceof Uint8Array && frame.length > 0 && frame.length <= frameLimit, "frame length");
   const bytes = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
   let pos = 0;
@@ -79,14 +79,51 @@ function decode(frame: Uint8Array) {
     for (let i = 0; i < n; i++) array.push(value(depth + 1));
     return array;
   }
-  requireGraph(arraySize(u8()) === 4 && value(0) === 1, "expected steps");
-  const base = value(0), count = arraySize(u8());
+  return { array: () => arraySize(u8()), read: () => value(0), get pos() { return pos; } };
+}
+
+export type GraphCursor =
+  | { tag: 4; id: number; head: number; anchor: number; name?: string; idle?: number }
+  | { tag: 6; id: number };
+
+// The same strict MessagePack subset as the recorded step decoder. A
+// presence frame cannot claim evidence, advance a watermark or be signed.
+export function graphCursor(frame: Uint8Array): GraphCursor | undefined {
+  const r = reader(frame);
+  const n = r.array(), tag = r.read();
+  if (tag !== 4 && tag !== 6) return;
+  requireGraph(frame.length <= 512 && (tag === 6 ? n === 2 : n >= 4 && n <= 6), "cursor shape");
+  const id = r.read();
+  requireGraph(index(id) && id > 0, "cursor peer");
+  if (tag === 6) {
+    requireGraph(r.pos === frame.length, "cursor trailing bytes");
+    return { tag, id };
+  }
+  const head = r.read(), anchor = r.read();
+  const name = n > 4 ? r.read() : null, idle = n > 5 ? r.read() : null;
+  requireGraph(r.pos === frame.length && index(head) && index(anchor) &&
+    head <= 0x7fffffff && anchor <= 0x7fffffff &&
+    (name === null || (typeof name === "string" && name.length <= 128 && !/[\x00-\x1f\x7f]/.test(name))) &&
+    (idle === null || (index(idle) && idle <= 0xffffffff)), "cursor fields");
+  return { tag, id, head, anchor, name: name ?? undefined, idle: idle ?? undefined };
+}
+
+export function cursorBytes(client: number, head: number, anchor: number) {
+  requireGraph(index(client) && index(head) && index(anchor) &&
+    head <= 0x7fffffff && anchor <= 0x7fffffff, "selection");
+  return new Uint8Array(wire.pack([4, client, head, anchor]));
+}
+
+function decode(frame: Uint8Array) {
+  const r = reader(frame);
+  requireGraph(r.array() === 4 && r.read() === 1, "expected steps");
+  const base = r.read(), count = r.array();
   requireGraph(index(base) && count > 0 && count <= MAX_STEPS_PER_MESSAGE && index(base + count), "version or count");
-  const start = pos;
+  const start = r.pos;
   const entries = [];
-  for (let i = 0; i < count; i++) entries.push(value(0));
-  const stepBytes = pos - start, clientID = value(0);
-  requireGraph(index(clientID) && stepBytes <= MAX_STEPS_MESSAGE_BYTES && pos === frame.length, "step bytes or client");
+  for (let i = 0; i < count; i++) entries.push(r.read());
+  const stepBytes = r.pos - start, clientID = r.read();
+  requireGraph(index(clientID) && stepBytes <= MAX_STEPS_MESSAGE_BYTES && r.pos === frame.length, "step bytes or client");
   return { base, clientID, stepBytes, entries };
 }
 

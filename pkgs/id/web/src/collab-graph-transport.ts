@@ -4,7 +4,7 @@ import { index, requireGraph } from "./collab-graph-frame";
 import type { GraphPage, GraphStart, GraphTarget, GraphTransport, GraphUpdate } from "./collab-graph-live";
 import { graphSocket } from "./collab-graph-socket";
 
-export type Pair = { data: string; control: string; target: GraphTarget };
+export type Pair = { data: string; control: string; target: GraphTarget; presence?: boolean };
 export type Connect = (signal: AbortSignal) => Promise<Pair>;
 type Evidence = { batch: GraphUpdate["batch"]; header: Uint8Array };
 type Reply = { type: "start"; target: GraphTarget; start: GraphStart }
@@ -112,6 +112,7 @@ export function replicaTransport(connect: Connect): GraphTransport {
         });
       }
       stream = graphSocket(wire, {
+        presence: pair.presence === true,
         async reserve(header) {
           requireGraph(live, "catch-up pending");
           await request("reserved", { type: "reserve", header: [...header] });

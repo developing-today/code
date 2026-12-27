@@ -85,6 +85,7 @@ interface CursorPluginState {
  * Stored in a WeakMap to support multiple editors without interference.
  */
 interface CursorViewState {
+  privateSession: boolean;
   strobeInfos: Map<string | number, StrobeInfo>;
   hoverRestoreTimers: Map<string | number, ReturnType<typeof setTimeout>>;
   reconnectCleanupTimer: ReturnType<typeof setTimeout> | null;
@@ -119,6 +120,7 @@ function getViewState(view: EditorView): CursorViewState {
   let state = viewStates.get(view);
   if (!state) {
     state = {
+      privateSession: false,
       strobeInfos: new Map(),
       hoverRestoreTimers: new Map(),
       reconnectCleanupTimer: null,
@@ -266,7 +268,7 @@ function handleCursorMouseEnter(clientID: string | number, viewState: CursorView
   // #1790: record hover start (minimal mode shows the tooltip at >= 1s of
   // hover) and log the lifecycle event.
   getDisplayStateMut(viewState, clientID).hoverSince = Date.now();
-  console.info(formatCursorLifecycleLog("hover", clientID));
+  if (!viewState.privateSession) console.info(formatCursorLifecycleLog("hover", clientID));
 
   // Clear any pending restore timer
   const timer = viewState.hoverRestoreTimers.get(clientID);
@@ -315,7 +317,7 @@ function restoreCursorFromHover(
   const ds = viewState.displayStates.get(clientID);
   if (ds && ds.hoverSince !== null) {
     ds.hoverSince = null;
-    console.info(formatCursorLifecycleLog("unhover", clientID));
+    if (!viewState.privateSession) console.info(formatCursorLifecycleLog("unhover", clientID));
   }
 
   const info = viewState.strobeInfos.get(clientID);
@@ -429,7 +431,7 @@ function performReconnectCleanup(view: EditorView): void {
 
   // Remove stale cursors
   staleCursors.forEach((clientID) => {
-    console.log("[cursors] Removing stale cursor:", clientID);
+    if (!viewState.privateSession) console.log("[cursors] Removing stale cursor:", clientID);
     removeCursorInternal(view, clientID);
     unregisterCursorStrobe(clientID, viewState);
   });
@@ -744,7 +746,7 @@ function createCursorDecorations(
         const events = lifecycleEventsForAge(ageMs, logged);
         events.forEach((event) => {
           logged.add(event);
-          console.info(formatCursorLifecycleLog(event, clientID, cursor.name));
+          if (!viewState.privateSession) console.info(formatCursorLifecycleLog(event, clientID, cursor.name));
         });
         if (events.length > 0) viewState.lifecycleLogged.set(clientID, logged);
       }
@@ -809,8 +811,12 @@ function createCursorDecorations(
   // This happens outside the forEach to avoid modifying state during iteration
   if (cursorsToRemove.length > 0 && view) {
     setTimeout(() => {
+      if (view.isDestroyed) return;
       const viewState = getViewState(view);
       cursorsToRemove.forEach((clientID) => {
+        // A reconnect or a fresh cursor may have superseded this timer.
+        const pending = cursorPluginKey.getState(view.state)?.cursors.get(clientID)?.pendingRemovalAt;
+        if (!pending || Date.now() - pending < PENDING_REMOVAL_MS) return;
         removeCursorInternal(view, clientID);
         unregisterCursorStrobe(clientID, viewState);
       });
@@ -1042,7 +1048,7 @@ export type SendCursorFn = (head: number, anchor: number) => void;
  * @param myClientID - This client's ID (to filter out own cursor)
  * @param sendCursor - Callback to send cursor updates to server
  */
-export function createCursorPlugin(myClientID: string | number | null, sendCursor: SendCursorFn): Plugin {
+export function createCursorPlugin(myClientID: string | number | null, sendCursor: SendCursorFn, privateSession = false): Plugin {
   let lastSentSelection = { head: -1, anchor: -1 };
   let sendTimeout: ReturnType<typeof setTimeout> | null = null;
   let refreshInterval: ReturnType<typeof setInterval> | null = null;
@@ -1116,6 +1122,20 @@ export function createCursorPlugin(myClientID: string | number | null, sendCurso
                   viewState.reconnectCleanupTimer = null;
                 }
               }
+              if (privateSession && newState === "disconnected") {
+                if (sendTimeout) clearTimeout(sendTimeout);
+                lastSentSelection = { head: -1, anchor: -1 };
+                if (currentView) {
+                  const state = getViewState(currentView);
+                  state.hoverRestoreTimers.forEach(timer => clearTimeout(timer));
+                  state.hoverRestoreTimers.clear();
+                  state.displayStates.clear();
+                  state.lifecycleLogged.clear();
+                  state.strobeInfos.clear();
+                  updateCursorChrome(state);
+                }
+                return { cursors: new Map(), freshCursorIDs: new Set(), connectionState: newState };
+              }
               return { ...pluginState, connectionState: newState };
             }
 
@@ -1185,6 +1205,7 @@ export function createCursorPlugin(myClientID: string | number | null, sendCurso
       // Store view reference for use in decorations and state transitions
       currentView = editorView;
       const _viewState = getViewState(editorView);
+      _viewState.privateSession = privateSession;
 
       // #1790: mount the cursor chrome (tooltip-mode toggle + minimized
       // restore list) next to the editor.
@@ -1196,6 +1217,7 @@ export function createCursorPlugin(myClientID: string | number | null, sendCurso
 
       // Send cursor position on selection change
       const sendSelectionUpdate = (): void => {
+        if (privateSession && cursorPluginKey.getState(editorView.state)?.connectionState !== "connected") return;
         const { head, anchor } = editorView.state.selection;
 
         // Only send if changed
@@ -1319,7 +1341,7 @@ export function updateCursor(
 function removeCursorInternal(view: EditorView, clientID: string | number): void {
   // #1790 slice 3: removal is a lifecycle event; drop the UX state with it.
   const viewState = getViewState(view);
-  console.info(formatCursorLifecycleLog("removed", clientID));
+  if (!viewState.privateSession) console.info(formatCursorLifecycleLog("removed", clientID));
   viewState.displayStates.delete(clientID);
   viewState.lifecycleLogged.delete(clientID);
 
