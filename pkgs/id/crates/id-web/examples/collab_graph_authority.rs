@@ -113,6 +113,7 @@ struct Initial {
     authority: String,
     peer: Option<bool>,
     origin: Option<String>,
+    distinct: Option<serve::distinct::Keys>,
 }
 
 #[derive(Deserialize)]
@@ -186,10 +187,13 @@ fn verify(
 async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let socket_mode = args.len() == 1 && args[0] == "--serve";
-    ensure!(args.is_empty() || socket_mode, "usage: collab_graph_authority [--serve]");
+    let relay = args.len() == 1 && args[0] == "--relay-proof";
+    ensure!(args.is_empty() || socket_mode || relay,
+        "usage: collab_graph_authority [--serve | --relay-proof]");
     let mut input = io::stdin().lock();
-    let Initial { action, saved, mut opening, pm, authority, peer, origin } =
+    let Initial { action, saved, mut opening, pm, authority, peer, origin, distinct } =
         request(&mut input)?.context("missing init")?;
+    ensure!(relay == distinct.is_some(), "separate fixture identities required");
     ensure!(action == "init" && authority == graph(b"fixture access"), "wrong fixture");
     let editor = PathBuf::from(std::env::var_os("ID_GRAPH_EDITOR").context("ID_GRAPH_EDITOR")?);
     ensure!(editor.is_absolute() && std::fs::read(&editor)?.as_slice()
@@ -200,13 +204,16 @@ async fn main() -> Result<()> {
         "rich", &graph(b"editor"), "private",
     )?;
     ensure!(descriptor == saved.descriptor, "wrong document descriptor");
-    opening["host"] = json!(hex_encode(key(91).verifying_key().as_bytes()));
+    let members = if let Some(keys) = &distinct {
+        keys.members(&opening)?
+    } else {
+        opening["host"] = json!(hex_encode(key(91).verifying_key().as_bytes()));
+        [key(92), key(93)].map(|k| *k.verifying_key().as_bytes())
+    };
     let mut scoped = opening.clone();
     scoped["doc"] = json!(descriptor.id()?);
     let session: Session = serde_json::from_value(scoped)?;
     ensure!(session.initial_head == descriptor.origin && session.initial_version == 0);
-    let signers = [key(92), key(93)];
-    let members = signers.each_ref().map(|k| *k.verifying_key().as_bytes());
     let policy = Arc::new(Policy { editor, descriptor, initial: pm, session, members, authority });
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("document.redb");
@@ -220,6 +227,10 @@ async fn main() -> Result<()> {
     let doc = open(&log, &policy)?;
     let authors = members.map(|id| hex_encode(&id));
     reply(&json!({"opening":opening, "authors":authors}))?;
+    if let Some(keys) = distinct {
+        ensure!(peer == Some(true), "peer transport required");
+        return serve::distinct::run(input, dir.path(), policy, doc, log, origin.context("origin")?, keys).await;
+    }
     if socket_mode {
         return serve::run(input, dir.path(), policy, doc, log, origin.context("origin")?,
             peer.context("transport")?).await;

@@ -23,6 +23,9 @@ use tokio::task::JoinHandle;
 
 use super::*;
 
+#[path = "distinct.rs"]
+pub(super) mod distinct;
+
 const WAIT: Duration = Duration::from_secs(20);
 
 struct Node {
@@ -34,13 +37,20 @@ struct Node {
 
 impl Node {
     async fn create(root: &Path, policy: &Arc<Policy>, seed: u8, peer: bool) -> Result<Self> {
-        let log = Arc::new(DocumentLog::open(root.join(format!("node-{seed}.redb")))?);
+        let mut node = Self::replica(root.join(format!("node-{seed}.redb")), policy, key(seed))?;
+        if peer {
+            node.endpoint = Some(endpoint(seed).await?);
+        }
+        Ok(node)
+    }
+
+    fn replica(path: PathBuf, policy: &Arc<Policy>, signer: SigningKey) -> Result<Self> {
+        let log = Arc::new(DocumentLog::open(path)?);
         GraphDocument::create(
             Arc::clone(&log), policy.clone(), policy.descriptor.clone(), &policy.initial,
         )?;
         let replica = open(&log, policy)?;
-        let endpoint = if peer { Some(endpoint(seed).await?) } else { None };
-        Ok(Self { signer: key(seed), log, replica, endpoint })
+        Ok(Self { signer, log, replica, endpoint: None })
     }
 
     fn verify(&self, batch: &Batch, signed: &SignedBatch) -> bool {
@@ -100,11 +110,16 @@ impl Ticket {
     }
 }
 
+enum Channel {
+    Local(Arc<GraphDocument>),
+    Pair(Arc<GraphDocument>, SessionCarrier, SessionCarrier),
+    Guest(SessionCarrier),
+}
+
 // Each connection gets a fresh listener and two independent single-use
 // capability URLs. The embedder passes them to the authorized context only.
 async fn connect(
-    document: Arc<GraphDocument>, viewer: [u8; 32], target: Target, origin: &str,
-    peer: Option<(SessionCarrier, SessionCarrier)>,
+    viewer: [u8; 32], target: Target, origin: &str, channel: Channel,
 ) -> Result<JoinHandle<Result<()>>> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
@@ -140,16 +155,18 @@ async fn connect(
             result = &mut server => { result?; bail!("listener stopped"); },
             pair = timeout(WAIT, sockets) => pair??,
         };
-        if let Some((host, client)) = peer {
-            tokio::select! {
+        match channel {
+            Channel::Guest(client) => client.bridge(data, control, viewer).await,
+            Channel::Pair(document, host, client) => tokio::select! {
                 result = host.serve(&document) => result,
                 result = client.bridge(data, control, viewer) => result,
+            },
+            Channel::Local(document) => {
+                let session = SessionCarrier::websocket(
+                    data, control, &target, target.host, viewer, move |identity| identity == viewer,
+                )?;
+                session.serve(&document).await
             }
-        } else {
-            let session = SessionCarrier::websocket(
-                data, control, &target, target.host, viewer, move |identity| identity == viewer,
-            )?;
-            session.serve(&document).await
         }
     }))
 }
@@ -203,13 +220,14 @@ pub(super) async fn run(
                 if stale {
                     target.head = "ff".repeat(32);
                 }
-                let pair = if let Some(host) = &authority {
+                let channel = if let Some(host) = &authority {
                     let node = nodes[sender].endpoint.as_ref().context("missing peer")?;
-                    Some(timeout(WAIT, link(host, node, &target, viewer)).await??)
+                    let (local, client) = timeout(WAIT, link(host, node, &target, viewer)).await??;
+                    Channel::Pair(Arc::clone(&document), local, client)
                 } else {
-                    None
+                    Channel::Local(Arc::clone(&document))
                 };
-                tasks.push(connect(Arc::clone(&document), viewer, target, &origin, pair).await?);
+                tasks.push(connect(viewer, target, &origin, channel).await?);
             }
             Request::Sign { sender, frame } => {
                 let node = nodes.get(sender).context("unknown signer")?;
