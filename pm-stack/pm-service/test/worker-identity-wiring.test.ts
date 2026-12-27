@@ -153,8 +153,14 @@ describe("pm-service identity wiring (#12832 slice 7a)", () => {
     const { env, d1, tenancy, boardDo } = await seededEnv(PRINCIPAL);
     for (const path of DATA_PATHS) {
       const response = await handlePmServiceFetch(new Request(`${BASE}${path}`), env);
-      expect(response.status).toBe(401);
-      expect(await response.json()).toEqual({ error: "unauthenticated" });
+      if (path === "/agent-credentials") {
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe("/login?next=%2Fagent-credentials");
+        expect(response.headers.get("cache-control")).toBe("no-store");
+      } else {
+        expect(response.status).toBe(401);
+        expect(await response.json()).toEqual({ error: "unauthenticated" });
+      }
     }
     expect(d1.prepares).toBe(0);
     expect(tenancy.prepares).toBe(0);
