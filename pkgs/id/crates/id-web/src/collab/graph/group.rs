@@ -20,10 +20,12 @@ use id_core::graph::term::Term;
 use id_core::hash_profile::ProfileDispatch;
 use id_core::hex::hex_encode;
 use id_core::signed_envelope::{Envelope, EnvelopeId};
-use id_events::groups::{Key, Projection, Role};
+use id_events::groups::{Key, Policy, Projection, Role};
 use id_grants::{Delegation, Duration, Grant, GrantId, GrantSet, Operation, Requester, Scope, Subject};
 use id_store::collab_graph::{Descriptor, Session};
 use p2panda_core::Hash;
+
+pub mod delivery;
 
 /// Per-document resource bounds. Never evict a nonce or revocation to fit more.
 const MAX_GRANTS: usize = 4096;
@@ -46,6 +48,7 @@ pub struct GroupAuthority {
     descriptor: Descriptor,
     doc: String,
     members: BTreeMap<Key, Role>,
+    policy: Option<Policy>,
     records: HashMap<EnvelopeId, GrantV2>,
     nonces: HashMap<(Key, Vec<u8>), EnvelopeId>,
     grants: GrantSet,
@@ -74,6 +77,7 @@ impl GroupAuthority {
             descriptor: descriptor.clone(),
             doc,
             members: BTreeMap::new(),
+            policy: None,
             records: HashMap::new(),
             nonces: HashMap::new(),
             grants: GrantSet::new(),
@@ -98,6 +102,7 @@ impl GroupAuthority {
             }
         }
         self.members = members.cloned().unwrap_or_default();
+        self.policy = next.map(|v| v.policy.clone());
     }
 
     fn cleared(&self, check: Check<'_>) -> bool {
