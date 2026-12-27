@@ -44,7 +44,7 @@ pub struct Session {
 }
 
 impl Session {
-    fn check(&self) -> Result<()> {
+    pub(super) fn check(&self) -> Result<()> {
         ensure!(graph(&self.doc) && key(&self.host) && key(&self.initial_head)
             && self.initial_version <= MAX_INDEX && (1..=512).contains(&self.session.len()),
             "invalid session");
@@ -150,15 +150,27 @@ impl SignedBatch {
     }
 
     pub(super) fn checked(&self) -> Result<(Session, Batch, wire::Frame)> {
-        ensure!(self.header.len() <= id_core::frames::MAX_FRAME_BYTES
-            && self.frame.len() <= id_core::frames::MAX_FRAME_BYTES, "oversize operation");
+        let (session, batch) = Self::verify_header(&self.header)?;
+        ensure!(u64::try_from(self.frame.len())? == batch.frame_bytes
+            && Hash::digest(&self.frame).to_hex() == batch.body_hash, "batch commitment mismatch");
+        let frame = wire::decode(&self.frame)?;
+        ensure!(frame.base == batch.base_version && frame.bytes == batch.step_bytes
+            && u64::try_from(frame.steps.len())? == batch.steps, "invalid signed batch");
+        Ok((session, batch, frame))
+    }
+
+    /// Verify the signed position and body commitment without asserting
+    /// availability or validity of the actual frame. Use decode for that.
+    pub fn verify_header(bytes: &[u8]) -> Result<(Session, Batch)> {
+        ensure!(bytes.len() <= id_core::frames::MAX_FRAME_BYTES, "oversize header");
         // Follow chain::decode: AnyHeader performs strict signature checking
         // in release builds. Never rely on the typed Header::verify helper.
-        crate::chain::canonical_value(&self.header)?;
-        let header = Header::<Extension>::try_from(AnyHeader::decode(&self.header)?)?;
-        let hash = Hash::digest(&self.frame);
-        ensure!(header.encode() == self.header && header.payload_hash == Some(hash)
-            && header.payload_size == u32::try_from(self.frame.len())?, "batch commitment mismatch");
+        crate::chain::canonical_value(bytes)?;
+        let header = Header::<Extension>::try_from(AnyHeader::decode(bytes)?)?;
+        let hash = header.payload_hash.context("missing frame commitment")?;
+        let frame_bytes = u64::from(header.payload_size);
+        ensure!(header.encode() == bytes && frame_bytes <= id_core::frames::MAX_FRAME_BYTES as u64,
+            "invalid header encoding or length");
         let x = header.extensions;
         let session = Session {
             doc: x.doc.clone(), session: x.session.clone(), host: x.host.clone(),
@@ -166,25 +178,25 @@ impl SignedBatch {
         };
         session.check()?;
         super::level(&x.classification)?;
-        let frame = wire::decode(&self.frame)?;
         ensure!(x.schema == SCHEMA && x.encoding == "msgpack" && graph(&x.authority)
             && x.sequence <= MAX_INDEX && (x.sequence == 0) == x.previous_batch.is_none()
             && x.previous_batch.as_deref().is_none_or(key)
-            && (x.sequence != 0 || frame.base == session.initial_version)
+            && (x.sequence != 0 || x.base_version == session.initial_version)
             && (header.seq_num == 0) == header.backlink.is_none()
-            && frame.base == x.base_version && frame.bytes == x.step_bytes
-            && u64::try_from(frame.steps.len())? == x.steps, "invalid signed batch");
+            && (1..=1000).contains(&x.steps) && x.base_version <= MAX_INDEX - x.steps
+            && (1..=wire::STEP_BYTES as u64).contains(&x.step_bytes)
+            && x.step_bytes < frame_bytes, "invalid signed batch");
         let batch = Batch {
             schema: x.schema, doc: x.doc, classification: x.classification,
             session: x.session, host: x.host, sequence: x.sequence, previous_batch: x.previous_batch,
             author: hex::encode(header.verifying_key.as_bytes()), author_sequence: u64::from(header.seq_num),
             backlink: header.backlink.map(|h| hex::encode(h.as_bytes())),
-            operation: hex::encode(Hash::digest(&self.header).as_bytes()), authority: x.authority,
+            operation: hex::encode(Hash::digest(bytes).as_bytes()), authority: x.authority,
             base_version: x.base_version, steps: x.steps, step_bytes: x.step_bytes,
-            frame_bytes: u64::try_from(self.frame.len())?, body_hash: hex::encode(hash.as_bytes()),
+            frame_bytes, body_hash: hex::encode(hash.as_bytes()),
             encoding: x.encoding,
         };
-        Ok((session, batch, frame))
+        Ok((session, batch))
     }
 }
 

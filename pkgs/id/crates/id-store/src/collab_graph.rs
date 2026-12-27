@@ -13,6 +13,7 @@ use redb::{Database, ReadTransaction, ReadableDatabase as _, ReadableTable, Tabl
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+pub mod audit;
 mod author;
 mod close;
 mod chunks;

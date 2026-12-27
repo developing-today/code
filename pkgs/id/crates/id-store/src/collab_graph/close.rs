@@ -135,14 +135,14 @@ impl SessionRecord {
         Ok(refs)
     }
 
-    fn opening(&self) -> Session {
+    pub(super) fn opening(&self) -> Session {
         Session {
             doc: self.doc.clone(), session: self.session.clone(), host: self.host.clone(),
             initial_head: self.initial_head.clone(), initial_version: self.initial_version,
         }
     }
 
-    fn verify(&self, doc: &str, classification: &str, entry: &ChangelogEntry) -> Result<()> {
+    pub(super) fn verify(&self, doc: &str, classification: &str, entry: &ChangelogEntry) -> Result<()> {
         let signed = entry.signed();
         ensure!(self.schema == SCHEMA && self.doc == doc && self.classification == classification
             && self.opened_at <= self.closed_at && self.closed_at <= MAX_INDEX

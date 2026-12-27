@@ -947,6 +947,7 @@
         "pkgs/id/crates/id-caps/src/platform_performance.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/presence.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/recorded.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/session.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
