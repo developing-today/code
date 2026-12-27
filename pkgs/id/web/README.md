@@ -167,6 +167,10 @@ bun run build
 
 # Watch mode
 bun run dev
+
+# Type-check and unit tests (see package.json)
+bun run typecheck
+bun run test
 ```
 
 Built assets are embedded in the Rust binary via `rust-embed`.
@@ -180,7 +184,7 @@ web/
 │   ├── input.css                # TailwindCSS v4 + DaisyUI entry point (themes, CRT effects, all styles)
 │   ├── editor-compat.css        # Editor compatibility stylesheet
 │   ├── editor.ts                # ProseMirror setup, schema, menu (with editor-chrome.ts, editor-tag-load.ts)
-│   ├── collab.ts                # WebSocket client, MessagePack protocol (with collab-step-budget.ts)
+│   ├── collab.ts                # WebSocket client, MessagePack protocol (with collab-step-budget.ts, collab-graph*.ts)
 │   ├── cursors.ts               # Cursor/selection plugin with fade (with cursor-utils.ts)
 │   ├── theme.ts                 # Theme switching
 │   ├── search-panel.ts          # Find & replace panel (Ctrl+F / Ctrl+H)
@@ -202,6 +206,7 @@ web/
 │   ├── input/                   # Input handling helpers
 │   ├── test-fixtures/           # ProseMirror step corpus generator and fixtures
 │   └── *.test.ts                # Unit tests alongside the modules they cover
+├── scripts/                     # Build manifest and verification scripts (build-manifest.ts, collab-graph-{browser,client}.mjs, layout/thumbnail checks)
 ├── dist/                        # Built output (contents git-ignored; the directory itself is tracked with a .gitkeep)
 ├── bun.nix                      # Offline npm dependency fetching for nix sandbox
 └── package.json
