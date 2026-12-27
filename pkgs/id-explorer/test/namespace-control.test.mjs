@@ -156,3 +156,56 @@ test("only explicit account consolidation moves the primary alias and an operato
   assert.equal((await authority.primary(a)).genesis.id, primary);
   assert.equal((await claims.claim(a, "restored")).current.owner, a);
 });
+
+test("detection is advisory, owner approval moves only the named claim, succession requires operator evidence", async t => {
+  const { authority, control, claims, ns, trust, submit, clock } = await fixture(t);
+  const original = (await claims.resolve(ns, "public")).current;
+  clock.now += 90 * day - 1;
+  await assert.rejects(submit(admin, "detect", {}));
+  clock.now++;
+  const mark = await submit(admin, "detect", {});
+  assert.equal(mark.outcome.reason, "unused");
+  assert.equal(control.dormant(admin)[0].namespace, ns);
+  assert.deepEqual((await claims.resolve("studio", "public")).current, original);
+  const { id: request } = await submit(b, "request-claim", {});
+  await assert.rejects(submit(b, "approve-claim", { request }));
+  clock.now += 400 * day;
+  await submit(admin, "notice", { detection: mark.id });
+  assert.equal(control.inspect(ns,b).owner, a);
+  await submit(a, "approve-claim", { request });
+  assert.equal(control.inspect(ns,b).owner, b);
+  assert.equal(control.dormant(admin).length, 0);
+  const data = { recipient: a, conditions: id(8) };
+  const first = await submit(b, "designate", data);
+  await submit(b, "cancel-designation", { designation: first.id });
+  const proof = id(9);
+  await assert.rejects(submit(admin, "activate", { designation: first.id, proof }));
+  const { id: designation } = await submit(b, "designate", data);
+  await assert.rejects(submit(admin, "activate", { designation, proof }));
+  trust.succession = (ref, terms) => ref === proof && terms.designation === designation &&
+    terms.namespace === ns && terms.owner === b && terms.recipient === a && terms.conditions === data.conditions;
+  await assert.rejects(submit(a, "activate", { designation, proof }));
+  await submit(admin, "activate", { designation, proof });
+  assert.equal((await claims.resolve("Studio","public")).current.owner, a);
+  assert.equal((await authority.primary(b)).claim.event.actor, b);
+  assert.equal(authority.sql("SELECT count(*) AS n FROM namespace_eras WHERE namespace=?", ns)[0].n, 2);
+});
+
+test("claim throttling charges only newly committed names and never becomes a holding quota", async t => {
+  const { authority, claims, clock } = await fixture(t);
+  const registry = new NamedClaims(authority, {
+    normalize: claims.normalize, evidence: claims.evidence, bulkPolicy: { limit: 2, windowMs: 60000 },
+  });
+  const one = await registry.claim(b, "first");
+  assert.equal((await registry.claim(b, "FIRST")).proof.id, one.proof.id);
+  authority.sql(`CREATE TRIGGER fail_claim BEFORE INSERT ON namespace_spelling
+    BEGIN SELECT RAISE(ABORT,'insert failed'); END`);
+  await assert.rejects(registry.claim(b,"broken"), /insert failed/);
+  authority.sql("DROP TRIGGER fail_claim");
+  await registry.claim(b, "second");
+  await assert.rejects(registry.claim(b,"third"), { code: "rate-limit" });
+  clock.now += 60000;
+  await registry.claim(b,"third");
+  assert.equal(authority.sql("SELECT count(*) AS n FROM named_namespace_claims WHERE actor=?", b)[0].n, 3);
+  assert.equal((await registry.resolve("first","public")).proof.id, one.proof.id);
+});

@@ -1,5 +1,8 @@
 // The catalog is the only writer. Control commands never confer delegated
 // authority. The host's trust adapter reads authenticated account evidence.
+import { initializeStanding, applyStanding } from "./namespace-standing.mjs";
+import { initializeSuccession, applySuccession } from "./namespace-succession.mjs";
+import { initializeDormancy, applyDormancy, dormantList } from "./namespace-dormancy.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot, initializeControl, initializeNames } from "./namespace-state.mjs";
@@ -8,6 +11,8 @@ import { snapshotControl, verifyControl } from "./namespace-control-signatures.m
 import { initializeTransfers, applyTransfer, forceTransfer } from "./namespace-transfer.mjs";
 import { initializeDisputes, applyDispute, disputeFreeze, disputeView } from "./namespace-disputes.mjs";
 
+const succession = new Set(["designate", "cancel-designation", "activate"]);
+const dormancy = new Set(["detect", "notice", "request-claim", "approve-claim"]);
 const transfer = new Set(["offer", "withdraw", "accept", "expire", "merge", "merge-appeal"]);
 const graphId = id => typeof id === "string" && stableId.test(id);
 const recordId = (signed, receipt) => graphRecord({ schema: "id.namespace.control-record/v1", signed, receipt }).id;
@@ -22,6 +27,9 @@ export class NamespaceControl {
     const { sql } = authority;
     initializeNames(authority);
     initializeControl(sql);
+    initializeStanding(sql);
+    initializeDormancy(sql);
+    initializeSuccession(sql);
     initializeTransfers(sql);
     initializeDisputes(sql);
     sql(`CREATE TABLE IF NOT EXISTS namespace_controls(
@@ -113,7 +121,7 @@ export class NamespaceControl {
       "Ed25519", false, ["verify"]);
     check(await verifyControl(key, signed));
     const root = this.#lookup(namespace), at = Date.now();
-    check(event.at <= at && root.era === era && (transfer.has(operation) || root.claimClass !== "primary"));
+    check(event.at <= at && root.era === era && (operation === "standing" || transfer.has(operation) || root.claimClass !== "primary"));
     const action = graphRecord({ schema: "id.namespace.signed-control/v1", signed }).id;
     const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
     const receipt = await this.authority.attestAction(action, era, null, root.classification, pin, at);
@@ -124,7 +132,10 @@ export class NamespaceControl {
       const ctx = this.#context(signed, receipt, id);
       sql("INSERT INTO namespace_controls(id,namespace,actor,nonce,signed,receipt) VALUES(?,?,?,?,?,?)",
         id, namespace, actor, event.nonce, JSON.stringify(signed), JSON.stringify(receipt));
-      const outcome = transfer.has(operation) ? applyTransfer(ctx) : applyDispute(ctx);
+      const handler = transfer.has(operation) ? applyTransfer :
+        operation === "standing" ? applyStanding : succession.has(operation) ? applySuccession :
+        dormancy.has(operation) ? applyDormancy : applyDispute;
+      const outcome = handler(ctx);
       const level = ctx.freeze(namespace);
       check(["none","control","full"].includes(level));
       sql(`INSERT INTO namespace_freeze VALUES(?,?) ON CONFLICT(namespace)
@@ -138,6 +149,13 @@ export class NamespaceControl {
     const classification = this.#lookup(namespace).classification;
     return disputeView(this.authority.sql, namespace, this.trust.ceiling(reader), classification,
       this.trust.operator?.(reader) === true);
+  }
+
+  dormant(reader, options) {
+    const { sql } = this.authority;
+    check(activeAccount(sql, reader));
+    return dormantList(sql, this.trust.ceiling(reader), this.trust.operator?.(reader) === true,
+      this.trust, Date.now(), options);
   }
 
   inspect(namespace, reader) {
