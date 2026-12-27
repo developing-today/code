@@ -1,0 +1,350 @@
+//! Private graph-backed editor host (#32506). No router installs this service.
+//!
+//! Construct one shared instance per live session. The embedding host pins the
+//! full editor implementation and supplies authenticated note/session policy.
+//! Storage and editor calls are synchronous. Run them on the host's blocking
+//! lane. There is no suspension between durable acceptance and publication.
+
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use anyhow::{Result, anyhow, ensure};
+use id_store::collab_graph::{
+    Batch, Descriptor, DocumentLog, Session, SignedBatch, Snapshot, Through, snapshot_bytes,
+    snapshot_id,
+};
+use serde_json::Value;
+use tokio::sync::broadcast;
+
+use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
+
+/// Authorization requests presented only to the trusted embedding host.
+/// A graph reference, numeric editor client ID or open socket grants no access.
+#[derive(Debug)]
+pub enum Access<'a> {
+    /// Verify note.create, ownership, initial access and exact PM content.
+    Create(&'a Value),
+    /// Verify the opening note revision, current signed head and session host.
+    Open(&'a Session, &'a Snapshot, &'a Snapshot),
+    /// Recheck the authenticated reader's current clearance.
+    Read(&'a Session, &'a [u8; 32]),
+    /// Verify the author's pinned grant and current edit authority.
+    Write(&'a Session, &'a Batch),
+    /// Reconstruct the author's authority at this position in history.
+    Replay(&'a Session, &'a Batch),
+    /// Verify the authorized signed revision and its exact content and parent.
+    Checkpoint {
+        /// Admitted editing session.
+        session: &'a Session,
+        /// Prior signed revision.
+        parent: &'a str,
+        /// New signed revision.
+        head: &'a str,
+        /// Last included operation.
+        through: &'a Through,
+        /// Whole PM content graph ID.
+        snapshot: &'a str,
+    },
+}
+
+/// Required trusted callbacks. Do not accept a remote editor's fold result.
+/// Pin the descriptor's schema and build for both calls. Callbacks must not
+/// reenter this service or mutate the log, and must bound editor resources.
+pub trait GraphHost: Send + Sync {
+    /// Verify access against independently authenticated evidence.
+    fn authorize(&self, descriptor: &Descriptor, access: Access<'_>) -> bool;
+
+    /// Check the full node and marks against the pinned editor schema, then
+    /// return its canonical `doc.toJSON()`.
+    fn canonical(&self, descriptor: &Descriptor, pm: &Value) -> Result<Value>;
+
+    /// Apply the exact signed frame to the supplied authoritative starting
+    /// state with the pinned editor. Reject any step the editor cannot apply.
+    fn fold(
+        &self,
+        descriptor: &Descriptor,
+        pm: &Value,
+        version: u64,
+        frame: &[u8],
+    ) -> Result<Value>;
+}
+
+/// Current server state as of a successfully authorized read.
+#[derive(Clone, Debug)]
+pub struct View {
+    /// Durable checkpoint at or preceding the live state.
+    pub checkpoint: Snapshot,
+    /// Full live editor state, including any steps after the checkpoint.
+    pub pm: Value,
+    /// Editor version advances by step count.
+    pub version: u64,
+    /// Inclusive operation watermark for this session.
+    pub through: Option<Through>,
+}
+
+/// A committed update, with its original author signature and exact frame.
+#[derive(Debug)]
+pub struct Update {
+    /// Verified operation projection.
+    pub batch: Batch,
+    /// Author-signed payload. Forward the original bytes without re-encoding.
+    pub signed: SignedBatch,
+}
+
+/// Read side of a subscription. Lag requires a fresh authorized view.
+pub struct Reader<'a> {
+    document: &'a GraphDocument,
+    viewer: [u8; 32],
+    updates: broadcast::Receiver<Arc<Update>>,
+    closed: bool,
+}
+
+impl fmt::Debug for Reader<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reader").finish_non_exhaustive()
+    }
+}
+
+impl Reader<'_> {
+    /// Check liveness again after waiting. Never release a queued update to
+    /// a reader whose permission was withdrawn while it was in flight.
+    pub async fn recv(&mut self) -> Result<Arc<Update>> {
+        ensure!(!self.closed, "resubscribe to document");
+        let next = self.receive().await;
+        self.closed = next.is_err();
+        next
+    }
+
+    async fn receive(&mut self) -> Result<Arc<Update>> {
+        self.document.readable(&self.viewer)?;
+        let update = self.updates.recv().await?;
+        self.document.readable(&self.viewer)?;
+        Ok(update)
+    }
+}
+
+/// One shared, serialized session over an isolated graph document log.
+pub struct GraphDocument {
+    log: Arc<DocumentLog>,
+    host: Arc<dyn GraphHost>,
+    descriptor: Descriptor,
+    session: Session,
+    mode: ContentMode,
+    state: Mutex<View>,
+    updates: broadcast::Sender<Arc<Update>>,
+}
+
+impl fmt::Debug for GraphDocument {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GraphDocument").finish_non_exhaustive()
+    }
+}
+
+fn mode(descriptor: &Descriptor) -> Result<ContentMode> {
+    match descriptor.mode.as_str() {
+        "rich" => Ok(ContentMode::Rich),
+        "markdown" => Ok(ContentMode::Markdown),
+        "plain" => Ok(ContentMode::Plain),
+        "raw" => Ok(ContentMode::Raw),
+        _ => Err(anyhow!("unsupported editor mode")),
+    }
+}
+
+fn canonical(host: &dyn GraphHost, descriptor: &Descriptor, pm: &Value) -> Result<()> {
+    ensure!(
+        pm["type"] == "doc" && host.canonical(descriptor, pm)? == *pm,
+        "noncanonical editor state"
+    );
+    Ok(())
+}
+
+impl GraphDocument {
+    /// Initialize the signed origin and first PM checkpoint. The host must
+    /// already have created the note with its scoped access policy.
+    pub fn create(
+        log: Arc<DocumentLog>,
+        host: Arc<dyn GraphHost>,
+        descriptor: Descriptor,
+        pm: &Value,
+    ) -> Result<Snapshot> {
+        descriptor.id()?;
+        mode(&descriptor)?;
+        let granted = || host.authorize(&descriptor, Access::Create(pm));
+        ensure!(granted(), "creation denied");
+        canonical(host.as_ref(), &descriptor, pm)?;
+        ensure!(granted(), "creation withdrawn");
+        log.create(&descriptor, pm)
+    }
+
+    /// Restore a session from its admitted opening point. Rebuild the PM
+    /// state from verified history and compare the pinned checkpoint at its
+    /// exact position, including when additional unsaved operations follow.
+    pub fn open(
+        log: Arc<DocumentLog>,
+        host: Arc<dyn GraphHost>,
+        session: Session,
+        current_head: &str,
+        ceiling: &str,
+    ) -> Result<Self> {
+        let descriptor = log.descriptor(&session.doc, ceiling)?;
+        let mode = mode(&descriptor)?;
+        let (initial, bytes) = log.snapshot(&session.doc, &session.initial_head, ceiling)?;
+        let mut matched = current_head == session.initial_head;
+        let (saved, saved_bytes) = if matched {
+            (initial.clone(), Vec::new())
+        } else {
+            log.snapshot(&session.doc, current_head, ceiling)?
+        };
+        let granted = || host.authorize(&descriptor, Access::Open(&session, &initial, &saved));
+        ensure!(granted(), "opening denied");
+        let pm = serde_json::from_slice(&bytes)?;
+        ensure!(snapshot_bytes(&pm)? == bytes, "noncanonical opening bytes");
+        drop(bytes);
+        canonical(host.as_ref(), &descriptor, &pm)?;
+        let state = View {
+            checkpoint: saved.clone(),
+            pm,
+            version: session.initial_version,
+            through: None,
+        };
+        let batches = log.batches(&session, ceiling)?;
+        let document = Self {
+            log,
+            host: Arc::clone(&host),
+            descriptor: descriptor.clone(),
+            session: session.clone(),
+            mode,
+            state: Mutex::new(state),
+            updates: broadcast::channel(16).0,
+        };
+        let mut state = document.lock()?;
+        for (batch, signed) in batches {
+            ensure!(
+                host.authorize(&descriptor, Access::Replay(&session, &batch)),
+                "historical authority missing"
+            );
+            let (verified, steps, _) = signed.decode()?;
+            ensure!(batch == verified, "operation mismatch");
+            let pm = document.fold(&state, &batch, &steps, &signed.frame)?;
+            advance(&mut state, &batch, pm);
+            if !matched && state.through == saved.through {
+                ensure!(
+                    snapshot_bytes(&state.pm)? == saved_bytes,
+                    "checkpoint diverged from editor replay"
+                );
+                matched = true;
+            }
+        }
+        ensure!(matched && granted(), "unverified session head");
+        drop(state);
+        Ok(document)
+    }
+
+    fn lock(&self) -> Result<MutexGuard<'_, View>> {
+        self.state.lock().map_err(|_| anyhow!("reopen document"))
+    }
+
+    fn readable(&self, viewer: &[u8; 32]) -> Result<()> {
+        ensure!(
+            self.host.authorize(&self.descriptor, Access::Read(&self.session, viewer)),
+            "read denied"
+        );
+        Ok(())
+    }
+
+    /// Obtain the authorized view and its following stream under the same
+    /// version lock. Supply the viewer from the authenticated host session.
+    pub fn subscribe(&self, viewer: [u8; 32]) -> Result<(View, Reader<'_>)> {
+        let state = self.lock()?;
+        self.readable(&viewer)?;
+        let reader = Reader {
+            document: self,
+            viewer,
+            updates: self.updates.subscribe(),
+            closed: false,
+        };
+        Ok((state.clone(), reader))
+    }
+
+    fn fold(&self, state: &View, batch: &Batch, steps: &[Value], frame: &[u8]) -> Result<Value> {
+        ensure!(batch.base_version == state.version, "stale editor version");
+        let schema = StepSchema::for_mode(self.mode).ok_or_else(|| anyhow!("editor schema"))?;
+        let model = DocModel::from_doc(&state.pm, self.mode);
+        let staged = check_steps_in_doc(schema, &model, steps).map_err(|e| anyhow!("{e}"))?;
+        let pm = self.host.fold(&self.descriptor, &state.pm, state.version, frame)?;
+        canonical(self.host.as_ref(), &self.descriptor, &pm)?;
+        ensure!(
+            staged.content_size() == DocModel::from_doc(&pm, self.mode).content_size(),
+            "editor position mismatch"
+        );
+        Ok(pm)
+    }
+
+    /// Commit one author-signed batch. A retry returns the original receipt
+    /// without another broadcast. The receipt is the acknowledgment boundary.
+    pub fn accept(&self, signed: &SignedBatch) -> Result<Batch> {
+        let mut state = self.lock()?;
+        let (batch, _, _) = signed.decode()?;
+        let authorized = |b: &Batch| {
+            self.host.authorize(&self.descriptor, Access::Write(&self.session, b))
+        };
+        let mut next = None;
+        let accepted = self.log.accept(&self.session, signed, authorized, |steps| {
+            let pm = self.fold(&state, &batch, steps, &signed.frame)?;
+            ensure!(authorized(&batch), "edit authority withdrawn");
+            next = Some(pm);
+            Ok(())
+        })?;
+        if let Some(pm) = next {
+            advance(&mut state, &accepted, pm);
+            let _ = self.updates.send(Arc::new(Update {
+                batch: accepted.clone(),
+                signed: signed.clone(),
+            }));
+        } else {
+            ensure!(accepted.through().version <= state.version, "reopen session");
+        }
+        Ok(accepted)
+    }
+
+    /// Check the save against the live parent and content before writing
+    /// any bytes. The caller's hash is a pin, never a source of PM content.
+    /// Return the raw digest of `snapshot.snapshot` as the NewVersion hash.
+    pub fn checkpoint(
+        &self,
+        parent: &str,
+        head: &str,
+        expected_snapshot: &str,
+    ) -> Result<Snapshot> {
+        let mut state = self.lock()?;
+        let through = state.through.as_ref().ok_or_else(|| anyhow!("empty session"))?;
+        ensure!(
+            self.host.authorize(&self.descriptor, Access::Checkpoint {
+                session: &self.session, parent, head, through, snapshot: expected_snapshot,
+            }),
+            "checkpoint denied"
+        );
+        ensure!(snapshot_id(&state.pm)? == expected_snapshot, "editor hash mismatch");
+        let prior = &state.checkpoint;
+        let parents = [parent.to_owned()];
+        if head == prior.head && prior.parents == parents && prior.through.as_ref() == Some(through) {
+            return Ok(prior.clone());
+        }
+        ensure!(prior.head == parent && parent != head, "stale checkpoint");
+        let saved = self.log.checkpoint(
+            &self.session.doc, head, &parents, Some(through.clone()), &state.pm,
+        )?;
+        state.checkpoint = saved.clone();
+        Ok(saved)
+    }
+}
+
+fn advance(state: &mut View, batch: &Batch, pm: Value) {
+    let through = batch.through();
+    state.version = through.version;
+    state.through = Some(through);
+    state.pm = pm;
+}
+
+#[cfg(test)]
+mod tests;
