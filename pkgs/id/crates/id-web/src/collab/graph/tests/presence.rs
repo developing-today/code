@@ -16,7 +16,7 @@ struct Roster {
 }
 
 fn editor(seed: u8) -> [u8;32] {
-    key(seed).verifying_key().to_bytes()
+    *key(seed).verifying_key().as_bytes()
 }
 
 impl GraphHost for Roster {
