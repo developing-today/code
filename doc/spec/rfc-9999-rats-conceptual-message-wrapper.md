@@ -33,24 +33,24 @@ cbor-cmw = cbor-record / cbor-collection / $cbor-tag
 
 A Record CMW is a 2-element or 3-element array `[type, value, ?ind]`:
 
-| Position | Field | JSON Encoding | CBOR Encoding | Constraints |
-| --- | --- | --- | --- | --- |
-| 0 | `type` | Media-type string (RFC 9110) | Media-type text string or 16-bit unsigned CoAP Content-Format ID | Required; identifies the wrapped payload format |
-| 1 | `value` | Unpadded base64url string (RFC 4648 Sec 5) | CBOR byte string (`bstr`) | Required; raw serialized conceptual message |
-| 2 | `ind` | Positive integer (`1..4294967295`) | Unsigned integer (`1..4294967295`) | Optional 4-byte bitmap; MUST be omitted when no indicator bits are set (0 is invalid) |
+| Position | Field   | JSON Encoding                              | CBOR Encoding                                                    | Constraints                                                                           |
+| -------- | ------- | ------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 0        | `type`  | Media-type string (RFC 9110)               | Media-type text string or 16-bit unsigned CoAP Content-Format ID | Required; identifies the wrapped payload format                                       |
+| 1        | `value` | Unpadded base64url string (RFC 4648 Sec 5) | CBOR byte string (`bstr`)                                        | Required; raw serialized conceptual message                                           |
+| 2        | `ind`   | Positive integer (`1..4294967295`)         | Unsigned integer (`1..4294967295`)                               | Optional 4-byte bitmap; MUST be omitted when no indicator bits are set (0 is invalid) |
 
 #### Indicator Bitmap (`RATS CMW Indicators` Registry)
 
 The `ind` bitmap encodes one or more RATS conceptual message roles simultaneously (bit `n` contributes `2^n`):
 
-| Bit | Value | Indicator Name | Meaning |
-| --- | --- | --- | --- |
-| 0 | 1 | `reference-values` | Reference Values |
-| 1 | 2 | `endorsements` | Endorsements |
-| 2 | 4 | `evidence` | Attestation Evidence |
-| 3 | 8 | `attestation-results` | Attestation Results |
-| 4 | 16 | `appraisal-policy` | Appraisal Policy |
-| 5..31 | 32..2^31 | Unassigned | Reserved for IETF Review allocation |
+| Bit   | Value    | Indicator Name        | Meaning                             |
+| ----- | -------- | --------------------- | ----------------------------------- |
+| 0     | 1        | `reference-values`    | Reference Values                    |
+| 1     | 2        | `endorsements`        | Endorsements                        |
+| 2     | 4        | `evidence`            | Attestation Evidence                |
+| 3     | 8        | `attestation-results` | Attestation Results                 |
+| 4     | 16       | `appraisal-policy`    | Appraisal Policy                    |
+| 5..31 | 32..2^31 | Unassigned            | Reserved for IETF Review allocation |
 
 Values `1..31` cover all valid combinations of the five initial roles.
 
@@ -106,9 +106,9 @@ CMW ::= CHOICE {
 - **New Registry:** `RATS CMW Indicators` (registration policy: IETF Review; bits 0..4 assigned, 5..31 unassigned).
 - **Media Types, CoAP Content-Formats, and RFC 9277 TN CBOR Tags:**
 
-| Media Type | CoAP Content-Format | RFC 9277 TN Tag | Target CDDL Rule | Optional Parameter |
-| --- | --- | --- | --- | --- |
-| `application/cmw+cbor` | 273 | 1668547091 | `cbor-collection` | `cmwc_t` (collections only) |
-| `application/cmw+json` | 274 | 1668547093 | `json-collection` | `cmwc_t` (collections only) |
-| `application/cmw+cose` | 275 | 1668547092 | `signed-cbor-cmw` | `cmwc_t` (`cose-type` unsupported) |
-| `application/cmw+jws` | 276 | 1668547094 | `signed-json-cmw` | `cmwc_t` |
+| Media Type             | CoAP Content-Format | RFC 9277 TN Tag | Target CDDL Rule  | Optional Parameter                 |
+| ---------------------- | ------------------- | --------------- | ----------------- | ---------------------------------- |
+| `application/cmw+cbor` | 273                 | 1668547091      | `cbor-collection` | `cmwc_t` (collections only)        |
+| `application/cmw+json` | 274                 | 1668547093      | `json-collection` | `cmwc_t` (collections only)        |
+| `application/cmw+cose` | 275                 | 1668547092      | `signed-cbor-cmw` | `cmwc_t` (`cose-type` unsupported) |
+| `application/cmw+jws`  | 276                 | 1668547094      | `signed-json-cmw` | `cmwc_t`                           |

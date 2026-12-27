@@ -14,10 +14,10 @@ YANG-CBOR (RFC 9254) identifies YANG schema items with globally unique 63-bit un
 
 ## 2. Deterministic PEN-to-SID Mapping (Section 1)
 
-| PEN Eligibility | Representation Size | Block Size per PEN | Formula (`p` = zero-padded PEN digits) | Mega-Range Span |
-| --- | --- | --- | --- | --- |
-| `PEN < 1,000,000` (`ppp ppp`) | 64-bit SID | `100,000` SIDs | `3pp ppp p00 000` .. `3pp ppp p99 999` (`300,000,000,000 + PEN * 100,000`) | `300,000,000,000` .. `399,999,999,999` (100 billion SIDs) |
-| `PEN < 100,000` (`pp ppp`) | 32-bit SID | `10,000` SIDs | `3 ppp pp0 000` .. `3 ppp pp9 999` (`3,000,000,000 + PEN * 10,000`) | `3,000,000,000` .. `3,999,999,999` (1 billion SIDs) |
+| PEN Eligibility               | Representation Size | Block Size per PEN | Formula (`p` = zero-padded PEN digits)                                     | Mega-Range Span                                           |
+| ----------------------------- | ------------------- | ------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `PEN < 1,000,000` (`ppp ppp`) | 64-bit SID          | `100,000` SIDs     | `3pp ppp p00 000` .. `3pp ppp p99 999` (`300,000,000,000 + PEN * 100,000`) | `300,000,000,000` .. `399,999,999,999` (100 billion SIDs) |
+| `PEN < 100,000` (`pp ppp`)    | 32-bit SID          | `10,000` SIDs      | `3 ppp pp0 000` .. `3 ppp pp9 999` (`3,000,000,000 + PEN * 10,000`)        | `3,000,000,000` .. `3,999,999,999` (1 billion SIDs)       |
 
 - At publication (~38 years after PEN registry creation), roughly 66,000 PENs were registered. PENs `< 100,000` are projected to exhaust around 2040, after which new PEN holders still receive the 64-bit block (`PEN < 1,000,000`).
 - Because YANG-CBOR encodes SIDs as deltas relative to parent items, the larger absolute value of 64-bit SIDs typically adds minimal wire overhead.
