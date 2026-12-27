@@ -21,6 +21,8 @@ use crate::documents::DocumentRef;
 use crate::note_checkpoints::{GroupRoles, NoteCheckpoints};
 use crate::notes::{AppliedNote, CREATE_KIND, NoteAccess, NoteOp, REVISE_KIND};
 
+pub mod divergence;
+
 fn hash(id: &str) -> Result<Hash> {
     ensure!(key(id), "invalid note operation ID");
     Ok(Hash::from_bytes(hex::decode(id)?.as_slice().try_into()?))

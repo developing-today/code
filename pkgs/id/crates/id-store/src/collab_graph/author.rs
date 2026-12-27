@@ -242,7 +242,7 @@ fn current(
     Ok((cursor, d.classification))
 }
 
-fn read(
+pub(super) fn read(
     rows: &impl ReadableTable<&'static str, &'static [u8]>,
     session: &Session, classification: &str, sequence: u64,
 ) -> Result<(Batch, SignedBatch)> {
