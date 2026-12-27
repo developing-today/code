@@ -142,7 +142,7 @@ fn stricter_of_and_namespace_contracts_compose_monotonically() {
             .required()
             .expect("required")
             .get(&InputId::new("revocations")),
-        Some(&InputFrontier::relation(9))
+        Some(InputFrontier::relation(9))
     );
 
     let mut f_left = Frontier::new();
