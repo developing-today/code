@@ -59,7 +59,7 @@ differently ordered accumulation. See
 
 ## atlas-core
 
-The large crate: 77 public modules and about 61,700 lines in `src/`,
+The large crate: 79 public modules (recounted 2026-12-04) and about 61,700 lines in `src/` at the 2026-12-03 line recount,
 including the shard subpackage. It is a semantics-exact port of the Python
 reference implementation — see
 [atlas_search.py: the Python reference implementation](../reference/python-implementation.md)

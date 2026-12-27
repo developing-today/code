@@ -1,6 +1,10 @@
+import sol.Checkpoint
+import sol.Command
 import sol.Deal
 import sol.Game
+import sol.Session
 import sol.Stock
+import sol.View
 
 Consumer := {}.{}
 
@@ -25,5 +29,43 @@ public_game = Game.start([])
 
 expect match public_game {
     Err(Deal.Failure.BadSize(0)) => Bool.True
+    _ => Bool.False
+}
+
+project_from_caller : Game.State -> View.Player
+project_from_caller = |position| View.player(position)
+
+expect {
+    shown = project_from_caller({
+        piles: [{ hidden: ["S2"], visible: ["S3"] }],
+        supply: { stock: ["S4"], waste: [], may_recycle: Bool.True },
+        foundations: [0, 0, 0, 0],
+        sequence: 0,
+        won: Bool.False,
+    })
+    shown.stock_count == 1 and List.map(shown.tableau, |pile| pile.visible) == [["S3"]]
+}
+
+read_saved : Checkpoint.Record -> Try(Game.State, Checkpoint.Failure)
+read_saved = |record| Checkpoint.restore([], record)
+
+expect match read_saved({ version: Checkpoint.rules_version, deal: [], accepted: [] }) {
+    Err(Checkpoint.Failure.InvalidDeal(Deal.Failure.BadSize(0))) => Bool.True
+    _ => Bool.False
+}
+
+parse_player_command : Str -> Try(Game.Move, Command.ParseFailure)
+parse_player_command = |text| Command.parse(text)
+
+expect match parse_player_command("waste-tableau 4") {
+    Ok(Game.Move.WasteToTableau(3)) => Bool.True
+    _ => Bool.False
+}
+
+open_session : List(Str) -> Try(Session.State, Deal.Failure)
+open_session = |deal| Session.start(deal)
+
+expect match open_session(["CA"]) {
+    Err(Deal.Failure.BadSize(1)) => Bool.True
     _ => Bool.False
 }
