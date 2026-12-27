@@ -1,0 +1,11 @@
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/wasmprinter-8659a0c3751295a5.d: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/component.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operand_stack.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operator.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/print.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/libwasmprinter-8659a0c3751295a5.rlib: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/component.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operand_stack.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operator.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/print.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/libwasmprinter-8659a0c3751295a5.rmeta: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/component.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operand_stack.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operator.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/print.rs
+
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/lib.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/component.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operand_stack.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/operator.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmprinter-0.254.2/src/print.rs:

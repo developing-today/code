@@ -1,0 +1,11 @@
+/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/salsa20-6a2a52f2e60b6bfe.d: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends/soft.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/xsalsa.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/../README.md
+
+/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/libsalsa20-6a2a52f2e60b6bfe.rlib: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends/soft.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/xsalsa.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/../README.md
+
+/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/libsalsa20-6a2a52f2e60b6bfe.rmeta: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends/soft.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/xsalsa.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/../README.md
+
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/lib.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/backends/soft.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/xsalsa.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/salsa20-0.11.0/src/../README.md:

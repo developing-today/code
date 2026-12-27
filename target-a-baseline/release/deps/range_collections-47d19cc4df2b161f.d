@@ -1,0 +1,10 @@
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/range_collections-47d19cc4df2b161f.d: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/merge_state.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/iterators.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/range_set.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/librange_collections-47d19cc4df2b161f.rlib: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/merge_state.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/iterators.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/range_set.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/librange_collections-47d19cc4df2b161f.rmeta: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/merge_state.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/iterators.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/range_set.rs
+
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/lib.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/merge_state.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/iterators.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/range-collections-0.4.6/src/range_set.rs:

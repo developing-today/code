@@ -1,0 +1,14 @@
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/cranelift_frontend-5dc34ad32a10d6ab.d: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend/safepoints.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/ssa.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/switch.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/variable.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/libcranelift_frontend-5dc34ad32a10d6ab.rlib: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend/safepoints.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/ssa.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/switch.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/variable.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/libcranelift_frontend-5dc34ad32a10d6ab.rmeta: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend/safepoints.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/ssa.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/switch.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/variable.rs
+
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/lib.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/frontend/safepoints.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/ssa.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/switch.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.135.7/src/variable.rs:
+
+# env-dep:CARGO_PKG_VERSION=0.135.7

@@ -1,0 +1,31 @@
+=== FUEL TEST START 2026-11-02T21:01:58Z ===
+load: 6.51 7.35 10.34 2/3263 647122
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1757 filtered out; finished in 1.33s
+
+     Running unittests src/lib.rs (/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/id_core-411e670a637cd038)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 265 filtered out; finished in 0.00s
+
+FUEL_SECONDS=783
+=== FUEL TEST END 2026-11-02T21:15:01Z ===
+=== REPEAT BENCH b-fat START 2026-11-02T21:15:01Z ===
+load: 14.67 20.86 17.19 6/3372 763725
+bench journal_append_fsync unit=us_per_append median=5252.689 min=5237.840 reps=5
+bench checkpoint_compaction unit=us_per_compact median=17640.042 min=16686.218 reps=5
+bench guest_replay unit=us_per_event median=0.340 min=0.312 reps=5
+bench session_fanout unit=us_per_delivery median=0.193 min=0.188 reps=5
+BENCH_SECONDS[b-fat]=142
+load_after: 7.47 15.45 15.68 17/3584 779247
+=== REPEAT BENCH b-fat END 2026-11-02T21:17:23Z ===
+=== REPEAT BENCH c-cg16 START 2026-11-02T21:17:23Z ===
+load: 7.47 15.45 15.68 16/3588 779254
+bench journal_append_fsync unit=us_per_append median=10074.491 min=9612.492 reps=5
+bench checkpoint_compaction unit=us_per_compact median=18426.983 min=17189.405 reps=5
+bench guest_replay unit=us_per_event median=0.206 min=0.205 reps=5
+bench session_fanout unit=us_per_delivery median=0.083 min=0.081 reps=5
+BENCH_SECONDS[c-cg16]=192
+load_after: 5.17 11.50 14.17 3/3269 798063
+=== REPEAT BENCH c-cg16 END 2026-11-02T21:20:35Z ===
+FUEL_REPEAT_DONE 2026-11-02T21:20:35Z

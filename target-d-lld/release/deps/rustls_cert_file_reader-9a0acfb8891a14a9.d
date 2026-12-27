@@ -1,0 +1,10 @@
+/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/rustls_cert_file_reader-9a0acfb8891a14a9.d: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/format.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/pem.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/reader.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/librustls_cert_file_reader-9a0acfb8891a14a9.rlib: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/format.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/pem.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/reader.rs
+
+/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/librustls_cert_file_reader-9a0acfb8891a14a9.rmeta: /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/lib.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/format.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/pem.rs /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/reader.rs
+
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/lib.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/format.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/pem.rs:
+/home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustls-cert-file-reader-0.4.2/src/reader.rs:

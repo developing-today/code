@@ -1,0 +1,53 @@
+CLEAN RUN START 2026-11-02T20:37:35Z
+=== BENCH a-baseline START 2026-11-02T20:37:35Z ===
+load: 1.46 5.37 13.39 1/3282 497392
+bench journal_append_fsync unit=us_per_append median=5006.846 min=4986.647 reps=5
+bench checkpoint_compaction unit=us_per_compact median=10410.547 min=10124.920 reps=5
+bench guest_replay unit=us_per_event median=0.114 min=0.108 reps=5
+bench session_fanout unit=us_per_delivery median=0.096 min=0.094 reps=5
+BENCH_SECONDS[a-baseline]=103
+load_after: 2.51 4.54 12.23 1/3252 500426
+=== BENCH a-baseline END 2026-11-02T20:39:18Z ===
+=== BENCH b-fat START 2026-11-02T20:39:18Z ===
+load: 2.51 4.54 12.23 1/3252 500429
+bench journal_append_fsync unit=us_per_append median=9948.199 min=9939.172 reps=5
+bench checkpoint_compaction unit=us_per_compact median=34073.641 min=31390.282 reps=5
+bench guest_replay unit=us_per_event median=0.450 min=0.293 reps=5
+bench session_fanout unit=us_per_delivery median=0.161 min=0.155 reps=5
+BENCH_SECONDS[b-fat]=267
+load_after: 13.91 6.73 11.01 34/3446 527748
+=== BENCH b-fat END 2026-11-02T20:43:45Z ===
+=== BENCH c-cg16 START 2026-11-02T20:43:45Z ===
+load: 13.91 6.73 11.01 37/3451 527757
+bench journal_append_fsync unit=us_per_append median=16801.308 min=14975.286 reps=5
+bench checkpoint_compaction unit=us_per_compact median=18214.833 min=17061.332 reps=5
+bench guest_replay unit=us_per_event median=0.205 min=0.200 reps=5
+bench session_fanout unit=us_per_delivery median=0.090 min=0.089 reps=5
+BENCH_SECONDS[c-cg16]=279
+load_after: 24.32 17.05 14.25 3/3463 563008
+=== BENCH c-cg16 END 2026-11-02T20:48:24Z ===
+=== FUEL TEST START 2026-11-02T20:48:24Z ===
+load: 24.32 17.05 14.25 3/3463 563011
+error: unrecognized subcommand 'checked_in_examples_stay_within_fuel_budgets'
+
+Usage: id-9dab48ffd28cc624 [OPTIONS] [COMMAND]
+
+For more information, try '--help'.
+=== FUEL TEST END 2026-11-02T20:48:24Z ===
+=== BUILD d-lld START 2026-11-02T20:48:24Z ===
+load: 24.32 17.05 14.25 2/3463 563032
+warning: `id` (lib) generated 126 warnings (run `cargo fix --lib -p id` to apply 15 suggestions)
+    Finished `bench` profile [optimized] target(s) in 8m 47s
+  Executable benches/world_bench.rs (/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/world_bench-4fdf788c9f3e52fa)
+BUILD_SECONDS[d-lld]=528
+BENCH_EXE[d-lld]=/home/user/git/fleet/5378-3195-release-audit/target-d-lld/release/deps/world_bench-4fdf788c9f3e52fa
+=== BENCH d-lld START 2026-11-02T20:57:12Z ===
+load: 8.03 10.07 12.19 2/3254 620408
+bench journal_append_fsync unit=us_per_append median=5054.422 min=5008.231 reps=5
+bench checkpoint_compaction unit=us_per_compact median=10316.622 min=10213.201 reps=5
+bench guest_replay unit=us_per_event median=0.113 min=0.108 reps=5
+bench session_fanout unit=us_per_delivery median=0.098 min=0.098 reps=5
+BENCH_SECONDS[d-lld]=101
+load_after: 3.69 7.89 11.17 1/3241 623086
+=== BENCH d-lld END 2026-11-02T20:58:53Z ===
+ALL_CLEAN_DONE 2026-11-02T20:58:53Z

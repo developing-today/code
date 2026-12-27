@@ -1,0 +1,1 @@
+{"rustc":7541783939579591876,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[13737322565625307057,"build_script_build",false,2973594992457948453]],"local":[{"RerunIfChanged":{"output":"release/build/wasmtime-internal-core-d28ae80bf974a013/output","paths":["build.rs"]}}],"rustflags":["-C","link-arg=-fuse-ld=lld"],"config":0,"compile_kind":0}

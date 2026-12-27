@@ -1,0 +1,26 @@
+=== VARIANT a-baseline START 2026-11-02T18:14:01Z ===
+load: 39.11 36.37 27.93 27/4014 3580837
+warning: `id` (lib) generated 126 warnings (run `cargo fix --lib -p id` to apply 15 suggestions)
+    Finished `bench` profile [optimized] target(s) in 34m 29s
+  Executable benches/world_bench.rs (/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/world_bench-a79b281dc077277b)
+BUILD_SECONDS[a-baseline]=2072
+load_after_build: 44.08 41.07 37.37 46/3514 3861727
+BENCH_EXE[a-baseline]=/home/user/git/fleet/5378-3195-release-audit/target-a-baseline/release/deps/world_bench-a79b281dc077277b
+bench journal_append_fsync unit=us_per_append median=10789.033 min=9907.175 reps=5
+bench checkpoint_compaction unit=us_per_compact median=18473.069 min=17186.676 reps=5
+bench guest_replay unit=us_per_event median=0.291 min=0.260 reps=5
+bench session_fanout unit=us_per_delivery median=0.145 min=0.143 reps=5
+BENCH_SECONDS[a-baseline]=207
+=== VARIANT a-baseline END 2026-11-02T18:52:00Z ===
+=== VARIANT b-fat START 2026-11-02T18:52:00Z ===
+load: 18.36 32.03 34.78 15/3365 3884517
+warning: `id` (lib) generated 126 warnings (run `cargo fix --lib -p id` to apply 15 suggestions)
+    Finished `bench` profile [optimized] target(s) in 30m 03s
+  Executable benches/world_bench.rs (/home/user/git/fleet/5378-3195-release-audit/target-b-fat/release/deps/world_bench-4988b560e85aaad7)
+BUILD_SECONDS[b-fat]=1807
+load_after_build: 15.19 21.06 25.26 6/3319 4154367
+BENCH_EXE[b-fat]=/home/user/git/fleet/5378-3195-release-audit/target-b-fat/release/deps/world_bench-4988b560e85aaad7
+bench journal_append_fsync unit=us_per_append median=17352.813 min=14165.488 reps=5
+bench checkpoint_compaction unit=us_per_compact median=18350.810 min=17709.386 reps=5
+bench guest_replay unit=us_per_event median=0.206 min=0.174 reps=5
+bench session_fanout unit=us_per_delivery median=0.107 min=0.104 reps=5
