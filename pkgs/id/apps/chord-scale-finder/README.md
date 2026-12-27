@@ -25,7 +25,8 @@ Declared in `app.toml` (`id = "chord-scale-finder"`, `version = "0.1.0"`, `prima
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/chord-scale-finder-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_model| "{}"` and 118 inline `expect` tests)
+- **Living specifications & stdio:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `App.stdio_program`
 - **Tests:** 118 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
 From this app's directory inside the `pkgs/id` Nix development shell:

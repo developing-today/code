@@ -102,6 +102,11 @@ anchor and keeps the cursor visible when a final page disappears.
 - **`SwipeGesture`**: directional swipe classifier (`Config`, `Direction`: `None`, `Left`, `Right`, `Up`, `Down`) with `init` (`Try(Config, [InvalidConfig])`), `classify`, `is_horizontal`, and `is_vertical`.
 - **`PinchZoom`**: integer basis-point zoom helper (`Bounds`, `10000` = `1.00x`) with `init` (`Try(Bounds, [InvalidBounds])`), `clamp`, `apply_ratio`, `step_in`, `step_out`, and `is_default`.
 - **`HoverDelay`**: tooltip and popover open/close debounce state machine (`Config`, `Phase`: `Hidden`, `PendingOpen`, `Visible`, `PendingClose`, `State`) with `max_delay_ms`, `init`, `idle`, `is_visible`, `is_pending_open`, `is_pending_close`, `pointer_enter`, `pointer_leave`, `tick`, and `dismiss`.
+- **`KeyRepeat`**: keyboard and D-pad auto-repeat scheduler (`Config`, `State`, `TickResult`) with `init` (`Try(Config, [InvalidConfig])`), `idle`, `is_held`, `press`, `release`, and `tick`.
+- **`CaretClamp`**: underflow-free text caret and directional selection range math (`Caret`) with `collapsed`, `range`, `clamp_to_length`, `selection_start`, `selection_end`, `selection_len`, `is_collapsed`, `collapse_to_start`, `collapse_to_end`, `move_left`, `move_right`, and `extend_right`.
+- **`KineticScroll`**: integer-math momentum scroll integrator (`Direction`: `Forward`, `Backward`; `State`) with `init` (`Try(State, [InvalidScroll])`), `is_resting`, `fling`, `stop`, and `step`.
+- **`SnapGrid`**: 1D/2D magnetic snap-to-grid calculator (`Config`, `AxisSnap`, `PointSnap`) with `init` (`Try(Config, [InvalidGrid])`), `cell_origin`, `nearest_line`, `distance_to_line`, `snap_axis`, and `snap_point`.
+- **`ViewportScroll`**: 1D viewport scroll-offset and minimal reveal arithmetic (`State`) with `max_offset`, `clamp_offset`, `init`, `offset`, `is_at_start`, `is_at_end`, `scroll_by`, `reveal_range`, and `resize`.
 
 The importing test package exercises the public API with `roc test
 pkgs/id/packages/id-interaction/tests/package.roc` on the repository's remote runner.

@@ -7,7 +7,7 @@ An unfolding, pure-Roc text incremental game inspired by _A Dark Room_, _Candy B
 
 ## Manifest Contract (`app.toml`)
 
-- **App ID / Version**: `ember-engine-idle` (`0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
+- **App ID / Name / Version**: `ember-engine-idle` (`name = "Ember Engine"`, `0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
 - **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `bash web/build.sh`)
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
@@ -20,9 +20,9 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 
 ## Unfolding Phases
 

@@ -3,7 +3,7 @@
 //! Covers pre-algorithm edge masking across `GraphReadPolicy` and
 //! `VisibilityScope`, staleness binding across both `authority_generation`
 //! (policy epoch) and snapshot `visible_frontier` changes, bounded reachability
-//! and unknown-node rejection, PageRank iteration ceilings and rank-mass
+//! and unknown-node rejection, `PageRank` iteration ceilings and rank-mass
 //! conservation, and empty-matrix behavior.
 //!
 //! Refs #21500.
@@ -51,7 +51,7 @@ fn edge(g: LogicalGraphId, idx: u32, s: &str, o: &str) -> StoredAssertion {
     StoredAssertion {
         record: EnvelopeId::from_content_id(ContentId::new(
             HashProfile::RawBlake3_256,
-            [idx as u8; 32],
+            [u8::try_from(idx).unwrap(); 32],
         )),
         index: idx,
         graph: g,

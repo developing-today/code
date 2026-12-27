@@ -454,6 +454,36 @@ function isNonAppListing(x) {
   if (!x || typeof x !== "object") return true;
   return listingTaxonomyTokens(x).some(t => NON_APP_LISTING_KINDS.has(t));
 }
+function isOfficialIdListing(x) {
+  return Boolean(x && typeof x === "object" && x.namespace === "id");
+}
+function isOfficialPlatformListing(x) {
+  return isOfficialIdListing(x) && isPlatformCategoryListing(x);
+}
+function isOfficialCartridgeMachineListing(x) {
+  return (
+    isOfficialIdListing(x) &&
+    !isPlatformCategoryListing(x) &&
+    isCartridgeMachineCategoryListing(x)
+  );
+}
+function isOfficialFixtureSubsetListing(x) {
+  return (
+    isOfficialIdListing(x) &&
+    !isPlatformCategoryListing(x) &&
+    !isCartridgeMachineCategoryListing(x) &&
+    listingTaxonomyTokens(x).some(t => FIXTURE_LISTING_KINDS.has(t))
+  );
+}
+function matchesBrowseTab(tab, x, isSaved = false, isFeatured = false) {
+  if (!x || typeof x !== "object") return false;
+  if (tab === "all") return true;
+  if (tab === "featured") return Boolean(isFeatured);
+  if (tab === "platform") return isOfficialPlatformListing(x);
+  if (tab === "machine") return isOfficialCartridgeMachineListing(x);
+  if (tab === "saved") return Boolean(isSaved);
+  return false;
+}
 function isRawGameListing(x, isRacing) {
   if (!x || typeof x !== "object") return false;
   if (x.namespace !== "id") return false;
@@ -623,7 +653,14 @@ function categoryGroup(x) {
 function isGameCategory(x) {
   return categoryNode(x, racing(x)).isGameGroup;
 }
-const isGame = x => !x.hidden && isGameCategory(x);
+// A playable example can appear in both Games and Examples & Fixtures.
+// Runtime samples and cartridge machines remain separate from ID apps.
+function isGame(x) {
+  if (x.hidden) return false;
+  const section = category(x);
+  return isGameCategory(x) || (section === "Examples & Fixtures" && x.kind === "app" &&
+    (x.category === "game" || x.category === "simulation"));
+}
 const keywords = new Map([
   ["sprite-studio","pixel sprites palette animation kenney paint frame editor skins tiles"],
   ["sale-price","discount tax checkout savings price shopping"],
@@ -739,8 +776,8 @@ const availability = [
   ["Touch games","@touch",touchGame],
   ["Browser apps","@browser",x=>x?.namespace==="id" && x.launch && !isNonAppListing(x)],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
-  ["Platform previews","@example",x=>x?.namespace==="id" && isPlatformCategoryListing(x)],
-  ["Cartridge machines","@machine",x=>x?.namespace==="id" && isCartridgeMachineCategoryListing(x)],
+  ["Platform previews","@example",x=>isOfficialPlatformListing(x)],
+  ["Cartridge machines","@machine",x=>isOfficialCartridgeMachineListing(x)],
   ["Publisher sites","@site",x=>Boolean(x) && x.namespace!=="id" && x.launch],
   ["Download only","@download",x=>!x?.launch],
 ];
@@ -1152,7 +1189,11 @@ function directoryAddress() {
 const copies = new Set(), activity = new Set();
 const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
 const resumable = x=>x.namespace === "id" && !x.hidden && activity.has(x.id);
-const openLabel = x=>resumable(x) ? "Resume" : x.kind==="platform" ? "Preview" : x.kind==="cartridge-machine" ? "Open preview" : x.kind==="fixture-subset" ? "Preview" : isGame(x) ? "Play" : "Open";
+const openLabel = x=>resumable(x) ? "Resume" :
+  isOfficialPlatformListing(x) ? "Preview" :
+  isOfficialCartridgeMachineListing(x) ? "Open preview" :
+  isOfficialFixtureSubsetListing(x) ? "Preview" :
+  isGame(x) ? "Play" : "Open";
 function scanCopies() {
   copies.clear();
   activity.clear();
@@ -1956,7 +1997,7 @@ function filteredDirectoryRows() {
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   const filtered = entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGameCategory(x) : group==="Tools" ? categoryGroup(x) === "Tools" : !group || category(x) === group) &&
+    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGame(x) : group==="Tools" ? categoryGroup(x) === "Tools" : !group || category(x) === group) &&
     matchesGenreFilter(x, genre) &&
     matchesTopicFilter(x, topic) &&
     matchesTagFilter(x, tag) &&
@@ -1998,6 +2039,24 @@ function renderDirectoryActiveFilters() {
   bar.hidden = false;
   bar.replaceChildren(pill);
 }
+// The directory has its own filters. A mood, publisher or search on the
+// underlying page must never redirect a choice to a different release.
+function selectDirectoryListing(id, mode = "") {
+  directory.close();
+  publisher = activeMood = "";
+  tab = "all";
+  $("#search").value = "";
+  $("#platform").value = mode;
+  browse(id);
+}
+function focusListing() {
+  const title = $("#title");
+  if (title) {
+    title.tabIndex = -1;
+    title.focus({preventScroll:true});
+  }
+  $("#detail").scrollIntoView({block:"start"});
+}
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
@@ -2020,17 +2079,18 @@ function renderDirectory() {
     const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
     const item = el("li");
     const row = button("",async ()=>{
-      if (direct) directoryState = {
+      const previous = direct && {
         tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
-        genre:activeGenre, topic:activeTopic, tag:activeTag, mechanic:activeMechanic, scroll:list.scrollTop, selected:x.id
+        genre:activeGenre, mood:activeMood, sheetScroll:directory.scrollTop, topic:activeTopic, tag:activeTag, mechanic:activeMechanic, scroll:list.scrollTop, selected:x.id
       };
-      directory.close();
-      publisher = "";
-      tab = "all";
-      $("#search").value = $("#platform").value = "";
-      browse(x.id);
-      if (direct) await launch(x,1);
-      else $("#detail").scrollIntoView({block:"start"});
+      selectDirectoryListing(x.id);
+      if (!direct) return focusListing();
+      directoryState = previous;
+      try { await launch(x,1); }
+      finally {
+        // A redirected conversation or failed launch has no player close event.
+        if (!playerActive && directoryState === previous) directoryState = undefined;
+      }
     });
     row.dataset.id = x.id;
     const label = el("span");
@@ -2050,14 +2110,8 @@ function renderDirectory() {
       info.onclick = event=>{
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        directory.close();
-        tab = "all";
-        $("#search").value = "";
-        $("#platform").value = mode;
-        browse(x.id);
-        $("#title").tabIndex = -1;
-        $("#title").focus({preventScroll:true});
-        $("#detail").scrollIntoView({block:"start"});
+        selectDirectoryListing(x.id, mode);
+        focusListing();
       };
       item.classList.add("game-entry");
       item.append(info);
@@ -2086,7 +2140,7 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
     if (firstToolIdx >= 0) options.splice(firstToolIdx, 0, "Tools");
     else options.push("Tools");
   }
-  if (entries().some(isGameCategory)) options.unshift("Games");
+  if (entries().some(isGame)) options.unshift("Games");
   if (entries().some(touchGame)) options.unshift("Touch games");
   if (entries().some(racing)) options.push("Racing & sailing");
   scanCopies();
@@ -2111,9 +2165,13 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   populateDirectoryTopics(activeTopic);
   populateDirectoryTags(activeTag);
   renderDirectory();
-  if (!directory.open) directory.showModal();
+  if (!directory.open) {
+    directory.showModal();
+    directory.scrollTop = 0;
+  }
   if (state) {
     const list = $("#directory-list");
+    directory.scrollTop = state.sheetScroll ?? 0;
     list.scrollTop = state.scroll;
     [...list.querySelectorAll("button")].find(b=>b.dataset.id===state.selected)?.focus({preventScroll:true});
   }
@@ -2136,12 +2194,8 @@ if ($("#directory-random")) {
   $("#directory-random").onclick = () => {
     const pick = pickRandomApp(filteredDirectoryRows(), selected()?.id || "");
     if (!pick) return;
-    directory.close();
-    publisher = "";
-    tab = "all";
-    $("#search").value = $("#platform").value = "";
-    browse(pick.id);
-    $("#detail").scrollIntoView({block:"start"});
+    selectDirectoryListing(pick.id);
+    focusListing();
   };
 }
 $("#directory-reset").onclick = ()=>{
@@ -2232,6 +2286,7 @@ $("#directory-close").onclick = ()=>directory.close();
 function filterPublisher(namespace) {
   publisher = namespace;
   tab = "all";
+  activeMood = "";
   activeGenre = "";
   activeTopic = "";
   activeTag = "";
@@ -2418,22 +2473,34 @@ function setupHome() {
 
 function updateStoreFiltersSummary() {
   const filters = $(".store-filters");
-  const summary = filters?.querySelector("summary");
-  if (!filters || !summary) return;
-  const sortVal = $("#catalog-sort")?.value;
-  const hasFilter = Boolean(
-    $("#platform")?.value ||
-    activeMood ||
-    activeGenre ||
-    activeTopic ||
-    activeTag ||
-    activeMechanic ||
-    (sortVal && sortVal !== "recommended")
-  );
-  summary.textContent = filters.open ? "Done" : "Filters" + (hasFilter ? " •" : "");
+  if (!filters) return;
+  const count = [$("#platform").value, activeMood, activeGenre, activeTopic, activeTag, activeMechanic].filter(Boolean).length;
+  filters.querySelector("summary").textContent = filters.open ? "Done" :
+    count ? "Filters ("+count+")" : $("#catalog-sort").value !== "recommended" ? "Filters •" : "Filters";
 }
 
-function jumpToListing(id) {
+function renderActiveFilters() {
+  updateStoreFiltersSummary();
+  const strip = $("#active-filters");
+  if (!strip) return;
+  strip.replaceChildren();
+  const remove = (kind, label, clear) => {
+    const chip = button(kind+" · "+label+" ×", () => {
+      clear();
+      browse();
+      (strip.querySelector("button") || $("#search")).focus();
+    });
+    chip.setAttribute("aria-label", "Remove " + kind.toLowerCase() + " filter " + label);
+    strip.append(chip);
+  };
+  const mood = MOOD_CHIPS.find(chip=>chip.id===activeMood);
+  if (mood) remove("Mood", mood.label, () => { activeMood = ""; });
+  const platform = $("#platform");
+  if (platform.value) remove("Availability", platform.selectedOptions[0].text, () => { platform.value = ""; });
+  strip.hidden = !strip.childElementCount;
+}
+
+function jumpToListing(id, scroll = true) {
   if (!id) return;
   publisher = "";
   tab = "all";
@@ -2448,7 +2515,7 @@ function jumpToListing(id) {
   $("#search").value = $("#platform").value = "";
   syncTaxonomyUrl();
   browse(id);
-  $("#detail").scrollIntoView({block:"start"});
+  if (scroll) focusListing();
 }
 function ensureDiscoveryChrome() {
   const tools = $(".tools");
@@ -2870,6 +2937,7 @@ function browse(prefer = app.snapshot()) {
   scanCopies();
   const picks = discoveryPicks();
   renderDiscoveryChrome(picks);
+  renderActiveFilters();
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
     (x=>!scope || x.platforms.includes(scope.slice(5)));
@@ -2902,8 +2970,7 @@ function browse(prefer = app.snapshot()) {
   const sort = $("#catalog-sort")?.value || "recommended";
   const candidates = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
-    (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && x.kind === "platform") ||
-       (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
+    matchesBrowseTab(tab, x, onShelf(x), featuredListing(x)) &&
     available(x) &&
     matchesMood(x, activeMood) &&
     matchesGenreFilter(x, activeGenre) &&
@@ -2929,9 +2996,9 @@ function browse(prefer = app.snapshot()) {
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
-      x.kind === "platform" ? "Browser platform" :
-      x.kind === "cartridge-machine" ? "Cartridge machine" :
-      x.kind === "fixture-subset" ? "Fixture preview" : category(x);
+      isOfficialPlatformListing(x) ? "Browser platform" :
+      isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
+      isOfficialFixtureSubsetListing(x) ? "Fixture preview" : category(x);
     const titleRow = el("strong",x.title);
     const subtitle = el("small",resumable(x) ? "Resume · "+caption : caption);
     if (x.namespace !== "id") subtitle.append(" · ",publisherName(x.namespace));
@@ -3087,9 +3154,9 @@ function launchGuide(x) {
   const board = builtIn && boardGames.has(x.id);
   const pad = builtIn && (game || commandPad(x.id));
   const offline = offlineFile(x);
-  const presenter = builtIn && x.kind==="platform";
-  const cartridgeMachine = builtIn && x.kind==="cartridge-machine";
-  const fixturePreview = builtIn && x.kind==="fixture-subset";
+  const presenter = isOfficialPlatformListing(x);
+  const cartridgeMachine = isOfficialCartridgeMachineListing(x);
+  const fixturePreview = isOfficialFixtureSubsetListing(x);
   const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
@@ -3443,21 +3510,21 @@ function show() {
       list.append(el("span",label));
     }
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
-      x.kind==="platform" ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
+      isOfficialPlatformListing(x) ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
     info.append(el("p",caption),list);
   } else if (x.namespace==="id" && x.machineTarget) {
     const list = el("div",null,"tags runtimes");
     list.append(el("span",x.machineTarget));
-    const caption = x.kind==="cartridge-machine" ? "Cartridge machine target" : "Fixture preview target";
+    const caption = isOfficialCartridgeMachineListing(x) ? "Cartridge machine target" : "Fixture preview target";
     info.append(el("p",caption),list);
   }
   const compatRows = [
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ];
-  if (x.namespace==="id" && (x.kind==="cartridge-machine" || x.kind==="fixture-subset")) {
+  if (isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x)) {
     compatRows.unshift(
-      ["Classification",x.kind==="cartridge-machine" ? "Cartridge machine runtime" : "Fixture / SDK preview"],
+      ["Classification",isOfficialCartridgeMachineListing(x) ? "Cartridge machine runtime" : "Fixture / SDK preview"],
       ["ID/Roc app platform","No (requires #21467 conformance)"],
     );
     if (x.compatibilityScope) compatRows.push(["Compatibility scope",x.compatibilityScope]);
@@ -3473,7 +3540,7 @@ function show() {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
-  if (x.degraded && !(x.namespace==="id" && (x.kind==="platform" || x.kind==="cartridge-machine" || x.kind==="fixture-subset"))) body.append(el("p",x.degraded));
+  if (x.degraded && !(isOfficialPlatformListing(x) || isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x))) body.append(el("p",x.degraded));
   info.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
@@ -3664,6 +3731,7 @@ function leave(hidden = false) {
     activeTopic = previous.topic || "";
     activeTag = previous.tag || "";
     activeMechanic = previous.mechanic || "";
+    activeMood = previous.mood || "";
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -3820,13 +3888,10 @@ async function start() {
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
     chooseListing(item) {
       if (!entries().includes(item)) return;
-      tab = "all";
-      publisher = "";
-      $("#search").value = $("#platform").value = "";
-      browse(item.id);
+      jumpToListing(item.id, false);
       if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
         launch(item,1).catch(report);
-      else $("#detail").scrollIntoView({block:"start"});
+      else focusListing();
     },
   });
   openIdShortcut = (raw) => showID.open(raw);
@@ -3896,6 +3961,8 @@ async function start() {
     tab = b.dataset.tab;
     if (tab === "saved") {
       shelf = "saved";
+      activeMood = activeGenre = $("#directory-genre").value = "";
+      syncGenreUrl("");
       $("#search").value = $("#platform").value = "";
     }
     browse();

@@ -45,4 +45,4 @@ entrypoints only expose that shared implementation.
 - **Web interface:** `mode = "adapter"`, `route = "/word-search"`
 - **Supported platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/word-search-web.wasm"`
-- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 23 inline `expect` checks in `game/Game.roc`)
+- **Capabilities & tests:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 29 inline `expect` checks in `game/Game.roc`)

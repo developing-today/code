@@ -45,3 +45,15 @@ Build and verification commands (from `pkgs/id/`):
 - `apps/horde-survival/web/build.sh` — builds `web/horde-survival-web.wasm`.
 - `apps/horde-survival/stdio/build.sh` — builds the `roc-stdio` binary.
 - `node apps/horde-survival/test-web.mjs` — runs the browser WASM check.
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-survival-web.wasm"`).
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "impure"`, `permissions = ["time.tick"]`.
+  - `wants` (`game/Game.roc:498-499`) calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress" and List.len(m.offer) == 0 and !(paused(m)), 250)`, emitting `time.tick:250` while active and unpaused with no open level-up offer, and `"{}"` otherwise — matching `permissions = ["time.tick"]` with zero runtime ABI drift.

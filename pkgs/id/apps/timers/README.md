@@ -40,13 +40,13 @@ requests and the queue. At most 16 timers run at once.
 
 Implemented in `core/App.roc`:
 
-- **`wants`**: returns `"{}"` when no capability requests are pending, or `{"v":1,"subscribe":[],"requests":[...]}` carrying queued `time.now`, `schedule.at`, and `schedule.cancel` requests.
+- **`wants` (`core/App.roc:135`)**: returns `"{}"` when no capability requests are pending, or `{"v":1,"subscribe":[],"requests":[...]}` carrying queued `time.now`, `schedule.at`, and `schedule.cancel` requests.
 - **`records`**: emits JSON with `app_id` (`"timers"`), `timers` (each with `name`, `pomo`, `phase`, `round`, `work`, `short`, `long`, `every`, `length`, `state`, `ends_at`, `remaining`), `running`, `waiting`, `fires_scheduled`, `rang`, `refused`, `steps`, and `last_msg`.
 - **`snapshot` / `restore`**: encodes JSON tagged `"v": "TMR1"` with `timers`, `scheduled`, `counter`, `requests`, `has_now`, `now_ms`, `next_sid`, `awaiting`, `rings`, `fired`, `refused`, `steps`, and `last_msg`. `restore` validates `"TMR1"`, deduplicates timers (capped at 16), filters invalid queued commands (capped at 16), and falls back to `init(0)` on decode or version failure.
 
 ## Manifest Contract (`app.toml`)
 
-- **App ID / Version**: `timers` (`0.1.0`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
+- **App ID / Name / Version**: `timers` (`name = "Timers"`, `version = "0.1.0"`), genres `productivity`, `dev-tool` (`primary_genre = "productivity"`)
 - **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"` (`core/App.roc` core logic, `program/main.roc` world entry)
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/timers"`, `wasm_bundle = "web/timers-web.wasm"`
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`

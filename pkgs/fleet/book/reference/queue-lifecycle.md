@@ -75,7 +75,7 @@ usage: repo-queue heartbeat <task-id> [--worker <id>] [--lane <id>] [--extend-se
 | `--progress`             | JSON object     | unset                            | JSON object merged into the row. Mutually exclusive with `--progress-file`.                              |
 | `--progress-file`        | file path       | unset                            | File whose text must be a JSON object, used as the progress value. Mutually exclusive with `--progress`. |
 
-**Behaviour.** The Turso broker keeps the later of the current deadline and `now + extend_seconds`. It writes the resulting deadline to the task and its lease in one SQLite statement and refreshes `heartbeat_at`, including on an early heartbeat. A changed claim observed during renewal returns exit 5. Brokers built before [#13553](https://github.com/developing-today/code/issues/13553) replace the deadline with `now + extend_seconds` and can shorten a longer lease. Check the serving broker revision when interpreting older observations. `--progress`/`--progress-file` optionally merge a progress value into the row. Heartbeat goes through the fallback-switch path: a primary-store failure switches the work to the GitHub fallback, exit 6 (see [the fallback queue](queue-fallback.md)). Prints the row + `mode_line`.
+**Behaviour.** The queue broker (`TursoBackend`, speaking Hrana/libSQL to Cloudflare D1 `fleet-queue` via `d1-gateway`) keeps the later of the current deadline and `now + extend_seconds`. It writes the resulting deadline to the task and its lease in one SQLite statement and refreshes `heartbeat_at`, including on an early heartbeat. A changed claim observed during renewal returns exit 5. Brokers built before [#13553](https://github.com/developing-today/code/issues/13553) replace the deadline with `now + extend_seconds` and can shorten a longer lease. Check the serving broker revision when interpreting older observations. `--progress`/`--progress-file` optionally merge a progress value into the row. Heartbeat goes through the fallback-switch path: a primary-store failure switches the work to the GitHub fallback, exit 6 (see [the fallback queue](queue-fallback.md)). Prints the row + `mode_line`.
 
 Exit codes: 0 ok · 2 usage / out-of-range `--extend-seconds` / both progress flags · 3 transport · 4 broker store failure · 5 no matching claimed row · 6 fallback switch.
 
@@ -519,7 +519,7 @@ usage: repo-queue reprioritize <task-id> <new-priority> [--reason <text>] [--wor
 | `--worker`                    | worker id      | the authenticated caller identity | The acting worker. The actor is the authenticated caller identity presented over the broker's token channel; no free-form actor string is accepted. |
 
 **Behaviour.** Calls the broker's `POST /reprioritize`; the broker
-applies the new priority in the Turso queue store and syncs the task's
+applies the new priority in the Cloudflare D1 `fleet-queue` store (via `d1-gateway`) and syncs the task's
 GitHub category to match. Prints the served task row as JSON. Landed in
 #14100 (PR #14203) and listed in the queue domain's registry subcommand
 inventory, so `fleet queue --help` shows it.

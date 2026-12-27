@@ -8,7 +8,7 @@
 //! (#3399) persists [`MigrationRecord`], the routing guards (#3400) ask
 //! [`MigrationRecord::admit_write`] before admitting a mutation, and the
 //! migration worker (#3402) drives the phases through
-//! [`MigrationRecord::apply`]. Later integrations — WebSockets, alarms, RPC
+//! [`MigrationRecord::apply`]. Later integrations — `WebSockets`, alarms, RPC
 //! and bridges — all consult this same decision, so no path can honour a
 //! weaker fence than another.
 //!
@@ -319,7 +319,9 @@ pub enum MigrationError {
 }
 
 /// The durable control-plane record for one account's jurisdiction
-/// migration. Persisted by the directory; reconstructed verbatim on resume,
+/// migration.
+///
+/// Persisted by the directory; reconstructed verbatim on resume,
 /// including the fencing-token counter, so no token is ever reissued.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

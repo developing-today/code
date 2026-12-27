@@ -19,7 +19,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 `app.toml` declares app ID `chain-blobs` (`name = "Chain Blobs"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/chain-blobs` (`mode = "adapter"`, `wasm_bundle = "web/chain-blobs-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` document `{}` (`wants = |_m| "{}"`) and carries 52 inline `expect` checks.
+`game/Game.roc:1833` emits the empty `wants` document `{}` (`wants = |_m| "{}"`) and carries 52 inline `expect` checks.
 
 ## Mechanics
 
@@ -81,13 +81,18 @@ Emits a single valid JSON object containing:
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/chain-blobs/game/main.roc
-roc check pkgs/id/apps/chain-blobs/program/main.roc
-roc check pkgs/id/apps/chain-blobs/web/main.roc
-roc check pkgs/id/apps/chain-blobs/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/chain-blobs/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/stdio/main.roc
+bash pkgs/id/apps/chain-blobs/program/build.sh
+bash pkgs/id/apps/chain-blobs/web/build.sh
+bash pkgs/id/apps/chain-blobs/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app chain-blobs
 ```
+
+- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
+- `roc test pkgs/id/apps/chain-blobs/game/main.roc` runs the 52 inline `expect` checks in `game/Game.roc`.
 
 ## Fever Mode
 
@@ -97,3 +102,20 @@ and the paid `hint` is the in-game way to buy that information. Inline
 `expect` tests cover full Fever clears to completion on multiple seeds
 through the real input path, plus a top-out loss, `next` progression,
 and snapshot round-trips of the whole run.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

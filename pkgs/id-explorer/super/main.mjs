@@ -13,7 +13,7 @@ import {decorate} from './events.mjs'
 import {floor,spawn} from './floor.mjs'
 import {watchInsets,cameraFrame} from './camera.mjs'
 import {movement,near,catalog,gap,SPRINT_HOLD_SEC} from './play.mjs'
-import {options,settings,tapTarget,pollGamepad} from './controls.mjs'
+import {arrangeShortcuts,options,settings,tapTarget,pollGamepad} from './controls.mjs'
 import {cabinetURL,cabinetView} from './cabinet.mjs'
 import {clickWalk,destinations} from './walk.mjs'
 import {touchControls,layoutControls} from './touch.mjs'
@@ -158,6 +158,12 @@ export function createSuperBackHandler({
         if (scoresBtn?.click) {
           try { scoresBtn.click() } catch {}
         } else drawer.remove?.()
+        return true
+      }
+      const tools = dialog.querySelector?.('header .cabinet-tools[aria-expanded="true"]')
+      if (tools) {
+        tools.click()
+        tools.focus({ preventScroll: true })
         return true
       }
       if (exitBtn?.hidden || isRoomClosed() || isIdentityLocked()) return true
@@ -1144,16 +1150,8 @@ if (HAS_DOM) {
     scheduler?.markDirty()
     scheduleFrame()
   }
-  const mouse=matchMedia('(hover: hover), (pointer: fine)')
-  mouse.addEventListener('change',applyChatButton)
-  function applyChatButton(){
-    const talk=$('talk')
-    // hotel.css hides the touch footer when a mouse is present, unless the
-    // stick is forced on. Chat moves to the top bar there to stay visible.
-    if(talk){
-      if(preferences.chatButton==='top'||mouse.matches&&preferences.showPad!=='on')$('hud').insertBefore(talk,$('settings'))
-      else $('controls').append(talk)
-    }
+  function applyShortcuts(){
+    arrangeShortcuts(document,preferences)
     const padToggle=$('pad-toggle')
     if(padToggle){
       const mode=['on','off'].includes(preferences.showPad)?preferences.showPad:'auto'
@@ -1170,7 +1168,7 @@ if (HAS_DOM) {
       save('controls',preferences)
       log('settings',{...preferences})
       touch.configure(preferences)
-      applyChatButton()
+      applyShortcuts()
       api.layout.apply()
       walker.cancel();wake()
     })
@@ -1191,7 +1189,7 @@ if (HAS_DOM) {
     wake()
     return $('content')
   }
-  dialog.oncancel=e=>{e.preventDefault();close()}
+  dialog.oncancel=e=>{e.preventDefault();handleSuperBack()}
   $('exit').onclick=close
   let dismissCompose=()=>{compose.hidden=true;field.value='';canvas.focus();wake()}
   function emitSyncState(state,{pending=0,bytes,label}={}){
@@ -1319,7 +1317,7 @@ if (HAS_DOM) {
   const graphRecorder=createGraphRecorder({
     canPublish:()=>Boolean(api.online?.()&&account(scope)&&!identityLocked),
   })
-  const api={place,roomDenied,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,chatBlocked:seq=>{const wasLast=chat.at(-1)?.seq===seq;const i=chat.findIndex(s=>s.seq===seq);if(i>=0)chat.splice(i,1);if(wasLast)$('spoken').textContent=''},recover,launch,concealPrivate,accountChanged,
+  const api={place,roomDenied,handleBack:handleSuperBack,owner:()=>scope,frameTime:()=>previous||performance.now(),applySkin,player,panel,close,onClose:fn=>exits.push(fn),say,save,local,message,clearSpeaker,chatBlocked:seq=>{const wasLast=chat.at(-1)?.seq===seq;const i=chat.findIndex(s=>s.seq===seq);if(i>=0)chat.splice(i,1);if(wasLast)$('spoken').textContent=''},recover,launch,concealPrivate,accountChanged,
     seat:()=>travel?.seat?.()??player.seat??null,
     seatFacing:()=>travel?.seat?.()?.facing??player.seat?.facing??null,
     recordGraph:entry=>{
@@ -1356,9 +1354,16 @@ if (HAS_DOM) {
       return
     }
     const root=panel(game.title+(api.online()?'':' *'))
-    button(root,game.title+' forums',()=>openForums(api,{scope:game.id,title:game.title+' forums',author:player.name}))
-    button(root,'Cabinet chat',()=>{chatChannel='cabinet';close();$('talk').click()})
     const url=game.launch&&cabinetURL(game,location.origin)
+    // Keep the full-height frame alone in #content so the bottom controls stay visible.
+    const actions=url?dialog.querySelector('header'):root
+    const forums=button(actions,game.title+' forums',()=>openForums(api,{scope:game.id,title:game.title+' forums',author:player.name}))
+    const chatButton=button(actions,'Cabinet chat',()=>{chatChannel='cabinet';close();$('talk').click()})
+    if(url){
+      forums.setAttribute('aria-label',forums.textContent)
+      forums.textContent='Forums'
+      api.onClose(()=>{forums.remove();chatButton.remove()})
+    }
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
     const frame=add(root,'iframe','')
@@ -1535,7 +1540,7 @@ if (HAS_DOM) {
     const commandHost=createSuperCommandHost({
       storage:localStorage,local,save,preferences,
       user:()=>scope,
-      persist:next=>{Object.assign(preferences,next);save('controls',preferences);touch?.configure(preferences);applyChatButton();wake()},
+      persist:next=>{Object.assign(preferences,next);save('controls',preferences);touch?.configure(preferences);applyShortcuts();api.layout?.apply();wake()},
       safety:{
         muteUser:id=>api.chatLog?.({op:'mute',peer:id}),
         blockMessage:id=>{const seq=Number(id);if(Number.isSafeInteger(seq)&&seq>0){api.chatLog?.({op:'block-message',seq});api.chatBlocked?.(seq)}},
@@ -1569,7 +1574,7 @@ if (HAS_DOM) {
         save('controls',preferences)
         log('settings',{...preferences})
         touch?.configure(preferences)
-        applyChatButton()
+        applyShortcuts()
         api.layout.apply()
         walker.cancel();wake()
       }
@@ -2315,7 +2320,7 @@ if (HAS_DOM) {
       close()
       document.querySelector('.sign b').textContent='ROOM'
       $('exit').hidden=false
-      dialog.oncancel=e=>{e.preventDefault();close()}
+      dialog.oncancel=e=>{e.preventDefault();handleSuperBack()}
       $('talk').setAttribute('aria-label','Chat in this room')
       field.setAttribute('aria-label','Room message')
       field.placeholder='Message this room'
@@ -2346,7 +2351,7 @@ if (HAS_DOM) {
     })
     api.stand=travel.stand
     Object.assign(preferences,options(local('controls',{tapWalk:local('tapWalk',false)})))
-    applyChatButton()
+    applyShortcuts()
     walker=clickWalk(api,tube,o=>{travel.stand();interact(o,true)})
     cam={x:player.x,y:player.y}
     refreshArcade=arcadeRefresh(api,available.filter(o=>o.featured===true).map(o=>o.id))

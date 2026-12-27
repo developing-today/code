@@ -1,0 +1,292 @@
+import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
+import { escalate, escalations, queue } from "./receipt-queue.mjs";
+import { hasBacklog, publishRecordings } from "./publish-recordings.mjs";
+import { publishCheckpoint } from "./checkpoints.mjs";
+import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
+import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
+import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
+
+const statements = [
+  "CREATE TABLE IF NOT EXISTS ledger_escalation (tx_id TEXT NOT NULL, account TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY(tx_id,account,seq))",
+  "CREATE TABLE IF NOT EXISTS ledger_recordings (seq INTEGER PRIMARY KEY, tx_id TEXT UNIQUE NOT NULL, hash TEXT NOT NULL, target TEXT)",
+  "CREATE INDEX IF NOT EXISTS ledger_unpublished ON ledger_recordings(seq) WHERE target IS NULL",
+  `CREATE TRIGGER IF NOT EXISTS recording_target BEFORE UPDATE ON ledger_recordings
+    WHEN OLD.target IS NOT NULL OR NEW.seq!=OLD.seq OR NEW.tx_id!=OLD.tx_id OR NEW.hash!=OLD.hash
+    BEGIN SELECT RAISE(ABORT, 'immutable transfer recording'); END`,
+  `CREATE TRIGGER IF NOT EXISTS recording_keep BEFORE DELETE ON ledger_recordings
+    BEGIN SELECT RAISE(ABORT, 'immutable transfer recording'); END`,
+  "CREATE TABLE IF NOT EXISTS ledger_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS ledger_log (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL, event TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS ledger_tx (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS ledger_nonce (caller TEXT, nonce TEXT, id TEXT NOT NULL, PRIMARY KEY(caller,nonce))",
+  "CREATE TABLE IF NOT EXISTS ledger_submission (submission TEXT PRIMARY KEY, id TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS ledger_reversal (original TEXT PRIMARY KEY, compensation TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS ledger_evidence (tx_id TEXT, seq INTEGER, PRIMARY KEY(tx_id,seq))",
+  "CREATE INDEX IF NOT EXISTS ledger_log_hash ON ledger_log(hash)",
+];
+const checkpointInterval = 60 * 60_000;
+
+// Exactly one actor per registered unit. All operations, including alarms,
+// share this queue because signing yields to the event loop. A submission
+// stages its changes in memory, then commits every projection and signed
+// journal entry in a single synchronous SQLite transaction.
+export class CurrencyLedger {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.storage = ctx.storage;
+    this.sql = this.storage.sql;
+    for (const sql of statements) this.sql.exec(sql);
+    this.tail = Promise.resolve();
+  }
+
+  serial(fn) {
+    const result = this.tail.then(fn);
+    this.tail = result.catch(() => {});
+    return result;
+  }
+
+  read(sql, ...bindings) {
+    return this.sql.exec(sql, ...bindings).toArray()[0];
+  }
+
+  load(key) {
+    const row = this.read("SELECT value FROM ledger_state WHERE key=?", key);
+    return row ? JSON.parse(row.value) : null;
+  }
+
+  save(key, data) {
+    this.sql.exec("INSERT OR REPLACE INTO ledger_state(key,value) VALUES (?,?)", key, JSON.stringify(data));
+  }
+
+  async open(unit) {
+    requireLedger(identifier(unit) && this.ctx.id.toString() === this.env.LEDGER.idFromName(unit).toString(),
+      "unit-mismatch");
+    if (this.unit === unit) return;
+    const units = this.env.LEDGER_UNITS;
+    if (!units || !Object.hasOwn(units, unit)) throw Error("Unregistered currency");
+    const policy = units[unit];
+    if (!publicKey(policy?.issuer) || !publicKey(policy?.operator) || !publicKey(policy?.authority))
+      throw Error("Missing currency policy");
+    this.secret = await authorityKey(this.env.LEDGER_SIGNER, policy.authority);
+    this.policy = policy;
+    if (!this.load("unit")) {
+      this.storage.transactionSync(() => {
+        this.save("unit", unit);
+        for (const id of ["issuance", "fees", "revoked", "escrow"]) this.save("account:" + id, emptyAccount(id));
+      });
+    }
+    requireLedger(this.load("unit") === unit, "unit-mismatch");
+    // An upgraded unit can have a checkpoint and no remaining alarm.
+    if (hasBacklog(this) && await this.storage.getAlarm() === null)
+      await this.storage.setAlarm(Date.now() + 1000);
+    this.unit = unit;
+  }
+
+  account(id) {
+    const initial = emptyAccount(id);
+    return this.load("account:" + id) ?? initial;
+  }
+
+  hold(id) {
+    requireLedger(identifier(id), "bad-hold-id");
+    return this.load("hold:" + id);
+  }
+
+  transaction(id) {
+    const row = this.read("SELECT data FROM ledger_tx WHERE id=?", id);
+    if (!row) return null;
+    const tx = JSON.parse(row.data);
+    const link = this.read("SELECT compensation FROM ledger_reversal WHERE original=?", id);
+    return link ? { ...tx, reversed_by: link.compensation } : tx;
+  }
+
+  tip() {
+    return this.read("SELECT seq AS count,hash AS tip FROM ledger_log ORDER BY seq DESC LIMIT 1") ??
+      { count: 0, tip: null };
+  }
+
+  async record(domain, data) {
+    const record = { ...data, unit: this.unit, authority: this.policy.authority };
+    return { record, signature: await sign(this.secret, domain, record) };
+  }
+
+  async schedule(at) {
+    if (await this.storage.getAlarm() === null) await this.storage.setAlarm(at + checkpointInterval);
+  }
+
+  async submit(proposal) {
+    const intent = proposal?.intent;
+    requireLedger(intent?.unit === this.unit && publicKey(intent.caller) &&
+      identifier(intent.idempotency_key) && identifier(intent.submission_id) &&
+      Array.isArray(intent.ops) && intent.ops.length > 0 && intent.ops.length <= 64, "bad-intent");
+    const { caller, idempotency_key: nonce, submission_id } = intent;
+    const intentHash = commitment("intent", intent);
+    const transactionId = commitment("transaction", { unit: this.unit, caller, nonce, intentHash });
+    const requestId = commitment("proposal", proposal);
+    const retry = this.read("SELECT id FROM ledger_nonce WHERE caller=? AND nonce=?", caller, nonce);
+    const original = retry && this.transaction(retry.id);
+    if (original?.intent_hash === intentHash &&
+      commitment("proposal", this.load("proposal:" + retry.id)) === requestId) return original;
+    // Invalid proofs get their own durable failure without allowing a
+    // stranger to consume a signer's idempotency key.
+    const failed = this.transaction(requestId);
+    if (failed) return failed;
+    const at = Date.now();
+    let authenticated = false, reason, staged;
+    const spent = new Map();
+    try {
+      const usage = await verifyParties(proposal, this.policy, at);
+      if (original?.intent_hash === intentHash) return original;
+      requireLedger(!retry, "idempotency-conflict");
+      requireLedger(!this.read("SELECT 1 FROM ledger_submission WHERE submission=?", submission_id),
+        "submission-conflict");
+      authenticated = true;
+      requireLedger(at < intent.valid_until, "expired");
+      for (const [id, { amount, cap }] of usage) {
+        const n = BigInt(this.load("spent:" + id) ?? 0) + amount;
+        requireLedger(n <= cap, "cumulative-cap");
+        spent.set(id, String(n));
+      }
+      staged = stage(intent.ops, this, at, this.policy.fees, transactionId);
+    } catch (error) {
+      if (!(error instanceof LedgerError)) throw error;
+      reason = error.message;
+    }
+
+    const tx_id = authenticated ? transactionId : requestId;
+    const status = staged ? "settled" : "failed";
+    const outputs = staged?.outputs ?? [];
+    const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
+      status, reason: reason ?? null, outputs,
+      ...(staged && { receipt: receiptPolicy(intent.ops, at, this.policy) }),
+      ...(staged?.instruments?.length && { instruments: staged.instruments }),
+      ...(staged?.obligations?.length && { obligations: staged.obligations }) });
+    const tx = { ...result.record, signature: result.signature, ops: intent.ops };
+    const journal = [];
+    let { count, tip } = this.tip();
+    const append = async (state, id, detail) => {
+      const entry = await this.record("event", { seq: ++count, previous: tip, at, tx_id: id, state, detail });
+      tip = commitment("entry", entry);
+      journal.push({ ...entry, hash: tip });
+    };
+    await append("proposed", tx_id, { submission_id, intent_hash: intentHash, proposal_hash: requestId });
+    if (staged) await append("authorized", tx_id, { actors: intent.ops.map(op => op.actor) });
+    await append(status, tx_id, { result_hash: commitment("result", result), reason: reason ?? null });
+    if (staged) {
+      for (const id of staged.reversed) await append("reversed", id, { compensation: tx_id });
+    }
+
+    // Schedule before commit. A crash here can produce an empty alarm,
+    // never a committed transaction that has no checkpoint wake-up.
+    await this.schedule(at);
+    this.storage.transactionSync(() => {
+      if (staged) {
+        for (const [id, row] of staged.accounts) this.save("account:" + id, row);
+        for (const [id, row] of staged.holds) this.save("hold:" + id, row);
+        for (const [id, value] of spent) this.save("spent:" + id, value);
+        for (const id of staged.reversed) this.sql.exec("INSERT INTO ledger_reversal VALUES (?,?)", id, tx_id);
+      }
+      if (authenticated) {
+        this.sql.exec("INSERT INTO ledger_nonce VALUES (?,?,?)", caller, nonce, tx_id);
+        this.sql.exec("INSERT INTO ledger_submission VALUES (?,?)", submission_id, tx_id);
+      }
+      this.save("proposal:" + tx_id, proposal);
+      this.sql.exec("INSERT INTO ledger_tx VALUES (?,?)", tx_id, JSON.stringify(tx));
+      for (const event of journal)
+        this.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", event.record.seq, event.hash, JSON.stringify(event));
+    });
+    return tx;
+  }
+
+  async checkpoint() {
+    const published = await this.publishTip();
+    await publishRecordings(this);
+    return published;
+  }
+
+  async publishTip() {
+    const current = this.tip();
+    if (!current.count) return null;
+    let published = this.load("published");
+    if (published?.record.count === current.count) return published;
+    // Retry the exact bytes if publication or the subsequent local write
+    // was interrupted. The graph object and binding are both idempotent.
+    do {
+      let pending = this.load("pending");
+      if (!pending) {
+        pending = await this.record("checkpoint", { ...current, at: Date.now(), operator: this.policy.operator,
+          issuance: this.account("issuance").available, revoked: this.account("revoked").available,
+          escrow: this.account("escrow").held, previous: published?.binding.target ?? null });
+        this.save("pending", pending);
+      }
+      const binding = await publishCheckpoint(this.env, this.unit, pending);
+      published = { ...pending, binding };
+      this.storage.transactionSync(() => {
+        this.save("published", published);
+        this.save("pending", null);
+      });
+    } while (published.record.count < current.count);
+    return published;
+  }
+
+  alarm() {
+    return this.serial(async () => {
+      try {
+        await this.open(this.load("unit"));
+        if (hasBacklog(this)) {
+          await publishRecordings(this);
+          // A short continuation alarm cannot publish another hourly
+          // checkpoint just because new settlements arrived during drain.
+          if (!hasBacklog(this) && this.tip().count > this.load("published").record.count)
+            await this.storage.setAlarm(Date.now() + checkpointInterval);
+        } else await this.checkpoint();
+      } catch (error) {
+        await this.storage.setAlarm(Date.now() + checkpointInterval);
+        throw error;
+      }
+    });
+  }
+
+  async fetch(request) {
+    if (request.method !== "POST") return new Response(null, { status: 405 });
+    try {
+      const message = await readBoundedJson(request, 128 << 10);
+      requireLedger(message && typeof message === "object", "bad-request");
+      const { unit, op, value } = message;
+      const result = await this.serial(async () => {
+        await this.open(unit);
+        switch (op) {
+          case "submit": return this.submit(value);
+          case "account": return this.account(value);
+          case "queue": return queue(this, value);
+          case "escalate": return escalate(this, value);
+          case "escalations": return escalations(this, value);
+          case "statement": return statement(this, value);
+          case "verify": return verification(this, value);
+          case "after":
+          case "contest":
+          case "appeal": return attest(this, op, value);
+          case "hold": return this.hold(value);
+          case "transaction":
+            requireLedger(typeof value === "string", "bad-transaction");
+            return this.transaction(value);
+          case "checkpoint": return this.checkpoint();
+          case "log": {
+            const { after, limit } = value ?? {};
+            requireLedger(Number.isSafeInteger(after) && after >= 0 &&
+              Number.isInteger(limit) && limit > 0 && limit <= 100, "bad-page");
+            return this.sql.exec("SELECT event FROM ledger_log WHERE seq>? ORDER BY seq LIMIT ?", after, limit)
+              .toArray().map(row => JSON.parse(row.event));
+          }
+          default: throw new LedgerError("unknown-operation");
+        }
+      });
+      return Response.json(result);
+    } catch (error) {
+      if (error instanceof BoundedBodyError || error instanceof LedgerError)
+        return new Response(null, { status: error.status ?? 400 });
+      throw error;
+    }
+  }
+}

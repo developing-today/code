@@ -92,7 +92,7 @@ valid compact JSON containing:
 
 ### `wants`
 
-`Game.program.wants` (`game/Game.roc`) returns `{"v":1,"subscribe":[],"requests":[]}` — zero runtime capability subscriptions or requests. (`app.toml` declares `permissions = ["graph", "graph.read"]` alongside static `graph_records` output in `records`.)
+`Game.program.wants` (`game/Game.roc:1042`) unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` — zero runtime capability subscriptions or requests. Note the code-level discrepancy that `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` alongside static `graph_records` output in `records`.
 
 ### `snapshot` / `restore`
 
@@ -151,12 +151,29 @@ Supported platforms in `app.toml`: `roc-world`, `roc-web-wasm`, `roc-stdio`,
 `game/Game.roc` defines 45 inline `expect` tests (including a full legitimate seed-0 five-stage win, a lose-to-completion run, and WIN/LOSE/junk/button/debt/heat-grace/forgery/grade closures); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (`web/build.sh` builds `web/chomper-maze-web.wasm`).
 
 ```bash
-roc test pkgs/id/apps/chomper-maze/game/main.roc
-roc check pkgs/id/apps/chomper-maze/program/main.roc
-roc check pkgs/id/apps/chomper-maze/web/main.roc
-roc check pkgs/id/apps/chomper-maze/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/chomper-maze/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chomper-maze/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chomper-maze/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chomper-maze/stdio/main.roc
 bash pkgs/id/apps/chomper-maze/program/build.sh
 bash pkgs/id/apps/chomper-maze/web/build.sh
 bash pkgs/id/apps/chomper-maze/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app chomper-maze
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
