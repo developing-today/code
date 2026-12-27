@@ -9,6 +9,7 @@ import { prepareEntitlementRevocations } from "./entitlement-revocations.mjs";
 import { exchangeAccess, exchangeVisible } from "./exchange.mjs";
 import { registeredPolicy } from "./registered-unit.mjs";
 import { admitBundle } from "./bundle-admission.mjs";
+import { advanceEscrow, escrowPhases } from "./phase-gate.mjs";
 import { marketAdmission } from "./market-payment.mjs";
 import { provisionalAdmission } from "./provisional-gate.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
@@ -225,9 +226,11 @@ export class CurrencyLedger {
     // Invalid proofs get their own durable failure without allowing a
     // stranger to consume a signer's idempotency key.
     const failed = this.transaction(requestId);
-    if (failed && !ticket) return failed;
+    // Missing phase evidence is recorded once. A later signature can
+    // authorize this exact same proposal without reserving it prematurely.
+    if (failed && !ticket && failed.reason !== "missing-phase-confirmation") return failed;
     const at = Date.now();
-    let authenticated = false, reason, staged, admission, permitted, market, bundle;
+    let authenticated = false, phases, reason, staged, admission, permitted, market, bundle;
     const spent = new Map();
     try {
       requireLedger(!invalidated, invalidated || "app-binding-changed");
@@ -258,18 +261,24 @@ export class CurrencyLedger {
         spent.set(id, String(n));
       }
       permitted = provisionalAdmission(this, admission.policy, intent, ticket, market);
-      staged = bundle ? bundle.stage(at, transactionId) :
+      const candidate = bundle ? bundle.stage(at, transactionId) :
         this.stagePayments(intent.ops, ticket?.at ?? at, market?.record.fees ?? admission.policy.fees, transactionId);
+      if (!ticket && !market) phases = await escrowPhases(this, intent, at);
+      staged = candidate;
     } catch (error) {
       // A coordinator decision is already final. A transient freeze or
       // outage must pause its delivery, never consume its terminal nonce.
       if (ticket?.at !== undefined || !(error instanceof LedgerError)) throw error;
       reason = error.message;
+      if (reason === "missing-phase-confirmation") authenticated = false;
     }
 
+    if (failed && !authenticated) return failed;
     const tx_id = authenticated ? transactionId : requestId;
     const status = staged ? "settled" : "failed";
     const outputs = staged?.outputs ?? [];
+    const receipt = staged && receiptPolicy(intent.ops, at, admission.policy);
+    if (phases?.some(p => staged.holds.get(p.hold_id)?.state === "open")) receipt.class = "B";
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
       ...(staged && permitted.plan?.reversal_at !== undefined && { reversal_at: permitted.plan.reversal_at }),
@@ -280,7 +289,8 @@ export class CurrencyLedger {
         registry_head: admission.policy.registry_head }),
       ...(staged && admission.policy.bindings && { proposal_hash: requestId }),
       ...(staged && admission.bindings.length && { app_bindings: admission.bindings }),
-      ...(staged && { receipt: receiptPolicy(intent.ops, at, admission.policy) }),
+      ...(staged && { receipt }),
+      ...(phases?.length && { phases }),
       ...(staged?.instruments?.length && { instruments: staged.instruments }),
       ...(staged?.obligations?.length && { obligations: staged.obligations }) });
     const tx = { ...result.record, signature: result.signature, ops: intent.ops };
@@ -302,6 +312,7 @@ export class CurrencyLedger {
       if (staged) {
         for (const [id, row] of staged.accounts) this.save("account:" + id, row);
         for (const [id, row] of staged.holds) this.save("hold:" + id, row);
+        if (!ticket && !market) advanceEscrow(this, staged, tx_id);
         for (const [id, value] of spent) this.save("spent:" + id, value);
         for (const id of staged.reversed) this.sql.exec("INSERT INTO ledger_reversal VALUES (?,?)", id, tx_id);
       }
