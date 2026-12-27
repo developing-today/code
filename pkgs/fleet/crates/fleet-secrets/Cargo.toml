@@ -9,6 +9,12 @@ description = "The one secrets-by-name path for fleet: secrets-broker protocol f
 [dependencies]
 fleet-config = { workspace = true }
 fleet-proxy-proto = { workspace = true }
+# The same ureq pin as the fleet binary (rustls, no native-tls):
+# the Cloudflare secrets door (#17181) is an HTTPS leg.
+ureq = { version = "3", default-features = false, features = [
+  "rustls",
+  "platform-verifier",
+] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 libc = "0.2"

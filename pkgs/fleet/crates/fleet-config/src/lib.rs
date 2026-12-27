@@ -703,6 +703,19 @@ pub struct SecretsConfig {
     /// 1Password item field holding the value (`credential` when
     /// unset). Env `FLEET_OP_FIELD` beats this file value.
     pub op_field: Option<String>,
+    /// Cloudflare secrets-door base URL (#17181): the fleet-hosted
+    /// Worker's secrets door (`GET <url>/v1/secrets/lookup`). Env
+    /// `FLEET_SECRETS_DOOR_URL` beats this file value when both are
+    /// set. Unset (the default) keeps the historical chain exactly:
+    /// no door leg is inserted.
+    pub cloudflare_door_url: Option<String>,
+    /// Path of the door-scoped service-token file for the secrets
+    /// door (#17181): fleet reads the token from this file per
+    /// lookup and sends it as the door's bearer; the value itself
+    /// never lives in config. Env `FLEET_SECRETS_DOOR_TOKEN_FILE`
+    /// beats this file value. Relative paths resolve under $HOME,
+    /// like `token_file`.
+    pub cloudflare_door_token_file: Option<String>,
 }
 
 /// `[<role>]` — a broker role's local transport view (#6215,
@@ -1169,6 +1182,11 @@ impl Config {
             (&self.bridge.fleet_token_name, "[bridge] fleet_token_name"),
             (&self.bridge.notes_token_name, "[bridge] notes_token_name"),
             (&self.secrets.bws_project_id, "[secrets] bws_project_id"),
+            (&self.secrets.cloudflare_door_url, "[secrets] cloudflare_door_url"),
+            (
+                &self.secrets.cloudflare_door_token_file,
+                "[secrets] cloudflare_door_token_file",
+            ),
         ] {
             if blank(value) {
                 return Err(ConfigError::Parse {
@@ -2138,6 +2156,32 @@ impl Config {
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .map(str::to_string)
+    }
+
+    /// The Cloudflare secrets-door base URL (#17181), if the
+    /// operator named one in `[secrets]`. Env
+    /// `FLEET_SECRETS_DOOR_URL` beats this value; see
+    /// `fleet_secrets::CloudflareDoorSource::from_config`.
+    pub fn secrets_cloudflare_door_url(&self) -> Option<String> {
+        self.secrets
+            .cloudflare_door_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The Cloudflare secrets-door token *file path* (#17181; never
+    /// its contents), if the operator named one in `[secrets]`.
+    /// Relative paths resolve under $HOME, like
+    /// [`Config::secrets_token_file`].
+    pub fn secrets_cloudflare_door_token_file(&self) -> Option<PathBuf> {
+        self.secrets
+            .cloudflare_door_token_file
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(resolve_under_home)
     }
 
     /// `~/.local/state/fleet` (or `$XDG_STATE_HOME/fleet`).
