@@ -196,12 +196,12 @@ impl Guard<'_> {
         fields: &[GqlField],
         depth: u32,
         multiplier: u32,
-        path: &mut Vec<String>,
+        path: &[String],
         spread_stack: &mut Vec<String>,
     ) -> Result<u32, GuardError> {
         let mut total = 0_u32;
         for field in fields {
-            let mut local_path = path.clone();
+            let mut local_path = path.to_vec();
             local_path.push(field.name.clone());
             let joined = local_path.join(".");
             if field.name.starts_with("__") && !self.caps.allow_introspection {
@@ -238,7 +238,7 @@ impl Guard<'_> {
                 &field.children,
                 depth + 1,
                 child_multiplier,
-                &mut local_path,
+                &local_path,
                 spread_stack,
             )?;
             for spread in &field.spreads {
@@ -253,7 +253,7 @@ impl Guard<'_> {
                     &fragment.fields,
                     depth + 1,
                     child_multiplier,
-                    &mut local_path,
+                    &local_path,
                     spread_stack,
                 )?;
                 spread_stack.pop();
@@ -298,7 +298,7 @@ pub fn guard(
         complexity: 0,
         pruned: Vec::new(),
     };
-    let complexity = state.walk(&document.fields, 1, 1, &mut Vec::new(), &mut Vec::new())?;
+    let complexity = state.walk(&document.fields, 1, 1, &[], &mut Vec::new())?;
     state.complexity = complexity;
     if state.complexity > caps.max_complexity {
         return Err(GuardError::LimitExceeded("complexity over the ceiling"));

@@ -28,12 +28,12 @@ mechanisms along three explicit axes:
 
 ### 2.1 Mode (Section 3.2, aligned with RFC 7799)
 
-| Term | Definition | Examples |
-| --- | --- | --- |
-| `Active OAM` | Generates dedicated OAM packets injected into the network. | MPLS LSP Ping / echo (RFC 8029), IP Ping. |
-| `Passive OAM` | Observes existing user data streams without generating dedicated OAM packets or modifying data packets. | Flow observation / telemetry taps. |
-| `Hybrid OAM` | Combines active and passive elements: Type I (single data stream) or Type II (multiple streams). | Direct Loss Measurement (RFC 6374, Hybrid Type I). |
-| `In-Data-Packet OAM` | Newly defined specific case of Hybrid Type I OAM that carries OAM information directly inside user data packets. | IOAM (RFC 9197), Alternate Marking (RFC 9341). |
+| Term                 | Definition                                                                                                       | Examples                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `Active OAM`         | Generates dedicated OAM packets injected into the network.                                                       | MPLS LSP Ping / echo (RFC 8029), IP Ping.          |
+| `Passive OAM`        | Observes existing user data streams without generating dedicated OAM packets or modifying data packets.          | Flow observation / telemetry taps.                 |
+| `Hybrid OAM`         | Combines active and passive elements: Type I (single data stream) or Type II (multiple streams).                 | Direct Loss Measurement (RFC 6374, Hybrid Type I). |
+| `In-Data-Packet OAM` | Newly defined specific case of Hybrid Type I OAM that carries OAM information directly inside user data packets. | IOAM (RFC 9197), Alternate Marking (RFC 9341).     |
 
 Note: Not all Hybrid Type I mechanisms are `In-Data-Packet OAM`. For example,
 Direct Loss Measurement (RFC 6374) is Hybrid Type I because it correlates

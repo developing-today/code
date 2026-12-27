@@ -37,16 +37,16 @@ Every RTP payload begins with an 8-bit Haptics Payload Header:
 
 ## 3. Payload Structures (Section 5.3, Table 1)
 
-| `UT` | Payload Structure | Key Semantics |
-| --- | --- | --- |
-| `0` | Unassigned | Reserved / invalid for current format. |
-| `1` | Initialization MIHS Unit | Always independent (`D=0`); carries decoder configuration and serves as refresh point. |
-| `2` | Temporal MIHS Unit | Time-varying haptic signal with positive duration. |
-| `3` | Spatial MIHS Unit | Always independent (`D=0`), zero duration; conveys spatial/scene metadata. |
-| `4` | Silent MIHS Unit | Positive duration representing explicit haptic silence. |
-| `5` | STAP (Single-Time Aggregation Packet) | Aggregates multiple MIHS units sharing one timestamp; each entry is `16-bit size` followed by the MIHS unit bytes. |
-| `6` | MTAP (Multi-Time Aggregation Packet) | Aggregates MIHS units across timestamps; each entry is `16-bit size`, `16-bit TS Offset` (earliest unit MUST have offset `0`), and MIHS unit bytes. |
-| `7` | FU (Fragmentation Unit) | Fragments a single oversized MIHS unit across consecutive ascending RTP sequence numbers. |
+| `UT` | Payload Structure                     | Key Semantics                                                                                                                                       |
+| ---- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Unassigned                            | Reserved / invalid for current format.                                                                                                              |
+| `1`  | Initialization MIHS Unit              | Always independent (`D=0`); carries decoder configuration and serves as refresh point.                                                              |
+| `2`  | Temporal MIHS Unit                    | Time-varying haptic signal with positive duration.                                                                                                  |
+| `3`  | Spatial MIHS Unit                     | Always independent (`D=0`), zero duration; conveys spatial/scene metadata.                                                                          |
+| `4`  | Silent MIHS Unit                      | Positive duration representing explicit haptic silence.                                                                                             |
+| `5`  | STAP (Single-Time Aggregation Packet) | Aggregates multiple MIHS units sharing one timestamp; each entry is `16-bit size` followed by the MIHS unit bytes.                                  |
+| `6`  | MTAP (Multi-Time Aggregation Packet)  | Aggregates MIHS units across timestamps; each entry is `16-bit size`, `16-bit TS Offset` (earliest unit MUST have offset `0`), and MIHS unit bytes. |
+| `7`  | FU (Fragmentation Unit)               | Fragments a single oversized MIHS unit across consecutive ascending RTP sequence numbers.                                                           |
 
 ### 3.1 Fragmentation Unit (FU) Header
 

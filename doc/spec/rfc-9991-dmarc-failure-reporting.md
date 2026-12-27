@@ -31,18 +31,18 @@ Normative generator obligations (Sections 2 and 3):
 
 DMARC failure reports are formatted as multipart/report ARF messages (RFC 5965, RFC 6591) with `Feedback-Type: auth-failure` and the following DMARC-specific header fields in the machine-readable `message/feedback-report` part (Section 4):
 
-| Field | Requirement | Semantics |
-| --- | --- | --- |
-| `Auth-Failure` | REQUIRED | MUST carry the value `dmarc`. |
-| `Identity-Alignment` | REQUIRED (single appearance) | Lists identifier-aligned mechanisms that failed authentication, or `none` if all aligned mechanisms succeeded. |
-| `Delivery-Result` | OPTIONAL | Indicates local disposition/delivery outcome (e.g., `delivered`, `reject`, `policy`). |
-| `DKIM-Domain` | REQUIRED on aligned DKIM failure | Domain (`d=`) of the failing DKIM signature aligned with the RFC5322.From domain. |
-| `DKIM-Identity` | REQUIRED on aligned DKIM failure | Agent/User Identifier (`i=`) of the failing aligned DKIM signature. |
-| `DKIM-Selector` | REQUIRED on aligned DKIM failure | Selector (`s=`) of the failing aligned DKIM signature. |
-| `DKIM-Canonicalized-Header` | OPTIONAL | Canonicalized header block for cryptographic failure debugging. |
-| `DKIM-Canonicalized-Body` | OPTIONAL | Canonicalized body block for cryptographic failure debugging. |
-| `SPF-DNS` | REQUIRED on aligned SPF failure | DNS record(s) evaluated during the failing aligned SPF check. |
-| `Source-Port` | OPTIONAL | Client TCP source port per RFC 6692. |
+| Field                       | Requirement                      | Semantics                                                                                                      |
+| --------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `Auth-Failure`              | REQUIRED                         | MUST carry the value `dmarc`.                                                                                  |
+| `Identity-Alignment`        | REQUIRED (single appearance)     | Lists identifier-aligned mechanisms that failed authentication, or `none` if all aligned mechanisms succeeded. |
+| `Delivery-Result`           | OPTIONAL                         | Indicates local disposition/delivery outcome (e.g., `delivered`, `reject`, `policy`).                          |
+| `DKIM-Domain`               | REQUIRED on aligned DKIM failure | Domain (`d=`) of the failing DKIM signature aligned with the RFC5322.From domain.                              |
+| `DKIM-Identity`             | REQUIRED on aligned DKIM failure | Agent/User Identifier (`i=`) of the failing aligned DKIM signature.                                            |
+| `DKIM-Selector`             | REQUIRED on aligned DKIM failure | Selector (`s=`) of the failing aligned DKIM signature.                                                         |
+| `DKIM-Canonicalized-Header` | OPTIONAL                         | Canonicalized header block for cryptographic failure debugging.                                                |
+| `DKIM-Canonicalized-Body`   | OPTIONAL                         | Canonicalized body block for cryptographic failure debugging.                                                  |
+| `SPF-DNS`                   | REQUIRED on aligned SPF failure  | DNS record(s) evaluated during the failing aligned SPF check.                                                  |
+| `Source-Port`               | OPTIONAL                         | Client TCP source port per RFC 6692.                                                                           |
 
 ### 3.1 `Identity-Alignment` ABNF
 

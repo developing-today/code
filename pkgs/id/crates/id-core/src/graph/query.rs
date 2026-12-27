@@ -319,6 +319,7 @@ pub fn encode_keyset_disambig_cursor(
 /// [`CursorError::Mismatch`] on malformed/wrong-query cursors or
 /// [`CursorError::Expired`] on stale frontier, generation, or scope.
 #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
+#[allow(clippy::type_complexity)] // single-site return pair, documented above - see #30153
 pub fn resume_keyset_maybe_disambig(
     cursor: &Cursor,
     frontier: Frontier,

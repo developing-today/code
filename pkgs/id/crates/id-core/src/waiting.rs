@@ -84,6 +84,7 @@ impl WaitingLimits {
     /// The same caps with a different total: the most waiting events the pool
     /// may hold across all authors. A total of zero refuses every event that
     /// would wait.
+    #[must_use]
     pub const fn with_total(self, total: usize) -> Self {
         Self { total, ..self }
     }
@@ -478,6 +479,7 @@ where
     /// recognises duplicates and replays; recording each key here as well
     /// grew this pool by one set entry per event ever applied, in a pool no
     /// store caller ever read back.
+    #[allow(clippy::needless_pass_by_value)] // key: K matches `arrived`/`insert` calling convention - see #30153
     pub fn release(&mut self, key: K, now_ms: u64) -> Vec<E> {
         self.expire_due(now_ms);
         // The released key has been applied or decided: its handed-out

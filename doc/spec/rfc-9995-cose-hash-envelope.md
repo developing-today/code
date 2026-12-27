@@ -18,11 +18,11 @@ RFC 9995 defines three COSE header parameters that explicitly signal that a `COS
 
 Registered in the IANA **COSE Header Parameters** registry (`256..65535`, Specification Required per RFC 8126):
 
-| Label | Name | Value Type | Value Registry | Placement Rules | Semantics |
-| --- | --- | --- | --- | --- | --- |
-| `258` | `payload-hash-alg` (`payload_hash_alg`) | `int` | COSE Algorithms | MUST be in protected header; MUST NOT be in unprotected header | Hash algorithm used to compute the payload digest. |
-| `259` | `preimage-content-type` (`payload_preimage_content_type`) | `uint / tstr` | CoAP Content-Formats | MAY be in protected header; MUST NOT be in unprotected header | Content-format number (RFC 7252 Sec 12.3) or media-type string with optional parameters (RFC 9110 Sec 8.3) of the hashed preimage bytes. |
-| `260` | `payload-location` (`payload_location`) | `tstr` | (none) | MAY be in protected header; MUST NOT be in unprotected header | String or URI hint for retrieving the original preimage resource. |
+| Label | Name                                                      | Value Type    | Value Registry       | Placement Rules                                                | Semantics                                                                                                                                |
+| ----- | --------------------------------------------------------- | ------------- | -------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `258` | `payload-hash-alg` (`payload_hash_alg`)                   | `int`         | COSE Algorithms      | MUST be in protected header; MUST NOT be in unprotected header | Hash algorithm used to compute the payload digest.                                                                                       |
+| `259` | `preimage-content-type` (`payload_preimage_content_type`) | `uint / tstr` | CoAP Content-Formats | MAY be in protected header; MUST NOT be in unprotected header  | Content-format number (RFC 7252 Sec 12.3) or media-type string with optional parameters (RFC 9110 Sec 8.3) of the hashed preimage bytes. |
+| `260` | `payload-location` (`payload_location`)                   | `tstr`        | (none)               | MAY be in protected header; MUST NOT be in unprotected header  | String or URI hint for retrieving the original preimage resource.                                                                        |
 
 ### 2.1 Mutual Exclusion with Label 3 (`content_type`)
 

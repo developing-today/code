@@ -95,6 +95,7 @@ pub struct WireEdge {
     pub disputed: bool,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde `skip_serializing_if` fixes this signature - see #30153
 fn is_false(value: &bool) -> bool {
     !value
 }

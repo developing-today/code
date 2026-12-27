@@ -140,7 +140,7 @@ pub fn issue(
     let index = claim.check()?;
     let signature = hex_encode(&key.sign(&claim.message()?).to_bytes());
     let value = Signed { claim, signature }.encode()?;
-    property(target, &index, Value::String(value))
+    property(target, &index, &Value::String(value))
 }
 
 /// Verify canonical encoding, the owner's signature, and the outer property
@@ -252,7 +252,7 @@ mod tests {
         let mut renamed = honest.clone();
         renamed["key"] = json!(key(&binding.owner, "other")?);
         assert!(verify(&renamed).is_err());
-        let unsigned = property(&binding.target, text(&honest, "key")?, json!(true))?;
+        let unsigned = property(&binding.target, text(&honest, "key")?, &json!(true))?;
         assert_eq!(
             heads(
                 [&bad, &unsigned, &honest, &redirected, &renamed],

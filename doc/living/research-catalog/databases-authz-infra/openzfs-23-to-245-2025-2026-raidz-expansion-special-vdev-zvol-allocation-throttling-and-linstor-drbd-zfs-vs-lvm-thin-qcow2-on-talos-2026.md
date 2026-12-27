@@ -24,14 +24,14 @@ At the same time, December 2026 thin-block benchmarks from Cozystack's Blockstor
 
 ## OpenZFS `2.3` → `2.4.5` Release Timeline & Feature Audit
 
-| Release | Date | Kernel Floor / Ceiling | Headline Capabilities & Operational Impact |
-| :--- | :--- | :--- | :--- |
-| **`2.3.0`** | Jan 13, 2025 | Linux 4.18–6.12; FreeBSD 13.3–14.2 | RAIDZ expansion (`zpool attach`), Fast Dedup (with quota & pruning), Direct I/O ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.3-Released)) |
-| **`2.4.0`** | Dec 18, 2025 | Linux 4.18–6.18; FreeBSD 14–16 | Unified allocation throttling, slow child vdev "sit out", ZIL + `ZVOL` on special vdevs (`#14876`), `zfs rewrite -P`, Uncached IO fallback, AVX2 AES-GCM, default quotas ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4-Released)) |
-| **`2.4.1`** | Feb 25, 2026 | Linux 4.18–6.19 | Linux 6.19 compatibility, RISC-V/PowerPC 6.18 fixes ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4.1-Released)) |
-| **`2.4.3`** | Jun 12, 2026 | Linux 4.18–7.0 | Stability fixes alongside `2.3.8` / `2.2.10` ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4.3-Released)) |
-| **`2.4.4`** | Aug 21, 2026 | Linux 4.18–7.2 | Linux 7.2 support + backports to `2.3.9` / `2.2.11` ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4.4-Released)) |
-| **`2.4.5`** | Dec 2026 | Linux 7.x series | Latest `2.4` maintenance release alongside `2.3.10` ([GitHub Releases](https://github.com/openzfs/zfs/releases)) |
+| Release     | Date         | Kernel Floor / Ceiling             | Headline Capabilities & Operational Impact                                                                                                                                                                                                |
+| :---------- | :----------- | :--------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`2.3.0`** | Jan 13, 2025 | Linux 4.18–6.12; FreeBSD 13.3–14.2 | RAIDZ expansion (`zpool attach`), Fast Dedup (with quota & pruning), Direct I/O ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.3-Released))                                                                                          |
+| **`2.4.0`** | Dec 18, 2025 | Linux 4.18–6.18; FreeBSD 14–16     | Unified allocation throttling, slow child vdev "sit out", ZIL + `ZVOL` on special vdevs (`#14876`), `zfs rewrite -P`, Uncached IO fallback, AVX2 AES-GCM, default quotas ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4-Released)) |
+| **`2.4.1`** | Feb 25, 2026 | Linux 4.18–6.19                    | Linux 6.19 compatibility, RISC-V/PowerPC 6.18 fixes ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4.1-Released))                                                                                                                    |
+| **`2.4.3`** | Jun 12, 2026 | Linux 4.18–7.0                     | Stability fixes alongside `2.3.8` / `2.2.10` ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4.3-Released))                                                                                                                           |
+| **`2.4.4`** | Aug 21, 2026 | Linux 4.18–7.2                     | Linux 7.2 support + backports to `2.3.9` / `2.2.11` ([Phoronix](https://www.phoronix.com/news/OpenZFS-2.4.4-Released))                                                                                                                    |
+| **`2.4.5`** | Dec 2026     | Linux 7.x series                   | Latest `2.4` maintenance release alongside `2.3.10` ([GitHub Releases](https://github.com/openzfs/zfs/releases))                                                                                                                          |
 
 ### High-Impact `2.3`–`2.4` Capabilities & Misconfiguration Traps
 
@@ -45,15 +45,15 @@ At the same time, December 2026 thin-block benchmarks from Cozystack's Blockstor
 
 In December 2026, the Cozystack Blockstor team benchmarked the three primary thin block backends underneath DRBD (`volblocksize=16K`, `ashift=12`, 16 GB ARC cap for `ZVOL`; default `LVM-thin`; `qemu-storage-daemon` `vduse-blk` 4-queue `cache.direct=on` `aio=native` 64K cluster for `QCOW2`) ([Cozystack Blockstor Benchmarks, Dec 8, 2026](https://cozystack.io/blog/2026/12/blockstor-block-storage-benchmarks/)):
 
-| Metric | `LVM-thin` | `QCOW2` + `LVM` (`vduse-blk`) | ZFS `ZVOL` (`16K`, 16 GB ARC) |
-| :--- | :--- | :--- | :--- |
-| **Bare-device write throughput (QD=128 / 4 jobs)** | Strong (baseline leader) | High | Weakest (**19%** at QD=128; **42%** with 4 jobs) |
-| **Parallel read throughput** | High | High | **90%** of bare device |
-| **Single-queue read latency** | **26 µs** (vs. 21 µs raw LVM) | Higher (userspace daemon) | Higher |
-| **Write + `fsync` commit cycle** | **250–277 µs** (vs. 40 µs raw LVM) | 250–277 µs | 250–277 µs, plus **148 ms p99** TXG flush stalls |
-| **Post-snapshot random writes (COW phase)** | Drops **5×** (188 IOPS sync / 13k copy) | Drops **2×** (418 IOPS sync / 23k copy) | **0% drop (~40,000 IOPS flat)** |
-| **Post-copy steady-state IOPS** | ~78,000 IOPS | ~109,000 IOPS | ~37,000 IOPS |
-| **Host RAM overhead (100 volumes)** | **Near zero** | 5–8 GB (`qemu-storage-daemon` procs) | Shared ARC (up to configured cap, e.g. 16 GB) |
+| Metric                                             | `LVM-thin`                              | `QCOW2` + `LVM` (`vduse-blk`)           | ZFS `ZVOL` (`16K`, 16 GB ARC)                    |
+| :------------------------------------------------- | :-------------------------------------- | :-------------------------------------- | :----------------------------------------------- |
+| **Bare-device write throughput (QD=128 / 4 jobs)** | Strong (baseline leader)                | High                                    | Weakest (**19%** at QD=128; **42%** with 4 jobs) |
+| **Parallel read throughput**                       | High                                    | High                                    | **90%** of bare device                           |
+| **Single-queue read latency**                      | **26 µs** (vs. 21 µs raw LVM)           | Higher (userspace daemon)               | Higher                                           |
+| **Write + `fsync` commit cycle**                   | **250–277 µs** (vs. 40 µs raw LVM)      | 250–277 µs                              | 250–277 µs, plus **148 ms p99** TXG flush stalls |
+| **Post-snapshot random writes (COW phase)**        | Drops **5×** (188 IOPS sync / 13k copy) | Drops **2×** (418 IOPS sync / 23k copy) | **0% drop (~40,000 IOPS flat)**                  |
+| **Post-copy steady-state IOPS**                    | ~78,000 IOPS                            | ~109,000 IOPS                           | ~37,000 IOPS                                     |
+| **Host RAM overhead (100 volumes)**                | **Near zero**                           | 5–8 GB (`qemu-storage-daemon` procs)    | Shared ARC (up to configured cap, e.g. 16 GB)    |
 
 ### LINSTOR + ZFS Operational Caveats
 
