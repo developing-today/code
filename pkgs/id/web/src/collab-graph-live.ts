@@ -1,7 +1,8 @@
 // #32507. The private host authenticates the replica and the signed directory
 // hint separately. No document field or directory address chooses a carrier.
 import { openGraphEditor, type Batch, type GraphHost, type SavedDocument, type Snapshot } from "./collab-graph";
-import { index, requireGraph } from "./collab-graph-frame";
+import { cursorPluginKey, removeCursor, setConnectionState, updateCursor } from "./cursors";
+import { type GraphCursor, index, requireGraph } from "./collab-graph-frame";
 import type { EditorInstance } from "./editor";
 
 type Opening = Parameters<typeof openGraphEditor>[2];
@@ -22,6 +23,10 @@ export interface GraphLink {
   page(): Promise<GraphPage | null>;
   next(sequence: number): Promise<GraphUpdate | null>;
   send(signed: Signed): Promise<void>;
+  presence?: {
+    listen(receive: (cursor: GraphCursor) => void): void;
+    send(client: number, head: number, anchor: number): void;
+  };
   close(): void;
 }
 
@@ -104,6 +109,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     lease = undefined;
     l.controller.abort();
     l.link?.close();
+    if (l.ready && l.link?.presence && !editor.view.isDestroyed) setConnectionState(editor.view, "disconnected");
     onChange();
   }
   function live(l = lease) {
@@ -253,6 +259,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
         }
         requireGraph(next >= start.end, "missing catch-up batches");
         l.ready = true;
+        attachCursors(l);
         onChange();
         await flush(l);
         void pump(l, next);
@@ -261,6 +268,31 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
       detach(l);
       throw error;
     }
+  }
+  function sendCursor(head: number, anchor: number) {
+    const l = lease;
+    if (!l?.ready || !l.link?.presence) return;
+    try { live(l).presence?.send(editor.clientID, head, anchor); }
+    catch { detach(l); }
+  }
+  function attachCursors(l: Lease) {
+    const { view } = editor;
+    const channel = live(l).presence;
+    if (!channel || !cursorPluginKey.getState(view.state)) return;
+    channel.listen(cursor => {
+      if (l !== lease || !l.ready || view.isDestroyed) return;
+      try { live(l); } catch { detach(l); return; }
+      const cursors = cursorPluginKey.getState(view.state)?.cursors;
+      if (!cursors) return;
+      if (cursor.tag === 6) {
+        if (cursors.has(cursor.id)) removeCursor(view, cursor.id);
+        return;
+      }
+      if (!cursors.has(cursor.id) && cursors.size >= 256) return;
+      updateCursor(view, cursor.id, cursor.head, cursor.anchor, cursor.name, cursor.idle);
+    });
+    setConnectionState(view, "connected");
+    sendCursor(view.state.selection.head, view.state.selection.anchor);
   }
   function send() {
     const l = lease;
@@ -272,7 +304,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
   requireGraph(container.contains(editor.view.dom), "wrong editor container");
   container.addEventListener("editor:change", send);
   return {
-    connect,
+    connect, sendCursor,
     disconnect: () => detach(lease),
     close() {
       closed = true;

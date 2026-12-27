@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { descriptor, digest } from "../../../id-explorer/graph/pack.mjs";
 import { type Descriptor, type SavedDocument, savedPM } from "./collab-graph";
 import { type GraphLink, type GraphUpdate, type LiveHost, openGraphLive } from "./collab-graph-live";
+import { cursorPluginKey } from "./cursors";
 import { getSendableSteps, initEditor } from "./editor";
 import vectors from "./test-fixtures/collab-graph-v1.json";
 import corpus from "./test-fixtures/prosemirror-step-corpus.json";
@@ -13,9 +14,9 @@ const hex = (digit: string) => digit.repeat(64);
 const id = (digit: string) => "content/raw-blake3-256." + hex(digit);
 const opening = { session: "live", host: hex("1"), initialHead: hex("2"), initialVersion: 0 };
 
-async function fixture() {
+async function fixture(cursors = false) {
   const root = document.createElement("div");
-  const editor = initEditor(root, corpus.cases[0].base, 0, "rich");
+  const editor = initEditor(root, corpus.cases[0].base, 0, "rich", cursors ? vi.fn() : undefined, undefined, "graph");
   const bytes = savedPM(editor.view.state.doc.toJSON());
   const d: Descriptor = { schema: "id.collab.descriptor/v1", origin: opening.initialHead,
     owner: { kind: "namespace", id: id("3") }, mode: "rich",
@@ -80,6 +81,57 @@ async function fixture() {
 }
 
 describe("private #32507 replica handoff", () => {
+  it("keeps a cursor that beats its edit inside the last text block", async () => {
+    const { live, first, editor, sent, sign } = await fixture(true);
+    const listen = vi.fn();
+    first.presence = { listen, send: vi.fn() };
+    await live.connect();
+    const { view } = editor;
+    const before = view.state.doc;
+    const size = before.content.size;
+    const receive = listen.mock.calls[0][0];
+    for (const head of [size, size + 1, 0x7fffffff]) {
+      receive({ tag: 4, id: 8, head, anchor: 0 });
+      const cursor = cursorPluginKey.getState(view.state)!.cursors.get(8)!;
+      expect(view.state.doc.resolve(cursor.head).parent.inlineContent).toBe(true);
+      expect(view.state.doc.resolve(cursor.anchor).parent.inlineContent).toBe(true);
+      expect(view.dom.querySelector(":scope > .collab-cursor")).toBeNull();
+    }
+    expect(view.state.doc.eq(before)).toBe(true);
+    expect(sent).toEqual([]);
+    expect(sign).not.toHaveBeenCalled();
+  });
+
+  it("keeps presence out of the document, clears on disconnect and ignores an expired lease", async () => {
+    const { live, editor, first, host, sign, sent } = await fixture(true);
+    const send = vi.fn(), listen = vi.fn();
+    first.presence = { listen, send };
+    live.sendCursor(1, 1);
+    expect(send).not.toHaveBeenCalled();
+    await live.connect();
+    const before = live.read();
+    const receive = listen.mock.calls[0][0];
+    const peers = () => cursorPluginKey.getState(editor.view.state)!.cursors;
+    receive({ tag: 4, id: 55, head: 1, anchor: 1, name: "Guest", idle: 35 });
+    expect(peers().get(55)?.name).toBe("Guest");
+    expect(peers().get(55)!.lastUpdate).toBeLessThanOrEqual(Date.now() - 35_000);
+    receive({ tag: 6, id: 55 });
+    expect(peers().get(55)?.pendingRemovalAt).toBeTruthy();
+    live.sendCursor(2, 1);
+    expect(send).toHaveBeenLastCalledWith(editor.clientID, 2, 1);
+    expect(live.read()).toEqual(before);
+    expect(getSendableSteps(editor.view)).toBeNull();
+    expect(sign).not.toHaveBeenCalled();
+    expect(sent).toHaveLength(0);
+    host.current = () => false;
+    receive({ tag: 4, id: 88, head: 1, anchor: 1 });
+    expect(live.status).toBe("offline");
+    expect(peers().size).toBe(0);
+    host.current = () => true;
+    receive({ tag: 4, id: 55, head: 2, anchor: 2 });
+    expect(peers().size).toBe(0);
+  });
+
   for (const field of ["host", "doc", "session", "head"] as const) {
     it("refuses a stale directory " + field + " before accepting edits", async () => {
       const { live, first, verify } = await fixture();
