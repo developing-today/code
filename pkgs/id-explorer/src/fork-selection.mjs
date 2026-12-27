@@ -1,7 +1,7 @@
 // A trusted Explorer session supplies actor and query. The UI can save
 // only its last host decision. A receipt never authorizes distribution.
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
-import { activeAccount } from "./namespace-state.mjs";
+import { activeAccount, initializeControl } from "./namespace-state.mjs";
 
 const id = value => typeof value === "string" && stableId.test(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -12,6 +12,7 @@ function check(ok) {
 }
 
 function initialize(sql) {
+  initializeControl(sql);
   sql(`CREATE TABLE IF NOT EXISTS fork_selections(
     seq INTEGER PRIMARY KEY, ledger TEXT UNIQUE NOT NULL, actor TEXT NOT NULL,
     parent TEXT NOT NULL, record TEXT NOT NULL)`);
