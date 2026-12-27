@@ -115,10 +115,10 @@ export function mountPhaseReview(region, { principal, account = principal, autho
 
   async function review() {
     check(active());
-    const { verification, proposal, policy, hold, treasury, transaction, registry, source } = await load();
+    const { verification, proposal, policy, hold, treasury, transaction, lookup, registry, source } = await load();
     const evidence = structuredClone(verification);
     const result = await reviewPhase({ unit, authority, account, tx_id, verification: evidence,
-      proposal, policy, hold, treasury, transaction, registry, source, now });
+      proposal, policy, hold, treasury, transaction, lookup, registry, source, now });
     check(active() && result.unit === unit && result.authority === authority &&
       result.account === account && result.tx_id === tx_id && result.digest === commitment("outputs", evidence.record));
     return { result, record: evidence.record };
