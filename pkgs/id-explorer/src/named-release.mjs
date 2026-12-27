@@ -86,7 +86,7 @@ async function authorizedName(input, host) {
 // Construct content only. A manifest is neither a namespace authorization
 // nor an admission. Renewal can change expiry but not the variant (compiler,
 // closure, privileges, privileged pins or exact reviewer approval).
-export function releaseManifest({ record, artifact, source = null, demos }) {
+export function releaseManifest({ record, artifact, source = null, demos, boot = null }) {
   const { variantHash, buildSha256, appId: app } = demoMeterScope(record);
   const claim = JSON.parse(record);
   requireRelease(graph(artifact) && Array.isArray(demos) && demos.length > 0 && demos.length <= 64 &&
@@ -95,7 +95,9 @@ export function releaseManifest({ record, artifact, source = null, demos }) {
   else requireRelease(["reviewed", "first-party"].includes(claim.route) &&
     (source === null ? claim.sourceId == null && claim.source == null :
       graph(source) && claim.sourceId === source && hex(claim.source)));
-  const bytes = encode({ schema, app, publisher: claim.publisher, buildSha256, variantHash, artifact, source, demos });
+  requireRelease(boot === null || graph(boot));
+  const bytes = encode({ schema, app, publisher: claim.publisher, buildSha256, variantHash, artifact, source, demos,
+    ...(boot === null ? {} : { boot }) });
   const file = { kind: "file", format: "record", label: schema, hash: digest(bytes), size: bytes.length, sources: [] };
   return { id: descriptor(file), file, bytes };
 }
@@ -215,10 +217,20 @@ async function open(input, host, trusted) {
   requireRelease(approved());
   const sourcePath = await provenance(host, manifest, claim);
   requireRelease(approved());
-  const result = object(await host.read(artifact), artifact, "bytes", defaultBudget.moduleBytes);
+  // A trusted host can opt into bundle delivery of the artifact and
+  // demos. The source and build evidence retain their independent policy.
+  // No fallback after a failed pack check. Legacy hosts still load by ID.
+  let packed;
+  if (manifest.boot && host.openBoot) {
+    packed = await host.openBoot({ id: manifest.boot, variant: demoMeterScope(first.record),
+      artifact, demos: [...demos], source: manifest.source, signal, approved });
+    requireRelease(approved());
+  }
+  const media = async id => packed ? packed.read(id) : host.read(id);
+  const result = object(await media(artifact), artifact, "bytes", defaultBudget.moduleBytes);
   requireRelease(await sha256(result.bytes) === buildSha256 && approved());
   for (const id of demos) {
-    demo(await host.read(id), id, manifest.variantHash);
+    demo(await media(id), id, manifest.variantHash);
     requireRelease(approved());
   }
   const source = (await sourceAccess(host, manifest, claim, sourcePath, approved))?.id ?? null;
@@ -292,6 +304,7 @@ async function open(input, host, trusted) {
     try {
       requireRelease(current());
       const signed = await approval(host, manifest, slot.target, signal);
+      if (packed) object(await media(artifact), artifact, "bytes", defaultBudget.moduleBytes);
       requireRelease(current());
       // #32871 pins the exact opening admission, not a renewed packet.
       // Renewals may confirm its variant but cannot extend its lifetime.
@@ -304,6 +317,7 @@ async function open(input, host, trusted) {
   const release = Object.freeze({
     ...identity, route, namespace: slot.namespace, name: slot.name, version: event.version,
     binding: slot.binding, manifest: slot.target, artifact, source, compiledBytes: result.bytes.byteLength,
+    ...(packed ? { bootBytes: packed.wireBytes } : {}),
     sourceLabel: source ? "source" : "source not available", demos: Object.freeze(demos),
     signal, expires, current, disconnect,
     async readSource() {
@@ -318,7 +332,7 @@ async function open(input, host, trusted) {
     async checkDemo(id) {
       try {
         requireRelease(demos.includes(id) && current());
-        const raw = demo(await host.read(id), id, manifest.variantHash);
+        const raw = demo(await media(id), id, manifest.variantHash);
         const checked = await connection.checkDemo(await fresh(), id, raw);
         requireRelease(current());
         return checked;
