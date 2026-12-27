@@ -17,6 +17,7 @@ function playHoursFromMs(ms) {
 // admin view or user-specific lists ever enter it. Separate Catalog instances
 // backed by the same database must invalidate one another's snapshot.
 const shared = new WeakMap();
+const publicationWatchers = new WeakMap();
 
 function requireValue(ok, message, status = 400) {
   if (!ok) throw Object.assign(new Error(message), { status });
@@ -307,6 +308,35 @@ export class Catalog {
     return JSON.parse(row.manifest);
   }
 
+  // Internal distribution check for an exact publisher package. Never trust
+  // a public projection, an admin's view, a historical row or a mutable alias.
+  // This says nothing about whether the package was admitted for execution.
+  published(id, namespace, sha256) {
+    return !this.seeds.has(id) && !!this.one(`SELECT 1 FROM releases r
+      LEFT JOIN hidden_releases h ON h.id = r.id
+      WHERE r.id = ? AND r.namespace = ? AND r.sha256 = ? AND h.id IS NULL`, id, namespace, sha256);
+  }
+
+  watchPublication(id, refresh) {
+    let byId = publicationWatchers.get(this.#sql);
+    if (!byId) publicationWatchers.set(this.#sql, byId = new Map());
+    let watchers = byId.get(id);
+    if (!watchers) byId.set(id, watchers = new Set());
+    watchers.add(refresh);
+    return () => {
+      if (watchers.delete(refresh) && !watchers.size) byId.delete(id);
+    };
+  }
+
+  #publicationChanged(id) {
+    const watchers = publicationWatchers.get(this.#sql)?.get(id);
+    // Writes happen inside transactionSync. Inspect only committed state,
+    // including when a later statement rolls the transaction back.
+    if (watchers) queueMicrotask(() => {
+      for (const refresh of watchers) refresh();
+    });
+  }
+
   checkPublisher(actor, listing, token = "") {
     checkActor(actor);
     requireValue(!actor.guest, "Sign in to publish.", 403);
@@ -375,6 +405,7 @@ export class Catalog {
       this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
       this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
     }
+    this.#publicationChanged(id);
     return { id };
   }
 
@@ -449,6 +480,7 @@ export class Catalog {
       manifest: target.manifest, filename: target.filename, sha256: target.sha256,
       bytes: target.package, r2Token: target.r2_token, size: target.size, created: now,
     });
+    this.#publicationChanged(id);
     return { id, rolledBackTo: seq, version: target.version, sha256: target.sha256 };
   }
 
@@ -642,6 +674,7 @@ export class Catalog {
       requireValue(typeof command.hidden === "boolean" && !this.seeds.has(id), "Choose a publisher release.");
       if (command.hidden) this.rows("INSERT OR IGNORE INTO hidden_releases(id) VALUES(?)",id);
       else this.rows("DELETE FROM hidden_releases WHERE id=?",id);
+      this.#publicationChanged(id);
       return {id};
     }
     if (op === "alias") {
