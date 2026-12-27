@@ -581,15 +581,6 @@ mod tests {
         .await;
         let refused = next_reply(&mut peer).await;
         assert_eq!(refused["type"], "error");
-        // The refusal is coded and the session stays up (#32029).
-        assert_eq!(refused["code"], "blob_put_failed");
-        peer.say(serde_json::json!({
-            "type": "blob_put",
-            "hash": hash,
-            "data_base64": crate::world::blob_encode(&bytes),
-        }))
-        .await;
-        assert_eq!(next_reply(&mut peer).await["type"], "blob_stored");
         peer.close().await;
     }
 
@@ -2945,16 +2936,11 @@ mod tests {
         guest
             .say(serde_json::json!({"type":"delegate_to_friend","friend":"nobody","name":"bo","scopes":["join"]}))
             .await;
-        let denied = guest.next().await.unwrap();
-        assert_eq!(denied["message"], "delegation denied");
-        // Coded, and the session stays up for the next frame (#32141).
-        assert_eq!(denied["code"], "delegation_failed");
+        assert_eq!(guest.next().await.unwrap()["message"], "delegation denied");
         guest
             .say(serde_json::json!({"type":"delegate_to_friend","friend":"nobody","name":"bo","scopes":["root"]}))
             .await;
-        let unknown = guest.next().await.unwrap();
-        assert_eq!(unknown["message"], "unknown scope");
-        assert_eq!(unknown["code"], "delegation_failed");
+        assert_eq!(guest.next().await.unwrap()["message"], "unknown scope");
     }
 
     #[tokio::test]

@@ -2542,37 +2542,6 @@ mod tests {
 
     #[test]
     fn test_provider_registry_matches_the_legacy_catalog_and_carries_manifests() {
-        // #31852 and Epic #31813 M7 append these host requests in declaration
-        // order. Pin the names independently of the registry and its default ceiling.
-        const CONSOLE_REQUESTS: [&str; 27] = [
-            "display.framebuffer",
-            "input.gamepad",
-            "input.keypad",
-            "input.pointer",
-            "input.keyboard",
-            "audio.tone",
-            "audio.beep",
-            "storage.disk",
-            "program.cartridge",
-            "timer.delay",
-            "timer.sound",
-            "netplay.rollback",
-            "display.text-stream",
-            "display.tile-text",
-            "input.controller",
-            "input.keyboard-text",
-            "program.bundle",
-            "program.gba",
-            "program.rom",
-            "program.story",
-            "program.world",
-            "step.frame",
-            "step.instruction",
-            "step.turn",
-            "storage.memory-card",
-            "storage.snapshot",
-            "storage.sram",
-        ];
         let entry_names = PROVIDER_REGISTRY.ordered_names();
         // The registry assembles the production catalog plus any
         // feature-gated registry-only entries. Under `test-provider`
@@ -2669,11 +2638,8 @@ mod tests {
                 "clipboard.write",
                 "fs.sandbox.read",
                 "fs.sandbox.write",
-            ]
-            .into_iter()
-            .chain(CONSOLE_REQUESTS)
-            .collect::<Vec<_>>(),
-            "registry retains the catalog names and order"
+            ],
+            "registry retains the catalog names and order (plus form.*, loc.*, speech.*, and multi-platform caps)"
         );
         assert_eq!(
             PROVIDER_REGISTRY.entries().len(),
@@ -2733,7 +2699,7 @@ mod tests {
         // notify (#1062) is Excluded likewise: an outward-facing
         // provider whose effect lands on the world's users, with a
         // per-world rate bound in its executor instead of a list.
-        let mut excluded_from_ceiling = names(&[
+        let excluded_from_ceiling = names(&[
             "AudioOut",
             "loc.position",
             "loc.watch",
@@ -2764,9 +2730,12 @@ mod tests {
             CLIENT_FILE_READ_NAME,
             CLIENT_NOTIFY_NAME,
         ]);
-        excluded_from_ceiling.extend(names(&CONSOLE_REQUESTS));
         #[cfg(feature = "test-provider")]
-        excluded_from_ceiling.insert(TEST_PROVIDER_NAME.to_owned());
+        let excluded_from_ceiling = {
+            let mut excluded = excluded_from_ceiling;
+            excluded.insert(TEST_PROVIDER_NAME.to_owned());
+            excluded
+        };
         assert_eq!(
             default_ceiling_names(),
             catalog_names()

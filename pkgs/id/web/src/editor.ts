@@ -687,7 +687,6 @@ export function splitOversizedTextInsertion(state: EditorState, transaction: Tra
  * @param mode - Content mode determining schema and plugins
  * @param sendCursor - Optional callback to send cursor updates
  * @param filename - Optional filename for syntax highlighting language detection
- * @param surface - Keep file services and untrusted resource loads out of private graph sessions
  * @returns The editor instance
  */
 export function initEditor(
@@ -697,9 +696,9 @@ export function initEditor(
   mode: ContentMode = "raw",
   sendCursor?: SendCursorFn,
   filename?: string,
-  surface: "file" | "graph" = "file",
 ): EditorInstance {
   console.log("[editor] initEditor called with mode:", mode, "collabVersion:", collabVersion);
+  console.log("[editor] initialDoc:", initialDoc ? JSON.stringify(initialDoc).slice(0, 300) : "undefined");
 
   // Generate a random client ID for this session
   const clientID = Math.floor(Math.random() * 0xffffffff);
@@ -714,8 +713,9 @@ export function initEditor(
     try {
       console.log("[editor] Parsing initialDoc with Node.fromJSON");
       doc = Node.fromJSON(editorSchema, initialDoc);
-    } catch {
-      console.error("[editor] Failed to parse initial doc JSON, using empty doc");
+      console.log("[editor] Parsed doc successfully, content:", doc.toString().slice(0, 200));
+    } catch (err) {
+      console.error("[editor] Failed to parse initial doc JSON, using empty doc:", err);
       doc = editorSchema.topNodeType.createAndFill() ?? editorSchema.node("doc");
     }
   } else {
@@ -791,7 +791,9 @@ export function initEditor(
         menuItems.toggleEm,
         menuItems.toggleCode,
         toggleStrikethrough,
-        ...(surface === "file" ? [menuItems.toggleLink, menuItems.insertImage, browseImages] : []),
+        menuItems.toggleLink,
+        menuItems.insertImage,
+        browseImages,
       ]),
       // Block types flattened + undo/redo
       cut([makeParagraph, makeCodeBlock, ...makeHeadings, undoItem, redoItem]),
@@ -883,14 +885,14 @@ export function initEditor(
   plugins.push(createIndentPlugin());
 
   // Add image paste/drop upload (only for schemas with image node)
-  const imageUploadPlugin = surface === "file" && createImageUploadPlugin(editorSchema);
+  const imageUploadPlugin = createImageUploadPlugin(editorSchema);
   if (imageUploadPlugin) {
     plugins.push(imageUploadPlugin);
   }
 
   // Add cursor plugin if sendCursor callback provided
   if (sendCursor) {
-    plugins.push(createCursorPlugin(surface === "graph" ? null : clientID, sendCursor, surface === "graph"));
+    plugins.push(createCursorPlugin(clientID, sendCursor));
   }
 
   // Create editor state
@@ -905,12 +907,6 @@ export function initEditor(
   // Create editor view
   const view = new EditorView(container, {
     state,
-    markViews: surface === "graph" ? {
-      link() {
-        const dom = document.createElement("span");
-        return { dom, contentDOM: dom };
-      },
-    } : undefined,
     nodeViews: {
       // Custom nodeView for task_list_item: renders a clickable checkbox
       task_list_item(node, outerView, getPos) {
@@ -954,11 +950,6 @@ export function initEditor(
       },
       // Custom nodeView for images: alt-text popover + resize handles
       image(node: Node, imgView: EditorView, getPos: () => number | undefined) {
-        if (surface === "graph") {
-          const dom = document.createElement("span");
-          dom.textContent = node.attrs.alt || "[Image]";
-          return { dom };
-        }
         return new ImageNodeView(node, imgView, getPos);
       },
     },

@@ -10,7 +10,6 @@ cannot finalise over a newer claim. Receipts expire explicitly.
 
 from __future__ import annotations
 import hashlib, json
-from copy import deepcopy
 from dataclasses import dataclass, field
 
 
@@ -58,7 +57,7 @@ class Ledger:
             return ("refused", r)
         if r.state == "done":
             return ("replay", r)  # result is immutable once done
-        r.state, r.result = "done", deepcopy(result)
+        r.state, r.result = "done", result
         return ("done", r)
 
     def reclaim(self, key, *, now, stale_after_s):
@@ -78,7 +77,7 @@ def receipt_view(r):
         "key": r.key,
         "digest": r.payload_digest,
         "state": r.state,
-        "result": deepcopy(r.result),
+        "result": r.result,
         "fence": r.fence,
     }
 

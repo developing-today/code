@@ -16,15 +16,15 @@ Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design sup
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
+- `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
 
 ## Manifest & Capabilities
 
 `app.toml` declares app ID `archivists-conspiracy` (`name = "Archivist's Conspiracy"`, `version = "0.1.0"`, `primary_genre = "deduction"`, `genres = ["deduction", "mystery", "puzzle"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/archivists-conspiracy` (`mode = "adapter"`, `wasm_bundle = "web/archivists-conspiracy-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` document `{}` (`wants = |_m| "{}"`).
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
 
 ## Controls
 
@@ -79,35 +79,5 @@ roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
-bash pkgs/id/apps/archivists-conspiracy/program/build.sh
-bash pkgs/id/apps/archivists-conspiracy/web/build.sh
-bash pkgs/id/apps/archivists-conspiracy/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
 ```
-
-- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
-- `roc test pkgs/id/apps/archivists-conspiracy/game/main.roc` runs the 40 inline `expect` checks in `game/Game.roc`.
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`, 8-field record at `game/Game.roc:62-72`) targeting the
-  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio
-  platform (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `game/Game.roc:1602-1603` unconditionally returns
-  `"{}"` (zero live subscriptions or capability requests under
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
-  note the manifest-vs-code discrepancy that `app.toml` declares
-  `purity = "pure"` alongside `permissions = ["graph", "graph.read"]` even
-  though the guest emits no runtime `graph` requests (exporting triples via
-  `records` instead).

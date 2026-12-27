@@ -51,7 +51,7 @@ The full crate inventory is [The crates](../library/crates.md).
 
 ### `worker/` — the Cloudflare Worker
 
-The hosted surface, in TypeScript — 33 source files: `src/index.ts` (routing
+The hosted surface, in TypeScript — 25 source files: `src/index.ts` (routing
 and the gate), `src/mcp.ts` (the MCP endpoint), `src/mcp_auth.ts` (the
 `AGENT_TOKENS` identity map, #8625), `src/mcp_policy.ts` (per-agent query
 ceilings), `src/search.ts` (the one search execution path), `src/service.ts`
@@ -67,14 +67,10 @@ measurement report), `src/read_path.ts` (read-path hot-cache integration),
 `src/hot_snapshot.ts`, its reports `src/audit_report.ts` and
 `src/retention_report.ts`, and the recommendation accumulator
 `src/recommendation_do.ts` with its paging state machine
-`src/recommendation_state.ts`, plus query-archive capture and comparison
-(`src/query_archive.ts`, `src/query_compare.ts`), bounded-cache and
-watermark modules (`src/cache_contract.ts`, `src/control_record.ts`,
-`src/staleness.ts`, `src/watermark.ts`, `src/watermark_do.ts`), and the
-deploy registry (`src/version_registry.ts`); then `src/key.ts`, `src/space.ts`
-and `src/body.ts`. Beside the
-sources: `test/` (the vitest suite), `migrations/` (seven D1 migrations,
-`0001_hot_cache.sql` through `0007_atlas_versions.sql`), `package.json`, `wrangler.toml` (local development and
+`src/recommendation_state.ts`; then `src/key.ts`, `src/space.ts` and
+`src/body.ts`. Beside the
+sources: `test/` (the vitest suite), `migrations/` (the D1 migration
+`0001_hot_cache.sql`), `package.json`, `wrangler.toml` (local development and
 tests) and `cloudflare.config.ts` (the deploy source of truth — the two
 configuration files must be kept in step). Its own `README.md` is the
 Worker's operator notes. See [The service and the Worker](../concepts/service-and-worker.md).

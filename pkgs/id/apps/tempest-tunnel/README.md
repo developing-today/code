@@ -34,7 +34,7 @@ Pure fixed-timestep geometric tunnel-web rim shooter built for `roc-world`, `roc
 
 ## Manifest & Layout (`app.toml`)
 
-- **App:** `id = "tempest-tunnel"`, `name = "Tempest Tunnel"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `kind = "roc-world"`, `source = "program/"`.
+- **App:** `id = "tempest-tunnel"`, `version = "0.1.0"`, `kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `mode = "adapter"`, `route = "/tempest-tunnel"`, `wasm_bundle = "web/tempest-tunnel-web.wasm"`.
 - **Platforms & capabilities:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` in `game/Game.roc`; 44 inline `expect` checks).
 - **Adapters:** `game/Game.roc` + `game/main.roc` (pure core), `program/main.roc` (`roc-world`), `web/main.roc` + `web/build.sh` (`roc-web-wasm`), `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`).
@@ -45,19 +45,5 @@ Pure fixed-timestep geometric tunnel-web rim shooter built for `roc-world`, `roc
 roc test game/main.roc
 bash program/build.sh
 bash web/build.sh
-node test-web.mjs
 bash stdio/build.sh
 ```
-## Host ABI & Platform Contracts
-
-`tempest-tunnel` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/tempest-tunnel"`, `wasm_bundle = "web/tempest-tunnel-web.wasm"`):
-
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
-- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/tempest-tunnel`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio_full(Game.program, "tempest-tunnel")` via `id-midway-kit`): Bridges the shared `Game.program` contract to line-mode stdio inspection and CLI play.
-
-### Capabilities & Wants Contract
-
-- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:310-311`)**: `wants = |_m| "{}"` emits an empty capability request object on every state.
-- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

@@ -94,36 +94,24 @@ including campaign and message, with that hash, and `restore` refuses one
 whose hash does not match; version 1 snapshots still restore with an
 empty campaign (the hash is unchanged, so legacy hashes validate).
 
-## Host ABI & Platform Contracts
+## Platforms & Manifest
 
 Declared in `app.toml` (`id = "traffic-flow-sim"`, `name = "Traffic Flow"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/traffic-flow-sim`):
 
-- **Supported platforms (3)**: `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/traffic-flow-sim-web.wasm"`
-- **Source & WANTS contract**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` (40 inline `expect` tests) exports `program = { init, update, view, layout, records, wants, snapshot, restore }` and defines `wants` at `game/Game.roc:590` returning `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `m.tick < horizon` (400) and `"{}"` once the horizon is reached, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
-- **Host adapters**:
-  - `program/main.roc` (`roc-world`): binds `Game.program`
-  - `web/main.roc` (`roc-web-wasm`, bundle `web/traffic-flow-sim-web.wasm`): binds `Game.program`
-  - `stdio/main.roc` (`roc-stdio`): binds `Game.stdio_program`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host capability subscription (`wants`)**: `game/Game.roc` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` while `m.tick < horizon` (400) and `{"v":1,"subscribe":[],"requests":[]}` once the horizon is reached.
+- **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh`
 
 ## Tests
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 40 inline `expect` tests):
-
-```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/traffic-flow-sim/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-flow-sim/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-flow-sim/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/traffic-flow-sim/stdio/build.sh
-nix develop ./pkgs/id --command node pkgs/id/apps/traffic-flow-sim/test-web.mjs
-```
-
-- `roc test` runs the 40 inline `expect` tests in `game/Game.roc` checking the demand and
+- `roc test apps/traffic-flow-sim/game/main.roc` runs the inline `expect` tests in `game/Game.roc` checking the demand and
   replay hashes against a reference model, turning, the horizon, plan edits,
   clicks, illegal input, snapshots (including legacy version 1 restore),
   the demand-derived goal and grades, `next` dealing seed+1, the hint
   naming a copyable plan, alias/button canonicalisation and the
   congestion danger warning.
-- `test-web.mjs` runs the browser WASM against an independent model
+- `node test-web.mjs` runs the browser WASM against an independent model
   for five seeds with plan edits, comparing every car after every tick, and
   checks that no car enters an intersection on red.

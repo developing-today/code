@@ -7,11 +7,6 @@
 - **Dedupe evidence**: Checked GitHub issues (`identity OR residency`, `recovery OR guardian`, open `#13710`, `#20411`, `#7938`, `#13415`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27 at `785d29835c`)**: Foundational portions of Packets **I3-B** and **I3-C** have landed on `main` since the `3596b36745` triage snapshot:
-> - **Packet I3-B (`IDEA-0119`, `IDEA-0129`)**: Chat message validation, rate limiting, timelines, and signed presence heartbeats are implemented in `pkgs/id/crates/id-store/src/chat.rs` (`CHAT_MESSAGE_KIND`, `ChatLink`, `ChatMessage`, `ChatRecord`, `ChatRateConfig`, `SendRate`), `pkgs/id/crates/id-events/src/event_store/chat.rs` (`chat_records`, `group_policy`, `chat_timeline`), and `pkgs/id/crates/id-cli/src/chat_presence.rs` (`PresenceHeartbeat`, `Liveness`, `RosterEntry`, `PresenceTable`); deterministic two-replica cross-host disconnect/rejoin convergence tests (`IDEA-0119`) remain open.
-> - **Packet I3-C (`IDEA-0140`, `IDEA-0141`)**: Native shell audio cue and widget focus/activation models are implemented in `pkgs/id/crates/id-native-shell/src/audio.rs` (`AudioCueModel`, `AudioModel`, `CuePhase`, `AudioRenderPlugin`) and `pkgs/id/crates/id-native-shell/src/widget.rs` (`WidgetControlKind`, `WidgetModel`, `focus_step`, `focused_control`, `action_at`, `WidgetRenderPlugin`); audio device output playback and the six-state client `PlacementState` contract (`IDEA-0141`) remain open.
-> - **Still open**: Packet **I3-A** (`IDEA-0151`, stale `.iroh-serve.lock` detection/recovery in `pkgs/id/crates/id-cli/src/commands/serve.rs`) and Packet **I3-D** (`IDEA-0142`, real-device/emulator Android Keystore API-33 Ed25519 verification).
-
 ## 1. Entry Accounting Table (9 Entries)
 
 | Entry ID    | Tier | Disposition                                 | Target Packet / Existing Issue / Reason                                                                                                                                                                                       |
@@ -67,3 +62,14 @@
 - **Acceptance sketch**:
   1. Run a minimal Keystore Ed25519 generate+sign+verify harness on an API-33+ emulator/device.
   2. Record the verified verdict (and any fallback requirement) in `pkgs/id/book/research/` and close the assumption gap.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0026` | 2 | **Flagged: broad multi-slice roadmap note** | "`id-client` later slices: hosting, remote drive, recovery, phone surfaces, push, presence" is a crate-boundary scope note rather than a single issue; split per slice when scheduled. |
+     | `IDEA-0119` | 3 | **Clustered -> Packet I3-B** | Chat rejoin across hosts (convergence after disconnect, late parent, duplicate delivery, attachment preservation). |
+     | `IDEA-0128` | 3 | **Deduped -> open `#13710` / `#13415`** | Hosted lazy provisioning with SSO-to-ID binding and delayed rebind overlaps `#13710` (OIDC account-pointer binding) and `#13415` (SSO account linking); `src/hosted_binding.rs` already implements proof/keyset registration. |
+     | `IDEA-0129` | 3 | **Clustered -> Packet I3-B** | ID chat v1 (addressing, identity, membership, message history, ordering). |
+     | `IDEA-0139` | 3 | **Deduped -> open `#20411`** | Native ID creation and setup ceremony is tracked in `#20411` (`shared native setup and generation-1 RecoverySet API`). |
+     | `IDEA-0140` | 3 | **Clustered -> Packet I3-C** | Native shell follow-ups: audio device output, keyboard/pointer widget activation, richer directory surfaces. |
+     | `IDEA-0141` | 3 | **Clustered -> Packet I3-C** | Observable placement contract states (six evidence-backed client states from local save to peer availability). |
+     | `IDEA-0142` | 3 | **Clustered -> Packet I3-D** | On-device/emulator confirmation of Android Keystore API-33 Ed25519 support (relates to `#7938`). |
+     | `IDEA-0151` | 3 | **Clustered -> Packet I3-A** | Concrete operational bug/gap: detect and recover stale `.iroh-serve.lock` left by a dead process. |

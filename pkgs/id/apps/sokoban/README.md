@@ -54,7 +54,7 @@ crates on goals and `@` or `+` for the player.
 
 ## State and replay overlay export
 
-`app.toml` (`id = "sokoban"`, `name = "Sokoban Episodes"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc:791` returns `wants = |_model| "{}"` and contains 56 `expect` checks).
+`app.toml` (`id = "sokoban"`, `version = "0.1.0"`, route `/sokoban`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_model| "{}"` and contains 56 `expect` checks).
 `snapshot` holds the seed and the canonical history of every step, undo,
 restart, hint, give-up, next and episode change; `restore` replays it from
 the seed and restores a fresh seed-zero game if any command does not apply
@@ -88,11 +88,3 @@ node pkgs/id/apps/sokoban/test-web.mjs
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
 Buttons: [Up] [Left] [Down] [Right] [Reset] [Hint] [Give Up] (state-aware: Undo appears after a move, Next/Reset after a clear or loss). Labels work as typed; u/d/l/r runs, WASD W/A/S, vim H/J/K, arrows and click work; episode/trace/graph/new stay available; ~ pops out the terminal.
-## Host ABI & Platform Contract
-
-`sokoban` shares its deterministic warehouse-puzzle logic in `game/Game.roc` across three Roc platform ABIs while declaring all eight supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) in `app.toml` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sokoban-web.wasm"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`):
-
-- **Plaza Wasm32 (`roc-world`)**: `program/main.roc` binds `../../examples/roc-world/platform.roc` (`Game.program`) and exports the 8-callback `plaza_*` ABI (`plaza_init`, `plaza_update`, `plaza_view`, `plaza_layout`, `plaza_records`, `plaza_wants`, `plaza_snapshot`, `plaza_restore`) documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Browser Wasm32 (`roc-web-wasm`)**: `web/main.roc` binds `../../examples/roc-web-wasm/platform.roc` (`Game.program`) and exports the 8-callback `web_*` ABI (`web_init`, `web_update`, `web_view`, `web_layout`, `web_records`, `web_wants`, `web_snapshot`, `web_restore`) documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Native `x64musl` stdio (`roc-stdio`)**: `stdio/main.roc` binds `../../examples/roc-stdio/platform.roc` (`Game.stdio_program`) and implements the 3-callback `roc_init` / `roc_update` / `roc_view` ABI hosted by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `game/Game.roc` declares `wants = |_model| "{}"` (pure world program; `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` for optional `id-graph` `graph_records` export).

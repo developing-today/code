@@ -106,7 +106,6 @@ pub struct IdUriV2 {
 const FORBIDDEN_QUERY_KEYS: &[&str] = &["cap", "capability", "token", "secret", "admin_token"];
 const DECLARED_QUERY_KEYS: &[&str] = &["via"];
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn decode_query_key(raw: &str) -> Result<String, IdUriV2Error> {
     const fn hex_value(byte: u8) -> Option<u8> {
         match byte {

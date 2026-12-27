@@ -2,7 +2,7 @@
 
 A pure Roc roguelike deckbuilder inspired by _Slay the Spire_ and _Balatro_. Climb a seeded 8-floor branching spire by chaining combo multipliers, stacking block for massive slams, igniting enemies with escalating Burn synergies, buying upgrades and relics from the merchant, and surviving multi-phase bosses.
 
-Built on `id-rpg-core` (`Health`), `id-economy` (`Currency`), and `id-roguelike` (`RunHistory`, `Progression`). `app.toml` declares `id = "deck-delver"`, `name = "Deck Delver"`, `version = "0.1.0"`, `primary_genre = "deckbuilder"`, `genres = ["deckbuilder", "roguelike", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/deck-delver"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 75 `expect` checks).
+Built on `id-rpg-core` (`Health`), `id-economy` (`Currency`), and `id-roguelike` (`RunHistory`, `Progression`). `app.toml` declares `id = "deck-delver"`, `name = "Deck Delver"`, `version = "0.1.0"`, `primary_genre = "deckbuilder"`, `genres = ["deckbuilder", "roguelike", "strategy"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"`, `route = "/deck-delver"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` (`game/Game.roc` returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and contains 68 `expect` checks).
 
 ## Controls
 
@@ -120,43 +120,31 @@ Starter deck (10 cards): 4× `Strike`, 4× `Defend`, 1× `Quick Jab`, 1× `Ember
 | `X`             | Boss     | Floor 8 multi-phase boss (_Cinder Sovereign_ / _Iron Warden_)     |
 | `*` / `v` / `>` | Marker   | Current node / visited / selectable next floor branch             |
 
-## Manifest & Platforms
+## Verified Seed-0 Run
 
-`app.toml` declares `[app]` (`id = "deck-delver"`, `name = "Deck Delver"`, `version = "0.1.0"`,
-`primary_genre = "deckbuilder"`, `genres = ["deckbuilder", "roguelike", "strategy"]`),
-`[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`,
-`route = "/deck-delver"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio",
-"roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`,
-`line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`,
-`permissions = ["graph", "graph.read"]`). `game/Game.roc:1944` defines `wants = |_m| "{}"`
-and contains 75 inline `expect` checks. All three build scripts (`program/build.sh`, `web/build.sh`,
-and `stdio/build.sh`) delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+Input sequence against `roc pkgs/id/apps/deck-delver/stdio/main.roc`:
 
-## Host ABI & Platform Contracts
+```text
+play 4
+play 1
+play 1
+end
+play 4
+play 4
+records
+```
 
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  and [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
-  (`Inspect.stdio(Game.program)`) targeting the native `x64musl` 3-callback
-  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+Verified outcome:
+
+- Floor 1 opens against **Cinder Cultist** (32/32 HP, Intent `BUFF +2`), with `HP 72/72`, `BLK 6`, `85G`, `Pts 299`.
+- Turn 1: `Quick Jab` (4 dmg, `+1 Combo` → `x1.20`) + `Strike` (6 dmg) + `Strike` (6 dmg) drops the cultist to `16/32 HP`.
+- Turn 2: Two `Strike` cards scaled by `x1.20` defeat the cultist with `72/72 HP` remaining, mint `+31G` (`116G`, `conserved:true`), score `370`, and offer draft choices: `Flurry`, `Focus`, `Cinder Veil`.
 
 ## Verification
 
 ```bash
-nix develop ./pkgs/id --command roc test pkgs/id/apps/deck-delver/game/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/deck-delver/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/deck-delver/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/deck-delver/stdio/build.sh
+export PATH="/home/antigravity/.local/bin:$PATH"
+roc test pkgs/id/apps/deck-delver/game/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app deck-delver
 ```
 

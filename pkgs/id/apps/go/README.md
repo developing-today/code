@@ -66,13 +66,8 @@ bash web/build.sh
 bash stdio/build.sh
 ```
 
-CI builds and tests it with the pinned Roc toolchain in the
-[`id roc game`](../../../../.github/workflows/id-roc-game.yml) workflow's
-`board-games` job (scheduled daily at `17 7 * * *` UTC plus
-`workflow_dispatch`, `timeout-minutes: 60`, running
-`roc test` on [`program/main.roc`](program/main.roc) and
-`bash` on [`program/build.sh`](program/build.sh); tracked in
-[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
+CI builds and tests it with the pinned Roc toolchain in the `id roc game`
+workflow's board-games job.
 
 ## Run
 
@@ -81,34 +76,3 @@ id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/go.wa
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 3434  (plays the centre)
 ```
-
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Inspect.stdio_turns(Game.program, "go", summary, seat)`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-
-## Manifest & Platforms
-
-- **Manifest (`app.toml`):** `id = "go"`, `name = "Go"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`.
-- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
-- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/go"`, `wasm_bundle = "web/go-web.wasm"`.
-- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `game/Game.roc:142` (`wants = |_model| "{}"`).
-- **Verification commands (from repo root):**
-  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/go/game/main.roc` (47 inline `expect` checks in `game/Game.roc`)
-  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/go/stdio/main.roc`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/go/program/build.sh`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/go/web/build.sh`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/go/stdio/build.sh`

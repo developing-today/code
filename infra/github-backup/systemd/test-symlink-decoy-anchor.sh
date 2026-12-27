@@ -74,7 +74,7 @@ done
 ln -s "$real/systemd/install-units.sh" "$decoy/systemd/install-units.sh"
 cat >"$bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" >> "$HOME/systemctl.calls"
+exit 0
 EOF
 chmod +x "$bin/systemctl"
 
@@ -96,11 +96,4 @@ if grep -q 'DECOY' "$installed"; then
   cat "$installed" >&2
   exit 1
 fi
-for retired in github-backup-r2 github-backup-freshness; do
-  if grep -q "$retired.timer" "$home/systemctl.calls" ||
-    [[ -e "$home/.config/systemd/user/$retired.timer" ]]; then
-    printf 'FAIL: installer provisioned retired timer %s\n' "$retired" >&2
-    exit 1
-  fi
-done
 echo 'test-symlink-decoy-anchor.sh: all checks passed'

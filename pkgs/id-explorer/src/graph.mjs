@@ -1,7 +1,5 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Catalog references resolve only through the host's trusted inventory.
-import { MANIFEST, readChunkedObject, storeChunkedObject } from "../graph/chunks.mjs";
-import { createPullSource } from "../graph/read-pull.mjs";
 import { createBlake3 } from "../graph/blake3.mjs";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
@@ -9,14 +7,12 @@ import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs"
 import { decodeRaster, rasterType, MAX_IMAGE } from "./graph-media.mjs";
 import { encode, hex, validName } from "../../id/packages/id-sprites/web/codec.mjs";
 import { catalogSprite, catalogVersion } from "./sprite-catalog.mjs";
-import { bindName, NAME_TABLES, nameHistory, namesOf, resolveName } from "./graph-names.mjs";
 
 const utf8 = new TextEncoder();
 const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
 const MAX_SPRITE = 1 << 20;
 const DEFAULT_CHUNK_BYTES = 256 * 1024;
 const MAX_CHUNK_BYTES = 8 << 20;
-const FLAT_LIMIT = MAX_CHUNK_BYTES / 2;
 const MAX_TREE_LEAF_BYTES = 1 << 20;
 const MAX_TREE_FANOUT = 32;
 const MAX_R2_CONCURRENCY = 4;
@@ -172,7 +168,6 @@ async function init(db) {
       first_json TEXT NOT NULL, last_json TEXT NOT NULL, PRIMARY KEY(first_seq,last_seq)) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS graph_shard_epochs(
       shard_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL)`,
-    ...NAME_TABLES,
   ].map(sql=>db.prepare(sql)));
   try {
     await db.batch([
@@ -778,132 +773,13 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   };
 }
 
-// Public graph adapter for the CDC object model. Legacy multipart cleanup
-// must never retire a live graph chunk while this writer stages its tree.
-const chunkKey = hash => "public/chunks/v1/" + hash;
-function chunkReader(db, bucket) {
-  return {
-    async getNode(id, limit) {
-      const row = await db.prepare(
-        "SELECT o.hash,b.size,b.data FROM objects o JOIN blobs b ON b.hash=o.hash WHERE o.id=?",
-      ).bind(id).first();
-      check(row && row.size <= limit, "Chunk manifest unavailable", 503);
-      return loadBlob(bucket, row, row);
-    },
-    async getChunk(hash, size) {
-      const value = await bucket.get(chunkKey(hash));
-      check(value && value.size === size, "Chunk unavailable", 503);
-      return new Uint8Array(await value.arrayBuffer());
-    },
-    async getFragment(hash, offset, length, size) {
-      const value = await bucket.get(chunkKey(hash), { range: { offset, length } });
-      check(value && value.size === size, "Chunk unavailable", 503);
-      const bytes = new Uint8Array(await value.arrayBuffer());
-      check(bytes.length === length, "Chunk fragment unavailable", 503);
-      return bytes;
-    },
-  };
-}
-
-export async function putGraphChunkObject(db, bucket, source, {
-  actor = "id:system", created = Date.now(), expectedHash, maxBytes, signal,
-} = {}) {
-  check(db && bucket, "Public graph unavailable", 503);
-  await init(db);
-  const rows = [];
-  const store = {
-    ...chunkReader(db, bucket),
-    async putNode(id, file, bytes) {
-      const batch = [];
-      addObject(db, batch, id, file, actor, created);
-      await saveBlobs(db, bucket, batch, [[file.hash, bytes]]);
-      await db.batch(batch);
-    },
-    async putChunk(chunkHash, bytes, idx, offset) {
-      const r2Key = chunkKey(chunkHash);
-      await bucket.put(r2Key, bytes, { onlyIf: { etagDoesNotMatch: "*" } });
-      rows.push({ idx, offset, size: bytes.length, chunkHash, r2Key });
-    },
-  };
-  const result = await storeChunkedObject(iterateByteSource(source, signal), store, { expectedHash, maxBytes, signal });
-  const { id, file, manifest, count } = result;
-  // A staged index alone is never a completion marker or a read authority.
-  await insertChunkRows(db, id, rows);
-  const commit = [];
-  addObject(db, commit, id, file, actor, created);
-  commit.push(db.prepare(
-    `INSERT OR IGNORE INTO blob_manifests(id,root_hash,byte_len,chunk_bytes,chunk_count,media_type,tree_root,mode,actor,created)
-     VALUES(?,?,?,0,?,'application/octet-stream',?,'cdc-v1',?,?)`,
-  ).bind(id, file.hash, file.size, count, manifest, actor, created));
-  signal?.throwIfAborted();
-  await db.batch(commit);
-  return result;
-}
-
-// Keep the existing pack promotion threshold. The legacy media multipart
-// writer is never a fallback for a failed graph object.
-async function promoteGraphObjects(db, bucket, blobs, actor, created, signal) {
-  for (const [expectedHash, bytes] of blobs) {
-    if (bytes.length <= FLAT_LIMIT) continue;
-    await putGraphChunkObject(db, bucket, bytes, { actor, created, expectedHash, maxBytes: bytes.length, signal });
-    blobs.delete(expectedHash);
-  }
-}
-
-async function storedChunkFile(db, manifest) {
-  const row = await db.prepare("SELECT body FROM objects WHERE id=?").bind(manifest.id).first();
-  const file = row && JSON.parse(row.body);
-  check(file && file.hash === manifest.root_hash && file.size === manifest.byte_len &&
-    file.sources?.[0] === "id:chunks/v1/" + manifest.tree_root,
-    "Stored descriptor failed verification", 503);
-  return file;
-}
-
-// Private adapter only. A host must grant access to the exact descriptor
-// before resolving any metadata. No HTTP route is registered here.
-export function graphChunkSource(db, bucket, { authorize, maxObjectBytes }) {
-  return createPullSource({
-    authorize, maxObjectBytes,
-    async lookup(object) {
-      await init(db);
-      const row = await db.prepare(
-        "SELECT id,root_hash,byte_len,tree_root FROM blob_manifests WHERE id=? AND mode='cdc-v1'",
-      ).bind(object).first();
-      check(row, "Unknown chunked object", 404);
-      return { file: await storedChunkFile(db, row), store: chunkReader(db, bucket) };
-    },
-  });
-}
-
-async function verifiedChunkStream(db, bucket, manifest, start, end, signal) {
-  const file = await storedChunkFile(db, manifest);
-  const chunks = readChunkedObject(chunkReader(db, bucket), manifest.id, file,
-    { start, end: end + 1, maxBytes: file.size, signal });
-  // Fail closed before committing a 200/206 if the first chunk is corrupt.
-  let first;
-  try { first = await chunks.next(); }
-  catch { throw new Problem("Stored content failed verification", 503); }
-  return new ReadableStream({
-    async pull(controller) {
-      const item = first ?? await chunks.next();
-      first = null;
-      if (item.done) controller.close();
-      else controller.enqueue(item.value);
-    },
-    async cancel() { await chunks.return(); },
-  });
-}
-
 export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}) {
   check(db && bucket, "Public graph unavailable", 503);
   await init(db);
   id(targetIdOrHash);
-  // An explicit manifest ID selects its own representation. Raw IDs and
-  // ordinary descriptors prefer CDC, even if older media uploads coexist.
   const manifest = await db.prepare(
-    `SELECT * FROM blob_manifests WHERE id = ? OR root_hash = ?
-     ORDER BY (id = ?) DESC, (mode = 'cdc-v1') DESC LIMIT 1`,
-  ).bind(targetIdOrHash, targetIdOrHash, targetIdOrHash).first();
+    `SELECT * FROM blob_manifests WHERE id = ? OR root_hash = ? LIMIT 1`,
+  ).bind(targetIdOrHash, targetIdOrHash).first();
 
   if (manifest) {
     const totalSize = manifest.byte_len;
@@ -937,13 +813,6 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
       isPartial = start > 0 || end < totalSize - 1 || options.start !== undefined || options.end !== undefined;
     }
 
-    if (manifest.mode === "cdc-v1") {
-      const stream = await verifiedChunkStream(db, bucket, manifest, start, end, options.signal);
-      return {
-        stream, totalSize, start, end, length: end - start + 1, etag, contentType: manifest.media_type,
-        chunked: true, chunkBytes: 0, isPartial, manifest,
-      };
-    }
     if (totalSize === 0) {
       return {
         stream: new ReadableStream({ start(c) { c.close(); } }),
@@ -1083,22 +952,16 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
 
   // Fallback to legacy single-object / inline blobs table (or promoted >4 MiB blob_manifests keyed by root_hash).
   const row = await db.prepare(
-    `SELECT * FROM (SELECT o.id, o.body, b.size, b.data FROM objects o LEFT JOIN blobs b ON b.hash = o.hash WHERE o.id = ?1)
-     UNION ALL
-     SELECT * FROM (SELECT o.id, o.body, b.size, b.data FROM objects o LEFT JOIN blobs b ON b.hash = o.hash
-       WHERE o.hash = ?1 ORDER BY o.seq LIMIT 1)
-     LIMIT 1`,
+    `SELECT o.id, o.body, b.size, b.data FROM objects o LEFT JOIN blobs b ON b.hash = o.hash WHERE o.id = ?`,
   ).bind(targetIdOrHash).first();
   check(row, "Unknown graph object", 404);
   const obj = JSON.parse(row.body);
   check(obj.kind === "file", "Expected a file", 404);
-  if ((row.size == null || obj.size > FLAT_LIMIT) && obj.hash) {
+  if (row.size == null && obj.hash) {
     const byRoot = await db.prepare(
-      `SELECT id,mode FROM blob_manifests WHERE root_hash = ? AND byte_len = ?
-       ORDER BY (mode = 'cdc-v1') DESC LIMIT 1`,
+      `SELECT * FROM blob_manifests WHERE root_hash = ? AND byte_len = ? LIMIT 1`,
     ).bind(obj.hash, obj.size).first();
-    if (byRoot && (byRoot.mode === "cdc-v1" || row.size == null))
-      return getGraphBlobRange(db, bucket, byRoot.id, options);
+    if (byRoot) return getGraphBlobRange(db, bucket, byRoot.id, options);
   }
   if (Array.isArray(obj.sources) && obj.sources.some((s) => typeof s === "string" && s.startsWith("id:blob/v1/"))) {
     throw new Problem("Blob manifest unavailable", 404);
@@ -1219,14 +1082,13 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
   }
 
   // Use one bounded JSON parameter per read. Both probes use existing hash
-  // indexes. Never dedupe a new large graph object against a legacy copy.
+  // indexes. Return positions only, even when multiple manifests share a root.
   const existingHashes = new Set();
   if (dedupeExisting && validatedBlobs.size > 0) {
     const lookup = db.prepare(
       `SELECT j.key AS slot FROM json_each(?) AS j
-       WHERE EXISTS (SELECT 1 FROM blobs b WHERE b.hash = j.value AND b.size <= ${FLAT_LIMIT})
-          OR EXISTS (SELECT 1 FROM blob_manifests m WHERE m.root_hash = j.value
-                     AND (m.mode = 'cdc-v1' OR m.byte_len <= ${FLAT_LIMIT}))`,
+       WHERE EXISTS (SELECT 1 FROM blobs b WHERE b.hash = j.value)
+          OR EXISTS (SELECT 1 FROM blob_manifests m WHERE m.root_hash = j.value)`,
     );
     let page = [];
     async function flush() {
@@ -1241,9 +1103,18 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
     if (page.length) await flush();
   }
 
-  const newBlobs = new Map(validatedBlobs);
-  for (const hash of existingHashes) newBlobs.delete(hash);
-  await promoteGraphObjects(db, bucket, newBlobs, actor, created, options.signal);
+  const newBlobs = new Map();
+  const oversizedBlobs = new Map();
+  for (const [hash, bytes] of validatedBlobs) {
+    if (existingHashes.has(hash)) continue;
+    if (bytes.length > MAX_CHUNK_BYTES / 2) oversizedBlobs.set(hash, bytes);
+    else newBlobs.set(hash, bytes);
+  }
+
+  // Stream any > 4 MiB blobs via putLargeGraphBlob first.
+  for (const [, bytes] of oversizedBlobs) {
+    await putLargeGraphBlob(db, bucket, bytes, { actor, created });
+  }
 
   const stmts = [];
   let root = null;
@@ -1547,7 +1418,8 @@ async function publishSprite(db,bucket,msg,actor,created) {
 // Global aliases are durable. Limit in-flight work within a single graph
 // isolate as well, sharing only the scalar ID across concurrent requests.
 const pendingRefs=new WeakMap();
-async function resolveCatalog(env,db,name) {
+async function resolveCatalog(env,name) {
+  const db=env.GRAPH;
   const cached=await db.prepare("SELECT id FROM sprite_refs WHERE version=? AND name=?")
     .bind(catalogVersion,name).first();
   if (cached) return cached.id;
@@ -1565,7 +1437,7 @@ async function resolveCatalog(env,db,name) {
   return publishSprite(db,env.GRAPH_BLOBS,{sprite:art},CATALOG,Date.now());
 }
 
-async function referenceSprite(request,env,db=env.GRAPH) {
+async function referenceSprite(request,env) {
   check(request.headers.get("content-type")?.split(";")[0]==="application/json","Expected a catalog reference as JSON",415);
   const length=Number(request.headers.get("content-length"));
   check(length>0 && length<=1024,"Expected a catalog name up to 240 characters",413);
@@ -1577,11 +1449,11 @@ async function referenceSprite(request,env,db=env.GRAPH) {
   check(data && Object.keys(data).length===1 && Object.hasOwn(data,"reference") && validName(data.reference),
     "Supply only the exact catalog name in reference");
   const name=data.reference;
-  if (!pendingRefs.has(db)) pendingRefs.set(db,new Map());
-  const inflight=pendingRefs.get(db);
+  if (!pendingRefs.has(env.GRAPH)) pendingRefs.set(env.GRAPH,new Map());
+  const inflight=pendingRefs.get(env.GRAPH);
   if (!inflight.has(name)) {
     check(inflight.size<24,"Catalog busy. Retry in a moment.",429);
-    inflight.set(name,resolveCatalog(env,db,name).finally(()=>inflight.delete(name)));
+    inflight.set(name,resolveCatalog(env,name).finally(()=>inflight.delete(name)));
   }
   return json({id:await inflight.get(name)});
 }
@@ -1620,7 +1492,6 @@ async function publish(request,db,bucket,actor,url,committed) {
       batch.push(db.prepare("INSERT OR IGNORE INTO members(root,member) VALUES(?,?)").bind(root,oid));
     }
     blobs=graph.blobs;
-    await promoteGraphObjects(db, bucket, blobs, actor, created, request.signal);
   } else {
     let msg;
     try { msg=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
@@ -1707,19 +1578,9 @@ async function download(db,bucket,root,full) {
   for (const row of results) {
     const obj=graph.objects.get(row.id);
     if (obj.kind!=="file" || graph.blobs.has(obj.hash)) continue;
+    check(row.size===obj.size,"Only references are available for some files",409);
     total+=obj.size;
     check(total<=MAX_PACK,"Full pack exceeds 8 MiB",413);
-    if (row.size == null || obj.size > FLAT_LIMIT) {
-      const cdc = await db.prepare(
-        "SELECT id FROM blob_manifests WHERE root_hash=? AND byte_len=? AND mode='cdc-v1' LIMIT 1",
-      ).bind(obj.hash, obj.size).first();
-      if (cdc) {
-        const { stream } = await getGraphBlobRange(db, bucket, cdc.id);
-        graph.blobs.set(obj.hash, new Uint8Array(await new Response(stream).arrayBuffer()));
-        continue;
-      }
-    }
-    check(row.size === obj.size, "Only references are available for some files", 409);
     graph.blobs.set(obj.hash,await loadBlob(bucket,obj,row));
   }
   return binary(pack(graph,true));
@@ -2917,15 +2778,15 @@ async function handleUploadRoute(request, env, viewer, url) {
   const op = url.searchParams.get("upload");
   check(["init", "part", "status", "complete", "abort"].includes(op), "Unknown upload operation");
   const urlRoom = url.searchParams.has("room") ? room(url.searchParams.get("room")) : null;
+  const db = resolveGraphShard(env, urlRoom ?? "connections", {
+    write: request.method === "POST",
+    expectedEpoch: request.headers.get("x-graph-epoch"),
+  }).db;
+  await init(db);
   const now = Date.now();
   if (request.method === "GET") {
     check(op === "status", "Use POST for upload mutations", 405);
     check(viewer && viewer !== CATALOG, "Sign in at Launchpad to inspect upload status", 401);
-    const db = resolveGraphShard(env, urlRoom ?? "connections", {
-      write: false,
-      expectedEpoch: request.headers.get("x-graph-epoch"),
-    }).db;
-    await init(db);
     const uploadId = url.searchParams.get("id");
     check(typeof uploadId === "string" && uploadId.length >= 8 && uploadId.length <= 64, "Invalid upload ID");
     const row = await db.prepare("SELECT * FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
@@ -2968,11 +2829,6 @@ async function handleUploadRoute(request, env, viewer, url) {
     }
     const targetRoom = bodyRoom ?? urlRoom ?? "connections";
     check(targetRoom !== "sprites", "Use Sprite Studio to publish artwork");
-    const db = resolveGraphShard(env, targetRoom, {
-      write: true,
-      expectedEpoch: request.headers.get("x-graph-epoch"),
-    }).db;
-    await init(db);
     const expectedHash = body?.expectedHash == null ? null : id(body.expectedHash);
     // Reject unverified expectedHash for >64-part uploads (fail closed; callers receive a deterministic chunk-list digest).
     check(expectedHash == null || Math.ceil(totalSize / chunkBytes) <= MAX_VERIFIED_UPLOAD_PARTS,
@@ -2995,12 +2851,6 @@ async function handleUploadRoute(request, env, viewer, url) {
     check((ins?.meta?.changes ?? 0) > 0, "Too many pending uploads. Complete or abort an existing upload.", 429);
     return json({ uploadId, totalSize, chunkBytes, room: targetRoom, expires });
   }
-  check(op !== "status", "Use GET to inspect upload status", 405);
-  const db = resolveGraphShard(env, urlRoom ?? "connections", {
-    write: true,
-    expectedEpoch: request.headers.get("x-graph-epoch"),
-  }).db;
-  await init(db);
   const uploadId = url.searchParams.get("id");
   check(typeof uploadId === "string" && uploadId.length >= 8 && uploadId.length <= 64, "Invalid upload ID");
   const row = await db.prepare("SELECT * FROM graph_uploads WHERE upload_id = ?").bind(uploadId).first();
@@ -3331,10 +3181,8 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
               (SELECT bm.root_hash FROM blob_manifests bm WHERE bm.root_hash = json_extract(o.body, '$.hash') AND bm.byte_len = json_extract(o.body, '$.size') LIMIT 1) AS bmhash
        FROM objects o LEFT JOIN blob_manifests m ON m.id = o.id WHERE o.id = ?
        UNION ALL
-       SELECT root_hash AS mhash, NULL AS body, root_hash AS bmhash FROM blob_manifests WHERE root_hash = ?
-       UNION ALL
-       SELECT * FROM (SELECT NULL AS mhash, body, NULL AS bmhash FROM objects WHERE hash = ? ORDER BY seq LIMIT 1) LIMIT 1`,
-    ).bind(query, query, query).first();
+       SELECT root_hash AS mhash, NULL AS body, root_hash AS bmhash FROM blob_manifests WHERE root_hash = ? LIMIT 1`,
+    ).bind(query, query).first();
     check(metaRow, "Unknown graph object", 404);
     const ifRange = request?.headers?.get("if-range");
     if (ifRange != null && (rangeHeader != null || offset !== undefined || length !== undefined)) {
@@ -3346,7 +3194,7 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
         length = undefined;
       }
     }
-    const res = await getGraphBlobRange(db, bucket, query, { rangeHeader, offset, length, signal: request?.signal });
+    const res = await getGraphBlobRange(db, bucket, query, { rangeHeader, offset, length });
     const respHeaders = {
       ...common,
       "content-type": res.contentType || "application/octet-stream",
@@ -3370,15 +3218,10 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
       ${details?"LEFT JOIN post_context c ON c.seq=e.seq"+quoteJoins:""} WHERE o.id=?`).bind(query).first();
     check(row,"Unknown graph object",404);
     const out = item(row);
-    const manifest = await db.prepare(
-      `SELECT id,root_hash,byte_len,chunk_bytes,chunk_count,mode,media_type,tree_root
-       FROM blob_manifests WHERE id=?1 OR (mode='cdc-v1' AND root_hash=?2 AND byte_len=?3)
-       ORDER BY id=?1 DESC LIMIT 1`,
-    ).bind(query, out.object?.hash ?? null, out.object?.size ?? null).first();
+    const manifest = await db.prepare("SELECT root_hash,byte_len,chunk_bytes,chunk_count,mode,media_type FROM blob_manifests WHERE id=?").bind(query).first();
     if (manifest) {
       out.manifest = {
-        schema: manifest.mode === "cdc-v1" ? MANIFEST : "id.blob/v1",
-        ...(manifest.mode === "cdc-v1" ? { descriptor: manifest.id, root: manifest.tree_root } : {}),
+        schema: "id.blob/v1",
         contentId: manifest.root_hash,
         byteLength: manifest.byte_len,
         chunkBytes: manifest.chunk_bytes,
@@ -3449,47 +3292,6 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
   return json({parent,items:results.slice(0,limit).map(item),next:results.length>limit?results[limit-1].seq:null,viewer});
 }
 
-// Names live on one shard so that a name has a single newest binding.
-const NAME_PARAMS = ["name", "names", "history", "version", "limit", "before"];
-async function graphNames(request, env, p, viewer, authority) {
-  for (const key of p.keys()) check(NAME_PARAMS.includes(key) && p.getAll(key).length === 1, "Invalid name parameters");
-  const db = resolveGraphShard(env, "names", { write: request.method === "POST" }).db;
-  await init(db);
-  if (request.method === "POST") {
-    check([...p].length === 1 && p.get("names") === "1", "Use POST with names=1");
-    check(request.headers.get("content-type")?.split(";")[0] === "application/json", "Expected JSON", 415);
-    const length = Number(request.headers.get("content-length"));
-    check(length > 0 && length <= 2048, "Missing or excessive request size", 413);
-    const bytes = await request.arrayBuffer();
-    check(bytes.byteLength === length, "Length mismatch");
-    let message;
-    try { message = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-    catch { throw new Problem("Invalid JSON", 400); }
-    const exists = async target => {
-      id(target);
-      for (const { db: shard } of parseShardConfig(env)?.shards ?? [{ db: env.GRAPH }]) {
-        await init(shard);
-        if (await shard.prepare(`SELECT 1 AS found FROM objects WHERE id=?1 OR hash=?1
-          UNION ALL SELECT 1 FROM blob_manifests WHERE root_hash=?1 LIMIT 1`).bind(target).first()) return true;
-      }
-      return false;
-    };
-    return json(await bindName(db, message, viewer, Date.now(), { check, exists, authority }), 201);
-  }
-  const limit = number(p.get("limit") ?? "25", 50);
-  const before = number(p.get("before") ?? String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
-  if (p.has("names")) {
-    check(!p.has("name") && !p.has("version") && !p.has("history"), "Choose name or names");
-    return json(await namesOf(db, id(p.get("names")), limit, before));
-  }
-  if (p.has("history")) {
-    check(p.get("history") === "1" && !p.has("version"), "Expected history=1");
-    return json(await nameHistory(db, p.get("name"), limit, before, { check }));
-  }
-  check(!p.has("limit") && !p.has("before"), "Expected history=1 with a page");
-  return json(await resolveName(db, p.get("name"), p.get("version"), { check }));
-}
-
 async function resolveReadShardForQuery(env, p) {
   const cfg = parseShardConfig(env);
   if (!cfg) return [env.GRAPH];
@@ -3499,7 +3301,7 @@ async function resolveReadShardForQuery(env, p) {
   return cfg.shards.map(s => s.db);
 }
 
-export async function graphResponse(request,env,actor=null,admit=null,committed=null,authority=null) {
+export async function graphResponse(request,env,actor=null,admit=null,committed=null) {
   try {
     const url=new URL(request.url), viewer=actor && !actor.guest?actor.id:null;
     const write=request.method==="POST";
@@ -3538,11 +3340,6 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       }
     }
     check(env.GRAPH,"Public graph unavailable",503);
-    // Gallery searches also filter by name. Only a query without a room is a graph name.
-    if (url.searchParams.has("names") || (url.searchParams.has("name") && !url.searchParams.has("room"))) {
-      const result=await graphNames(request,env,url.searchParams,viewer,authority);
-      return actor?result:anonymous(result);
-    }
     if (url.searchParams.has("directory")) {
       check(!write,"Use GET to browse public discussions",405);
       const result=json(await discussionDirectory(env,url.searchParams));
@@ -3558,12 +3355,8 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       return actor ? result : anonymous(result);
     }
     if (reference) {
-      const spritesDb = resolveGraphShard(env, "sprites", {
-        write: true,
-        expectedEpoch: request.headers.get("x-graph-epoch"),
-      }).db;
-      await init(spritesDb);
-      return await referenceSprite(request, env, spritesDb);
+      await init(env.GRAPH);
+      return await referenceSprite(request,env);
     }
     if (write) {
       let targetKey = url.searchParams.get("room") ?? "general";

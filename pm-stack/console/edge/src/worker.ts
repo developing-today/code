@@ -10,7 +10,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
 import { browserAuthRoute } from "./browser-auth.ts";
-import { pmServiceProxyRoute } from "./pm-service-proxy.ts";
 import { route, stripTailscaleIdentity } from "./entry.ts";
 import { targetRouteForPath } from "./route-manifest.ts";
 import { routeState } from "./route-state.ts";
@@ -364,8 +363,6 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const auth = await browserAuthRoute(request, env.PUBLIC_HOST, env.PM_SERVICE);
     if (auth) return auth;
-    const pmProxy = await pmServiceProxyRoute(request, env.PUBLIC_HOST, env.PM_SERVICE);
-    if (pmProxy) return pmProxy;
     ctx.passThroughOnException();
     const stub = env.PM.get(env.PM.idFromName("pm"));
     const deployFlip = await handleDeployRouteFlip(request, {

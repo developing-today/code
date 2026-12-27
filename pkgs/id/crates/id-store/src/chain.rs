@@ -648,7 +648,7 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ChainError> {
 /// Decodes strictly, and accepts the bytes only if they are the canonical
 /// encoding of the value they hold. The value rules then apply to the whole
 /// header.
-pub(crate) fn canonical_value(bytes: &[u8]) -> Result<Value<'static>, ChainError> {
+fn canonical_value(bytes: &[u8]) -> Result<Value<'static>, ChainError> {
     let value = DecodeOptions::new()
         .strictness(Strictness::STRICT)
         .recursion_limit(RECURSION_LIMIT)

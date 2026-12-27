@@ -45,7 +45,7 @@ roc test scripts/roc-fixtures/mind-map-tree/package.roc
 
 echo "=== Sketch: external checkpoint, undo and attributed redo (#23194) ==="
 roc test scripts/roc-fixtures/sketch-app/package.roc
-for module in RocJson RocList RocNum RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
+for module in RocJson RocList RocApart RocText RocGrid Ui Line Screen Key Term RocCap Viewer Pointer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
@@ -113,7 +113,6 @@ roc test packages/id-schedule/tests/package.roc
 roc test packages/id-audio-mml/tests/package.roc
 roc test packages/id-archivists-conspiracy/tests/package.roc
 roc test packages/id-spatial/tests/package.roc
-roc test packages/id-pathfinding/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
@@ -122,8 +121,6 @@ echo "=== Roc package inventory and documented zero-dependency guard ==="
 python3 scripts/test_roc_package_import_policy.py
 python3 scripts/test_roc_shared_helper_guard.py
 python3 scripts/roc_shared_helper_guard.py
-python3 scripts/test_roc_package_modules.py
-python3 scripts/roc_package_modules.py
 python3 scripts/test_roc_app_host_shape.py
 python3 scripts/roc_app_host_shape.py
 python3 scripts/test_roc_changed_scope.py

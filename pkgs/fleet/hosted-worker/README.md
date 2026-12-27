@@ -1,17 +1,17 @@
 # fleet-hosted
 
-The hosted fleet front door: one Cloudflare Worker putting thirteen live
+The hosted fleet front door: one Cloudflare Worker putting twelve live
 front doors over one shared auth/tenancy plumbing layer — the five
 original component-C doors (`stamping`, `query`, `queue`, `ingestion`,
 `sync`) plus `actions-exec` (#18230), `bridge` (#14373), `kv` (#13316),
-`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224),
-`feed` (#18229), and `mcp-tools` (#32235, #32398) (inventory of record:
-`HOSTED_DOORS` in `src/capabilities.ts`).
+`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224), and
+`feed` (#18229) (inventory of record: `HOSTED_DOORS` in
+`src/capabilities.ts`).
 
 Design: `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`
 (component C of epic #9078, design issue #9081), §3.1. Started as the
-service skeleton from #12583; all thirteen doors are now implemented
-(see `## What is a stub` below).
+service skeleton from #12583; all twelve doors are now implemented (see
+`## What is a stub` below).
 
 ## Read-only live identity and RP verification (#16086)
 
@@ -109,20 +109,13 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   failed insert leaves the GitHub item intact and is reported in the
   response (`metadata_inserted: false`) for ingestion to heal.
   Unconfigured signing fails closed (503) before any write.
-- **GitHub rotation point** (`src/github.ts`, `src/config.ts`, #12585,
-  #32361): a 4-credential GitHub pool ordered by `GITHUB_POOL_ORDER`
-  (default `["fleet", "devtoday", "backup", "personal"]`), held as
-  Worker secrets by name only — the Fleet App leg (`GITHUB_APP_ID`,
-  `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`),
-  the DevToday App leg (`GITHUB_APP_DEVTODAY_ID`,
-  `GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8`,
-  `GITHUB_APP_DEVTODAY_INSTALLATION_IDS`), the Backup App leg
-  (`GITHUB_APP_BACKUP_ID`, `GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8`,
-  `GITHUB_APP_BACKUP_INSTALLATION_IDS`), and the Personal token leg
-  (`GITHUB_PERSONAL_TOKEN` or `GITHUB_PERSONAL_HOSTS_YML`).
-  App installation tokens are minted from an App JWT (RS256, WebCrypto)
-  and cached; rate-limit and permission refusals fail over across
-  installations and pool slots, the native #8887 rule. Callers never see a
+- **GitHub rotation point** (`src/github.ts`, #12585): the fleet
+  App's installation-token rotation, held as Worker secrets
+  (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PKCS8`,
+  `GITHUB_APP_INSTALLATION_IDS` — configuration by name only).
+  Installation tokens are minted from an App JWT (RS256, WebCrypto)
+  and cached; rate-limit and permission refusals fail over to the
+  next installation, the native #8887 rule. Callers never see a
   GitHub token, and there is no raw passthrough: every hosted GitHub
   write goes through a verb that can stamp.
 - **Metadata query surface** (`src/routes/query.ts`, `src/query.ts`,
@@ -170,14 +163,12 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   GitHub comments carry the claim when the queue backend is down —
   is performed as a service under `/v1/queue/fallback/*` over the
   GitHub comment surface, with the native CLI's marker format and
-  result shapes unchanged. Ported background and stack verbs
-  include `dep-recheck`,
-  `quarantine-recheck`, `time-recheck`, `signal-count`, the
-  `actions-exec-*` seat verbs, and the merge-intent stack family
-  (#18276) (see `HOSTED_DOORS` in `src/capabilities.ts`). Not
-  ported: the claim-flow composite (a client-side composite of
-  claim+lane+bind), the background `sweep` verb, and the
-  creation-outbox write and coverage verbs of other stacks.
+  result shapes unchanged. Not ported: the claim-flow composite
+  (a client-side composite of claim+lane+bind), the sweep /
+  quarantine-recheck background verbs (dep-recheck is ported),
+  and the creation-outbox write, signal-count and coverage verbs
+  of other stacks. The merge-intent stack family is ported
+  (#18276).
 - **Ingestion door** (`src/routes/ingestion.ts`, `src/ingestion.ts`,
   #12590; design §7.3, #9060 §16): the hosted half of dual ingestion
   — the native ingestion of #9076 remains a peer, and both editions
@@ -249,10 +240,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `compiled_capabilities` / `domains` fields, native registry values —
   with hosted additions (`domains[].hosted` disposition from design
   §2, `filling_issue`, and a `doors` list). A domain reports
-  available only when its filling issue landed: currently `queue`
-  (#12589), `secrets` (#17180), `gh` (#12585, via the stamping and
-  query doors), and `bridge` (#14373) report `available: true` in
-  `NATIVE_DOMAINS` (`src/capabilities.ts`).
+  available only when its filling issue landed: so far the
+  hosted-transformed `gh` domain, via the stamping and query doors,
+  and the `queue` domain, via the queue door.
 - **Kv door** (#13316, `src/kv-door.ts`, `src/routes/kv.ts`):
   `POST /v1/kv/v2/pipeline` is the `fleet kv` central plane. A host
   posts the Hrana transaction its client crate builds; the door
@@ -353,31 +343,6 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   order: this door → local aggregator → laptop; plus the
   door-only `list`, `import --store <path>`, `draft` and
   `draft-put` verbs).
-- **Feed door** (#18229, `src/feed-door.ts`, `src/feed-builder.ts`):
-  serves the published fleet-feed consumer projection via
-  `POST /v1/feed/publish`, `GET /v1/feed`, and `GET /v1/feed/health`,
-  stored in the `FEED_KV` namespace binding when declared
-  (else the local/dev fixture store). The Worker's `*/5 * * * *` cron
-  trigger (#20764) runs the hosted feed builder to regenerate
-  `decisionResolutions` and hosted sections from D1 into `FEED_KV`.
-  The door also serves `GET /v1/feed/ainventory-sources` (#17051)
-  via `src/routes/ainventory.ts` and `src/ainventory-sources.ts`, a
-  query-free read-only route over `FLEET_CONFIG_D1` (`ainventory_sources`)
-  that returns `{ route: "fleet-config-ainventory-sources", batches }` and
-  fails closed with `503 ainventory_source_store_not_configured` or
-  `503 ainventory_source_read_failed` when unconfigured or unreadable.
-- **MCP tools door** (#32235, #32398, `src/routes/mcp-tools.ts`,
-  `src/mcp-tools.ts`, `src/mcp-audit-store.ts`): serves the hosted MCP
-  tool catalog and invocation surface via `GET /v1/mcp/tools`
-  (authenticated; optional comma-separated `scopes`, `repos`, and
-  `capabilities` query filters) and `POST /v1/mcp/tools/call`
-  (authenticated; JSON object body, returning `401 missing_token` when
-  unauthenticated and `400 invalid_body` on a non-object body). Audit
-  entries write through `D1McpAuditStore` backed by `QUEUE_D1` when
-  bound, and GitHub-backed tool calls fail closed with
-  `503 github_not_configured` when none of the GitHub credential pool
-  legs (`GITHUB_APP_*`, `GITHUB_APP_DEVTODAY_*`, `GITHUB_APP_BACKUP_*`,
-  `GITHUB_PERSONAL_TOKEN` / `GITHUB_PERSONAL_HOSTS_YML`) are configured.
 
 ## What is a stub
 
@@ -387,10 +352,9 @@ by #12591 — whose routes previously authenticated, then answered
 `501 not_implemented`. They are implemented now; the smoke suite
 exercises both end to end.
 
-Stamp signing (#12586, `src/stamp-sig.ts`) is implemented and wired
-into the stamping and query paths above. The session registry
-(#12584) is real, above — it is a §4.2 service surface rather than
-one of the thirteen `HOSTED_DOORS` entries in `src/capabilities.ts`,
+Stamp signing (#12586) is a separate slice, deliberately not
+absorbed here. The session registry (#12584) is real, above — it is
+a §4.2 service surface rather than one of the five §3.1 front doors,
 so it does not appear in the capabilities `doors` list.
 
 ## Seams left for later slices
@@ -398,7 +362,7 @@ so it does not appear in the capabilities `doors` list.
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
   (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_7_JSON`
+  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_6_JSON`
   in `src/config.ts`; KV tenancy authority uses `TENANCY_D1`) whose records — per-caller service tokens issued after
   the primary was set — are consulted after the primary, which wins
   on a key collision (#17074). A new issuance generation opens a new

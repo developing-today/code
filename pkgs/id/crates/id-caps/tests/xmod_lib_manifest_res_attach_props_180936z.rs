@@ -1,9 +1,3 @@
-//! ABI.md drift audit (2026-12-26): pure safe Rust `proptest` integration
-//! suite for `library_manifest`, `library_resolution`, and `library_attach`;
-//! defines no `extern "C"`, `#[no_mangle]`, or `unsafe` FFI symbols and does
-//! not drift from `pkgs/id/examples/roc-world/ABI.md`,
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
-//!
 //! Cross-module property-based tests for `library_manifest`, `library_resolution`,
 //! and `library_attach` invariants (`id-caps` audit 2026-12-24T18:09:36Z).
 
@@ -13,7 +7,7 @@ use id_caps::library_attach::{LibraryOffer, LibraryVersion};
 use id_caps::library_manifest::{BuildMode, LibraryKind, LibraryManifest};
 use id_caps::library_resolution::{
     ImportRequest, ImportSource, ManifestRegistry, RegistryEntry, ResolutionOutcome,
-    ResolutionRefusal, UrlPinError, resolve_import, resolve_import_with_url_bytes,
+    ResolutionRefusal, resolve_import, resolve_import_with_url_bytes, UrlPinError,
 };
 use proptest::prelude::*;
 
@@ -23,12 +17,10 @@ struct MemRegistry {
 
 impl ManifestRegistry for MemRegistry {
     fn entry(&self, manifest_hash: &str) -> Option<RegistryEntry<'_>> {
-        self.manifests
-            .get(manifest_hash)
-            .map(|(m, deps)| RegistryEntry {
-                manifest: m,
-                dependencies: deps.as_slice(),
-            })
+        self.manifests.get(manifest_hash).map(|(m, deps)| RegistryEntry {
+            manifest: m,
+            dependencies: deps.as_slice(),
+        })
     }
 }
 

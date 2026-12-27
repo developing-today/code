@@ -316,9 +316,7 @@ pub enum Direction {
 /// One rolling-window budget limit (#2247): at most
 /// `bytes_per_window` bytes and — when `messages_per_window` is
 /// non-zero — at most that many messages inside any rolling
-/// `window_ms` span.
-///
-/// A zero byte cap means bytes are not capped by
+/// `window_ms` span. A zero byte cap means bytes are not capped by
 /// this limit; a zero message cap means messages are not capped.
 /// Windows are evaluated with the standard sliding-window
 /// approximation (previous fixed window weighted by the fraction
@@ -346,8 +344,6 @@ impl BudgetLimit {
     }
 }
 
-/// Rolling-window byte-budget policy (#2247/#2262).
-///
 /// The #2247/#2262 budget policy: rolling-window byte budgets at
 /// app-wide (per direction), per-endpoint, per-world range-serving,
 /// and per-direct-IP scope, plus per-counterparty override rows that
@@ -649,9 +645,6 @@ pub struct CounterRegistry {
 }
 
 impl CounterRegistry {
-    /// Creates an empty registry.
-    ///
-    /// No pair has counters until traffic is recorded for it.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -812,7 +805,6 @@ pub struct AbuseEvaluator {
 }
 
 impl AbuseEvaluator {
-    /// Creates an evaluator enforcing `policy` for the local node `local_node`.
     #[must_use]
     pub fn new(policy: AbusePolicy, local_node: NodeId) -> Self {
         Self {
@@ -1276,9 +1268,6 @@ impl AbuseEvaluator {
         }
     }
 
-    /// The number of connections currently open for `endpoint`.
-    ///
-    /// Test and test-utils accessor over the evaluator's live connection set.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn active_connection_count(&self, endpoint: &EndpointId) -> usize {
         self.endpoints

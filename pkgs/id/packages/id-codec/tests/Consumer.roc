@@ -1,5 +1,3 @@
-import codec.ByteHeader
-import codec.Checksum
 import codec.Rle
 
 Consumer := {}.{}
@@ -176,7 +174,3 @@ expect {
         _ => Bool.False
     }
 }
-
-# Bytes are read after the prefix and a single mutation invalidates the checksum.
-expect ByteHeader.decode_u16_be([0, 1, 2], 1) == Ok(258)
-expect Checksum.verify_fletcher16([1, 2, 3], 2566) and !Checksum.verify_fletcher16([1, 2, 4], 2566)

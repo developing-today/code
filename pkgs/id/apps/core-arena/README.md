@@ -54,16 +54,7 @@ endless rematches: every Tier 5 win adds `+1` HP to each rival bot (capped
 `+10`, kept through `reset`/`rival`, cleared only by `wipe`) and `+50` score
 per endless level. The view shows a `GOAL:` line, score, and `DANGER:`/
 `CLOSE:` feedback (low HP, empty script, rival near `25` control, late and
-behind on control, or you near a control win). Match end shows a `GRADE:`
-(S/A/B for wins by speed, remaining HP, and clean play; C draw; D/F loss).
-
-The seed rotates each rival bot's starting program counter, so rival
-timing varies by seed; seed `0` is the legacy spawn. Abandoning a live
-match (via `reset`, `preset`, `rival`, or a script edit) is a recorded
-forfeit in the history ledger with `-25` score debt; resetting an
-unstarted or finished arena is free. `hint` gives script-aware tactical
-advice, capped at 3 per campaign at `-25` score debt each (debt survives
-reset/retry and can zero a score; only `wipe` clears it).
+behind on control, or you near a control win).
 
 ## Commands
 
@@ -71,12 +62,7 @@ Script edits (`prog clear|add|preset|load`, `preset`) reset the arena for
 the current tier and say so; the tier, unlocks, history, and endless level
 are kept. Extra words are rejected with a usage notice (so `wipe foo` does
 not wipe), as are `step 0` / `step 51+`, empty input, and commands
-containing `|` (the snapshot separator; explained, never logged). Invalid
-or notice-only input (unknown command, usage error, locked tier, `help`,
-`prog export`) costs no tick and is kept off the snapshot tape. Input is
-canonicalised before logging: case, brackets, aliases, tabs, extra
-spaces, leading zeros, and op spellings (`prog add move east` logs as
-`prog add MOVE E`) all collapse to one tape form.
+containing `|` (the snapshot separator; explained, never logged).
 
 - `prog clear` — clear your bot script
 - `prog add <op>` — append one instruction (e.g. `prog add IF_SEEN FIRE E`;
@@ -99,8 +85,6 @@ spaces, leading zeros, and op spellings (`prog add move east` logs as
 - `arena` — switch back to the live arena view
 - `records` — (stdio) print full JSON record (`app_result`, `overlay`, `history`);
   elsewhere it explains that it is stdio-only
-- `hint` / `tip` — script-aware tactical hint (max 3, `-25` score debt each;
-  free/explained once exhausted or the match is over)
 - `help` / `?` — show goal + command summary
 - `wipe` — hard reset to `init(seed)` (script, unlocks, history, endless level)
 
@@ -110,20 +94,37 @@ Word aliases: `play|fight|battle|go` = `run`, `turn` = `step`,
 `opponent|tier|level|difficulty` = `rival`, `ledger` = `history`,
 `board|map` = `arena`, `playback` = `replay`, `commands|menu` = `help`.
 
-Declared buttons are state-aware and send exactly these commands, on a
-labelled `Buttons:` row: in-match `[Step] [Run] [Preset] [Reset] [Hint]
-[Help]` (plus `[Rival]` once a second tier is unlocked; `[Hint]` drops
-off once hints are exhausted), match-over `[Next] [Reset] [Preset]
-[Replay] [History] [Help]` (no dead Step/Run), and replay/history views
-lead with `[Arena]` and never re-offer their own view. Bracketed and bare
-button words parse identically.
+Declared buttons are state-aware and send exactly these commands:
+in-match `[Step] [Run] [Preset] [Reset] [Help]` (plus `[Rival]` once a
+second tier is unlocked), match-over `[Next] [Reset] [Preset] [Replay]
+[History] [Help]` (no dead Step/Run), and replay/history views lead with
+`[Arena]`. Bracketed and bare button words parse identically.
 
-## Preset Bot Scripts
+## Example Bot Scripts
 
-Four presets (`hunter` balanced scan-and-fire, `fortress` shield-heavy
-turret, `hacker` relay rush, `swarmer` aggressive rapid fire) load with
-`preset <name>`; `prog export` shows the loaded script as shareable text
-you can edit and reload with `prog load`.
+**Hunter** (balanced scan-and-fire push):
+
+```text
+SCAN;IF_SEEN FIRE E;MOVE E;SCAN;IF_SEEN FIRE E;SHIELD;HACK;FIRE E
+```
+
+**Fortress** (shield-heavy turret):
+
+```text
+SHIELD;SCAN;IF_SEEN FIRE E;HACK;SHIELD;FIRE E;SCAN;IF_SEEN FIRE S
+```
+
+**Hacker** (relay rush):
+
+```text
+MOVE E;MOVE E;MOVE E;HACK;SHIELD;SCAN;IF_SEEN FIRE E;MOVE N;HACK;MOVE S;MOVE S;HACK
+```
+
+**Swarmer** (aggressive rapid fire):
+
+```text
+MOVE E;FIRE E;MOVE E;FIRE E;HACK;MOVE N;FIRE E;MOVE S;FIRE E
+```
 
 ## AI Rival Tiers
 
@@ -136,32 +137,27 @@ you can edit and reload with `prog load`.
 ## Verification
 
 ```sh
-# Run the 57 inline `expect` tests in game/Game.roc
+# Run the 50 inline `expect` tests in game/Game.roc
 roc test game/main.roc
-bash program/build.sh
 bash web/build.sh
-bash stdio/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
-
 ## Manifest contract (`app.toml`)
 - **ID / Version / Genres**: `core-arena` (`0.1.0`) — *Core Arena* (`primary_genre = "programming"`, `genres = ["programming", "bot-wars", "cybersecurity"]`)
 - **Program entrypoint**: `kind = "roc-world"`, `source = "program/"`
 - **Web interface**: `mode = "adapter"`, `route = "/core-arena"`, `wasm_bundle = "web/core-arena-web.wasm"`
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & mode**: `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc:1701` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests; graph overlay/record labels are serialized passively in `records` — note the manifest contract tension between `purity = "pure"` + non-empty `permissions` and empty `wants`)
-- **Snapshots**: `snapshot` / `restore` serialize and replay pipe-delimited `CA1|<seed>[|<cmd>...]` command logs (unchanged format; aliases/buttons/endless level replay from the raw logged lines; `records` JSON additively gains `endless_level`, `grade`, `hints_used`, `forfeits`; new tapes hold canonical commands, legacy tapes with bracketed/aliased/notice-only lines still restore byte-identically, and forged tapes containing `wipe`/`tick`/no-op commands are rejected)
-
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns empty subscriptions and requests; graph overlay/record labels are serialized purely in `records`)
+- **Snapshots**: `snapshot` / `restore` serialize and replay pipe-delimited `CA1|<seed>[|<cmd>...]` command logs (unchanged format; aliases/buttons/endless level replay from the raw logged lines; `records` JSON additively gains `endless_level`)
 ## Build and test
-
 From `pkgs/id/apps/core-arena` inside `nix develop ./pkgs/id`:
-Note: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are all checked in and delegate to `pkgs/id/scripts/build-midway.sh`.
+Note: `program/main.roc` and `stdio/main.roc` are present, while only `web/build.sh` is currently checked in (`program/build.sh` and `stdio/build.sh` are not yet present).
 
 ## Engine Limits, Wants & Manifest
 
-`game/Game.roc` gives the player bot `10` HP (`player_max_hp = 10`), caps scripts at `16` instructions (`max_script_len = 16`), caps matches at `40` ticks (`max_ticks = 40`), clamps `replay tick <n>` to the overlay duration, and returns `"{}"` from `wants` (no live subscriptions or runtime capability requests).
+`game/Game.roc` gives the player bot `10` HP (`player_max_hp = 10`), caps scripts at `16` instructions (`max_script_len = 16`), caps matches at `40` ticks (`max_ticks = 40`), clamps `replay tick <n>` to the overlay duration, and returns `{"v":1,"subscribe":[],"requests":[]}` from `wants` (no live subscriptions or runtime capability requests).
 
 `app.toml` declares app ID `core-arena` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/core-arena` (`mode = "adapter"`, `wasm_bundle = "web/core-arena-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
-Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`), `stdio/` (`main.roc`), and `web/` (`main.roc`, `build.sh`).

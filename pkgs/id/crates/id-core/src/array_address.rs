@@ -135,7 +135,6 @@ impl ArrayAddress {
     /// Decode the canonical binary form. Rejects any other version,
     /// truncated input, unknown slot tags, overrun lengths and trailing
     /// bytes, so non-canonical bytes never decode.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let mut cur = Cursor { bytes, pos: 0 };
         let version = cur.byte()?;

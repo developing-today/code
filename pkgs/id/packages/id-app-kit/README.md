@@ -76,17 +76,13 @@ error first and label any previous result. `Panel.records` keeps the original
 field values in JSON and returns an empty object if encoding fails.
 
 Use `Panel.editable_records(data, entry)` to add a single input field.
-`Panel.with_status(body, message, ok)` appends an escaped plain-text status
-line to a snapshot body, and `Panel.split_status(snapshot_text)` extracts
-`{ body, has_status, message, ok }` (returning `has_status: Bool.False` for
-older snapshots without a status line).
 For example, pass `{ label: "Draft", verb: "set", submit: "Save", limit: 120,
 value: draft }` as the entry. A host can display the label, current value
 and submit button from the `input` object and send `set` followed by a
 space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
-Run `roc test tests/package.roc` from the package folder with the pinned compiler. `tests/package.roc` currently exports only `[Consumer]` (90 `expect` assertions); `tests/CampaignSave0110z.roc` (3 `expect` assertions covering `Campaign`: `started`, `save_prev`, `undone`, and `score_text` across all four statuses) is present in `tests/` but is not currently wired into `tests/package.roc`.
+Run `roc test tests/package.roc` from the package folder with the pinned compiler.
 
 ## Settings and RunEnvelope
 

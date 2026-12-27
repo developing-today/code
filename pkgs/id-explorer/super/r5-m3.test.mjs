@@ -342,7 +342,7 @@ test('R5-M3 • fetchCabinetScores queries trust=all, aroundViewer=1, returns vi
   assert.equal(isPoolExcludedId('asteroids'), false)
 })
 
-test('R5-M3 • replay-viewer syncs eligible runs by default, preserves opt-outs, and excludes Pool', async () => {
+test('R5-M3 • replay-viewer consent defaults publicGraph=true for eligible apps and false for Pool/opt-out', async () => {
   assert.deepEqual(normalizeRunConsent({privateArchive: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: false}), {privateArchive: true, publicGraph: false})
@@ -353,11 +353,9 @@ test('R5-M3 • replay-viewer syncs eligible runs by default, preserves opt-outs
   assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true, defaultPublic: false}), {privateArchive: true, publicGraph: false})
 
-  // Existing enabled consent stays enabled; explicit opt-out stays private.
+  // defaultPrivate: false with publicEligible: true preserves saved publicGraph: true
   const savedStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: true}), setItem() {}}
   assert.deepEqual(readRunConsent({storage: savedStorage, defaultPrivate: false, publicEligible: true}), {privateArchive: true, publicGraph: true})
-  const legacyStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: false}), setItem() {}}
-  assert.deepEqual(readRunConsent({storage: legacyStorage, publicEligible: true}), {privateArchive: true, publicGraph: false})
   // undefined storage shim behaves identically to null
   const undefStorage = {getItem: () => undefined, setItem() {}}
   assert.deepEqual(readRunConsent({storage: undefStorage, defaultPrivate: true, publicEligible: true}), {privateArchive: true, publicGraph: true})
@@ -479,8 +477,7 @@ test('R5-M3 • static invariants: zero target=_blank, zero manual publish butto
   assert.doesNotMatch(scores, /book\.players\[idx\]\s*=/)
   assert.match(main, /const others=\(links\.length\?links:ids\)\.filter\(/)
   assert.match(profile, /res\.status===401 \|\| res\.status===403/)
-  const generation = /const cacheName='id-super-shell-(\d+)'/.exec(sw)
-  assert.ok(generation && Number(generation[1]) >= 50, 'Shell includes the chat dock layout fix')
+  assert.match(sw, /id-super-shell-44/)
   assert.match(rally, /api\.local\(preference\(\),true\)!==false/)
   assert.match(history, /api\.local\('history-cloud-'\+id,true\) !== false/)
   assert.match(hotel, /#panel\.game-view\.framed:not\(\.tools-open\) > header > :is\(h2, img, a\)/)
@@ -1074,7 +1071,7 @@ test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions
   const listenersSrc = extractBlock(
     playerSrc,
     'document.addEventListener("visibilitychange",()=>{',
-    'bindSessionFilters(document.body,',
+    'for (const tabBtn of document.querySelectorAll(',
   )
 
   const makeHarness = ({initialRecord = null, withGetRun = true, lifecycle = 'ended', runId = 'run-i4-1'} = {}) => {

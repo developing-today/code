@@ -8,17 +8,11 @@ The computer answers each of your shots in the same wind, then the wind changes.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Duel"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`; `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/artillery-wind"`):
+Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Duel"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`; `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/artillery-wind"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/artillery-wind-web.wasm`), `roc-stdio` (`stdio/main.roc`), plus gateway platforms `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:330-331` defines `wants = |_m| "{}"`)
+- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `{"v":1,"subscribe":[],"requests":[]}` from `wants`)
 - **Records & snapshots:** `records` emits `Record.completion` with fields `volley`, `round`, `closest`; `snapshot`/`restore` replay `AW1` input tapes (90 seeds, 3 difficulty levels, 2400-input budget)
-
-## Host ABI & Platform Contracts
-
-- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) wraps `Game.program` for `roc-stdio`.
-- **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `game/Game.roc:330-331` returns `"{}"` (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` in `app.toml`.
-- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument wrappers (exiting with status `2` on unexpected arguments) that delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Build and test
 
@@ -28,7 +22,6 @@ From the repository root (remote CI is the supported verification path; `game/Ga
 nix develop ./pkgs/id --command roc test pkgs/id/apps/artillery-wind/game/main.roc
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/web/build.sh
-node pkgs/id/apps/artillery-wind/test-web.mjs
 nix develop ./pkgs/id --command bash pkgs/id/apps/artillery-wind/stdio/build.sh
 ```
 

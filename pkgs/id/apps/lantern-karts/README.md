@@ -17,7 +17,7 @@ Choose between three AI rival personalities before a race with **V** (`rival`):
 | A      | w         | s        | a / d | x     |
 | B      | i         | k        | j / l | m     |
 
-Additional controls: **C** (`circuit`) switches circuits between races, **V** (`rival`) cycles AI rival personality, **T** (`hint`) shows a tactical hint at a priced hint-debt cost (cap 9, docking score/grade and surviving reset/next/restore), **P**/**Esc** toggles pause (freezing `time.tick`), **H**/**?** toggles the controls and legend overlay (also freezing `time.tick`), **N**/**Enter** advances to the next circuit after a finish, `quit` forfeits a live race (grade F), and **R**/**reset** returns to the grid (replaying a live/won race adds an attempt penalty; a loss eases it). The view's `Buttons: [...]` row lists verbatim lowercase commands live in the current state, alongside GOAL/DANGER/SCORE/GRADE lines; junk or inapplicable input is a loud `ERROR` with no state change (stray host ticks are exact no-ops outside a live race).
+Additional controls: **C** (`circuit`) switches circuits between races, **V** (`rival`) cycles AI rival personality, **T** (`hint`) shows a tactical hint, **P**/**Esc** toggles pause (freezing `time.tick`), **H**/**?** toggles the controls and legend overlay (also freezing `time.tick`), **N**/**Enter** advances to the next circuit after a finish, and **R**/**reset** returns to the grid.
 
 ## Mechanics
 
@@ -30,9 +30,11 @@ Additional controls: **C** (`circuit`) switches circuits between races, **V** (`
 - **#** triggers a skid unless shielded; crossing **~** in high gear/boost also skids outside the marked apex lane (`>`/`<`).
 - Emits adaptive `synthwave` MML music (`records.mml` / `records.music`, scaling tempo on Circuits 1–3 and final lap), JSON-escaped SFX cues (`records.audio_cues` / `records.cues`), and a declarative 11×10 scrolling dual-track scene (`records.scene`) for `scene-canvas.mjs`.
 
+For a quick classic draw, send **w** and **i** on Circuit 1 then advance 45 ticks (72/72 tie).
+
 ## Manifest and platforms
 
-`app.toml` declares `id = "lantern-karts"`, `name = "Lantern Karts"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web] mode = "adapter"` at route `/lantern-karts`.
+`app.toml` declares `id = "lantern-karts"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/lantern-karts`.
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface and input:** `default_surface = "text"`, `line_mode = true`
@@ -41,7 +43,7 @@ Additional controls: **C** (`circuit`) switches circuits between races, **V** (`
 
 ## Snapshots
 
-Supports both compact legacy `K1`/`K2` replay snapshots (default Circuit 1 races; a fresh snapshot is unchanged) and hardened JSON `{"v":1,...}` snapshots (multi-circuit, rival AI, pause, best score, cup wins, plus additive hint-debt/attempts/forfeited fields) with overflow-safe bounded `restore()`; older snapshots without the new fields restore with zero debt/attempts.
+Supports both compact legacy `K1`/`K2` replay snapshots (default Circuit 1 races) and hardened JSON `{"v":1,...}` snapshots (multi-circuit, rival AI, pause, best score, cup wins) with overflow-safe bounded `restore()`.
 
 ## Build and test
 
@@ -54,11 +56,4 @@ bash pkgs/id/apps/lantern-karts/web/build.sh
 bash pkgs/id/apps/lantern-karts/stdio/build.sh
 ```
 
-All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
-
-## Host ABI & Platform Contracts
-
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
-- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
-- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:975-994` (`wants` emits a v1 envelope subscribing to `time.tick:300` / `270` / `240` while racing and `"subscribe":[]` when idle, paused, showing help, or finished; covered by 45 inline `expect` tests).
-- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `game/Game.roc` passes 166 tests via `roc test`.

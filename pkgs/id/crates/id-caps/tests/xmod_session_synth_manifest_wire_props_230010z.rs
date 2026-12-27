@@ -10,7 +10,6 @@ use ed25519_dalek::SigningKey;
 use id_caps::cap_expr::{
     CAP_EXPR_SCHEMA_VERSION, CapExpr, CapOfferSet, CapRequirementsDoc, OptionalClause,
 };
-use id_caps::session_synth::SessionSynthError;
 use id_caps::session_synth::manifest::{
     StorageAccessMode, StorageScopeKind, StorageScopePolicy, WorldPreflightManifest,
 };
@@ -22,6 +21,7 @@ use id_caps::session_synth::synth::{
     synthesize_session_caps, verify_synthesis_symmetry,
 };
 use id_caps::session_synth::wire_serde::{CapOfferSetWire, CapRequirementsToml};
+use id_caps::session_synth::SessionSynthError;
 use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;
 

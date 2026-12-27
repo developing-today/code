@@ -187,7 +187,7 @@ provider, omit `[capabilities]` or write `request = []` in it. The parser
 accepts both forms without adding requests. An interface declaration describes
 how the app can be opened; it is not authority to read files, make network
 requests, or use hardware. If a later feature needs a provider, declare the
-request and handle refusal separately. A manifest request is not a grant. After changing any packaged app manifest, regenerate and commit the generated roster with `python3 -I pkgs/id/scripts/app_roster.py --write`; check it with `python3 -I pkgs/id/scripts/app_roster.py --check`. Main CI catches a missing roster update after merge, while PR checks are advisory.
+request and handle refusal separately. A manifest request is not a grant.
 For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, `MAX_LOC_WATCHES`, and refusal event shape, see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (web layout capability routes emit `"error": "cap_denied"` alongside `"cap_denied": true` on denials).
 
 ### Top-level `app.toml` sections accepted by `AppManifest`
@@ -375,7 +375,7 @@ The app lives under `examples/tutorials/`, not `apps/`, on purpose: `apps/` is t
 
 ### Step 1: write the app once, as a pure package
 
-`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes 14 modules — `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `RocList`, `RocNum`, `RocApart`, `Term`, `Ui`, `Line`, `Viewer`, and `Pointer` — with no platform attached. `core/App.roc` defines the model and exports two records of functions:
+`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes ten modules — `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`, and `Viewer` — with no platform attached. `core/App.roc` defines the model and exports two records of functions:
 
 - `App.program`, the eight entry points every Plaza-style platform requires (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; the table is in [Add a Roc guest app](add-a-guest.md)).
 - `App.stdio_program`, the three entry points `roc-stdio` requires: `init`, a two-argument `update` (no participant id on a single-user terminal), and an escape-free text `view`.

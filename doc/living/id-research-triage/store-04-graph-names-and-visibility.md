@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live GitHub issues (closed `#13880`, closed `#14037`, open `#21519`, `#21508`, `#5683`, `#14790`) and `pkgs/id/crates/id-core/src/boundary.rs:7`, `pkgs/id/crates/id-store/src/grant_authority.rs:27`, `pkgs/id/crates/id-store/src/graph_index.rs:442`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `6b927894a9`)**: Several items triaged above as unlanded have since landed in `pkgs/id/`:
->
-> - **`IDEA-0637` (Packet S4-A)**: Throttled, resumable expand-contract schema migration landed in `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (831 lines; `MigrationPlan`, `TickBudget`, `Phase`, `Watermark`, `ReadFrom`, `WriteRoute`, `#22947`) and `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (415 lines; `LensMigration`, `RoutedWrite`, `LensRecordError`, `#22023`).
-> - **`IDEA-0177` & `IDEA-0158` (Packet S4-B)**: Durable selective-sharing grant persistence landed in `pkgs/id/crates/id-store/src/grant_store.rs` (462 lines; `GrantStore`, `#14790` / `#22244`), and the shared boundary-enforcement surface adapter landed in `pkgs/id/crates/id-core/src/boundary_surfaces.rs` (969 lines; `Surface`, `FrameworkOutcome`, `EvidenceClass`, `DecisionLogEntry`, `SurfaceCheck`, `check_surface`, `#5683` step 6 / `#7787`). `IDEA-0161` (derived-visibility non-interference reader profiles) remains open.
-> - **`IDEA-0568` (`GraphIndex` path drift)**: The cited `pkgs/id/crates/id-store/src/graph_index.rs` file was refactored into `pkgs/id/crates/id-store/src/graph_index/mod.rs` (1,357 lines; `GraphReadSession`, `scan_type_time`, `scan_author_seq`, `scan_willow_3d`, `is_retracted`) and `pkgs/id/crates/id-store/src/graph_index/secondary.rs` (1,380 lines; secondary covering tables, incremental retractions, and Willow 3D prefix pruning).
-> - **Still open**: Packet S4-C (`IDEA-0179` private inbox mailbox profile) and Packet S4-D (`IDEA-0156`, `IDEA-0166`, `IDEA-0167`).
-
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                                         | Target Packet / Existing Issue / Reason                                                                                                                                                                         |
@@ -70,3 +63,15 @@
 - **Acceptance sketch**:
   1. Implement head-based backlink query projection and provenance-linked note-fork objects.
   2. Add local per-store friendly-name index with ambiguity ranking and cross-store fan-out resolution hook.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0029` | 2 | **Superseded / closed (`#13880`, `#14037` closed)** | Both the unifying epic `#13880` and core graph app `#14037` are now closed. |
+     | `IDEA-0156` | 3 | **Clustered -> Packet S4-D** | Backlinks as head-based projections (not stored data) and note forks as first-class graph objects with provenance. |
+     | `IDEA-0158` | 3 | **Clustered -> Packet S4-B** | Boundary design later steps (`#5683`): storage, subject evidence evaluation, and enforcement (`boundary.rs:7`). |
+     | `IDEA-0161` | 3 | **Clustered -> Packet S4-B** | Derived-visibility profiles per reader class (strict readers observe identical IDs/counts/cursors/rank when stores differ only by protected facts). |
+     | `IDEA-0166` | 3 | **Clustered -> Packet S4-D** | Friendly names v2 with cross-store fan-out (`#2259` lineage). |
+     | `IDEA-0167` | 3 | **Clustered -> Packet S4-D** | Friendly-name references resolved against a local per-store index with ranked candidates and explicit ambiguity rendering states. |
+     | `IDEA-0177` | 3 | **Clustered -> Packet S4-B** | Persist grants in the store layer (`grant_authority.rs:27` currently only reads; later slice of `#14790`). |
+     | `IDEA-0179` | 3 | **Clustered -> Packet S4-C** | Private inbox profile (mailbox authority bound to recipient/purpose/expiry/limits, deposit vs list/read separation, expiry clearing). |
+     | `IDEA-0568` | 1 | **Deduped -> open `#21519`** | `GraphIndex` retraction table and query integration are tracked in `#21519` (note: secondary covering tables `graph_type_time`, `graph_author_seq`, `graph_willow_3d` should be verified/included in `#21519`). |
+     | `IDEA-0637` | 3 | **Clustered -> Packet S4-A** | Throttled background expand-contract migration runner for multi-TB hubs (resumable watermark checkpoints, bounded `QuotaCap` IOPS, original v1 bytes preserved, instant rollback). |

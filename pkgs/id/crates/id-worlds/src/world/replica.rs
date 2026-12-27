@@ -698,7 +698,7 @@ pub fn serve_replica_with_admission(
 /// `restored`'s `world_id` or [`ReplicaCursor`], or if replay/spawn fails.
 pub fn serve_replica_with_status(
     restored: ReplicaRestore,
-    mut program: Box<dyn WorldProgram + 'static>,
+    mut program: Box<dyn WorldProgram>,
     admission_gate: Option<super::ReplicaAdmissionGate>,
     status: ReplicaStatus,
 ) -> Result<(WorldHandle, ReplicaCursor)> {

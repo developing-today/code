@@ -81,27 +81,6 @@ hosted bridge to exchange the same signed objects and agree on their heads,
 released events and fork outcomes. An account-level jurisdiction canary is
 separate, and the deployment gates above still apply.
 
-## Verify the storage boundaries without a Cloudflare account
-
-Use the repository's Fleet GitHub Actions runner against the exact checkout.
-These checks use synthetic fixtures and need Node 24, not credentials.
-
-    cd pkgs/id/hosted-worker
-    node --experimental-transform-types --test test/d1-bridge-ingest-parity.test.ts test/object-plane-r2.test.ts test/storage-contract.test.ts
-
-| Check | What it establishes | What it does not establish |
-| --- | --- | --- |
-| D1 journal | The D1 and Durable Object adapters agree on signed ingest decisions and canonical records when fed the same batches through SQLite-backed test bindings. | Cloudflare D1 replication, multi-region routing, or native-to-hosted synchronization. |
-| R2 object plane | A memory-backed R2 binding exercises the shared adapter contract, partition isolation, publish retry and delete audit events. | Account-level jurisdiction, live R2 availability, or the cost of transferring a real corpus. |
-| Storage contract | The shared DO/D1/Turso declarations and their pure limit, watermark and placement rules are tested together. | A live Turso connection or verification that any hosted route can select it today. |
-
-D1 journal rows and R2 blob bytes serve different roles, not interchangeable
-storage options. Do not move payloads or change placement on the strength
-of this run. Cross-host peer equivalence still needs a native peer and the
-hosted bridge to exchange the same signed objects and agree on their heads,
-released events and fork outcomes. An account-level jurisdiction canary is
-separate, and the deployment gates above still apply.
-
 ## What it would host, and for whom
 
 The hosted data plane for bound hosted-edition users. There is one `UserDO` Durable Object per `binding_id`, holding that user's:
@@ -232,7 +211,7 @@ The routes above are sized to cost the same whatever the size of the tenant's lo
 
 The front door reads the central tenancy registry once per request, at the same time as the migration directory when that is bound (#29653). It forwards a stamp of the row it routed on in `x-hosted-registry-stamp`. The UserDO trusts a stamp it has verified for up to 10 seconds. Otherwise it reads its own row and refuses a request routed on a stale one with `409 registry_stale` (#29658).
 
-Setting `REGISTRY_CACHE_TTL_MS` (milliseconds, at most an hour) lets the front door route data-plane requests with no body or with a declared `Content-Length` up to `REGISTRY_REPLAY_BODY_MAX` (1 MiB, `1024 * 1024` bytes) on a cached row (#29625, #30040); a cached-route request body is held in memory so the front door can drop the cached row and retry once on a fresh read if the UserDO answers `409 registry_stale`. Tenancy, publication, world-session and internal routes, bodies larger than 1 MiB, and bodies of unknown length still read fresh and stream. The front door marks cached-route forwards with `x-hosted-registry-cached: 1` (stripped from client requests), holding writes to `REGISTRY_WRITE_VERIFY_MAX_AGE_MS` (1 second) while reads and fresh-routed requests use `REGISTRY_VERIFY_MAX_AGE_MS` (10 seconds). For a tenant Worker, the front door caches the registry row only after the script's response carries `x-hosted-registry-verified: 1` (#30203); a tenant Worker's UserDO (which has no `TENANCY_DB` binding) verifies its central stamp via `TenantOpsDO` `GET /v1/tenant/registry-stamp`. A committed rebind drops the stamp in the binding's UserDO at once, so a new ID key takes effect on the next request. The cache is off unless the variable is set. Production sets it to 30 seconds in `wrangler.deploy.toml`.
+Setting `REGISTRY_CACHE_TTL_MS` (milliseconds, at most an hour) lets the front door route bodyless data-plane requests on a cached row. Tenancy, publication, world-session and internal routes, and every request with a body, still read fresh. When the UserDO refuses a cached row, the front door drops it and retries once on a fresh read. A changed row can be served for at most the UserDO's 10-second verify age. A committed rebind drops the stamp in the binding's UserDO at once, so a new ID key takes effect on the next request. The cache is off unless the variable is set. Production sets it to 30 seconds in `wrangler.deploy.toml`.
 
 ### Migration-control routes
 
@@ -262,7 +241,7 @@ Failure shapes:
 
 ## TenantOpsDO routes
 
-Implementation: `src/tenant-ops.ts` (E2 of the hosted-tenancy component, #12797), implementing the provisioning lifecycle of the tenancy design record §4 over the central tenancy DB's `tenant_db` row (schema baseline in `pkgs/id/hosted-worker/tenancy/`). One object per tenant, named by `binding_id`. Since #15481 the front door routes owner-scoped calls to it: it mints the owner actor from the authenticated binding on the internal headers (`x-tenancy-actor-role`, `x-tenancy-actor-id`, `x-tenancy-trigger`), and client-supplied actor headers are stripped, never trusted. Operator and platform actors are not minted at the front door (their auth story is #13710), so a step naming one of those actors refuses a front-door-routed call in the DO's own role check; every step refuses an actor §4 does not name for it. All routes are POST except the three GET reads (`/v1/tenant/state`, `/v1/tenant/registry-stamp`, and `/v1/tenant/identity-links`).
+Implementation: `src/tenant-ops.ts` (E2 of the hosted-tenancy component, #12797), implementing the provisioning lifecycle of the tenancy design record §4 over the central tenancy DB's `tenant_db` row (schema baseline in `pkgs/id/hosted-worker/tenancy/`). One object per tenant, named by `binding_id`. Since #15481 the front door routes owner-scoped calls to it: it mints the owner actor from the authenticated binding on the internal headers (`x-tenancy-actor-role`, `x-tenancy-actor-id`, `x-tenancy-trigger`), and client-supplied actor headers are stripped, never trusted. Operator and platform actors are not minted at the front door (their auth story is #13710), so a step naming one of those actors refuses a front-door-routed call in the DO's own role check; every step refuses an actor §4 does not name for it. All routes are POST except the state read.
 
 | Method | Path                               | Who (§4)                                       | Effect                                                                                                                                                                                                                                                                                                                                             |
 | ------ | ---------------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -277,7 +256,6 @@ Implementation: `src/tenant-ops.ts` (E2 of the hosted-tenancy component, #12797)
 | POST   | `/v1/tenant/delete`                | owner (initiate); owner or platform (complete) | Two-phase: initiation (from `export_only` only) revokes all credential metadata and opens the cooling-off window (`deleting`); completion after the window drops the database and writes the tombstone (`deleted`, row retained).                                                                                                                  |
 | POST   | `/v1/tenant/event-log/flip`        | platform                                       | Record `event_log: "d1"` residency in `TENANCY_DB` and the tenant row for an `active` or `suspended` `d1` tenant (idempotent once `"d1"`; refuses non-D1 tenants with `409 not_a_d1_tenant`).                                                                                                                                                       |
 | GET    | `/v1/tenant/state`                 | owner, operator, platform                      | The registry row. Answers in every state — suspension must not look like loss.                                                                                                                                                                                                                                                                     |
-| GET    | `/v1/tenant/registry-stamp`        | internal tenant Worker UserDO                  | Central registry stamp digest (`{stamp}`) for a tenant Worker's UserDO, which has no `TENANCY_DB` (#30203). Returns the stamp only when `x-tenant-database-id` matches the row's `tenant_database_id` (`null` otherwise); refuses front-door requests (`x-hosted-front-door: 1`) with `404 not_found` and an unbound `TENANCY_DB` with `503 tenancy_db_unavailable`. |
 | POST   | `/v1/tenant/credentials`           | owner                                          | E4 issuance (§4 step 6): mint a scoped, short-TTL credential for the caller's own active tenant. Answers `{credential_id, token, audience, scope, expires_at}`. The token is minted through the `TENANT_TOKEN_ISSUER` seam — the only seam that handles the opaque token value; unset, issuance fails closed (below) while revocation still works. |
 | POST   | `/v1/tenant/credentials/revoke`    | owner                                          | Revoke one of the caller's own credentials by its metadata handle. A credential id naming another tenant's row answers exactly like an unknown id.                                                                                                                                                                                                 |
 | GET    | `/v1/tenant/identity-links`        | owner                                          | List the account's identity links (H2).                                                                                                                                                                                                                                                                                                            |
@@ -354,31 +332,16 @@ Its Worker (`src/worker.ts`) exposes a `WorldObject` Durable Object (binding `WO
 
 The SQLite `journal` table is the source of truth. The hosted loader (`src/manifest.ts`) refuses a manifest with `portability=native`, and refuses a manifest declaring more than 64 MB of memory, up front.
 
-The `d1-journal-poc/` subfolder is a second, local-only D1 fit probe. It uses three placeholder database IDs (`DB`, `TENANT_A_DB`, and `TENANT_B_DB`) and always runs `--local`. Bindings `DB`, `TENANT_A_DB`, and `TENANT_B_DB` (D1):
+The `d1-journal-poc/` subfolder is a second, local-only D1 fit probe. It uses a placeholder database ID and always runs `--local`. Binding `DB` (D1):
 
-| Method | Path             | Purpose                                                                                                                                   |
-| ------ | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/health`        | Health check.                                                                                                                             |
-| POST   | `/append`        | Append a journal entry (`DB`).                                                                                                            |
-| GET    | `/snapshot`      | Read a snapshot (`DB`).                                                                                                                   |
-| GET    | `/tail`          | Read the journal tail (`DB`). Journal header version is `1`; entries include `created` and `caps_granted`. A D1 bookmark is not a stream cursor. |
-| POST   | `/tenant-append` | Append a per-tenant event (`?tenant=a\|b`, #15538 slice-3 binding-isolation seam over `TENANT_A_DB` / `TENANT_B_DB`).                     |
-| GET    | `/tenant-event`  | Read a per-tenant event (`?tenant=a\|b&author=<hex>&seq=<n>`; cross-tenant lookup returns `404`).                                         |
-| GET    | `/tenant-head`   | Read a per-tenant chain head (`?tenant=a\|b&author=<hex>`).                                                                               |
+| Method | Path        | Purpose                                                                                                                                   |
+| ------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/health`   | Health check.                                                                                                                             |
+| POST   | `/append`   | Append a journal entry.                                                                                                                   |
+| GET    | `/snapshot` | Read a snapshot.                                                                                                                          |
+| GET    | `/tail`     | Read the journal tail. Journal header version is `1`; entries include `created` and `caps_granted`. A D1 bookmark is not a stream cursor. |
 
 The two proofs of concept have their own chapters, which carry their full surfaces and results: [id-worker-poc: the World Durable Object proof of concept](worker-poc.md) and [id-d1-journal-poc: the D1 journal proof of concept](d1-journal-poc.md). A third Worker belongs to ID but is not part of the hosted edition at all: the production mail Worker covered in [The mail Worker API](mail-worker.md).
-
-## Hosted world author contract
-
-Do not use Worker storage availability as evidence of guest execution. These three paths have different contracts:
-
-| Path | What authors can rely on | What it does not promise |
-| --- | --- | --- |
-| Standard hosted front door | The Worker handles admission and can route session requests to a bound world service. Its [standard deployment manifest](https://github.com/developing-today/code/blob/8da8e7f7d6f4af6e65d2cf61f74f37dea2eb736e/pkgs/id/hosted-worker/wrangler.deploy.toml) does not bind `WORLD_SESSION_SERVICE`. Unconfigured session requests fail closed with `503 world_session_unavailable` after the request reaches that branch. | A deployed world VM, even when world blob storage is configured. |
-| Optional world session service | The front door forwards `/ws/world` and `/id/session` routes to the service and mints the caller context for it. Authors need a configured service and that service's runtime contract. | A session forwarding route does not execute a guest in the front-door Worker. |
-| Worker-isolate proof of concept | The [Plaza guest experiment](https://github.com/developing-today/code/blob/8da8e7f7d6f4af6e65d2cf61f74f37dea2eb736e/pkgs/id/worker-poc/README.md) admits a portable Wasm guest under its 64 MiB declared-memory limit and rejects `portability=native`. Its matched input traces include a cold start. | The compared state transitions do not establish native fuel-meter parity, arbitrary guest compatibility, production capacity or public guest execution. |
-
-For release decisions, qualify each intended runtime separately. Keep an exact guest revision, its manifest, a shared input trace and the resulting views, records and snapshot hashes. Report startup or execution-budget measurements separately from equality of state. Do not list standard hosted world execution as available until the actual session binding and guest run are verified.
 
 ## Worked example
 

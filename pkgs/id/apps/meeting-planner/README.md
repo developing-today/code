@@ -22,11 +22,11 @@ The first common slot in that example is 09:00 in Chicago and 14:00 in London. U
 ### Arcade Quarter (challenge mode)
 
 ```sh
-python3 planner.py arcade            # interactive, fresh shuffle; --seed N for a fixed one
+python3 planner.py arcade            # interactive; --seed N for a fixed shuffle
 python3 planner.py arcade --seed 1 --actions Z,H,R,Q   # scripted button presses
 ```
 
-Five escalating scheduling-puzzle rounds (more zones, longer meetings, more candidate starts, including a US/UK daylight-saving divergence week). Each round lists candidate starts with their local time in every zone; exactly one fits Monday–Friday, 09:00–17:00 everywhere for the full meeting, computed with the same working-hours logic as `plan`. The prompt never marks which start fits, and shows the goal, the danger, score and lives above a state-aware `Buttons:` row listing exactly the single-letter commands accepted right now (type one and press Enter; there are no hidden word commands). Press a start letter (`A`, `B`, …) to choose: a correct start scores 100 points plus 50 per round reached, a wrong start costs 25 points and one of three lives and is eliminated. `H` buys a hint that eliminates one wrong start for points (30, rising by round, per hint and per level; the score can go negative, and once only two starts remain, further hints are refused uncharged). `N` advances after solving a round, `R` restarts, `Q` quits; invalid buttons are reported and cost nothing. Solve all five rounds to win — a perfect run scores 1000 and grades S (A from 800, B from 600, C from 400, D from 0, F below 0, all reachable by spending on hints and wrong picks); lose all three lives and the game ends, revealing the fitting start and grading at best D, while quitting an unfinished run grades F. Restarting keeps the seed setup but reshuffles every round, so a revealed or memorised answer cannot be replayed; restarting after a win starts the next level with pricier hints.
+Five escalating scheduling-puzzle rounds (more zones, longer meetings, more candidate starts, including a US/UK daylight-saving divergence week). Each round lists candidate starts with their local time in every zone; exactly one fits Monday–Friday, 09:00–17:00 everywhere for the full meeting, computed with the same working-hours logic as `plan`. The prompt never marks which start fits. Press a letter button (`A`, `B`, …) to choose: a correct start scores 100 points plus 50 per round reached, a wrong start costs 25 points and one of three lives and is eliminated. `[H]` buys a hint that eliminates one wrong start for points (30, rising by round and per hint; the score can go negative, and a hint that would leave only the answer is refused uncharged). `[N]` advances after solving a round, `[R]` restarts, `[Q]` quits; invalid buttons are reported and cost nothing. Solve all five rounds to win; lose all three lives and the game ends, revealing the fitting start.
 
 ### Open a typed date selection
 
@@ -94,26 +94,3 @@ Run `python3 -m unittest -v` from the application directory on Fleet for the par
 | `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                               |
 | `resources.files`                     | `meeting.py`, `selection.py`                                                |
 | `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                      |
-
-## Scheduled CI coverage
-
-Scheduled CI exercises [`planner.py`](planner.py) and the browser suite in
-[`id-check.yml`](../../../../.github/workflows/id-check.yml) (scheduled daily at
-`41 8 * * *` UTC plus `workflow_dispatch`, tracked in
-[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)):
-
-- `guard` job (`timeout-minutes: 10`, runs on schedule and `workflow_dispatch`): runs `python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v`.
-- `app-browsers` job (`timeout-minutes: 60`, `workflow_dispatch` only): runs Playwright with [`../../e2e/meeting-planner.config.ts`](../../e2e/meeting-planner.config.ts).
-
-## Host ABI & Platform Contract
-
-- Declares `[program] kind = "local-service"` (`source = "planner.py"`) with
-  `[platforms] supported = []` in `app.toml`, explicitly opting out of the
-  world-pane mux's legacy `roc-world` fallback.
-- Exposes direct CLI (`plan`, `calendar`, `draft`, `portable`, `review`,
-  `prune-expired`, `serve`, `arcade`) and direct HTTP (`route = "/meeting-planner"`)
-  interfaces rather than a Roc Wasm or stdio guest module.
-- Distinct from the Wasm guest contracts in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1)
-  and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
-  (Web Wasm ABI v1).

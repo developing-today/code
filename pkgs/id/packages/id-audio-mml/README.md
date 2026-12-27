@@ -215,23 +215,8 @@ boundaries are rounded before subtraction.
 ## Exported Module Surface
 
 - **`Track`** (types: `Length`, `Tone`, `Token`, `NoteEvent`, `Timeline`, `Failure`): `lower`, `duration_ticks`, `max_tokens`, `is_empty`, `event_count`, `active_ticks`, `silence_ticks`, `midi_pitch`, `pitch_range` (`Empty`), `note_at_tick` (`Silent`), `transpose_up` (`OutOfRange`), `transpose_down` (`OutOfRange`).
-- **`Tempo`** (type: `Failure`): `ticks_per_beat` (`16`), `max_tick` (`12_288`), `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`, `beat_microseconds` (`U64 -> Try(U64, Failure)`), `measure_microseconds` (`U64, U64 -> Try(U64, Failure)`, returning `InvalidTempo` or `OutsideTrackLimit`).
+- **`Tempo`** (type: `Failure`): `at`, `span`, `is_valid_bpm`, `micros_per_quarter`, `micros_per_tick`, `beats_to_ticks`.
 - **`Source`** (types: `Failure`, `TempoFailure`, `Score`): `parse`, `parse_with_tempos`, `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`, `remaining_bytes`, `is_valid_bpm`, `is_valid_source`, `tempo_count`.
 - **`Midi`** (type: `Failure`): `encode`, `encode_with_tempos`, `ticks_per_quarter`, `header_size`, `max_ticks`, `max_events`, `is_valid_bpm`, `is_valid_smf`, `encoded_size`, `microseconds_per_quarter`, `vlq_len`, `track_data_size`.
-- **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`, `is_valid`, `change_count`, `constant`.
+- **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`.
 - **`Arrangement`** (types: `Failure`, `Direction`, `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`, `ClipScoreFailure`, `StretchScoreFailure`, `PitchBounds`): `repeat`, `repeat_with_tempos`, `max_repeats`, `transpose`, `transpose_headroom`, `stretch`, `stretch_with_tempos`, `max_stretch`, `concat`, `concat_with_tempos`, `clip`, `clip_with_tempos`, `retrograde`, `retrograde_with_tempos`, `is_silent`, `note_count`, `sounding_ticks`, `pitch_bounds`.
-
-## Testing
-
-Run with the repository-pinned Roc compiler on Fleet:
-
-```sh
-roc test pkgs/id/packages/id-audio-mml/tests/package.roc
-```
-
-`tests/package.roc` currently exports `[Consumer, ArrangementConsumer]`
-(`tests/Consumer.roc` with 52 `expect` assertions and
-`tests/ArrangementConsumer.roc` with 35 `expect` assertions). One additional
-on-disk test module — `tests/TempoMap0110z.roc` (6 `expect` assertions) — is
-present under `tests/` but is not yet exported by `tests/package.roc`, so
-`roc test` does not execute it until it is wired into `tests/package.roc`.

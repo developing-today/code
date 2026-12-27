@@ -193,13 +193,8 @@ pub fn render_default_home_html_with_doc(
         .and_then(Value::as_str)
         .unwrap_or("Simplicity is prerequisite for reliability.");
 
-    // The default-view artifact is optional on disk. Do not start a fetch
-    // for a missing fallback when serving a standalone ID binary.
-    let has_default_wasm = !zero_js_only && find_disk_web_wasm("default-view").is_some();
     let embed_pane_html = if zero_js_only {
         "<div id=\"child-pane-static\" data-containment=\"embed\">Embedded child pane (pure semantic fallback)</div>"
-    } else if !has_default_wasm {
-        r#"<roc-wasm-app id="child-embed-pane" app="default-view" session-id="sess-embed-default-view" caps="layout.self" mode="embed" data-containment="embed">Default view module is not installed.<noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"#
     } else {
         "<roc-wasm-app id=\"child-embed-pane\" app=\"default-view\" session-id=\"sess-embed-default-view\" caps=\"layout.self\" src=\"/static/default-view-web.wasm\" mode=\"embed\" data-containment=\"embed\"><noscript>Pure semantic fallback for embedded child pane.</noscript></roc-wasm-app>"
     };
@@ -262,14 +257,12 @@ function renderTabs() {
     list.innerHTML = '';
     for (const meta of trackedSessions.values()) {
       const desc = poolById.get(meta.session_id);
-      const count = (desc?.tickCount ?? meta.tick_count ?? 0) + meta.inputSteps;
+      const count = (desc?.tickCount ?? 0) + meta.inputSteps;
       const li = document.createElement('li');
       li.className = 'app-tab';
       li.setAttribute('data-session-id', meta.session_id);
       li.setAttribute('data-slot-id', meta.slot_id);
       li.textContent = `${meta.app_id} (${meta.session_id} #${count})`;
-      if (meta.status === 'faulted') li.textContent += ' — stopped after an error';
-      else if (meta.wasm_src === null) li.textContent += ' — unavailable';
       list.appendChild(li);
     }
   }
@@ -283,7 +276,7 @@ function updateBgBadge() {
   const bgTicksEl = document.getElementById('bg-ticks');
   const desc = getPoolDescriptor(BG_GAME_SID);
   if (bgTicksEl) {
-    bgTicksEl.textContent = String(desc?.tickCount ?? trackedSessions.get(BG_GAME_SID)?.tick_count ?? 0);
+    bgTicksEl.textContent = String(desc?.tickCount ?? 0);
   }
 }
 
@@ -316,8 +309,6 @@ async function mountRealSession({
     src: wasm_src,
     allowedCaps: caps,
   });
-  meta.status = status;
-  meta.wasm_src = wasm_src;
   if (!mounted.reused) {
     meta.mounts += 1;
   } else if (meta.mounts === 0) {
@@ -332,7 +323,7 @@ async function mountRealSession({
 
 function waitForChildEmbedReady() {
   const childEl = document.getElementById('child-embed-pane');
-  if (!childEl || !childEl.hasAttribute('src') || childEl.sessionState === 'ready') {
+  if (!childEl || childEl.sessionState === 'ready') {
     return Promise.resolve(true);
   }
   return new Promise((resolve) => {
@@ -347,11 +338,6 @@ const readyPromise = (async () => {
     const seeds = Array.isArray(initialSessionsPayload.sessions) ? initialSessionsPayload.sessions : [];
     for (const s of seeds) {
       if (pageUnloading) { return false; }
-      if (s.status === 'faulted' || s.wasm_src === null) {
-        // Retain the tab without claiming an unavailable app is running.
-        trackedSessions.set(s.session_id, { ...s, mounts: 0, inputSteps: 0 });
-        continue;
-      }
       await mountRealSession({
         session_id: s.session_id,
         slot_id: s.slot_id || '',
@@ -600,9 +586,9 @@ window.__idWasmHost = Object.freeze({
         slot_id: m.slot_id,
         app_id: m.app_id,
         inPool: defaultSessionPool.has(m.session_id),
-        status: d?.status ?? (m.status === 'faulted' ? 'faulted' : 'missing'),
-        tickCount: d?.tickCount ?? m.tick_count ?? 0,
-        counter: (d?.tickCount ?? m.tick_count ?? 0) + m.inputSteps,
+        status: d?.status ?? 'missing',
+        tickCount: d?.tickCount ?? 0,
+        counter: (d?.tickCount ?? 0) + m.inputSteps,
         restartCount: Math.max(0, m.mounts - 1),
         snapshot: defaultSessionPool.has(m.session_id) ? defaultSessionPool.getSnapshot(m.session_id) : null,
       };
@@ -626,21 +612,25 @@ window.__idWasmHost = Object.freeze({
         let pool_sessions: Vec<Value> = active_sessions
             .iter()
             .map(|s| {
-                let wasm_src = if s.status == SessionStatus::Faulted {
-                    None
-                } else if is_valid_wasm_app_slug(&s.app_id)
+                let wasm_src = if is_valid_wasm_app_slug(&s.app_id)
                     && find_disk_web_wasm(&s.app_id).is_some()
                 {
-                    Some(format!("/apps/{}-web.wasm", s.app_id))
+                    format!("/apps/{}-web.wasm", s.app_id)
                 } else {
-                    has_default_wasm.then(|| "/static/default-view-web.wasm".to_owned())
+                    "/static/default-view-web.wasm".to_owned()
+                };
+                let status_str = match s.status {
+                    SessionStatus::Foreground => "foreground",
+                    SessionStatus::Background => "background",
+                    SessionStatus::Detached => "detached",
+                    SessionStatus::Destroyed => "destroyed",
                 };
                 json!({
                     "session_id": s.session_id,
                     "slot_id": s.slot_id.as_deref().unwrap_or(""),
                     "app_id": s.app_id,
                     "wasm_src": wasm_src,
-                    "status": s.status,
+                    "status": status_str,
                     "tick_count": s.tick_count
                 })
             })

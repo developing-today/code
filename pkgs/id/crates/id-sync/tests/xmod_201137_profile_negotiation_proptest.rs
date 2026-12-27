@@ -6,10 +6,6 @@
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
 
-#[path = "support/property.rs"]
-mod property;
-use property::failed;
-
 use id_sync::profile_negotiation::{
     InterestScope, NegotiationConfig, ProfileSession, QosTier, SessionRole, SyncState, WireProfile,
 };
@@ -56,7 +52,7 @@ proptest! {
 
         // InterestScope canonical round-trip and Thin-profile Global refusal.
         let single = InterestScope::SingleRoom(room);
-        let encoded = single.encode_canonical().map_err(failed("encode scope"))?;
+        let encoded = single.encode_canonical().expect("encode scope");
         prop_assert_eq!(InterestScope::decode_canonical(&encoded), Ok(single.clone()));
         prop_assert!(single.validate_for_profile(WireProfile::Thin).is_ok());
         prop_assert!(InterestScope::Global.validate_for_profile(WireProfile::Thin).is_err());
@@ -68,25 +64,25 @@ proptest! {
             NegotiationConfig::for_profile(chosen),
             false,
         )
-        .map_err(failed("client session"))?;
+        .expect("client session");
         let mut server = ProfileSession::new(
             SessionRole::Responder,
             NegotiationConfig::server_all_profiles(),
             false,
         )
-        .map_err(failed("server session"))?;
+        .expect("server session");
 
         let hello_frame = client
             .start_hello(sender, Some(responder), ts, nonce)
-            .map_err(failed("start hello"))?;
-        let hello_bytes = hello_frame.encode().map_err(failed("encode hello"))?;
+            .expect("start hello");
+        let hello_bytes = hello_frame.encode().expect("encode hello");
         let (srv_sess, accept_frame) = server
             .accept_hello_bytes(&hello_bytes, responder, Some(sender), ts + 1)
-            .map_err(failed("accept hello"))?;
-        let accept_bytes = accept_frame.encode().map_err(failed("encode accept"))?;
+            .expect("accept hello");
+        let accept_bytes = accept_frame.encode().expect("encode accept");
         let cli_sess = client
             .handle_response_bytes(&accept_bytes)
-            .map_err(failed("handle accept"))?;
+            .expect("handle accept");
 
         prop_assert_eq!(cli_sess.profile(), chosen);
         prop_assert_eq!(srv_sess.profile(), chosen);
@@ -149,24 +145,24 @@ proptest! {
             NegotiationConfig::for_profile(WireProfile::Rich),
             false,
         )
-        .map_err(failed("rich client"))?;
+        .expect("rich client");
         let mut server = ProfileSession::new(
             SessionRole::Responder,
             NegotiationConfig::server_all_profiles(),
             false,
         )
-        .map_err(failed("server"))?;
+        .expect("server");
         let hello = client
             .start_hello(sender, Some(responder), 100, nonce)
-            .map_err(failed("hello"))?
+            .expect("hello")
             .encode()
-            .map_err(failed("encode hello"))?;
+            .expect("encode hello");
         let (srv_sess, accept) = server
             .accept_hello_bytes(&hello, responder, Some(sender), 101)
-            .map_err(failed("accept"))?;
+            .expect("accept");
         let cli_sess = client
-            .handle_response_bytes(&accept.encode().map_err(failed("encode accept"))?)
-            .map_err(failed("cli active"))?;
+            .handle_response_bytes(&accept.encode().expect("encode accept"))
+            .expect("cli active");
 
         let msg = RichMessage::Asset(asset);
         let frame = encode_rich_frame(
@@ -181,8 +177,8 @@ proptest! {
             Some(InterestScope::SingleRoom(room)),
             &msg,
         )
-        .map_err(failed("encode rich frame"))?;
-        let (_frame, _meta, decoded) = decode_rich_frame(&srv_sess, &frame).map_err(failed("decode rich frame"))?;
+        .expect("encode rich frame");
+        let (_frame, _meta, decoded) = decode_rich_frame(&srv_sess, &frame).expect("decode rich frame");
         prop_assert_eq!(decoded, msg);
     }
 
@@ -201,7 +197,7 @@ proptest! {
         consume in 1u64..100,
     ) {
         let max_window = initial.saturating_add(grant).saturating_add(1_000);
-        let mut fc = FlowController::new(stream_id, initial, max_window).map_err(failed("flow controller"))?;
+        let mut fc = FlowController::new(stream_id, initial, max_window).expect("flow controller");
         prop_assert_eq!(fc.available_credit(), initial);
         prop_assert!(!fc.is_paused());
 
@@ -210,11 +206,11 @@ proptest! {
             grant_bytes: grant,
             pause: false,
         })
-        .map_err(failed("apply credit"))?;
+        .expect("apply credit");
         prop_assert_eq!(fc.available_credit(), initial + grant);
         prop_assert_eq!(fc.total_granted(), initial + grant);
 
-        fc.try_consume(consume).map_err(failed("consume within credit"))?;
+        fc.try_consume(consume).expect("consume within credit");
         prop_assert_eq!(fc.total_consumed(), consume);
         prop_assert_eq!(fc.available_credit(), initial + grant - consume);
 
@@ -224,14 +220,14 @@ proptest! {
             grant_bytes: 0,
             pause: true,
         })
-        .map_err(failed("pause"))?;
+        .expect("pause");
         prop_assert!(fc.is_paused());
         prop_assert!(fc.try_consume(1).is_err());
 
         // GPU commit signing, tamper rejection, and monotonic ledger admission.
         let signing = SigningKey::from_bytes(&seed);
         let c1 = sign_gpu_commit(&signing, work_id, job_digest, output_digest, base_epoch, seq1, 500)
-            .map_err(failed("sign c1"))?;
+            .expect("sign c1");
         prop_assert!(verify_gpu_commit(&c1).is_ok());
 
         let mut tampered = c1.clone();
@@ -252,7 +248,7 @@ proptest! {
             seq1.saturating_add(step),
             501,
         )
-        .map_err(failed("sign c2"))?;
+        .expect("sign c2");
         prop_assert!(ledger.admit(&c2).is_ok());
     }
 }
