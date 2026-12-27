@@ -35,10 +35,12 @@ fn ephemeral_policy(ttl_ms: u64, grace_ms: u64) -> InstancePersistencePolicy {
 
 fn autosaved_policy() -> InstancePersistencePolicy {
     InstancePersistencePolicy::AutoSaved {
-        max_rolling_checkpoints: 4,
-        keep_milestones: true,
-        retain_replay: true,
+        autosave_every_ticks: 10,
         autosave_interval_ms: 5_000,
+        keep_latest_checkpoints: 4,
+        keep_replay: true,
+        backup_to_hosted: false,
+        retention_grace_ms: 500,
     }
 }
 
@@ -74,7 +76,7 @@ fn register_and_renew_enforce_liveness_vs_durability_separation() {
 
     // Renewing an Ephemeral lease succeeds; renewing durable policies must fail closed.
     let renewed = coord.renew_ephemeral_lease("eph-1", 10_000, 6_000).unwrap();
-    assert!(renewed.expires_at_mono_ms() >= 16_000);
+    assert!(renewed.deadline_mono_ms() >= 16_000);
     assert!(matches!(
         coord.renew_ephemeral_lease("auto-1", 10_000, 6_000),
         Err(CoordinatorError::Contract(_))
