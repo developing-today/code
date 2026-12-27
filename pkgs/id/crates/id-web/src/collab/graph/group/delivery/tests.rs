@@ -6,6 +6,8 @@ use serde_json::json;
 use super::*;
 use super::super::tests::{check, group, key, projection, root, setup, signer};
 
+mod history;
+
 fn fixture() -> Result<(GroupAuthority, Session, tempfile::TempDir)> {
     let (gate, mut session) = setup()?;
     session.initial_head.clone_from(&gate.descriptor.origin);

@@ -4,6 +4,21 @@
 //! from general group traffic. Membership controls travel independently
 //! through the authenticated group log.
 //!
+//! Rebuild with group::history::replay using the complete verified feed.
+//! AccessHistory::delivery computes the recipients and pinned record at
+//! this frontier. At join require the caller's account-bound device and
+//! exact roster. Rotate with DataScheme remove, then add_from_join for
+//! additions. When multiple changes occur, wait for all verified controls
+//! before delivering. Expiry and loss of clearance require rotation too.
+//! A sensitive group requires explicit encryption. A missing, stale or
+//! incompatible session is a hard refusal.
+//!
+//! An opaque relay checks Packet::decode and Packet::audit_at against
+//! retained tips before storing exact bytes. Apply Delivery::open with
+//! current authority before handing any frame to the editor. Persist new
+//! tips only after normal ordered acceptance. Creation of plaintext
+//! private-group checkpoints remains forbidden.
+//!
 //! The original signed operation header remains readable. A second author
 //! signature binds the exact DCGKA ciphertext bundle to that header. An
 //! opaque relay can audit both signatures and the claimed order. Only an
@@ -28,6 +43,7 @@ pub use sign::Position;
 const DOMAIN: &str = "id.collab.dcgka/v1";
 const MAX_PACKET: usize = 8 * MAX_FRAME_BYTES;
 const MAX_MESSAGES: usize = 64;
+const MAX_INDEX: u64 = (1 << 53) - 1;
 
 /// A single authorization frontier. Account keys are the device keys in
 /// this profile. A multi-device account must first resolve its device scope.
@@ -38,11 +54,22 @@ pub struct Delivery<'a> {
     audience: GroupView,
 }
 
+impl super::history::AccessHistory {
+    /// Resolve a fresh delivery from one independently verified document
+    /// history. The grant set, role projection and signed commitment must
+    /// come from the same replay.
+    pub fn delivery<'a>(
+        &'a self, opening: &'a Session, now: u64, cleared: impl Fn(&Key, &str) -> bool,
+    ) -> Result<Delivery<'a>> {
+        self.authority.delivery(&self.projection, opening, &self.current, now, cleared)
+    }
+}
+
 impl GroupAuthority {
     /// Calculate the exact set allowed to receive new keys. Never pass a
     /// remote roster or clearance claim here. A private document defaults
     /// to DataScheme v1. Other classifications opt in by signed policy.
-    pub fn delivery<'a>(
+    fn delivery<'a>(
         &'a self,
         groups: &Projection,
         opening: &'a Session,
@@ -219,6 +246,8 @@ fn check_header(bytes: &[u8], opening: &Session, batch: &Batch) -> Result<()> {
         && raw.payload_hash.context("missing commitment")?.to_hex() == batch.body_hash
         && u64::from(raw.payload_size) == batch.frame_bytes
         && (1..=1000).contains(&batch.steps)
+        && batch.sequence <= MAX_INDEX && opening.initial_version <= MAX_INDEX
+        && batch.base_version <= MAX_INDEX - batch.steps
         && batch.step_bytes >= batch.steps && batch.step_bytes < batch.frame_bytes
         && batch.frame_bytes <= u64::try_from(MAX_FRAME_BYTES)?
         && matches!(batch.classification.as_str(), "public" | "internal" | "private" | "sensitive")
