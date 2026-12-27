@@ -130,6 +130,7 @@ export function run({
   const assessmentRequired = occurrences.length > 0;
   const report = {
     version: 1, backend, seed, count, saved: saved.length, failures, corpusFailures, systemic,
+    candidateCount: systemic ? 0 : candidates.length,
     violations, timingsUs, corpusMs, generatedMs, generatedLimitMs, limits, budgetBreaches,
     // This is a signal for investigation, never an automatic diagnosis.
     corpusGrowthSuspected: budgetBreaches.corpus && !budgetBreaches.generated && !budgetBreaches.classes.length,
@@ -144,7 +145,7 @@ const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 function runCommit(env) {
   const dispatched = env.GITHUB_EVENT_NAME === "workflow_dispatch" && env.GITHUB_REF === "refs/heads/main";
   const pinned = dispatched ? env.PAYMENT_FUZZ_SIGNIFICANT_WIP : undefined;
-  const commit = env.PAYMENT_FUZZ_COMMIT ?? pinned ?? env.GITHUB_SHA;
+  const commit = env.PAYMENT_FUZZ_COMMIT ?? (pinned || env.GITHUB_SHA);
   return sha(commit) ? commit : null;
 }
 
@@ -172,7 +173,7 @@ export function saveCandidates(candidates, env = process.env) {
   const commit = runCommit(env);
   const wip = env.PAYMENT_FUZZ_SIGNIFICANT_WIP;
   const allowed = (env.GITHUB_EVENT_NAME === "push" && !wip) ||
-    (env.GITHUB_EVENT_NAME === "workflow_dispatch" && sha(wip) && wip === commit);
+    (env.GITHUB_EVENT_NAME === "workflow_dispatch" && commit === (wip || env.GITHUB_SHA));
   if (!allowed || !commit) return;
   const backend = candidates[0].backend;
   if (!candidates.every(row => row.backend === backend)) throw Error("mixed payment failure backends");

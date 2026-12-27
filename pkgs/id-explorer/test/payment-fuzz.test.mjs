@@ -190,13 +190,16 @@ test("oracle: persist per-occurrence measurements and gate promotion on the sour
   const failing = backend => run({ backend, corpus: [], count: 1, execute() { throw TypeError("private"); } });
   const { report, candidates } = failing("integrated");
   for (const env of [
+    { ...main, GITHUB_EVENT_NAME: "workflow_dispatch" },
     { ...main, GITHUB_EVENT_NAME: "pull_request" }, { ...main, GITHUB_REPOSITORY: "fork/code" },
     { ...main, GITHUB_REF: "refs/heads/wip" }, { ...main, PAYMENT_FUZZ_COMMIT: "malformed" },
     { ...wip, GITHUB_REF: "refs/heads/wip" }, { ...wip, PAYMENT_FUZZ_SIGNIFICANT_WIP: "true" },
     { ...wip, PAYMENT_FUZZ_SIGNIFICANT_WIP: tip }, { ...wip, GITHUB_EVENT_NAME: "pull_request_target" },
   ]) assert.equal(saveCandidates(candidates, env), undefined);
   for (const backend of backends) {
-    const file = saveCandidates(failing(backend).candidates, backend === "ledger" ? wip : main);
+    const manual = { ...main, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_SHA: commit };
+    const file = saveCandidates(failing(backend).candidates, backend === "ledger" ? wip :
+      backend === "integrated" ? manual : main);
     assert.equal(basename(file), "payment-failures-" + process.pid + "-" + backend + ".jsonl");
     const row = JSON.parse(readFileSync(file, "utf8"));
     assert.equal(row.commit, commit);

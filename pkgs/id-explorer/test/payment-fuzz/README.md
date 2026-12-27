@@ -93,3 +93,14 @@ Set `fixed` only after merge and verification. The publisher requires a
 merged PR and green replay at the main tip to record resolution. The
 original observation is never deleted. Corpus PRs require independent
 review and Fleet verification before a merge commit.
+
+For a budget or intermittent failure, dispatch the workflow on main with
+only `occurrence`, `classification` and `evidence`. The occurrence is
+`run/attempt/sha/backend/metric`. The assessment job verifies the failed
+matrix job in the original attempt, associates the human decision with its
+log link on #32587, and writes a job summary without running the simulation
+again. Choose `true-regression` for performance work, `budget-too-tight`
+for an explicit limits PR, `ci-unreliability` for CI or test repairs, or
+`worker-noise` for an isolated worker event with evidence. No default
+classification is accepted. Regular dispatches replay main and preserve
+new failures. Pending fixes can be linked while replay is still red.

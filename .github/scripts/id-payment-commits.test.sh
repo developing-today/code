@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export GITHUB_EVENT_PATH="$tmp/event" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
 export GITHUB_SHA=dddddddddddddddddddddddddddddddddddddddd
-other=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+other=ffffffffffffffffffffffffffffffffffffffff
 check() { bash "$here/id-payment-commits.sh"; }
 reject() { if "$@" >/dev/null 2>&1; then echo "Expected rejection"; exit 1; fi; }
 printf '{"commits":[{"id":"%s"},{"id":"%s"},{"id":"%s"}]}' "$other" "$GITHUB_SHA" "$other" >"$GITHUB_EVENT_PATH"

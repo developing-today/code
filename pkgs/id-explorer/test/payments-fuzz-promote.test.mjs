@@ -153,6 +153,16 @@ test("#32587 no automatic WIP publication, no symlinks or files outside the extr
   assert.equal(publish().added.length, 1);
 });
 
+test("#32587 manual verification of main records only the exact main SHA unless explicitly opted in", t => {
+  const { env, put, publish } = fixture(t);
+  env.GITHUB_EVENT_NAME = "workflow_dispatch";
+  env.PAYMENT_FUZZ_SIGNIFICANT_WIP = "";
+  put([failure()]);
+  assert.throws(() => publish());
+  env.GITHUB_SHA = first;
+  assert.equal(publish().added.length, 1);
+});
+
 test("#32587 publisher CLI writes only its trusted corpus and returns safe machine-readable IDs", t => {
   const { root, dir, env, put, read } = fixture(t);
   for (const module of ["promote.mjs", "generate.mjs", "integrated-cases.mjs"])

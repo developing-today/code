@@ -191,7 +191,7 @@ export function promote(directory, commit, { env = process.env, corpusPath = cor
     (!env.PAYMENT_FUZZ_COMMIT || commit === env.PAYMENT_FUZZ_COMMIT) &&
     ((env.GITHUB_EVENT_NAME === "push" && !env.PAYMENT_FUZZ_SIGNIFICANT_WIP &&
       commit === (env.PAYMENT_FUZZ_COMMIT ?? env.GITHUB_SHA)) ||
-     (env.GITHUB_EVENT_NAME === "workflow_dispatch" && commit === env.PAYMENT_FUZZ_SIGNIFICANT_WIP)));
+     (env.GITHUB_EVENT_NAME === "workflow_dispatch" && commit === (env.PAYMENT_FUZZ_SIGNIFICANT_WIP || env.GITHUB_SHA))));
   const dir = resolve(directory);
   check(realpathSync(dir) === dir && dir.startsWith(realpathSync(env.RUNNER_TEMP) + sep) &&
     !resolve(corpusPath).startsWith(dir + sep));

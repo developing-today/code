@@ -14,6 +14,21 @@ on:
       - ".github/scripts/id-payment-*.sh"
   workflow_dispatch:
     inputs:
+      occurrence:
+        description: "Assess only, using run/attempt/sha/backend/metric from the failure report"
+        type: string
+      classification:
+        description: "Human assessment of this occurrence"
+        type: choice
+        options:
+          - unclassified
+          - true-regression
+          - budget-too-tight
+          - ci-unreliability
+          - worker-noise
+      evidence:
+        description: "Measurements, reasoning and remedy for this occurrence"
+        type: string
       significant_wip:
         description: "Reviewed significant WIP commit (full SHA), from a main dispatch only"
         type: string
@@ -33,7 +48,7 @@ permissions:
 
 jobs:
   commits:
-    if: github.event.deleted != true
+    if: github.event.deleted != true && !inputs.occurrence
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
@@ -50,6 +65,30 @@ jobs:
           FIX_PR: ${{ inputs.fix_pr }}
           FIXED: ${{ inputs.fixed }}
         run: bash .github/scripts/id-payment-commits.sh >> "$GITHUB_OUTPUT"
+
+  assess:
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.occurrence &&
+      github.ref == 'refs/heads/main' && github.repository == 'developing-today/code'
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Record operator assessment against a specific failed job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OCCURRENCE: ${{ inputs.occurrence }}
+          CLASSIFICATION: ${{ inputs.classification }}
+          EVIDENCE: ${{ inputs.evidence }}
+          OTHER_ACTION: ${{ inputs.failure || inputs.fix_pr || inputs.significant_wip || inputs.fixed }}
+        run: bash .github/scripts/id-payment-assess.sh
 
   simulate:
     needs: commits

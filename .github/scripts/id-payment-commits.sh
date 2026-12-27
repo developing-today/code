@@ -8,7 +8,7 @@ if [[ $GITHUB_EVENT_NAME == push ]]; then
   # Some event deliveries omit the per-commit file lists. The workflow is
   # path-filtered, so include all pushed revisions and always test the tip.
   revisions=$(jq -ec --arg head "$GITHUB_SHA" '
-    [.commits[]?.id, $head] | unique |
+    reduce (.commits[]?.id, $head) as $id ([]; if index($id) == null then . + [$id] else . end) |
     if length > 256 or any(.[]; type != "string" or (test("^[a-f0-9]{40}$")|not))
       then error("invalid or oversized payment matrix") else . end
   ' "$GITHUB_EVENT_PATH")
