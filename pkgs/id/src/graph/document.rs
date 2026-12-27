@@ -57,7 +57,10 @@ pub fn read(
     source: &str,
     owner: Option<&str>,
     revision: Option<&str>,
+    note_owner: &str,
 ) -> Result<Vec<u8>> {
+    let key = id_groups::groups::log::key_from_hex(note_owner)?;
+    ensure!(id_core::hex::hex_encode(&key) == note_owner, "noncanonical note owner");
     let doc = if let Some(owner) = owner {
         let graph = GraphStore::open_read_only(root)?;
         let bindings = graph.names(owner, Some(source), None, None, None)?;
@@ -71,10 +74,7 @@ pub fn read(
     };
     let log = DocumentLog::open_existing(root.join(LOG_FILE))?;
     authorized(&log, &doc)?;
-    let (_, bytes) = match revision {
-        Some(pin) => log.snapshot(&doc, pin, "private")?,
-        None => log.latest(&doc, "private")?,
-    };
+    let (_, bytes) = log.verified_snapshot(&doc, revision, key, "private")?;
     Ok(bytes)
 }
 
@@ -82,7 +82,7 @@ pub fn read(
 mod tests {
     use super::*;
     use id_core::portable_graph::cid;
-    use id_store::collab_graph::snapshot_bytes;
+    use id_store::collab_graph::{snapshot_bytes, witness::NoteWitness};
     use serde_json::json;
 
     #[test]
@@ -95,39 +95,53 @@ mod tests {
         let after = json!({"type":"doc","content":[{"type":"paragraph","content":[
             {"type":"text","text":"late edit"}
         ]}]});
-        let make = |id: &str| Descriptor::new(
-            &id.repeat(32), "namespace", &cid(b"namespace"), "rich", &cid(b"build"), "private",
-        );
-        let first = make("11")?;
+        let author = p2panda_core::SigningKey::from_bytes(&[47; 32]);
+        let owner_key = *author.verifying_key().as_bytes();
+        let principal = id_core::hex::hex_encode(&owner_key);
+        let template = Descriptor::new(
+            &"11".repeat(32), "namespace", &cid(b"namespace"), "rich", &cid(b"build"), "private",
+        )?;
+        let (first, origin) = NoteWitness::create(&author, &template, &before, [7; 32])?;
         let doc = first.id()?;
         let owner = {
             let mut graph = GraphStore::open(root, 4096)?;
             let log = DocumentLog::open(root.join(LOG_FILE))?;
-            log.create(&first, &before)?;
+            log.save_verified(&first, &[], None, &before, &origin, owner_key, |d, s, bytes| {
+                ensure!(d == &first && s.head == first.origin && bytes == snapshot_bytes(&before)?);
+                Ok(())
+            })?;
             graph.bind_document(&log, &signer, path, &doc, &[], 10)?.owner
         };
-        let named = || read(root, path, Some(&owner), None);
+        let named = || read(root, path, Some(&owner), None, &principal);
         assert_eq!(named()?, snapshot_bytes(&before)?);
-        assert_eq!(named()?, read(root, &doc, None, None)?);
-        assert!(read(root, path, Some(&"00".repeat(32)), None).is_err());
-        assert!(read(root, &doc, None, Some(&"ff".repeat(32))).is_err());
+        assert_eq!(named()?, read(root, &doc, None, None, &principal)?);
+        assert!(read(root, path, Some(&"00".repeat(32)), None, &principal).is_err());
+        assert!(read(root, &doc, None, Some(&"ff".repeat(32)), &principal).is_err());
+        assert!(read(root, &doc, None, None, &owner).is_err());
         {
             let mut graph = GraphStore::open(root, 4096)?;
             let log = DocumentLog::open(root.join(LOG_FILE))?;
-            let second = make("22")?;
-            log.create(&second, &after)?;
+            let (second, evidence) = NoteWitness::create(&author, &template, &after, [8; 32])?;
+            log.save_verified(&second, &[], None, &after, &evidence, owner_key, |_, _, bytes| {
+                ensure!(bytes == snapshot_bytes(&after)?);
+                Ok(())
+            })?;
             graph.bind_document(&log, &signer, path, &second.id()?, &[], 20)?;
         }
         assert_eq!(named()?, snapshot_bytes(&after)?);
-        assert_eq!(read(root, &doc, None, None)?, snapshot_bytes(&before)?);
+        assert_eq!(read(root, &doc, None, None, &principal)?, snapshot_bytes(&before)?);
+        {
+            // A self-consistent raw snapshot is not an authenticated save.
+            let log = DocumentLog::open(root.join(LOG_FILE))?;
+            log.checkpoint(&doc, &"33".repeat(32), std::slice::from_ref(&first.origin), None, &after)?;
+        }
+        assert!(read(root, &doc, None, None, &principal).is_err());
+        assert_eq!(read(root, &doc, None, Some(&first.origin), &principal)?, snapshot_bytes(&before)?);
         {
             let log = DocumentLog::open(root.join(LOG_FILE))?;
-            for branch in ["33", "44"] {
-                log.checkpoint(&doc, &branch.repeat(32), std::slice::from_ref(&first.origin), None, &after)?;
-            }
+            log.checkpoint(&doc, &"44".repeat(32), std::slice::from_ref(&first.origin), None, &before)?;
         }
-        assert!(read(root, &doc, None, None).is_err());
-        assert_eq!(read(root, &doc, None, Some(&first.origin))?, snapshot_bytes(&before)?);
+        assert!(read(root, &doc, None, None, &principal).is_err());
         Ok(())
     }
 }

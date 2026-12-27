@@ -725,7 +725,7 @@ fn test_cli_parse_cat() {
 #[test]
 fn test_cli_parse_cat_graph_document() {
     let cli = parse_on_big_stack([
-        "id", "cat", "--document-store", "workspace", "--document-owner", "publisher",
+        "id", "cat", "--document-store", "workspace", "--document-key", "principal", "--document-owner", "publisher",
         "--document-head", "revision", "notes/work",
     ]);
     match cli.command {

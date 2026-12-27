@@ -6,24 +6,31 @@ use anyhow::Result;
 use ed25519_dalek::SigningKey;
 use id::graph::{GraphStore, document::LOG_FILE};
 use id_core::portable_graph::cid;
-use id_store::collab_graph::{Descriptor, DocumentLog, snapshot_bytes};
+use id_store::collab_graph::{Descriptor, DocumentLog, snapshot_bytes, witness::NoteWitness};
 use serde_json::json;
 
 #[test]
 fn cat_by_descriptor_and_signed_name() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
-    let doc = Descriptor::new(
+    let template = Descriptor::new(
         &"01".repeat(32), "namespace", &cid(b"test namespace"),
         "rich", &cid(b"editor build"), "private",
     )?;
-    let id = doc.id()?;
     let pm = json!({"type":"doc","content":[{"type":"paragraph","content":[
         {"type":"text","text":"draft \u{1f381}"}
     ]}]});
+    let author = p2panda_core::SigningKey::from_bytes(&[61; 32]);
+    let owner_key = *author.verifying_key().as_bytes();
+    let principal = id_core::hex::hex_encode(&owner_key);
+    let (doc, evidence) = NoteWitness::create(&author, &template, &pm, [9; 32])?;
+    let id = doc.id()?;
     let owner = {
         let log = DocumentLog::open(root.join(LOG_FILE))?;
-        log.create(&doc, &pm)?;
+        log.save_verified(&doc, &[], None, &pm, &evidence, owner_key, |_, _, bytes| {
+            anyhow::ensure!(bytes == snapshot_bytes(&pm)?);
+            Ok(())
+        })?;
         let key = SigningKey::from_bytes(&[8; 32]);
         GraphStore::open(root, 4096)?
             .bind_document(&log, &key, "drafts/team", &id, &[], 17)?
@@ -33,6 +40,7 @@ fn cat_by_descriptor_and_signed_name() -> Result<()> {
         Command::new(env!("CARGO_BIN_EXE_id"))
             .args(["cat", "--document-store"])
             .arg(root)
+            .args(["--document-key", &principal])
             .args(args)
             .output()
     };

@@ -1154,8 +1154,11 @@ pub enum Command {
     Cat {
         /// Read one verified ProseMirror checkpoint from an authorized local graph collection.
         /// Supply a descriptor ID, or a signed path with --document-owner.
-        #[arg(long, conflicts_with_all = ["stdin", "hash", "name_only", "no_relay"])]
+        #[arg(long, requires = "document_key", conflicts_with_all = ["stdin", "hash", "name_only", "no_relay"])]
         document_store: Option<PathBuf>,
+        /// Pinned public key of the note owner in this local collection.
+        #[arg(long, requires = "document_store")]
+        document_key: Option<String>,
         /// Exact signing public key for the bound document name.
         #[arg(long, requires = "document_store")]
         document_owner: Option<String>,
