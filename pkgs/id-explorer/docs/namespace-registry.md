@@ -44,3 +44,29 @@ primary receipt only for the configured ledger unit, operator and authority.
 The checkpoint adapter only accepts the unit's exact ledger path. The
 account receipt attests namespace assignment. Verification of the signed
 checkpoint and operator policy belongs to the ledger before binding.
+
+## Pre-registry accounts and names
+
+The two maintenance functions in `src/namespace-backfill.mjs` take the
+catalog's private `PublisherAccounts` instance. They have no HTTP entry
+point or automatic startup hook. Both reuse the existing account signer.
+A missing signer stops enrollment. Timestamps record the actual assignment
+of the primary, without inferring when an older account was created.
+
+* Call `backfillPrimaryNamespaces(accounts, limit)` until `done`. Each call
+  reads up to 32 rows (16 by default) from one account source. A private
+  checkpoint captures each source's last row number and upper bound. A
+  replay after interruption reuses the original signed receipts. Evidence
+  comes from registered passkeys, Google sign-ins, reciprocal ID links,
+  directly issued publisher tokens and unexpired sessions. No account
+  list or identity evidence leaves the catalog. A device key with no
+  remaining record has no central inventory. Its next verified sign-in
+  still enrolls it.
+* Call `backfillLegacyPrimary(accounts, env)` on the initialized names shard
+  until `done`. Pre-registry public name writes required the signed-in
+  account's own public ID. Each call projects at most one such owner as
+  unlisted and moves its existing bindings atomically, subject to the
+  original per-owner limit. The remaining public-ID rows are the work
+  queue. A failed batch leaves the old spelling readable and retryable.
+  Other public objects, private records and invited publisher IDs never
+  qualify an account for projection.
