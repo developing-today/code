@@ -455,6 +455,38 @@ test("Oracle: pure-mocked paired checkpoint/host_event transcripts verify synchr
   }
 });
 
+test("a graph replay request alone cannot authorize legacy historical signing or replication", async t => {
+  const bytes = buildMockEffectBricksWasmBytes("graph.get");
+  const buildSha256 = sha256HexSync(bytes);
+  const session = new RunSession({
+    runId: "old-graph", appId: "bricks", appVersion: "1", settings: { appVersion: "1" },
+    seed: 7n, buildSha256, startedAt: 1000, clock: () => 1010,
+    guest: await WebWasmApp.fromModule(new WebAssembly.Module(bytes), 7n, { buildSha256 }),
+    consent: { privateArchive: true, publicGraph: true },
+  });
+  session.start();
+  session.issueEffects(() => true)[0].resolve({ rows: [] });
+  session.end();
+  const { header, frames } = session.exportBundle();
+  delete frames.at(-1).payload.app_result;
+  const { env, published } = harness(t);
+  installHistory(env, archiveFixture(bytes));
+  const sign = t.mock.method(env, "signRunReceipt");
+  const get = t.mock.method(env.PACKAGES, "get");
+  const context = { owner, receivedAt: 1010 };
+  for (const acceptsArchive of [undefined, () => false, () => { throw Error("withheld"); }, () => true]) {
+    const result = await verifyScore({ header, frames }, env, { ...context, competition: { acceptsArchive } });
+    assert.equal(result.result.verified, false);
+  }
+  assert.equal(get.mock.callCount(), 1);
+  const competition = { acceptsArchive: () => true };
+  header.consent.replicate = true;
+  assert.equal((await verifyScore({ header, frames }, env, { ...context, competition })).result.verified, false);
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal(sign.mock.callCount(), 0);
+  assert.deepEqual(published, []);
+});
+
 // Build the immutable descriptor with the existing first-party release
 // collector. Only the private fixture supplies a fake storage binding.
 function archiveFixture(wasm = bytes, appVersion = "1", revision = "2".repeat(40)) {

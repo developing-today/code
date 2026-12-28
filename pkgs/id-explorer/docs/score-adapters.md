@@ -87,8 +87,10 @@ The verifier checks the archived descriptor bytes against the pinned hash
 and checks approval again across asynchronous boundaries. It never runs
 code downloaded at request time. This helper activates no live binding.
 
-Historical runs with external effect frames remain ineligible pending
-authoritative effect provenance. Existing signed receipts, board policy,
+Historical effects cannot produce a legacy receipt. Only a trusted private
+competition may request a graph-only simulation. It must separately check
+the recorded dependencies, eligibility and publication policy before it
+can issue its own receipt. Existing signed receipts, board policy,
 consent and witness rules stay separate. Approval to run a historical
 validator grants no authority to combine its scores with another version.
 
