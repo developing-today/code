@@ -97,6 +97,7 @@ proptest! {
         err_msg in proptest::option::of("[a-zA-Z0-9 _:-]{1,32}"),
         body_num in proptest::option::of(any::<i64>()),
     ) {
+        let req_is_list = matches!(req, ControlRequest::List);
         let encoded_req = serde_json::to_string(&req);
         prop_assert!(encoded_req.is_ok());
         if let Ok(json) = encoded_req {
@@ -111,7 +112,7 @@ proptest! {
             // deserialization does not apply `deny_unknown_fields` to unit
             // variants (there are no variant fields to check the extra key
             // against), so production accepts extra keys on `{"op":"list"}`.
-            if !matches!(req, ControlRequest::List) {
+            if !req_is_list {
                 if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&json) {
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("unexpected_extra".to_owned(), serde_json::json!(true));
