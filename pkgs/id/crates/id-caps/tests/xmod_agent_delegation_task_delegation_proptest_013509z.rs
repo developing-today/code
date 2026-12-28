@@ -58,7 +58,7 @@ proptest! {
         prop_assert!(bound.is_ok());
         if let Ok(binding) = bound {
             prop_assert!(binding.verify_signature().is_ok());
-            prop_assert_eq!(binding.world, world);
+            prop_assert_eq!(binding.world, world.clone());
             prop_assert_eq!(binding.role, role_name);
         }
 
@@ -156,7 +156,7 @@ proptest! {
         agent_seed in any::<[u8; 32]>(),
     ) {
         let board = delegation_board(&board_name);
-        prop_assert_eq!(board.name, board_name);
+        prop_assert_eq!(board.name.clone(), board_name);
         let expected_states: Vec<String> = DELEGATION_STATES.iter().map(|s| (*s).to_owned()).collect();
         prop_assert_eq!(board.states, expected_states);
         prop_assert_eq!(board.closing_states, vec!["done".to_owned()]);
