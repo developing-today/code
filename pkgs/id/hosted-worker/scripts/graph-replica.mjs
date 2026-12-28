@@ -25,7 +25,17 @@ export function hostedGraphReplica({ origin, editorOrigin, issue, ca }) {
   return async function connect(signal) {
     if (!(signal instanceof AbortSignal) || signal.aborted) throw unavailable();
     let grant;
-    try { grant = await issue(signal); } catch { throw unavailable(); }
+    const pending = Promise.withResolvers();
+    const cancel = () => pending.reject(unavailable());
+    signal.addEventListener("abort", cancel, { once: true });
+    const deadline = setTimeout(cancel, lifetime);
+    try {
+      grant = await Promise.race([pending.promise, Promise.resolve().then(() => issue(signal))]);
+    } catch { throw unavailable(); }
+    finally {
+      clearTimeout(deadline);
+      signal.removeEventListener("abort", cancel);
+    }
     const { bearer, pair, target, signal: membership } = grant ?? {};
     const current = () => {
       try {

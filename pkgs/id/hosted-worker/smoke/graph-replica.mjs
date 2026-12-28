@@ -129,3 +129,13 @@ test("native replica refuses unpinned origins and stale grants", async () => {
   const connect = hostedGraphReplica({ origin, editorOrigin, issue });
   await assert.rejects(connect(controller.signal), /connection unavailable/);
 });
+
+test("closing the editor stops an outstanding grant request", { timeout: 2000 }, async () => {
+  const start = Promise.withResolvers(), controller = new AbortController();
+  const connect = hostedGraphReplica({ origin: "https://example.invalid", editorOrigin,
+    issue: () => { start.resolve(); return new Promise(() => {}); } });
+  const attempt = connect(controller.signal);
+  await start.promise;
+  controller.abort();
+  await assert.rejects(attempt, /connection unavailable/);
+});
