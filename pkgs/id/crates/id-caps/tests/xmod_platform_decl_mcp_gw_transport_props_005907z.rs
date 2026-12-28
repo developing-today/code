@@ -110,7 +110,7 @@ proptest! {
         // Forward-only epoch rule: equal epoch is refused; strictly lower previous epoch passes.
         let same_epoch = signed.verify_and_validate(Some(epoch));
         prop_assert_eq!(
-            same_epoch,
+            same_epoch.clone(),
             Err(PlatformRefusal::EpochNotForward {
                 previous: epoch,
                 offered: epoch,
@@ -129,7 +129,7 @@ proptest! {
             *slot ^= 0x01;
         }
         let sig_res = tampered.verify_signature();
-        prop_assert_eq!(sig_res, Err(PlatformRefusal::BadSignature));
+        prop_assert_eq!(sig_res.clone(), Err(PlatformRefusal::BadSignature));
         if let Err(ref refusal) = sig_res {
             prop_assert_eq!(refusal.code(), "bad_signature");
         }
