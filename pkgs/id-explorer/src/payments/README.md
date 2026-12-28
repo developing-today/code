@@ -80,3 +80,52 @@ factory. It exercises the public contract of the internal handle. The
 reference backend fixture uses isolated workerd SQLite Durable Objects,
 D1 and R2. Separate checks inject a journal failure and compare generated
 ordered postings against a small integer model.
+
+## Private checkout alarms
+
+A dedicated purchase object opens `await scheduledPurchases(storage, options,
+{ since, interval, limit })` from `purchase-alarm.mjs` before serving requests.
+Use the same private SQL storage for the method adapter and purchase journal.
+Pass the resulting projection to the provisional ledger and forward the
+object's alarm to `host.alarm()`. Keep that alarm separate from the currency
+ledger's checkpoint alarm. No binding, route or provider is enabled here.
+
+Set `since` to a trusted UTC report watermark in whole seconds. A saved
+cursor wins on restart. Each wake reserves the next wake and checks one
+configured method in rotation, with at most one report and `limit` receipt
+checks. The defaults are one minute and eight checks. Size the interval
+and limit for the method windows and volume. A report only points to work.
+The authenticated status query remains decisive, and a background check
+cannot capture an approved order. Failed checks rejoin the durable queue.
+
+## Trusted wallet integration
+
+`privateCheckout` in `private-checkout.mjs` opens the alarm-backed host.
+It requires a fixed HTTPS origin, a trusted PublisherAccounts instance and
+a synchronous lookup from a direct principal to its verified wallet key.
+The caller supplies the same registered units, verified policy, private
+method adapters, catalog and signing callbacks as `purchaseHost`. Use
+`createSteamMethod` with an operator-supplied transport and verified
+account link. There is no implicit network transport or key lookup.
+
+The trusted wallet calls `mountPrivateCheckout` from `checkout-client.mjs`
+with the authenticated buyer key, selected offer, trusted method metadata
+and wallet approval callback. For a return, supply only the purchase ID in
+place of the offer. The wallet refetches the signed terms from the private
+session. Navigation and reload cannot authorize capture. The buyer must
+explicitly confirm return, and the adapter checks the live wallet again
+before finalizing. Background reconciliation remains independent of login.
+
+The same-origin POST handler at `/private/purchases` is private to this
+composition. Keep it outside public routing and guest capabilities. Run
+`node test/purchase-view-browser.mjs` for the browser round trip through
+the private handler and simulated publisher transport.
+
+Opt in to wallet balance display with `balances: true` on the trusted
+client and a private `balanceToken` resolver on the host. The host reads
+both ordinary accounts through the currency library with independent
+account grants. Registry labels, unit IDs, freeze status and available
+and held amounts stay separate for each currency. The host rechecks
+both grants and registry heads before returning either result. Hiding
+or refreshing the wallet clears the display. No purchase action runs
+during a balance read.
