@@ -88,6 +88,8 @@ jobs:
     needs: select-checks
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      cargo_ok: ${{ steps.verify_cargo.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -103,6 +105,7 @@ jobs:
             cores = 0
 
       - name: Verify Cargo workspace manifest before full compilation
+        id: verify_cargo
         run: |
           set -euo pipefail
           cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
@@ -131,13 +134,14 @@ jobs:
 
       - name: Warm shared id-web-unchecked derivation into magic-nix-cache
         if: contains(needs.select-checks.outputs.checks, 'nixos-')
+        timeout-minutes: 30
         continue-on-error: true
         run: nix build "./pkgs/id#packages.x86_64-linux.id-web-unchecked" --no-link -L
 
   check:
     name: "heavy: ${{ matrix.check }}"
     needs: [select-checks, warmup]
-    if: "!cancelled() && needs.select-checks.result == 'success' && needs.warmup.result == 'success'"
+    if: "!cancelled() && needs.select-checks.result == 'success' && needs.warmup.outputs.cargo_ok == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
