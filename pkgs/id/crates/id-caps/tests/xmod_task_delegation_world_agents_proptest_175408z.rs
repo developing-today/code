@@ -168,12 +168,13 @@ proptest! {
 
                 // Non-owner cannot call owner_release.
                 let non_owner_release =
-                    delegation.owner_release(&mut surfaces, &actor, BOARD, item_id, "cleanup", NOW + 1);
+                    delegation.owner_release(&mut surfaces, &registry, &actor, BOARD, item_id, "cleanup", NOW + 1);
                 prop_assert_eq!(non_owner_release, Err(DelegationError::NotOwner));
 
                 // Owner cannot release with a blank reason.
                 let bad_reason = delegation.owner_release(
                     &mut surfaces,
+                    &registry,
                     &SurfaceActor::owner("owner"),
                     BOARD,
                     item_id,
