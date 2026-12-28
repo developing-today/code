@@ -92,7 +92,7 @@ async function exercise() {
   // cleanup script, so reload exercises the actual committed recovery path.
   const page = await browser.newPage({ viewport: { width: 1363, height: 900 },
     ...(published && { serviceWorkers: "block" }) });
-  if (published) await page.routeWebSocket("**/*", socket => socket.close());
+  if (published) await page.context().routeWebSocket("**/*", socket => socket.close());
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -100,7 +100,7 @@ async function exercise() {
     if (message.type() === "error") errors.push("console · " + message.text());
   });
   await page.context().route("**/*", async route => {
-    const url = route.request().url();
+    const url = new URL(route.request().url());
     try {
       if (published) {
         const path = url.pathname;
@@ -124,7 +124,8 @@ async function exercise() {
         body: Buffer.from(await response.arrayBuffer()),
       });
     } catch (error) {
-      errors.push(url + " · " + error.message);
+      errors.push(url.pathname + " · " + error.message);
+      if (published) console.error(url.pathname, error.message);
       await route.abort();
     }
   });
