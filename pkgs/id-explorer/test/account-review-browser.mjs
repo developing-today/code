@@ -65,7 +65,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
   const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
-    "contact", "moderate", "decide", "review", "reviews", "administration"]);
+    "contact", "moderate", "decide", "review", "reviews", "administration", "logReview"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
   async function surface(user, app, path, mobile = false, beforeRead = async () => {}) {
@@ -739,6 +739,85 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       assert.equal(text.includes(hidden), false);
     assert.equal((await send(a, "notices")).length, 1);
     await Promise.all([pm.close(), id.close(), owner.close()]);
+  });
+  await t.test("merged case privacy and repeat-filer findings share signed PM and ID state", async () => {
+    const filer = await login(await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]));
+    const file = async (...ids) => send(filer, "file", await submit(filer,
+      note(filer, "T4", ids.map(n => ({ ...object, id: proof(n) })))));
+    assert.ok((await file(77, 161)).id);
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    const preview = page => page.getByRole("region", { name: "Public log preview" });
+    async function open(page) {
+      await button(card(page, "Content report").first(), "Review report").click();
+      await ready(page);
+      assert.ok((await page.locator(".byline").innerText()).includes(filer.actor));
+    }
+    async function find(page, rationale) {
+      const decision = page.getByRole("combobox", { name: "Decision", exact: true });
+      await decision.selectOption("finding");
+      await page.getByLabel("Rationale").selectOption(rationale);
+      await page.getByLabel("Private reason").fill("Private finding note");
+      await button(page, "Sign filer finding").click();
+      await status(page, "Filer finding recorded.");
+      assert.equal(await decision.locator('option[value="finding"]').count(), 0);
+    }
+    await open(pm);
+    await pm.getByRole("combobox", { name: "Target", exact: true }).selectOption("1");
+    await find(pm, "bad-faith");
+    assert.deepEqual((await send(operator, "inspect", { target: proof(161) })).takedowns, []);
+    assert.ok((await send(operator, "inspect", { target: proof(77) })).takedowns.length);
+    await open(id);
+    for (const page of [pm, id]) {
+      await button(page, "Review case log").click();
+      await ready(page);
+      const visible = await preview(page).innerText();
+      assert.ok(visible.includes("target-account") && visible.includes(proof(77)) && visible.includes(proof(161)));
+      for (const secret of [filer.actor, a.actor, b.actor, "Private finding note"]) assert.equal(visible.includes(secret), false);
+      await page.getByText("Additional disclosure", { exact: true }).click();
+      for (const option of ["Publish reporter identity", "Publish target spelling"])
+        assert.equal(await button(page, option).isDisabled(), true);
+      await assertFits(page);
+    }
+    const action = "Anonymize target usernames";
+    const signed = signatures.length;
+    await button(pm, action).click();
+    await status(pm, "Give a reason");
+    assert.equal(signatures.length, signed);
+    await pm.getByLabel("Reason for privacy change").fill("Owner requested privacy");
+    await button(pm, action).click();
+    await status(pm, "Case privacy decision recorded.");
+    assert.equal((await preview(pm).innerText()).includes("target-account"), false);
+    await id.getByLabel("Reason for privacy change").fill("Outdated screen");
+    await button(id, action).tap();
+    await status(id, "Could not confirm");
+    await button(id, "Refresh").tap();
+    await ready(id);
+    await open(id);
+    await button(id, "Review case log").tap();
+    await ready(id);
+    const redacted = await preview(id).innerText();
+    assert.ok(redacted.includes("anonymize") && redacted.includes(proof(161)));
+    assert.equal(redacted.includes("target-account"), false);
+    assert.equal(redacted.includes("Owner requested privacy"), false);
+    await id.getByLabel("Reason for privacy change").fill("Authorized restoration");
+    await button(id, "Restore target usernames").tap();
+    await status(id, "Case privacy decision recorded.");
+    assert.ok((await preview(id).innerText()).includes("target-account"));
+    assert.ok((await file(162)).id);
+    assert.deepEqual((await send(operator, "inspect", { target: proof(162) })).takedowns, []);
+    await button(id, "Refresh").tap();
+    await ready(id);
+    await open(id);
+    await find(id, "not-substantiated");
+    assert.ok((await file(163)).id);
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    await button(pm, "Screen filing").first().click();
+    await ready(pm);
+    assert.equal(await button(pm, "Review case log").count(), 0);
+    assert.ok((await pm.locator(".byline").innerText()).includes(filer.actor));
+    await Promise.all([pm.close(), id.close()]);
   });
   assert.deepEqual(errors, []);
 });

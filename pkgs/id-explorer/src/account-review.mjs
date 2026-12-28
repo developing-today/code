@@ -1,6 +1,7 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { caseReview } from "./account-case-review.mjs";
 import { showOutbox } from "./account-notice-outbox.mjs";
 import { showCounters } from "./account-counter-review.mjs";
 
@@ -187,6 +188,8 @@ export function mountAccountReview(root, { app, host, signal }) {
     const decision = select(held ? [["accept", "Approve for review"], ["reject", "Reject screening"]] :
       [["grant", "Grant takedown"], ["suspended", "Suspend"], ["annotated", "Annotate"], ["clear", "Clear restriction"]]);
     const rationale = select([["", "Choose a rationale"], ...reasons]), note = element("textarea");
+    if (!held && !Array.from(decisions.values()).some(row => row.signed.event.operation === "find-bad-faith"))
+      decision.add(new Option("Record a finding against the filer", "finding"));
     decision.add(new Option("Choose a decision", ""), 0);
     decision.value = "";
     decision.required = rationale.required = true;
@@ -200,7 +203,20 @@ export function mountAccountReview(root, { app, host, signal }) {
     rule.append(labelled("Private reason", note));
     const apply = element("button", "Sign decision", "accent");
     apply.type = "button";
-    rule.append(apply);
+    const warning = element("p", "This clears the selected item and records one finding against the filer. " +
+      "Future reports may skip annotation or require operator screening.");
+    warning.hidden = true;
+    decision.addEventListener("change", () => {
+      const finding = decision.value === "finding";
+      if (warning.hidden === !finding) return;
+      warning.hidden = !finding;
+      apply.textContent = finding ? "Sign filer finding" : "Sign decision";
+      const options = finding ? [["bad-faith", "Bad faith"], ["not-substantiated", "Not substantiated"]] : reasons;
+      rationale.replaceChildren(new Option("Choose a rationale", ""),
+        ...options.map(([value, text]) => new Option(text, value)));
+      note.value = "";
+    });
+    rule.append(warning, apply);
     rule.addEventListener("submit", event => event.preventDefault());
     apply.addEventListener("click", event => {
       if (!event.isTrusted || !rule.reportValidity() || !note.value.trim()) return;
@@ -211,13 +227,14 @@ export function mountAccountReview(root, { app, host, signal }) {
           await refresh();
           return "Screening decision recorded.";
         }
-        const grant = decision.value === "grant";
-        await commit("decide", grant ? "grant-takedown" : "decide-takedown", {
+        const grant = decision.value === "grant", finding = decision.value === "finding";
+        const operation = finding ? "find-bad-faith" : grant ? "grant-takedown" : "decide-takedown";
+        await commit("decide", operation, {
           filing: row.id, item: index, prior: latest.get(index)?.id ?? null,
-          rationale: rationale.value, reason, state: grant ? "suspended" : decision.value,
+          rationale: rationale.value, reason, state: finding ? "clear" : grant ? "suspended" : decision.value,
         });
         await review(item);
-        return "Decision recorded.";
+        return finding ? "Filer finding recorded." : "Decision recorded.";
       });
     });
     // A later ruling never cancels an unsent notice for an earlier
@@ -255,6 +272,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     selected();
     target.addEventListener("change", selected);
     detail.append(outbox, rule);
+    if (!held) detail.append(caseReview(item.caseId, { element, labelled, button, call, commit }));
     requestAnimationFrame(() => { if (!signal.aborted) heading.focus(); });
   }
 

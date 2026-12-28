@@ -197,6 +197,7 @@ export async function fixture(t) {
             else if (op === "unfollowable") this.unfollowable = value;
             else if (op === "pending") return Response.json(await this.intake.pending(request, value));
             else if (op === "moderate") return Response.json(await this.intake.moderate(request, value));
+            else if (op === "logReview") return Response.json(await this.intake.logReview(request, value));
             else if (op === "log") return Response.json(this.intake.publicLog(value));
             else if (op === "review") return Response.json(await this.intake.review(request, value));
             else if (op === "reviews") return Response.json(await this.intake.reviews(request, value.id, value.page));
