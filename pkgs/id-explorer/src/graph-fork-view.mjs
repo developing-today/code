@@ -109,6 +109,14 @@ function diff(left, right) {
   return node;
 }
 
+// A pair of independently authorized roots need not be related by a fork.
+export function revisionComparison(left, right) {
+  check(tiers.includes(left.classification) && tiers.includes(right.classification));
+  const panel = el("div", null, "gf");
+  panel.append(el("style", css), diff(verify(left), verify(right)));
+  return panel;
+}
+
 const css = `
 .gf {--ink:#193333;--teal:#08635e;--rule:#d5ded9;font:14px/1.5 system-ui,sans-serif;color:var(--ink);
   background:#f5f7f5;border:1px solid var(--rule);border-radius:14px;overflow-wrap:anywhere;container-type:inline-size}
