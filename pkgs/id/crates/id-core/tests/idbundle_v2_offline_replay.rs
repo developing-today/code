@@ -230,12 +230,12 @@ fn bagit_companion_round_trip_and_tamper_detection_on_payload_and_tag_files() {
     std::fs::write(data_dir.join("bundle.idb2"), b"idbundle-v2-payload-bytes").unwrap();
 
     let report = write_bagit_companion(dir.path()).unwrap();
-    assert_eq!(report.payload_files, 1);
+    assert_eq!(report.payload_file_count, 1);
     assert!(dir.path().join(BAGIT_TXT_NAME).exists());
     assert!(dir.path().join(BAGIT_MANIFEST_BLAKE3_NAME).exists());
 
     let verified = verify_bagit_companion(dir.path()).unwrap();
-    assert_eq!(verified.payload_files, 1);
+    assert_eq!(verified.payload_file_count, 1);
 
     // Tamper with payload file => BagIt verification fails closed.
     std::fs::write(data_dir.join("bundle.idb2"), b"tampered-payload-bytes!!").unwrap();
