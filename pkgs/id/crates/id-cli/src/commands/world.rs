@@ -1194,16 +1194,16 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     // frame channel carries client frames verbatim, so admission
                     // still requires expected module identity (`require_expected_module: true`).
                     // Query `info` on the opened stream when no module was given.
-                    join_over_ssh(
-                        &node,
+                    join_over_ssh(SshJoinRequest {
+                        target: &node,
                         ssh_host_key,
-                        world.as_deref(),
+                        world: world.as_deref(),
                         after,
                         given,
                         command_mode,
                         json,
-                        &capability,
-                    )
+                        capability: &capability,
+                    })
                     .await
                 }
             }
@@ -1330,19 +1330,31 @@ fn fork_world_on_disk(
     }
 }
 
-/// `id world join --via ssh`: the frame session over an SSH exec channel.
-#[cfg(feature = "ssh")]
-#[allow(clippy::too_many_arguments)]
-async fn join_over_ssh(
-    target: &str,
+/// Parameters for [`join_over_ssh`].
+struct SshJoinRequest<'a> {
+    target: &'a str,
     ssh_host_key: Option<String>,
-    world: Option<&str>,
+    world: Option<&'a str>,
     after: Option<u64>,
     given: Option<join::JoinModule>,
     command_mode: bool,
     json: bool,
-    capability: &str,
-) -> Result<()> {
+    capability: &'a str,
+}
+
+/// `id world join --via ssh`: the frame session over an SSH exec channel.
+#[cfg(feature = "ssh")]
+async fn join_over_ssh(request: SshJoinRequest<'_>) -> Result<()> {
+    let SshJoinRequest {
+        target,
+        ssh_host_key,
+        world,
+        after,
+        given,
+        command_mode,
+        json,
+        capability,
+    } = request;
     use id_worlds::world_ssh::{HostKeyCheck, SshTarget, connect_frames};
     let target: SshTarget = target.parse()?;
     let check = match ssh_host_key {
@@ -1476,17 +1488,7 @@ async fn ssh_tunnel(
 }
 
 #[cfg(not(feature = "ssh"))]
-#[allow(clippy::too_many_arguments)]
-async fn join_over_ssh(
-    _target: &str,
-    _ssh_host_key: Option<String>,
-    _world: Option<&str>,
-    _after: Option<u64>,
-    _given: Option<join::JoinModule>,
-    _command_mode: bool,
-    _json: bool,
-    _capability: &str,
-) -> Result<()> {
+async fn join_over_ssh(_request: SshJoinRequest<'_>) -> Result<()> {
     bail!("this build of id has no SSH support (cargo feature `ssh`)")
 }
 

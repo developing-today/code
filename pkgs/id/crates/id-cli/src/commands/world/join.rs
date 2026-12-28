@@ -461,6 +461,53 @@ mod tests {
                 "expected_module_hash": "m1",
             })
         );
+
+        let manifest = r#"{"author":"aa","name":"demo","version":1}"#;
+        let expected_release_identity =
+            id_worlds::program_bundle::release_manifest_identity(manifest);
+        let bundled = id_worlds::world_net::WorldModuleInfo {
+            world_id: "w".to_owned(),
+            active_module_hash: Some("m2".to_owned()),
+            active_module_provenance: Some(id_worlds::world::ModuleProvenance::Bundle(
+                id_worlds::world::BundleProvenance {
+                    schema_version: 1,
+                    program: id_worlds::program_bundle::ProgramIdentity {
+                        author: "aa".to_owned(),
+                        name: "demo".to_owned(),
+                        version: 1,
+                        content_hash: "m2".to_owned(),
+                    },
+                    abi: id_worlds::program_bundle::AbiDescriptor::plaza_v1(),
+                    lineage: Vec::new(),
+                    licence: None,
+                    bundle_signature: "00".to_owned(),
+                    release_manifest: Some(manifest.to_owned()),
+                    release_proof_signature: None,
+                    module_signature: None,
+                    publisher_trust: None,
+                    capability_audit: None,
+                    policy: id_worlds::world::InstallPolicy::Pinned,
+                },
+            )),
+            current_sequence: 2,
+        };
+        let bound_bundle = module_from_info(&bundled).unwrap();
+        assert_eq!(bound_bundle.module_hash.as_deref(), Some("m2"));
+        assert_eq!(
+            bound_bundle.release_identity.as_deref(),
+            Some(expected_release_identity.as_str())
+        );
+        assert_eq!(bound_bundle.publisher, None);
+        assert_eq!(
+            join_frame("cap", None, Some(&bound_bundle)),
+            json!({
+                "type": "join",
+                "capability": "cap",
+                "after": null,
+                "expected_module_hash": "m2",
+                "expected_release_identity": expected_release_identity,
+            })
+        );
     }
 
     #[test]
