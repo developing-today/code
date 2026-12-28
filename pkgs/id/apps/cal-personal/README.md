@@ -54,13 +54,13 @@ Implemented in `core/App.roc`:
 
 `core/App.roc` includes `112` inline `expect` tests covering recurrence, iCalendar import/export, time zones and RFC 9557 (IXDTF) timestamps, host alarms, snapshots, and Date Quest.
 
-From `pkgs/id/apps/cal-personal/` inside the pinned `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh   # -> program/cal-personal.wasm
-bash web/build.sh       # -> web/cal-personal-web.wasm
-bash stdio/build.sh     # -> stdio/cal-personal-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cal-personal/core/main.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/cal-personal && bash program/build.sh'  # -> program/cal-personal.wasm
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/cal-personal && bash web/build.sh'      # -> web/cal-personal-web.wasm
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/cal-personal && bash stdio/build.sh'    # -> stdio/cal-personal-stdio
 ```
 
 ## Manifest & Host ABI Contracts

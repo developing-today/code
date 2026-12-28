@@ -17,14 +17,14 @@ From `app.toml` and `core/App.roc`:
 - **Mode & Surface**: `[interfaces.web] mode = "adapter"`, `default_surface = "semantic"`, `line_mode = true`
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Web bundle**: `web/paper-size-ref-web.wasm`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`
-- **Wants & Records**: `wants = |_model| "{}"` (`core/App.roc:33`, no host capabilities requested); `records = |model| Panel.records(panel(model))`
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`app.toml:22-23`)
+- **Wants & Records**: `wants = |_model| "{}"` (`core/App.roc:32-33`, no host capabilities requested); `records = |model| Panel.records(panel(model))`
 - **Commands & Input limit**: `paper <size>`, `photo <size>`, `ring <us-size>`, `play`, `answer <1-4>` (or bare `1`–`4` while playing), `hint` (30 points per campaign level, shortfall on capped debt), `undo` (hides a paid hint only), `next`, `quit` (forfeits a running quiz as a recorded loss plus debt; returns to the utility from a finished quiz), `help`, `example` (`paper A4`, locked mid-quiz like the other reference lookups), and `reset` (restarts the campaign on a rotated attempt, keeping the reference lookup, campaign, seed, and debt; resetting a running quiz forfeits it). Commands and size names are case-insensitive in any mixture of cases. Single-line input is capped at `400` UTF-8 bytes (`Commands.read(raw, 400)`); longer lines return `"ERROR: Use at most 400 UTF-8 bytes. Enter help for an example."`.
 - **Snapshot & Restore**: seed-0 utility-only models snapshot as the plain-text command string (`Str.join_with(model.words, " ")`), and legacy `"paper "` / `"photo "` / `"ring "` snapshots restore game-off. Otherwise `snapshot` emits a `quiz3|...` record carrying the words, message, full game state (including undo state), and the seed, which `restore` round-trips exactly; clean, debt-free, first-attempt models keep that byte-identical `quiz3` form, while attempt/debt/losses/hint-bought ride in additive fields appended after the seed in a `quiz4|...` record. Legacy `quiz2|...` records (no seed field) still restore with seed 0, and legacy `quiz3|...` records with attempt/debt/losses zero. Restore validates the record before trusting it — exact part count, canonical numbers (no leading zeros)/booleans, a real reference lookup, exact score caps, lives/streak/round consistency, canonical cleared undo state, debt/attempt bounds, and a message consistent with the phase and grade — and anything forged or malformed falls back to `init(0)`.
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. `core/App.roc` contains 66 `expect` tests.
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. `core/App.roc` contains 67 `expect` tests.
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory:
 
@@ -48,20 +48,21 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/stdio/build.sh
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`App.program` at `core/App.roc:8-18`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program` at `core/App.roc:8-18`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`App.stdio_program` at `core/App.roc:20-29`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & Host Wants**: `app.toml` declares `purity = "pure"` and
+- **Capabilities & Host Wants**: `app.toml:22-23` declares `purity = "pure"` and
   `permissions = []`, matching `core/App.roc:32-33` (`wants = |_model| "{}"`; no
   host subscriptions or outbound requests) per
-  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
-  [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol),
+  and [`roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
