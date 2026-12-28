@@ -21,6 +21,7 @@ const app = `
   const host = {
     principal: () => config.principal,
     topics: config.topics,
+    reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
     administration: config.administration,
     peerNotices: true,
@@ -86,7 +87,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "thread", subject: proof(20), label: "Thread one" },
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
-  const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
+  const reviewOps = new Set(["reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
     "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
@@ -103,6 +104,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
+      reportTargets: kit?.reportTargets,
       topics: activity?.topics ?? (user === a ? topics : []),
       administration: user === (kit?.operator ?? operator) }));
     await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
@@ -1225,6 +1227,57 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await status(owner, "Private response recorded.");
     await assertFits(owner);
     await Promise.all([owner.close(), helper.close(), pm.close()]);
+  });
+  await t.test("private account report goes from mobile ID to PM with a single signed decision", async t => {
+    const kit = await fixture(t);
+    const view = (user, app) => surface(user, app, "/account", app === "id", undefined, null, kit);
+    kit.reportTargets = [{ id: kit.b.actor, label: "Example author" }];
+    const reporter = await view(kit.a, "id"), before = signatures.length;
+    await button(reporter, "Report an account").tap();
+    await ready(reporter);
+    await button(reporter, "Sign account report").tap();
+    await status(reporter, "Give a reason");
+    const reason = "Private report <img src=x>";
+    await reporter.getByLabel("Why are you reporting this account?").fill(reason);
+    await reporter.getByLabel("Supporting graph ID").fill("example");
+    await button(reporter, "Sign account report").tap();
+    await status(reporter, "Enter a complete graph ID");
+    assert.equal(signatures.length, before);
+    await reporter.getByLabel("Supporting graph ID").fill(proof(5));
+    await assertFits(reporter);
+    await button(reporter, "Sign account report").tap();
+    await status(reporter, "submitted for review");
+    assert.equal(await card(reporter, "Account report").count(), 0);
+    const pm = await view(kit.operator, "pm"), id = await view(kit.operator, "id");
+    for (const page of [pm, id]) {
+      const text = await page.locator("main").innerText();
+      for (const value of [kit.a.actor, kit.b.actor, reason, proof(5)]) assert.ok(!text.includes(value));
+      await button(card(page, "Account report"), "Review report").click();
+      await status(page, "verified private report");
+      const review = page.getByRole("region", { name: "Review", exact: true });
+      for (const value of [kit.a.actor, kit.b.actor, reason, proof(5)]) assert.ok((await review.innerText()).includes(value));
+      assert.equal(await page.locator("img").count(), 0);
+      await assertFits(page);
+      await page.getByLabel("Account report decision").selectOption("refer");
+      await page.getByLabel("Review reason").fill("Refer for operator action");
+    }
+    await button(pm, "Sign account review").click();
+    await status(pm, "Account review recorded.");
+    await button(id, "Sign account review").tap();
+    await status(id, "Could not confirm");
+    assert.deepEqual(signatures.slice(before), ["file-user-report", "review-user-report"]);
+    await button(id, "Refresh").tap();
+    await button(card(id, "Account report"), "Review report").tap();
+    await id.getByRole("heading", { name: "Referred for account action" }).waitFor();
+    assert.equal(await button(id, "Sign account review").count(), 0);
+    await kit.send(kit.operator, "demote", true);
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.ok(!(await pm.locator("main").innerText()).includes(kit.a.actor));
+    const subject = await view(kit.b, "id");
+    assert.equal(await card(subject, "Account report").count(), 0);
+    assert.equal(await button(subject, "Report an account").count(), 0);
+    await Promise.all([pm.close(), id.close(), reporter.close(), subject.close()]);
   });
   assert.deepEqual(errors, []);
 });

@@ -1,6 +1,7 @@
 // Private #32529 intake and #32530 operator decisions. Only the account
 // catalog supplies session, trust projections and signing authority.
 // Neither a report nor a notice can suspend a target or freeze control.
+import { accountReportRows, appendAccountReport, assessAccountReport, validateAccountReport } from "./account-reports.mjs";
 import { validateTakedownRequest } from "./takedown-request.mjs";
 import { initializePeerNotices, issuePeerNotice, peerNotices, retainPeerNotice } from "./takedown-peers.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
@@ -20,12 +21,14 @@ const hex = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const key = pin => crypto.subtle.importKey("raw", Uint8Array.from(pin.match(/../g), h => parseInt(h, 16)),
   "Ed25519", false, ["verify"]);
-const requestId = signed => graphRecord({ schema: signed.event.operation === "review-takedown" ?
+const requestId = signed => graphRecord({ schema: signed.event.operation === "file-user-report" ?
+  "id.account.report/v1" : signed.event.operation === "review-user-report" ? "id.account.report-ruling/v1" :
+  signed.event.operation === "review-takedown" ?
   "id.takedown.review/v1" : signed.event.operation !== "request-takedown" ?
   "id.takedown.operator/v1" : "id.takedown.request/v1", signed }).id;
 const reviewId = review => graphRecord({ schema: "id.takedown.assessment/v1", review }).id;
 const eventId = (signed, review, receipt) =>
-  graphRecord({ schema: review.moderation ? "id.takedown.moderation/v1" :
+  graphRecord({ schema: review.accountReport ? "id.account.report-event/v1" : review.moderation ? "id.takedown.moderation/v1" :
     review.workflow ? "id.takedown.review-event/v1" : review.decision ? "id.takedown.decision/v1" : "id.takedown.filing/v1", signed, review, receipt }).id;
 const ladder = Object.freeze(["provenance", "first-publish", "statement", "ownership"]);
 
@@ -153,11 +156,51 @@ export class TakedownIntake {
     return this.#record(request, input, "moderate");
   }
 
+  reportUser(request, input) {
+    return this.#record(request, input, "reportUser");
+  }
+
+  reviewUser(request, input) {
+    return this.#record(request, input, "reviewUser");
+  }
+
+  // Re-verify both the original command and the home attestation before
+  // revealing identities. Recheck the current review grant after every read.
+  async accountReport(request, id) {
+    const session = await this.#authenticated(request);
+    const { sql, atomic } = this.#authority;
+    const read = () => atomic(() => {
+      this.#session(session);
+      const rows = accountReportRows(sql, this.#trust, session, id);
+      return { rows, home: sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home };
+    });
+    const state = read();
+    const entries = [];
+    for (const row of state.rows) {
+      const signed = snapshotControl(JSON.parse(row.signed));
+      const review = JSON.parse(row.review), receipt = JSON.parse(row.receipt), stamp = receipt.event;
+      const ruling = row.report !== null;
+      validateAccountReport(signed.event, ruling);
+      check(review.accountReport === true && review.classification === "private" && review.report === row.report &&
+        (!ruling || signed.event.data.report === id) && signed.event.actor === row.actor &&
+        signed.event.nonce === row.nonce && eventId(signed, review, receipt) === row.id &&
+        stamp.classification === "private" && stamp.action === requestId(signed) &&
+        stamp.member === null && stamp.underDispute === undefined && stamp.chain === reviewId(review) &&
+        stamp.timestamp >= signed.event.at && await verifyActionReceipt(receipt, state.home) &&
+        await verifyControl(await key(stamp.key), signed));
+      entries.push({ id: row.id, signed, review, receipt });
+    }
+    check(same(read(), state));
+    return { report: entries[0], ruling: entries[1] ?? null };
+  }
+
   async #record(request, input, mode, contact = null) {
     const decision = mode === "decide", workflow = mode === "review";
     const signed = snapshotControl(input), { event } = signed;
     const moderate = mode === "moderate";
-    if (moderate) validateModeration(event);
+    const account = mode === "reportUser" || mode === "reviewUser", ruling = mode === "reviewUser";
+    if (account) validateAccountReport(event, ruling);
+    else if (moderate) validateModeration(event);
     else if (workflow) validateReview(event);
     else if (decision) validateDecision(event);
     else validateTakedownRequest(event);
@@ -170,17 +213,22 @@ export class TakedownIntake {
     check(hex(pin) && await verifyControl(await key(pin), signed));
     const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
     check(hex(home));
-    const assess = () => moderate ? assessModeration(sql, this.#trust, event, this.#operator(session),
+    const assess = () => account ? assessAccountReport(sql, this.#trust, event, session, ruling) :
+      moderate ? assessModeration(sql, this.#trust, event, this.#operator(session),
       original => this.#assessment(original)) :
       workflow ? assessReview(sql, this.#trust, event) :
       decision ? assessDecision(sql, this.#trust, event, this.#operator(session)) :
       this.#assessment(event);
     const previous = () => {
       this.#identity(session, event, pin, home);
+      if (ruling) accountReportRows(sql, this.#trust, session, event.data.report);
       if (moderate) moderationSource(sql, event, this.#operator(session));
       if (workflow) reviewSource(sql, this.#trust, event);
       if (decision) decisionCase(sql, event.data.filing, this.#operator(session));
-      const row = sql(`SELECT id,signed FROM takedown_filings WHERE actor=?1 AND nonce=?2
+      // workerd caps a compound SELECT at five terms. Both reads are
+      // inside the same transaction and share the same nonce space.
+      const row = sql("SELECT id,signed FROM account_reports WHERE actor=? AND nonce=?", actor, nonce)[0] ??
+        sql(`SELECT id,signed FROM takedown_filings WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_holds WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_moderation WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_review_events WHERE actor=?1 AND nonce=?2
@@ -208,6 +256,10 @@ export class TakedownIntake {
       const result = previous();
       if (result) return result;
       check(Date.now() >= at && same(assess(), review));
+      if (account) {
+        appendAccountReport(sql, id, signed, review, receipt);
+        return { id };
+      }
       if (moderate) {
         appendModeration(sql, id, signed, review, receipt, (...args) => this.#open(...args));
         return { id };

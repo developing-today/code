@@ -5,6 +5,7 @@ import { signedNotificationStore } from "../player/isolation/signed-notification
 import { transactionNotifications } from "../player/isolation/notification-policy.mjs";
 import { showTransactionNotifications } from "../player/isolation/notification-view.mjs";
 import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
+import { showAccountReport, showReportForm } from "./account-report-view.mjs";
 import { caseReview } from "./account-case-review.mjs";
 import { showOutbox } from "./account-notice-outbox.mjs";
 import { showCounters } from "./account-counter-review.mjs";
@@ -184,6 +185,10 @@ export function mountAccountReview(root, { app, host, signal }) {
       if (active.destination === "transaction" &&
           (active.tx_id !== item.tx_id || active.unit !== item.unit || active.outcome !== item.outcome))
         throw Error("Transaction changed");
+      if (active.destination === "account-review") {
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor }, active.ref);
+        return "Showing the verified private report.";
+      }
       if (active.destination === "takedown-owner") {
         if (active.decision !== item.decision) throw Error("Notice changed");
         await display("owner", active.decision);
@@ -666,8 +671,11 @@ export function mountAccountReview(root, { app, host, signal }) {
 
   const heading = element("h1", "Notifications");
   let settingsPanel;
+  const candidates = (host.reportTargets ?? []).filter(row => row.id !== actor)
+    .map(({ id, label }) => ({ id, label }));
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(candidates.length ? [["report", "Report an account"]] : []),
     ...(preferences ? [["transactions", "Transaction settings"]] : []),
     ...(host.storage === true ? [["storage", "Storage"]] : []),
     ...(host.administration === true ? [
@@ -687,7 +695,9 @@ export function mountAccountReview(root, { app, host, signal }) {
     list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
     if (followControls) followControls.hidden = name !== "inbox";
-    if (name === "transactions") {
+    if (name === "report") {
+      showReportForm({ list, detail, candidates, element, labelled, select, button, commit, display });
+    } else if (name === "transactions") {
       list.replaceChildren();
       detail.replaceChildren();
       settingsPanel = showTransactionNotifications(list, { ...host.transactions, user: wallet, store, signal });
