@@ -1,7 +1,7 @@
 // Synthetic projection for the private Explorer browser test. No keys or
 // authority data cross into the rendered page. The actual catalog signs.
 import { Packr } from "msgpackr";
-import { graphDocumentMerge, graphDocumentRevision } from "../collab-graph-fork";
+import { graphDocumentBranches } from "../collab-graph-fork";
 import { type GraphDivergence } from "../collab-graph-merge";
 import { graphProjection } from "../collab-graph-native";
 export { graphProjection } from "../collab-graph-native";
@@ -34,25 +34,14 @@ export function documentFork(actor: string, native?: GraphDivergence) {
           batches: [batch(11, replace(3, 8, "green"), replace(12, 12, "!"))],
         },
       };
-  const revision = (tip: GraphDivergence["base"]) => ({
-    ...graphDocumentRevision(path.doc, tip),
-    document: path.doc,
-    classification: "private",
-  });
-  const base = revision(path.base),
-    left = revision(path.left),
-    right = revision(path.right);
   let enabled = true;
-  const documentMerge = graphDocumentMerge((_pins, reader) => {
+  const branches = graphDocumentBranches((reader) => {
     if (reader !== actor || !enabled) throw Error("Unauthenticated reader");
-    return { path, objects: [base.id, left.id, right.id] };
-  });
+    return path;
+  }, "private");
   return {
-    documentMerge,
-    base,
-    left,
-    right,
-    path,
+    ...branches,
+    ...branches.read(actor),
     revoke() {
       enabled = false;
     },

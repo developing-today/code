@@ -192,7 +192,7 @@ export function mountForkView(root, host) {
     function action(label, task, primary = false) {
       const button = el("button", label, primary ? "gf-main" : "");
       button.type = "button";
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", async event => {
         if (busy || !live() || !panel.contains(button)) return;
         busy = true;
         panel.setAttribute("aria-busy", "true");
@@ -202,7 +202,7 @@ export function mountForkView(root, host) {
         for (const control of locked) control.disabled = true;
         notice.textContent = "";
         notice.className = "gf-status";
-        try { await task(); }
+        try { await task(event); }
         catch {
           if (live()) {
             notice.className = "gf-status gf-error";
@@ -268,6 +268,20 @@ export function mountForkView(root, host) {
       proofs.append(row);
     }
     main.append(proofs);
+    if (object.document && object.classification === "private" &&
+        revision?.signed.event.operation === "merge" && host.prepareDocument) {
+      const review = box("Confirm on the note owner’s device");
+      review.append(el("p", "The catalog has recorded this decision. The document still needs a signed merge."),
+        action("Prepare signed decision", async event => {
+          if (!event.isTrusted) return;
+          const prepared = await host.prepareDocument(id, revision.id);
+          if (!live()) return;
+          check(prepared === revision.id);
+          review.replaceChildren(el("h3", "Decision ready for owner review"),
+            evidence("Catalog decision", prepared), el("p", "Check both parents and the proposed text before signing."));
+        }, true));
+      main.append(review);
+    }
 
     const childIds = children.map(row => row.signed.event.data.target);
     const decisions = box("Saved choices");

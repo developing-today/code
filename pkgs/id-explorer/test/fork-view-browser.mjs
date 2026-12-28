@@ -110,6 +110,7 @@ async function fixture(storage) {
     documents.authority = { home, actor: alice, ...roots.get(alice),
       signer: keys.get(alice).publicKey, classification: "private" };
     trust.documentMerge = documents.documentMerge;
+    trust.documentRevision = documents.documentRevision;
     const { base, left, right } = documents;
     originals.set(base.id, { ...base, proof: id(21) });
     known.add(base.id);
@@ -123,6 +124,15 @@ async function fixture(storage) {
   const journal = selection();
   async function host(operation, value) {
     if (operation === "view") return encode(await forks.view(value, alice));
+    if (operation === "decision") {
+      const record = await forks.documentDecision(value.target, value.expected, alice);
+      if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
+        await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
+          JSON.stringify({ record, authority: documents.authority }), { flag: "wx", mode: 0o600 });
+      }
+      state.prepared = record.id;
+      return record.id;
+    }
     if (operation === "similar") return value === base.id ? [similar.id, binary.id] : [];
     if (operation === "preview") {
       state.previews++;
@@ -174,6 +184,7 @@ try {
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
       remember: record => catalog("remember", record), choices: parent => catalog("choices", parent),
+      prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
     await ui.open(base);
@@ -323,11 +334,21 @@ try {
     assert.deepEqual(saved.parents, [left.id, right.id]);
     const pm = JSON.parse(new TextDecoder().decode(saved.object.bytes));
     assert.equal(pm.content[0].content[0].text, "a blue cat!");
-    if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
-      await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
-        JSON.stringify({ record, authority: f.documents.authority }), { flag: "wx", mode: 0o600 });
-    }
+    const prepare = button("Prepare signed decision");
+    await prepare.evaluate(node => node.click());
+    assert.equal(f.state.prepared, undefined);
+    await prepare.tap();
+    await heading("Decision ready for owner review").waitFor();
+    assert.equal(f.state.prepared, record.id);
+    const decision = () => f.forks.documentDecision(saved.object.id, record.id, alice);
+    await assert.rejects(f.forks.documentDecision(saved.object.id, record.id, bob));
+    await assert.rejects(f.forks.documentDecision(saved.object.id, id(88), alice));
+    f.state.active = false;
+    await assert.rejects(decision());
+    f.state.active = true;
+    assert.deepEqual(await decision(), record);
     f.documents.revoke();
+    await assert.rejects(decision());
     await assert.rejects(f.forks.preview({ base: base.id, left: left.id, right: right.id }, alice));
     console.log("PASS signed private document fork, explicit step choice and independent edit");
   }
