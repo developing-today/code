@@ -2250,6 +2250,7 @@ test("Pacifism ruleset membership is scoped before verified rank, pagination and
   finished(4,"run_pac_shepard_4",1500,"classic","shepard");
   // An unclassified D1 history row must not be guessed into a ruleset.
   d1.insertRun({ owner:actor(5).id, run_id:"run_pac_missing_5", score:2000, app_id:"pacifism", trust:"self_reported" });
+  await ask(actor(6), profile("Mode pilot"), "game=pacifism&difficulty=21");
   await ask(actor(6), {action:"score",score:300}, "game=pacifism&difficulty=21");
   await ask(actor(6), {action:"score",score:850}, "game=pacifism&difficulty=22");
   const strict = mode => "scope=pacifism&trust=verified&aroundViewer=1&ruleset="+mode+"&limit=1";
