@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
-import { RunSession, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { canonicalRunJson, RunSession, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { collect } from "../archive-validators.mjs";
 import { digest } from "../graph/pack.mjs";
 import { leagueResponse } from "../src/league.mjs";
-import { runServices } from "../src/run-evidence.mjs";
+import { evidenceResponse, runServices } from "../src/run-evidence.mjs";
+import { createAppServices } from "../player/club/app-services.mjs";
+import { verifyCompetitionReceipt, verifyScoreReceipt } from "../player/club/score-proof.mjs";
 import { routeRuns, serveRuns } from "../src/runs.mjs";
 import { scoreBoards } from "../src/score-boards.mjs";
 import { privateScoreHost } from "../src/score-host.mjs";
@@ -36,10 +38,10 @@ function game(appVersion, score) {
 
 const current = game("2", 30), earlier = game("1", 20);
 
-async function capture(game, runId, data, consent) {
+async function capture(game, runId, data, consent, offline = false) {
   const { profile: { release, defaults }, module } = game;
   let now = 1000;
-  const session = new RunSession({ ...release, runId, seed: 17n, clock: () => now, settings: defaults,
+  const session = new RunSession({ ...release, runId, seed: 17n, clock: () => now, settings: defaults, offline,
     guest: await WebWasmApp.fromModule(module, 17n, release), participants: [{ seat: 1, playerId: "local" }],
     consent: { privateArchive: true, publicGraph: true, ...consent } });
   session.start();
@@ -94,8 +96,8 @@ function harness(t, { featured = false, strengthen, inputSetup, onRead, installe
     assert.equal(res.status, 200, JSON.stringify(result));
     return result;
   };
-  const submit = async (owner, id, { game = current, data = "standard", authority = "standard", consent } = {}) => {
-    const { header, frames } = await capture(game, id, data, consent);
+  const submit = async (owner, id, { game = current, data = "standard", authority = "standard", consent, offline } = {}) => {
+    const { header, frames } = await capture(game, id, data, consent, offline);
     if (authority) held.set(owner + id, authority);
     await post(owner, "start", { ...header, score: 900, inputSetup: "bogus/v1", board: "forged" });
     await post(owner, id + "/frames", { frames: frames.slice(0, 2) });
@@ -113,7 +115,7 @@ function harness(t, { featured = false, strengthen, inputSetup, onRead, installe
     assert.equal(res.headers.get("cache-control"), "private, no-store");
     return reply;
   };
-  return { env, post, sql, submit, league, withdrawn, publications, held };
+  return { env, post, sql, submit, league, withdrawn, publications, held, catalog };
 }
 
 test("stored graph effects feed one signed public ranking without exposing the private run", async t => {
@@ -381,3 +383,125 @@ if (process.env.ID_ARCHIVED_BOARD === "1" || existsSync(new URL("../score-valida
     assert.deepEqual(publications, []);
   });
 }
+
+function pageTransport({ env, catalog }, viewer = null) {
+  return async (path, options) => {
+    const req = new Request(issuer + path, options);
+    if (path === "/.well-known/id-run-keys.json")
+      return evidenceResponse(req, { ...env, PACKAGES: {} });
+    assert.equal(new URL(req.url).pathname, "/try/league/api");
+    return leagueResponse(req, catalog, viewer && { id: viewer }, () => true, env);
+  };
+}
+
+test("the authenticated scorebook verifies a single comparable page including eligible offline replays", async t => {
+  const previous = globalThis.location;
+  globalThis.location = new URL(issuer);
+  t.after(() => { if (previous === undefined) delete globalThis.location; else globalThis.location = previous; });
+  const h = harness(t), request = pageTransport(h, alice);
+  const one = await h.submit(alice, "offline-run", { offline: true });
+  const altered = await h.submit(alice, "touch-board");
+  await h.submit(bob, "another-run");
+  const service = get => createAppServices({ id: appId, hosted: true, canonicalRunJson, request: get });
+  const client = service(request);
+  const page = await client.verifiedStandings(false, { aroundViewer: true, limit: 1 });
+  assert.equal(page.viewerRank.row.recordedOffline, true);
+  assert.equal(page.viewerRank.row.trust, "verified");
+  assert.equal(page.board, one.receipt.board.id);
+  assert.equal(page.pageProof.format, "id.score.page/v1");
+  assert.equal(page.totalPlayers, 2);
+  assert.equal(page.rows.length, 1);
+  assert.equal(page.viewerWindow.length, 2);
+  assert.equal(page.hasMore, true);
+  assert.equal((await client.verifiedStandings(false, { offset: 1 })).rows.length, 1);
+  const selection = await client.verifiedStandings(false, { board: altered.receipt.board.id });
+  assert.deepEqual(selection.rows.map(row => row.runId), ["touch-board"]);
+  assert.equal((await client.verifiedStandings(false, { build: "a".repeat(64) })).totalPlayers, 0);
+  assert.doesNotMatch(JSON.stringify(page), /"answer"|"receipt"|"seed"|"effects"|"settings"|"binding"/);
+  const keyset = await (await request("/.well-known/id-run-keys.json")).json();
+  assert.equal(await verifyCompetitionReceipt(one.receipt, keyset, canonicalRunJson), true);
+  assert.equal(await verifyScoreReceipt(one.receipt, keyset, canonicalRunJson), false);
+  assert.equal(await verifyScoreReceipt(page.pageProof, keyset, canonicalRunJson), false);
+  const cached = structuredClone(page);
+  for (const change of [
+    data => { data.rows[0].score++; }, data => { data.rows[0].rank++; },
+    data => { data.viewerRank.rank++; }, data => { data.viewerWindow.pop(); },
+    data => { data.board = altered.receipt.board.id; }, data => { delete data.pageProof; },
+    data => { data.pageProof.request += "&offset=1"; }, data => { data.pageProof.challenge = "a".repeat(32); },
+    data => { data.pageProof.signature.keyId = "b".repeat(64); },
+    data => { data.pageProof.issuer = "https://other.invalid"; },
+  ]) {
+    const invalid = service(async (path, init) => {
+      const response = await request(path, init);
+      if (!path.includes("/league/")) return response;
+      const data = await response.json();
+      change(data);
+      return Response.json(data);
+    });
+    await assert.rejects(invalid.verifiedStandings(false, { aroundViewer: true }), /authenticate/);
+  }
+  const replay = service((path, init) => path.includes("/league/") ? Response.json(cached) : request(path, init));
+  await assert.rejects(replay.verifiedStandings(false, { aroundViewer: true, limit: 1 }), /authenticate/);
+  await assert.rejects(client.verifiedStandings(false, { board: "not-a-hash" }), /board ID/);
+  const sign = h.env.signRunReceipt;
+  h.env.signRunReceipt = async text => {
+    const signature = await sign(text);
+    h.withdrawn.add("offline-run");
+    return signature;
+  };
+  await assert.rejects(client.verifiedStandings(), /503/);
+  assert.deepEqual((await client.verifiedStandings()).rows.map(row => row.playerId), [bob]);
+});
+
+if (process.env.ID_BOARD_BROWSER === "1")
+  test("Chromium displays the signed public ranks, hides private evidence and selects an altered board", async t => {
+    const { chromium } = await import("playwright-core");
+    const { build } = await import("esbuild");
+    const { fileURLToPath } = await import("node:url");
+    const h = harness(t);
+    await h.submit(alice, "offline-run", { offline: true });
+    const altered = await h.submit(bob, "touch-rank");
+    const transport = pageTransport(h);
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(6000);
+    const external = [], errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/*", async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== issuer) { external.push(url.origin); return route.abort(); }
+      if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+        body: '<meta name="viewport" content="width=device-width,initial-scale=1"><details id="book"></details>' });
+      const result = await transport(url.pathname + url.search, { headers: await req.allHeaders() });
+      return route.fulfill({ body: await result.text(), status: result.status, headers: Object.fromEntries(result.headers) });
+    });
+    await page.goto(issuer);
+    const compiled = await build({ bundle: true, write: false, platform: "browser", format: "iife",
+      stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
+        import { mountScorebook } from "./player/club/scores.mjs";
+        import { createAppServices } from "./player/club/app-services.mjs";
+        import { canonicalRunJson } from "../id/examples/roc-web-wasm/web/live-session.mjs";
+        const id = "trio-drop";
+        const services = createAppServices({ id, hosted: true, canonicalRunJson, request: fetch.bind(window) });
+        mountScorebook({ id, host: document.querySelector("#book"), game: { name: "Trio" }, services, redraw() {} });
+      ` } });
+    await page.addScriptTag({ content: compiled.outputFiles[0].text });
+    await page.locator("#book > summary").click();
+    await page.getByRole("button", { name: "Public standings", exact: true }).click();
+    const scores = page.locator(".verified-scores");
+    await scores.getByText("Offline replay checked").waitFor();
+    assert.equal(await scores.locator("li").count(), 1);
+    assert.equal(await scores.locator("a[href^='/try/runs/']").count(), 0);
+    await page.getByText(/^Filter by release or date/).click();
+    await page.getByLabel("Board ID (optional)").fill(altered.receipt.board.id);
+    await page.getByRole("button", { name: "Apply filters" }).click();
+    await scores.getByText("Verified competition · " + altered.receipt.board.id.slice(0, 10)).waitFor();
+    await scores.getByText("Replay checked", { exact: true }).waitFor();
+    assert.equal(await scores.locator("li").count(), 1);
+    h.withdrawn.add("touch-rank");
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await scores.getByText("No eligible scores on this board.").waitFor();
+    assert.deepEqual(external, []);
+    assert.deepEqual(errors, []);
+  });

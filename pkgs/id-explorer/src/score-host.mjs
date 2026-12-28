@@ -41,7 +41,8 @@ export function privateScoreHost({ competition, storage, inputSetup, issuer }) {
           receipt.buildSha256 !== row.build_sha256 || receipt.settingsHash !== row.settings_hash ||
           receipt.finalStateHash !== row.final_state_hash || receipt.startedAt !== row.started_at ||
           receipt.startedAt + receipt.elapsedMs !== row.ended_at || receipt.score !== row.score ||
-          receipt.metric !== row.metric || row.trust !== boardTrust(receipt)) return false;
+          receipt.metric !== row.metric || row.trust !== boardTrust(receipt) ||
+          row.offline !== Number(receipt.recordedOffline)) return false;
       const { rows } = await competition.standings(env, [receipt], row.app_id, receipt.board.id);
       if (!rows.length || before !== epoch || scoreHost(env, row.app_id) !== this) return false;
       // Synchronous with the epoch check. A concurrent eviction or deletion
