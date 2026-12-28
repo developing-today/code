@@ -6703,6 +6703,15 @@ mod structured_logging_tests {
     }
 }
 
+#[test]
+fn test_graph_fetch_pin_option() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "fetch", "--help"], root.path());
+    assert!(help.contains("--expect-pin"));
+    assert!(help.contains("--from"));
+    assert!(help.contains("--max-bytes"));
+}
+
 /// Exercise the real binary, the SQLite collection and the device signer.
 /// The expected bytes, choices and bindings are independent of CLI output.
 #[test]

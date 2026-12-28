@@ -75,6 +75,14 @@ pub(super) async fn accept(
     Ok((conn, send, recv))
 }
 
+fn check_selection(pin: &str, selected: Option<&str>) -> Result<()> {
+    digest(pin)?;
+    if let Some(expected) = selected {
+        ensure!(pin == expected, "graph ticket differs from selected inventory");
+    }
+    Ok(())
+}
+
 /// Connect to the ticket's exact key. The caller must check the returned
 /// reference pin before importing any data. The ticket itself must arrive
 /// through a trusted channel.
@@ -82,6 +90,7 @@ pub(super) async fn connect(
     ticket: &Value,
     relay: bool,
     expected: &str,
+    selected: Option<&str>,
 ) -> Result<(Endpoint, Connection, SendStream, RecvStream, String)> {
     let Ticket {
         format,
@@ -89,7 +98,7 @@ pub(super) async fn connect(
         pin,
     } = Ticket::deserialize(ticket)?;
     ensure!(format == FORMAT, "unsupported graph ticket");
-    digest(&pin)?;
+    check_selection(&pin, selected)?;
     ensure!(
         addr.addrs.len() <= MAX_ADDRS,
         "too many graph ticket addresses"
@@ -132,4 +141,19 @@ pub(super) fn address(endpoint: &Endpoint, relay: bool) -> Result<EndpointAddr> 
     );
 
     Ok(addr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_selection;
+    use id_core::portable_graph::cid;
+
+    #[test]
+    fn test_inventory_pin_is_independent_of_ticket() {
+        let pin = cid(b"selected");
+        assert!(check_selection(&pin, None).is_ok());
+        assert!(check_selection(&pin, Some(&pin)).is_ok());
+        assert!(check_selection(&pin, Some(&cid(b"other"))).is_err());
+        assert!(check_selection("bad", Some("bad")).is_err());
+    }
 }
