@@ -70,7 +70,7 @@ fn make_parent_spec(
         model_version: model_version.to_owned(),
         created_at,
         cutoff_sequence,
-        page_size,
+        page_size: page_size as u64,
         candidates,
         provenance: "ranker@prop-node".to_owned(),
         retention,
@@ -448,8 +448,7 @@ proptest! {
             .sweep(far_future)
             .map_err(|err| TestCaseError::fail(format!("final sweep failed: {err}")))?;
         prop_assert_eq!(final_sweep.snapshots.len(), 2);
-        let expected_total_pages = u64::try_from(before_pages.saturating_add(after_pages))
-            .map_err(|err| TestCaseError::fail(format!("page count overflow: {err}")))?;
+        let expected_total_pages = before_pages.saturating_add(after_pages);
         prop_assert_eq!(final_sweep.pages, expected_total_pages);
     }
 
@@ -524,8 +523,7 @@ proptest! {
             .sweep(created_at.saturating_add(hot_ttl))
             .map_err(|err| TestCaseError::fail(format!("at_hot sweep failed: {err}")))?;
         prop_assert_eq!(at_hot.snapshots, vec![hot_id]);
-        let expected_hot_pages = u64::try_from(hot_pages)
-            .map_err(|err| TestCaseError::fail(format!("page count overflow: {err}")))?;
+        let expected_hot_pages = hot_pages;
         prop_assert_eq!(at_hot.pages, expected_hot_pages);
         prop_assert_eq!(at_hot.history, 0);
         prop_assert_eq!(store.history(&principal, "q-prop"), Ok(history));
