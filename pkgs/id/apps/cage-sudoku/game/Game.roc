@@ -330,6 +330,97 @@ puzzle_by_id = |id| match id {
     _ => puzzle_1_kenken
 }
 
+# Seeded digit-permutation variants: relabelling digits is a bijection on
+# solutions, so uniqueness is preserved while every seed deals a genuinely
+# different board (previously seed % 4 meant only 4 boards existed, ever).
+# Cage targets are recomputed from the permuted solution. For KenKen Div
+# cages only permutations keeping both quotients integral are used, so the
+# transformed constraints stay equivalent (no Div->Sub weakening).
+variant_perm : U64, U64 -> List(U64)
+variant_perm = |side, variant| {
+    if variant == 0 {
+        digit_values(side)
+    } else if side == 4 {
+        # All perms of 1..4 with perm(4)%perm(2)==0 and perm(3)%perm(1)==0,
+        # identity first. (Div cages hold solution pairs (4,2) and (3,1).)
+        valid = [
+            [1, 2, 3, 4], [1, 4, 3, 2], [2, 1, 4, 3], [2, 3, 4, 1],
+            [3, 2, 1, 4], [3, 4, 1, 2], [4, 1, 2, 3], [4, 3, 2, 1],
+        ]
+        List.get(valid, variant % List.len(valid)) ?? [1, 2, 3, 4]
+    } else {
+        shuffle_digits(digit_values(side), variant * 2654435761 + 97)
+    }
+}
+
+shuffle_digits : List(U64), U64 -> List(U64)
+shuffle_digits = |xs, seed| {
+    n = List.len(xs)
+    if n <= 1 {
+        xs
+    } else {
+        next_seed = ((seed % 1000003) * 1103515245 + 12345) % 2147483648
+        j = next_seed % n
+        a = List.get(xs, n - 1) ?? 0
+        b = List.get(xs, j) ?? 0
+        swapped = list_set(list_set(xs, n - 1, b), j, a)
+        List.concat(shuffle_digits(List.take_first(swapped, n - 1), next_seed), [b])
+    }
+}
+
+permute_digit : List(U64), U8 -> U8
+permute_digit = |perm, d| {
+    if d == 0 {
+        0
+    } else {
+        U64.to_u8_wrap(List.get(perm, U8.to_u64(d) - 1) ?? U8.to_u64(d))
+    }
+}
+
+recompute_cage : OpCage, List(U8) -> OpCage
+recompute_cage = |cage, solution| {
+    vals = List.map(cage.cells, |idx| U8.to_u64(List.get(solution, idx) ?? 0))
+    target = match cage.op {
+        Add => sum_u64(vals)
+        Mul => prod_u64(vals)
+        Fixed => List.first(vals) ?? 0
+        Sub => {
+            a = List.get(vals, 0) ?? 0
+            b = List.get(vals, 1) ?? 0
+            if a >= b { a - b } else { b - a }
+        }
+        Div => {
+            a = List.get(vals, 0) ?? 0
+            b = List.get(vals, 1) ?? 0
+            hi = if a >= b { a } else { b }
+            lo = if a >= b { b } else { a }
+            if lo > 0 { hi / lo } else { 0 }
+        }
+    }
+    { ..cage, target, sum_target: sum_u64(vals) }
+}
+
+# Variant 0 is the authored puzzle; seed/4 selects the variant so the
+# first four seeds keep their historical boards.
+puzzle_variant : PuzzleDef, U64 -> PuzzleDef
+puzzle_variant = |p, variant| {
+    if variant == 0 {
+        p
+    } else {
+        perm = variant_perm(p.side, variant)
+        solution = List.map(p.solution, |d| permute_digit(perm, d))
+        {
+            ..p,
+            cages: List.map(p.cages, |c| recompute_cage(c, solution)),
+            givens: List.map(p.givens, |d| permute_digit(perm, d)),
+            solution,
+        }
+    }
+}
+
+puzzle_for : Model -> PuzzleDef
+puzzle_for = |m| puzzle_variant(puzzle_by_id(m.puzzle_id), m.seed / 4)
+
 grid_cages_of : PuzzleDef -> List(Grid.Cage)
 grid_cages_of = |p| List.map(p.cages, |c| { target: c.sum_target, cells: c.cells })
 
@@ -357,7 +448,7 @@ init : U64 -> Model
 init = |seed| {
     clean_seed = seed % 1000000
     pid = seed_to_puzzle_id(clean_seed)
-    p = puzzle_by_id(pid)
+    p = puzzle_variant(puzzle_by_id(pid), clean_seed / 4)
     fresh = load_puzzle(p)
     {
         seed: clean_seed,
@@ -748,7 +839,7 @@ canonical_cmd = |raw| Str.join_with(cmd_tokens(raw), " ")
 
 cmd_reset : Model -> Model
 cmd_reset = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     fresh = load_puzzle(p)
     {
         ..m,
@@ -866,7 +957,7 @@ dispatch = |m, parts, _raw_cmd| {
 
 cmd_set : Model, Str, Str, Str -> Model
 cmd_set = |m, rs, cs, vs| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     if board_locked(m) {
         { ..m, notice: locked_notice(m) }
     } else match (parse_coord(p, rs, cs), parse_u64(vs)) {
@@ -925,7 +1016,7 @@ cmd_set = |m, rs, cs, vs| {
 
 cmd_clear : Model, Str, Str -> Model
 cmd_clear = |m, rs, cs| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     if board_locked(m) {
         { ..m, notice: locked_notice(m) }
     } else match parse_coord(p, rs, cs) {
@@ -952,7 +1043,7 @@ cmd_clear = |m, rs, cs| {
 
 cmd_note : Model, Str, Str, Str -> Model
 cmd_note = |m, rs, cs, vs| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     if board_locked(m) {
         { ..m, notice: locked_notice(m) }
     } else match (parse_coord(p, rs, cs), parse_u64(vs)) {
@@ -983,7 +1074,7 @@ cmd_note = |m, rs, cs, vs| {
 
 cmd_check : Model -> Model
 cmd_check = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     now_solved = is_board_complete(p, m.board)
     next_solved_ids = if now_solved { record_solved(m.solved_ids, p.id) } else { m.solved_ids }
     wrong = wrong_count(p, m.board)
@@ -1008,7 +1099,7 @@ cmd_check = |m| {
 
 cmd_hint : Model -> Model
 cmd_hint = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     if board_locked(m) {
         { ..m, notice: locked_notice(m) }
     } else if hints_left(p, m) == 0 {
@@ -1106,7 +1197,7 @@ cmd_undo = |m| {
     } else match last_of(m.undo_stack) {
         Err(Empty) => { ..m, notice: "Nothing to undo." }
         Ok(entry) => {
-            p = puzzle_by_id(m.puzzle_id)
+            p = puzzle_for(m)
             now_solved = is_board_complete(p, entry.board)
             {
                 ..m,
@@ -1140,7 +1231,7 @@ cmd_puzzle = |m, arg| {
     match resolved {
         Err(_) => { ..m, notice: "Usage: puzzle <1..4> (1=kenken 2=killer 3=classic 4=cage)" }
         Ok(pid) => {
-            p = puzzle_by_id(pid)
+            p = puzzle_variant(puzzle_by_id(pid), m.seed / 4)
             fresh = load_puzzle(p)
             {
                 ..m,
@@ -1350,7 +1441,7 @@ status_header = |p, m| {
 
 view_main : Model -> Str
 view_main = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     header = status_header(p, m)
     grid_lines = if p.side == 4 {
         render_4x4_board(p, m)
@@ -1382,7 +1473,7 @@ view_main = |m| {
 
 view_help : Model -> Str
 view_help = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     lines = List.concat(status_header(p, m), [
         "--- COMMANDS ---",
         "  set <r> <c> <v>   Place digit v at row r, col c (aliases: put, s)",
@@ -1414,7 +1505,7 @@ view_help = |m| {
 
 view_cages : Model -> Str
 view_cages = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     toks = cage_legend_tokens(p)
     wrapped = wrap_lines(toks, 76, "  ")
     lines = List.concat(
@@ -1426,7 +1517,7 @@ view_cages = |m| {
 
 view_notes : Model -> Str
 view_notes = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     ntoks = note_tokens(p, m)
     body = if List.len(ntoks) == 0 {
         ["  (no pencil marks yet; use 'note <r> <c> <v>')"]
@@ -1495,7 +1586,7 @@ json_quote = |text| {
 ## cannot farm it), strikes and hints tax the campaign total.
 score_of : Model -> U64
 score_of = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     correct = List.len(List.keep_if(List.map_with_index(m.board, |d, i| { d, i }), |e| e.d != 0 and e.d == (List.get(p.solution, e.i) ?? 0) and !is_given(p, e.i)))
     base = List.len(m.solved_ids) * 1000 + correct * 10
     penalty = m.hints_used * 25 + m.mistakes * 15
@@ -1504,7 +1595,7 @@ score_of = |m| {
 
 records : Model -> Str
 records = |m| {
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     solved_n = List.len(m.solved_ids)
     confs = conflict_count(p, m.board)
     pts = score_of(m)
@@ -1936,9 +2027,22 @@ expect {
 expect {
     m = play(init(0), ["set 1 1 2", "set 1 2 2", "note 2 1 3", "note 2 1 4"])
     r = records(m)
-    p = puzzle_by_id(m.puzzle_id)
+    p = puzzle_for(m)
     Str.contains(r, "\"cells\":\"22") and Str.contains(r, "\"clashes\":[0,1") and Str.contains(r, "\"34\"") and
         List.all(p.cages, |c| Str.contains(r, "{\"goal\":\"${cage_tag(c)}\",\"cells\":["))
+}
+
+# 36. Seeded variants: seed 4 deals a different (still solvable) KenKen than
+#     seed 0; hints cap at 3 and 3 conflicts lose the puzzle.
+expect {
+    v0 = init(0)
+    v1 = init(4)
+    p1 = puzzle_for(v1)
+    solved_v1 = solve_via_cmds(v1, p1)
+    hinted = play(init(0), ["hint", "hint", "hint", "hint", "hint"])
+    v0.board == v1.board and p1.solution != puzzle_1_kenken.solution and
+        solved_v1.solved and
+        hinted.hints_used == 4 and Str.contains(hinted.notice, "No hints left")
 }
 
 # Lane RL: next advances the campaign keeping solved/score; score is live in

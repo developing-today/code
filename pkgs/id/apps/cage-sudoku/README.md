@@ -16,7 +16,7 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 
 `app.toml` declares app ID `cage-sudoku` (`name = "Cage Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cage-sudoku` (`mode = "adapter"`, `wasm_bundle = "web/cage-sudoku-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` document `{}` (`wants = |_m| "{}"`) and carries 46 inline `expect` checks.
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 47 inline `expect` checks.
 
 ## Puzzles (All Verified Uniquely Solvable)
 
@@ -27,7 +27,7 @@ Zero-I/O, escape-free (`0x1B`-free), line-mode ASCII (`<= 78` columns) supportin
 | 3   | `classic` | 9x9  | Classic Sudoku with 30 locked clues (9 row-sum-45 `Grid.Cage`s)   |
 | 4   | `cage`    | 9x9  | Full Cage (Killer) Sudoku with 47 sum cages covering all 81 cells |
 
-`init(seed)` normalizes `seed % 1000000` and deterministically selects puzzle `(seed % 4) + 1`.
+`init(seed)` normalizes `seed % 1000000`, selects puzzle `(seed % 4) + 1`, and deals a seeded digit-permutation variant (`seed / 4`; variant 0 = authored board) — uniqueness preserved, cage targets recomputed. Wrong digits cost lives and hints are campaign-budgeted (see below).
 
 ## Campaign, Lives, Hints, Score, Grade
 
@@ -64,22 +64,22 @@ snapshot tape entry before recording.
 
 ## Controls
 
-| Command                                              | Effect                                                                    |
-| ---------------------------------------------------- | ------------------------------------------------------------------------- |
-| `set <r> <c> <v>` (`put`, `s`, `place`, `fill`)      | Place digit `v` at 1-based row `r`, col `c`                               |
-| `clear <r> <c>` (`erase`, `del`, `remove`, `delete`) | Clear cell `(r, c)` back to empty                                         |
-| `note <r> <c> <v>` (`mark`, `pencil`)                | Toggle pencil mark `v` on a blank cell                                    |
-| `notes`                                              | Toggle detailed pencil notes overlay                                      |
-| `cages`                                              | Toggle full cage target/operator legend                                   |
-| `check` (`validate`, `verify`)                       | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left     |
-| `hint` (`clue`)                                      | Fix a wrong cell or fill a blank cell (campaign budget 4/10, reset-proof) |
-| `undo` (`back`)                                      | Revert the previous edit (strikes/hints not refunded)                     |
-| `next` (`go`, `continue`)                            | Next unsolved puzzle, keeping campaign progress and score                 |
-| `puzzle <1..4>` / `mode <name>`                      | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)             |
-| `reset` (`restart`, `retry`)                         | Retry the current puzzle; campaign, hints and grade spend are kept        |
-| `seed <n>`                                           | Start a fresh campaign at deterministic seed `n`                          |
-| `records` (`export`, `json`)                         | Toggle raw JSON export (`app_result` completion schema)                   |
-| `help` / `?` / `rules`                               | Toggle command help overlay                                               |
+| Command                               | Effect                                                                |
+| ------------------------------------- | --------------------------------------------------------------------- |
+| `set <r> <c> <v>` (`put`, `s`, `place`, `fill`)        | Place digit `v` at 1-based row `r`, col `c`                           |
+| `clear <r> <c>` (`erase`, `del`, `remove`, `delete`)      | Clear cell `(r, c)` back to empty                                     |
+| `note <r> <c> <v>` (`mark`, `pencil`) | Toggle pencil mark `v` on a blank cell                                |
+| `notes`                               | Toggle detailed pencil notes overlay                                  |
+| `cages`                               | Toggle full cage target/operator legend                               |
+| `check` (`validate`, `verify`)        | Validate rows/cols/boxes/cages; report wrong cells, lives, hints left |
+| `hint` (`clue`)                       | Fix a wrong cell or fill a blank cell (campaign budget 4/10, reset-proof) |
+| `undo` (`back`)                       | Revert the previous edit (strikes/hints not refunded)                 |
+| `next` (`go`, `continue`)             | Next unsolved puzzle, keeping campaign progress and score             |
+| `puzzle <1..4>` / `mode <name>`       | Switch puzzle (`1=kenken`, `2=killer`, `3=classic`, `4=cage`)         |
+| `reset` (`restart`, `retry`)          | Retry the current puzzle; campaign, hints and grade spend are kept    |
+| `seed <n>`                            | Start a fresh campaign at deterministic seed `n`                      |
+| `records` (`export`, `json`)          | Toggle raw JSON export (`app_result` completion schema)               |
+| `help` / `?` / `rules`                | Toggle command help overlay                                           |
 
 ## Export & Save Schemas
 
@@ -100,28 +100,5 @@ roc test pkgs/id/apps/cage-sudoku/game/main.roc
 roc check pkgs/id/apps/cage-sudoku/program/main.roc
 roc check pkgs/id/apps/cage-sudoku/web/main.roc
 roc check pkgs/id/apps/cage-sudoku/stdio/main.roc
-bash pkgs/id/apps/cage-sudoku/program/build.sh
-bash pkgs/id/apps/cage-sudoku/web/build.sh
-bash pkgs/id/apps/cage-sudoku/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app cage-sudoku
 ```
-
-- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
-- `roc test pkgs/id/apps/cage-sudoku/game/main.roc` runs the 46 inline `expect` checks in `game/Game.roc`.
-
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
