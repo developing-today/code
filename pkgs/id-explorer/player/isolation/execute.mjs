@@ -48,25 +48,38 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
 
   // Exact hashes only. No credentialed request, caller-selected URL, redirects,
   // unbounded response.json(), or access to the signed-in browser object cache.
-  async function object(ref) {
+  async function object(ref, content) {
+    // No HTTP byte range overlaps an empty representation. Request the
+    // whole object only for the exact empty digest. A successful response
+    // still has to prove existence, zero length and an empty body.
+    const empty = content === digest(new Uint8Array());
     const room = Math.min(MAX_ANSWER, budget.bandwidthBytes - used.bandwidthBytes);
     check(room > 0, "bandwidthBytes");
     let response;
     try {
       response = await send("/try/graph/api?" + new URLSearchParams({ blob: ref }), {
         credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
-        headers: { Range: "bytes=0-" + (room - 1) },
+        headers: empty ? {} : { Range: "bytes=0-" + (room - 1) },
       });
     } catch { throw new Refusal("unavailable"); }
     try {
       check(response.status !== 404, "not_found");
-      check(response.status === 206 && response.body, "unavailable");
-      const range = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get("content-range"));
-      check(range && !response.headers.has("content-encoding"), "bad_range");
-      const total = Number(range[2]), declared = response.headers.get("content-length");
-      check(total <= room, "bandwidthBytes");
-      check(total > 0 && Number(range[1]) + 1 === total &&
-        (declared === null || Number(declared) === total), "bad_range");
+      check(response.status === (empty ? 200 : 206), "unavailable");
+      check(!response.headers.has("content-encoding"), "bad_range");
+      const declared = response.headers.get("content-length");
+      let total = 0;
+      if (empty) {
+        check(declared === "0" && !response.headers.has("content-range"), "bad_range");
+        if (!response.body) return new Uint8Array();
+      } else {
+        check(response.body, "unavailable");
+        const range = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get("content-range"));
+        check(range, "bad_range");
+        total = Number(range[2]);
+        check(total <= room, "bandwidthBytes");
+        check(total > 0 && Number(range[1]) + 1 === total &&
+          (declared === null || Number(declared) === total), "bad_range");
+      }
       const reader = response.body.getReader(), data = new Uint8Array(total);
       let size = 0;
       try {
@@ -210,7 +223,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     if (pin?.size > MAX_ANSWER) error = "result_too_large";
     else if (!error) {
       try {
-        data = replay ? recorded.bytes : pin?.bytes ?? await object(ref);
+        data = replay ? recorded.bytes : pin?.bytes ?? await object(ref, content);
       } catch (e) {
         if (!pin?.descriptor || !(e instanceof Refusal) || !["not_found", "unavailable"].includes(e.code)) throw e;
         error = e.code;
