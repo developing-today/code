@@ -685,6 +685,12 @@ struct CliEmbedder {
     cell: OnceLock<Result<LoadedEmbedder, String>>,
     model: String,
     embedder: EmbedderChoice,
+    /// The in-shard embedding-cache tier (#34352), injected by
+    /// serve mode when `ATLAS_EMBED_CACHE_IN_SHARD` is set and a
+    /// shard set is configured: the cache built at first use then
+    /// reads/writes query embeddings in the shards themselves.
+    /// `None` (every other path) keeps the §3.1 env behavior.
+    shared_store: Option<std::sync::Arc<dyn atlas_core::embed_cache::SharedEmbeddingStore>>,
 }
 
 impl CliEmbedder {
@@ -693,7 +699,16 @@ impl CliEmbedder {
             cell: OnceLock::new(),
             model,
             embedder,
+            shared_store: None,
         }
+    }
+
+    fn with_shared_store(
+        mut self,
+        store: std::sync::Arc<dyn atlas_core::embed_cache::SharedEmbeddingStore>,
+    ) -> CliEmbedder {
+        self.shared_store = Some(store);
+        self
     }
 
     fn load(&self) -> Result<&LoadedEmbedder, CoreError> {
@@ -712,7 +727,15 @@ impl CliEmbedder {
                     return Ok(LoadedEmbedder::Fixed(FixedEmbedder { raw }));
                 }
                 load_embedder(&self.model, self.embedder).map(|e| {
-                    let cache = QueryEmbeddingCache::from_env(&self.model, fetch_model::MODEL_REV);
+                    let cache = match &self.shared_store {
+                        Some(store) => QueryEmbeddingCache::with_store(
+                            &self.model,
+                            fetch_model::MODEL_REV,
+                            Some(std::sync::Arc::clone(store)),
+                            atlas_core::embed_cache::DEFAULT_MEMORY_CAPACITY,
+                        ),
+                        None => QueryEmbeddingCache::from_env(&self.model, fetch_model::MODEL_REV),
+                    };
                     LoadedEmbedder::Real(Box::new(CachingEmbedder::new(
                         e,
                         std::sync::Arc::new(cache),
@@ -1362,8 +1385,30 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
         }
         None => Box::new(TursoBackend::new(&settings.vec_table).map_err(map_err)?),
     };
+    // In-shard embedding cache (#34352): with the flag set and a
+    // shard spec configured, the shared embedder's cache tier is
+    // the shard set itself. The set is opened once here for the
+    // store and again for the backend below (discovery is cheap
+    // next to a service lifetime); the store's set is a snapshot —
+    // shards promoted later join the cache on the next restart,
+    // while the backend's own set refreshes on its interval.
+    let in_shard = std::env::var("ATLAS_EMBED_CACHE_IN_SHARD")
+        .map(|v| !v.is_empty() && v != "0")
+        .unwrap_or(false);
+    let mut cli_embedder = CliEmbedder::new(
+        atlas_core::DEFAULT_MODEL.to_string(),
+        EmbedderChoice::Auto,
+    );
+    if in_shard && let Some(spec) = &settings.shards {
+        let ceiling = serve_discovery_ceiling(&settings.clients);
+        let store_set = open_from_spec_with_options(spec, ceiling, &settings.vec_table, true)
+            .map_err(map_err)?;
+        cli_embedder = cli_embedder.with_shared_store(std::sync::Arc::new(
+            atlas_core::shards::ShardEmbeddingStore::new(store_set),
+        ));
+    }
     let shared = std::sync::Arc::new(server::SharedEmbedder::new(std::sync::Arc::new(
-        CliEmbedder::new(atlas_core::DEFAULT_MODEL.to_string(), EmbedderChoice::Auto),
+        cli_embedder,
     )));
     let state_fn = shared.state_fn();
     // Serve-mode shard fan-out (#6666 slice 1): with a `shards`

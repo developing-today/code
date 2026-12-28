@@ -28,6 +28,7 @@
 
 pub mod catalog;
 pub mod content;
+pub mod embed_store;
 pub mod local;
 pub mod scan;
 
@@ -53,9 +54,11 @@ pub use content::{
     parse_content_store_name,
 };
 pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
+pub use embed_store::ShardEmbeddingStore;
 pub use scan::{
-    FanoutBranch, FanoutQuery, FanoutResult, MultiFanoutQuery, ShardHit, ShardedBackend,
-    fanout_scan, fanout_scan_multi, fuse_model_branches, merge_top_k,
+    FANOUT_CANCELLED, FanoutBranch, FanoutQuery, FanoutResult, MergeProof, MultiFanoutQuery,
+    ShardHit, ShardPage, ShardProof, ShardedBackend, fanout_scan, fanout_scan_multi,
+    fanout_scan_multi_streaming, fanout_scan_streaming, fuse_model_branches, merge_top_k,
 };
 
 /// Name prefix shared by every core-tier database (scan shards and
