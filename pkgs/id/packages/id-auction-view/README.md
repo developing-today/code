@@ -24,3 +24,11 @@ This package does not place, price, authorize, or settle any bids.
   a non-blank `id` of at most 48 UTF-8 bytes, and a non-blank `label` of at
   most 120 UTF-8 bytes (`BadBid`), and all `id` and `sequence` values must be
   unique across the full snapshot (`DuplicateId`, `DuplicateSequence`).
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
