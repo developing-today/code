@@ -35,7 +35,7 @@ use id_core::graph::navigation_wire::{WireGraph, WireOp, WireRequest, execute};
 use serde_json::{Value, json};
 
 fn fixtures_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../nav-worker/test/fixtures")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../nav-worker/test/fixtures")
 }
 
 fn generating() -> bool {
