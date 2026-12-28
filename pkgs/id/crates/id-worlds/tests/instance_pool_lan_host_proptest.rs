@@ -200,7 +200,7 @@ proptest! {
         let instance_id = hosted.instance.instance_id.clone();
         prop_assert_eq!(hosted.instance.world_id.as_str(), world_id.as_str());
         prop_assert_eq!(hosted.instance.hosting_shape, initial_shape);
-        prop_assert_eq!(hosted.instance.persistence.clone(), persistence);
+        prop_assert_eq!(hosted.instance.persistence.clone(), persistence.clone());
         prop_assert_eq!(hosted.graduation_snapshot.journal_schema.as_str(), schema.as_str());
         prop_assert!(ctrl.hosted_game(&instance_id).is_some());
         prop_assert_eq!(ctrl.hosted_games().len(), 1);
