@@ -63,6 +63,16 @@ fn all_seven_thin_message_variants_roundtrip_via_encode_ref_and_decode() {
         } else {
             Some([0x33u8; 32])
         };
+        // The decoder enforces frame/message sync_state agreement for
+        // PresenceDelta and JournalHead on current main: the frame carries
+        // the message's embedded state for those variants.
+        let frame_sync = match &msg {
+            ThinMessage::PresenceDelta { sync_state, .. }
+            | ThinMessage::JournalHead { sync_state, .. } => {
+                ThinSyncState::from_wire(*sync_state).unwrap_or(ThinSyncState::Live)
+            }
+            _ => ThinSyncState::Live,
+        };
         let frame = ThinFrame {
             sender: [0x11u8; 32],
             recipient,
@@ -70,7 +80,7 @@ fn all_seven_thin_message_variants_roundtrip_via_encode_ref_and_decode() {
             sequence: u64::try_from(idx + 1).unwrap_or(1),
             timestamp_ms: 1_700_000_000_000,
             qos: ThinQos::StateReliable,
-            sync_state: ThinSyncState::Live,
+            sync_state: frame_sync,
             message: msg,
         };
 

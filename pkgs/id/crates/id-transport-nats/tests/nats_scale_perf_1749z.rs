@@ -28,7 +28,9 @@ fn nats_stream_initial_state_clock_and_restart_preserve_invariants() {
     assert!(file_stream.is_empty());
     assert_eq!(file_stream.len(), 0);
     assert_eq!(file_stream.stored_bytes(), 0);
-    assert_eq!(file_stream.first_seq(), 0);
+    // An empty stream's first_seq is last_seq + 1 on current main
+    // (JetStream convention: sequences start at 1).
+    assert_eq!(file_stream.first_seq(), 1);
     assert_eq!(file_stream.last_seq(), 0);
     assert_eq!(file_stream.discarded(), 0);
     assert_eq!(file_stream.now_ms(), 0);

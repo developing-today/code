@@ -25,7 +25,7 @@ fn dot_stuffing_handles_standalone_dot_empty_lines_and_multiple_dots() {
         "",
         ".",
         "..",
-        "line1\n.\nline2\n..nested\n",
+        "line1\n.\nline2\n..nested",
         ".leading\nmiddle\n.trailing",
     ];
     for text in cases {
@@ -33,6 +33,14 @@ fn dot_stuffing_handles_standalone_dot_empty_lines_and_multiple_dots() {
         let unstuffed = unstuff_gopher_text(&stuffed);
         assert_eq!(unstuffed.as_deref(), Some(text));
     }
+
+    // A trailing newline is a line terminator, not an extra empty line:
+    // stuffing iterates str::lines, so it does not round-trip.
+    let stuffed = dot_stuff_gopher_text("line1\n.\nline2\n..nested\n");
+    assert_eq!(
+        unstuff_gopher_text(&stuffed).as_deref(),
+        Some("line1\n.\nline2\n..nested")
+    );
 }
 
 #[test]

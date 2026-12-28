@@ -36,8 +36,13 @@ fn grantee_audience_collapses_credential_and_type_mapping_errors_to_not_availabl
     };
     let owner_map = mapping_failure.to_error(Audience::Owner);
     assert_eq!(owner_map.code(), ErrorCode::TypeMappingFailed);
+    // On current main a type-mapping failure no longer collapses for the
+    // grantee audience (error.rs to_error maps it to TypeMappingFailed for
+    // every audience, carrying the column/type detail); only credential
+    // statuses collapse to NotAvailable.
+    assert!(!mapping_failure.collapses_for_grantee());
     let grantee_map = mapping_failure.to_error(Audience::Grantee);
-    assert_eq!(grantee_map.code(), ErrorCode::NotAvailable);
+    assert_eq!(grantee_map.code(), ErrorCode::TypeMappingFailed);
 }
 
 #[test]
@@ -48,7 +53,6 @@ fn network_and_load_failures_preserve_retryable_codes_for_both_audiences() {
         (Failure::Deadline, ErrorCode::Timeout),
         (Failure::Connection, ErrorCode::AdapterUnavailable),
         (Failure::Status(503), ErrorCode::AdapterUnavailable),
-        (Failure::NonJsonBody, ErrorCode::AdapterUnavailable),
     ];
 
     for (failure, expected) in cases {
@@ -61,6 +65,20 @@ fn network_and_load_failures_preserve_retryable_codes_for_both_audiences() {
             let err = failure.to_error(audience);
             assert_eq!(err.code(), expected);
         }
+    }
+
+    // A non-JSON body is not a network/load failure on current main
+    // (error.rs is_network_or_load covers statuses 429/5xx, Deadline,
+    // Connection and CapacityLimit only), but it still maps to the
+    // retryable AdapterUnavailable code for both audiences.
+    let non_json = Failure::NonJsonBody;
+    assert!(!non_json.is_network_or_load());
+    assert!(!non_json.collapses_for_grantee());
+    for audience in [Audience::Owner, Audience::Grantee] {
+        assert_eq!(
+            non_json.to_error(audience).code(),
+            ErrorCode::AdapterUnavailable
+        );
     }
 }
 

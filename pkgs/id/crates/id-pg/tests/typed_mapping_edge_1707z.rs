@@ -88,10 +88,13 @@ fn typed_decoder_preserves_int8_extremes_numeric_text_and_json_shapes() {
     assert_eq!(decoder.mapping_version(), MAPPING_VERSION);
 
     // 9223372036854775807 (i64::MAX) cannot be represented accurately in f64.
+    // On current main the decoder takes `numeric` only as a JSON number
+    // (mapping.rs map_value), keeping its raw text exactly in the tagged
+    // payload; a string-encoded numeric is a TypeMapping refusal.
     let body = br#"[
         {
             "id": 9223372036854775807,
-            "amount": "12345678901234567890.0050",
+            "amount": 12345678901234567890.0050,
             "status": "settled",
             "meta": {"region": "us-central", "retry": null},
             "raw_blob": {"opaque": [1, 2, 3]}

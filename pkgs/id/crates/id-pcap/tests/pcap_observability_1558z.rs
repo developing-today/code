@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 
 use id_pcap::{
     Abi, Archive, Cid, DepEntry, HASH_PROFILE, InputSlot, Inputs, Kernel, Manifest, Outcome,
-    Outputs, PhaseEntry, PhaseRecord, RedactionMode, RuntimeProfile, SCHEMA, Visibility, blob_cid,
-    compute_dep_closure_cid, compute_input_bundle_cid, compute_output_bundle_cid, derive_run_id,
-    genesis_anchor_cid, provenance_digest, read_archive, validate_chain, write_archive,
+    Outputs, PcapError, PhaseEntry, PhaseRecord, RedactionMode, RuntimeProfile, SCHEMA, Visibility,
+    blob_cid, compute_dep_closure_cid, compute_input_bundle_cid, compute_output_bundle_cid,
+    derive_run_id, genesis_anchor_cid, provenance_digest, read_archive, validate_chain,
+    write_archive,
 };
 
 fn make_phase(
@@ -156,12 +157,20 @@ fn four_phase_chain_encodes_deterministically_and_enforces_max_phases() -> Resul
         return Err("archive exceeding manifest.max_phases was accepted".to_owned());
     }
 
-    // Dropping a referenced input blob must fail integrity validation.
+    // Dropping a referenced input blob must fail integrity validation. On
+    // current main the blob set is validated separately from the chain
+    // (validate_blob_set, enforced by write_archive): the chain itself
+    // still validates, but writing the archive refuses with MissingBlob.
     let mut missing_blob = archive;
     let drop_cid = missing_blob.phases[0].record.inputs.slots[0].blob_cid.clone();
     missing_blob.blobs.remove(&drop_cid);
-    if validate_chain(&missing_blob).is_ok() {
-        return Err("archive missing referenced input blob was accepted".to_owned());
+    match write_archive(&missing_blob) {
+        Err(PcapError::MissingBlob(cid)) if cid == drop_cid => {}
+        other => {
+            return Err(format!(
+                "archive missing referenced input blob: expected MissingBlob({drop_cid}), got {other:?}"
+            ));
+        }
     }
     Ok(())
 }

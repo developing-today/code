@@ -54,7 +54,18 @@ fn content_range_parsing_completion_and_row_count_matching() -> Result<(), Strin
         return Err(format!("unexpected empty ContentRange behavior: {empty:?}"));
     }
 
-    for malformed in ["", "bytes 0-9/10", "10-5/20", "abc/def"] {
+    // On current main the parser strips an optional unit prefix
+    // (read.rs ContentRange::parse), so the full HTTP form parses like the
+    // bare range.
+    let with_unit = ContentRange::parse("bytes 0-9/10")
+        .ok_or_else(|| "expected valid ContentRange for bytes 0-9/10".to_owned())?;
+    if with_unit.says_complete() != Some(true) || !with_unit.describes(10) {
+        return Err(format!(
+            "unexpected unit-prefixed ContentRange behavior: {with_unit:?}"
+        ));
+    }
+
+    for malformed in ["", "10-5/20", "abc/def"] {
         if ContentRange::parse(malformed).is_some() {
             return Err(format!("expected None for malformed header {malformed:?}"));
         }

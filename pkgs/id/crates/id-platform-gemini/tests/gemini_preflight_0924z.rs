@@ -4,7 +4,10 @@
 
 use std::sync::Arc;
 
-use id_platform_gemini::curator::{CuratorDeclaration, MAX_LINKS_PER_PAGE, outline};
+use id_caps::creation_cap::{CreationCap, CreationLedger};
+use id_platform_gemini::curator::{
+    CuratorDeclaration, LINK_KIND, MAX_LINKS_PER_PAGE, PAGE_KIND, file_capture, outline,
+};
 use id_platform_gemini::{
     GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html,
     render_view_as_gemtext,
@@ -68,7 +71,23 @@ fn curator_outline_caps_links_and_handles_missing_title() {
     }
     let parsed = outline(&doc);
     assert_eq!(parsed.title, None);
-    assert!(parsed.links.len() <= MAX_LINKS_PER_PAGE);
+    // On current main outline() itself is uncapped; the per-page cap is
+    // enforced when a capture is filed (curator.rs file_capture takes the
+    // first MAX_LINKS_PER_PAGE links and reports the rest as unfiled).
+    assert_eq!(parsed.links.len(), MAX_LINKS_PER_PAGE + 20);
+
+    let quota = (MAX_LINKS_PER_PAGE + 20) as u64;
+    let declaration = CuratorDeclaration::from_app_toml(&format!(
+        "[app]\nid = \"gemini-viewer\"\n\n[curator]\nnamespace = \"gemini/captures\"\nkinds = [\"{PAGE_KIND}\", \"{LINK_KIND}\"]\nquota = {quota}\n"
+    ))
+    .unwrap()
+    .unwrap();
+    let cap = CreationCap::issue(declaration.grant(2_000, 1)).unwrap();
+    let mut ledger = CreationLedger::new();
+    let filing = file_capture(&mut ledger, &cap, "gemini://example.com/", doc.as_bytes(), 1_000)
+        .unwrap();
+    assert_eq!(filing.links.len(), MAX_LINKS_PER_PAGE);
+    assert_eq!(filing.unfiled_links, 20);
 
     let absent = CuratorDeclaration::from_app_toml("[app]\nid = \"no-curator\"\n").unwrap();
     assert!(absent.is_none());

@@ -46,7 +46,9 @@ fn registry_tracks_apps_and_dispatches_selectors() {
     assert!(registry.contains("notes"));
     assert_eq!(registry.app_ids(), vec!["notes".to_owned()]);
 
-    let menu = registry.dispatch_selector("/app/notes/list\tsearch-term", "localhost", 7070);
+    // Apps are mounted under /apps/<id>/ on current main (root menu links
+    // there); the old /app/<id> prefix no longer routes.
+    let menu = registry.dispatch_selector("/apps/notes/list\tsearch-term", "localhost", 7070);
     assert!(menu.contains("sel=/list"));
     assert!(menu.contains("q=search-term"));
     assert!(menu.ends_with(".\r\n"));

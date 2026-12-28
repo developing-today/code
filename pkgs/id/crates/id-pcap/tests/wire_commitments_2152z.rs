@@ -124,7 +124,12 @@ fn canonical_json_and_archive_reader_fail_closed_on_malformed_input() {
         assert_eq!(bytes, br#"{"a":2,"z":1}"#);
     }
 
-    let bad_magic = read_archive(b"not-an-idpcap-archive");
+    // On current main the reader takes the full magic length first, so a
+    // short input is Truncated; BadMagic needs a full-length wrong magic.
+    let short = read_archive(b"not-an-idpcap-archive");
+    assert!(matches!(short, Err(PcapError::Truncated(_))));
+
+    let bad_magic = read_archive(b"not-an-idpcap-archive-not-an-idpcap-archive!");
     assert!(matches!(bad_magic, Err(PcapError::BadMagic)));
     if let Err(err) = bad_magic {
         assert_eq!(err.code(), "bad_magic");

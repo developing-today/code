@@ -34,11 +34,19 @@ fn hw_shell_capability_statement_and_initial_wake_state() -> Result<(), String> 
         return Err(format!("unexpected join_frame: {join}"));
     }
 
+    // Snapshot frames carry a nested `snapshot` object on current main
+    // (F13.1 contract; see the lib.rs unit fixtures): current_sequence,
+    // participants as {display_name, id} objects, and events.
     let snapshot = json!({
         "type": "snapshot",
-        "sequence": 10,
-        "participants": ["alice", "bob"],
-        "data": "ready"
+        "snapshot": {
+            "current_sequence": 10,
+            "participants": [
+                {"display_name": "alice", "id": 1},
+                {"display_name": "bob", "id": 2}
+            ],
+            "events": []
+        }
     });
     let upd = shell
         .apply_server_frame(&snapshot)

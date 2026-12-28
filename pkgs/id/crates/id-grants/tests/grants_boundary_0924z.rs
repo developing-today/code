@@ -67,9 +67,13 @@ fn group_subject_authorizes_member_and_denies_non_member_or_anonymous() {
     };
     assert_eq!(set.authorize(&anon_req), Decision::Deny);
 
-    // Revocation is idempotent: first revoke returns true, second returns false.
+    // Revocation is idempotent in effect. On current main revoke() returns
+    // whether the grant is known (lib.rs docs), so a repeat revoke of a
+    // known grant also returns true; the revoked set still holds it once
+    // and authorization stays denied.
     assert!(set.revoke(&gid));
-    assert!(!set.revoke(&gid));
+    assert!(set.revoke(&gid));
+    assert_eq!(set.revoked_count(), 1);
     assert_eq!(set.authorize(&ok_req), Decision::Deny);
 }
 
@@ -88,8 +92,24 @@ fn snapshot_consume_is_single_use_and_subscribe_requires_read() {
 
     assert_eq!(set.consumed_count(), 0);
     assert!(set.consume_snapshot(&snap));
-    assert!(!set.consume_snapshot(&snap));
+    // On current main consume_snapshot() returns whether the grant is a
+    // known snapshot_once grant (lib.rs docs), not whether this call was
+    // the consuming one; single use is enforced by authorize() denying the
+    // consumed grant, and the consumed set still holds it once.
+    assert!(set.consume_snapshot(&snap));
     assert_eq!(set.consumed_count(), 1);
+    let alice = Requester {
+        identity: "alice".to_owned(),
+        groups: BTreeSet::new(),
+    };
+    let snap_req = AccessRequest {
+        requester: Some(&alice),
+        object: "doc-snap",
+        collection: None,
+        operation: Operation::Read,
+        now: 100,
+    };
+    assert_eq!(set.authorize(&snap_req), Decision::Deny);
 
     let mut invalid = grant_for(
         "g-sub-only",

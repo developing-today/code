@@ -53,7 +53,9 @@ fn registry_dispatches_registered_app_and_rejects_bad_urls() {
     let registry = GeminiRegistry::new();
     registry.register("echo", Arc::new(EchoDriver));
 
-    let resp = registry.dispatch_request("gemini://localhost/app/echo/items?filter=open");
+    // Apps are mounted under /apps/<id>/ on current main (the root listing
+    // links there); the old /app/<id> prefix no longer routes.
+    let resp = registry.dispatch_request("gemini://localhost/apps/echo/items?filter=open");
     assert_eq!(resp.status, 20);
     assert!(resp.meta.starts_with("text/gemini"));
     assert!(resp.body.contains("path=/items"));
