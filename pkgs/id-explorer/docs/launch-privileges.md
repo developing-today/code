@@ -31,8 +31,8 @@ the selection and interrupts an active run or prompt before logging.
 
 Without a trusted wallet journal, grants last only for this wallet session.
 Signed receipts provide audit evidence and cannot authorize a guest on
-their own. Durable Meadowcap graph grants, namespace and path enforcement
-and graph-backed usage accounting remain dependencies of #32570.
+their own. Durable Meadowcap graph grants and graph-backed usage
+accounting remain dependencies of #32570.
 
 Pass the authenticated wallet's optional [ride-along policy](ride-conditions.md)
 as `rideAlong` when creating the launch policy. The signed asked-for set stays
@@ -40,6 +40,48 @@ in one launch diff. An additional request in the first wants list goes
 through the same gate as a later request. Each gets its own decision by
 default. A signed no-additional declaration blocks escalation beyond the
 starting set before the host looks up any user conditions.
+
+## Scoped declarations
+
+The trusted build service may include `priv` in the authorized recipe. A
+declaration describes what an app wants. The host independently chooses
+eligible operations and the wallet signs the user's narrowed selection.
+
+```js
+const priv = {
+  askedFor: [{ op: "time.tick", maxUses: 2 }],
+  canAskFor: [{ op: "graph.get", ref, namespace: "studio-*", path: "media/**", maxUses: 1, expires }],
+  noAdditional: false,
+};
+```
+
+The two lists are disjoint by exact graph reference or tick operation.
+An optional positive `maxUses` caps attempted deliveries in one isolated
+launch, including replay. At open, the user can lower the maximum for
+each selected operation. The signed decision and its restored standing
+grant preserve that narrower count. A new isolated run has a new counter.
+For a later ask, the count bounds each ordinary grant. The optional
+`expires` value is an absolute Unix time in milliseconds. A larger or
+longer request, like an undeclared operation, follows the warned exception
+path under #32571. No-additional blocks those requests before any user
+policy runs. A warning cannot substitute for current host permission,
+an unexpired scope or a verified inventory binding.
+
+A graph declaration may further restrict an exact public reference by
+including both `namespace` and `path`. Both follow the bounded segment
+patterns in [ride-along conditions](ride-conditions.md). They never
+authorize other objects. Supply a synchronous trusted
+`publicGraph.scopeFor({ publisher, app, buildSha256, op, ref })` alongside
+the existing public visibility resolver. Return `{ namespace, path }` for
+the current verified inventory entry only. Missing, malformed, stale or
+out-of-scope evidence denies access. Revoke the live session on inventory
+withdrawal. Do not populate the adapter from guest requests.
+
+The signed selection records the declarations. Changing a bound on the
+same object shows both the removed and proposed access at open and
+requires a new selection. The worker sees exact authorized keys and
+numeric limits. Scope labels and the local lookup stay with the host.
+This profile has no general file, network or private object permission.
 
 ## Private standing grants
 

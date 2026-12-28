@@ -38,7 +38,10 @@ export function webEscalationPrompt(surface) {
       for (const [zone, title] of [["askedFor", "Requested at launch"], ["canAskFor", "Declared for later"]]) {
         const details = add(dialog, "details");
         add(details, "summary", title);
-        for (const scope of model.priv[zone]) add(details, "p", describe(scope));
+        for (const scope of model.priv[zone]) {
+          const limits = model.limits?.[scope.ref ?? scope.op];
+          add(details, "p", describe(scope) + (limits ? " · " + limits : ""));
+        }
         if (!model.priv[zone].length) add(details, "p", "None");
       }
       for (const ask of model.requests) {

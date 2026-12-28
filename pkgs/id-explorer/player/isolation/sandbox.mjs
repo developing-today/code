@@ -5,6 +5,7 @@ import { pageArgs, pageReaders } from "../graph-pages.mjs";
 import { workerPolicy } from "./reads.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
+import { activeScope, ceiling, keyOf, privileges } from "./scopes.mjs";
 
 const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const ref = value => typeof value === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(value);
@@ -30,7 +31,8 @@ function limits(policy) {
   return Object.freeze(budget);
 }
 
-export async function admit({ record, signature }, { authority, status, pins, grants }, signal) {
+export async function admit({ record, signature }, host, signal) {
+  const { authority, status, pins, grants } = host;
   check(typeof record === "string" && record.length <= 65536 &&
     signature instanceof Uint8Array && signature.length === 64, "admission");
   const verified = await crypto.subtle.verify("Ed25519", authority, signature, encode(record));
@@ -53,27 +55,26 @@ export async function admit({ record, signature }, { authority, status, pins, gr
     check(token(id) && !libraries.has(id) && hash(sha256) && pins?.get(id) === sha256, "library");
     libraries.add(id);
   }
-  const { askedFor, canAskFor, noAdditional } = claim.priv ?? {};
-  check(Array.isArray(askedFor) && Array.isArray(canAskFor) && typeof noAdditional === "boolean" &&
-    Object.keys(claim.priv).length === 3, "privileges");
-  const allowed = new Set();
-  // The first profile admits only exact public graph reads and explicit
-  // input events. No namespace wildcard, file or network grant is implied.
-  for (const zone of [askedFor, canAskFor]) {
-    for (const scope of zone) {
-      check((scope?.op === "graph.get" && ref(scope.ref) && Object.keys(scope).length === 2) ||
-        (scope?.op === "time.tick" && Object.keys(scope).length === 1), "capability");
-      const key = scope.op === "graph.get" ? scope.ref : scope.op;
-      if (zone === askedFor && grants?.has(key)) allowed.add(key);
-    }
-  }
+  const { askedFor } = privileges(claim.priv);
   // Deny missing or stale decisions. A trusted host can abort the worker
   // when a new takedown arrives via its revocation signal.
   check(typeof status === "function" &&
     await status(claim.app, claim.buildSha256, signal, record) === "active", "revoked");
   check(claim.expires > Date.now() && !signal.aborted, "revoked");
+  const allowed = [], bounded = [];
+  for (const scope of askedFor) {
+    const key = keyOf(scope);
+    if (grants?.has(key) !== true || !activeScope(scope, claim, host)) continue;
+    allowed.push(key);
+    if (ceiling(scope)) {
+      const limit = grants.maxUses?.(key);
+      check(limit === undefined || (Number.isSafeInteger(limit) && limit > 0 && limit <= scope.maxUses),
+        "capability");
+      bounded.push(limit === undefined ? scope : { ...scope, maxUses: limit });
+    }
+  }
   return { app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256,
-    expires: claim.expires, allowed: [...allowed] };
+    expires: claim.expires, allowed, bounded };
 }
 
 function boundedInput(input, budget) {
@@ -246,6 +247,7 @@ function publicReads(host, admission, signal, replay, permissions, budget) {
 export async function runIsolated(input, host) {
   const start = performance.now(), controller = new AbortController();
   let budget, worker, timer, finish, cancelled, reason, releaseBytes, reads, permissions, counters = {};
+  let authorized;
   const done = new Promise(resolve => { finish = resolve; });
   const stop = code => {
     if (reason) return;
@@ -300,12 +302,24 @@ export async function runIsolated(input, host) {
             payload.permissionPort = permissions.port;
             transfer.push(permissions.port);
           }
+          const scopes = new Map(admission.bounded.map(scope => [keyOf(scope), scope]));
+          const grants = { has(key) {
+            const scope = scopes.get(key);
+            return host.grants?.has(key) === true && (!scope || activeScope(scope, admission, host));
+          } };
+          authorized = () => admission.allowed.every(key => grants.has(key));
           if (host.publicGraph) {
-            reads = publicReads(host, admission, controller.signal, payload.replay !== undefined, permissions, budget);
+            reads = publicReads({ ...host, grants }, admission, controller.signal, payload.replay !== undefined, permissions, budget);
             payload.graph = { port: reads.port2, policy: reads.policy, replayRef: reads.replayRef };
             transfer.push(reads.port2);
           }
-          worker.postMessage({ ...payload, admission, budget }, transfer);
+          // The worker counts attempts, including replay. The inventory
+          // and its namespace/path labels remain on the trusted side.
+          const { bounded, ...verified } = admission;
+          verified.limits = bounded.map(scope => [keyOf(scope), {
+            maxUses: scope.maxUses, expires: scope.expires,
+          }]);
+          worker.postMessage({ ...payload, admission: verified, budget }, transfer);
         }
       }
     }
@@ -314,7 +328,12 @@ export async function runIsolated(input, host) {
   }
   let result = await done;
   // A withdrawal can race the microtask delivering a completed worker reply.
-  // Commit the connected cache and authorize delivery in this same turn.
+  // Recheck all launch grants, even those without a path selector. Do this
+  // after the worker reply and before committing any connected cache.
+  if (result.ok && !reason) {
+    try { if (!authorized()) stop("capability"); }
+    catch { stop("capability"); }
+  }
   if (result.ok && !reason && host.acceptRelease) {
     try { if (host.acceptRelease(releaseBytes) !== true) stop("revoked"); }
     catch { stop("disconnected"); }

@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { createLaunchPolicy, DEFAULT_WINDOW_MS, verifiedLaunch, verifyDecision } from "../player/isolation/launch.mjs";
+import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { standingJournal } from "../player/isolation/standing-journal.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -61,11 +62,11 @@ function device(t) {
   t.after(db.close);
   let at = Date.now();
   function open({ user = "u1", keys = wallet, provider = "home", duration = "default",
-    active = (_, __, id) => !withdrawn.has(id), append, select = [tick.op], launchBlocks, windowMs } = {}) {
+    active = (_, __, id) => !withdrawn.has(id), append, select = [tick.op], uses, launchBlocks, windowMs } = {}) {
     const session = new AbortController();
     t.after(() => session.abort());
     const journal = standingJournal({ storage: db, user, keys, provider, active, signal: session.signal });
-    const test = setup(() => ({ selected: select, duration }), { user, keys, journal, launchBlocks, windowMs,
+    const test = setup(() => ({ selected: select, duration, uses }), { user, keys, journal, launchBlocks, windowMs,
       ...(append ? { append } : {}), now: () => at });
     return { ...test, close: () => session.abort() };
   }
@@ -458,4 +459,99 @@ test("oracle: failed revocation storage never reinstates local authority", async
   assert.deepEqual(h.policy.list(), []);
   await h.open(input);
   assert.equal(h.prompts.length, 2);
+});
+
+test("a changed signed scope replaces its old limits in the grant diff and requires a new grant", async () => {
+  const h = setup(model => ({ selected: model.added }));
+  const scoped = { ...read, namespace: "team-*", path: "media/thumb*/**", maxUses: 2 };
+  const reader = { namespace: "team-one", path: "media/thumbs/a" };
+  h.host.publicGraph = { policy: "live", resolve() {}, scopeFor: () => reader };
+  const first = await signed(zones([scoped]));
+  assert.ok((await h.open(first)).ok);
+  assert.ok((await h.open(first)).ok);
+  assert.equal(h.prompts.length, 1);
+  assert.match(h.policy.list()[0].limits[read.ref], /team-\*.*media\/thumb\*.*2 uses/);
+  const next = await signed(zones([{ ...scoped, maxUses: 3 }]));
+  assert.ok((await h.open(next)).ok);
+  const changed = h.prompts.at(-1);
+  assert.equal(changed.reason, "changed");
+  assert.deepEqual(changed.added, [read.ref]);
+  assert.deepEqual(changed.removed, [read.ref]);
+  assert.deepEqual(changed.retained, []);
+  assert.match(changed.previousLimits[read.ref], /2 uses/);
+  assert.match(changed.limits[read.ref], /3 uses/);
+  assert.equal(JSON.parse(h.journal.at(-1).record).declared.bounds[read.ref].maxUses, 3);
+  reader.path = "other/file";
+  const denied = setup(() => assert.fail("off-path permission offered"));
+  denied.host.publicGraph = h.host.publicGraph;
+  assert.equal((await denied.open(next)).grant, "no-grant");
+  assert.deepEqual(denied.runs, [[]]);
+});
+
+test("the isolated worker charges each clock delivery against its signed launch bound", async () => {
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ subscribe: ["time.tick:50"] }) });
+  const h = setup(model => ({ selected: model.added }));
+  const action = { op: "tick", interval: 50, now: 100 };
+  const item = await signed(zones([{ ...tick, maxUses: 1 }]), {}, bytes);
+  assert.ok((await h.open({ ...item, actions: [action] })).ok);
+  const failed = await h.open({ ...item, actions: [action, action] });
+  assert.equal(failed.reason, "capability");
+  assert.equal(failed.results, undefined);
+  assert.equal(h.policy.list()[0].uses, 1);
+});
+
+test("the final reply cannot deliver or cache bytes after an exact launch grant is revoked", async () => {
+  for (const scope of [tick, read, { ...read, namespace: "album", path: "shared/**" }]) {
+    const { host } = setup(() => assert.fail());
+    const make = host.createWorker;
+    let replied = false, cached = false;
+    host.publicGraph = { policy: "live", resolve: () => ({ visibility: "public" }),
+      scopeFor: () => ({ namespace: "album", path: "shared/image" }) };
+    host.acceptRelease = () => { cached = true; return true; };
+    host.createWorker = () => {
+      const worker = make();
+      const send = worker.postMessage;
+      worker.postMessage = (...args) => {
+        const deliver = worker.onmessage;
+        worker.onmessage = event => {
+          deliver(event);
+          if (event.data.ok) {
+            replied = true;
+            host.grants.clear();
+          }
+        };
+        send(...args);
+      };
+      return worker;
+    };
+    const result = await runIsolated({ ...await signed(zones([scope])), actions: [{ op: "view" }] }, host);
+    assert.equal(replied, true);
+    assert.equal(cached, false);
+    assert.equal(result.reason, "capability");
+    assert.equal(result.results, undefined);
+  }
+});
+
+test("a narrowed use limit remains signed and effective after opening a new wallet session", async t => {
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ subscribe: ["time.tick:50"] }) });
+  const input = await signed(zones([{ ...tick, maxUses: 3 }]), {}, bytes);
+  const action = { op: "tick", interval: 50, now: 100 };
+  for (const uses of [{ [tick.op]: 4 }, { [tick.op]: 0 }, { [tick.op]: 0.5 }, { [read.ref]: 1 }, []]) {
+    const bad = setup(() => ({ selected: [tick.op], uses }));
+    await assert.rejects(bad.open(input), /outside-request/);
+    assert.deepEqual(bad.runs, []);
+  }
+  const d = device(t), first = d.open({ uses: { [tick.op]: 1 } });
+  assert.ok((await first.open({ ...input, actions: [action] })).ok);
+  const event = JSON.parse(first.journal[0].record);
+  assert.equal(event.decision, "narrow");
+  assert.deepEqual(event.limited, { [tick.op]: 1 });
+  assert.equal(event.declared.bounds[tick.op].maxUses, 3);
+  first.close();
+  const second = d.open();
+  assert.ok((await second.open({ ...input, actions: [action] })).ok);
+  assert.match(second.policy.list()[0].limits[tick.op], /At most 1 use per run/);
+  const blocked = await second.open({ ...input, actions: [action, action] });
+  assert.equal(blocked.reason, "capability");
+  assert.deepEqual(second.prompts, []);
 });

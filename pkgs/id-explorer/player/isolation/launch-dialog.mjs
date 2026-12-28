@@ -37,7 +37,8 @@ export function launchDialog(surface) {
       add(dialog, "h3", "Pinned privileged libraries");
       for (const library of model.libraries) add(dialog, "p", library);
     }
-    const boxes = new Map();
+    const details = (key, bounds) => describe(key) + (bounds?.[key] ? " · " + bounds[key] : "");
+    const boxes = new Map(), uses = new Map();
     function toggles(parent, keys, checked) {
       for (const key of keys) {
         const label = add(add(parent, "p"), "label");
@@ -45,7 +46,17 @@ export function launchDialog(surface) {
         input.type = "checkbox";
         input.checked = checked;
         boxes.set(key, input);
-        add(label, "span", describe(key));
+        add(label, "span", details(key, model.limits));
+        const bound = model.uses?.[key];
+        if (bound) {
+          const count = add(add(parent, "label", "Uses per run for " + describe(key) + " "), "input");
+          count.type = "number";
+          count.min = "1";
+          count.required = true;
+          count.max = String(bound.max);
+          count.value = String(bound.value);
+          uses.set(key, count);
+        }
       }
     }
     if (model.added.length) {
@@ -54,7 +65,7 @@ export function launchDialog(surface) {
     }
     if (model.removed.length) {
       add(dialog, "h3", "Removed access");
-      for (const key of model.removed) add(dialog, "p", describe(key));
+      for (const key of model.removed) add(dialog, "p", details(key, model.previousLimits));
     }
     if (model.retained.length) {
       const retained = add(dialog, "details");
@@ -98,8 +109,11 @@ export function launchDialog(surface) {
     dialog.onclose = () => { if (!dialog.open) finish(null, Error("prompt-closed")); };
     accept.onclick = event => {
       if (!event.isTrusted) return;
+      const selected = [...boxes].filter(([, input]) => input.checked).map(([key]) => key);
+      const limits = selected.filter(key => uses.has(key));
+      for (const key of limits) if (!uses.get(key).reportValidity()) return;
       finish({
-        selected: [...boxes].filter(([, input]) => input.checked).map(([key]) => key),
+        selected, ...(limits.length && { uses: Object.fromEntries(limits.map(key => [key, uses.get(key).valueAsNumber])) }),
         duration: period.value === String(day) ? day : period.value,
       });
     };
