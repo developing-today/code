@@ -664,11 +664,11 @@ export class Catalog {
     const id = existing?.id ?? draft?.id ?? crypto.randomUUID();
     this.#checkManifestBudget(namespace, id, size);
     this.#allowances?.admit(namespace, name, totalSize, now, !token);
-    // Both private first-release paths must bind the current actor's
-    // group grant to this exact package in the same write transaction.
-    // The host supplies this guard, never the serialized upload.
-    if (draft && namespace !== actor.id)
-      requireValue(beforeCommit?.(draft, listing, sha256) === true, "Missing group promotion grant.", 403);
+    // Private first releases by groups always need a grant guard. The
+    // private review host also guards updates, including identical bytes.
+    // No guard or callback comes from the serialized command.
+    if (beforeCommit || (draft && namespace !== actor.id))
+      requireValue(beforeCommit?.(draft, listing, sha256, token) === true, "Missing group promotion grant.", 403);
     // Invalidate before writing. A rollback costs one cold read, never an
     // uncommitted view. Both inline publication and finalized R2 uploads pass here.
     shared.delete(this.#sql);
@@ -689,7 +689,7 @@ export class Catalog {
       this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
     }
     refreshPageIndex(this, id, visiblePackage);
-    if (existing?.sha256 !== sha256) this.#publicationChanged(id);
+    if (beforeCommit || existing?.sha256 !== sha256) this.#publicationChanged(id);
     return { id };
   }
 
