@@ -4,7 +4,7 @@ import { AccountRunControls } from "./account-run-controls.mjs";
 import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
-import { activeAccount, catalogRoot } from "./namespace-state.mjs";
+import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
 import { graphRecord, stableId } from "./namespace-registry.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 
@@ -47,6 +47,7 @@ export class AccountAdministration {
     this.#trust = trust;
     if (trust.runBudget) this.#runs = new AccountRunControls(this.#authority, trust);
     const { sql } = this.#authority;
+    initializeControl(sql);
     sql(`CREATE TABLE IF NOT EXISTS account_curations(
       seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, release TEXT NOT NULL,
       actor TEXT NOT NULL, nonce TEXT NOT NULL, signed TEXT NOT NULL,
