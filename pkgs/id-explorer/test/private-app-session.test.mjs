@@ -4,7 +4,9 @@ import { MessageChannel } from "node:worker_threads";
 import { fixture } from "./connected-listing-fixture.mjs";
 import { identityFixture } from "./release-identity-fixture.mjs";
 import { openApp, publisherApp } from "./private-app-fixture.mjs";
-import { owner } from "./release-fixture.mjs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { owner, sha } from "./release-fixture.mjs";
 import { signer } from "./payments/conformance.mjs";
 import { sign, verifies } from "../src/payments/signing.mjs";
 import { verifyAppAction } from "../src/payments/app-actions.mjs";
@@ -265,3 +267,33 @@ for (const route of ["reviewed", "first-party", "service-roc"]) {
     assert.equal(f.registry.provenance(app.binding).id, app.binding);
   });
 }
+
+if (process.env.ID_OWNED_PLAYER) test("#32555 admitted Checklist signs a connected action with its real catalog build", async t => {
+  const directory = process.env.ID_OWNED_PLAYER;
+  const catalog = JSON.parse(await readFile(join(directory, "catalog.json"), "utf8"));
+  const bytes = new Uint8Array(await readFile(join(directory, "apps/checklist-web.wasm")));
+  const source = new Uint8Array(await readFile("../id/apps/checklist/web/main.roc"));
+  const [row] = catalog.filter(item => item.id === "checklist" && !item.service);
+  assert.equal(sha(bytes), row.wasmSha256);
+  const actions = [{ op: "input", participant: 1, text: "add one Milk" },
+    { op: "touch", participant: 1, text: "check one" }];
+  const f = await identityFixture(t, await fixture(t, "first-party", true, {
+    checklist: true, bytes, source, actions,
+  }));
+  const accepted = new Map();
+  const app = await publisherApp(t, f, { actions: {
+    allow: item => item.app === f.id && item.build === row.wasmSha256 && item.purpose === "ops" &&
+      item.resource === f.demo.id,
+    commit(id, receipt) { accepted.set(id, receipt); return true; },
+  } });
+  const { release, service } = await openApp(t, f, app);
+  const result = await release.run({ actions });
+  assert.ok(result.ok && result.metering.fuel > 0);
+  assert.ok((await release.checkDemo(f.demo.id)).summary.replayed);
+  const id = await service.act("ops", f.demo.id);
+  assert.equal(accepted.get(id).proof.body.build, row.wasmSha256);
+  await app.control("revoke", app.binding, "withdrawn");
+  await assert.rejects(service.act("ops", f.demo.id));
+  assert.ok(await verifyAppAction(f.registry, id, accepted.get(id)));
+  assert.equal(accepted.size, 1);
+});
