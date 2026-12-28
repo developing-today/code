@@ -72,16 +72,27 @@ proptest! {
             state
         };
 
-        if !torn_tail.is_empty() {
+        // Model a genuine torn write: the tail must be a prefix of the next
+        // record (correct seq, plausible length). Arbitrary garbage whose
+        // length field exceeds MAX_FRAME_BYTES is, by the current production
+        // contract in `record_len`, indistinguishable from tampering and
+        // `recover` refuses it with `Tampered`.
+        let mut torn = torn_tail.clone();
+        if torn.len() >= 12 {
+            let next_seq = first_seq + (frames.len() as u64);
+            torn[..8].copy_from_slice(&next_seq.to_le_bytes());
+            torn[8..12].copy_from_slice(&0u32.to_le_bytes());
+        }
+        if !torn.is_empty() {
             let mut file = OpenOptions::new().append(true).open(&path).unwrap();
-            file.write_all(&torn_tail).unwrap();
+            file.write_all(&torn).unwrap();
             file.sync_data().unwrap();
         }
 
         let (recovered, info) =
             CaptureRing::recover(&path, mac_key, cfg, base_ms.saturating_add(50)).unwrap();
         prop_assert_eq!(info.frames_recovered as usize, frames.len());
-        prop_assert_eq!(info.torn_bytes_dropped, torn_tail.len() as u64);
+        prop_assert_eq!(info.torn_bytes_dropped, torn.len() as u64);
         prop_assert_eq!(recovered.pending(), frames.as_slice());
         prop_assert_eq!(recovered.state(), expected_state);
         prop_assert_eq!(recovered.next_seq(), first_seq + (frames.len() as u64));

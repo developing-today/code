@@ -112,13 +112,24 @@ proptest! {
         prop_assert!(ring.flush().is_ok());
         drop(ring);
 
-        // Append torn trailing bytes to simulate crash mid-write.
+        // Append torn trailing bytes to simulate crash mid-write. The tail
+        // must be a prefix of the next record (correct seq, plausible
+        // length): arbitrary garbage whose length field exceeds
+        // MAX_FRAME_BYTES is, by the current production contract in
+        // `record_len`, indistinguishable from tampering and `recover`
+        // refuses it with `Tampered`.
+        let mut torn = torn_tail.clone();
+        if torn.len() >= 12 {
+            let next_seq = first_seq.saturating_add(u64::try_from(frames.len()).unwrap_or(0));
+            torn[..8].copy_from_slice(&next_seq.to_le_bytes());
+            torn[8..12].copy_from_slice(&0u32.to_le_bytes());
+        }
         {
             let mut f = match OpenOptions::new().append(true).open(&ring_path) {
                 Ok(file) => file,
                 Err(err) => return Err(TestCaseError::fail(format!("open append failed: {err}"))),
             };
-            if let Err(err) = f.write_all(&torn_tail) {
+            if let Err(err) = f.write_all(&torn) {
                 return Err(TestCaseError::fail(format!("write torn tail failed: {err}")));
             }
         }
@@ -134,7 +145,7 @@ proptest! {
         );
         prop_assert_eq!(
             recovery.torn_bytes_dropped,
-            u64::try_from(torn_tail.len()).unwrap_or(u64::MAX)
+            u64::try_from(torn.len()).unwrap_or(u64::MAX)
         );
         prop_assert!(recovered_ring.should_seal(2_000));
         drop(recovered_ring);
