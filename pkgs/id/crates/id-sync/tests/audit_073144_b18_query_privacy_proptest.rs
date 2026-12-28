@@ -74,7 +74,7 @@ proptest! {
         map.insert(scope.clone(), ScopePolicy::Disclose(valid_disclose.clone()));
 
         if relay && !include_origin {
-            prop_assert_eq!(PrivacyPolicy::new(map), Err(PolicyError::RelayNeedsOrigin));
+            prop_assert_eq!(PrivacyPolicy::new(map), Err(PolicyError::RelayNeedsOrigin { scope: scope.clone() }));
         } else {
             let policy = PrivacyPolicy::new(map).unwrap();
             prop_assert_eq!(policy.len(), 1);
@@ -95,7 +95,7 @@ proptest! {
             let mut wrong = valid_disclose.clone();
             wrong.decision = wrong_decision;
             wrong_map.insert(scope.clone(), ScopePolicy::Disclose(wrong));
-            prop_assert_eq!(PrivacyPolicy::new(wrong_map), Err(PolicyError::DecisionMismatch));
+            prop_assert_eq!(PrivacyPolicy::new(wrong_map), Err(PolicyError::DecisionMismatch { scope: scope.clone() }));
         }
 
         // Empty recipients -> NoRecipients.
@@ -103,21 +103,21 @@ proptest! {
         no_rec.recipients.clear();
         let mut m_no_rec = BTreeMap::new();
         m_no_rec.insert(scope.clone(), ScopePolicy::Disclose(no_rec));
-        prop_assert_eq!(PrivacyPolicy::new(m_no_rec), Err(PolicyError::NoRecipients));
+        prop_assert_eq!(PrivacyPolicy::new(m_no_rec), Err(PolicyError::NoRecipients { scope: scope.clone() }));
 
         // Missing required field -> MissingRequired.
         let mut no_terms = valid_disclose.clone();
         no_terms.fields.remove(&Field::Terms);
         let mut m_no_terms = BTreeMap::new();
         m_no_terms.insert(scope.clone(), ScopePolicy::Disclose(no_terms));
-        prop_assert_eq!(PrivacyPolicy::new(m_no_terms), Err(PolicyError::MissingRequired));
+        prop_assert_eq!(PrivacyPolicy::new(m_no_terms), Err(PolicyError::MissingRequired { scope: scope.clone(), field: Field::Terms }));
 
         // Zero retention -> ZeroRetention.
         let mut zero_ret = valid_disclose.clone();
         zero_ret.retention_secs = 0;
         let mut m_zero_ret = BTreeMap::new();
         m_zero_ret.insert(scope.clone(), ScopePolicy::Disclose(zero_ret));
-        prop_assert_eq!(PrivacyPolicy::new(m_zero_ret), Err(PolicyError::ZeroRetention));
+        prop_assert_eq!(PrivacyPolicy::new(m_zero_ret), Err(PolicyError::ZeroRetention { scope: scope.clone() }));
 
         // Retention above ceiling -> RetentionAboveCeiling.
         let mut over_ret = valid_disclose;
@@ -126,7 +126,7 @@ proptest! {
         m_over_ret.insert(scope, ScopePolicy::Disclose(over_ret));
         prop_assert_eq!(
             PrivacyPolicy::new(m_over_ret),
-            Err(PolicyError::RetentionAboveCeiling)
+            Err(PolicyError::RetentionAboveCeiling { scope })
         );
     }
 
