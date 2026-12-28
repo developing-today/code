@@ -85,14 +85,16 @@ export class StorageAllowances {
 
   // A null account sets the default. A null limit set on an existing
   // override restores inheritance without erasing its replay protection.
-  async configure(input) {
+  async configure(input, current = () => true) {
     const value = capture(input);
     const { record, signature } = value;
     const { actor, account, previous, at } = record;
     check(this.#operator() === actor && await verifies(actor, signature, "storage-allowance", record));
     return this.#storage.transactionSync(() => {
       const now = this.#now();
-      check(natural(now) && at <= now && this.#operator() === actor);
+      // Signature verification yields. Check the host-bound approval,
+      // session, scope and effective limits in the same turn as the write.
+      check(current() === true && natural(now) && at <= now && this.#operator() === actor);
       const prior = this.#head(account);
       if (prior?.id === value.id) return prior;
       check((prior?.id ?? null) === previous && (!prior || prior.record.at <= at));

@@ -9,6 +9,7 @@ import { StorageAllowances } from "../src/storage-allowances.mjs";
 import { StorageUsage } from "../src/storage-usage.mjs";
 import { sign, verifies } from "../src/payments/signing.mjs";
 import { catalogDb } from "./catalog-db.mjs";
+import { privateStorageBrowser } from "./private-storage-browser.mjs";
 import { signer } from "./payments/conformance.mjs";
 
 const id = name => digest(new TextEncoder().encode(name));
@@ -207,6 +208,8 @@ try {
   assert.equal(await text(), "");
   assert.deepEqual(errors, []);
   console.log("Storage view passed with shared limits, denied reads, signed overrides, defaults and stale-session checks");
+  await context.close();
+  await privateStorageBrowser(browser);
 } finally {
   await browser.close();
   db.close();
