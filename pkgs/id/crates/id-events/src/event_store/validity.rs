@@ -236,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn membership_history_requires_signed_bodies_and_tracks_the_live_resolution() {
+    fn test_membership_history_requires_signed_bodies_and_tracks_the_live_resolution() {
         let (_dir, mut store) = open_temp();
         let (admin, reader) = (key(71), key(72));
         let create = GroupAction::Create {
@@ -280,7 +280,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_membership_history_omits_policy_refusals() {
+    fn test_signed_membership_history_omits_policy_refusals() {
         let (_dir, mut store) = open_temp();
         let (admin, manager, reader) = (key(74), key(75), key(76));
         let create = GroupAction::Create {

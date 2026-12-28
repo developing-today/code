@@ -83,7 +83,7 @@ fn directory(opening: &Session, head: &str, current: &str) -> Result<Directory> 
 }
 
 #[test]
-fn signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<()> {
+fn test_signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<()> {
     let host = tempfile::tempdir()?;
     let recipient = tempfile::tempdir()?;
     let mut a = EventStore::open(host.path(), WaitingLimits::default(), 0)?;
@@ -220,7 +220,7 @@ fn signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<()> {
 }
 
 #[test]
-fn signed_internal_opt_in_requires_the_admin_and_current_encryption_keys() -> Result<()> {
+fn test_signed_internal_opt_in_requires_the_admin_and_current_encryption_keys() -> Result<()> {
     use id_events::groups::{Body as GroupBody, Event, Policy, event};
     let paths = [tempfile::tempdir()?, tempfile::tempdir()?];
     let mut a = EventStore::open(paths[0].path(), WaitingLimits::default(), 0)?;

@@ -186,3 +186,63 @@ fn ordered(
     }
     Some(events)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(1024))]
+
+        // Oracle: transitive reachability in the uncontracted signed DAG.
+        // Every selected event must retain exactly its selected ancestors.
+        #[test]
+        fn test_contraction_preserves_membership_causality(
+            graph in prop::collection::vec((any::<u16>(), any::<u8>(), any::<bool>()), 1..=16)
+        ) {
+            let ids: Vec<Hash> = (0..graph.len()).map(|i| Hash::digest(i.to_be_bytes())).collect();
+            let mut edges = Vec::new();
+            let mut selected = BTreeMap::new();
+            let mut full: BTreeMap<Hash, BTreeSet<Hash>> = BTreeMap::new();
+            for (index, &(mask, previous, keep)) in graph.iter().enumerate() {
+                let id = ids[index];
+                let after: Vec<Hash> = (0..index).filter(|&i| mask & (1 << i) != 0)
+                    .map(|i| ids[i]).collect();
+                let backlink = ids[..index].get(usize::from(previous) % (index + 1)).copied();
+                let mut closure = BTreeSet::new();
+                for &ancestor in after.iter().chain(&backlink) {
+                    closure.insert(ancestor);
+                    closure.extend(full[&ancestor].iter().copied());
+                }
+                full.insert(id, closure);
+                edges.push((after, backlink));
+                if keep {
+                    selected.insert(id, GroupEvent {
+                        id, author: [1; 32], group: Some(ids[0]),
+                        after: vec![], at: None, body: Body::Join,
+                    });
+                }
+            }
+            let parents = ids.iter().copied().zip(edges.iter()
+                .map(|(after, backlink)| (after.as_slice(), *backlink))).collect();
+            let retained: BTreeSet<_> = selected.keys().copied().collect();
+            let Some(events) = ordered(&parents, selected) else {
+                return Err(TestCaseError::fail("acyclic graph did not resolve"));
+            };
+            prop_assert_eq!(events.len(), retained.len());
+            let mut projected: BTreeMap<Hash, BTreeSet<Hash>> = BTreeMap::new();
+            for event in events {
+                let mut closure = BTreeSet::new();
+                for parent in event.after {
+                    prop_assert!(projected.contains_key(&parent));
+                    closure.insert(parent);
+                    closure.extend(projected[&parent].iter().copied());
+                }
+                let expected: BTreeSet<_> = full[&event.id].intersection(&retained).copied().collect();
+                prop_assert_eq!(&closure, &expected);
+                projected.insert(event.id, closure);
+            }
+        }
+    }
+}

@@ -937,6 +937,8 @@
       "paths": [
         "pkgs/id/src/**",
         "pkgs/id/crates/id-core/src/**",
+        "pkgs/id/crates/id-events/src/event_store/resolve/feed.rs",
+        "pkgs/id/crates/id-events/src/event_store/validity.rs",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
         "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
