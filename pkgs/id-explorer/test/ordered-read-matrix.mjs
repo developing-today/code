@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
-import { expectations, probe } from "./ordered-read-fixture.mjs";
+import { publicOrderedCache } from "../graph/ordered-cache.mjs";
+import { capacity, expectations, probe } from "./ordered-read-fixture.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -24,15 +25,27 @@ async function check(run) {
 }
 
 test("ordered read matrix on a disconnected host", async () => {
-  const cache = new Map();
-  await check(phase => probe(cache, phase));
+  let cache = new Map();
+  const store = {
+    get: key => structuredClone(cache.get(key)),
+    async transaction(job) {
+      const next = structuredClone(cache);
+      const result = await job({ get: key => next.get(key), put: (k, v) => next.set(k, v), delete: k => next.delete(k) });
+      cache = next;
+      return result;
+    },
+  };
+  await check(phase => probe(publicOrderedCache({ store, scope: "anonymous-v1", bytes: capacity(phase) }), phase));
 });
 
 test("ordered read matrix across IndexedDB page reloads", async t => {
   const js = await harness(`
     import { browserObjects } from "./player/graph-read.mjs";
-    import { probe } from "./test/ordered-read-fixture.mjs";
-    export const run = phase => probe(browserObjects(), phase);
+    import { publicOrderedCache } from "./graph/ordered-cache.mjs";
+    import { capacity, probe } from "./test/ordered-read-fixture.mjs";
+    export const run = phase => probe(publicOrderedCache({
+      store: browserObjects(), scope: "anonymous-v1", bytes: capacity(phase),
+    }), phase);
   `);
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
   t.after(() => browser.close());
@@ -51,13 +64,14 @@ test("ordered read matrix across IndexedDB page reloads", async t => {
 
 test("ordered read matrix across workerd SQLite requests", async t => {
   const contents = await harness(`
-    import { probe } from "./test/ordered-read-fixture.mjs";
+    import { publicOrderedCache } from "./graph/ordered-cache.mjs";
+    import { capacity, probe } from "./test/ordered-read-fixture.mjs";
     export class TestStore {
-      constructor(state) {
-        this.cache = { get: key => state.storage.get(key), set: (key, value) => state.storage.put(key, value) };
-      }
+      constructor(state) { this.store = state.storage; }
       async fetch(request) {
-        return Response.json(await probe(this.cache, new URL(request.url).pathname.slice(1)));
+        const phase = new URL(request.url).pathname.slice(1);
+        const cache = publicOrderedCache({ store: this.store, scope: "anonymous-v1", bytes: capacity(phase) });
+        return Response.json(await probe(cache, phase));
       }
     }
     export default { fetch(request, env) {
@@ -142,4 +156,51 @@ test("direct Worker peers exchange one verified batch, recheck access and refuse
     assert.deepEqual(await read(path), ["unavailable", "unavailable", null, 1, path === "redirect" ? 307 : 403]);
   for (const path of ["withdraw", "withheld"])
     assert.deepEqual(await read(path), ["denied-by-classification", "denied-by-classification", null, 1, 200]);
+});
+
+test("IndexedDB adopts prior public entries once and rolls back interrupted eviction", async t => {
+  const js = await harness(`
+    import { browserObjects } from "./player/graph-read.mjs";
+    import { publicOrderedCache } from "./graph/ordered-cache.mjs";
+    import { orderedKey } from "./graph/ordered-reads.mjs";
+    import { digest } from "./graph/pack.mjs";
+    export async function run() {
+      const raw = browserObjects(), scope = "anonymous-v1";
+      const a = new Uint8Array(320).fill(6), b = new Uint8Array(320).fill(7);
+      const key = value => orderedKey(scope, "public", digest(value));
+      const other = orderedKey(scope, "private", digest(a));
+      await raw.set(other, a);
+      await raw.set(key(a), a);
+      const failures = [];
+      const interrupted = {
+        get: raw.get,
+        transaction: job => raw.transaction(tx => job({ ...tx, async put(k, v) {
+          await tx.put(k, v);
+          if (k === key(b)) throw Error("interrupted after data write");
+        } })),
+      };
+      const cache = store => publicOrderedCache({ store, scope, bytes: 600 });
+      try { await cache(interrupted).set(key(b), b); } catch (err) { failures.push(err.message); }
+      const result = [(await raw.get(key(a)))?.[0], !await raw.get(key(b))];
+      const first = cache(raw), otherTab = cache(browserObjects());
+      const keep = first.keep([digest(a)]);
+      a[0] = 42;
+      await keep;
+      try { await otherTab.set(key(b), b); } catch (err) { failures.push(err.message); }
+      a[0] = 6;
+      result.push((await otherTab.get(key(a)))?.[0], !await otherTab.get(other));
+      await first.remove(digest(a));
+      await otherTab.set(key(b), b);
+      return [failures, ...result, (await raw.get(other))?.[0], (await first.get(key(b)))?.[0]];
+    }
+  `);
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("https://host.test/**", route => route.fulfill(route.request().url().endsWith(".mjs")
+    ? { contentType: "text/javascript", body: js }
+    : { contentType: "text/html", body: "<!doctype html>" }));
+  await page.goto("https://host.test/");
+  const result = await page.evaluate(async () => (await import("./run.mjs")).run());
+  assert.deepEqual(result, [["interrupted after data write", "quota"], 6, true, 6, true, 6, 7]);
 });
