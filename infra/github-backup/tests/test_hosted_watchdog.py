@@ -16,6 +16,7 @@ Run: python3 infra/github-backup/tests/test_hosted_watchdog.py
 """
 
 import os
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -207,6 +208,18 @@ class FetchTests(unittest.TestCase):
 
 
 class CutoverTests(unittest.TestCase):
+    def test_drive_heartbeat_publisher_cli(self):
+        result = subprocess.run(
+            [sys.executable, hw.__file__, "--print-drive-remote"],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=5,
+        )
+        self.assertEqual(result.stdout.strip(), hw.DRIVE_REMOTE)
+        self.assertEqual(result.stderr, "")
+        self.assertFalse(hw.parse_args([]).r2_fallback)
+
     def test_drive_hit_does_not_touch_r2(self):
         from unittest.mock import patch
 
