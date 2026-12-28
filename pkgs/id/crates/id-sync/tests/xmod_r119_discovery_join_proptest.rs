@@ -90,7 +90,7 @@ fn build_announcement(
 }
 
 fn build_registry_list(reg_seed: [u8; 32]) -> Result<SignedRegistryList> {
-    let reg = Registry::new(SigningKey::from_bytes(&reg_seed), "audit-registry")?;
+    let mut reg = Registry::new(SigningKey::from_bytes(&reg_seed), "audit-registry")?;
     reg.publish(NOW.saturating_sub(10))
 }
 
