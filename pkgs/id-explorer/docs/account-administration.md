@@ -65,7 +65,7 @@ The private host binds a source to a trusted connection and passes
 `actor => administration.loginAllowed(source, actor)` as the fourth
 argument to `PublisherAccounts.handle`. The source is checked at entry,
 and source and verified account are checked again immediately before
-granting a session. An unknown source in this opted-in host fails closed.
+granting a session. A missing or malformed source fails closed in this host.
 The fixture uses two synthetic sources and the real ID sign-in flow.
 No public caller opts in. This gate covers new sign-ins only. It leaves
 existing sessions, account visibility and appeals unchanged.

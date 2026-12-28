@@ -82,3 +82,16 @@ test("workerd: user sign-in controls are separate from connection blocks and nev
   assert.ok((await manage(await change(operator, (await manage(view)).subjects[0]))).id);
   assert.deepEqual(await signInFrom("two", a), granted);
 });
+
+test("workerd: Android pairing checks the verified owner again before granting a new session", async t => {
+  const { operator, a, b, send, pairFrom } = await fixture(t);
+  const manage = command => send(operator, "administration", command);
+  await send(a, "admin:person");
+  const { subjects } = await manage({ op: "overview", owner: operator.actor });
+  const target = subjects.find(row => row.id === a.actor);
+  assert.deepEqual(await pairFrom("one", a), granted);
+  assert.deepEqual(await pairFrom("one", a, async () => {
+    assert.ok((await manage(await change(operator, target))).id);
+  }), blocked);
+  assert.deepEqual(await pairFrom("one", b), granted);
+});

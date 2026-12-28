@@ -298,6 +298,20 @@ export async function fixture(t) {
     } catch (error) { if (error !== denied) throw error; }
     return result;
   }
+  async function pairFrom(source, user, beforeFinish) {
+    const post = (command, cookie = "") => runtime.dispatchFetch(origin + "/fixture/sign-in/" + source, {
+      method: "POST", headers: { origin, cookie, "content-type": "application/json" },
+      body: JSON.stringify(command),
+    });
+    const start = await post({ op: "android-start" });
+    assert.equal(start.status, 200);
+    const { ticket, code, verifier } = await start.json();
+    const approval = await post({ op: "android-approve", ticket, owner: user.actor, response: { code } }, user.cookie);
+    assert.equal(approval.status, 200);
+    if (beforeFinish) await beforeFinish();
+    const response = await post({ op: "android-finish", response: { verifier } });
+    return { status: response.status, issued: response.headers.has("set-cookie") };
+  }
   await restart();
-  return { send, restart, login, signInFrom, form, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { send, restart, login, signInFrom, pairFrom, form, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }
