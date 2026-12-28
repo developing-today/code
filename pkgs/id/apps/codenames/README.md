@@ -52,7 +52,7 @@ Aliases are normalized to one canonical command before they reach history, so sn
 
 ## Build and test
 
-All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (`program/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh), while `web/build.sh` and `stdio/build.sh` are standalone build scripts). From the repository root inside the pinned `pkgs/id` Nix development shell:
+All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (`program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`, while `web/build.sh` and `stdio/build.sh` are standalone build scripts). From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/core/main.roc
@@ -80,3 +80,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/codenames/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability wants contract:**
+  [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) —
+  `core/App.roc:219-220` returns `"{}"` (`wants = |_model| "{}"`), matching `purity = "pure"`
+  and `permissions = []` in `app.toml`.

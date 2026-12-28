@@ -9,7 +9,7 @@ use id_worlds::program_registry_net::{
 use id_worlds::world::Records;
 use id_worlds::world_fixture::{
     FIXTURE_VERSION, Fixture, FixtureEvent, FixtureHeader, INSTALL_NAME, MAX_FIXTURE_BYTES,
-    NOTIFICATION_NAME, RecordSnapshot, Verification, Verdict, check_module, decode, encode,
+    NOTIFICATION_NAME, RecordSnapshot, Verdict, Verification, check_module, decode, encode,
     first_divergence,
 };
 use id_worlds::world_session::module_hash;

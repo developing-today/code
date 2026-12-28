@@ -136,6 +136,16 @@ and limit for the method windows and volume. A report only points to work.
 The authenticated status query remains decisive, and a background check
 cannot capture an approved order. Failed checks rejoin the durable queue.
 
+A method that caches authenticated reversals calls the fourth argument of
+`check(intent, reference, flags, observe)` synchronously once it verifies
+the result. Call `observe(storage, save)` with the same private journal and
+a synchronous function that writes the cache entry and returns the verified
+reason. The host commits this write, its own observation time and pending
+reconciliation together. An in-window reversal remains queued after the
+deadline and blocks exchange until the provisional posting is resolved.
+Reports, browser returns and method-supplied timestamps cannot backdate it.
+Methods without a cache can return the authenticated result directly.
+
 ## Trusted wallet integration
 
 `privateCheckout` in `private-checkout.mjs` opens the alarm-backed host.
@@ -208,7 +218,15 @@ Mount `mountPrivateMarket` in the trusted wallet with its buyer, operator,
 catalog home signer, trusted currency resolver, session check `current`,
 abort signal and buyer approval callback. The wallet verifies the seller
 and listing evidence and displays terms, price and fees. Separate clicks
-sign the acceptance and the payment. Reopen a completed purchase with
-its order ID. Access to an item still requires a current grant check on
+sign the acceptance and the payment. Retain the order ID in the private
+wallet so an interrupted purchase can reopen on that order.
+
+After a lost reply, **Check purchase status** looks up the ledger's
+settled transaction even if the first signed order event has yet to
+commit. **Finish delivery** sends only the order and transaction IDs.
+The host checks the buyer's current wallet, historical listing access
+and that exact posted payment before completing any missing delivery
+events. This action cannot submit a debit. A seller withdrawing an offer
+does not erase an existing receipt. Access to an item still requires a current grant check on
 each use, including after a refund or chargeback. No game RPC or public
 marketplace route is installed.

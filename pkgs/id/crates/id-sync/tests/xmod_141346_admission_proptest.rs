@@ -18,8 +18,7 @@ use id_store::admission::{
 };
 use id_store::chain::{ChainExt, Event, sign};
 use id_sync::admission::{
-    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission,
-    SyncAdmissionOutcome,
+    BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission, SyncAdmissionOutcome,
 };
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,

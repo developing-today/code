@@ -16,9 +16,9 @@ Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Due
 
 ## Host ABI & Platform Contracts
 
-- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) wraps `Game.program` for `roc-stdio`.
-- **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `game/Game.roc:330-331` returns `"{}"` (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` in `app.toml`.
-- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument wrappers (exiting with status `2` on unexpected arguments) that delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh).
+- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) wraps `Game.program` for `roc-stdio` ([`README.md`](../../examples/roc-stdio/README.md)).
+- **Capability wants contract:** [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) — `game/Game.roc:330-331` returns `"{}"` (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument wrappers (exiting with status `2` on unexpected arguments) that delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Build and test
 

@@ -70,7 +70,10 @@ final class PermissionSheet {
         Currency(String key, JSONObject scope) throws JSONException {
             String op = text(scope, "op", 32), unit = text(scope, "currency", 128);
             boolean charge = "currency.charge".equals(op);
-            require((charge || "currency.balance.read".equals(op)) && scope.length() == (charge ? 9 : 6));
+            int fields = charge ? 9 : 6;
+            if (charge && scope.has("purpose")) fields++;
+            if (charge && scope.has("rateLimit")) fields += 2;
+            require((charge || "currency.balance.read".equals(op)) && scope.length() == fields);
             require(unit.matches("[a-zA-Z0-9_.:-]+") && key.equals(op + "/" + unit));
             String app = text(scope, "app", 128), world = text(scope, "world", 128);
             for (String value : new String[]{app, world}) require(value.matches("content/raw-blake3-256\\.[a-f0-9]{64}"));
@@ -98,6 +101,16 @@ final class PermissionSheet {
                     permission = "Confirm above " + approval;
                 }
                 permission = "Minor units · " + per + " per charge · " + total + " in total · " + permission;
+                if (scope.has("purpose")) {
+                    String purpose = text(scope, "purpose", 128);
+                    require(purpose.matches("[a-zA-Z0-9_.:-]+"));
+                    permission += " · Only for " + purpose;
+                }
+                if (scope.has("rateLimit")) {
+                    long limit = count(scope, "rateLimit", 9007199254740991L);
+                    long window = count(scope, "rateWindowMs", 9007199254740991L);
+                    permission += " · Charge limit " + limit + " per fixed " + window + " ms window from Unix epoch";
+                }
             } else {
                 per = total = null;
                 permission = "Balance only. Cannot spend.";

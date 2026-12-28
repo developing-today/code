@@ -149,3 +149,10 @@ in either byte order. `Checksum` computes and verifies Fletcher-16 and Adler-32.
 The consumer suite exercises these exports, including truncated headers and
 a mutated payload. `CodecEdge1925z` and `FrameDeltaVarint0808z` also exercise
 canonical encodings, edit inversion and malformed inputs.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

@@ -76,3 +76,8 @@ Buttons words (`deal humans level auto reset`, then `hit stand double auto reset
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:417-418` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:16`, 43 inline `expect` checks).

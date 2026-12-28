@@ -17,6 +17,27 @@ The result distinguishes the current ownership era from the signing
 era in `bindingEra`. This service confers no permission to run, replace
 or publish the returned object.
 
+## Typed lookup at a chosen home
+
+Configure `trust.federation` as the private `NamespaceFederation` on the
+same authority. Call `search.resolveIn(reference, query, reader, options)`
+with a local spelling, `spelling@home`, `{ raw, home }`, or an exact
+namespace graph ID. The query takes `name` and optional `kind` and
+`signature`. Supply an exact historical `options.pin` as above. Query
+data cannot choose the registry, approval threshold or home pins.
+
+An unknown or inaccessible root returns null. A recognized root with no
+eligible publication yields a null winner. A successful trace adds
+`scope` with the namespace, home, original claim proof ID and current
+mirror registration ID, which is null for a local root. The search never
+falls through to a different home, a global rank or a server default.
+
+The in-process name guard from `federation.prepare` retains the exact
+alias or mirror during asynchronous evidence reads. A lost home pin,
+expired registration or redirect, changed ownership era, or withdrawal
+of reader eligibility stops release. Discard stale answers and repeat
+the complete lookup. These private APIs add no public endpoint.
+
 ## Discovery and authority
 
 Provide a real `NamespaceSignals` instance as `signals` and, for

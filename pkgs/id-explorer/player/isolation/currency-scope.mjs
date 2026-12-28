@@ -25,6 +25,16 @@ export function paymentScope(input) {
         (approval === "always" || approval === "standing" || amountOf(approval) < amountOf(per_tx)), "capability");
     } catch { check(false, "capability"); }
     Object.assign(scope, { per_tx, total, approval });
+    if (Object.hasOwn(input, "purpose")) {
+      check(identifier(input.purpose), "capability");
+      scope.purpose = input.purpose;
+    }
+    if (Object.hasOwn(input, "rateLimit") || Object.hasOwn(input, "rateWindowMs")) {
+      const { rateLimit, rateWindowMs } = input;
+      check(Number.isSafeInteger(rateLimit) && rateLimit > 0 && Number.isSafeInteger(rateWindowMs) &&
+        rateWindowMs > 0, "capability");
+      Object.assign(scope, { rateLimit, rateWindowMs });
+    }
   }
   check(Object.getPrototypeOf(input) === Object.prototype && Object.keys(scope).length === Object.keys(input).length &&
     Object.keys(scope).every(k => Object.hasOwn(input, k)), "capability");
@@ -46,6 +56,9 @@ export function paymentTerms(scope) {
     "Minor units • " + per_tx + " per charge • " + total + " in total • " +
       (approval === "standing" ? "No further confirmation" :
         approval === "always" ? "Confirm each charge" : "Confirm above " + approval);
-  return [terms, "App " + app, "World " + world, "Path /" + path.join("/"),
+  const rate = scope.rateLimit === undefined ? [] :
+    ["Charge limit " + scope.rateLimit + " per fixed " + scope.rateWindowMs + " ms window from Unix epoch"];
+  return [terms, ...(scope.purpose ? ["Only for " + scope.purpose] : []), ...rate,
+    "App " + app, "World " + world, "Path /" + path.join("/"),
     "Until " + new Date(scope.expires).toISOString()].join(" · ");
 }

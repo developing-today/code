@@ -43,10 +43,10 @@ async function provision(db, nodes) {
   }
 }
 
-export async function graphBinding(origin = "http://127.0.0.1:3000") {
+export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [random(), random()]) {
   const addresses = new URL(origin);
   assert.ok(addresses.protocol === "http:" && addresses.hostname === "127.0.0.1" && addresses.origin === origin);
-  const nodes = ["us", "eu"].map(jurisdiction => ({ bindingId: random(16), token: random(), jurisdiction }));
+  const nodes = ["us", "eu"].map((jurisdiction, i) => ({ bindingId: random(16), token: callers[i], jurisdiction }));
   const key = random(), issuer = "https://id.invalid", audience = "graph-fixture";
   const identity = {
     FRONT_DOOR_CALLERS: JSON.stringify(nodes),
@@ -102,6 +102,13 @@ export async function graphBinding(origin = "http://127.0.0.1:3000") {
         if (worker !== "front") return (await runtime.getWorker(worker)).fetch(url, { headers });
         return runtime.dispatchFetch(url, { headers });
       },
+      forward(channel, headers) {
+        if (channel !== "data" && channel !== "control") throw Error("Unknown channel");
+        return runtime.dispatchFetch(issuer + "/ws/graph/" + channel, { headers: {
+          upgrade: "websocket", authorization: headers.authorization, "x-id-graph-pair": headers["x-id-graph-pair"],
+        } });
+      },
+      end: () => command("end"),
       async requestGrantOverService() {
         const service = await runtime.getWorker("graph-receiver");
         return service.fetch("https://fixture.invalid/grants", {

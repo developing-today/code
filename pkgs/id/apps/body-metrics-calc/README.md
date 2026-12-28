@@ -20,7 +20,7 @@ While a round is running the calculator is paused and its previous result is hid
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Runtime `wants` (`core/App.roc:33`):** `wants = |_model| "{}"`.
+- **Runtime `wants` (`core/App.roc:33`):** `wants = |_model| "{}"`, conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Commands, Bounds & Snapshots
 
@@ -53,19 +53,32 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/body-metrics-calc/stdio/build.sh
 ```
 
+All three standalone build scripts reject unexpected arguments (`exit 2`) and
+emit `program/body-metrics-calc.wasm`, `web/body-metrics-calc-web.wasm`
+(`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`,
+`wasm-tools strip`, `wasm-tools validate`, plus `wasm_size_budget` for web),
+and `stdio/body-metrics-calc-stdio` (`--target=x64musl`).
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program` via `Panel.keep_status` at `core/App.roc:18`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, bundle `web/body-metrics-calc-web.wasm`) targeting the Web
+  Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
+  (`App.stdio_program` at `core/App.roc:25`) targeting the native `x64musl`
+  3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:33` returns `"{}"` (no live
+  subscriptions or capability requests), matching `purity = "pure"` and
+  `permissions = []` in `app.toml` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (73 inline `expect` checks in `core/App.roc`).

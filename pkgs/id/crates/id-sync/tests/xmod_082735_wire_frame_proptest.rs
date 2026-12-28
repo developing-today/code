@@ -16,7 +16,10 @@ use id_sync::wire_frame::{
 use proptest::prelude::*;
 
 fn arb_extension() -> impl Strategy<Value = (u16, Vec<u8>)> {
-    (1u16..=u16::MAX, proptest::collection::vec(any::<u8>(), 0..=32))
+    (
+        1u16..=u16::MAX,
+        proptest::collection::vec(any::<u8>(), 0..=32),
+    )
 }
 
 fn arb_valid_frame() -> impl Strategy<Value = FrameV1> {

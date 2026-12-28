@@ -12,7 +12,7 @@ use std::io::Write;
 
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::SignedArtifact;
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, Payload};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome, Payload};
 use iroh::SecretKey;
 use proptest::prelude::*;
 

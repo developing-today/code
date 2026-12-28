@@ -86,3 +86,23 @@ test("reject unsupported operators, unbounded filters, non-data properties and i
   const policy = rideAlongPolicy({ user: "alice", rules, attributes() { throw Error("unavailable"); } });
   assert.equal(policy.classify(ask, admission), "block");
 });
+
+test("the signed charge purpose and host facts must agree before sharing a decision", () => {
+  const query = { ...ask, scope: { op: "currency.charge", currency: "coins", purpose: "gear",
+    per_tx: "2", total: "6" } };
+  const rules = [share({ field: "purpose", is: "gear" })];
+  assert.equal(compile(rules, {}).classify(query, admission), "share");
+  assert.equal(compile(rules, { purpose: "gear" }).classify(query, admission), "share");
+  assert.equal(compile(rules, { purpose: "bonus" }).classify(query, admission), "block");
+});
+
+test("signed charge rates supply exact grouping facts and conflicting host data blocks requests", () => {
+  const rate = { rateLimit: 2, rateWindowMs: 60000 };
+  const query = { ...ask, scope: { op: "currency.charge", currency: "coins", ...rate, per_tx: "2", total: "6" } };
+  const rules = [share({ all: [{ field: "rateLimit", lte: 2 }, { field: "rateWindowMs", gte: 60000 }] })];
+  assert.equal(compile(rules, {}).classify(query, admission), "share");
+  assert.equal(compile(rules, rate).classify(query, admission), "share");
+  assert.equal(compile(rules, { ...rate, rateLimit: 3 }).classify(query, admission), "block");
+  assert.equal(compile(rules, { ...rate, rateWindowMs: 1 }).classify(query, admission), "block");
+  assert.equal(compile(rules, { rateLimit: 2 }).classify(query, admission), "block");
+});

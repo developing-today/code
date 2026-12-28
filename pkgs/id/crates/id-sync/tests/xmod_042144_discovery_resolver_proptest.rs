@@ -558,7 +558,10 @@ fn arbitrate_all_absent_or_failed_reports_each_layer() -> Result<()> {
     let wid = signing_key(2).verifying_key().to_bytes();
     let reg_key = signing_key(3).verifying_key().to_bytes();
     let offers = vec![
-        (Layer::Registry(reg_key), Offer::Delisted("closed".to_owned())),
+        (
+            Layer::Registry(reg_key),
+            Offer::Delisted("closed".to_owned()),
+        ),
         (Layer::Pkarr, Offer::Failed("timeout".to_owned())),
         (Layer::Invite, Offer::Absent),
     ];
@@ -575,6 +578,9 @@ fn arbitrate_all_absent_or_failed_reports_each_layer() -> Result<()> {
 #[test]
 fn resolver_new_empty_has_no_registries() -> Result<()> {
     let resolver = Resolver::new(None, Vec::new());
-    ensure!(resolver.registries().is_empty(), "expected empty registries");
+    ensure!(
+        resolver.registries().is_empty(),
+        "expected empty registries"
+    );
     Ok(())
 }

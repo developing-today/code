@@ -15,7 +15,7 @@ import { chromium } from "playwright-core";
 import { canonicalRunJson } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { digest } from "../graph/pack.mjs";
-import { expectations } from "./ordered-read-fixture.mjs";
+import { capacity, expectations } from "./ordered-read-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 const [mode, target] = process.argv.slice(2);
@@ -170,7 +170,7 @@ async function check(work) {
       // The unmodified player delivers a canonical result to the guest. Its
       // deterministic accumulator must equal a direct ABI run of that event.
       const oracle = await WebWasmApp.instantiate(guest, BigInt(time));
-      const ok = phase !== "cold";
+      const ok = phase !== "cold" && phase !== "removed";
       const value = ok ? { ref, size: content.length, encoding: "utf8", data } : { error: "unavailable" };
       oracle.sendHostEvent(JSON.parse(canonicalRunJson({ cap: "result", id: "draw", ok, value })));
       assert.deepEqual(JSON.parse(await page.locator("#records").textContent()), oracle.records(), phase);
@@ -178,7 +178,7 @@ async function check(work) {
       const answer = await page.evaluate(`(async () => {
         ${harness}
         const host = await import("../graph/android-ordered.mjs");
-        return exercise.probe(host.androidObjects(), ${JSON.stringify(phase)});
+        return exercise.probe(host.androidObjects({ bytes: ${capacity(phase)} }), ${JSON.stringify(phase)});
       })()`);
       assert.deepEqual(answer, expected, phase);
       assert.equal(await page.evaluate(async () => {
@@ -194,7 +194,7 @@ async function check(work) {
       console.log("PASS", phase, "ordered probe and real player graph.get");
     } finally { await context.close(); }
   }
-  for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+  for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs", "graph/ordered-cache.mjs",
       "graph/blake3.mjs", "graph/cache-summary.mjs", "player/graph-stream.mjs", "player/apps/" + id + "-web.wasm"])
       assert.ok(served.has(origin + "/try/" + file), file);
   assert.deepEqual(errors, []);

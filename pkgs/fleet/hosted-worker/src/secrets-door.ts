@@ -212,6 +212,8 @@ const ACTIONS_REPOSITORY = "developing-today/code";
 const CF_DEPLOY_TOKEN = "cloudflare.api-token-account-wide";
 const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
 const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
+const FLEET_HOSTED_MCP_TOKEN_NAME = "fleet.hosted-mcp-service-token";
+const ID_NAV_SERVICE_TOKEN_NAME = "mcpx.id-nav-service-token";
 const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
 
 /** One Actions grant: a workflow in this repository, running on
@@ -287,6 +289,11 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     workflow: "vendor-sync.yml",
     events: ["workflow_dispatch", "schedule"],
     names: [GH_CLI_HOSTS_YML_NAME],
+  },
+  {
+    workflow: "mcpx-auto-release.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [FLEET_HOSTED_MCP_TOKEN_NAME, ID_NAV_SERVICE_TOKEN_NAME],
   },
 ];
 

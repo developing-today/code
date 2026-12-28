@@ -560,3 +560,27 @@ test("listing actor accepts only the admitted epoch and measured fields across r
   assert.equal(stats.rows, 1);
   assert.ok(stats.deadline >= stats.oldest);
 });
+
+test("listing frame batches preserve exact intervals under both grants and reject invalid inputs atomically", async t => {
+  const send = await sqliteMeter(t, tags);
+  const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 512 };
+  const mode = { at: null, durable: true, roles: ["write", "listing"], options };
+  const frames = Array.from({ length: 256 }, (_, i) => 8 + i / 10);
+  assert.equal(await send("listing-frames", [tags, frames], mode), true);
+  for (const override of [{ appId: "other" }, { source: "other" }, { cache: "warm" },
+    { buildSha256: sha("other") }, { variantHash: sha("other") }, { user: "private" }])
+    assert.equal(await send("listing-frames", [{ ...tags, ...override }, [5]], mode), false);
+  for (const invalid of [[], null, "text", [7, 0], [7, -1], [7, { at: 1 }], [7, "private"], [...frames, 1]])
+    assert.equal(await send("listing-frames", [tags, invalid], mode), false);
+  for (const roles of [["write"], ["listing"], []])
+    assert.equal(await send("listing-frames", [tags, [5]], { ...mode, roles }), false);
+  const read = await send("read", [], { ...mode, roles: ["receipts"] });
+  assert.deepEqual(read.frames.map(row => row.frameMs), frames);
+  assert.equal(read.receipts.length, 0);
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.deepEqual(report.metrics.frameMs,
+    { n: 256, p50: frames[127], p90: frames[230], p99: frames[253] });
+  assert.equal(report.n, 0);
+  assert.equal(report.fps, 1000 * frames.length / frames.reduce((a, b) => a + b, 0));
+  assert.equal((await send("inspect", [], mode)).rows, 256);
+});

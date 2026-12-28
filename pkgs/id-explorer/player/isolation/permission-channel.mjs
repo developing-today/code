@@ -1,5 +1,6 @@
 // Internal launch host only. The Wasm guest cannot access this private port.
 // The trusted worker waits at a host-effect boundary until each reply.
+import { digest } from "../../graph/pack.mjs";
 import { paymentOp, paymentKey } from "./currency-scope.mjs";
 import { keyOf } from "./scopes.mjs";
 import { createEscalation } from "./escalation.mjs";
@@ -40,7 +41,7 @@ export function permissionChannel(input, host, starting, signal) {
     const kept = grant.lifetime === "standing" ? grant.id : null;
     if (!current(key) || grant.expires <= host.now() ||
         (kept ? grant.session !== null || !host.kept?.valid(key, kept) : grant.session !== session)) return denied;
-    grants.set(key, { key, expires: grant.expires, remaining: grant.maxUses, kept,
+    grants.set(key, { key, grant, expires: grant.expires, remaining: grant.maxUses, kept,
       receipt: receipts.get(grant.id) ?? host.kept?.receipt(key, grant.id) });
     return result;
   }
@@ -100,6 +101,18 @@ export function permissionChannel(input, host, starting, signal) {
       await policy.verifiedLaunch(input, policy);
       check(live(item), "capability");
     }
+    // Count the attempt before any graph I/O. The app signs the exact
+    // installed capability, even when a standing choice survived rotation.
+    if (op === "begin" && host.launchDelegate && !paymentOp(item.grant.scope.op)) {
+      check(item.receipt && host.recordPermission, "capability");
+      const admission = digest(new TextEncoder().encode(input.record));
+      await host.recordPermission(item.receipt, host.launchDelegate, {
+        admission, session, key, grant: item.grant, ceiling: host.permissionScope(key),
+        ordinal: item.grant.maxUses - item.remaining, at: host.now(),
+      }, () => active === item && live(item));
+      await policy.verifiedLaunch(input, policy);
+      check(active === item && live(item), "capability");
+    }
     return { expires: item.expires };
   }
 
@@ -107,6 +120,18 @@ export function permissionChannel(input, host, starting, signal) {
     const { cap, args } = effect;
     check(paymentOp(cap) && typeof host.currency === "function", "capability");
     const key = paymentKey({ op: cap, currency: args.unit });
+    if (starting.includes(key)) {
+      // The launch wallet owns this scope. No extra request or escalation
+      // receipt may stand in for its current signed decision.
+      const valid = () => current(key) && !active;
+      check(valid() && typeof host.launchCurrency === "function", "capability");
+      await policy.verifiedLaunch(input, policy);
+      check(valid(), "capability");
+      const value = await host.launchCurrency({ key, cap, args, signal, valid });
+      await policy.verifiedLaunch(input, policy);
+      check(valid(), "capability");
+      return { value };
+    }
     const item = grants.get(key);
     check(item?.receipt && live(item), "capability");
     await use("begin", key);

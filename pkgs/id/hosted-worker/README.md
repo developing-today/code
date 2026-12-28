@@ -52,6 +52,15 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   #12807); otherwise the front door strips client-supplied internal
   headers (and the credential itself) and forwards to the per-tenant
   Durable Object.
+- For `/ws/graph/data` and `/ws/graph/control`, inspect
+  `bindings.graph_session_service` and `auth.graph_caller_context` in
+  `GET /v1/capabilities` alongside `auth.front_door_callers` and
+  `bindings.tenancy_db`. These redacted flags check configuration only.
+  A graph upgrade needs a callable service binding, a dedicated graph
+  context key of at least 32 UTF-8 bytes, an issuer and an audience.
+  World settings cannot substitute for graph settings. The diagnostic
+  never contacts the service. Live readiness still requires independent
+  checks of tenancy, membership, pairing and revocation on both upgrades.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
   binding time (32 lowercase hex chars) — never email, never a provider

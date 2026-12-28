@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { graphBinding } from "./graph-binding.mjs";
+import "./graph-replica.mjs";
 
 function next(socket, type) {
   return new Promise((resolve, reject) => {

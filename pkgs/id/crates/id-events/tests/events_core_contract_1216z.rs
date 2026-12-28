@@ -76,7 +76,6 @@ impl BlockList for StubBlocks {
         }
     }
 
-
     // The distinguishing seam is lookup() (the pattern production's own
     // FailingBlocks stub uses in pull_policy.rs tests): the trait's
     // peer_lookup/topic_tag_lookup defaults derive from it.
@@ -145,7 +144,8 @@ fn pull_policy_open_and_members_reflect_live_membership_changes() -> Result<(), 
 }
 
 #[test]
-fn pull_gate_block_list_narrows_open_policy_and_fails_open_on_indeterminate() -> Result<(), String> {
+fn pull_gate_block_list_narrows_open_policy_and_fails_open_on_indeterminate() -> Result<(), String>
+{
     let access = Arc::new(DynamicAccess::new());
     let alice = peer(10);
     let bob = peer(11);
@@ -156,8 +156,8 @@ fn pull_gate_block_list_narrows_open_policy_and_fails_open_on_indeterminate() ->
         blocked_topic: None,
         indeterminate: false,
     });
-    let gate = PullGate::new(PullPolicy::Open, "world-beta", Arc::clone(&access))
-        .with_blocks(blocks);
+    let gate =
+        PullGate::new(PullPolicy::Open, "world-beta", Arc::clone(&access)).with_blocks(blocks);
 
     if !gate.has_blocks() || !gate.peer_blocked(&alice) || gate.peer_blocked(&bob) {
         return Err("peer_blocked must identify blocked peer".to_owned());
@@ -182,9 +182,12 @@ fn pull_gate_block_list_narrows_open_policy_and_fails_open_on_indeterminate() ->
         blocked_topic: None,
         indeterminate: true,
     });
-    let indet_gate = PullGate::new(PullPolicy::Open, "world-beta", access)
-        .with_blocks(indet_blocks);
-    if !matches!(indet_gate.peer_lookup(&bob), Some(BlockLookup::Indeterminate(_))) {
+    let indet_gate =
+        PullGate::new(PullPolicy::Open, "world-beta", access).with_blocks(indet_blocks);
+    if !matches!(
+        indet_gate.peer_lookup(&bob),
+        Some(BlockLookup::Indeterminate(_))
+    ) {
         return Err("peer_lookup must preserve Indeterminate result".to_owned());
     }
     if !indet_gate.admits(&bob) {

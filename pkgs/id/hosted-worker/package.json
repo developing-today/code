@@ -10,6 +10,9 @@
     "test": "node scripts/run-tests.mjs",
     "smoke": "node smoke/smoke.mjs"
   },
+  "dependencies": {
+    "ws": "8.23.1"
+  },
   "devDependencies": {
     "typescript": "^7.0.2",
     "wrangler": "^4.0.0"

@@ -1602,9 +1602,81 @@ const graphContext = {
 const pairId = "d".repeat(64);
 const graphHeaders = { upgrade: "websocket", "x-id-graph-pair": pairId };
 
+function graphEnv(vars: Record<string, string> = {}) {
+  const tenant: { tenant_state: string | null; tenant_jurisdiction: string | null } = {
+    tenant_state: "active",
+    tenant_jurisdiction: "us",
+  };
+  const db = registryDb((bindingId) => ({
+    binding_id: bindingId,
+    binding_status: "active",
+    account_state: "active",
+    ...tenant,
+  }));
+  return { ...makeEnv(vars, db), tenant };
+}
+
+test("graph capabilities agree with both upgrade gates without disclosing settings or probing services", async () => {
+  const { env, calls } = graphEnv();
+  let forwarded = 0;
+  const service = {
+    async fetch() {
+      forwarded++;
+      return new Response("private service refusal", { status: 409 });
+    },
+  };
+  const world = {
+    WORLD_SESSION_SERVICE: service,
+    WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE,
+  };
+  const configured = { ...graphContext, GRAPH_SESSION_SERVICE: service };
+  const scenarios = [
+    [{}, "unconfigured", "unconfigured"],
+    [graphContext, "unconfigured", "available"],
+    [{ GRAPH_SESSION_SERVICE: service }, "available", "unconfigured"],
+    [{ ...configured, GRAPH_SESSION_SERVICE: { fetch: 42 } }, "misconfigured", "available"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: undefined }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: "é".repeat(15) + "a" }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_ISSUER: 42 }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_AUDIENCE: "   " }, "available", "misconfigured"],
+    [{ ...configured, GRAPH_CALLER_CONTEXT_SECRET: "é".repeat(16) }, "available", "available"],
+    [configured, "available", "available"],
+  ] as const;
+  for (const [settings, binding, context] of scenarios) {
+    const target = { ...env, ...world, ...settings } as never;
+    const before = forwarded;
+    const response = await worker.fetch(new Request("https://hosted.example/v1/capabilities"), target);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    const raw = await response.text();
+    for (const marker of [...Object.values(graphContext), "é", CALLER_TOKEN, A, WORLD_CALLER_CONTEXT_SECRET]) {
+      assert.ok(!raw.includes(marker));
+    }
+    const report = JSON.parse(raw);
+    assert.equal(report.auth.front_door_callers.status, "available");
+    assert.equal(report.auth.world_caller_context.status, "available");
+    assert.equal(report.bindings.world_session_service.status, "available");
+    assert.equal(report.bindings.graph_session_service.status, binding);
+    assert.equal(report.bindings.graph_session_service.fail_closed, binding !== "available");
+    assert.equal(report.auth.graph_caller_context.status, context);
+    assert.equal(report.auth.graph_caller_context.fail_closed, context !== "available");
+    assert.equal(forwarded, before);
+    const ready = binding === "available" && context === "available";
+    for (const channel of ["data", "control"]) {
+      const upgrade = await worker.fetch(front("/ws/graph/" + channel, { headers: graphHeaders }), target);
+      assert.equal(upgrade.status, ready ? 409 : 503);
+      assert.equal((await upgrade.json()).error, ready ? "graph_session_stale" : "graph_session_unavailable");
+    }
+    assert.equal(forwarded, before + (ready ? 2 : 0));
+  }
+  assert.equal(calls.stub, 0);
+});
+
 test("both graph upgrades carry a fresh scoped principal and only the admitted headers", async () => {
   const forwarded: Request[] = [];
-  const base = makeEnv();
+  const base = graphEnv();
   const switched = { status: 101, webSocket: {} } as unknown as Response;
   const env = {
     ...base.env,
@@ -1656,7 +1728,7 @@ test("both graph upgrades carry a fresh scoped principal and only the admitted h
 });
 
 test("graph joins reject overrides, missing grants and unavailable bindings before either upgrade", async () => {
-  const { env, calls } = makeEnv();
+  const { env, calls } = graphEnv();
   let count = 0;
   const bound = {
     ...env,
@@ -1689,18 +1761,8 @@ test("graph joins reject overrides, missing grants and unavailable bindings befo
 });
 
 test("graph sockets recheck lifecycle on each half even with the registry cache enabled", async () => {
-  let state = "active",
-    calls = 0;
-  const base = makeEnv(
-    { REGISTRY_CACHE_TTL_MS: "30000" },
-    registryDb((bindingId) => ({
-      binding_id: bindingId,
-      binding_status: "active",
-      account_state: "active",
-      tenant_state: state,
-      tenant_jurisdiction: "us",
-    })),
-  );
+  let calls = 0;
+  const base = graphEnv({ REGISTRY_CACHE_TTL_MS: "30000" });
   const env = {
     ...base.env,
     ...graphContext,
@@ -1715,16 +1777,41 @@ test("graph sockets recheck lifecycle on each half even with the registry cache 
   const refused = await request("control");
   assert.equal(refused.status, 409);
   assert.equal(((await refused.json()) as { error: string }).error, "graph_session_stale");
-  for (state of ["suspended", "export_only", "deleting", "deleted"]) {
+  for (const state of ["suspended", "export_only", "deleting", "deleted"]) {
+    base.tenant.tenant_state = state;
     assert.equal((await request("data")).status, 403);
     assert.equal((await request("control")).status, 403);
   }
+  for (const [state, jurisdiction] of [
+    [null, null],
+    [null, "us"],
+    ["requested", "us"],
+    ["db_creating", "us"],
+    ["db_ready", "us"],
+    ["failed", "us"],
+    ["unknown", "us"],
+    ["active", null],
+    ["active", "eu"],
+  ] as const) {
+    base.tenant.tenant_state = state;
+    base.tenant.tenant_jurisdiction = jurisdiction;
+    for (const part of ["data", "control"]) {
+      const denied = await request(part);
+      assert.equal(denied.status, 403);
+      const expected = jurisdiction === "eu" ? "registry_jurisdiction_mismatch" : "graph_tenant_unavailable";
+      assert.equal(((await denied.json()) as { error: string }).error, expected);
+    }
+  }
   assert.equal(calls, 1);
+  base.tenant.tenant_state = "active";
+  base.tenant.tenant_jurisdiction = "us";
+  assert.equal((await request("data")).status, 409);
+  assert.equal(calls, 2);
   assert.equal(base.calls.stub, 0);
 });
 
 test("a graph service failure cannot disclose the caller context or redirect the editor", async () => {
-  const base = makeEnv();
+  const base = graphEnv();
   for (const status of [200, 302, 403, 404, 409, 500]) {
     const env = {
       ...base.env,

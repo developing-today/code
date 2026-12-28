@@ -416,6 +416,34 @@ to exercise the owned Checklist entry from signed-in upload through cold
 compilation, warm reuse, SQL publication, connected replay and withdrawal.
 This integration adds no public endpoint or automatic release.
 
+### Replay a superseded private build
+
+The publisher host can call
+[`replaySubmittedRoc(request, host, { id, demo })`](../scripts/roc-submission.mjs)
+with an empty same-origin POST from the original personal publisher,
+the superseded review ID and one of its authored demo IDs. This path
+covers ordinary local service builds. It requires a visible current
+package and cannot serve, promote or rebind the superseded package.
+
+Retain the publication's server-side `reference`, demo objects and
+original service profile independently of the current listing. Use
+that profile with fresh policy callbacks, the private archives, trusted
+runtime and authenticated review host. Supply `host.history` with the
+retained `reference`, local signing `home`, `namespace`, explicit
+`version`, signed `binding`, current `ceiling()`, synchronous
+`authorize(pin)` and private `readDemo(id)`. The host must check the
+exact actor, app, review, binding, manifest and demo on every access.
+The reviewed path is `apps/<listing name>`. Never take archive locators,
+signing keys, permission callbacks or Wasm from the request.
+
+The [history guard](../scripts/roc-history.mjs) checks the signed name
+receipt, current namespace and package policy, object withdrawals and
+session. The service walks the authorized inputs again, verifies the
+retained build and issues a fresh short-lived admission. Three isolated
+passes check execution, restoration and replay. Only the binding, manifest
+and demo summary return to the host. Missing retention or denied access
+ends the attempt without fetching another version or compiling a substitute.
+
 ### First private listing
 
 To compile before the first package exists, the trusted host can call

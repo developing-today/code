@@ -41,12 +41,12 @@ node test-web.mjs
 
 `base-encoding-inspect` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/base-encoding-inspect"`, `wasm_bundle = "web/base-encoding-inspect-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `App.program` via `Panel.keep_status`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and semantic/text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
-- **`roc-web-wasm`** (`web/main.roc` -> `App.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/base-encoding-inspect`.
-- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program`): Exposes the line-mode stdio entrypoint directly from `App.stdio_program`.
+- **`roc-world`** (`program/main.roc` -> `App.program` at `core/App.roc:21` via `Panel.keep_status`): Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) implementing the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for host execution and semantic/text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** (`web/main.roc` -> `App.program` at `core/App.roc:21`): Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) implementing the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/base-encoding-inspect`.
+- **`roc-stdio`** (`stdio/main.roc` -> `App.stdio_program` at `core/App.roc:28`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)) for line-mode stdio execution.
 
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`core/App.roc:78-79`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Runtime `wants` (`core/App.roc:78-79`)**: `wants = |_model| "{}"` emits an empty capability request object on every state per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
