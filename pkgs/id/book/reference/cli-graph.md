@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/graph.rs`, `pkgs/id/crates/id-cli/src/commands/graph_journal.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/src/graph/mod.rs` and `pkgs/id/crates/id-core/src/portable_graph.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 27 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, `journal` groups the journal maintenance subcommands, and `fork` groups signed lineage operations. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
+`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 28 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, `journal` groups the journal maintenance subcommands, `fork` groups signed lineage operations, and `document-fork` projects two signed note heads for review. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
 
 The discipline is host-selected scope: a store represents one caller-authorized scope, and a graph plan can add descriptors within it but cannot select a store, read a file or fetch bytes. Only the host supplies paths to the separate transfer methods. Pure evaluation (`eval`, `snapshot`) needs no store at all.
 
@@ -17,10 +17,11 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `--store`  | `DIR`    | none    | Private graph collection directory. Commands other than pure evaluation use the directory named here. |
 | `--inline` | `BYTES`  | `4096`  | Inline payload threshold in bytes. Zero stores nonempty files in the bucket.                          |
 
-## The 27 commands
+## The 28 commands
 
 | Command                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `document-fork <DOC> <LEFT> <RIGHT>` | Review a private document with the pinned editor. Requires `--note-owner`, `--editor-build` and `--authority`. |
 | `fork --binding <ID> <ACTION>`     | Manage signed branches of one exact owner binding in this collection (`start`, `inspect`, `compare`, `create`, `update`, `merge`, `pin`, `follow`, `replay`). No operation rebinds a name.                                                                                                                                                                                                                                                             |
 | `eval`                             | Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.                                                                                                                                                                                                                                                                                                                                                                  |
 | `apply`                            | Apply an app proposal from stdin as a single transaction.                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -64,6 +65,20 @@ Failure shapes:
 - `share` and `offer` with `--expect-pin` refuse to export or offer a selection whose reference inventory changed since preview; `--properties` conflicts with `--key`, and namespace (`--owner`) selection rejects `--root`, `--match`, `--aliases`, `--properties`, and `--key`.
 - `unpack` with `--expect-pin` refuses a pack whose reference inventory does not match the pin; `--requested` refuses anything short of a full reply to the saved request.
 - `fetch` trusts exactly one ticket and one expected sender (`--from`); a selection arriving from anyone else is not imported.
+
+## Review a private document fork
+
+Run from `pkgs/id` with the repository's pinned editor dependencies installed and an authorized local collection. Use an exact document descriptor and two signed note heads. Supply the namespace owner's public note key, pinned editor build and approved historical authority from trusted host state. The review supports private owner edits under one grant. Groups and mixed grants require the host's membership review.
+
+```sh
+id graph --store "$PRIVATE_COLLECTION" document-fork "$DOC" "$LEFT" "$RIGHT" \
+  --note-owner "$NOTE_KEY" --editor-build "$EDITOR_BUILD" --authority "$GRANT" |
+  bun web/scripts/review-document-fork.ts
+```
+
+The first command verifies the shared ancestor, note witnesses and signed batches from `collab.redb`. Its output contains private content. Keep the pipe local. The editor replays the changes and shows the original and both revisions, exact heads, per-step ranges and any conflicts. For each overlap, append `--left "$CONFLICT_ID"` or `--right "$CONFLICT_ID"` to the editor invocation and rerun the same pipeline. An unmappable step requires a branch edit. A stale or duplicate choice fails.
+
+A clean review includes the proposed ProseMirror document and transformed steps. Neither command signs, publishes, updates a name or changes either head. The publishing host must recheck access, pins and the selected merge against the current catalog.
 
 ## Fork lineage subcommands (`id graph fork`)
 

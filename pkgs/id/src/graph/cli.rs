@@ -195,9 +195,31 @@ pub fn run(args: GraphArgs) -> Result<()> {
     let root = args
         .store
         .context("choose a private collection with id graph --store PATH")?;
+    if let Cmd::DocumentFork {
+        doc,
+        left,
+        right,
+        note_owner,
+        editor_build,
+        authority,
+    } = args.command
+    {
+        let path = super::document::fork(
+            &root,
+            &doc,
+            [&left, &right],
+            &note_owner,
+            &editor_build,
+            &authority,
+        )?;
+        let mut out = io::stdout().lock();
+        serde_json::to_writer(&mut out, &path)?;
+        return Ok(());
+    }
     let mut store = GraphStore::open(&root, args.inline)?;
     match args.command {
         Cmd::Eval => anyhow::bail!("eval cannot use storage"),
+        Cmd::DocumentFork { .. } => anyhow::bail!("document review uses the private log"),
         Cmd::QueryIr(_) => anyhow::bail!("query-ir is dispatched before opening GraphStore"),
         Cmd::Journal { .. } => anyhow::bail!("journal is dispatched before opening GraphStore"),
         Cmd::Apply => {
