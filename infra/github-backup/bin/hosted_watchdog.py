@@ -56,6 +56,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import freshness_probe
 import freshness_readout
 import hosted_alerts as ha
 import hosted_freshness as hf
@@ -335,7 +336,7 @@ def parse_args(argv):
         prog="hosted_watchdog.py",
         description="Missed-run watchdog for the hosted freshness probe (#15001).",
     )
-    parser.add_argument("--bucket", default=hf.DEFAULT_R2_BUCKET)
+    parser.add_argument("--bucket", default=freshness_probe.DEFAULT_R2_BUCKET)
     parser.add_argument(
         "--r2-fallback",
         action="store_true",

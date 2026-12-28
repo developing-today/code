@@ -41,7 +41,10 @@ fn store_deduplicates_in_flight_replays_completed_and_rolls_back_aborts() -> Res
     let body_a = br#"{"op":"create","name":"alpha"}"#;
     let body_b = br#"{"op":"create","name":"beta"}"#;
 
-    assert_eq!(store.begin("POST /worlds", &k1, body_a), BeginOutcome::Started);
+    assert_eq!(
+        store.begin("POST /worlds", &k1, body_a),
+        BeginOutcome::Started
+    );
     assert!(store.contains("POST /worlds", &k1));
     assert!(!store.contains("POST /blobs", &k1));
     assert_eq!(store.in_progress_count(), 1);
@@ -81,10 +84,16 @@ fn store_deduplicates_in_flight_replays_completed_and_rolls_back_aborts() -> Res
     assert!(!store.abort("POST /worlds", &k1));
 
     let k2 = IdempotencyKey::parse("req-002")?;
-    assert_eq!(store.begin("POST /worlds", &k2, body_b), BeginOutcome::Started);
+    assert_eq!(
+        store.begin("POST /worlds", &k2, body_b),
+        BeginOutcome::Started
+    );
     assert!(store.abort("POST /worlds", &k2));
     assert!(!store.contains("POST /worlds", &k2));
-    assert_eq!(store.begin("POST /worlds", &k2, body_b), BeginOutcome::Started);
+    assert_eq!(
+        store.begin("POST /worlds", &k2, body_b),
+        BeginOutcome::Started
+    );
 
     let stats = store.stats();
     assert_eq!(stats.replays, 1);

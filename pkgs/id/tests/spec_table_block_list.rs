@@ -72,8 +72,14 @@ fn spec_table_block_kind_tags_and_lookup_labels() {
     let lookup_cases: [(BlockLookup, bool); 5] = [
         (BlockLookup::Blocked, true),
         (BlockLookup::Unblocked, false),
-        (BlockLookup::Indeterminate(BlockLookupFailure::Corrupt), false),
-        (BlockLookup::Indeterminate(BlockLookupFailure::Storage), false),
+        (
+            BlockLookup::Indeterminate(BlockLookupFailure::Corrupt),
+            false,
+        ),
+        (
+            BlockLookup::Indeterminate(BlockLookupFailure::Storage),
+            false,
+        ),
         (
             BlockLookup::Indeterminate(BlockLookupFailure::Unavailable),
             false,
@@ -183,7 +189,12 @@ fn spec_table_dual_stack_ipv4_mapped_ipv6_precedence() {
     };
 
     let cases: [(&str, IpAddr, BlockLookup, bool); 7] = [
-        ("direct_v4_blocked", IpAddr::V4(v4_blocked), BlockLookup::Blocked, true),
+        (
+            "direct_v4_blocked",
+            IpAddr::V4(v4_blocked),
+            BlockLookup::Blocked,
+            true,
+        ),
         (
             "mapped_v6_inherits_v4_block",
             mapped_blocked,
@@ -208,7 +219,12 @@ fn spec_table_dual_stack_ipv4_mapped_ipv6_precedence() {
             BlockLookup::Blocked,
             true,
         ),
-        ("mapped_v6_clean", mapped_clean, BlockLookup::Unblocked, false),
+        (
+            "mapped_v6_clean",
+            mapped_clean,
+            BlockLookup::Unblocked,
+            false,
+        ),
         ("native_v6_blocked", native_v6, BlockLookup::Blocked, true),
     ];
 

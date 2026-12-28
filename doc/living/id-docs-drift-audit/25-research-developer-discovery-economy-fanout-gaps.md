@@ -5,7 +5,7 @@
 - **Tracking**: Refs #20792, Refs #18437, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`)
 
-> **Status update (`1e98939b`, 2026-12-28 UTC):** Re-verified against `origin/main` (`1e98939b`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) shifted from `pkgs/id/crates/id-caps/src/declaration.rs:226` to `:226`. Removed the duplicate indented table appended under `## Notes`.
+> **Status update (`b95b55063df0`, 2026-12-28 UTC):** Re-audited statically against `b95b55063df04365f8bce6e63951b0858601cec1` (`compiled_by_producer: false`). All four developer-workflow pointers (`RS5-01`) and `research-transports.md` (`RS5-04`) still hold; `pub deprecated: bool` on `CapabilityEntry` (`RS5-05`) holds at `pkgs/id/crates/id-caps/src/declaration.rs:226`. `RS5-02` and `RS5-03` remain unverifiable research proposals.
 
 ## Coverage Statement
 

@@ -33,7 +33,10 @@ fn branch_set(ids: &[u8]) -> BTreeSet<BranchId> {
 
 #[test]
 fn spec_table_open_requires_at_least_two_distinct_branches() {
-    assert_eq!(Quarantine::open(10, [], 1_000), Err(QuarantineError::NotAFork));
+    assert_eq!(
+        Quarantine::open(10, [], 1_000),
+        Err(QuarantineError::NotAFork)
+    );
     assert_eq!(
         Quarantine::open(10, [branch(1)], 1_000),
         Err(QuarantineError::NotAFork)
@@ -62,8 +65,14 @@ fn spec_table_timeout_boundary_and_late_branches() -> Result<(), QuarantineError
     assert_eq!(q.applied(), None);
 
     let seen = branch_set(&[1, 2]);
-    assert_eq!(q.approve(branch(1), &seen, 500), Err(QuarantineError::Expired));
-    assert_eq!(q.merge(branch(9), &seen, 500), Err(QuarantineError::Expired));
+    assert_eq!(
+        q.approve(branch(1), &seen, 500),
+        Err(QuarantineError::Expired)
+    );
+    assert_eq!(
+        q.merge(branch(9), &seen, 500),
+        Err(QuarantineError::Expired)
+    );
     assert_eq!(q.reject(&seen, 500), Err(QuarantineError::Expired));
 
     q.add_branch(branch(3), 500);

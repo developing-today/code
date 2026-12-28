@@ -13,7 +13,7 @@ hosted plane records and tracks — it never launches.
 
 - `GET /health` (unauthenticated) — the Worker's version (the
   `VERSION` var the release workflow stamps per deploy, #15793; else
-  the CF version-metadata id) and the D1 store's reachability, probed
+  `CF_VERSION_METADATA.id` from `[version_metadata]`, or `"unknown"`) and the D1 store's reachability, probed
   live on every request. Answers 503 with `store.reachable: false`
   when the store does not answer.
 - `GET /version` (unauthenticated) — `{ ok, service, version }`.

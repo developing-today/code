@@ -187,7 +187,8 @@ fn offline_replay_reset_and_short_high_water_restore_prevent_sequence_reuse_and_
 
     // Restoring with a lagging durable_high_water (1 < max entry seq 3) must clamp to 3.
     let persisted = ledger.entries().to_vec();
-    let mut restored = FeedLedger::restore("srv-1".into(), "tenant-a".into(), query, 2, 1, persisted);
+    let mut restored =
+        FeedLedger::restore("srv-1".into(), "tenant-a".into(), query, 2, 1, persisted);
     assert_eq!(restored.high_water(), 3);
 
     let idempotent = restored
@@ -258,13 +259,7 @@ fn offline_replay_pinned_frontier_cutoff_isolates_late_arrivals_and_unpinned_aut
 fn offline_replay_duplicate_source_idempotency_and_u64_max_exhaustion_fail_closed()
 -> Result<(), String> {
     let query = query_fp(0x66);
-    let mut ledger = FeedLedger::new(
-        "srv-1".into(),
-        "tenant-a".into(),
-        query,
-        1,
-        u64::MAX - 1,
-    );
+    let mut ledger = FeedLedger::new("srv-1".into(), "tenant-a".into(), query, 1, u64::MAX - 1);
 
     let max_entry = ledger
         .append("auth-a".into(), 1, 1, "obj-max".into())

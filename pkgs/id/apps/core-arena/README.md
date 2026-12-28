@@ -151,7 +151,7 @@ python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 - **Web interface**: `mode = "adapter"`, `route = "/core-arena"`, `wasm_bundle = "web/core-arena-web.wasm"`
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & mode**: `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc:1701` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests; graph overlay/record labels are serialized passively in `records` — note the manifest contract tension between `purity = "pure"` + non-empty `permissions` and empty `wants`)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc:1700-1701` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests; graph overlay/record labels are serialized passively in `records` — note the manifest contract tension between `purity = "pure"` + non-empty `permissions` and empty `wants`)
 - **Snapshots**: `snapshot` / `restore` serialize and replay pipe-delimited `CA1|<seed>[|<cmd>...]` command logs (unchanged format; aliases/buttons/endless level replay from the raw logged lines; `records` JSON additively gains `endless_level`, `grade`, `hints_used`, `forfeits`; new tapes hold canonical commands, legacy tapes with bracketed/aliased/notice-only lines still restore byte-identically, and forged tapes containing `wipe`/`tick`/no-op commands are rejected)
 
 ## Build and test
@@ -171,7 +171,14 @@ Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.
 
 This app binds to the three canonical Roc host platforms via thin entrypoints:
 
-- **Native world host (`program/main.roc` -> `Game.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Wasm32 Plaza world host (`program/main.roc` -> `Game.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`, compiling `--target=wasm32` to `program/core-arena.wasm` for `roc-world` and adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
 - **Browser WASM host (`web/main.roc` -> `Game.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/core-arena-web.wasm` for route `/core-arena` (`[interfaces.web] mode = "adapter"`).
-- **Stdio host (`stdio/main.roc` -> `Game.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Native stdio host (`stdio/main.roc` -> `Game.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md); `stdio/build.sh` compiles `--target=x64musl` to `stdio/core-arena-stdio`).
 - **Capabilities & `wants`:** `game/Game.roc:1700-1701` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), while `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` (`default_surface = "text"`, `line_mode = true`; `Game.program` at `game/Game.roc:97`, `Game.stdio_program` at `game/Game.roc:109`, 57 inline `expect` checks).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `core-arena` Roc Plaza bot-wars app (`pkgs/id/apps/core-arena`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

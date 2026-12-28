@@ -90,7 +90,15 @@ fn grant_rejects_invalid_principals_self_delegation_empty_wrong_holder_and_nonre
 
     // Empty lease set is rejected
     assert_eq!(
-        RenewalDelegation::grant(&mut table, HOLDER, RELAY, BTreeSet::new(), [9; 32], 5_000, 0),
+        RenewalDelegation::grant(
+            &mut table,
+            HOLDER,
+            RELAY,
+            BTreeSet::new(),
+            [9; 32],
+            5_000,
+            0
+        ),
         Err(DelegationError::Empty)
     );
 
@@ -210,7 +218,11 @@ fn delegation_lapse_at_exact_expiry_boundary_and_cancellation_halt_renewals() {
     .unwrap();
 
     // At 4_999 ms (1 ms before expiry), renewal succeeds.
-    assert!(delegation.renew(&mut table, RELAY, session.id, 4_000, 4_999).is_ok());
+    assert!(
+        delegation
+            .renew(&mut table, RELAY, session.id, 4_000, 4_999)
+            .is_ok()
+    );
 
     // At exact expiry boundary 5_000 ms, delegation is lapsed.
     assert_eq!(

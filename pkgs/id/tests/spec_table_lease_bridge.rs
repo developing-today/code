@@ -37,18 +37,17 @@ fn track_received_and_renew_against_keep_independent_clocks_and_margins() {
 
     // Renew with requested_ttl=60_000 (capped by policy to 30_000), reply at 5_500, margin 500.
     let answers = renew_against(
-        &mut map,
-        "alice",
-        &mut table,
-        60_000,
-        5_000,
-        54_000,
-        5_500,
-        500,
+        &mut map, "alice", &mut table, 60_000, 5_000, 54_000, 5_500, 500,
     );
     assert_eq!(answers.len(), 1);
     match &answers[0] {
-        (id, BatchRenewal::Renewed { lease: renewed, deadline }) => {
+        (
+            id,
+            BatchRenewal::Renewed {
+                lease: renewed,
+                deadline,
+            },
+        ) => {
             assert_eq!(*id, lease.id);
             assert_eq!(renewed.granted_ttl_ms, 30_000);
             assert_eq!(*deadline, 35_000);
@@ -86,14 +85,7 @@ fn renew_against_handles_stale_epoch_and_grantor_expiry_per_lease() {
     // - stale_target fails with StaleEpoch without mutating its local deadline
     // - expired_on_grantor fails with Expired and is marked expired locally at holder_now
     let answers = renew_against(
-        &mut map,
-        "alice",
-        &mut table,
-        5_000,
-        2_000,
-        2_000,
-        2_100,
-        100,
+        &mut map, "alice", &mut table, 5_000, 2_000, 2_000, 2_100, 100,
     );
     assert_eq!(answers.len(), 3);
 
@@ -125,14 +117,7 @@ fn renew_against_handles_stale_epoch_and_grantor_expiry_per_lease() {
 
     // Subsequent round at holder_now=2_000 skips the now-expired entry.
     let next = renew_against(
-        &mut map,
-        "alice",
-        &mut table,
-        5_000,
-        2_000,
-        2_000,
-        2_100,
-        100,
+        &mut map, "alice", &mut table, 5_000, 2_000, 2_000, 2_100, 100,
     );
     assert_eq!(next.len(), 2);
 }

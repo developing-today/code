@@ -32,8 +32,9 @@ fn section3_http_request_result_value_trims_headers_to_max_event_bytes_and_fails
     headers.insert(String::from("content-type"), String::from("text/plain"));
     headers.insert(String::from("etag"), String::from("\"v1\""));
 
-    let ok_val = http_request_result_value("req-1", "https://example.com/", 200, headers, "aGk=", 2)
-        .map_err(|err| format!("expected small response to fit: {err:?}"))?;
+    let ok_val =
+        http_request_result_value("req-1", "https://example.com/", 200, headers, "aGk=", 2)
+            .map_err(|err| format!("expected small response to fit: {err:?}"))?;
     let wire = result_event("req-1", Ok(ok_val));
     assert!(wire.len() <= MAX_EVENT_BYTES);
     let obj = parse_object(&wire, "http_request_result_value small")?;
@@ -151,7 +152,10 @@ fn section3_ws_negotiated_protocol_and_send_close_refusals_emit_stable_wire_enve
         Ok(Some(String::from("chat.v2")))
     );
     let proto_err = check_negotiated_protocol(&offered, Some("unoffered.v9"));
-    assert_eq!(proto_err, Err(CapError::failed_with("protocol_not_offered")));
+    assert_eq!(
+        proto_err,
+        Err(CapError::failed_with("protocol_not_offered"))
+    );
     if let Err(err) = proto_err {
         let wire = result_event("ws-proto", Err(err));
         let obj = parse_object(&wire, "protocol_not_offered")?;
@@ -168,7 +172,8 @@ fn section3_ws_negotiated_protocol_and_send_close_refusals_emit_stable_wire_enve
         validate_ws_send(&json!({"socket": 1, "text": "a", "data": "YQ=="})),
         Err(CapError::bad_args_with("one_of_text_or_data"))
     );
-    let oversized_ws_text = "x".repeat(usize::try_from(MAX_WS_CLIENT_MESSAGE_BYTES).unwrap_or(usize::MAX) + 1);
+    let oversized_ws_text =
+        "x".repeat(usize::try_from(MAX_WS_CLIENT_MESSAGE_BYTES).unwrap_or(usize::MAX) + 1);
     assert_eq!(
         validate_ws_send(&json!({"socket": 1, "text": oversized_ws_text})),
         Err(CapError::bad_args_with("message_too_large"))

@@ -132,7 +132,7 @@ errors):
 - `worker/deploy.sh --dry-run` is available for local configuration
   validation; direct production deploys from that script are disabled.
 - Publish once by hand (laptop, credentials via the wrapper):
-  `systemd/run-rehost.sh`, or one repo:
+  `../systemd/run-rehost.sh`, or one repo:
   `python3 ../bin/rehost_publish.py --repo developing-today/fleet`.
 - Clone drill (the #8584 acceptance shape):
   `git clone https://git.security.cab/developing-today/fleet` and
