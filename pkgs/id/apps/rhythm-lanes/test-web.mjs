@@ -64,6 +64,32 @@ function tap(m, lane) {
   m.best = Math.max(m.best, m.combo);
 }
 
+// The README grade bands are independent of whether the song cleared.
+// An empty groove fails immediately, even with a passing accuracy.
+function checkResult(m, r, where) {
+  const pct = accuracy(m);
+  const band = [35, 50, 70, 85, 95].filter(min => pct >= min).length;
+  const grade = "FDCBAS"[band];
+  const state = cleared(m) ? "won" : failed(m) ? "failed" : "in_progress";
+  const outcome = state === "won" ? `grade_${grade}` : state;
+  assert.equal(r.accuracy, pct, where);
+  assert.equal(r.grade, grade, where);
+  assert.equal(r.state, state, where);
+  assert.equal(r.remaining, m.marks.filter(k => k === 0).length, where);
+  assert.equal(r.app_result.outcome, outcome, where);
+  assert.equal(r.app_result.score, m.score, where);
+  if (!over(m)) return;
+
+  const result = `Finished: grade ${grade}, ${pct}% accuracy`;
+  const expected = cleared(m)
+    ? `WIN — ${result}`
+    : `LOSE — ${result}, groove ${groove(m)}`;
+  const lines = app.view().split("\n");
+  assert.equal(lines.find(line => line.includes("Finished:")), expected, where);
+  assert.equal(lines.at(-1), "Buttons: [Rematch] [Next] [Help]", where);
+  assert.deepEqual(app.wants().subscribe, [], where);
+}
+
 // A restore keeps the play state, not the last judgement or command outcome.
 const settled = (r) => {
   const { last, outcome, ...rest } = r;
@@ -101,6 +127,7 @@ for (const seed of [0, 1, 42, 9001]) {
       assert.equal(r.best_combo, m.best, where);
       assert.equal(r.groove, groove(m), where);
       assert.deepEqual([r.perfect, r.good, r.miss], [1, 2, 3].map(k => m.marks.filter(x => x === k).length), where);
+      checkResult(m, r, where);
       if (m.t === 150) {
         const snap = app.snapshot();
         const before = settled(app.records());
@@ -110,8 +137,51 @@ for (const seed of [0, 1, 42, 9001]) {
       }
       checked++;
     }
-    assert.match(app.view(), /Finished: grade [SABCD], \d+% accuracy/);
-    assert.deepEqual(app.wants().subscribe, []);
   }
 }
+
+// Perfect taps land on the beat, good taps two ticks late.
+function playChart(m, perfect, count = m.notes.length) {
+  app.reset(0n);
+  for (const [i, [lane, at]] of m.notes.slice(0, count).entries()) {
+    const target = at + (i < perfect ? 0 : 2);
+    app.update(1, `step ${target - m.t}`);
+    while (m.t < target && !over(m)) tick(m);
+    app.update(1, keys[lane]);
+    tap(m, lane);
+  }
+}
+
+// Drive all six grades without relying on the random scripts to win.
+// All-good finishes at 33% with full groove and must still lose.
+for (const [grade, fraction] of [
+  ["S", 1], ["A", 0.875], ["B", 0.65], ["C", 0.375], ["D", 0.125], ["F", 0],
+]) {
+  const m = init(0);
+  const perfect = Math.round(m.notes.length * fraction);
+  playChart(m, perfect);
+  const r = app.records();
+  const where = `full chart grade ${grade}`;
+  assert.equal(r.grade, grade, where);
+  assert.equal(r.outcome, "SABC".includes(grade) ? "won" : "failed", where);
+  assert.equal(r.groove, 100, where);
+  assert.deepEqual([r.perfect, r.good, r.miss], [perfect, m.notes.length - perfect, 0], where);
+  checkResult(m, r, where);
+}
+
+// Ten perfect hits followed by five to nine misses leave C accuracy
+// but no groove. The loss must take precedence over the passing grade.
+{
+  const m = init(0);
+  playChart(m, 10, 10);
+  app.update(1, "step 1000");
+  while (!over(m)) tick(m);
+  const r = app.records();
+  assert.equal(r.tick, m.t);
+  assert.equal(r.grade, "C");
+  assert.equal(r.groove, 0);
+  assert.equal(r.outcome, "failed");
+  checkResult(m, r, "groove depleted with passing accuracy");
+}
+
 console.log("Verified", checked, "ticks of random tap scripts against the JavaScript model");
