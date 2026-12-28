@@ -204,3 +204,65 @@ test("IndexedDB adopts prior public entries once and rolls back interrupted evic
   const result = await page.evaluate(async () => (await import("./run.mjs")).run());
   assert.deepEqual(result, [["interrupted after data write", "quota"], 6, true, 6, true, 6, 7]);
 });
+
+test("the hosted player retires only a confirmed name miss, even after an offline reload", async t => {
+  const js = await harness(`
+    export { browserGraphReader } from "./graph/browser-ordered.mjs";
+    export { browserObjects } from "./player/graph-read.mjs";
+  `);
+  const { digest } = await import("../graph/pack.mjs");
+  const bytes = new TextEncoder().encode("saved drawing"), ref = digest(bytes);
+  const name = "u-" + "d".repeat(64) + "/drawing";
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  let mode = "online", lookups = 0, downloads = 0;
+  await page.route("**/*", route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== "https://host.test") return route.abort();
+    if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<!doctype html>" });
+    if (url.pathname === "/run.mjs") return route.fulfill({ contentType: "text/javascript", body: js });
+    if (url.pathname !== "/try/graph/api") return route.abort();
+    if (url.searchParams.get("blob") === ref) {
+      downloads++;
+      return route.fulfill({ body: Buffer.from(bytes) });
+    }
+    if (url.searchParams.get("name") !== name) return route.abort();
+    lookups++;
+    if (mode === "offline") return route.abort();
+    if (mode === "page") return route.fulfill({ status: 404, body: "Gateway page" });
+    if (mode === "missing") return route.fulfill({ status: 404, json: { error: "Unknown graph name" } });
+    return route.fulfill({ json: { name, target: ref, version: "1.0", via: "newest" } });
+  });
+  const ask = async offline => {
+    await page.goto("https://host.test/");
+    return page.evaluate(async ({ name, offline }) => {
+      const { browserGraphReader } = await import("./run.mjs");
+      const read = browserGraphReader({ offline });
+      const one = () => read({ name }).then(v => [v.data, v.via], e => e.code);
+      return Promise.all([one(), one()]);
+    }, { name, offline });
+  };
+  const fresh = ["saved drawing", "newest"], kept = ["saved drawing", "kept"];
+  assert.deepEqual(await ask(false), [fresh, fresh]);
+  assert.deepEqual([lookups, downloads], [1, 1]);
+  for (mode of ["offline", "page"]) assert.deepEqual(await ask(false), [kept, kept]);
+  assert.deepEqual(await ask(true), [kept, kept]);
+  mode = "missing";
+  assert.deepEqual(await ask(false), ["not_found", "not_found"]);
+  assert.deepEqual(await ask(true), ["not_found", "not_found"]);
+  assert.deepEqual([lookups, downloads], [4, 1]);
+  assert.equal(await page.evaluate(async ref => {
+    const { browserGraphReader } = await import("./run.mjs");
+    return (await browserGraphReader({ offline: true })({ ref })).data;
+  }, ref), "saved drawing");
+  // Upgrade an older origin without discarding its existing offline copy.
+  await page.evaluate(async ({ name, ref }) => {
+    const { browserObjects } = await import("./run.mjs");
+    await browserObjects().set("name:" + name + "@", { binding: { target: ref, version: "1.0" } });
+  }, { name, ref });
+  assert.deepEqual(await ask(true), [kept, kept]);
+  assert.deepEqual(await ask(false), ["not_found", "not_found"]);
+  assert.deepEqual(await ask(true), ["not_found", "not_found"]);
+  assert.deepEqual([lookups, downloads], [5, 1]);
+});
