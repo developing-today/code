@@ -1,0 +1,110 @@
+// Usage: node test/native-launchpad-file.mjs ABSOLUTE_ID_BINARY CHECKLIST_WASM
+// Uses private temporary identities on one host. No relay or public write.
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { promisify } from "node:util";
+import { descriptor, digest, pack } from "../graph/pack.mjs";
+import { loadPack } from "../graph/remote.mjs";
+import { nativeFileReader } from "../scripts/native-launchpad-file.mjs";
+
+const execute = promisify(execFile);
+const [binary, source] = process.argv.slice(2);
+assert.ok(isAbsolute(binary) && source);
+const bytes = new Uint8Array(await readFile(source));
+const build = createHash("sha256").update(bytes).digest("hex");
+assert.equal(build, "8877b1ef1245e40e58e6f5e22ee1f4b05a44e65e9953e831ee02645088b08028");
+const label = "Checklist", name = "apps/checklist", hash = digest(bytes);
+const file = { kind: "file", label, format: "bytes", size: bytes.length, hash, sources: [] };
+const object = descriptor(file);
+const root = digest(pack({ objects: new Map([[object, file]]) }));
+const home = await mkdtemp(join(tmpdir(), "iroh-launchpad-"));
+const directory = who => join(home, who);
+const store = who => join(home, who + "-graph");
+async function run(who, args, signal) {
+  const { stdout } = await execute(binary, ["--data-dir", directory(who), ...args],
+    { cwd: home, timeout: 29000, signal });
+  return stdout.trim();
+}
+const graph = (who, args, signal) => run(who, ["graph", "--store", store(who), ...args], signal);
+const query = async (who, ...args) => JSON.parse(await graph(who, args));
+
+try {
+  const owner = await run("source", ["id"]);
+  const peer = await run("receiver", ["id"]);
+  assert.notEqual(owner, peer);
+  const selection = ["--owner", owner, "--name", name];
+  assert.equal(await graph("source", ["add", resolve(source), "--label", label]), object);
+  const binding = (await query("source", "bind", name, object)).id;
+  const inventory = (await query("source", "share", ...selection)).pin;
+  const chosen = { owner, name, binding, inventory, object, hash, root };
+  let allowed = true;
+  const host = { binary, directory: directory("receiver"), store: store("receiver"),
+    maxBytes: bytes.length, authorize: () => allowed };
+  const read = nativeFileReader(host, chosen);
+  const load = (reader = read) => loadPack(root, true, reader);
+  await assert.rejects(load(), /native-selection-unavailable/);
+
+  async function transfer(round, pin, content) {
+    const ticket = join(home, round + ".json");
+    const flags = ["--timeout", "20", "--expect-pin", pin, ...(content ? ["--content"] : [])];
+    const stop = new AbortController();
+    const offer = graph("source", ["offer", ...selection, "--peer", peer, "--ticket", ticket,
+      ...flags], stop.signal);
+    offer.catch(() => {}); // Await the result below, including early listener failure.
+    try {
+      for (let i = 0; i < 160; i++) {
+        if (await access(ticket).then(() => true, () => false)) break;
+        await wait(50);
+      }
+      const received = await query("receiver", "fetch", ticket, "--from", owner,
+        "--max-bytes", String(bytes.length), ...flags);
+      const sent = JSON.parse(await offer);
+      assert.equal(sent.peer, peer);
+      assert.equal(received.peer, owner);
+      assert.equal(received.pin, pin);
+      assert.equal(sent.pin, pin);
+      assert.equal(received.transferred_bytes, sent.transferred_bytes);
+      return received.transferred_bytes;
+    } finally {
+      stop.abort();
+      await Promise.allSettled([offer]);
+    }
+  }
+
+  assert.equal(await transfer("references", inventory, false), 0);
+  await assert.rejects(load(), /native-selection-unavailable/);
+  assert.equal(await transfer("cold", inventory, true), bytes.length);
+  // Both native processes have exited. Fresh CLI reads must work offline.
+  const state = await load();
+  assert.deepEqual([...state.objects], [[object, file]]);
+  assert.deepEqual(state.blobs.get(hash), bytes);
+  assert.equal(digest(pack(state)), root);
+  await assert.rejects(read("/try/graph/api?room=connections"), /native-selection-unavailable/);
+  for (const change of [{ owner: peer }, { binding: object }, { hash: root }, { inventory: root }]) {
+    await assert.rejects(load(nativeFileReader(host, { ...chosen, ...change })), /native-selection-unavailable/);
+  }
+  await assert.rejects(load(nativeFileReader({ ...host, maxBytes: bytes.length - 1 }, chosen)),
+    /native-selection-unavailable/);
+  allowed = false;
+  await assert.rejects(load(), /native-selection-unavailable/);
+  allowed = true;
+  assert.equal(await transfer("warm", inventory, true), 0);
+  assert.deepEqual((await load()).blobs.get(hash), bytes);
+
+  // An unchanged artifact still needs an explicit new choice after rebinding.
+  const next = await query("source", "bind", name, object);
+  const updated = (await query("source", "share", ...selection)).pin;
+  assert.notEqual(updated, inventory);
+  assert.equal(await transfer("rebound", updated, true), 0);
+  await assert.rejects(load(), /native-selection-unavailable/);
+  const selected = nativeFileReader(host, { ...chosen, inventory: updated, binding: next.id });
+  assert.deepEqual((await load(selected)).blobs.get(hash), bytes);
+  console.log(JSON.stringify({ build, root, coldBytes: bytes.length, warmBytes: 0, reboundBytes: 0 }));
+} finally {
+  await rm(home, { recursive: true, force: true });
+}
