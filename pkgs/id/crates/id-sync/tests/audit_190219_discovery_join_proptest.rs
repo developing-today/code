@@ -18,7 +18,7 @@ use proptest::prelude::*;
 
 fn make_registry_list(seed: u8, now: u64) -> SignedRegistryList {
     let key = SigningKey::from_bytes(&[seed; 32]);
-    let registry = Registry::new(key, "audit registry").expect("registry must construct");
+    let mut registry = Registry::new(key, "audit registry").expect("registry must construct");
     registry.publish(now).expect("empty registry must publish")
 }
 
@@ -125,7 +125,7 @@ proptest! {
             facts_hash,
         };
         let state = facts_state(&ann, None);
-        prop_assert_eq!(state, FactsState::Absent);
+        prop_assert_eq!(&state, &FactsState::Absent);
         prop_assert!(!state.is_verified());
         prop_assert_eq!(state.disclosure(), FACTS_ABSENT_DISCLOSURE);
     }
