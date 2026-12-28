@@ -296,14 +296,14 @@ export function mountForkView(root, host) {
     const childIds = children.map(row => row.signed.event.data.target);
     const decisions = box("Saved choices");
     const refreshChoices = () => {
-      const saved = (choices.get(id) ?? []).filter(record => childIds.includes(record.target));
+      const saved = choices.get(id) ?? {};
+      const visible = item => item && childIds.includes(item.target) ? item : null;
+      const pin = visible(saved.pin), ranked = visible(saved.ranked), previous = visible(saved.previous);
       decisions.replaceChildren(el("h3", "Saved choices"));
-      if (!saved.length) decisions.append(el("p", "Pin a child to keep its exact revision, or follow nominated candidates.", "gf-meta"));
-      for (const rule of ["pin-exact", "float-ranked"]) {
-        const records = saved.filter(record => record.rule === rule);
-        const selected = records.at(-1);
+      if (!pin && !ranked) decisions.append(el("p", "Pin a child to keep its exact revision, or follow nominated candidates.", "gf-meta"));
+      for (const selected of [pin, ranked]) {
         if (!selected) continue;
-        const pinned = rule === "pin-exact", previous = records.at(-2);
+        const pinned = selected === pin;
         const info = el("details");
         info.append(el("summary", "Decision evidence"), evidence("Selected revision", selected.target),
           evidence("Decision ledger", selected.ledger));
@@ -333,16 +333,32 @@ export function mountForkView(root, host) {
       const ledger = await host.remember(record);
       if (!live()) return;
       check(exact(ledger));
-      choices.set(id, [...(choices.get(id) ?? []), { ...record, ledger }]);
-      refreshChoices();
+      if (host.currentChoices) {
+        try { await restoreChoices(); }
+        finally { if (live()) refreshChoices(); }
+        if (!live()) return;
+        check(choices.get(id)?.[options.pin ? "pin" : "ranked"]?.ledger === ledger);
+      } else {
+        const saved = choices.get(id) ?? {}, selected = { ...record, ledger };
+        choices.set(id, options.pin ? { ...saved, pin: selected } :
+          { pin: saved.pin, ranked: selected, previous: saved.ranked });
+        refreshChoices();
+      }
       notice.textContent = "Saved " + (options.pin ? "exact pin" : "ranked choice") + " · " + short(result.target);
     }
-    if (host.choices) {
-      try {
-        const saved = await host.choices(id);
-        if (!live()) return false;
-        choices.set(id, saved.filter(item => item.parent === id && exact(item.ledger) && item.trace?.target === item.target));
-      } catch { if (live()) choices.delete(id); }
+    async function restoreChoices() {
+      // The bounded, visibility-filtered history cannot identify current choices.
+      choices.delete(id);
+      const saved = await host.currentChoices(id);
+      if (!live()) return;
+      const accept = (item, rule) => item?.rule === rule && item.parent === id &&
+        exact(item.ledger) && item.trace?.target === item.target ? item : null;
+      choices.set(id, { pin: accept(saved.pin, "pin-exact"), ranked: accept(saved.ranked, "float-ranked"),
+        previous: accept(saved.previous, "float-ranked") });
+    }
+    if (host.currentChoices) {
+      try { await restoreChoices(); }
+      catch { if (live()) choices.delete(id); }
     }
     if (!live()) return false;
     refreshChoices();
@@ -356,7 +372,7 @@ export function mountForkView(root, host) {
       lineage.append(node);
     }
     side.append(lineage);
-    if (childIds.length && (host.choices || (host.resolve && host.remember))) side.append(decisions);
+    if (childIds.length && (host.currentChoices || (host.resolve && host.remember))) side.append(decisions);
     const links = box("Related posts");
     links.append(el("p", "Explicit links only. These do not establish ancestry.", "gf-meta"));
     for (const link of related) {
