@@ -129,3 +129,10 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:1678-1679` returns
+  `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (zero runtime host
+  subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  while `app.toml` declares `purity = "pure"` alongside
+  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:133`,
+  `Game.stdio_program` at `game/Game.roc:145`, 48 inline `expect` checks).
