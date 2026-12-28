@@ -7,8 +7,8 @@
 use ed25519_dalek::SigningKey;
 use id_worlds::world::{
     DurableReceiver, JOURNAL_VERSION, JournalEntry, MAX_JOURNAL_VERSION, REPLICA_JOURNAL_FILE,
-    ReceiverError, ReceiverProgress, ReplicationEnvelope, ReplicationKind, SESSION_NONCE_BYTES,
-    SignedReplicationEnvelope, journal_entry_line,
+    ReceiverError, ReceiverProgress, ReplicationEnvelope, SESSION_NONCE_BYTES,
+    SignedReplicationEnvelope, frame_digest, journal_entry_line,
 };
 use proptest::prelude::*;
 use tempfile::TempDir;
@@ -108,24 +108,43 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("open: {err}")))?;
         rx.begin_session(nonce);
 
-        let snap_env = ReplicationEnvelope {
-            version: id_worlds::world::REPLICATION_ENVELOPE_VERSION,
-            world_id: world_id.clone(),
-            session_nonce: nonce,
-            seq: 1,
-            prev_digest: [0_u8; 32],
-            kind: ReplicationKind::Snapshot,
-            payload: payload.clone(),
-            terminal: true,
-        };
-        let frame_bytes = SignedReplicationEnvelope::sign(snap_env, &key)
-            .map_err(|err| TestCaseError::fail(format!("sign snapshot: {err}")))?
+        // Current envelope contract: a snapshot frame only stages; a
+        // chained terminal frame (prev_frame_digest = frame_digest of the
+        // snapshot wire bytes) commits the batch.
+        let snap_env = ReplicationEnvelope::snapshot(
+            &world_id,
+            source,
+            JOURNAL_VERSION,
+            nonce,
+            [0_u8; 32],
+            payload.clone(),
+        )
+        .map_err(|err| TestCaseError::fail(format!("build snapshot envelope: {err}")))?;
+        let snap_cursor_after = snap_env.cursor_after;
+        let snap_wire = SignedReplicationEnvelope::sign(snap_env, &key)
+            .ok_or_else(|| TestCaseError::fail("sign snapshot returned None"))?
             .encode_frame()
             .map_err(|err| TestCaseError::fail(format!("encode snapshot: {err}")))?;
+        let staged = rx
+            .accept_frame(&snap_wire)
+            .map_err(|err| TestCaseError::fail(format!("accept snapshot frame: {err}")))?;
+        prop_assert!(matches!(staged, ReceiverProgress::Staged { .. }));
 
+        let term_env = ReplicationEnvelope::terminal(
+            &world_id,
+            source,
+            JOURNAL_VERSION,
+            nonce,
+            snap_cursor_after,
+            frame_digest(&snap_wire),
+        );
+        let term_wire = SignedReplicationEnvelope::sign(term_env, &key)
+            .ok_or_else(|| TestCaseError::fail("sign terminal returned None"))?
+            .encode_frame()
+            .map_err(|err| TestCaseError::fail(format!("encode terminal: {err}")))?;
         let progress = rx
-            .accept_frame(&frame_bytes)
-            .map_err(|err| TestCaseError::fail(format!("accept_frame: {err}")))?;
+            .accept_frame(&term_wire)
+            .map_err(|err| TestCaseError::fail(format!("accept terminal frame: {err}")))?;
         let committed_cursor = match progress {
             ReceiverProgress::Committed { cursor, .. } => cursor,
             other => {
@@ -171,18 +190,23 @@ proptest! {
         rx.begin_session(nonce);
 
         let payload = valid_journal_bytes(&world_id, JOURNAL_VERSION, &[]);
-        let forged_env = ReplicationEnvelope {
-            version: id_worlds::world::REPLICATION_ENVELOPE_VERSION,
-            world_id,
-            session_nonce: nonce,
-            seq: 1,
-            prev_digest: [0_u8; 32],
-            kind: ReplicationKind::Snapshot,
+        // The forged envelope claims the attacker's own source and is
+        // validly signed by the attacker key; the receiver's pinned source
+        // is the pinned key, so the frame must still be refused. (The
+        // current signer refuses to sign an envelope whose claimed source
+        // is not the signing key, so an envelope claiming the pinned
+        // source cannot even be produced with the attacker key.)
+        let forged_env = ReplicationEnvelope::snapshot(
+            &world_id,
+            source_bytes(&attacker_key),
+            JOURNAL_VERSION,
+            nonce,
+            [0_u8; 32],
             payload,
-            terminal: true,
-        };
+        )
+        .map_err(|err| TestCaseError::fail(format!("build forged envelope: {err}")))?;
         let frame_bytes = SignedReplicationEnvelope::sign(forged_env, &attacker_key)
-            .map_err(|err| TestCaseError::fail(format!("sign forged: {err}")))?
+            .ok_or_else(|| TestCaseError::fail("sign forged returned None"))?
             .encode_frame()
             .map_err(|err| TestCaseError::fail(format!("encode forged: {err}")))?;
 
