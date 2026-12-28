@@ -1,5 +1,5 @@
 // Authenticated, read-only Explorer mount for a private same-origin host.
-import { mountForkView } from "./graph-fork-view.mjs";
+import { mountForkView, revisionComparison } from "./graph-fork-view.mjs";
 
 const el = (tag, text = "") => {
   const node = document.createElement(tag);
@@ -66,12 +66,12 @@ export function mountGraphBrowser(root, { signal } = {}) {
 
   function open(reference, query, pin = null) {
     // Snapshot the lookup, including a qualified home. A later edit to
-    // the form or the caller's query must not redirect either button.
+    // the form or the caller's query must not redirect these actions.
     const lookup = structuredClone({ reference, query, pin });
     return inspect(lookup.reference, lookup.query, lookup.pin, lookup.pin);
   }
 
-  async function inspect(reference, query, pin, saved) {
+  async function inspect(reference, query, pin, saved, compare = null) {
     if (closed) return false;
     clear();
     const controller = active = new AbortController();
@@ -81,26 +81,54 @@ export function mountGraphBrowser(root, { signal } = {}) {
       clear();
       status.textContent = "Revision unavailable. Check the name and your access, then reopen it.";
     }
-    try {
-      const start = performance.now();
-      const selected = await post({ method: "open", reference, query, pin }, controller.signal);
-      if (controller !== active) return false;
-      if (pin && (pin.binding !== selected.binding || pin.target !== selected.target))
-        throw Error("Pin changed");
-      const remaining = selected.lifetime - (performance.now() - start);
-      if (!(remaining > 0 && remaining <= 300000)) throw Error("Expired");
+    let expires = compare?.expires ?? Infinity;
+    function limitLifetime(deadline) {
+      controller.signal.throwIfAborted();
+      expires = Math.min(expires, deadline);
+      const remaining = expires - performance.now();
+      if (!(remaining > 0)) throw Error("Expired");
+      clearTimeout(timer);
       timer = setTimeout(unavailable, remaining);
-      const browser = mountForkView(result, {
-        signal: controller.signal,
-        async view(id) {
-          try {
-            const data = await post({ method: "read", view: selected.view, id }, controller.signal);
-            data.object.bytes = Uint8Array.from(atob(data.object.bytes), c => c.charCodeAt(0));
-            return data;
-          } catch (error) { unavailable(); throw error; }
-        },
-      });
-      if (!await browser.open(selected.target)) throw Error("Unavailable");
+    }
+    async function resolve(pin, expected) {
+      const start = performance.now();
+      const selection = await post({ method: "open", reference, query, pin }, controller.signal);
+      if (expected && (expected.binding !== selection.binding || expected.target !== selection.target))
+        throw Error("Binding changed");
+      if (!Number.isFinite(selection.lifetime) || selection.lifetime <= 0 || selection.lifetime > 300000)
+        throw Error("Expired");
+      limitLifetime(start + selection.lifetime);
+      return selection;
+    }
+    async function read(selection, id) {
+      try {
+        const data = await post({ method: "read", view: selection.view, id }, controller.signal);
+        if (data.object.id !== id) throw Error("Revision changed");
+        data.object.bytes = Uint8Array.from(atob(data.object.bytes), c => c.charCodeAt(0));
+        return data;
+      } catch (error) { unavailable(); throw error; }
+    }
+    try {
+      // Resolve current without a pin so a second rebind fails closed.
+      // Read both fresh views only after their bindings have been checked.
+      if (compare) limitLifetime(compare.expires);
+      const selected = await resolve(pin, compare ?? pin);
+      controller.signal.throwIfAborted();
+      if (compare) {
+        const prior = await resolve(saved, saved);
+        if (prior.namespace !== selected.namespace || prior.home !== selected.home ||
+          compare.namespace !== selected.namespace || compare.home !== selected.home) throw Error("Scope changed");
+        const [left, right] = await Promise.all([read(prior, prior.target), read(selected, selected.target)]);
+        controller.signal.throwIfAborted();
+        const panel = revisionComparison(left.object, right.object);
+        limitLifetime(expires);
+        result.replaceChildren(panel);
+      } else {
+        const browser = mountForkView(result, {
+          signal: controller.signal, view: id => read(selected, id),
+        });
+        if (!await browser.open(selected.target)) throw Error("Unavailable");
+      }
       if (controller !== active) return false;
       const details = el("details");
       details.append(el("summary", pin ? "Pinned binding" : "Selected binding"),
@@ -125,6 +153,19 @@ export function mountGraphBrowser(root, { signal } = {}) {
           "The binding changed. The target still matches your pin." :
           "The name now points to a different revision. Your pin is unchanged.";
         details.append(el("p", "Pinned binding · " + saved.binding), el("p", "Pinned target · " + saved.target));
+        if (saved.target !== selected.target) {
+          const button = el("button", compare ? "Open current binding" : "Compare pin with current");
+          button.type = "button";
+          button.style.cssText = action.style.cssText;
+          button.style.marginLeft = ".5em";
+          button.addEventListener("click", () => {
+            if (controller !== active) return;
+            const { binding, target, namespace, home } = selected;
+            void inspect(reference, query, null, saved, compare ? null : { binding, target, namespace, home, expires });
+          });
+          if (compare) status.textContent = "Comparing your pinned revision to the current binding.";
+          info.append(button);
+        }
       }
       return true;
     } catch { unavailable(); return false; }
