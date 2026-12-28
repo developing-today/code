@@ -46,3 +46,10 @@ Adapter bindings and build scripts:
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:987-988`, `wants = |_m| "{}"`), with zero runtime capability requests and 51 inline `expect` checks in `game/Game.roc`.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `cairn` Roc Plaza strategy app (`pkgs/id/apps/cairn`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)
