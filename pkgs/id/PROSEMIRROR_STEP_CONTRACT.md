@@ -502,9 +502,12 @@ The hosted variant uses the front-door entry point and compatibility date
 from `hosted-worker/wrangler.deploy.toml` inside a private workerd runtime.
 It migrates a temporary D1 registry, provisions two ephemeral callers and
 routes each upgrade through a service binding to a separate Worker. One
-session actor holds the existing `GraphSessionService` and its membership
-grants. Only the harness has the actor stub for issuing or withdrawing
-grants. The browser receives single-use loopback paths from its replica.
+session actor owns the `GraphSessionReceiver` and grants from its live
+authority. Only the harness has the actor stub for issuing or withdrawing
+grants. Both trusted Node replicas use the hosted connector against a
+private TLS gateway with a temporary certificate. The gateway passes
+the two native headers to the front door. Each browser receives only
+single-use loopback paths and the public target from its replica.
 
 Use the Fleet checkout, Chromium, native authority and editor environment
 above. From `pkgs/id`, run
