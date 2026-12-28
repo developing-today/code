@@ -2,6 +2,7 @@
 // storage as Catalog and PublisherAccounts. No Worker route is registered.
 import { identifier, publicKey } from "./payments/stage.mjs";
 import { initializeResponseAccess, responseAccess } from "./account-response-access.mjs";
+import { adminStages } from "./run-admin-stages.mjs";
 import { AccountRunControls } from "./account-run-controls.mjs";
 import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
@@ -291,6 +292,29 @@ export class AccountAdministration {
     return { id: receipt };
   }
 
+  // Bind an operator to one fixed aggregate. Neither the browser nor
+  // the account owns the contributors, their measurements or the filter.
+  async #stages(session) {
+    const authorized = () => this.#access(session, "metrics") &&
+      canReadNamespace("private", this.#trust.ceiling(session.id));
+    check(authorized() && typeof this.#trust.stagePlan === "function");
+    try {
+      const plan = this.#trust.stagePlan(session.id);
+      const filter = structuredClone(plan.filter === undefined ? {} : plan.filter);
+      const report = await adminStages({ ...plan, filter })();
+      check(authorized() && !plan.signal.aborted);
+      // adminStages validated the filter. Only its category and closed
+      // vocabulary of stage labels can leave the service.
+      const site = filter.instance ? "instance" : filter.deployment ? "deployment" : "app";
+      const selection = { site };
+      for (const key of ["component", "stage", "query"])
+        if (filter[key] !== undefined) selection[key] = filter[key];
+      return { ...report, selection };
+    } catch {
+      throw Error("administration-refused");
+    }
+  }
+
   async #overview(session) {
     const contexts = this.#contexts(session);
     const prepared = await Promise.all(contexts.map(({ context }) => this.#prepare(context)));
@@ -376,11 +400,13 @@ export class AccountAdministration {
   async handle(request, input) {
     check(request.method === "POST" && request.headers.get("origin") === new URL(request.url).origin);
     const command = structuredClone(input);
+    const read = command?.op === "overview" || command?.op === "stages";
     check(command && typeof command.owner === "string" &&
-      Object.keys(command).sort().join() === (command.op === "overview" ? "op,owner" : "op,owner,signed"));
+      Object.keys(command).sort().join() === (read ? "op,owner" : "op,owner,signed"));
     const session = await this.#accounts.sessionInfo(request);
     check(session && command.owner === session.id);
     if (command.op === "overview") return this.#overview(session);
+    if (command.op === "stages") return this.#stages(session);
     if (command.op === "policy") return this.#setPolicy(session, command.signed);
     check(["curate", "admission", "runtime", "profile", "recording", "responses"].includes(command.op));
     return this.#change(session, snapshotControl(command.signed), command.op);

@@ -1,11 +1,39 @@
 // Synthetic trust and releases, real catalog, namespace resolver and sign-in.
 import { digest } from "../graph/pack.mjs";
+import { stageContributor } from "../src/run-admin-stages.mjs";
 import { AccountAdministration } from "../src/account-administration.mjs";
 import { Catalog } from "../src/catalog.mjs";
 import { OverridePolicies } from "../src/namespace-override-policy.mjs";
 import { NamespaceOverrides, signOverride } from "../src/namespace-overrides.mjs";
 
 const proof = n => digest(Uint8Array.of(n));
+
+// Fixed two-partition comparison. One contributor has no cache hits and
+// neither the source identifiers nor the unselected query may be returned.
+function comparison(host, actor) {
+  const tags = { appId: "checklist", buildSha256: proof(211), variantHash: proof(212),
+    cache: "cold", source: "fixture-base" };
+  const filter = { deployment: proof(213), instance: proof(214), query: "pull" };
+  const scopes = [proof(215), proof(216)];
+  const end = 1800000000000;
+  const span = (elapsedMs, patch = {}) => ({ ...filter, at: end, component: "peer", stage: "sync",
+    elapsedMs, outcome: "complete", requests: 1, transferredBytes: elapsedMs * 10, cacheBytes: 1, ...patch });
+  const sources = scopes.map((scope, i) => ({
+    scope, contribute: stageContributor({ scope, tags,
+      allowed: () => !i || host.stageInterrupt !== "metrics-withdraw",
+      snapshot() {
+        if (host.stageInterrupt === "metrics-revoke") host.role = "none";
+        return { since: end - 2000, through: end, truncated: false, lifetimeLoss: { droppedSpans: i },
+          spans: i ? [span(5, { outcome: "failed" }), span(99, { query: "push" })] :
+            [span(3, { cacheHits: 2, cacheBytes: Number.MAX_SAFE_INTEGER }), span(9)] };
+      },
+    }),
+  }));
+  return { tags, sources, filter, windowMs: 1000, signal: new AbortController().signal, now: () => end,
+    allowed: (role, plan, through, scope) => actor === host.operator && through === end &&
+      plan.scopes.join() === scopes.join() && (role === "administrator" || scopes.includes(scope)) };
+}
+
 export class AdministrationFixture {
   constructor(storage, accounts, operator) {
     this.operator = operator;
@@ -26,6 +54,7 @@ export class AdministrationFixture {
       },
       ceiling: () => this.ceiling ?? "private",
       authorize: (actor, area) => actor === operator && (!this.role || this.role === area),
+      stagePlan: actor => comparison(this, actor),
       runBudget: () => ({ source: "fixture-base" }),
       recordingRequests: () => sql("SELECT payload FROM fixture_recordings ORDER BY rowid")
         .map(row => JSON.parse(row.payload)),
@@ -41,6 +70,7 @@ export class AdministrationFixture {
     const { sql, atomic } = this.authority;
     const actor = { id: session?.id };
     if (op === "administration") {
+      this.stageInterrupt = interrupt;
       this.interrupt = interrupt === "admin-revoke";
       try { return await this.admin.handle(request, value); }
       catch (error) {

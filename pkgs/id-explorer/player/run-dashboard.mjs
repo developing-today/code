@@ -43,6 +43,29 @@ function total(report, key) {
   return report.totals[key] === null ? "Overflow" : number(report.totals[key]);
 }
 
+// Single-principal and administrative reports have distinct access
+// policies. Only their finished, redacted rows share a table format.
+export function stageCosts(rows, table, counters = stageCounters) {
+  const insert = table("Stage costs", ["Component · stage", "Samples", "Failed",
+    "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
+  for (const series of rows) {
+    const { elapsedMs } = series.metrics;
+    insert(stageLabel(series), [number(elapsedMs.n), number(series.failed), ...ranks(elapsedMs),
+      ...stageCounters.map(name => total(series, name))]);
+  }
+  for (const key of counters) {
+    if (!stageCounters.includes(key)) throw Error("unknown transfer measure");
+    const counter = table("Stage transfers · " + transfers[key],
+      ["Component · stage", "Total", "Samples", "p50", "p90", "p99"], key);
+    for (const series of rows) {
+      // A span can finish without reporting any transfer counters.
+      // Each counter has its own sample count and rank thresholds.
+      const metric = series.metrics[key];
+      counter(stageLabel(series), [total(series, key), number(metric.n), ...ranks(metric)]);
+    }
+  }
+}
+
 // Scope and lifetime are supplied by the authorized harness. A mismatched
 // report invalidates the entire comparison. Do not retain the prior view.
 function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
@@ -210,21 +233,8 @@ export function showRunDashboard(region, options) {
       const view = views[select.selectedIndex];
       filters.hidden = !view.n;
       if (!view.n) return add(content, "p", "No stages observed");
-      const insert = table(content, "Stage costs", ["Component · stage", "Samples", "Failed",
-        "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
-      const key = measure.value;
-      if (!stageCounters.includes(key)) throw Error("unknown transfer measure");
-      const counter = table(breakdown, "Stage transfers · " + transfers[key],
-        ["Component · stage", "Total", "Samples", "p50", "p90", "p99"]);
-      for (const series of view.series) {
-        const { elapsedMs, [key]: metric } = series.metrics;
-        const label = stageLabel(series);
-        insert(label, [number(elapsedMs.n), number(series.failed), ...ranks(elapsedMs),
-          ...stageCounters.map(name => total(series, name))]);
-        // A span can finish without reporting any transfer counters.
-        // Each counter has its own sample count and rank thresholds.
-        counter(label, [total(series, key), number(metric.n), ...ranks(metric)]);
-      }
+      stageCosts(view.series, (title, headers, key) =>
+        table(key ? breakdown : content, title, headers), [measure.value]);
     }
     draw();
   }
