@@ -210,7 +210,7 @@ proptest! {
         let outcome = search.outcome();
         prop_assert_eq!(outcome.stopped, Some(stop_reason));
         prop_assert!(outcome.is_stopped());
-        prop_assert_eq!(outcome.pending, None);
+        prop_assert_eq!(outcome.pending.as_ref(), None);
         prop_assert_eq!(outcome.local_not_found, local_results.is_empty());
         prop_assert_eq!(outcome.result_count(), search.result_count());
 
