@@ -12,7 +12,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -232,11 +232,15 @@ proptest! {
             .build()
             .unwrap();
         let host = MockHost::new(false);
+        let mut envelopes = HashMap::new();
         let mut expected_seen = HashSet::new();
 
         rt.block_on(async {
             for (seed, at) in deliveries {
-                let env = signed_envelope(seed, "world-a", at);
+                let env = envelopes
+                    .entry((seed, at))
+                    .or_insert_with(|| signed_envelope(seed, "world-a", at))
+                    .clone();
                 let res = host.receive_envelope(env).await.unwrap();
                 let verdict = res.into_option().flatten().unwrap();
                 if expected_seen.insert((seed, at)) {
