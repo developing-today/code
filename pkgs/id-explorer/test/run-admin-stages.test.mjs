@@ -79,6 +79,19 @@ test("oracle: two private SQLite actors supply exact costs without granting a re
   for (const secret of [...scopes, ...Object.values(site), trace.traceId, "private/file", "scope", "spans", "data"])
     assert.equal(JSON.stringify(report).includes(secret), false);
 
+  // The authorized service pins each comparison, never the reader.
+  const projections = [
+    [{}, 6, 10], [{ deployment: site.deployment }, 5, 10], [site, 4, 7], [{ query: "pull" }, 5, 10],
+  ];
+  for (const [selection, n, median] of projections) {
+    const summary = await admin(sources, { filter: selection })();
+    assert.equal(summary.n, n);
+    assert.equal(summary.series.length, 1, "the other member lacks the server stage");
+    assert.equal(summary.series[0].metrics.elapsedMs.p50, median);
+    assert.equal(summary.series[0].totals.requests, n);
+    for (const secret of [...scopes, ...Object.values(site), trace.traceId])
+      assert.equal(JSON.stringify(summary).includes(secret), false);
+  }
   const opts = { scope: scopes[0], at: 4300 };
   for (const roles of [[], ["aggregate"], ["receipts", "aggregate"], ["private-service", "contribute"],
     ["aggregate", "private-service"], ["aggregate", "contribute"]])
@@ -164,7 +177,6 @@ test("oracle: stale windows, mislabeled data and failed actors never produce a p
   const loss = { scope: scopes[0], contribute: () => ({ ...reply, incomplete: true }) };
   assert.equal((await admin([loss, sources[1]])()).incomplete, true);
 });
-
 
 test("oracle: withdrawal settles even if a selected actor never responds", async () => {
   const control = new AbortController();
