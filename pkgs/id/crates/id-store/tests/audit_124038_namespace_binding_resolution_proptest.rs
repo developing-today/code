@@ -105,7 +105,10 @@ proptest! {
         now in 10u64..100,
         specs in prop::collection::vec(
             prop::collection::vec(
-                (1u8..=4, any::<bool>(), any::<bool>(), 1u8..=4, 0u64..120),
+                // `lease_expires_at` must be positive under the current
+                // NamespaceBinding validation; expiry is still exercised
+                // by values below `now`.
+                (1u8..=4, any::<bool>(), any::<bool>(), 1u8..=4, 1u64..120),
                 0..=4,
             ),
             1..=4,
