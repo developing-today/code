@@ -125,7 +125,7 @@ proptest! {
         let now = issued_at + 1;
         let path = verify_chain(&query, &[g1.clone(), g2.clone()], now).unwrap();
         prop_assert_eq!(path.depth(), 2);
-        prop_assert_eq!(path.relays, vec![r1_pk, r2_pk]);
+        prop_assert_eq!(path.relays.clone(), vec![r1_pk, r2_pk]);
         prop_assert_eq!(path.holder, Some(resp_pk));
         prop_assert_eq!(path.remaining_hops, max_hops - 3);
         prop_assert_eq!(path.can_forward(), path.remaining_hops > 0);
