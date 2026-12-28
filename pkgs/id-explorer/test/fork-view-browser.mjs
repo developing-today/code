@@ -10,7 +10,7 @@ import { GraphForks, verifyFork } from "../src/graph-forks.mjs";
 import { mergeRevisions } from "../src/graph-compare.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
-import { NamespaceAuthority } from "../src/namespace-registry.mjs";
+import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
@@ -51,7 +51,7 @@ async function fixture(storage) {
   const trust = {
     active: actor => actor === alice && state.active,
     key: actor => keys.get(actor).publicKey, ceiling: () => "private",
-    object: target => originals.get(target), canRead: target => known.has(target),
+    object: target => originals.get(target), canRead: target => known.has(target) && target !== state.hidden,
     authorize: () => id(5), bindings: target => bindings.filter(row => row.target === target),
     merge: mergeRevisions, policy: () => id(6), eligible: () => true, exists: target => known.has(target),
     normalize: raw => ({ raw, normalized: raw.toLowerCase(), skeleton: raw.toLowerCase() }),
@@ -145,7 +145,7 @@ async function fixture(storage) {
       return result;
     }
     if (operation === "resolve") return journal.resolve(value.parent, value.options);
-    if (operation === "choices") return journal.choices(value);
+    if (operation === "currentChoices") return journal.currentChoices(value);
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
@@ -183,7 +183,7 @@ try {
       preview: async input => decode(await catalog("preview", input)),
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
-      remember: record => catalog("remember", record), choices: parent => catalog("choices", parent),
+      remember: record => catalog("remember", record), currentChoices: parent => catalog("currentChoices", parent),
       prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
@@ -245,6 +245,32 @@ try {
   await wait(left.id);
   await open(base.id);
 
+  // After withdrawal, both former choices remain readable but neither is current.
+  await click("Pin " + short(right.id));
+  await wait("Saved exact pin · " + short(right.id));
+  f.state.hidden = right.id;
+  assert.ok(await open(base.id));
+  assert.equal(await button("Open pinned").count(), 0);
+  assert.equal(await button("Open ranked").count(), 0);
+  f.state.hidden = null;
+  assert.ok(await open(base.id));
+  await click("Pin " + short(left.id));
+  await wait("Saved exact pin · " + short(left.id));
+  for (let i = 0; i < 32; i++) {
+    const { target, rule, trace } = await reopened.resolve(base.id, { query });
+    await reopened.remember({ parent: base.id, target, rule, trace });
+  }
+  const afterFollows = f.state.rankings;
+  await click("Refresh");
+  await click("Open pinned");
+  await wait(left.id);
+  assert.equal(f.state.rankings, afterFollows);
+  await open(base.id);
+  await click("Open ranked");
+  await wait(right.id);
+  await open(base.id);
+  console.log("PASS current pin survives 32 ranked choices and withdrawn choices do not restore older children");
+
   await click("Review merge");
   await heading("Three-way merge").waitFor();
   await heading("2 unresolved conflicts").waitFor();
@@ -302,6 +328,35 @@ try {
   await wait("text · private · Personal edit");
   assert.equal(f.commits[2].signed.event.data.classification, "private");
   assert.equal(f.commits[2].signed.event.data.nominated, false);
+
+  // The same original bytes reached through different parents or
+  // operations must retain three distinct signed histories.
+  const restored = new Set([base.id]);
+  for (const [parent, operation] of [[left.id, "update"], [right.id, "update"], [left.id, "fork"]]) {
+    assert.ok(await open(parent));
+    await click("Create " + operation);
+    await textInput.fill(new TextDecoder().decode(base.bytes));
+    await click("Review " + operation);
+    const input = graphRecord({ schema: "id.fork.edit/v1", parent, operation }).id;
+    const target = descriptor({ ...base.file, sources: [input] });
+    await wait(target);
+    await click("Publish " + operation);
+    await wait("text · public · Personal edit");
+    const revision = await f.forks.view(target, alice);
+    assert.equal(revision.revision.signed.event.operation, operation);
+    assert.deepEqual(revision.parents, [parent]);
+    assert.deepEqual(revision.object.bytes, base.bytes);
+    assert.equal(revision.bindings.length, 0);
+    restored.add(target);
+  }
+  assert.equal(restored.size, 4);
+  const ancestor = await f.forks.view(base.id, alice);
+  assert.equal(ancestor.revision, null);
+  assert.deepEqual(ancestor.object.file, base.file);
+  assert.deepEqual(ancestor.object.bytes, base.bytes);
+  assert.equal(f.bindings.length, 4);
+  console.log("PASS reverts and convergent edits keep their own signed parents and leave the ancestor untouched");
+
   await open(binary.id);
   assert.equal(await button("Create update").count(), 0);
   await wait("Preview unavailable for this format or size.");
