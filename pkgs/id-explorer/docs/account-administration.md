@@ -132,8 +132,21 @@ Only a directly authenticated administrator with the `recordings` role
 and private clearance can see these requests. The trusted host supplies
 `recordingRequests(actor)` for the actor's eligible transfers. It must
 verify the authoritative transfer, unit and output digest and decide
-which requests the actor may review. The private fixture supplies this
-projection. No production host supplies it.
+which requests the actor may review. A trusted ledger host can derive
+this projection with `recordingRequest(ledger, id)` from
+[recording-review.mjs](../src/payments/recording-review.mjs). It checks
+the settled output signature and original intent and excludes reversals,
+batches and transfers already in the publication journal. The host
+chooses the eligible requests. No production host enables this path.
+
+For a private exercise, pass `reviewedVisibility` a trusted `review`
+binding to `AccountAdministration.recordingApproval` and a separate
+operator approval callback. The binding returns only a receipt ID,
+after verifying the stored decision, signer, role, scope, namespace era
+and current request. The operator signs just the transaction-specific
+visibility record. Both the decision and the transfer are checked again
+after signing. This proof is for private verification only. The public
+journal and lookup do not consume it.
 
 Each request contains exactly `kind` (`transfer`), `unit`, `operator`,
 `tx_id`, `digest` and the requested `visibility` (`withheld`). The panel
