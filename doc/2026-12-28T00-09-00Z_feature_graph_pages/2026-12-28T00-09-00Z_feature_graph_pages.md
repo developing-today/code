@@ -25,3 +25,28 @@ Offline playback must deliver the same bytes without an upstream and reject
 changed policy, classification, grant, result or order. Simulated guests and
 property tests compare all pages to the host's authorized projection, including
 empty and partial final pages, and exercise byte and effect exhaustion.
+
+---
+
+## 2026-12-28T00-24-00Z Update — exercising the actual guest
+
+The same Roc consumer runs under each ABI. It reads two IDs at a time,
+returns only public-safe empty records and retains its cursor in a private
+save. The host restores that save after the first page. The independent
+cross-runtime oracle uses the same synthetic admission scope for the two
+builds. The Chromium test computes its own module's SHA-256.
+
+On a Linux Fleet executor, use the repository Roc and Zig versions and the
+normal Explorer test dependencies including Chromium. From pkgs/id, run
+both examples/roc-world/build-native.sh and examples/roc-web-wasm/build-host.sh.
+Build examples/roc-world/test/pages/native.roc for x64musl and web.roc for
+wasm32 with --wasm-memory=8454144. Export ID_GRAPH_PAGES_NATIVE and
+ID_GRAPH_PAGES_WEB with the two absolute output paths. Run
+`cargo test --locked --lib -p id-worlds --features sandbox-exec world_native::graph_pages -- --include-ignored`.
+From pkgs/id-explorer run `node --test test/graph-pages.test.mjs` and
+`node test/graph-pages-browser.mjs`.
+
+The local projection resolver must fence permissions by their current
+revision. Invalidate the snapshot grant if any change would hide membership
+or a cursor. A projection ID confers no authority to read other bytes.
+No public route or application-store activation changes in this work.
