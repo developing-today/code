@@ -129,7 +129,7 @@ proptest! {
         prop_assert_eq!(hist.len(), 1);
         prop_assert_eq!(hist[0].events.len(), 3);
         prop_assert!(hist[0].relisted());
-        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(hist[0].current(), Some(HistoryState::Listed { .. })), "expected Listed history state");
 
         // Contested: Registry A delisted (newest = a2) while Registry B includes.
         let mut reg_b = make_registry(82, "policy-b");
