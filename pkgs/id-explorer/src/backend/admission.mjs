@@ -2,6 +2,7 @@
 // provenance. Only this separate server policy can authorize a backend.
 import { digest } from "../../graph/pack.mjs";
 import { admit, runIsolated } from "../../player/isolation/sandbox.mjs";
+import { acceptsCommand, commandProfile } from "./commands.mjs";
 
 const utf8 = new TextEncoder();
 const key = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -95,13 +96,22 @@ export function backendAdmissions({ storage, pool, host }) {
     return { id, effects, pins: origin.libraries, callers, interval };
   }
   async function describe(input) {
-    const { backend, artifact, route, callers, intervalMs } = structuredClone(input);
+    const { backend, artifact, route, callers, intervalMs, protocol, idle } = structuredClone(input);
     check(token(backend) && key(artifact) && ["roc", "wasm"].includes(route));
     const publisher = principal("publish", backend);
     const { origin } = await signed(backend, publisher, artifact);
     check((route === "roc") === (origin.route === "service-roc") && publisher === principal("publish", backend));
-    return disclosure(publisher, backend, artifact, route, origin, identifiers(callers),
+    const info = disclosure(publisher, backend, artifact, route, origin, identifiers(callers),
       intervalMs === null ? null : range(intervalMs, 1000, 86400000));
+    const profile = commandProfile(protocol, { route, effects: info.effects, idle });
+    return profile ? { ...info, protocol: profile } : info;
+  }
+
+  // The client signature cannot authorize a raw command or reading a view.
+  // Recheck both source custody and the operator's exact scope at every use.
+  function commands(m, source) {
+    if (m.protocol) check(host.commands?.(structuredClone({ backend: m.backend, publisher: m.publisher,
+      source, artifact: m.artifact, origin: m.origin, clients: m.clients, protocol: m.protocol })) === true);
   }
 
   async function submit(input) {
@@ -126,8 +136,10 @@ export function backendAdmissions({ storage, pool, host }) {
     const submission = { source, sourceLicense, license, ownership, proof,
       ...(route === "wasm" ? { whyWasm } : {}), ...(extra ? { whyLicense, whySafe, affirmation } : {}),
       ...(privileged ? { justification, acknowledged } : {}) };
-    const plan = { backend, publisher, artifact, abi, codec: "roc_snapshot", service: "isolated",
-      origin, effects, clients, callers, idle, stepMs: range(form.stepMs, 1, 86400000),
+    const protocol = commandProfile(form.protocol, { route, effects, idle });
+    const plan = { backend, publisher, artifact, abi,
+      ...(protocol ? { protocol, codec: "roc_command_snapshot" } : { codec: "roc_snapshot" }),
+      service: "isolated", origin, effects, clients, callers, idle, stepMs: range(form.stepMs, 1, 86400000),
       maxSteps: range(form.maxSteps, 1, 128), maxStateBytes: 32768, budget: limits(host.budget(backend)) };
     const version = code({ schema: "id.server.request/v1", plan, interval, submission });
     const manifest = { ...plan, version, schedule: interval === null ? null : { intervalMs: interval, review: version } };
@@ -135,6 +147,7 @@ export function backendAdmissions({ storage, pool, host }) {
     return storage.transactionSync(() => {
       check(publisher === principal("publish", backend) && additional() === extra &&
         host.source(publisher, source, artifact, origin) === true);
+      commands(manifest, source);
       for (const id of proof)
         check(sql("SELECT 1 FROM backend_evidence WHERE publisher=? AND id=?", publisher, id).length);
       sql(`INSERT OR IGNORE INTO backend_candidates(version,publisher,manifest,submission,status)
@@ -169,6 +182,10 @@ export function backendAdmissions({ storage, pool, host }) {
     const row = candidate(m.version);
     check(row.status === "accepted" && JSON.stringify(row.manifest) === JSON.stringify(m) &&
       host.current(m.publisher, m.backend, m.version) === true);
+    if (m.protocol) {
+      check(host.source(m.publisher, row.submission.source, m.artifact, m.origin) === true);
+      commands(m, row.submission.source);
+    }
     return row;
   }
   function admitted(backend, version) {
@@ -185,7 +202,18 @@ export function backendAdmissions({ storage, pool, host }) {
     check(JSON.stringify(origin) === JSON.stringify(m.origin));
     active(m);
     const actions = checkpoint === null ? [] : [{ op: "restore", text: checkpoint }];
-    for (const message of events) actions.push({ op: "input", participant: 1, text: JSON.stringify(message) });
+    const view = m.protocol && events[0]?.op === "view";
+    if (m.protocol) {
+      check(events.length <= 1);
+      if (view) actions.push({ op: "view" });
+      else if (events.length) {
+        const [{ op, payload }] = events;
+        check(op === "input" && acceptsCommand(m.protocol, payload));
+        actions.push({ op: "input", participant: 1, text: payload });
+      }
+    } else {
+      for (const message of events) actions.push({ op: "input", participant: 1, text: JSON.stringify(message) });
+    }
     actions.push({ op: "snapshot" });
     const { memoryBytes, ...budget } = m.budget;
     const wire = actions.reduce((sum, row) => sum + (row.text ? utf8.encode(row.text).length : 0), 0);
@@ -195,13 +223,15 @@ export function backendAdmissions({ storage, pool, host }) {
       createWorker: sandbox.createWorker, releaseSignal: sandbox.releaseSignal,
       budget: { ...budget, source: "backend", pages: memoryBytes / 65536, effects: 0 },
     });
-    check(outcome.ok && outcome.results.length === 1);
-    const result = outcome.results[0];
+    check(outcome.ok && outcome.results.length === (view ? 2 : 1));
+    const result = outcome.results.at(-1);
+    const display = view ? outcome.results[0] : "";
+    check(typeof display === "string" && utf8.encode(display).length <= 32768 && (!view || result === checkpoint));
     check(typeof result === "string" && utf8.encode(result).length <= m.maxStateBytes);
-    const bandwidthBytes = wire + utf8.encode(result).length;
+    const bandwidthBytes = wire + utf8.encode(result).length + utf8.encode(display).length;
     check(bandwidthBytes <= budget.bandwidthBytes);
     active(m);
-    return { checkpoint: result, receipt: { ...outcome.metering, bandwidthBytes } };
+    return { checkpoint: result, ...(view && { view: display }), receipt: { ...outcome.metering, bandwidthBytes } };
   }
 
   // Only a metered round-trip through the actual isolated worker makes
@@ -246,7 +276,7 @@ export function backendAdmissions({ storage, pool, host }) {
       return !!sql("SELECT 1 FROM backend_restore_trials WHERE version=? AND checkpoint=?", m.version, code(checkpoint)).length;
     },
     run(m, { checkpoint, steps, through, event }) {
-      check(Number.isSafeInteger(steps) && steps >= 0 && steps <= m.maxSteps);
+      check(Number.isSafeInteger(steps) && steps >= 0 && steps <= m.maxSteps && (!m.protocol || steps === 0));
       const events = Array.from({ length: steps }, (_, i) =>
         ({ op: "step", through: through - (steps - i - 1) * m.stepMs }));
       if (event) events.push(event);

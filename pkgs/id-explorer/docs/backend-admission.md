@@ -81,3 +81,46 @@ Run the isolated browser test with Chromium and the package dependencies.
 ```sh
 CHROME_BIN=/path/to/chromium node --experimental-transform-types test/backend-publisher-browser.mjs
 ```
+
+## Shared commands for an existing Roc app
+
+The private host can opt a service-built, effect-free Roc model into
+`id.roc.command/v1`. Use this only when one shared model and one shared
+participant are correct for the app. The host authenticates each player,
+orders their commands and keeps separate retry sequences. A model's
+internal writer name carries no authority.
+
+Bind `rocBackendArchive(service, { backend, publisher, source, artifact, build })`
+on the operator side. Supply the private account
+bound to the service's exact `u-` signer, the entry reference, Wasm SHA-256 and
+build reference. Each artifact read reopens the authorized build archive
+and obtains a fresh signature. A miss, withdrawal or different build fails
+closed. The host still supplies its own admission authority, publisher
+permissions, current-version check, resource limits and sandbox.
+
+For example, the Checklist project declares
+`protocol: { name: "id.roc.command/v1", commands: ["add", "check", "uncheck"] }`
+and `idle: "freeze"`. Pin the exact approved client artifacts. The host
+must separately approve the exact protocol, commands, clients, origin,
+publisher, source, backend and artifact via `commands(scope)` on submission
+and on use. The command list is canonicalized before authorization. Changing
+the list creates a different version. This profile refuses direct Wasm,
+steps, clocks, backend links, privileged dependencies and intervals.
+
+An already joined app may call `turn("call", { sequence, payload })` with
+a single UTF-8 command up to 1024 bytes. A verb must be explicitly permitted
+and separated from any arguments by an ASCII space. No form results, writer
+changes or exports are enabled by the Checklist example. Only a separately
+authorized `turn("view")` returns the guest's display string. Treat it as
+untrusted data. Views reserve the same hard budgets as commands, charge
+restore, reply and checkpoint bytes, and fail if the checkpoint changes or
+the reply exceeds 32 KiB. History and aggregate reports exclude reply text.
+The command profile uses a distinct checkpoint codec to fence accidental
+upgrades from the simulation protocol.
+
+The [owned compiler smoke](roc-build-evidence.md) uses one isolated build
+for the backend and release checks. It compares two clients sharing a
+Checklist across a pressure pause, actor reconstruction and idle rejoin
+against uninterrupted execution of the same module. A second shard shares
+the pool and retains its own checkpoint. The example uses private test SQL
+and isolated workers. Placement labels exercise policy only.

@@ -34,7 +34,8 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   const ui = await read("publisher-form.mjs"), css = await read("publisher-form.css");
   const errors = [], opened = [];
   let version;
-  const open = async (mobile, review = false) => {
+  const open = async (mobile, review = false, context = { identity, form, server }) => {
+    const { identity, form, server } = context;
     const page = await browser.newPage({ hasTouch: mobile, serviceWorkers: "block",
       viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     page.setDefaultTimeout(6000);
@@ -136,4 +137,24 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   assert.equal((await world.turn("join")).status, "disclose");
   assert.equal((await world.turn("join", { ack: version })).status, "join");
   assert.equal(identity.started, 2);
+
+  const roc = await publisher(t, { roc: true });
+  roc.form.idle = "freeze";
+  roc.form.protocol = { name: "id.roc.command/v1", commands: ["check", "add"] };
+  roc.host.commands = ({ protocol }) => protocol.commands.join() === "add,check";
+  version = null;
+  const commands = await open(true, false, roc);
+  await commands.getByText("add, check", { exact: true }).waitFor();
+  await commands.getByText("Joined clients share", { exact: false }).waitFor();
+  await field(commands, "Build license").fill("MIT");
+  await field(commands, "Source license").fill("MIT");
+  await commands.getByRole("combobox", { name: "Rights to publish", exact: true }).selectOption("owned");
+  await fits(commands);
+  await button(commands, "Submit for admission").tap();
+  await status(commands, "Admission accepted");
+  await commands.close();
+  roc.operator();
+  assert.deepEqual(roc.server.review(version).manifest.protocol.commands, ["add", "check"]);
+  assert.equal(roc.identity.started, 0);
+  assert.deepEqual(errors, []);
 });
