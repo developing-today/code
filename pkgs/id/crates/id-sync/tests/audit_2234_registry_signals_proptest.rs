@@ -147,7 +147,7 @@ proptest! {
             return Err(TestCaseError::fail("missing history for reg_b"));
         };
         prop_assert!(hist_b.relisted());
-        prop_assert!(matches!(hist_b.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(hist_b.current(), Some(HistoryState::Listed { .. })), "expected HistoryState::Listed");
 
         // Continuity must see both seq 1 and seq 2 in ascending order with zero regressions.
         let seqs: Vec<u64> = signals.continuity.links.iter().map(|l| l.seq).collect();

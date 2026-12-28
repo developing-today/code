@@ -161,6 +161,6 @@ proptest! {
         let mut oversized = finding;
         oversized.peer = "p".repeat(extra_bytes);
         let res = finding_statement(&oversized);
-        prop_assert!(matches!(res, Err(CommitmentError::StatementTooLarge { .. })));
+        prop_assert!(matches!(res, Err(CommitmentError::StatementTooLarge { .. })), "expected CommitmentError::StatementTooLarge");
     }
 }

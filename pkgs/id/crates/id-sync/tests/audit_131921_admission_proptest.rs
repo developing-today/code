@@ -196,10 +196,13 @@ proptest! {
         let op_id = OperationId::new("op-revoked-author").unwrap();
 
         let err = admission.admit(&mut store, op_id, &env, &ctx, now_ms).unwrap_err();
-        prop_assert!(matches!(
-            err,
-            LifecycleRejection::Gate(AdmissionRejection::Policy { .. })
-        ));
+        prop_assert!(
+            matches!(
+                err,
+                LifecycleRejection::Gate(AdmissionRejection::Policy { .. })
+            ),
+            "expected LifecycleRejection::Gate(Policy)"
+        );
     }
 
     /// `BridgeBatchAdmission::memory` preserves its configured `binding_id`,

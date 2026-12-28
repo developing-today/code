@@ -110,7 +110,7 @@ proptest! {
             if tier >= floor {
                 prop_assert_eq!(route_res, Ok(()));
             } else {
-                prop_assert!(matches!(route_res, Err(EnvelopeError::CarrierDowngrade { .. })));
+                prop_assert!(matches!(route_res, Err(EnvelopeError::CarrierDowngrade { .. })), "expected EnvelopeError::CarrierDowngrade");
             }
         }
 

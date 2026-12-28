@@ -143,7 +143,7 @@ proptest! {
         ];
         let rows = attributed_search(&lists, "cove", None, BASE_NOW);
         prop_assert_eq!(rows.len(), 1);
-        prop_assert!(matches!(rows[0].attribution[0].1, Standing::Listed { .. }));
+        prop_assert!(matches!(rows[0].attribution[0].1, Standing::Listed { .. }), "expected Standing::Listed");
         prop_assert!(matches!(
             &rows[0].attribution[1].1,
             Standing::Delisted { reason: r, .. } if r == &reason

@@ -138,11 +138,11 @@ proptest! {
                 prop_assert_eq!(rec.status, RecordStatus::Accepted);
                 prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Valid);
             } else if *admitted_at >= from1 {
-                prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }));
+                prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }), "expected RecordStatus::Quarantined");
                 prop_assert!(!rec.status.is_releasable());
                 prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Indeterminate);
             } else {
-                prop_assert!(matches!(rec.status, RecordStatus::Flagged { .. }));
+                prop_assert!(matches!(rec.status, RecordStatus::Flagged { .. }), "expected RecordStatus::Flagged");
                 prop_assert!(rec.status.is_releasable());
                 prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Indeterminate);
             }
@@ -172,7 +172,7 @@ proptest! {
         for (id, _, admitted_at, is_key_a) in &expected_bytes {
             let rec = reg.find_record(id).unwrap();
             if *is_key_a && *admitted_at >= from2 {
-                prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }));
+                prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }), "expected RecordStatus::Quarantined");
             }
         }
 

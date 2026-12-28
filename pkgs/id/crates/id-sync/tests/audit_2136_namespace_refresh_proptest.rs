@@ -104,13 +104,16 @@ proptest! {
 
         // Extreme timestamp u64::MAX must classify as Stale without overflow.
         let at_max = offline_answer(Some(&verified), u64::MAX);
-        prop_assert!(matches!(
-            at_max,
-            Some(OfflineAnswer {
-                staleness: Staleness::Stale { .. },
-                ..
-            })
-        ));
+        prop_assert!(
+            matches!(
+                at_max,
+                Some(OfflineAnswer {
+                    staleness: Staleness::Stale { .. },
+                    ..
+                })
+            ),
+            "expected OfflineAnswer with Stale staleness"
+        );
     }
 
     #[test]
