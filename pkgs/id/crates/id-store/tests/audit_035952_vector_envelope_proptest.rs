@@ -51,7 +51,8 @@ proptest! {
         prop_assert_eq!(parts[2], pipeline.model.as_str());
         prop_assert_eq!(parts[3], pipeline.model_revision.as_str());
         prop_assert_eq!(parts[4], pipeline.preprocess_revision.as_str());
-        prop_assert_eq!(parts[5], source_version.to_string().as_str());
+        let source_version_str = source_version.to_string();
+        prop_assert_eq!(parts[5], source_version_str.as_str());
     }
 
     #[test]
