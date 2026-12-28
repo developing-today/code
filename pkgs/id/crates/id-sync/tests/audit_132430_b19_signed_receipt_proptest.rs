@@ -89,7 +89,7 @@ proptest! {
         let ok_start = verify(&reg, &receipt, valid_from).unwrap();
         prop_assert_eq!(ok_start.assertion(), Assertion::VerifiedPresent);
         let ok_end = verify(&reg, &receipt, valid_until).unwrap();
-        prop_assert_eq!(ok_end.receipt, receipt);
+        prop_assert_eq!(&ok_end.receipt, &receipt);
 
         prop_assert_eq!(
             verify(&reg, &receipt, valid_from - 1),
