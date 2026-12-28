@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Defensive offline-replay verification guards for `id_core::cose_key_thumbprint`.
 //!
 //! Covers deterministic RFC 9679 `ckt` URI round-tripping across SHA-256/384/512,
