@@ -3,7 +3,7 @@
 // evidence row. No email, routing, publication sender or control freeze.
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId } from "./namespace-registry.mjs";
-import { activeAccount } from "./namespace-state.mjs";
+import { activeAccount, catalogRoot } from "./namespace-state.mjs";
 import { snapshotControl } from "./namespace-control-signatures.mjs";
 
 const graph = id => typeof id === "string" && stableId.test(id);
@@ -169,7 +169,8 @@ const alias = value => typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.-]{0,6
 
 // A case's internal ceiling is not authority to expose an internal target.
 // The host must independently resolve the exact reference as public.
-function publicTarget(trust, target, owner) {
+function publicTarget(sql, trust, target, owner) {
+  if (target.namespace && catalogRoot(sql, target.namespace)?.classification !== "public") return null;
   const row = trust.publicTarget?.(target, owner);
   return row?.classification === "public" && row.scope === target.scope && row.id === target.id &&
     row.namespace === target.namespace ? row : null;
@@ -184,7 +185,7 @@ export function logDecision(sql, trust, id, signed, review, at) {
   filing, row.actor, subject(review.target), grounds, id);
   if (operation === "find-bad-faith")
     sql("INSERT INTO takedown_findings VALUES(?,?,?,?)", filing, row.actor, id, rationale);
-  const projected = review.classification === "internal" && publicTarget(trust, review.target, review.owner);
+  const projected = review.classification === "internal" && publicTarget(sql, trust, review.target, review.owner);
   const username = projected ? alias(projected.username) : null;
   const action = operation === "grant-takedown" ? "grant" :
     operation === "find-bad-faith" ? "finding" : state;
@@ -224,10 +225,10 @@ export function transparency(sql, trust, { after = null, caseId = null, limit = 
     for (const row of rows) {
       cursor = row.event;
       const key = row.case_id, target = row.target && JSON.parse(row.target);
-      if (target && !publicTarget(trust, target)) continue;
+      if (target && !publicTarget(sql, trust, target)) continue;
       if (!target) {
         const subject = sql("SELECT target FROM takedown_log WHERE case_id=? AND target IS NOT NULL LIMIT 1", key)[0];
-        if (!subject || !publicTarget(trust, JSON.parse(subject.target))) continue;
+        if (!subject || !publicTarget(sql, trust, JSON.parse(subject.target))) continue;
       }
       const event = { caseId: key, at: row.at, action: row.action, status: row.status,
         rationale: row.rationale, reason: reasons[row.rationale], provenance: row.event };
@@ -235,6 +236,7 @@ export function transparency(sql, trust, { after = null, caseId = null, limit = 
       if (target) {
         event.scope = target.scope;
         event.hash = target.id;
+        if (target.scope !== "object") event.namespace = target.namespace;
         if (row.username && !usernameHidden(sql, key)) event.username = row.username;
         if (target.scope === "name" && trust.disclosureActive?.(key, "show-string") === true &&
           sql("SELECT 1 FROM takedown_log WHERE case_id=? AND action='show-string' LIMIT 1", key).length) {

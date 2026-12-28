@@ -23,6 +23,7 @@ const app = `
     topics: config.topics,
     sign: event => window.signEvent(event),
     administration: config.administration,
+    peerNotices: true,
     signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
     resolveClaim: (actor, claim) => window.resolveClaim(actor, claim),
@@ -86,7 +87,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
   const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
-    "contact", "moderate", "decide", "review", "reviews", "administration", "logReview"]);
+    "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
   async function surface(user, app, path, mobile = false, beforeRead = async () => {}, activity = null, kit = null) {
@@ -901,6 +902,43 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await ready(pm);
     assert.equal(await pm.getByRole("article").count(), 0);
     await Promise.all([pm.close(), id.close()]);
+  });
+  await t.test("reviewers see scoped peer decisions without a local enforcement control", async t => {
+    const source = await fixture(t), peer = await fixture(t);
+    const { a, operator, send } = source;
+    const target = { scope: "name", namespace: a.id, id: proof(8) };
+    const filing = await send(a, "file", await submit(a, note(a, "T1", [target])));
+    const signed = await submit(operator, { filing: filing.id, item: 0, prior: null, rationale: "impersonation",
+      state: "suspended", reason: "Internal ruling" }, { operation: "decide-takedown" });
+    const decision = await send(operator, "decide", signed);
+    const pm = await surface(operator, "pm", "/account", false, undefined, null, source);
+    await button(pm, "Review report").click();
+    await button(pm, "Review case log").click();
+    await ready(pm);
+    const preview = pm.getByRole("region", { name: "Public log preview" });
+    assert.ok((await preview.innerText()).includes("Namespace · " + a.id));
+    await pm.close();
+    const packet = await send(operator, "peerNotice", decision.id);
+    await peer.send(peer.operator, "peer", a.home);
+    assert.ok((await peer.send(null, "receivePeerNotice", packet)).id);
+    const id = await surface(peer.operator, "id", "/account", true, undefined, null, peer);
+    const user = await surface(peer.a, "pm", "/account", false, undefined, null, peer);
+    assert.equal(await button(user, "Peer notices").count(), 0);
+    await button(id, "Peer notices").tap();
+    await ready(id);
+    const entry = card(id, "suspended");
+    const shown = await entry.innerText();
+    assert.ok(shown.includes(a.id) && shown.includes(target.id) && shown.includes(decision.id));
+    for (const hidden of [a.actor, operator.actor, "Internal ruling", "target-account", "statement"])
+      assert.equal(shown.includes(hidden), false);
+    assert.equal(await entry.getByRole("button").count(), 0);
+    await assertFits(id);
+    await peer.send(peer.operator, "peer", null);
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 0);
+    assert.deepEqual(await peer.send(peer.operator, "model"), { count: 0, freezes: 0 });
+    await Promise.all([id.close(), user.close()]);
   });
   await t.test("a bystander report reaches the owner and one appeal restores the exact object", async t => {
     const kit = await fixture(t);

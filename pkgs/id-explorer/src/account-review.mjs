@@ -578,10 +578,34 @@ export function mountAccountReview(root, { app, host, signal }) {
     editPolicy();
   }
 
+  async function showPeerNotices(after = 0) {
+    list.replaceChildren();
+    detail.replaceChildren();
+    const rows = await call("peerNotices", { after, limit: 17 });
+    list.append(element("h2", "Decisions from other servers"),
+      element("p", "These historical notices have no effect here. Local action requires a separate review."));
+    if (!rows.length) list.append(element("p", "No peer notices to show."));
+    for (const row of rows.slice(0, 16)) {
+      const card = element("article");
+      card.append(element("h3", row.action + " · " + row.status),
+        element("time", new Date(row.at).toLocaleString()), element("p", row.rationale),
+        element("p", "Source server · " + row.home, "hash"),
+        element("p", row.scope + " · " + row.hash, "hash"));
+      if (row.namespace) card.append(element("p", "Namespace · " + row.namespace, "hash"));
+      card.append(element("p", "Case · " + row.caseId, "hash"),
+        element("p", "Decision · " + row.provenance, "hash"));
+      if (row.original) card.append(element("p", "Original decision · " + row.original, "hash"));
+      list.append(card);
+    }
+    if (rows.length > 16) list.append(button("More peer notices", () => showPeerNotices(rows[15].seq)));
+    if (after) list.append(button("First peer notices", () => showPeerNotices()));
+  }
+
   const heading = element("h1", "Notifications");
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
     ...(host.administration === true ? [
+      ...(host.peerNotices === true ? [["peers", "Peer notices"]] : []),
       ["priority", "Priority review"], ["outbox", "Notice outbox"], ["operator", "Counter review"], ["admin", "Administration"],
     ] : []),
   ]);
@@ -597,6 +621,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (followControls) followControls.hidden = name !== "inbox";
     if (admin) await administration();
     else if (name === "inbox" || name === "priority") await refresh();
+    else if (name === "peers") await showPeerNotices();
     else if (name === "outbox") await showOutbox({ list, detail, element, labelled, button, call, commit });
     else await showCounters(name === "operator", {
       list, detail, element, labelled, select, button, call, pages, commit,

@@ -76,6 +76,7 @@ export async function fixture(t, { circles = false } = {}) {
             ...(this.circles?.bindings() ?? { ...activity, notificationSource: activity.reviewSource }),
             canReadReview: (actor, ref) => ref !== this.revoked,
             goodStanding: () => !this.badStanding,
+            takedownPeer: home => home === this.peer,
             membership: (group, actor, operation, ref, era) =>
               operation === "counter-takedown" && ref === era && this.represent?.actor === actor &&
               this.represent.group === group && this.represent.ref === ref ? proof(60) : null,
@@ -180,6 +181,7 @@ export async function fixture(t, { circles = false } = {}) {
             if (interrupt === "scope") this.pervasive = false;
             if (interrupt === "fraud") this.fraud = false;
             if (interrupt === "ceiling") this.restricted = true;
+            if (interrupt === "seal") this.sealed = proof(5);
           };
           if (interrupt) authority.attestAction = async (...args) => {
             const result = await original.call(authority, ...args);
@@ -220,6 +222,10 @@ export async function fixture(t, { circles = false } = {}) {
             else if (op === "pending") return Response.json(await this.intake.pending(request, value));
             else if (op === "moderate") return Response.json(await this.intake.moderate(request, value));
             else if (op === "logReview") return Response.json(await this.intake.logReview(request, value));
+            else if (op === "peer") this.peer = value;
+            else if (op === "peerNotice") return Response.json(await this.intake.peerNotice(request, value));
+            else if (op === "receivePeerNotice") return Response.json(await this.intake.receivePeerNotice(value));
+            else if (op === "peerNotices") return Response.json(await this.intake.peerNotices(request, value));
             else if (op === "log") return Response.json(this.intake.publicLog(value));
             else if (op === "review") return Response.json(await this.intake.review(request, value));
             else if (op === "reviews") return Response.json(await this.intake.reviews(request, value.id, value.page));

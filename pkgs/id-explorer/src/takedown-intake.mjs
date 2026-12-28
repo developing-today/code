@@ -1,6 +1,7 @@
 // Private #32529 intake and #32530 operator decisions. Only the account
 // catalog supplies session, trust projections and signing authority.
 // Neither a report nor a notice can suspend a target or freeze control.
+import { initializePeerNotices, issuePeerNotice, peerNotices, retainPeerNotice } from "./takedown-peers.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
@@ -51,8 +52,10 @@ function validate(event) {
     const { scope, id, namespace } = target;
     check(["object", "binding", "name", "namespace-resolution"].includes(scope) && graph(id) &&
       (graph(namespace) || (scope === "object" && type !== "T3" && namespace === null)) &&
-      (scope !== "namespace-resolution" || id === namespace) && !seen.has(scope + ":" + id));
-    seen.add(scope + ":" + id);
+      (scope !== "namespace-resolution" || id === namespace));
+    const key = scope + ":" + id + (scope === "object" ? "" : ":" + namespace);
+    check(!seen.has(key));
+    seen.add(key);
   }
   // A signed reason is the statement itself. Supporting material consists
   // of scoped immutable references, never direct URLs or inline attachments.
@@ -90,6 +93,7 @@ export class TakedownIntake {
     initializeDecisions(this.#authority);
     initializeCounters(sql);
     initializeTransparency(sql);
+    initializePeerNotices(sql);
     initializeCopyright(sql);
     this.notifications = new AccountNotifications(accounts, trust);
   }
@@ -295,6 +299,26 @@ export class TakedownIntake {
   publicLog(page) {
     const { sql, atomic } = this.#authority;
     return atomic(() => transparency(sql, this.#trust, page));
+  }
+
+  async peerNotice(request, provenance) {
+    const session = await this.#authenticated(request);
+    return issuePeerNotice(this.#authority, this.#trust, provenance, () => this.#operator(session));
+  }
+
+  // The private host supplies a bounded packet from an independent home.
+  // This method cannot create a case, publish or change local enforcement.
+  receivePeerNotice(input) {
+    return retainPeerNotice(this.#authority, this.#trust, input);
+  }
+
+  async peerNotices(request, page) {
+    const session = await this.#authenticated(request);
+    const { sql, atomic } = this.#authority;
+    return atomic(() => {
+      this.#operator(session);
+      return peerNotices(sql, this.#trust, page);
+    });
   }
 
   // Private admin control metadata must never be inferred from, or
