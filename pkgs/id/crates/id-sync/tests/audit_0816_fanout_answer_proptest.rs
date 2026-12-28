@@ -71,7 +71,7 @@ proptest! {
         prop_assert!(!answer.is_complete());
         prop_assert!(!answer.is_partial());
         prop_assert_eq!(answer.completeness, None);
-        prop_assert_eq!(answer.results, local_results);
+        prop_assert_eq!(answer.results.clone(), local_results);
         prop_assert_eq!(answer.unanswered_count(), 0);
         prop_assert_eq!(answer.provenance.len(), 1);
         prop_assert_eq!(answer.provenance[0].hop_index, 0);
@@ -146,7 +146,7 @@ proptest! {
         prop_assert_eq!(answer.unanswered_peers, vec!["remote-1".to_owned()]);
         prop_assert_eq!(answer.provenance.len(), 2);
         prop_assert_eq!(answer.provenance[1].status, HopStatus::Timeout);
-        prop_assert_eq!(answer.provenance[1].responder_signature, None);
+        prop_assert_eq!(answer.provenance[1].responder_signature.clone(), None);
     }
 
     #[test]
