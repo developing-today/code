@@ -135,13 +135,15 @@ you can edit and reload with `prog load`.
 
 ## Verification
 
+From the repository root (remote CI is the supported verification path):
+
 ```sh
 # Run the 57 inline `expect` tests in game/Game.roc
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-python3 -I ../../scripts/roc_app_census.py --check --app core-arena
+nix develop ./pkgs/id --command roc test pkgs/id/apps/core-arena/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/core-arena/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/core-arena/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/core-arena/stdio/build.sh
+nix develop ./pkgs/id --command python3 -I pkgs/id/scripts/roc_app_census.py --check --app core-arena
 ```
 
 ## Manifest contract (`app.toml`)
@@ -156,8 +158,7 @@ python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 
 ## Build and test
 
-From `pkgs/id/apps/core-arena` inside `nix develop ./pkgs/id`:
-Note: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are all checked in and delegate to `pkgs/id/scripts/build-midway.sh`.
+Run the repository-root `nix develop ./pkgs/id --command` commands under [Verification](#verification) above. `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are all checked in and delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Engine Limits, Wants & Manifest
 
@@ -174,7 +175,7 @@ This app binds to the three canonical Roc host platforms via thin entrypoints:
 - **Wasm32 Plaza world host (`program/main.roc` -> `Game.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`, compiling `--target=wasm32` to `program/core-arena.wasm` for `roc-world` and adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
 - **Browser WASM host (`web/main.roc` -> `Game.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/core-arena-web.wasm` for route `/core-arena` (`[interfaces.web] mode = "adapter"`).
 - **Native stdio host (`stdio/main.roc` -> `Game.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md); `stdio/build.sh` compiles `--target=x64musl` to `stdio/core-arena-stdio`).
-- **Capabilities & `wants`:** `game/Game.roc:1700-1701` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), while `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` (`default_surface = "text"`, `line_mode = true`; `Game.program` at `game/Game.roc:97`, `Game.stdio_program` at `game/Game.roc:109`, 57 inline `expect` checks).
+- **Capabilities & `wants`:** `game/Game.roc:1700-1701` returns `wants = |_m| "{}"` (checked at `game/Game.roc:2099`) with zero runtime host subscriptions or capability requests (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), while [`app.toml`](app.toml) lines 22–23 pair `purity = "pure"` with `permissions = ["graph", "graph.read"]` (`default_surface = "text"`, `line_mode = true`; `Game.program` at `game/Game.roc:97-107`, `Game.stdio_program` at `game/Game.roc:109-118`, 57 inline `expect` checks).
 
 ## Scheduled Checks & Fleet Registry
 
