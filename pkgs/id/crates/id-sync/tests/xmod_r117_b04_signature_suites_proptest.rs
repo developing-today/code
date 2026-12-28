@@ -142,8 +142,8 @@ proptest! {
         prop_assert!(empty.is_empty());
         let disallowed = empty.verify(&env_bytes, &pk);
         prop_assert_eq!(
-            disallowed,
-            Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
+            &disallowed,
+            &Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
         );
         if let Err(e) = disallowed {
             prop_assert!(e.is_policy_rejection());
@@ -182,7 +182,7 @@ proptest! {
             return Ok(());
         };
         let res = SuiteRegistry::v1().verify(&env_bytes, &pk);
-        prop_assert_eq!(res, Err(SuiteError::UnknownSuite(bad_suite)));
+        prop_assert_eq!(&res, &Err(SuiteError::UnknownSuite(bad_suite)));
         if let Err(e) = res {
             prop_assert!(e.is_policy_rejection());
             prop_assert_eq!(e.label(), "unknown_suite");
