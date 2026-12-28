@@ -103,7 +103,7 @@ final class OfflineBundleStore {
     }
 
     static URL downloadUrl(String id) throws IOException {
-        return new URL(Catalog.ORIGIN + "/" + OfflineAssets.PATH + "apps/" + moduleFileName(id));
+        return new URL(CatalogRouting.ORIGIN + "/" + OfflineAssets.PATH + "apps/" + moduleFileName(id));
     }
 
     private File module(String id) {

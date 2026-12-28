@@ -69,9 +69,8 @@ async function inventory(work) {
   await writeFile(join(work, "probe.wasm"), guest);
   const java = "../id/android/launchpad/src";
   const pkg = "java/today/developing/id/launchpad";
-  const sources = ["OfflineAssets", "OfflineBundleDiff", "OfflineBundleStore", "Catalog", "CatalogRouting"];
-  execFileSync("javac", ["--release", "17", "-cp", process.env.ANDROID_JAR ||
-    "/usr/local/lib/android/sdk/platforms/android-35/android.jar", "-d", work,
+  const sources = ["OfflineAssets", "OfflineBundleDiff", "OfflineBundleStore", "CatalogRouting"];
+  execFileSync("javac", ["--release", "17", "-d", work,
     ...sources.map(file => join(java, "main", pkg, file + ".java")),
     join(java, "test", pkg, "OrderedReadAssets.java")]);
   const output = execFileSync("java", ["-cp", work, "today.developing.id.launchpad.OrderedReadAssets",
