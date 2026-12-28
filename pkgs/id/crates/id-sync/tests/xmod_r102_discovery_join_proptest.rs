@@ -78,7 +78,7 @@ proptest! {
         };
 
         let state = facts_state(&announcement, None);
-        prop_assert_eq!(state, FactsState::Absent);
+        prop_assert_eq!(state.clone(), FactsState::Absent);
         prop_assert!(!state.is_verified());
         prop_assert_eq!(state.disclosure(), FACTS_ABSENT_DISCLOSURE);
     }
