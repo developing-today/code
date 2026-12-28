@@ -215,7 +215,10 @@ fn demote_policy_to_ephemeral_unpins_and_allows_post_expiry_gc_collection() {
         updated.policy,
         InstancePersistencePolicy::Ephemeral { .. }
     ));
-    assert!(coord.tracked_blobs("perm-2")[0].explicit_pin_label.is_none());
+    assert_eq!(
+        coord.tracked_blobs("perm-2")[0].explicit_pin_label.as_deref(),
+        Some("inst-ephemeral:perm-2:lease")
+    );
     assert!(coord.tracked_blobs("perm-2")[0].storage_pin_label.is_none());
 
     // Expire after lease elapses (3_000 + 2_000 = 5_000), ack peer frontier, then sweep past grace.

@@ -107,10 +107,20 @@ proptest! {
         prop_assert_eq!(q + l + w + p, total_unique);
         prop_assert_eq!(l, dispatched.len());
 
-        // Checkpoint & resume must reconstruct the exact scheduler state.
+        // Checkpoint & resume preserves every job; leased jobs are requeued
+        // (leases are ephemeral and are not checkpointed — current production
+        // contract, see scheduler.rs `a_checkpoint_resumes_every_job_and_requeues_leased_ones`).
         let bytes = sched.checkpoint().unwrap();
         let resumed = MigrationScheduler::resume(limits, &bytes).unwrap();
-        prop_assert_eq!(resumed, sched.clone());
+        let (rq, rl, rw, rp) = resumed.counts();
+        prop_assert_eq!(rl, 0);
+        prop_assert_eq!(rq, q + l);
+        prop_assert_eq!(rw, w);
+        prop_assert_eq!(rp, p);
+        prop_assert_eq!(rq + rl + rw + rp, total_unique);
+        let resumed_again =
+            MigrationScheduler::resume(limits, &resumed.checkpoint().unwrap()).unwrap();
+        prop_assert_eq!(resumed_again, resumed);
 
         // Failing a leased job max_attempts times transitions RetryAt -> Parked.
         if let Some(first) = dispatched.first() {

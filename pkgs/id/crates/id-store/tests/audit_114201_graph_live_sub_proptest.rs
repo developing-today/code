@@ -165,6 +165,7 @@ proptest! {
         prop_assume!(s1 != s2);
         let dir = tempdir().unwrap();
         let index = GraphIndex::open(dir.path().join("mismatch.redb")).unwrap();
+        index.rebuild(std::iter::empty()).unwrap();
         let policy = StaticPolicy {
             readable: true,
             disclosure: DisclosureProfile::DiscloseUnauthorized,
@@ -202,6 +203,7 @@ proptest! {
     ) {
         let dir = tempdir().unwrap();
         let index = GraphIndex::open(dir.path().join("filter.redb")).unwrap();
+        index.rebuild(std::iter::empty()).unwrap();
         let policy = StaticPolicy {
             readable: true,
             disclosure: DisclosureProfile::DiscloseUnauthorized,
