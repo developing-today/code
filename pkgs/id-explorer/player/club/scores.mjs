@@ -199,6 +199,7 @@ function releaseFilters(filters,apply) {
     return input;
   }
   const date=ms=>ms===undefined?"":new Date(ms).toISOString().slice(0,10);
+  const board=field("Board ID (optional)","text",filters.board);
   const build=field("Build SHA-256","text",filters.build);
   const revision=field("Source revision","text",filters.revision);
   const first=field("Received from (UTC)","date",date(filters.since));
@@ -210,6 +211,12 @@ function releaseFilters(filters,apply) {
   grid.append(label);
   const submit=button("Apply filters",()=>{
     const values={build:build.value.trim().toLowerCase(),revision:revision.value.trim().toLowerCase(),trust:trust.value};
+    const selected=board.value.trim().toLowerCase();
+    if (selected && !/^[0-9a-f]{64}$/.test(selected)) {
+      status.textContent="Enter all 64 hexadecimal digits of the board ID.";
+      return;
+    }
+    if (selected) values.board=selected;
     if (values.build && !/^[0-9a-f]{64}$/.test(values.build)) {
       status.textContent="Enter all 64 hexadecimal digits of the build ID.";
       return;
@@ -226,10 +233,37 @@ function releaseFilters(filters,apply) {
     }
     apply(values);
   });
-  const active=filters.build || filters.revision || filters.since!==undefined || filters.until!==undefined ||
+  const active=filters.board || filters.build || filters.revision || filters.since!==undefined || filters.until!==undefined ||
     filters.trust && filters.trust!=="all";
   panel.append(node("summary","Filter by release or date"+(active?" · Active":"")),grid,submit,
     button("Clear filters",()=>apply({})),status);
+  return panel;
+}
+
+// One signed page has one comparison policy. Preserve the server's ranks
+// across ties, versions and offsets. No private replay URL is offered.
+function competitionScores(page,narrow) {
+  const panel=node("div");
+  const info=node("details");
+  info.append(node("summary","Verified competition · "+page.board.slice(0,10)),
+    node("p","Board ID "+page.board),node("p","Signing key "+page.pageProof.signature.keyId));
+  panel.append(info);
+  const list=node("ol");
+  for (const row of page.rows) {
+    const entry=node("li"), details=node("details"), line=node("div");
+    line.className="score-line";
+    line.append(node("span","#"+row.rank),node("bdi",row.displayName || row.playerId),node("strong",String(row.score)));
+    details.append(node("summary","Result · "+new Date(row.receivedAt).toLocaleDateString()),
+      node("p","Result "+row.resultId),node("p","Build "+row.buildSha256),
+      button("Show only this build",()=>narrow({build:row.buildSha256})),
+      node("p","Source revision "+row.revision));
+    if (row.scoringPolicy) details.append(node("p","Scoring policy "+row.scoringPolicy));
+    const label=row.trust==="audited" ? "Live witnessed" : row.recordedOffline ? "Offline replay checked" : "Replay checked";
+    entry.append(line,node("small",label),details);
+    list.append(entry);
+  }
+  if (page.rows.length) panel.append(list);
+  else panel.append(node("p","No eligible scores on this board."));
   return panel;
 }
 
@@ -480,7 +514,7 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       if (row.playerId) name.title=row.playerId;
       const badge=node("small"," · "+provenanceLabel(row.trust));
       entry.append(node("span","#"+(row.rank ?? idx+1)),name,node("strong",String(row.score)),badge);
-      if (row.runId || row.receipt?.runId) entry.append(" ",replayLink({runId:row.runId || row.receipt.runId}));
+      if (row.source!=="competition" && (row.runId || row.receipt?.runId)) entry.append(" ",replayLink({runId:row.runId || row.receipt.runId}));
       list.append(entry);
     }
     container.append(list);
@@ -524,7 +558,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       releaseFilters(selectedFilters,apply),standings);
     if (published) {
       const confirmation=node("p","Replay verified · "+published.score+" · ");
-      confirmation.append(replayLink(published));
+      if (published.format==="id.score.board/v1")
+        confirmation.append(button("View this board",()=>apply({board:published.board.id})));
+      else confirmation.append(replayLink(published));
       publicPanel.prepend(confirmation);
     }
     try {
@@ -548,7 +584,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         banner.setAttribute("role","status");
         standings.append(banner);
       } else if (Number.isSafeInteger(totalPlayers) && totalPlayers>0) {
-        standings.append(node("p",totalPlayers.toLocaleString()+" ranked players on Cloudflare."));
+        const label=data.pageProof ? (totalPlayers===1?" ranked player":" ranked players")+" on this board." :
+          " ranked players on Cloudflare.";
+        standings.append(node("p",totalPlayers.toLocaleString()+label));
       }
       if (viewer) {
         controls.append(button(friends?"Everyone":"Following",()=>loadVerified(!friends,undefined,0,emptyAcc())));
@@ -556,6 +594,16 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         const sign=node("a","Sign in to sync your rank");
         sign.href="/try/store/?signin=1";
         controls.append(sign);
+      }
+      if (data.pageProof) {
+        standings.append(competitionScores(data,change=>apply({...selectedFilters,...change})));
+        const seen=new Set(rows.map(row=>row.resultId));
+        renderTierRows(standings,"Around your rank",viewerWindow.filter(row=>!seen.has(row.resultId)));
+        // Replace the page on navigation. Previously authorized rows
+        // cannot carry over when another page has just been checked.
+        if (offset) standings.append(button("First page",()=>loadVerified(friends)));
+        if (hasMore) standings.append(button("Next page",()=>loadVerified(friends,undefined,Number(data.nextCursor))));
+        return;
       }
       const visible=pacifism ? rows.filter(({receipt:r})=>
         r && pacifismLevel({initial:r.settings,mode:r.gameMode})===level) : rows;
@@ -610,7 +658,8 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
       const status=node("p",text+(receipt?" · "+receipt.score+" · ":""));
       status.setAttribute("role","status");
       if (done) stopWitness=null;
-      if (receipt) status.append(replayLink(receipt));
+      if (receipt?.format==="id.score.board/v1") status.append("Board "+receipt.board.id);
+      else if (receipt) status.append(replayLink(receipt));
       witnessPanel.replaceChildren(status);
       if (!done) witnessPanel.append(button("Stop sharing",()=>stopWitness?.()));
     }

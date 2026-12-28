@@ -1,6 +1,7 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
-import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
+import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest,
+  verifyScoreReceipt, verifyCompetitionPage, verifyCompetitionReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
@@ -208,10 +209,11 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
   const online = hosted === true && typeof request === "function" &&
     /^[a-z0-9][a-z0-9_-]{0,47}$/.test(id) && !hasOverride(params);
   const available = () => online && active();
-  async function send(url,body,viewer) {
+  async function send(url,body,viewer,challenge) {
     if (!available()) throw Error("Online scorebook unavailable.");
     const response=await request(url,{
       cache:"no-store", mode:"same-origin", credentials:"same-origin", redirect:"error", referrerPolicy:"no-referrer",
+      ...(challenge ? {headers:{"x-id-standings":challenge}} : {}),
       ...(body ? {method:"POST",headers:{"Content-Type":"application/json","x-id-viewer":viewer},
         body:JSON.stringify(body)} : {}),
     });
@@ -222,14 +224,14 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
     }
     return response.json();
   }
-  async function matches(receipt,runId,viewer,keys) {
+  async function matches(receipt,runId,viewer,keys,verify=verifyScoreReceipt) {
     return !!receipt && receipt.appId===id && receipt.playerId===viewer && typeof viewer==="string" &&
       typeof runId==="string" && /^[a-zA-Z0-9_-]{8,128}$/.test(runId) && runId===receipt.runId &&
       receipt.metric==="points" && ["replay","live"].includes(receipt.mode) && validPoints(id,receipt.score,receipt.scoringPolicy) &&
       ![receipt.buildSha256,receipt.validatorSha256].some(x=>typeof x!=="string" || !/^[a-f0-9]{64}$/.test(x)) &&
       Number.isSafeInteger(receipt.receivedAt) && receipt.receivedAt>0 && receipt.receivedAt<=8640000000000000 &&
       Number.isSafeInteger(receipt.elapsedMs) && receipt.elapsedMs>=0 &&
-      await verifyScoreReceipt(receipt,keys,canonicalRunJson);
+      await verify(receipt,keys,canonicalRunJson);
   }
   async function authenticate(result,{header,frames},viewer,canBeLive=false) {
     const receipt=result.receipt ?? result.run?.receipt;
@@ -239,7 +241,8 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
         "No verified result. The run is unsupported, incomplete or ineligible.");
     }
     const keys=await readRunKeys(send);
-    if (!await matches(receipt,header.runId,viewer,keys) || receipt.buildSha256!==header.buildSha256 ||
+    const verify=receipt.format==="id.score.board/v1" ? verifyCompetitionReceipt : verifyScoreReceipt;
+    if (!await matches(receipt,header.runId,viewer,keys,verify) || receipt.buildSha256!==header.buildSha256 ||
         (!canBeLive && receipt.mode!=="replay") || receipt.evidenceSha256!==await scoreEvidenceDigest({header,frames},canonicalRunJson))
       throw Error("Could not authenticate the replay receipt.");
     return receipt;
@@ -261,6 +264,9 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
           build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
           [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
           since>until) throw Error("Invalid release or date filter.");
+      const selection=filters.board;
+      if (selection!==undefined && (typeof selection!=="string" || !/^[a-f0-9]{64}$/.test(selection)))
+        throw Error("Invalid board ID.");
       const safeOffset=Number.isSafeInteger(offset) && offset>=0 ? offset : 0;
       const safeLimit=Number.isSafeInteger(limit) && limit>0 ? Math.min(250,limit) : undefined;
       const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});
@@ -272,12 +278,22 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       if (revision) query.set("revision",revision);
       if (since!==undefined) query.set("since",String(since));
       if (until!==undefined) query.set("until",String(until));
-      const board=await send("/try/league/api?"+query);
+      if (selection) query.set("board",selection);
+      const path="/try/league/api?"+query;
+      const challenge=globalThis.crypto?.randomUUID?.().replaceAll("-","");
+      const board=await send(path,undefined,undefined,challenge);
       if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
         throw Error("Verified standings unavailable on this host.");
       const keys=await readRunKeys(send).catch(()=>null);
       const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&
         Array.isArray(keys.keys) && keys.keys.length>0 && typeof canonicalRunJson==="function" && !!globalThis.crypto?.subtle;
+      if (selection || board.sources?.competition || board.pageProof || board.board ||
+          board.rows.some(r=>r?.source==="competition")) {
+        if (!supported || (selection && board.board!==selection) ||
+            !await verifyCompetitionPage(board,keys,canonicalRunJson,challenge,path) || !available())
+          throw Error("Could not authenticate this competition.");
+        return {...board,rawCount:board.rows.length,supported:true,hidden:0};
+      }
       const claimedVerified=board.rows.filter(r=>r?.trust==="verified" || r?.trust==="audited");
       const rawCount=board.rows.length;
       const rows=[];
