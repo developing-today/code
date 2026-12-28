@@ -233,6 +233,16 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     return site;
   }
 
+  // Resolve the same player and deployment as a join, without allocating
+  // a lease, running catch-up, or returning any operator or publisher data.
+  function reviewJoin() {
+    const { state } = load();
+    check(state.status === "ready");
+    const m = resolve(state.version);
+    principal(m, "join", state, {});
+    return { backend, version: m.version, effects: m.effects, intervalMs: m.schedule?.intervalMs ?? null };
+  }
+
   // A turn can run asynchronously. Every result is conditional on the
   // same exact actor, version, authority and unchanged durable predecessor.
   async function turn(action, input = {}) {
@@ -253,7 +263,9 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       state.waiting = null;
       append(state, "input-expired", at);
     }
-    if (action === "join" && m.effects.length && input.ack !== m.version)
+    // Even a replacement without privileges cannot inherit an explicit
+    // acknowledgment of the previous version.
+    if (action === "join" && (m.effects.length || Object.hasOwn(input, "ack")) && input.ack !== m.version)
       return { status: "disclose", version: m.version, effects: m.effects };
     if (action === "leave") {
       check(online);
@@ -392,5 +404,5 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const { clients, waiting, ...snapshot } = state;
     return { ...snapshot, online: clients.length, timer: timer(state), waiting: !!waiting && waiting.expires > at };
   }
-  return Object.freeze({ install, control, turn, inspect, ...(metering && { activeSite }) });
+  return Object.freeze({ install, control, turn, reviewJoin, inspect, ...(metering && { activeSite }) });
 }

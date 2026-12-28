@@ -22,14 +22,14 @@ For `developing-today/code` (`id`, `fleet`, `launchpad`, and ROC Arcade), `libda
 
 ## 2. 2025–2026 Release & Hardening Timeline (`v0.24.0` to `v0.25.0`)
 
-| Release | Timing | Key Security, Stability & Platform Changes |
-| :--- | :--- | :--- |
-| **`v0.24.0`–`v0.24.1`** | Dec 2025 – Mar 2026 | `0.24` ABI line baseline across Linux distros and vcpkg |
-| **`v0.24.2`** | Apr 2026 (`SLFS-SA-13.0-008`) | **Security fix**: added missing size checks in RTP/RTCP packet processing (NULL deref / potential memory corruption affecting OBS Studio); fixed buffer alignment in `SctpTransport::sendReset()` and ICE candidate destruction race with `libnice` |
-| **`v0.24.6`** | Sep 2026 | Adopted by `godotengine/webrtc-native` (Sep 30, 2026) paired with `mbedTLS 3.6.7` for Godot 4.3+ GDExtension |
-| **`v0.24.7`–`v0.24.8`** | Nov 2026 | Maintenance fixes; Clang GNU driver Windows build fixes |
-| **`v0.24.9`** | Late Nov 2026 | **Security/stability fix**: resolved use-after-free when WebSocket sends while closing; serialized `PeerConnection::initSctpTransport()`; fixed race exception in `setRemoteDescription` |
-| **`v0.25.0`** | Mid-Dec 2026 | New `0.25` SONAME (`libdatachannel.so.0.25`); safe methods to access RTP extension header & body; `NOMINMAX` across Windows compilers; prebuilt Windows MSVC (`x64`/`x86`/`arm64`) binaries |
+| Release                 | Timing                        | Key Security, Stability & Platform Changes                                                                                                                                                                                                          |
+| :---------------------- | :---------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`v0.24.0`–`v0.24.1`** | Dec 2025 – Mar 2026           | `0.24` ABI line baseline across Linux distros and vcpkg                                                                                                                                                                                             |
+| **`v0.24.2`**           | Apr 2026 (`SLFS-SA-13.0-008`) | **Security fix**: added missing size checks in RTP/RTCP packet processing (NULL deref / potential memory corruption affecting OBS Studio); fixed buffer alignment in `SctpTransport::sendReset()` and ICE candidate destruction race with `libnice` |
+| **`v0.24.6`**           | Sep 2026                      | Adopted by `godotengine/webrtc-native` (Sep 30, 2026) paired with `mbedTLS 3.6.7` for Godot 4.3+ GDExtension                                                                                                                                        |
+| **`v0.24.7`–`v0.24.8`** | Nov 2026                      | Maintenance fixes; Clang GNU driver Windows build fixes                                                                                                                                                                                             |
+| **`v0.24.9`**           | Late Nov 2026                 | **Security/stability fix**: resolved use-after-free when WebSocket sends while closing; serialized `PeerConnection::initSctpTransport()`; fixed race exception in `setRemoteDescription`                                                            |
+| **`v0.25.0`**           | Mid-Dec 2026                  | New `0.25` SONAME (`libdatachannel.so.0.25`); safe methods to access RTP extension header & body; `NOMINMAX` across Windows compilers; prebuilt Windows MSVC (`x64`/`x86`/`arm64`) binaries                                                         |
 
 ## 3. Observed 2026 Failure Modes & Operational Sharp Edges
 
@@ -42,12 +42,12 @@ Upstream issues filed against `v0.24.x` through November 2026 surface concrete p
 
 ## 4. Comparative Matrix: `libdatachannel` vs. `str0m`, `iroh`, and WebTransport
 
-| Transport / Library | Language & License | Browser Interop | I/O & Concurrency Model | Memory Safety & PQ Readiness | Best Fit in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`libdatachannel` (`0.25.0`)** | C++17 / C API (**MPL-2.0**) | Full WebRTC DataChannels + Media (Chrome, Firefox, Safari) | Internal `ThreadPool` + callbacks (`libjuice`/`usrsctp`) | C/C++ (`usrsctp`, OpenSSL/MbedTLS); no native PQ DTLS yet | C/C++/Godot/Zig native peers needing lightweight browser WebRTC without `libwebrtc` |
-| **`str0m` (`0.25.0`) + `dimpl`** | Pure Rust (**MIT**) | Full WebRTC (SFU-first; also DataChannels) | **Sans-I/O** (`&mut self`, zero internal threads/locks, external clock) | Memory-safe Rust; `dimpl` adds `#![forbid(unsafe_code)]` DTLS 1.2/1.3 + `X25519MLKEM768` | Rust services (`id`, ROC Arcade rollback/WebRTC bridges) needing deterministic testing & safety |
-| **`iroh` (`1.5`–`1.7` / `noq`)** | Pure Rust (**MIT/Apache-2.0**) | Via WebTransport / relay bridge (not native browser raw QUIC) | Async QUIC + hole-punching + relays | Memory-safe Rust; hybrid PQ `X25519MLKEM768` & Relay v3 | Primary native-to-native P2P transport for `id`, `fleet`, and `launchpad` |
-| **WebTransport (`wtransport` / HTTP/3)** | Rust / Browser standard | Native in Chromium, Firefox, Safari 26.4+ | Client-server HTTP/3 streams + datagrams (no P2P ICE) | TLS 1.3 + PQ key exchange via `rustls` | Browser-to-edge/server (`id` web, Cloudflare edge) where P2P ICE isn't required |
+| Transport / Library                      | Language & License             | Browser Interop                                               | I/O & Concurrency Model                                                 | Memory Safety & PQ Readiness                                                             | Best Fit in `developing-today/code`                                                             |
+| :--------------------------------------- | :----------------------------- | :------------------------------------------------------------ | :---------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| **`libdatachannel` (`0.25.0`)**          | C++17 / C API (**MPL-2.0**)    | Full WebRTC DataChannels + Media (Chrome, Firefox, Safari)    | Internal `ThreadPool` + callbacks (`libjuice`/`usrsctp`)                | C/C++ (`usrsctp`, OpenSSL/MbedTLS); no native PQ DTLS yet                                | C/C++/Godot/Zig native peers needing lightweight browser WebRTC without `libwebrtc`             |
+| **`str0m` (`0.25.0`) + `dimpl`**         | Pure Rust (**MIT**)            | Full WebRTC (SFU-first; also DataChannels)                    | **Sans-I/O** (`&mut self`, zero internal threads/locks, external clock) | Memory-safe Rust; `dimpl` adds `#![forbid(unsafe_code)]` DTLS 1.2/1.3 + `X25519MLKEM768` | Rust services (`id`, ROC Arcade rollback/WebRTC bridges) needing deterministic testing & safety |
+| **`iroh` (`1.5`–`1.7` / `noq`)**         | Pure Rust (**MIT/Apache-2.0**) | Via WebTransport / relay bridge (not native browser raw QUIC) | Async QUIC + hole-punching + relays                                     | Memory-safe Rust; hybrid PQ `X25519MLKEM768` & Relay v3                                  | Primary native-to-native P2P transport for `id`, `fleet`, and `launchpad`                       |
+| **WebTransport (`wtransport` / HTTP/3)** | Rust / Browser standard        | Native in Chromium, Firefox, Safari 26.4+                     | Client-server HTTP/3 streams + datagrams (no P2P ICE)                   | TLS 1.3 + PQ key exchange via `rustls`                                                   | Browser-to-edge/server (`id` web, Cloudflare edge) where P2P ICE isn't required                 |
 
 ## 5. Recommendations for `developing-today/code` (`id`, `fleet`, `launchpad`, ROC Arcade)
 

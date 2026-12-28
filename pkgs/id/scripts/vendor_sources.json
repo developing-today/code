@@ -277,10 +277,7 @@
       "discovery": {
         "mode": "glob",
         "includePatterns": ["site/static/carts/*.wasm"],
-        "excludePatterns": [
-          "site/static/carts/*pong*.wasm",
-          "site/static/carts/*invaders*.wasm"
-        ]
+        "excludePatterns": ["site/static/carts/*pong*.wasm", "site/static/carts/*invaders*.wasm"]
       }
     },
     {
@@ -679,10 +676,7 @@
       "licenseEvidence": "akatsuki105/worldwide LICENSE grants MIT License for worldwide and its GB/GBC test ROM suites.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "test/gb-test-roms/**/*.gb",
-          "test/mooneye-gb/**/*.gb"
-        ],
+        "includePatterns": ["test/gb-test-roms/**/*.gb", "test/mooneye-gb/**/*.gb"],
         "excludePatterns": []
       }
     },
@@ -700,10 +694,7 @@
       "licenseEvidence": "GValiente/butano LICENSE grants Zlib License for Butano GBA engine, games, and examples.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "games/*/Makefile",
-          "examples/*/Makefile"
-        ],
+        "includePatterns": ["games/*/Makefile", "examples/*/Makefile"],
         "excludePatterns": []
       }
     },

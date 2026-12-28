@@ -351,7 +351,8 @@ function validateInstallations(raw: unknown): { ok: true; installations: string[
 
 function isValidCapability(cap: string): boolean {
   if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
-  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === ID_NAV_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
+  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === ID_NAV_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*")
+    return true;
   if (CAPABILITY_NS_PATTERN.test(cap)) return true;
   if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
   return false;
@@ -1427,9 +1428,7 @@ export async function mintBootstrapFromInput(
     ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities)
       ? { launchpad_owner_grant: true as const }
       : {}),
-    ...(hasIdGrantPair(scopeResult.scope, capabilitiesResult.capabilities)
-      ? { id_owner_grant: true as const }
-      : {}),
+    ...(hasIdGrantPair(scopeResult.scope, capabilitiesResult.capabilities) ? { id_owner_grant: true as const } : {}),
     client_id: clientId,
     agent_id: agentId,
     seat: seatResult.seat,

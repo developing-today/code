@@ -27,7 +27,7 @@
 
 | Metric                                                                 |  Baseline |                                                                                                                   Verified (`2026-12-28`) |
 | ---------------------------------------------------------------------- | --------: | ----------------------------------------------------------------------------------------------------------------------------------------: |
-| `pkgs/id/apps/` manifests (`app-roster.md`)                            |       285 |     **382** (all `382` on `origin/main`, including the `#23598` Midway games `canopy-courier`, `echo-bats`, and `sundial-sprint`) |
+| `pkgs/id/apps/` manifests (`app-roster.md`)                            |       285 |             **382** (all `382` on `origin/main`, including the `#23598` Midway games `canopy-courier`, `echo-bats`, and `sundial-sprint`) |
 | Packaged Store entries (`packaged.json`, incl. `notes-wall`)           |       286 |                        **380** on `origin/main` (`378` Roc modules + `2` non-Roc services; **383** after final `catalog.py --write` sync) |
 | `pkgs/id/packages/` `id-*` Roc libraries                               |        37 |                          **78** (`65` empty-`{}` zero-dependency in `package.roc`, `13` with local `package.roc` imports, `0` violations) |
 | Full 8-platform apps (`world/web/stdio/html/gopher/gemini/telnet/ssh`) | ~12 games |                                                                                     **319** (`61` 3-platform, `2` services w/ empty list) |
