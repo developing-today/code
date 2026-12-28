@@ -62,7 +62,7 @@ proptest! {
     ) {
         // Valid blob_quota where max_object_bytes <= max_total_bytes.
         let valid_toml = format!(
-            "[storage.needs.{need_name}]\nkind = \"blob_quota\"\nscope = \"world\"\nmax_total_bytes = {total}\nmax_object_bytes = {total}\naccess = \"world\"\nrange_read = true\n"
+            "[storage.needs.{need_name}]\nkind = \"blob_quota\"\nscope = \"world\"\nmax_total_bytes = {total}\nmax_object_bytes = {total}\naccess = \"private_world\"\nrange_read = true\n"
         );
         let parsed = storage_needs_from_app_toml(&valid_toml).unwrap();
         prop_assert!(!parsed.is_ephemeral_only());
@@ -74,12 +74,16 @@ proptest! {
         // Invalid blob_quota where max_object_bytes > max_total_bytes is rejected.
         let over_obj = total.saturating_add(obj_delta);
         let bad_obj_toml = format!(
-            "[storage.needs.{need_name}]\nkind = \"blob_quota\"\nscope = \"world\"\nmax_total_bytes = {total}\nmax_object_bytes = {over_obj}\naccess = \"world\"\nrange_read = false\n"
+            "[storage.needs.{need_name}]\nkind = \"blob_quota\"\nscope = \"world\"\nmax_total_bytes = {total}\nmax_object_bytes = {over_obj}\naccess = \"private_world\"\nrange_read = false\n"
         );
-        prop_assert!(matches!(
+        // Over-object blob quotas are refused with the dedicated
+        // ObjectExceedsTotal error (storage_needs.rs BlobQuota arm).
+        prop_assert_eq!(
             storage_needs_from_app_toml(&bad_obj_toml),
-            Err(StorageNeedsError::InvalidValue { .. })
-        ), "expected Err(StorageNeedsError::InvalidValue)");
+            Err(StorageNeedsError::ObjectExceedsTotal {
+                need: need_name.clone(),
+            })
+        );
 
         // Any location/backend field from LOCATION_FIELDS is rejected.
         let loc_field = LOCATION_FIELDS[loc_idx % LOCATION_FIELDS.len()];
