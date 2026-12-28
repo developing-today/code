@@ -145,11 +145,7 @@ fn cbor_time_tag_headers_and_roundtrip_table() {
 #[test]
 fn cbor_time_fail_closed_error_table() {
     let cases: &[(&str, Value, TimeTagError)] = &[
-        (
-            "non-map body",
-            Value::Array(vec![]),
-            TimeTagError::NotAMap,
-        ),
+        ("non-map body", Value::Array(vec![]), TimeTagError::NotAMap),
         (
             "missing base time key 1",
             Value::Map(vec![]),

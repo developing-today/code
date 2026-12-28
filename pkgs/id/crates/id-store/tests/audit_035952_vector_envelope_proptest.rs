@@ -27,14 +27,14 @@ fn arb_valid_pipeline() -> impl Strategy<Value = PipelineIdentity> {
         valid_segment(),
         valid_segment(),
     )
-        .prop_map(|(provider, model, model_revision, preprocess_revision)| {
-            PipelineIdentity {
+        .prop_map(
+            |(provider, model, model_revision, preprocess_revision)| PipelineIdentity {
                 provider,
                 model,
                 model_revision,
                 preprocess_revision,
-            }
-        })
+            },
+        )
 }
 
 proptest! {

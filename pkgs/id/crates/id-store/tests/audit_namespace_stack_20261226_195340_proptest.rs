@@ -41,10 +41,7 @@ fn path_segments_strategy() -> impl Strategy<Value = Vec<String>> {
     prop::collection::vec("[a-z][a-z0-9-]{0,11}", 1..=4)
 }
 
-fn make_path(
-    segments: &[String],
-    profile: ComparisonProfile,
-) -> Result<NamePath, TestCaseError> {
+fn make_path(segments: &[String], profile: ComparisonProfile) -> Result<NamePath, TestCaseError> {
     NamePath::new(segments.iter().map(String::as_str), profile)
         .map_err(|err| TestCaseError::fail(format!("NamePath::new failed: {err}")))
 }

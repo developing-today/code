@@ -66,8 +66,14 @@ test("one principal can join two authorities without crossing streams or exposin
     assert.equal((await join(a, "data")).status, 101);
     assert.equal(receiver.pending, 0);
     await assert.rejects(join(b, "control"), { status: 403 });
-    assert.deepEqual(first.calls.map((call) => call.channel), ["control", "data"]);
-    assert.deepEqual(second.calls.map((call) => call.channel), ["data", "control"]);
+    assert.deepEqual(
+      first.calls.map((call) => call.channel),
+      ["control", "data"],
+    );
+    assert.deepEqual(
+      second.calls.map((call) => call.channel),
+      ["data", "control"],
+    );
 
     first.host.abort();
     assert.throws(first.issue);

@@ -33,7 +33,14 @@ fn valid_limits_strategy() -> impl Strategy<Value = SchedulerLimits> {
         1_u32..8,
     )
         .prop_map(
-            |(bytes_per_tick, jobs_per_tick, max_in_flight, lease_ms, retry_base_ms, max_attempts)| {
+            |(
+                bytes_per_tick,
+                jobs_per_tick,
+                max_in_flight,
+                lease_ms,
+                retry_base_ms,
+                max_attempts,
+            )| {
                 SchedulerLimits {
                     bytes_per_tick,
                     jobs_per_tick,

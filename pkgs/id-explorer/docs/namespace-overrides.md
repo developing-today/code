@@ -69,8 +69,12 @@ defaults. A context can list several distinct strategies in order.
    `OVERRIDE_RANK_VERSION` commits to the vector. An admin may supply a
    complete replacement vector of nonnegative integers up to one billion
    per tier. Each weighted proposal records the effective version, pins,
-   surviving bindings, base scores, contributions and totals. Ties use
-   ascending ASCII binding ID, then target ID.
+   surviving bindings, base scores, contributions and totals. Weighted ties
+   use ascending ASCII binding ID, then target ID. With no hard pin and
+   no positive contribution to the top weighted score, the proposal keeps
+   the prepared #32463 order and requires an eligible ranked head. This
+   preserves canonical answers, explicit namespace heads and ranked ties.
+   The signed score list always starts with the selected binding.
 
 Every configured strategy evaluates against one prepared snapshot.
 `first` chooses the first proposal, `consensus` requires unanimous target

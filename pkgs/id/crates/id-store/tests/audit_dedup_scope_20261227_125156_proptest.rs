@@ -30,8 +30,9 @@ fn tenant_from_bytes(bytes: [u8; 16]) -> Result<TenantId, TestCaseError> {
         encoded.push(char::from(HEX_LOWER[usize::from(byte >> 4)]));
         encoded.push(char::from(HEX_LOWER[usize::from(byte & 0x0f)]));
     }
-    TenantId::parse(&encoded)
-        .map_err(|err| TestCaseError::fail(format!("valid 32-hex tenant id failed to parse: {err}")))
+    TenantId::parse(&encoded).map_err(|err| {
+        TestCaseError::fail(format!("valid 32-hex tenant id failed to parse: {err}"))
+    })
 }
 
 fn fixed_tenant(nibble: u8) -> Result<TenantId, TestCaseError> {

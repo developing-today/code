@@ -214,7 +214,7 @@ function rankingLed(records, pool, policy, trust, req) {
     if (hard.includes(r) || soft.has(r.event.issuer)) continue;
     soft.set(r.event.issuer, alternative(r, pool, policy, trust, req));
   }
-  const scores = survivors.map(choice => {
+  const prepared = survivors.map(choice => {
     const base = choice.score;
     check(Number.isSafeInteger(base), "ranking");
     const contributions = [];
@@ -227,7 +227,15 @@ function rankingLed(records, pool, policy, trust, req) {
     }
     check(Number.isSafeInteger(total), "ranking");
     return { binding: choice.binding, target: choice.target, base, contributions, total };
-  }).sort((a, b) => b.total - a.total || ascii(a.binding, b.binding) || ascii(a.target, b.target));
+  });
+  const weighted = [...prepared].sort((a, b) =>
+    b.total - a.total || ascii(a.binding, b.binding) || ascii(a.target, b.target));
+  // Raw scores cannot reconstruct a canonical answer, a tie broken by
+  // home, or an explicit head followed by unranked historical bindings.
+  // Without a pin or a winning preference, keep the prepared order.
+  const useDefault = !hard.length && !weighted[0].contributions.some(c => c.points > 0);
+  if (useDefault) check(survivors[0].rank === 0, "unavailable");
+  const scores = useDefault ? prepared : weighted;
   const best = scores[0], choice = survivors.find(c => c.binding === best.binding);
   const support = best.contributions.filter(c => c.points > 0).sort((a, b) => b.points - a.points);
   const rule = hard[0] ?? soft.get(support[0]?.issuer)?.rule ?? null;

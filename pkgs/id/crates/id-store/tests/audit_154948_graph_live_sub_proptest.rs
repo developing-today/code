@@ -57,11 +57,7 @@ fn make_triple(
     }
 }
 
-fn drain_view(
-    bridge: &mut GraphLiveSubBridge,
-    sub_id: u64,
-    state: &mut BTreeSet<TripleTerms>,
-) {
+fn drain_view(bridge: &mut GraphLiveSubBridge, sub_id: u64, state: &mut BTreeSet<TripleTerms>) {
     // Current contract: `reset` is a snapshot-level flag carried on EVERY
     // page of the snapshot (id-core live_sub `poll`), so the view is
     // cleared once when a reset snapshot starts, not per page.
@@ -107,9 +103,9 @@ fn drain_view(
             SubEvent::Stalled { .. } => {
                 bridge.grant_credits(sub_id, 8).unwrap();
             }
-            SubEvent::Heartbeat { .. }
-            | SubEvent::Resumed { .. }
-            | SubEvent::Terminated { .. } => break,
+            SubEvent::Heartbeat { .. } | SubEvent::Resumed { .. } | SubEvent::Terminated { .. } => {
+                break;
+            }
         }
     }
 }

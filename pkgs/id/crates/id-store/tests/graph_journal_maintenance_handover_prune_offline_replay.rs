@@ -213,14 +213,20 @@ fn witness_handover_is_idempotent_rejects_epoch_conflict_and_persists_across_reo
     let first = store.maintenance().apply_witness_handover(&ho).unwrap();
     assert!(matches!(
         first,
-        HandoverOutcome::Applied { active_epoch: 1, .. }
+        HandoverOutcome::Applied {
+            active_epoch: 1,
+            ..
+        }
     ));
 
     // Exact replay of the same canonical handover must be idempotent.
     let second = store.maintenance().apply_witness_handover(&ho).unwrap();
     assert!(matches!(
         second,
-        HandoverOutcome::AlreadyApplied { active_epoch: 1, .. }
+        HandoverOutcome::AlreadyApplied {
+            active_epoch: 1,
+            ..
+        }
     ));
 
     // Conflicting handover for epoch 1 (different reason / anchor) must fail closed.
@@ -251,7 +257,11 @@ fn witness_handover_is_idempotent_rejects_epoch_conflict_and_persists_across_reo
     assert_eq!(epoch, 1);
     assert_eq!(active_policy, p1);
     assert_eq!(
-        reopened.maintenance().list_handovers(&genesis.id).unwrap().len(),
+        reopened
+            .maintenance()
+            .list_handovers(&genesis.id)
+            .unwrap()
+            .len(),
         1
     );
 }
@@ -316,8 +326,18 @@ fn retention_pins_tighten_conservatively_and_fail_closed_on_clock_regression() {
     assert!(p_merged.is_active_at(499));
     assert!(!p_merged.is_active_at(500));
 
-    assert!(store.maintenance().unpin_retention(&genesis.id, "replica-a").unwrap());
-    assert!(!store.maintenance().unpin_retention(&genesis.id, "replica-a").unwrap());
+    assert!(
+        store
+            .maintenance()
+            .unpin_retention(&genesis.id, "replica-a")
+            .unwrap()
+    );
+    assert!(
+        !store
+            .maintenance()
+            .unpin_retention(&genesis.id, "replica-a")
+            .unwrap()
+    );
 }
 
 #[test]
@@ -344,15 +364,8 @@ fn prefix_prune_respects_active_pins_rejects_regression_and_replays_cleanly_afte
     store.ingest_checkpoint(&cp2).unwrap();
     store.ingest_checkpoint(&cp3).unwrap();
 
-    let tomb3_payload = PrefixPrunePayload::from_checkpoint(
-        &cp3,
-        0,
-        &p0,
-        None,
-        None,
-        "prune-through-3",
-    )
-    .unwrap();
+    let tomb3_payload =
+        PrefixPrunePayload::from_checkpoint(&cp3, 0, &p0, None, None, "prune-through-3").unwrap();
     let tomb3 = PrefixPruneTombstone::sign(tomb3_payload, 0, &p0, &[&w0]).unwrap();
 
     // Active pin at seq 2 must block pruning through seq 3 (including on regressed clock).
@@ -388,15 +401,9 @@ fn prefix_prune_respects_active_pins_rejects_regression_and_replays_cleanly_afte
     assert!(matches!(replay_prune, PruneOutcome::AlreadyPruned(_)));
 
     // Attempting to prune an earlier checkpoint (`seq 2 < 3`) must fail with PruneRegression.
-    let tomb2_payload = PrefixPrunePayload::from_checkpoint(
-        &cp2,
-        0,
-        &p0,
-        None,
-        None,
-        "regressive-prune-2",
-    )
-    .unwrap();
+    let tomb2_payload =
+        PrefixPrunePayload::from_checkpoint(&cp2, 0, &p0, None, None, "regressive-prune-2")
+            .unwrap();
     let tomb2 = PrefixPruneTombstone::sign(tomb2_payload, 0, &p0, &[&w0]).unwrap();
     assert!(matches!(
         store
