@@ -19,7 +19,7 @@ export function indexFiling(sql, filing, event, review) {
   event.data.targets.forEach(({ scope, id, namespace }, item) => {
     sql(`INSERT INTO takedown_items(filing,item,scope,subject,namespace,initial,rationale)
       VALUES(?,?,?,?,?,?,?)`, filing, item, scope, id, scope === "object" ? "" : namespace,
-    review.credible ? "annotated" : "clear", allegations[event.data.type]);
+    review.credible && !review.silent ? "annotated" : "clear", allegations[event.data.type]);
   });
 }
 
@@ -59,11 +59,13 @@ export function initializeDecisions({ sql, atomic }) {
 export function validateDecision(event) {
   const { data } = event;
   check((event.operation === "decide-takedown" ||
-    (event.operation === "grant-takedown" && data.state === "suspended")) &&
+    (event.operation === "grant-takedown" && data.state === "suspended") ||
+    (event.operation === "find-bad-faith" && data.state === "clear" &&
+      ["bad-faith", "not-substantiated"].includes(data.rationale))) &&
     Object.keys(data).join() === "filing,item,prior,rationale,reason,state");
   const { filing, item, prior, rationale, reason, state } = data;
   check(graph(filing) && Number.isInteger(item) && item >= 0 && item < 16 && (prior === null || graph(prior)));
-  check(classes.includes(rationale) && ["clear", "annotated", "suspended"].includes(state) &&
+  check((classes.includes(rationale) || event.operation === "find-bad-faith") && ["clear", "annotated", "suspended"].includes(state) &&
     (state === "clear" || rationale !== "not-substantiated"));
   check(typeof reason === "string" && reason.trim().length && reason.length <= 2048 &&
     !/[\p{Bidi_Control}\u0000]/u.test(reason));
@@ -87,10 +89,12 @@ export function assessDecision(sql, trust, event, ceiling) {
   const last = sql(`SELECT id,state,receipt,signed FROM takedown_decisions
     WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1`, filing, item)[0];
   if (last) check(!sql("SELECT 1 FROM takedown_notices WHERE decision=? AND dispute IS NOT NULL", last.id).length);
-  const current = last?.state ?? (review.credible ? "annotated" : "clear");
+  const current = last?.state ?? (review.credible && !review.silent ? "annotated" : "clear");
   const confirm = event.operation === "grant-takedown" && current === "suspended" &&
     JSON.parse(last.signed).event.operation === "decide-takedown";
-  check(target && proof && prior === (last?.id ?? null) && (current !== state || confirm) &&
+  const finding = event.operation === "find-bad-faith";
+  if (finding) check(!sql("SELECT 1 FROM takedown_findings WHERE filing=?", filing).length);
+  check(target && proof && prior === (last?.id ?? null) && (current !== state || confirm || finding) &&
     event.at >= JSON.parse(last?.receipt ?? row.receipt).event.timestamp);
   const result = { decision: true, classification: row.classification, caseId: row.case_id,
     target, from: current, basis: "operator-call", evidence: null };

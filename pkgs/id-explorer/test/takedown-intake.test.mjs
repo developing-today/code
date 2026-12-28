@@ -1,217 +1,10 @@
-// Oracles: the real device session and namespace authority, independent
-// signed-receipt verification and a model grouping accepted actors by matter.
+// Oracles: real device sessions, independent signed-receipt verification
+// and a model grouping accepted reports by matter.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
-import { digest } from "../graph/pack.mjs";
-import { signControl, verifyControl } from "../src/namespace-control-signatures.mjs";
+import { verifyControl } from "../src/namespace-control-signatures.mjs";
 import { graphRecord, verifyActionReceipt } from "../src/namespace-registry.mjs";
-import { origin, signIn } from "./launchpad-fixture.mjs";
-
-const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
-const proof = n => digest(Uint8Array.of(n));
-const pair = () => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
-const object = { scope: "object", id: proof(5), namespace: null };
-const note = (actor, type, targets = [object], overrides = {}) => ({
-  type, targets, reason: "private statement from " + actor.id,
-  evidence: type === "T2" ? [{ kind: "first-publish", id: proof(2) }] : [],
-  ...overrides,
-});
-const submit = (actor, data, overrides) => signControl(actor.keys.privateKey, {
-  schema: "id.namespace.control/v1", actor: actor.actor, namespace: actor.id, era: actor.era,
-  at: Date.now(), nonce: crypto.randomUUID(), operation: "request-takedown", data, ...overrides,
-});
-
-async function fixture(t) {
-  const admin = await pair();
-  const operator = "u-" + Buffer.from(await crypto.subtle.exportKey("raw", admin.publicKey)).toString("hex");
-  const { outputFiles } = await build({
-    stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
-      import { PublisherAccounts } from "./src/identity.mjs";
-      import { TakedownIntake } from "./src/takedown-intake.mjs";
-      import { TakedownPolicy } from "./src/takedown-policy.mjs";
-      import { descriptor, digest, unpack } from "./graph/pack.mjs";
-      import { loadBatch } from "./graph/batch.mjs";
-      const proof = n => digest(Uint8Array.of(n));
-      const wall = Date.now;
-      let offset = 0;
-      Date.now = () => wall() + offset;
-      export class CatalogFixture {
-        constructor(state) {
-          this.accounts = new PublisherAccounts(state.storage);
-          this.intake = new TakedownIntake(this.accounts, {
-            // Only this fixture issues device-key accounts exclusively.
-            key: id => id.slice(2),
-            operator: id => id === "${operator}" && !this.demoted,
-            ceiling: () => this.restricted ? "internal" : "private",
-            goodStanding: () => !this.badStanding,
-            objectOwner: () => this.owner ?? "${operator}",
-            ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
-            publicText: text => text === "reviewed",
-            disputeEvidence: (actor, namespace, evidence, ground) =>
-              ground === "takedown" && [proof(12),proof(13),proof(14)].includes(evidence),
-            newEvidence: (id, evidence) => evidence === proof(14),
-            reconsider: () => proof(42),
-            pervasive: () => this.pervasive ? proof(66) : null,
-            subject: target => target.id !== proof(99) &&
-              { ...target, proof: proof(3), classification: target.id === proof(7) ? "private" : "public" },
-            evidence: item => item.id !== proof(99) && {
-              ...item, proof: item.id, classification: item.id === proof(4) ? "private" : "internal",
-            },
-            assess: event => {
-              const ref = event.data.evidence.find(item => item.id === proof(2) && item.kind === "first-publish" ||
-                item.id === proof(1) && item.kind === "provenance");
-              return { matter: event.data.targets[0].id === proof(77) ? proof(77) : proof(40),
-                classification: "internal", tier: ref?.kind ?? "statement",
-                basis: ref?.id, credible: event.data.reason !== "unassessed" };
-            },
-          });
-          this.policy = new TakedownPolicy(this.accounts.namespaces);
-        }
-        async fetch(request) {
-          const path = new URL(request.url).pathname;
-          if (path === "/try/store/auth") return this.accounts.handle(request);
-          const session = await this.accounts.sessionInfo(request);
-          const { op, value, interrupt } = await request.json();
-          const authority = this.accounts.namespaces;
-          if (op === "id") {
-            const primary = await authority.primary(session.id);
-            return Response.json({ id: primary.genesis.id, era: primary.proof.id, home: primary.claim.event.home });
-          }
-          if (op === "model") {
-            return Response.json({ freezes: authority.sql("SELECT COUNT(*) AS n FROM namespace_freeze")[0].n,
-              count: authority.sql("SELECT COUNT(*) AS n FROM takedown_filings")[0].n });
-          }
-          if (op === "immutable") {
-            const blocked = [];
-            for (const sql of ["UPDATE takedown_filings SET actor='other'", "DELETE FROM takedown_filings"]) {
-              try { authority.sql(sql); }
-              catch (error) {
-                if (!error.message.includes("immutable filing")) throw error;
-                blocked.push(sql.split(" ")[0]);
-              }
-            }
-            return Response.json(blocked);
-          }
-          // Fault injection is confined to this test worker.
-          const original = authority.attestAction;
-          const change = () => {
-            if (interrupt === "logout")
-              authority.sql("DELETE FROM web_sessions WHERE hash=?", session.sessionHash);
-            if (interrupt === "switch") {
-              this.accounts.links.join(session.root, "${operator}");
-              this.accounts.links.choose(session.sessionHash, session.root, "${operator}");
-            }
-            if (interrupt === "standing") this.badStanding = true;
-            if (interrupt === "demote") this.demoted = true;
-            if (interrupt === "scope") this.pervasive = false;
-            if (interrupt === "fraud") this.fraud = false;
-            if (interrupt === "ceiling") this.restricted = true;
-          };
-          if (interrupt) authority.attestAction = async (...args) => {
-            const result = await original.call(authority, ...args);
-            change();
-            return result;
-          };
-          try {
-            if (op === "restrict") this.restricted = value;
-            else if (op === "demote") this.demoted = value;
-            else if (op === "queue") return Response.json(await this.intake.queue(request, value));
-            else if (op === "reports") return Response.json(await this.intake.reports(request, value.id, value.page));
-            else if (op === "file") return Response.json(await this.intake.file(request, value));
-            else if (op === "decide") return Response.json(await this.intake.decide(request, value));
-            else if (op === "clock") offset = value;
-            else if (op === "fraud") this.fraud = value;
-            else if (op === "owner") this.owner = value;
-            else if (op === "review") return Response.json(await this.intake.review(request, value));
-            else if (op === "reviews") return Response.json(await this.intake.reviews(request, value.id, value.page));
-            else if (op === "notices") return Response.json(await this.intake.notices(request, value));
-            else if (op === "dispute") return Response.json(authority.sql(
-              "SELECT case_id,namespace,status,freeze,round,deadline FROM namespace_disputes WHERE case_id=?", value)[0]);
-            else if (op === "history") return Response.json(await this.intake.decisions(request, value.id, value.page));
-            else if (op === "pervasive") this.pervasive = value;
-            else if (op === "inspect") return Response.json(this.policy.inspect(value));
-            else if (op === "publishable")
-              return Response.json(this.policy.canPublish(value, row => row.denied !== true));
-            else if (op === "rank") {
-              const { namespace } = value;
-              const row = { ...value, kind: "record", name: "notes", version: "1", created: 1, era: proof(9),
-                signals: { home: "a".repeat(64), asOf: 1, era: proof(9), namespace, canonical: false,
-                  classification: "public", claimClass: "standard" } };
-              return Response.json(this.policy.rank({ namespace, name: "notes" }, [row],
-                { asOf: 1, mode: "live", admit: () => true }));
-            } else if (op === "bytes") return Response.json(await this.bytes());
-            return Response.json({});
-          } catch (error) {
-            if (error.message !== "takedown-intake-refused" && error.code !== "dispute") throw error;
-            return Response.json({ refused: true });
-          } finally { authority.attestAction = original; }
-        }
-        async bytes() {
-          const files = [5, 6].map(id => ({ kind: "file", format: "bytes", size: 1, label: "item " + id,
-            hash: proof(id), sources: [] }));
-          const objects = new Map(files.map(file => [descriptor(file), file]));
-          const blobs = new Map(files.map((file, i) => [file.hash, Uint8Array.of(i + 5)]));
-          const link = { kind: "link", from: descriptor(files[0]), to: descriptor(files[1]), relation: "next", note: "" };
-          const property = { kind: "property", subject: descriptor(link), key: "label", value: "next" };
-          for (const item of [link, property]) objects.set(descriptor(item), item);
-          const packed = unpack(this.policy.pack({ objects, blobs }, true));
-          const items = files.map((file, i) => ({ id: "i" + i, priority: "soon", args: { ref: descriptor(file) } }));
-          const policy = "catalog", authorize = () => true, reads = [];
-          const result = await loadBatch({ items, store: new Map(), policy, authorize,
-            send: body => this.policy.batch(body, { policy, authorize, resolve: args => ({
-              status: "ok", object: args.ref, file: objects.get(args.ref),
-            }), source: row => { reads.push(row.hash); return blobs.get(row.hash); } }),
-          });
-          const held = { eligible: true, safe: true, held: true, publishable: true, retracted: false };
-          return { packed: packed.objects.size, hashes: [...packed.blobs.keys()].sort(), reads,
-            statuses: result.items.map(item => item.status),
-            local: this.policy.local(descriptor(files[0]), held, files[0].hash) };
-        }
-      }
-      export default {
-        fetch(request, env) { return env.STORE.get(env.STORE.idFromName("catalog")).fetch(request); },
-      };
-    ` },
-    bundle: true, format: "esm", write: false, external: ["node:*", "cloudflare:*"],
-  });
-  const path = await mkdtemp(join(tmpdir(), "id-intake-"));
-  let runtime;
-  t.after(async () => {
-    try { await runtime?.dispose(); } finally { await rm(path, { recursive: true, force: true }); }
-  });
-  async function restart() {
-    await runtime?.dispose();
-    const options = { cf: {}, resourcePersistencePath: path, isolatedResourcePersistencePath: path,
-      durableObjectsPersist: path, workers: [{
-        name: "intake-fixture", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
-        modules: [{ type: "ESModule", path: "catalog.mjs", contents: outputFiles[0].text }],
-        durableObjects: { STORE: { className: "CatalogFixture", useSQLite: true } },
-      }] };
-    runtime = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
-    await runtime.ready;
-  }
-  async function send(user, op, value = {}, interrupt, site = origin) {
-    const response = await runtime.dispatchFetch(origin + "/fixture", {
-      method: "POST", headers: { cookie: user?.cookie ?? "", origin: site },
-      body: JSON.stringify({ op, value, interrupt }),
-    });
-    if (!response.ok) assert.fail(response.status + " " + await response.text());
-    return response.json();
-  }
-  async function login(keys) {
-    const user = await signIn(runtime, keys);
-    return { ...user, keys, ...await send(user, "id") };
-  }
-  await restart();
-  return { send, restart, login, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
-}
+import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
 
 test("workerd: four report types, one merged matter, immutable signatures, private queue after restart", async t => {
   const { a, b, operator, send, restart } = await fixture(t);
@@ -624,5 +417,112 @@ test("workerd: counter keeps suspension, temporary lift is explicit, dismissal a
   assert.equal(events.reviews.at(-1).reconsidered, proof(42));
   assert.equal(events.reviews.at(-1).effect, "clear");
   assert.equal(events.reviews.length, 11);
+  const log = (await send(null, "log")).cases[0].entries;
+  assert.deepEqual(log.map(entry => entry.action), ["suspended", "temporary-lift", "confirmed", "restored"]);
+  assert.equal(log.at(-1).status, "reversed-on-appeal");
+  assert.equal(log.at(-1).original, id);
   assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 1 });
+});
+
+const moderate = (actor, operation, data) =>
+  submit(actor, { ...data, reason: "private operator rationale" }, { operation });
+
+test("workerd: decision log groups adjudicated items and redacts names, private evidence and accusers", async t => {
+  const { a, b, operator, send, restart } = await fixture(t);
+  const rejected = { refused: true }, empty = { cases: [], after: null };
+  const targets = [object, named(a)[1]];
+  const first = await send(a, "file", await submit(a, note(a, "T4", [targets[0]])));
+  const second = await send(b, "file", await submit(b, note(b, "T1", [targets[1]])));
+  assert.deepEqual(await send(null, "log"), empty);
+  const d1 = await send(operator, "decide", await decision(operator, first.id, 0));
+  const d2 = await send(operator, "decide", await decision(operator, second.id, 0, { rationale: "misattribution" }));
+  const rows = await send(null, "log");
+  assert.equal(rows.cases.length, 1);
+  const [{ caseId, entries }] = rows.cases;
+  assert.deepEqual(entries.map(entry => entry.hash), targets.map(target => target.id));
+  assert.deepEqual(entries.map(entry => entry.provenance), [d1.id, d2.id]);
+  assert.deepEqual(entries.map(entry => entry.reason), ["Abusive content", "Misattribution"]);
+  for (const { id, ...event } of entries) {
+    assert.equal(event.username, "target-account");
+    assert.equal(id, graphRecord({ schema: "id.takedown.transparency/v1", event }).id);
+  }
+  for (const hidden of [a.actor, b.actor, operator.actor, "private", "public-label", "evidence", "accuser"])
+    assert.equal(JSON.stringify(rows).includes(hidden), false);
+  assert.deepEqual((await send(null, "log", { caseId, after: d1.id })).cases[0].entries, [entries[1]]);
+  const change = async (actor, mode, prior = d2.id) => send(actor, "moderate", await moderate(actor,
+    "set-takedown-publicity", { caseId, mode, prior }));
+  assert.deepEqual(await change(b, "anonymize"), rejected);
+  assert.deepEqual(await change(operator, "include-accuser"), rejected);
+  assert.deepEqual(await change(operator, "show-string"), rejected);
+  assert.deepEqual(await change(operator, "anonymize", d1.id), rejected);
+  await send(operator, "seal", object.id);
+  const filtered = await send(null, "log", { limit: 1 });
+  assert.deepEqual(filtered.cases[0].entries, [entries[1]]);
+  assert.equal(filtered.after, d2.id);
+  await send(operator, "seal", null);
+  const action = await change(operator, "anonymize");
+  assert.ok(action.id);
+  await restart();
+  const redacted = (await send(null, "log")).cases[0].entries;
+  assert.equal(redacted.at(-1).action, "anonymize");
+  assert.equal(JSON.stringify(redacted).includes("target-account"), false);
+  assert.equal(redacted.length, 3);
+  await send(b, "file", await submit(b, note(b, "T1", [{ ...object, id: proof(7) }])));
+  assert.deepEqual(await send(null, "log"), empty);
+  assert.deepEqual(await send(null, "log", { caseId }), empty);
+});
+
+test("workerd: findings silence interim annotations and then require an operator screen before opening", async t => {
+  const { a, operator, send, restart } = await fixture(t);
+  const denied = { refused: true };
+  const file = async n => send(a, "file", await submit(a, note(a, "T1", [{ ...object, id: proof(n) }])));
+  const find = async (filing, rationale) => send(operator, "decide", await decision(operator,
+    filing.id, 0, { state: "clear", rationale }, { operation: "find-bad-faith" }));
+  const one = await file(5);
+  assert.ok((await find(one, "bad-faith")).id);
+  const two = await file(6);
+  assert.deepEqual((await send(a, "inspect", { target: proof(6) })).takedowns, []);
+  assert.ok((await find(two, "not-substantiated")).id);
+  const held = await file(77);
+  assert.deepEqual(Object.keys(held), ["id"]);
+  await restart();
+  assert.equal((await send(operator, "queue")).length, 1);
+  assert.deepEqual(await send(a, "pending"), denied);
+  const [pending] = await send(operator, "pending");
+  assert.equal(pending.accuser, a.actor);
+  assert.equal(pending.id, held.id);
+  assert.equal((await send(operator, "model")).count, 2);
+  const screen = async (user, filing, accepted) => moderate(user, "screen-takedown", { filing, accepted });
+  assert.deepEqual(await send(a, "moderate", await screen(a, held.id, true)), denied);
+  const approval = await screen(operator, held.id, true);
+  assert.deepEqual(await send(operator, "moderate", approval, "demote"), denied);
+  await send(operator, "demote", false);
+  const result = await send(operator, "moderate", approval);
+  assert.ok(result.id);
+  assert.deepEqual(await send(operator, "moderate", approval), result);
+  assert.deepEqual(await send(operator, "pending"), []);
+  assert.equal((await send(operator, "queue")).length, 2);
+  assert.deepEqual((await send(a, "inspect", { target: proof(77) })).takedowns, []);
+  const more = await file(91);
+  assert.ok((await send(operator, "moderate", await screen(operator, more.id, false))).id);
+  assert.deepEqual(await send(operator, "pending"), []);
+  assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 3 });
+});
+
+test("workerd: rewording a decided allegation fails without genuinely new corroboration", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const denied = { refused: true };
+  const file = async (actor, reason, evidence = []) =>
+    send(actor, "file", await submit(actor, note(actor, "T1", [object], { reason, evidence })));
+  const one = await file(a, "original");
+  await send(operator, "decide", await decision(operator, one.id, 0));
+  assert.deepEqual(await file(a, "different wording"), denied);
+  assert.deepEqual(await file(a, "unverified claim", [{ id: proof(54), kind: "support" }]), denied);
+  assert.ok((await file(b, "independent witness")).id);
+  const evidence = [{ id: proof(55), kind: "support" }];
+  const next = await file(a, "new source", evidence);
+  assert.ok(next.id);
+  await send(operator, "decide", await decision(operator, next.id, 0));
+  assert.deepEqual(await file(a, "recycled", evidence), denied);
+  assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 3 });
 });
