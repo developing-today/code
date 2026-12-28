@@ -121,7 +121,11 @@ async function mount(request, index) {
   };
   page.checkReadOnly = async () => {
     await page.getByRole("status").filter({ hasText: "Read only" }).waitFor();
-    assert.equal(await pm.isEditable(), false);
+    assert.equal(await pm.evaluate(node => node.isContentEditable), false);
+    const before = await pm.innerText();
+    await pm.click();
+    await page.keyboard.insertText("read-only edit");
+    assert.equal(await pm.innerText(), before);
     assert.equal(await page.evaluate(() => window.propose()), null);
   };
   pages.push(page);
