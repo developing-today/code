@@ -1141,7 +1141,12 @@ defineSuperCase(
       ctx.assert.equal(libRes.status, 200);
       const playerNav = await page.goto(`${target.origin}/try/player/?app=asteroids`, { waitUntil: "domcontentloaded" });
       ctx.assert.equal(playerNav?.status(), 200);
-      await page.locator("#replay-panel").waitFor({ state: "attached", timeout: 15000 });
+      try {
+        await page.locator("#replay-panel").waitFor({ state: "attached", timeout: 15000 });
+      } catch (error) {
+        const assets = failedAssets.map(({ url, status }) => `${status} ${new URL(url).pathname}`);
+        throw new Error(`Player replay panel did not mount: ${JSON.stringify({ pageErrors, consoleErrors, assets })}`, { cause: error });
+      }
       await page.locator("#replay-panel summary").click();
       await page.locator("#replay-play").waitFor({ state: "visible", timeout: 10000 });
       await page.locator("#replay-step").waitFor({ state: "visible" });
