@@ -402,9 +402,8 @@ current for every callback, including read-only archive opens.
 
 Each authorized attempt consumes an upload before body processing, even
 on a cache hit. The source must fit the listing's replacement allowance.
-Private archive retention and its storage accounting belong to the
-trusted archive provider. The adapter never installs a candidate or
-writes the source into catalog history. Publishing the admitted Wasm
+Retained packs use the signed storage allowances described below.
+The adapter never writes the source into catalog history. Publishing the admitted Wasm
 still requires normal package quotas, a signed name and release checks.
 Keep the result on the trusted host. After publication, `openArchive`
 rechecks the exact published package, verifies the cached build and
@@ -449,3 +448,45 @@ On a dedicated disposable worker, use the same verified prerequisites
 and run `node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --first`
 to verify that the only history entry is the compiled Checklist package,
 then exercise signed naming, private play, historical replay and withdrawal.
+
+### Retained private build packs
+
+For publisher uploads construct
+[`privateRocArchives(storage, policy)`](../scripts/roc-archive.mjs) on
+the same serialized SQLite storage as the catalog, namespace authority
+and graph accounting. Supply its handle as `host.archives`. The developer
+path no longer accepts a generic bucket as its archive. The separate
+package bucket remains available for the final Wasm download.
+
+The host supplies synchronous, trusted callbacks. `locate` maps the
+app and publisher to the exact graph namespace and personal or group
+account. `authorize` checks each operation against current private
+content and custody policy. The host also supplies the actor's
+`ceiling`, active `operator`, scoped report `access` and redacted
+`meter(namespace, account)` from graph storage. Keep the clock and
+reporting window consistent. Install signed defaults through the usual
+storage controls. No implicit storage grant exists.
+
+One private pack contains the source, dependencies, signed evidence
+and result. Storage admission checks the actual pack size and charges
+the original account and namespace once. The usage record, signed
+allowance check, rate counter, immutable key and parts of at most
+128 KiB commit together. Ordinary graph files and compiler packs share
+the same account limit. The durable charge survives a telemetry outage.
+Local verification does not represent network egress. The private pack
+is never a flat graph download. A withdrawn release retains its charge
+and evidence for historical review. There is no automatic eviction.
+
+Keep the candidate's serializable `reference` in trusted release metadata.
+After restart call `reopenSubmittedRoc(reference, host, access)` with
+current catalog, storage, archives, profile and independent reader policy.
+Reopening rechecks the active package, namespace owner, era, uploader
+scope and entry grant before reading the indexed source range. The
+ordinary authorized dependency walk then precedes opening the full
+pack. A missing or damaged pack is terminal for the reader. Neither the
+uploader's session nor a private builder key is needed.
+
+The `--first` and `--submit` Fleet proofs close and reopen the disposable
+file-backed database before warm reuse and again before connected
+replay. Both check the catalog, exact pack charge, namespace and
+account totals, one upload and zero internal network egress.

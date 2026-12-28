@@ -59,11 +59,11 @@ export async function replayRebuild({ hit, source, authority, previous }) {
 
 // Exercise both an update and a first release without a placeholder.
 // The source file must never become its public download or its history.
-export async function checklistPublication(sourceBytes, submission = false, first = false) {
+export async function checklistPublication(sourceBytes, submission = false, first = false, filename) {
   const actor = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const key = hex(await crypto.subtle.exportKey("raw", actor.publicKey));
   const publisher = "u-" + key;
-  const db = catalogDb();
+  const db = catalogDb(filename);
   const catalog = new Catalog(db.sql, []);
   const listing = { namespace: publisher, name: "checklist", shards: 1 };
   const write = command => db.transactionSync(() => catalog.write({ id: publisher }, command));

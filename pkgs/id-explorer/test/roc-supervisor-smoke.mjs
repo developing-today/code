@@ -4,12 +4,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
-import { readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { fixtureArchive, installRebuild, loadReceipt, receipt, saveReceipt } from "./roc-supervisor-reproduction.mjs";
 import { checklistPublication, replayRebuild } from "./roc-supervisor-release.mjs";
-import { submitRocEntry } from "../scripts/roc-submission.mjs";
+import { archiveFixture } from "./roc-archive-fixture.mjs";
+import { submitRocEntry, reopenSubmittedRoc } from "../scripts/roc-submission.mjs";
 import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
 
 const [compiler, mode, file, pin] = process.argv.slice(2);
@@ -56,11 +57,15 @@ const pins = {
   compiler: sha(await readFile(compiler)),
   isolate: sha(await readFile(new URL("../scripts/roc-supervisor.py", import.meta.url))),
 };
-const publication = await checklistPublication(inputs.get(source).bytes, submitted, mode === "--first");
+const dir = submitted ? await mkdtemp("/tmp/roc-archive-") : null;
+let publication;
 try {
+  publication = await checklistPublication(inputs.get(source).bytes, submitted, mode === "--first",
+    dir ? dir + "/owned.sqlite" : undefined);
   await compileAndReplay();
 } finally {
-  publication.close();
+  publication?.close();
+  if (dir) await rm(dir, { recursive: true, force: true });
 }
 
 function makeService({ app, publisher, builder }, cache) {
@@ -88,26 +93,31 @@ async function compileAndReplay() {
     builder: Buffer.from(await crypto.subtle.exportKey("raw", builder.publicKey)).toString("hex") }, cache);
   const runner = { compiler, signingKey: builder.privateKey };
   console.log("Owned build inputs", inputs.size, service.compiler, service.isolate);
+  let ledger, publisherHost;
   let build = runner => buildOrReuseAuthorized(source, service, runner);
   if (submitted) {
     const { file, bytes, ...decision } = inputs.get(source);
     inputs.delete(source);
     const { origin, cookie, ...host } = publication.upload;
+    ledger = await archiveFixture(host.storage, host.accounts.namespaces, { publisher: publication.publisher });
+    delete service.archive;
     const profile = { ...service, authorizeEntry(grant) {
       assert.equal(grant.actor, publication.publisher);
       assert.equal(grant.id, source);
       assert.deepEqual(grant.file, file);
       return decision;
     } };
+    publisherHost = { profile, storage: host.storage, catalog: host.catalog };
     build = runner => submitRocEntry(new Request(origin + "/owned", {
       method: "POST", headers: { origin, cookie, "content-type": "text/plain",
         "content-length": String(bytes.length) }, body: bytes,
-    }), { origin, ...host, profile }, runner);
+    }), { origin, ...host, profile, archives: ledger.open() }, runner);
   }
   const { packet: built, candidate: proof, cacheHit } = await build(runner);
   assert.equal(cacheHit, false);
   console.log("Isolated compiler", JSON.parse(proof.record).used, "sha256", sha(proof.bytes));
   // A valid authorized reuse needs no Linux compiler or signing key.
+  if (submitted) publisherHost.storage.reopen();
   const reused = await build();
   if (submitted) {
     assert.equal(reused.source, source);
@@ -123,11 +133,31 @@ async function compileAndReplay() {
   assert.deepEqual(JSON.parse(built.record).priv, service.priv);
   assert.deepEqual(JSON.parse(hit.record).priv, service.priv);
   assert.deepEqual(hit.bytes, proof.bytes);
+  if (submitted) {
+    assert.equal(cache.size, 0);
+    const { key } = reused.reference;
+    const { app, publisher, scope } = JSON.parse(proof.record).recipe;
+    const stored = ledger.open().bind({ actor: publisher, app, publisher, scope, source }).get(key);
+    const bytes = new Uint8Array(stored.arrayBuffer());
+    const { usage, accountUsage, rate } = ledger.report();
+    assert.equal(usage.storedBytes, bytes.length);
+    assert.deepEqual(usage, accountUsage);
+    assert.equal(usage.egressBytes, 0);
+    assert.equal(rate.uploads, 1);
+    assert.equal(ledger.meter.report().series.storage.at(-1).storedBytes, bytes.length);
+    // The Map is only a diagnostic copy for the existing receipt checks.
+    cache.set(key, bytes);
+    console.log("Durable private archive after SQLite reopen", bytes.length, "uploads", rate.uploads);
+  }
   assert.equal(cache.size, 1);
   if (mode === "--first") assert.equal(typeof reused.publishFirst, "function");
   else assert.equal(reused.publishFirst, undefined);
   const { demo, manifest } = await publication.verify({ source, hit, proof, publishFirst: reused.publishFirst, archive: cache.values().next().value,
-    authority: admission.publicKey, openArchive: reused.openArchive ?? (access => rocReleaseArchive(source, service, access)) });
+    authority: admission.publicKey, openArchive: submitted ? access => {
+      publisherHost.storage.reopen();
+      return reopenSubmittedRoc(JSON.parse(JSON.stringify(reused.reference)),
+        { ...publisherHost, archives: ledger.open() }, access);
+    } : access => rocReleaseArchive(source, service, access) });
   const fresh = receipt({ proof, cache, hit });
   console.log("Checklist compiler inputs", fresh.inputs, fresh.host, fresh.count);
   console.log("Checklist authorized build", fresh.key, fresh.archive, fresh.result);
