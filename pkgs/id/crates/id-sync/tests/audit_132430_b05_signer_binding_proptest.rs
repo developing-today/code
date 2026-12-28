@@ -118,8 +118,8 @@ proptest! {
         let sig_a = sk_a.sign(&payload).to_bytes();
         let sig_b = sk_b.sign(&payload).to_bytes();
 
-        prop_assert!(verify_signature_presence(&vk_a, &payload, &sig_a));
-        prop_assert!(verify_signature_presence(&vk_b, &payload, &sig_b));
+        prop_assert!(verify_signature_presence(&vk_a, &payload, &sig_a).is_ok());
+        prop_assert!(verify_signature_presence(&vk_b, &payload, &sig_b).is_ok());
 
         let mut reg = BindingRegistry::new();
         let unknown = verify_bound_signature(&reg, &id_a, &vk_a, &payload, &sig_a).unwrap_err();
