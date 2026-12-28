@@ -118,7 +118,7 @@ proptest! {
             Ok(p) => p,
             Err(err) => return Err(TestCaseError::fail(format!("from_relay_payload failed: {err:#}"))),
         };
-        prop_assert_eq!(parsed1, item1);
+        prop_assert_eq!(parsed1.clone(), item1);
         prop_assert!(parsed1.verify(&world).is_ok());
         prop_assert!(parsed1.verify(&other_world).is_err());
 
