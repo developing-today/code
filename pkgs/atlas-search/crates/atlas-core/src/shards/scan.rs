@@ -1,11 +1,23 @@
 //! The fan-out query path: exact cosine scan on every selected
-//! shard in parallel (top-k each), merged by distance.
+//! shard in parallel, merged by distance.
 //!
-//! Exactness: each shard returns its own exact top-k, so the global
-//! top-k is contained in the union and the merge is exact — the
-//! property the restore parity run checked live (7/7 held-out
-//! queries identical to the monolith). Tests re-prove it offline
-//! against a single-store oracle.
+//! Exactness (#34352): the merge is not entrusted to a fixed
+//! per-shard depth. Shards are pulled in rounds — the first at the
+//! caller's `shard_top_k`, unsettled shards doubling — until every
+//! shard is *settled*: exhausted, or its deepest pulled distance
+//! strictly greater than the merged ranking's Nth distance (the
+//! cutoff). Only then is the merged top-N returned, with a
+//! [`MergeProof`] recording the cutoff and the per-shard evidence.
+//! Every unpulled candidate sits at or beyond its shard's deepest
+//! pulled distance, hence strictly beyond the cutoff, while N
+//! pulled hits sit at or inside it — so no unpulled candidate can
+//! enter the top-N under the merge order, whatever depth the
+//! caller asked for. Distance ties at the cutoff keep a shard
+//! unsettled (the tie-break could still displace a member), so
+//! ties are resolved by pulling, never by assumption. Tests
+//! re-prove the equality offline against a single-store oracle
+//! (the monolith stand-in), including with a first pull far too
+//! shallow for the requested N.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, RwLock};
@@ -68,6 +80,69 @@ pub struct FanoutResult {
     /// models first appear in the scanned set. A single-model
     /// fan-out has exactly one branch.
     pub branches: Vec<FanoutBranch>,
+    /// Merge-correctness proofs (#34352), one per model branch:
+    /// the evidence that the returned top-N is the exact top-N of
+    /// the scanned shards, not an artifact of the pull depth.
+    pub proofs: Vec<MergeProof>,
+}
+
+/// Per-shard evidence in a [`MergeProof`] (#34352).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShardProof {
+    pub shard: String,
+    /// Hits pulled from this shard across all rounds.
+    pub pulled: usize,
+    /// Distance of the deepest hit pulled from this shard (the
+    /// last of its ascending ranking); `None` when the shard
+    /// returned nothing.
+    pub deepest_dist: Option<f64>,
+    /// The shard returned fewer hits than requested: it holds no
+    /// more candidates for this query at any depth.
+    pub exhausted: bool,
+    /// No unpulled candidate from this shard can enter the merged
+    /// top-N: the shard is exhausted, or its deepest pulled
+    /// distance is strictly greater than the cutoff.
+    pub settled: bool,
+}
+
+/// The merge-correctness record of one model branch's fan-out
+/// (#34352). The merged top-N is provably final when every shard
+/// in `shards` is settled: each unpulled candidate's distance is
+/// at least its shard's `deepest_dist`, which is either
+/// nonexistent (exhausted) or strictly greater than
+/// `cutoff_dist`, and at least `global_top_k` pulled hits have
+/// distance at most `cutoff_dist` — so an unpulled candidate
+/// sorts strictly after the Nth merged hit on the primary key
+/// and can never displace it. When the branch holds fewer than
+/// `global_top_k` hits in total, `cutoff_dist` is `None` and
+/// completeness is shown by every shard being exhausted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MergeProof {
+    /// The embedding model of the branch this proof covers.
+    pub model: String,
+    /// The requested merged depth (N).
+    pub global_top_k: usize,
+    /// Distance of the Nth hit of the merged branch ranking.
+    pub cutoff_dist: Option<f64>,
+    /// Pull rounds the fan-out needed before every shard settled.
+    pub rounds: usize,
+    pub shards: Vec<ShardProof>,
+}
+
+/// One shard's pulled prefix, reported as it lands during a
+/// streaming fan-out (#34352). A later page for the same shard
+/// replaces the earlier one: `hits` is always the shard's full
+/// pulled prefix after `round`, in ascending distance order.
+#[derive(Debug, Clone)]
+pub struct ShardPage {
+    pub shard: String,
+    pub tier: Tier,
+    pub round: usize,
+    pub hits: Vec<ShardHit>,
+    /// Distance of the deepest hit in `hits`.
+    pub deepest_dist: Option<f64>,
+    /// The shard holds no more candidates for this query.
+    pub exhausted: bool,
 }
 
 /// Merge per-shard hits: ascending distance; ties by tier merge rank
@@ -98,18 +173,31 @@ fn scan_one(
     ceiling: TierCeiling,
     stmt: &Stmt,
 ) -> Result<Vec<ShardHit>> {
-    if !ceiling.admits(shard.tier) {
-        return Err(Error::fatal(format!(
-            "shard fan-out: refusing to scan {} (tier {} above ceiling {})",
-            shard.name, shard.tier, ceiling.0
-        )));
-    }
     let t = set.transport(&shard.name).ok_or_else(|| {
         Error::backend(format!(
             "shard fan-out: {} has no open transport",
             shard.name
         ))
     })?;
+    scan_via(t.as_ref(), shard, ceiling, stmt)
+}
+
+/// [`scan_one`] over an already-resolved transport: the threshold
+/// loop hands each worker thread its own transport handle so a
+/// cancelled round never has to join a worker still blocked in a
+/// statement.
+fn scan_via(
+    t: &dyn super::ShardTransport,
+    shard: &ShardInfo,
+    ceiling: TierCeiling,
+    stmt: &Stmt,
+) -> Result<Vec<ShardHit>> {
+    if !ceiling.admits(shard.tier) {
+        return Err(Error::fatal(format!(
+            "shard fan-out: refusing to scan {} (tier {} above ceiling {})",
+            shard.name, shard.tier, ceiling.0
+        )));
+    }
     let rows = t
         .pipeline(std::slice::from_ref(stmt))
         .map_err(|e| Error::backend(format!("shard {}: {e}", shard.name)))?
@@ -130,10 +218,236 @@ fn scan_one(
         .collect())
 }
 
-/// Fan the exact scan out to the caller's shards in parallel and
-/// merge. A failing shard fails the query: a partial answer that
-/// silently omits a shard is worse than an error.
+/// The error a cancelled fan-out returns (#34352): the streaming
+/// serve path treats it as a clean stop, never a failure.
+pub const FANOUT_CANCELLED: &str = "shard fan-out cancelled by caller";
+
+fn cancelled(cancel: Option<&std::sync::atomic::AtomicBool>) -> bool {
+    cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// One shard's pull state inside the threshold loop.
+struct PullState {
+    /// The shard's pulled prefix (ascending distance) — the full
+    /// answer of the deepest pull so far, not an accumulation:
+    /// every pull restates the prefix at its new depth.
+    hits: Vec<ShardHit>,
+    /// The depth the next pull asks for.
+    depth: usize,
+    /// A pull returned fewer hits than asked for.
+    exhausted: bool,
+}
+
+impl PullState {
+    fn deepest(&self) -> Option<f64> {
+        self.hits.last().map(|h| h.dist)
+    }
+
+    /// Settled = no unpulled candidate from this shard can enter
+    /// the merged top-N (see [`MergeProof`]). A distance EQUAL to
+    /// the cutoff does not settle: the merge tie-break could still
+    /// seat the unpulled candidate, so the shard is pulled deeper.
+    fn settled(&self, cutoff: Option<f64>) -> bool {
+        if self.exhausted {
+            return true;
+        }
+        match (self.deepest(), cutoff) {
+            (Some(d), Some(c)) => d > c,
+            _ => false,
+        }
+    }
+}
+
+/// The threshold-terminated pull loop (#34352) over one model
+/// branch's shards. Round 1 pulls each shard at `initial_depth`;
+/// each later round re-pulls only the unsettled shards at double
+/// depth (capped just past the shard's recorded chunk count,
+/// where a short return is certain). Workers run on detached
+/// threads reporting over a channel the coordinator polls, so a
+/// set cancel flag stops the fan-out between rounds and mid-round
+/// without joining a worker still blocked in a statement; the
+/// abandoned worker's late result is discarded with the channel.
+/// A failing shard fails the query, as before: a partial answer
+/// that silently omits a shard is worse than an error.
+#[allow(clippy::too_many_arguments)]
+fn scan_group_threshold(
+    set: &ShardSet,
+    shards: &[&ShardInfo],
+    ceiling: TierCeiling,
+    qvec: &[f32],
+    filters: &Filters,
+    initial_depth: usize,
+    global_top_k: usize,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    mut on_page: Option<&mut (dyn FnMut(ShardPage) + '_)>,
+) -> Result<(Vec<ShardHit>, MergeProof)> {
+    let model = shards
+        .first()
+        .map(|s| s.embedding_model.clone())
+        .unwrap_or_default();
+    let mut states: Vec<PullState> = shards
+        .iter()
+        .map(|_| PullState {
+            hits: Vec::new(),
+            depth: initial_depth.max(1),
+            exhausted: false,
+        })
+        .collect();
+    let mut rounds = 0usize;
+    let mut cutoff: Option<f64> = None;
+    if global_top_k > 0 && !shards.is_empty() {
+        loop {
+            let targets: Vec<usize> = (0..shards.len())
+                .filter(|&i| !states[i].settled(cutoff))
+                .collect();
+            if targets.is_empty() {
+                break;
+            }
+            if cancelled(cancel) {
+                return Err(Error::backend(FANOUT_CANCELLED));
+            }
+            rounds += 1;
+            let (tx, rx) =
+                std::sync::mpsc::channel::<(usize, Result<Vec<ShardHit>>)>();
+            let mut sent = 0usize;
+            for &i in &targets {
+                let Some(t) = set.transport(&shards[i].name).cloned() else {
+                    return Err(Error::backend(format!(
+                        "shard fan-out: {} has no open transport",
+                        shards[i].name
+                    )));
+                };
+                let stmt = turso_vector_scan_stmt(
+                    set.vec_table(),
+                    filters,
+                    &qvec_json(qvec),
+                    states[i].depth,
+                );
+                let shard = shards[i].clone();
+                let tx = tx.clone();
+                std::thread::spawn(move || {
+                    let r = scan_via(t.as_ref(), &shard, ceiling, &stmt);
+                    let _ = tx.send((i, r));
+                });
+                sent += 1;
+            }
+            drop(tx);
+            let mut first_err: Option<Error> = None;
+            let mut received = 0usize;
+            while received < sent {
+                match rx.recv_timeout(Duration::from_millis(25)) {
+                    Ok((i, Ok(hits))) => {
+                        received += 1;
+                        let st = &mut states[i];
+                        st.exhausted = hits.len() < st.depth;
+                        st.hits = hits;
+                        if let Some(sink) = on_page.as_deref_mut() {
+                            sink(ShardPage {
+                                shard: shards[i].name.clone(),
+                                tier: shards[i].tier,
+                                round: rounds,
+                                hits: st.hits.clone(),
+                                deepest_dist: st.deepest(),
+                                exhausted: st.exhausted,
+                            });
+                        }
+                    }
+                    Ok((_, Err(e))) => {
+                        received += 1;
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        if cancelled(cancel) {
+                            return Err(Error::backend(FANOUT_CANCELLED));
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            if let Some(e) = first_err {
+                return Err(e);
+            }
+            if received < sent {
+                return Err(Error::backend("shard scan worker panicked"));
+            }
+            let merged = merge_top_k(
+                states.iter().flat_map(|s| s.hits.iter().cloned()).collect(),
+                global_top_k,
+            );
+            cutoff = (merged.len() == global_top_k)
+                .then(|| merged.last().map(|h| h.dist))
+                .flatten();
+            // Unsettled shards pull deeper next round; settled
+            // shards are never re-pulled (settling is monotone:
+            // the cutoff only ever tightens). The cap makes the
+            // next return necessarily short, so the loop always
+            // terminates.
+            for &i in &targets {
+                let st = &mut states[i];
+                if !st.settled(cutoff) {
+                    let cap = if shards[i].chunks > 0 {
+                        (shards[i].chunks as usize).saturating_add(1)
+                    } else {
+                        usize::MAX
+                    };
+                    st.depth = st.depth.saturating_mul(2).min(cap).max(st.depth + 1);
+                }
+            }
+        }
+    }
+    let merged = merge_top_k(
+        states.iter().flat_map(|s| s.hits.iter().cloned()).collect(),
+        global_top_k,
+    );
+    let proof = MergeProof {
+        model,
+        global_top_k,
+        cutoff_dist: cutoff,
+        rounds,
+        shards: states
+            .iter()
+            .zip(shards.iter())
+            .map(|(st, s)| ShardProof {
+                shard: s.name.clone(),
+                pulled: st.hits.len(),
+                deepest_dist: st.deepest(),
+                exhausted: st.exhausted,
+                settled: st.settled(cutoff),
+            })
+            .collect(),
+    };
+    debug_assert!(proof.shards.iter().all(|s| s.settled));
+    Ok((merged, proof))
+}
+
+/// Fan the exact scan out to the caller's shards and merge, with
+/// threshold termination (#34352): the returned top-N is provably
+/// the exact top-N of the scanned shards at any requested depth.
 pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> {
+    fanout_scan_inner(set, q, None, None)
+}
+
+/// [`fanout_scan`] with streaming pages and cooperative
+/// cancellation (#34352): `on_page` receives each shard's pulled
+/// prefix as it lands; setting `cancel` stops the fan-out before
+/// the next round and mid-round, returning [`FANOUT_CANCELLED`].
+pub fn fanout_scan_streaming(
+    set: &ShardSet,
+    q: &FanoutQuery<'_>,
+    cancel: &std::sync::atomic::AtomicBool,
+    on_page: &mut dyn FnMut(ShardPage),
+) -> Result<FanoutResult> {
+    fanout_scan_inner(set, q, Some(cancel), Some(on_page))
+}
+
+fn fanout_scan_inner(
+    set: &ShardSet,
+    q: &FanoutQuery<'_>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    on_page: Option<&mut (dyn FnMut(ShardPage) + '_)>,
+) -> Result<FanoutResult> {
     if q.qvec.is_empty() {
         return Err(Error::fatal("shard fan-out: empty query vector"));
     }
@@ -163,30 +477,18 @@ pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> 
             }
         }
     }
-    let stmt = turso_vector_scan_stmt(
-        set.vec_table(),
+    let shard_refs: Vec<&ShardInfo> = shards.iter().copied().collect();
+    let (hits, proof) = scan_group_threshold(
+        set,
+        &shard_refs,
+        q.ceiling,
+        q.qvec,
         q.filters,
-        &qvec_json(q.qvec),
         q.shard_top_k,
-    );
-    let per_shard: Vec<Result<Vec<ShardHit>>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = shards
-            .iter()
-            .map(|s| scope.spawn(|| scan_one(set, s, q.ceiling, &stmt)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(Error::backend("shard scan worker panicked")))
-            })
-            .collect()
-    });
-    let mut all = Vec::new();
-    for r in per_shard {
-        all.extend(r?);
-    }
-    let hits = merge_top_k(all, q.global_top_k);
+        q.global_top_k,
+        cancel,
+        on_page,
+    )?;
     let branches = match shards.first() {
         Some(first) => vec![FanoutBranch {
             model: first.embedding_model.clone(),
@@ -199,6 +501,7 @@ pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> 
         hits,
         scanned: shards.iter().map(|s| s.name.clone()).collect(),
         branches,
+        proofs: vec![proof],
     })
 }
 
@@ -277,8 +580,30 @@ pub fn fuse_model_branches(branches: &[Vec<ShardHit>], rrf_k: usize, k: usize) -
 /// each group with that model's own query vector, and fuse the
 /// per-model branches by rank. A set whose shards all share one
 /// model takes exactly the [`fanout_scan`] path, so single-model
-/// output is unchanged.
+/// output is unchanged. Each branch's own top-N is
+/// threshold-terminated (#34352), so the branch rankings the RRF
+/// fusion consumes are exact, and each carries its [`MergeProof`].
 pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<FanoutResult> {
+    fanout_scan_multi_inner(set, q, None, None)
+}
+
+/// [`fanout_scan_multi`] with streaming pages and cooperative
+/// cancellation (#34352); see [`fanout_scan_streaming`].
+pub fn fanout_scan_multi_streaming(
+    set: &ShardSet,
+    q: &MultiFanoutQuery<'_>,
+    cancel: &std::sync::atomic::AtomicBool,
+    on_page: &mut dyn FnMut(ShardPage),
+) -> Result<FanoutResult> {
+    fanout_scan_multi_inner(set, q, Some(cancel), Some(on_page))
+}
+
+fn fanout_scan_multi_inner(
+    set: &ShardSet,
+    q: &MultiFanoutQuery<'_>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    mut on_page: Option<&mut (dyn FnMut(ShardPage) + '_)>,
+) -> Result<FanoutResult> {
     let (session_clauses, _) = q.filters.session_clauses("s2", "l2");
     if !session_clauses.is_empty() {
         return Err(Error::fatal(
@@ -319,9 +644,10 @@ pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<Fan
                 hits: Vec::new(),
                 scanned: Vec::new(),
                 branches: Vec::new(),
+                proofs: Vec::new(),
             });
         }
-        return fanout_scan(
+        return fanout_scan_inner(
             set,
             &FanoutQuery {
                 qvec,
@@ -331,11 +657,14 @@ pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<Fan
                 topics: q.topics,
                 ceiling: q.ceiling,
             },
+            cancel,
+            on_page,
         );
     }
     let mut branch_hits: Vec<Vec<ShardHit>> = Vec::with_capacity(groups.len());
     let mut branches: Vec<FanoutBranch> = Vec::with_capacity(groups.len());
     let mut scanned: Vec<String> = Vec::new();
+    let mut proofs: Vec<MergeProof> = Vec::with_capacity(groups.len());
     for (model, members) in &groups {
         let qvec = q
             .vectors
@@ -351,26 +680,17 @@ pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<Fan
         if qvec.is_empty() {
             return Err(Error::fatal("shard fan-out: empty query vector"));
         }
-        let stmt =
-            turso_vector_scan_stmt(set.vec_table(), q.filters, &qvec_json(qvec), q.shard_top_k);
-        let per_shard: Vec<Result<Vec<ShardHit>>> = std::thread::scope(|scope| {
-            let handles: Vec<_> = members
-                .iter()
-                .map(|s| scope.spawn(|| scan_one(set, s, q.ceiling, &stmt)))
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| {
-                    h.join()
-                        .unwrap_or_else(|_| Err(Error::backend("shard scan worker panicked")))
-                })
-                .collect()
-        });
-        let mut all = Vec::new();
-        for r in per_shard {
-            all.extend(r?);
-        }
-        let merged = merge_top_k(all, q.global_top_k);
+        let (merged, proof) = scan_group_threshold(
+            set,
+            members,
+            q.ceiling,
+            qvec,
+            q.filters,
+            q.shard_top_k,
+            q.global_top_k,
+            cancel,
+            on_page.as_deref_mut(),
+        )?;
         branches.push(FanoutBranch {
             model: model.clone(),
             shards: members.iter().map(|s| s.name.clone()).collect(),
@@ -378,11 +698,13 @@ pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<Fan
         });
         scanned.extend(members.iter().map(|s| s.name.clone()));
         branch_hits.push(merged);
+        proofs.push(proof);
     }
     Ok(FanoutResult {
         hits: fuse_model_branches(&branch_hits, q.rrf_k, q.global_top_k),
         scanned,
         branches,
+        proofs,
     })
 }
 
@@ -695,12 +1017,63 @@ fn vector_pool(
     std::collections::HashMap<i64, String>,
     Option<String>,
 )> {
+    let (hits, models, corpora, note, _proofs) =
+        vector_pool_inner(set, topics, q, filters, model_embedder, None, None)?;
+    Ok((hits, models, corpora, note))
+}
+
+/// [`vector_pool`] with streaming pages, cancellation and the
+/// fan-out's merge proofs (#34352).
+#[allow(clippy::type_complexity)]
+fn vector_pool_streaming(
+    set: &ShardSet,
+    topics: Option<&[String]>,
+    q: &BranchQuery,
+    filters: &Filters,
+    model_embedder: Option<&dyn ModelQueryEmbedder>,
+    cancel: &std::sync::atomic::AtomicBool,
+    on_page: &mut dyn FnMut(ShardPage),
+) -> Result<(
+    Vec<BranchHit>,
+    std::collections::HashMap<i64, String>,
+    std::collections::HashMap<i64, String>,
+    Option<String>,
+    Vec<MergeProof>,
+)> {
+    vector_pool_inner(
+        set,
+        topics,
+        q,
+        filters,
+        model_embedder,
+        Some(cancel),
+        Some(on_page),
+    )
+}
+
+#[allow(clippy::type_complexity)]
+fn vector_pool_inner(
+    set: &ShardSet,
+    topics: Option<&[String]>,
+    q: &BranchQuery,
+    filters: &Filters,
+    model_embedder: Option<&dyn ModelQueryEmbedder>,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    mut on_page: Option<&mut (dyn FnMut(ShardPage) + '_)>,
+) -> Result<(
+    Vec<BranchHit>,
+    std::collections::HashMap<i64, String>,
+    std::collections::HashMap<i64, String>,
+    Option<String>,
+    Vec<MergeProof>,
+)> {
     let Some(qvec) = q.query_vector.as_deref() else {
         return Ok((
             Vec::new(),
             std::collections::HashMap::new(),
             std::collections::HashMap::new(),
             None,
+            Vec::new(),
         ));
     };
     if q.vector_backend != VectorBackend::Scan {
@@ -743,7 +1116,7 @@ fn vector_pool(
         for m in &models_present {
             vectors.push((m.to_string(), embedder.embed_query_for_model(m, text, 0)?));
         }
-        let res = fanout_scan_multi(
+        let res = fanout_scan_multi_inner(
             set,
             &MultiFanoutQuery {
                 vectors: &vectors,
@@ -754,6 +1127,8 @@ fn vector_pool(
                 ceiling,
                 rrf_k: atlas_proto::SearchParametersV1::default().rrf_k,
             },
+            cancel,
+            on_page.as_deref_mut(),
         )?;
         let note = format!(
             "vector branch fused by rank (RRF) across {} embedding models: {}",
@@ -767,7 +1142,7 @@ fn vector_pool(
         (res, Some(note))
     } else {
         (
-            fanout_scan(
+            fanout_scan_inner(
                 set,
                 &FanoutQuery {
                     qvec,
@@ -777,6 +1152,8 @@ fn vector_pool(
                     topics,
                     ceiling,
                 },
+                cancel,
+                on_page.as_deref_mut(),
             )?,
             None,
         )
@@ -792,6 +1169,7 @@ fn vector_pool(
     // Corpus provenance (#16880), beside the model provenance:
     // each hit's corpus is its shard's recorded `source_unit`.
     let mut candidate_corpora = std::collections::HashMap::new();
+    let proofs = res.proofs;
     let hits = res
         .hits
         .into_iter()
@@ -808,7 +1186,7 @@ fn vector_pool(
             }
         })
         .collect();
-    Ok((hits, candidate_models, candidate_corpora, branch_note))
+    Ok((hits, candidate_models, candidate_corpora, branch_note, proofs))
 }
 
 impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
@@ -860,92 +1238,17 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
     }
 
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
-        // Corpus scope (#16880) is enforced at shard selection in
-        // the vector fan-out. Every other route this backend can
-        // take — the monolith fallback for session-filtered
-        // queries, and the FTS branch, which the monolith serves —
-        // cannot scope by corpus, so a scoped query that would take
-        // one fails closed here rather than serving unscoped hits.
-        if !filters.corpora.is_empty() {
-            if has_session_filters(filters) {
-                return Err(Error::fatal(
-                    "corpus scoping is unavailable with session-level filters: those \
-                     queries are served by the wrapped monolith, which carries no \
-                     per-corpus branch filter (#16880)",
-                ));
-            }
-            if q.match_expr.is_some() {
-                return Err(Error::fatal(
-                    "corpus scoping is unavailable for the FTS branch: keyword search \
-                     is served by the wrapped monolith, which carries no per-corpus \
-                     branch filter (#16880)",
-                ));
-            }
-        }
-        // Session-level filters (#6665): scan shards carry no
-        // sessions or labels, so a filtered query routed to the
-        // fan-out can only fail. Route BOTH branches to the wrapped
-        // monolith instead — it evaluates the filters and the
-        // sensitivity ceiling in its own branch construction — and
-        // record the diagnostic the envelope surfaces. Unfiltered
-        // vector queries keep the shard fan-out below; FTS already
-        // stays on the monolith (shards have no chunks_fts).
-        if q.query_vector.is_some() && has_session_filters(filters) {
-            let mut pools = self.inner.branch_pools(q, filters)?;
-            pools.corpus_watermark = self.current_watermark();
-            if let Ok(mut fallback) = self.fallback_notes.lock() {
-                let note = format!(
-                    "session-level filters present ({}): vector and FTS branches \
-                     served by the wrapped monolith; shard fan-out skipped — \
-                     scan shards carry no sessions or labels (#6665)",
-                    filters.describe()
-                );
-                if !fallback.contains(&note) {
-                    fallback.push(note);
-                }
-            }
-            return Ok(pools);
-        }
-        // FTS (if asked) on the wrapped backend, vector on the
-        // shards, concurrently; fusion happens upstream over both.
-        let fts_query = BranchQuery {
-            query_text: None,
-            match_expr: q.match_expr.clone(),
-            query_vector: None,
-            pool: q.pool,
-            shard_top_k: q.shard_top_k,
-            global_top_k: q.global_top_k,
-            vector_backend: q.vector_backend,
-        };
-        let set = self.current_set();
-        let (set, topics) = (&*set, self.topics.as_deref());
-        let model_embedder = self.model_embedder.as_deref();
-        std::thread::scope(|scope| {
-            let vec_handle = q
-                .query_vector
-                .is_some()
-                .then(|| scope.spawn(move || vector_pool(set, topics, q, filters, model_embedder)));
-            let mut pools = BranchPools::default();
-            if q.match_expr.is_some() {
-                pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;
-            }
-            if let Some(h) = vec_handle {
-                let (hits, models, corpora, branch_note) = h
-                    .join()
-                    .map_err(|_| Error::backend("shard vector branch panicked"))??;
-                pools.vector = hits;
-                pools.candidate_models = models;
-                pools.candidate_corpora = corpora;
-                if let Some(note) = branch_note
-                    && let Ok(mut fallback) = self.fallback_notes.lock()
-                    && !fallback.contains(&note)
-                {
-                    fallback.push(note);
-                }
-            }
-            pools.corpus_watermark = self.current_watermark();
-            Ok(pools)
-        })
+        Ok(self.branch_pools_impl(q, filters, None)?.0)
+    }
+
+    fn branch_pools_streaming(
+        &self,
+        q: &BranchQuery,
+        filters: &Filters,
+        cancel: &std::sync::atomic::AtomicBool,
+        sink: &(dyn Fn(crate::backend::BranchStreamEvent) + Sync),
+    ) -> Result<(BranchPools, Vec<MergeProof>)> {
+        self.branch_pools_impl(q, filters, Some((cancel, sink)))
     }
 
     fn chunk_details(&self, ids: &[i64]) -> Result<Vec<ChunkDetail>> {
@@ -1008,6 +1311,161 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
             canonical_hash,
             guard.as_ref(),
         )
+    }
+}
+
+impl<B: SearchBackend> ShardedBackend<B> {
+    /// The shared branch construction behind `branch_pools` and
+    /// `branch_pools_streaming` (#34352): identical guards,
+    /// routing and pools; the streaming form additionally threads
+    /// the cancel flag and the event sink into the vector fan-out
+    /// and returns its merge proofs.
+    fn branch_pools_impl(
+        &self,
+        q: &BranchQuery,
+        filters: &Filters,
+        stream: Option<(
+            &std::sync::atomic::AtomicBool,
+            &(dyn Fn(crate::backend::BranchStreamEvent) + Sync),
+        )>,
+    ) -> Result<(BranchPools, Vec<MergeProof>)> {
+        // Corpus scope (#16880) is enforced at shard selection in
+        // the vector fan-out. Every other route this backend can
+        // take — the monolith fallback for session-filtered
+        // queries, and the FTS branch, which the monolith serves —
+        // cannot scope by corpus, so a scoped query that would take
+        // one fails closed here rather than serving unscoped hits.
+        if !filters.corpora.is_empty() {
+            if has_session_filters(filters) {
+                return Err(Error::fatal(
+                    "corpus scoping is unavailable with session-level filters: those \
+                     queries are served by the wrapped monolith, which carries no \
+                     per-corpus branch filter (#16880)",
+                ));
+            }
+            if q.match_expr.is_some() {
+                return Err(Error::fatal(
+                    "corpus scoping is unavailable for the FTS branch: keyword search \
+                     is served by the wrapped monolith, which carries no per-corpus \
+                     branch filter (#16880)",
+                ));
+            }
+        }
+        // Session-level filters (#6665): scan shards carry no
+        // sessions or labels, so a filtered query routed to the
+        // fan-out can only fail. Route BOTH branches to the wrapped
+        // monolith instead — it evaluates the filters and the
+        // sensitivity ceiling in its own branch construction — and
+        // record the diagnostic the envelope surfaces. Unfiltered
+        // vector queries keep the shard fan-out below; FTS already
+        // stays on the monolith (shards have no chunks_fts).
+        if q.query_vector.is_some() && has_session_filters(filters) {
+            let mut pools = self.inner.branch_pools(q, filters)?;
+            pools.corpus_watermark = self.current_watermark();
+            if let Ok(mut fallback) = self.fallback_notes.lock() {
+                let note = format!(
+                    "session-level filters present ({}): vector and FTS branches \
+                     served by the wrapped monolith; shard fan-out skipped — \
+                     scan shards carry no sessions or labels (#6665)",
+                    filters.describe()
+                );
+                if !fallback.contains(&note) {
+                    fallback.push(note);
+                }
+            }
+            // Monolith-served: no shard fan-out ran, so there are
+            // no per-shard pages to stream and no merge proof to
+            // report (#34352) — the final page is the whole story.
+            return Ok((pools, Vec::new()));
+        }
+        // FTS (if asked) on the wrapped backend, vector on the
+        // shards, concurrently; fusion happens upstream over both.
+        let fts_query = BranchQuery {
+            query_text: None,
+            match_expr: q.match_expr.clone(),
+            query_vector: None,
+            pool: q.pool,
+            shard_top_k: q.shard_top_k,
+            global_top_k: q.global_top_k,
+            vector_backend: q.vector_backend,
+        };
+        let set = self.current_set();
+        let (set, topics) = (&*set, self.topics.as_deref());
+        let model_embedder = self.model_embedder.as_deref();
+        let (pools, proofs) = std::thread::scope(|scope| {
+            let vec_handle = q.query_vector.is_some().then(|| {
+                scope.spawn(move || {
+                    if let Some((cancel, sink)) = stream {
+                        let mut on_page = |page: ShardPage| {
+                            sink(crate::backend::BranchStreamEvent::ShardPage {
+                                shard: page.shard,
+                                tier: page.tier,
+                                round: page.round,
+                                hits: page
+                                    .hits
+                                    .iter()
+                                    .map(|h| BranchHit {
+                                        chunk_id: h.chunk_id,
+                                        dist: Some(h.dist),
+                                    })
+                                    .collect(),
+                                deepest_dist: page.deepest_dist,
+                                exhausted: page.exhausted,
+                            });
+                        };
+                        let (hits, models, corpora, note, proofs) = vector_pool_streaming(
+                            set,
+                            topics,
+                            q,
+                            filters,
+                            model_embedder,
+                            cancel,
+                            &mut on_page,
+                        )?;
+                        Ok::<_, Error>((hits, models, corpora, note, proofs))
+                    } else {
+                        let (hits, models, corpora, note) =
+                            vector_pool(set, topics, q, filters, model_embedder)?;
+                        Ok::<_, Error>((hits, models, corpora, note, Vec::new()))
+                    }
+                })
+            });
+            let mut pools = BranchPools::default();
+            if q.match_expr.is_some() {
+                pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;
+                if let Some((_, sink)) = stream {
+                    sink(crate::backend::BranchStreamEvent::BranchDone {
+                        branch: "fts",
+                        hits: pools.fts.len(),
+                    });
+                }
+            }
+            let mut proofs = Vec::new();
+            if let Some(h) = vec_handle {
+                let (hits, models, corpora, branch_note, vec_proofs) = h
+                    .join()
+                    .map_err(|_| Error::backend("shard vector branch panicked"))??;
+                pools.vector = hits;
+                pools.candidate_models = models;
+                pools.candidate_corpora = corpora;
+                proofs = vec_proofs;
+                if let Some(note) = branch_note
+                    && let Ok(mut fallback) = self.fallback_notes.lock()
+                    && !fallback.contains(&note)
+                {
+                    fallback.push(note);
+                }
+                if let Some((_, sink)) = stream {
+                    sink(crate::backend::BranchStreamEvent::BranchDone {
+                        branch: "vector",
+                        hits: pools.vector.len(),
+                    });
+                }
+            }
+            pools.corpus_watermark = self.current_watermark();
+            Ok((pools, proofs))
+        })?;
+        Ok((pools, proofs))
     }
 }
 
