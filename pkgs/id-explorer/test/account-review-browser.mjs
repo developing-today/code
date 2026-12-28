@@ -31,7 +31,28 @@ const app = `
       if (op === "contact") window.contactReturned = true;
       return result;
     },
-    open: item => window.openRecord(item),
+    open: async (item, signal) => {
+      const selected = await window.openRecord(item);
+      signal.throwIfAborted();
+      if (!config.circles) return;
+      const dialog = document.createElement("dialog");
+      dialog.setAttribute("aria-label", "Selected circle post");
+      const text = document.createElement("p");
+      text.textContent = selected.text;
+      const close = document.createElement("button");
+      close.type = "button";
+      close.textContent = "Close post";
+      close.onclick = () => dialog.close();
+      const remove = () => dialog.remove();
+      signal.addEventListener("abort", remove, { once: true });
+      dialog.onclose = () => {
+        signal.removeEventListener("abort", remove);
+        remove();
+      };
+      dialog.append(text, close);
+      root.append(dialog);
+      dialog.showModal();
+    },
   };
   const { pathname, hostname } = location;
   if (pathname === "/account")
@@ -68,13 +89,14 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     "contact", "moderate", "decide", "review", "reviews", "administration", "logReview"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
-  async function surface(user, app, path, mobile = false, beforeRead = async () => {}) {
+  async function surface(user, app, path, mobile = false, beforeRead = async () => {}, activity = null) {
     const page = await browser.newPage({ hasTouch: mobile, serviceWorkers: "block",
       viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     page.setDefaultTimeout(8000);
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
-    await page.exposeFunction("hostConfig", () => ({ principal, topics: user === a ? topics : [],
+    await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
+      topics: activity?.topics ?? (user === a ? topics : []),
       administration: user === operator }));
     await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
     await page.exposeFunction("signEvent", event => {
@@ -94,9 +116,9 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await page.exposeFunction("catalog", async (op, data) => {
       assert.ok(reviewOps.has(op));
       await beforeRead(op);
-      return send(user, op, data);
+      return (activity?.send ?? send)(user, op, data);
     });
-    await page.exposeFunction("openRecord", item => opened.push(item));
+    await page.exposeFunction("openRecord", item => activity ? activity.open(item) : opened.push(item));
     const site = "https://" + app + ".test";
     const responses = new Map([
       [site + path, ["text/html", '<!doctype html><html lang="en"><meta charset="utf-8">' +
@@ -817,6 +839,60 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await ready(pm);
     assert.equal(await button(pm, "Review case log").count(), 0);
     assert.ok((await pm.locator(".byline").innerText()).includes(filer.actor));
+    await Promise.all([pm.close(), id.close()]);
+  });
+  await t.test("real Circle activity crosses ID and PM once and closes on membership withdrawal", async t => {
+    const { a, b, send, circle, restart } = await fixture(t, { circles: true });
+    await circle(a, { op: "list" });
+    const room = await circle(b, { op: "create", name: "Camera group" });
+    await circle(b, { op: "add", circle: room.id, member: a.actor });
+    const post = (text, replyTo) => circle(b, { op: "post", circle: room.id, text, replyTo, nonce: crypto.randomUUID() });
+    const initial = await post("A question");
+    const owner = a.actor;
+    const activity = {
+      send, topics: await send(a, "circle-topics", { owner, circle: room.id, post: initial.id }),
+      async open(item) {
+        const route = await send(a, "circle-open", { owner, id: item.id });
+        if (route.refused) throw Error("No longer a member");
+        const { object } = await circle(a, route);
+        return { text: object.text };
+      },
+    };
+    const id = await surface(a, "id", "/account", true, undefined, activity);
+    for (const [i, topic] of activity.topics.entries()) {
+      await id.getByLabel("Follow activity").selectOption(String(i));
+      await button(id, "Follow").tap();
+      await ready(id);
+      await status(id, "Following.");
+      assert.ok(["thread", "chatroom", "user"].includes(topic.kind));
+    }
+    assert.equal(activity.topics.length, 3);
+    const text = "Only members can read this <img src=x>";
+    await post(text, initial.id);
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 1);
+    assert.equal((await id.locator("body").innerText()).includes(text), false);
+    await button(card(id, "New comment"), "Mark read").tap();
+    await ready(id);
+    await restart();
+    const pm = await surface(a, "pm", "/account", false, undefined, activity);
+    await button(card(pm, "New comment"), "Mark unread").waitFor();
+    await button(pm, "Open activity").click();
+    const selected = pm.getByRole("dialog", { name: "Selected circle post" });
+    await selected.waitFor();
+    assert.equal(await selected.locator("p").innerText(), text);
+    assert.equal(await selected.locator("img").count(), 0);
+    await button(selected, "Close post").click();
+    await selected.waitFor({ state: "detached" });
+    await assertFits(id);
+    await circle(b, { op: "remove", circle: room.id, member: owner });
+    await button(id, "Open activity").tap();
+    await status(id, "Could not confirm");
+    assert.equal(await id.getByRole("dialog").count(), 0);
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.equal(await pm.getByRole("article").count(), 0);
     await Promise.all([pm.close(), id.close()]);
   });
   assert.deepEqual(errors, []);

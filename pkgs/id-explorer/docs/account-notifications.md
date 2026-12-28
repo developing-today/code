@@ -78,3 +78,35 @@ This covers the notifications and takedown slice of #32553. The harness
 uses synthetic account review and retained-delivery references. Real host
 mounts, production activity adapters, live mail and wider PM administration
 remain separate work.
+
+## Private Circles integration
+
+An isolated host can use actual Circles activity in the account inbox.
+It must use one catalog for Circles, topics, events, follows and read
+state. The public Worker still uses its original notification callback.
+
+1. Use `new CircleActivity(accounts, policy)` with the host's current
+   classification ceiling, follow permission and activity permission.
+   In this mode Circles supplies community activity. A separate trusted
+   `reviewSource` can still resolve authorized account-review or retained
+   delivery receipts. The catalog validates the source and class.
+2. Pass the instance's `bindings()` alongside the same ceiling and review
+   policies when initializing the private account inbox. Supply
+   `indexPost(inbox)` as the sixth argument to `circleResponse`.
+   Indexing runs synchronously inside the post transaction. A failure
+   rolls it back, and retrying the same nonce creates no duplicate.
+3. Resolve follow options with `topics(request, { owner, circle, post })`.
+   A room matches new posts in that circle. A thread matches direct
+   replies, as in the existing Circles timeline. Following an author
+   matches their posts and comments only in accessible circles. No
+   historical posts are copied into the inbox.
+4. Reopen a notification with `open(request, inbox, { owner, id })`.
+   Pass the resulting command to the authenticated Circles object reader.
+   It checks membership again before returning message content. The
+   inbox stores no message, attachment, room name or discussion URL.
+   Abort the view on account or permission changes.
+
+Run `node --experimental-transform-types --test test/circle-activity.test.mjs test/circles.test.mjs`
+and the Chromium command above in Fleet. The integration uses isolated
+accounts and actual SQLite Circles operations. It adds no public
+binding, live delivery or mail transport.
