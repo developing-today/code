@@ -10,17 +10,18 @@ const owner = "browser-private-user", policy = "account-history";
 export const newKey = ()=>crypto.subtle.generateKey({ name:"AES-GCM",length:256 },false,["encrypt","decrypt"]);
 
 export async function device(key,actor) {
-  const state = { account:owner, events:[] };
+  const state = { account:owner, events:[], spans:[] };
   const access = { owner, policy, key, account:()=>state.account,
     authorize:()=>state.account===owner, report:()=>{ throw Error("unexpected quarantine"); } };
   const { store,checkpoints,close } = await browserReconnect(access);
   const host = {
     ...access, store, checkpoints,
+    reconnectTrace: { observe: row => state.spans.push(row) },
     async closeReconnect() {
       close();
       if (actor==="worker") {
         const windows = await self.clients.matchAll({ includeUncontrolled:true,type:"window" });
-        for (const client of windows) client.postMessage({ type:"drained",status:state.events.at(-1) });
+        for (const client of windows) client.postMessage({ type:"drained",status:state.events.at(-1),spans:state.spans });
       }
     },
     background:actor==="foreground" ? { register(tag) {
