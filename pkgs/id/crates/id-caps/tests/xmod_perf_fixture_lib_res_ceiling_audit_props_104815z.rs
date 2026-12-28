@@ -450,7 +450,8 @@ proptest! {
             prop_assert!(
                 first
                     .findings_for(entry.name)
-                    .any(|f| matches!(f, CeilingAuditFinding::IncludedAtEntry { .. }))
+                    .any(|f| matches!(f, CeilingAuditFinding::IncludedAtEntry { .. })),
+                "expected IncludedAtEntry finding"
             );
         }
 
@@ -484,14 +485,17 @@ proptest! {
         prop_assert_eq!(findings.len(), 1);
         prop_assert!(findings[0].is_purity_finding());
         prop_assert_eq!(findings[0].provider_name(), sentinel);
-        prop_assert!(matches!(
-            findings[0],
-            CeilingAuditFinding::PurityLevelExceedsDeclaration {
-                name,
-                declared: d,
-                ..
-            } if name == sentinel && d == declared
-        ));
+        prop_assert!(
+            matches!(
+                findings[0],
+                CeilingAuditFinding::PurityLevelExceedsDeclaration {
+                    name,
+                    declared: d,
+                    ..
+                } if name == sentinel && d == declared
+            ),
+            "expected PurityLevelExceedsDeclaration"
+        );
 
         let base_audit = audit_default_registry();
         prop_assert_eq!(base_audit.findings_for(sentinel).count(), 0);
