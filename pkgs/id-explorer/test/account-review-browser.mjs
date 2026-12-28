@@ -10,6 +10,10 @@ import { peerDeliveryPath } from "../src/takedown-delivery.mjs";
 import { chromium, request } from "playwright-core";
 import { signOverridePolicy } from "../src/namespace-override-policy.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
+import { verifyPublicPayment } from "../src/payments/public-verification.mjs";
+import { recordingRequest, reviewedVisibility } from "../src/payments/recording-review.mjs";
+import { sign, verifies } from "../src/payments/signing.mjs";
+import { receiptFixture } from "./payments/receipt-fixture.mjs";
 import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
 
 const app = `
@@ -561,20 +565,22 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await assertFits(id);
     await Promise.all([pm.close(), id.close()]);
   });
-  await t.test("a private recording review is final for one transfer and leaves amounts public", async () => {
+  await t.test("private PM and ID reviews bind a transfer and preserve public graph amounts", async t => {
+    const f = await receiptFixture(t);
+    const { actors, unit, first, second, owner, currency } = f;
+    const ledger = actors.get(unit);
+    const requests = await Promise.all([first, second].map(tx => recordingRequest(ledger, tx)));
     await send(operator, "admin:access", { role: "recordings" });
-    await send(operator, "admin:recordings", [131, 132].map(tx => ({
-      unit: "fixture", kind: "transfer", operator: "a".repeat(64), tx_id: proof(tx), digest: proof(tx + 2),
-      visibility: "withheld",
-    })));
+    await send(operator, "admin:recordings", requests);
     const pm = await surface(operator, "pm", "/account");
     const id = await surface(operator, "id", "/account", true);
     const transfer = page => page.getByRole("combobox", { name: "Transfer to review", exact: true });
     const decision = page => page.getByRole("combobox", { name: "Withholding decision", exact: true });
     await button(pm, "Administration").click();
     await button(id, "Administration").tap();
-    await transfer(pm).selectOption({ label: "fixture · 2" });
-    await pm.getByText(proof(132), { exact: true }).waitFor();
+    await transfer(pm).selectOption({ label: unit + " · 2" });
+    await pm.getByText(second, { exact: true }).waitFor();
+    await pm.getByText(requests[1].digest, { exact: true }).waitFor();
     await button(pm, "Sign recording review").click();
     await status(pm, "Choose a decision");
     await decision(pm).selectOption("approve");
@@ -582,20 +588,61 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(pm, "Sign recording review").click();
     await status(pm, "Amounts remain public");
     await button(id, "Refresh").tap();
-    await transfer(id).selectOption({ label: "fixture · 2" });
+    await transfer(id).selectOption({ label: unit + " · 2" });
     await id.getByText("Request approved. Amount remains public.").waitFor();
     assert.equal(await button(id, "Sign recording review").count(), 0);
     assert.equal((await id.locator("main").innerText()).includes("Private reason"), false);
     await assertFits(id);
-    await transfer(id).selectOption({ label: "fixture · 1" });
-    await id.getByText(proof(131), { exact: true }).waitFor();
+    await transfer(id).selectOption({ label: unit + " · 1" });
+    await id.getByText(first, { exact: true }).waitFor();
     await decision(id).selectOption("reject");
     await id.getByLabel("Withholding reason").fill("This transfer remains public");
     await button(id, "Sign recording review").tap();
     await status(id, "Amounts remain public");
     await button(pm, "Refresh").click();
-    await transfer(pm).selectOption({ label: "fixture · 1" });
+    await transfer(pm).selectOption({ label: unit + " · 1" });
     await pm.getByText("Request rejected. Amount remains public.").waitFor();
+
+    // The administration account and currency operator use separate keys.
+    // Neither approval nor review data is passed to the journal publisher.
+    const review = request => send(operator, "admin:recording-proof", request).then(row => row.id);
+    const approvals = [];
+    const approve = async (record, receipt) => {
+      approvals.push({ tx: record.tx_id, receipt });
+      return sign(owner.key, "recording-visibility", record);
+    };
+    await assert.rejects(reviewedVisibility(ledger, first, { review, approve }));
+    const approved = await reviewedVisibility(ledger, second, { review, approve });
+    assert.deepEqual(approvals, [{ tx: second, receipt: await review(requests[1]) }]);
+    assert.equal(approved.record.digest, requests[1].digest);
+    assert.ok(await verifies(owner.id, approved.signature, "recording-visibility", approved.record));
+    // Publication while the independent operator is signing retires the
+    // pending request. Even a late valid signature cannot reopen it.
+    await assert.rejects(reviewedVisibility(ledger, second, { review, async approve(record, receipt) {
+      await currency.checkpoint();
+      return approve(record, receipt);
+    } }), /Recording review unavailable/);
+    assert.equal(approvals.length, 2);
+    for (const { tx_id, digest } of requests) {
+      await assert.rejects(recordingRequest(ledger, tx_id));
+      const view = await currency.verify(tx_id);
+      const { bytes } = await f.object(view.recording);
+      const text = new TextDecoder().decode(bytes);
+      const { record } = JSON.parse(text);
+      assert.equal(record.digest, digest);
+      assert.equal(record.visibility, "public");
+      assert.equal(record.approval, null);
+      assert.deepEqual(record.postings, view.record.outputs);
+      for (const privateData of ["Private reason", "This transfer remains public", approvals[0].receipt, approved.signature])
+        assert.ok(!text.includes(privateData));
+      const report = await verifyPublicPayment({ unit, operator: owner.id, tx_id,
+        lookup: (name, tx) => name === unit && currency.verify(tx),
+        resolveName: async name => (await f.resolve(name)).binding,
+        readBlob: async id => (await f.object(id)).bytes });
+      assert.equal(report.verified, true);
+      assert.equal(report.elements.amounts, "verified");
+      assert.equal(report.elements.outputs, "verified");
+    }
     await send(operator, "admin:access", { role: "catalog" });
     await button(pm, "Refresh").click();
     await ready(pm);

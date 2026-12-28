@@ -828,10 +828,17 @@ defineSuperCase(
       await moveBrowserToward(page, 0, 0, 7000);
       ctx.assert.equal(await readHint(page), "X · Tube");
       await page.keyboard.press("KeyX");
-      await page.locator(".freight").waitFor({ state: "visible" });
-      const formHidden = await page.locator(".freight form").isHidden();
-      ctx.assert.equal(formHidden, true);
-      const quickRows = await page.locator(".freight nav button").allTextContents();
+      const freight = page.locator(".freight");
+      await freight.waitFor({ state: "visible" });
+      ctx.assert.equal(await page.locator("#title").textContent(), "TUBE  /  0,0");
+      // The compact tube keeps its coordinate dial without opening the map.
+      ctx.assert.equal(await freight.locator("form").isVisible(), true);
+      ctx.assert.equal(await freight.getByLabel("X", { exact: true }).inputValue(), "0");
+      ctx.assert.equal(await freight.getByLabel("Y", { exact: true }).inputValue(), "0");
+      ctx.assert.equal(await freight.locator('input[type="search"]').isHidden(), true);
+      ctx.assert.equal(await freight.locator("canvas").count(), 0);
+      ctx.assert.equal(await freight.locator('button[aria-label="Bookmark"]').isHidden(), true);
+      const quickRows = await freight.locator("nav button").allTextContents();
       const goRow = quickRows.find((r) => r.includes("Go") && /\d+\. \d+\./.test(r)) ?? "";
       ctx.assert.equal(goRow.length > 0, true);
       const irisMatch = /(\d+\. \d+\.)/.exec(goRow);
