@@ -105,7 +105,7 @@ build with an independent JavaScript port after every command.
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/tangram-web.wasm`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `"{}"`)
-- **Inline tests:** `game/Game.roc` contains 24 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
+- **Inline tests:** `game/Game.roc` contains 25 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
 
 ## Host ABI & Platform Contracts
 
