@@ -103,9 +103,12 @@ export async function releaseBindingEvidence(input, host) {
   try {
     const query = releaseQuery(input);
     if (host.auditAllowed?.(query) !== true) return hidden;
-    const { projection, current, event, timestamp } = await authorizedName(query, host);
+    const { projection, current, event, timestamp, policy } = await authorizedName(query, host);
     if (!current() || host.auditAllowed(projection) !== true) return hidden;
+    const takedowns = policy?.provenance({ target: projection.target, namespace: projection.namespace,
+      binding: projection.binding, path: projection.name });
     return Object.freeze({ status: "verified", binding: projection.binding, object: projection.target,
+      ...(takedowns?.length ? { takedowns } : {}),
       actor: event.actor, owner: event.owner, operation: event.operation, at: timestamp,
       grant: event.grant, namespace: event.namespace, version: event.version });
   } catch { return { status: "unavailable" }; }

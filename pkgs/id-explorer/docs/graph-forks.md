@@ -71,6 +71,26 @@ Use `{ query }` to follow the policy-ranked child. The result identifies
 the target, signed revision, rule and trace. Save the exact target and
 trace for replay. Following a new winner leaves the old pin intact.
 
+## Current review marks
+
+The private revision explorer projects local decisions at read time.
+An object annotation appears beside its evidence. Binding, name and
+namespace decisions appear on the corresponding authorized binding.
+Refresh to obtain the current projection. A report does not change a
+receipt, block a read or alter ranking. A suspended object or byte hash
+is unavailable from this server. A restricted name or binding can still
+appear in the authorized history and cannot win a floating resolution.
+A permitted pin to the object remains independent.
+
+For signed upload and custody evidence, supply the local account catalog
+as `policy.takedowns = new TakedownPolicy(authority)` on the trusted
+reader. `reviewObservations` projects marks only for a verified and
+visible object and byte hash. `releaseBindingEvidence` uses the local
+`releaseNames` resolver's catalog and the exact signed namespace,
+binding, target and path. Both readers omit the `takedowns` field
+when there is no current mark. Do not retain the projection as signed
+evidence or reuse it to authorize another operation.
+
 ## Trusted host inputs
 
 - `key(actor)` supplies the active Ed25519 key. `ceiling(reader)` and

@@ -4,6 +4,7 @@ import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
 import { splitName, versionRank } from "./graph-names.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
 
@@ -14,6 +15,7 @@ const chainId = evidence => graphRecord({ schema: "id.graph.fork-evidence/v1", e
 const recordId = (signed, receipt, evidence) =>
   graphRecord({ schema: "id.graph.fork-record/v1", signed, receipt, evidence }).id;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const suspended = marks => marks?.some(mark => mark.state === "suspended");
 const block = 512 * 1024;
 
 function check(ok, code = "fork") {
@@ -102,10 +104,12 @@ function initialize(sql) {
 export class GraphForks {
   #authority;
   #trust;
+  #takedowns;
 
   constructor(authority, trust) {
     this.#authority = authority;
     this.#trust = trust;
+    this.#takedowns = new TakedownPolicy(authority);
     initialize(authority.sql);
   }
 
@@ -126,6 +130,14 @@ export class GraphForks {
   }
 
   #object(id, reader, proofs) {
+    const value = this.#load(id, reader, proofs);
+    if (!value) return null;
+    const takedowns = this.#takedowns.provenance({ target: id, hash: value.file.hash });
+    if (suspended(takedowns)) return null;
+    return takedowns.length ? { ...value, takedowns } : value;
+  }
+
+  #load(id, reader, proofs) {
     const { sql } = this.#authority, trust = this.#trust;
     if (!graphId(id) || trust.canRead(id, reader) !== true) return null;
     const row = sql("SELECT * FROM graph_forks WHERE target=? AND operation!='related'", id)[0];
@@ -227,6 +239,7 @@ export class GraphForks {
       check(output?.id === data.target && !trust.object(data.target, actor) &&
         !sql("SELECT 1 FROM graph_forks WHERE target=? LIMIT 1", data.target).length &&
         !sql("SELECT 1 FROM graph_fork_edges WHERE source=? LIMIT 1", data.target).length);
+      check(!suspended(this.#takedowns.provenance({ target: output.id, hash: output.file.hash })));
       if (objects[0].document)
         check(output.file.format === "record" && output.file.label === "id.collab.snapshot/v1", "document");
       if (operation === "merge") {
@@ -282,7 +295,9 @@ export class GraphForks {
       const { namespace, path, binding, version, current } = row;
       check(row.target === target && graphId(namespace) && graphId(binding) && typeof current === "boolean" &&
         typeof path === "string" && splitName(namespace + "/" + path)?.path === path && versionRank(version) !== null);
-      return { namespace, path, binding, version, current, target };
+      const takedowns = this.#takedowns.provenance({ target, namespace, path, binding })
+        .filter(mark => mark.scope !== "object");
+      return { namespace, path, binding, version, current, target, ...(takedowns.length ? { takedowns } : {}) };
     });
   }
 
@@ -353,7 +368,12 @@ export class GraphForks {
       return revision ? { target: pin, revision, rule: "pin-exact",
         trace: { via: "pin-exact", target: pin, revision: revision.id } } : null;
     }
-    const nominated = rows => rows.filter(row => row.signed.event.data.nominated);
+    const nominated = rows => rows.filter(row => {
+      const { nominated, target } = row.signed.event.data;
+      if (!nominated) return false;
+      const matches = this.#bindings(target, reader).filter(b => b.current && b.path === query.name);
+      return matches.some(b => !suspended(b.takedowns));
+    });
     const eligible = nominated(view.children);
     if (!eligible.length) return null;
     const trust = this.#trust, policy = trust.policy(reader);
@@ -370,7 +390,8 @@ export class GraphForks {
       trace.winner === winner.binding && trace.target === winner.target && !trace.explicit, "stale");
     const revision = candidates.find(row => row.signed.event.data.target === winner.target);
     check(revision && this.#bindings(winner.target, reader).some(row =>
-      row.current && row.binding === winner.binding && row.namespace === winner.namespace), "candidate");
+      row.current && row.path === query.name && row.binding === winner.binding &&
+      row.namespace === winner.namespace && !suspended(row.takedowns)), "candidate");
     return { target: winner.target, revision, rule: "float-ranked", trace };
   }
 }

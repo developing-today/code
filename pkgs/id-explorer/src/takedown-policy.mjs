@@ -3,7 +3,7 @@
 // claimed mappings. A policy can restrict the host's existing permissions,
 // never grant them. Remote notices have no effect on these reads.
 import { serveBatch } from "../graph/batch.mjs";
-import { descriptor, pack, unpack } from "../graph/pack.mjs";
+import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { rankNamespaces } from "./namespace-ranking.mjs";
 import { stableId } from "./namespace-registry.mjs";
@@ -17,8 +17,26 @@ const distinct = marks => [...new Map(marks.map(mark => [JSON.stringify(mark), m
 
 export class TakedownPolicy {
   #sql;
+  #installed = false;
   constructor(authority) {
     this.#sql = authority.sql;
+  }
+
+  #active() {
+    // Local catalogs may install intake after an object is opened. Never
+    // silently downgrade an initialized reader to an unmoderated one.
+    return this.#installed ||= this.#sql(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='takedown_items'").length > 0;
+  }
+
+  // Called only for authorized subjects. Derive the name ID from the
+  // verified path. Bare object reads never inherit binding restrictions.
+  provenance({ target, hash, namespace, binding, path }) {
+    if (!this.#active()) return [];
+    if (path !== undefined) check(typeof path === "string");
+    const nameId = path === undefined ? undefined : digest(new TextEncoder().encode(path));
+    const marks = this.inspect({ target, hash, namespace, binding, nameId }).takedowns;
+    return Object.freeze(marks.map(Object.freeze));
   }
 
   #marks(scope, id, namespace = "") {
@@ -67,16 +85,11 @@ export class TakedownPolicy {
   // only between identical append-only heads, so checking each fragment
   // does not rescan the entire closure. A blocked proof stays blocked.
   watchPublication(closure) {
-    let installed = false, live = true, decisions, reviews;
+    let live = true, decisions, reviews;
     return () => {
       if (!live) return false;
       try {
-        // Some local catalogs predate intake. Detect a later installation
-        // even for open proofs. Never silently downgrade an installed one.
-        if (!installed) {
-          installed = this.#sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takedown_items'").length > 0;
-          if (!installed) return true;
-        }
+        if (!this.#active()) return true;
         const head = this.#sql(`SELECT
           (SELECT id FROM takedown_decisions ORDER BY seq DESC LIMIT 1) AS decisions,
           (SELECT id FROM takedown_review_events ORDER BY seq DESC LIMIT 1) AS reviews`)[0];

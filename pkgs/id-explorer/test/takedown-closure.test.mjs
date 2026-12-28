@@ -3,51 +3,9 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { stageClosure, verifyClosure } from "../src/public-closure.mjs";
-import { TakedownIntake } from "../src/takedown-intake.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
 import { hash, scenario } from "./closure-fixture.mjs";
-import { takedownAccounts } from "./takedown-accounts.mjs";
-
-async function intakeFor(f) {
-  const { accounts, login } = takedownAccounts(f.db);
-  const operator = await login(), reporter = await login(), owner = await login();
-  const intake = new TakedownIntake(accounts, {
-    key: actor => actor.slice(2), operator: actor => actor === operator.actor, ceiling: () => "private",
-    goodStanding: () => true, objectOwner: () => owner.actor, pervasive: () => hash("pervasive"),
-    disputeEvidence: (actor, id, data, ground) => actor === owner.actor && ground === "takedown" && data === hash("proof"),
-    subject: target => ({ ...target, proof: hash("subject"), classification: "private" }),
-    assess: () => ({ matter: hash("case"), grounds: hash("grounds"), tier: "statement", credible: true, classification: "private" }),
-  });
-  return async function report(id, scope = "object") {
-    const namespace = scope === "object" ? null : f.query.namespace;
-    const { id: filing } = await intake.file(reporter.request(), await reporter.sign("request-takedown", {
-      type: scope === "namespace-resolution" ? "T1" : "T4", targets: [{ scope, id, namespace }],
-      reason: "Private report", evidence: [],
-    }));
-    let prior = null;
-    const decide = async (state, rationale) => {
-      const signed = await operator.sign("decide-takedown", {
-        filing, item: 0, prior, state, rationale, reason: "Private decision",
-      });
-      prior = (await intake.decide(operator.request(), signed)).id;
-    };
-    return {
-      suspend: () => decide("suspended", "abusive-content"),
-      clear: () => decide("clear", "not-substantiated"),
-      async temporaryLift() {
-        const decision = prior;
-        async function act(user, action, details) {
-          const signed = await user.sign("review-takedown", { decision, prior, action, details });
-          prior = (await intake.review(user.request(), signed)).id;
-        }
-        await act(operator, "send", {});
-        await act(owner, "counter", { evidence: hash("proof") });
-        await act(owner, "request-lift", { reason: "Wrong target" });
-        await act(operator, "decide-lift", { approve: true, reason: "Pending review" });
-      },
-    };
-  };
-}
+import { intakeFor } from "./takedown-accounts.mjs";
 
 async function transitive(t, owned) {
   const f = await builtIn(t, owned);

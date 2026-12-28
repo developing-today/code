@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { digest } from "../graph/pack.mjs";
 import { observationStore, observeGraphFile } from "../src/graph-provenance.mjs";
 import { closureArchive, stageClosure } from "../src/public-closure.mjs";
+import { TakedownPolicy } from "../src/takedown-policy.mjs";
 import { encode, file, key, setup, owner, sha } from "./release-fixture.mjs";
 
 export const hash = name => digest(encode(name));
@@ -32,6 +33,7 @@ export async function scenario(t, bucket = memory(), route = "reviewed", owned) 
   const signer = { actor: "archiver", grant: hash("retain"), scope, key: server.privateKey };
   const author = { actor: owner, grant: hash("author"), scope, key: uploader.privateKey };
   const policy = {
+    takedowns: new TakedownPolicy(f.authority),
     maxBytes: 1 << 20, visible: () => true, retain: () => true,
     trust(record) {
       if (record.scope !== scope) return null;
