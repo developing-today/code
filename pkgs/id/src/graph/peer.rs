@@ -143,8 +143,13 @@ pub(super) async fn fetch(
     options: &FetchArgs,
 ) -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(options.transfer.timeout), async {
-        let (endpoint, conn, mut send, mut recv, pin) =
-            transport::connect(ticket, options.transfer.relay, &options.from).await?;
+        let (endpoint, conn, mut send, mut recv, pin) = transport::connect(
+            ticket,
+            options.transfer.relay,
+            &options.from,
+            options.expect_pin.as_deref(),
+        )
+        .await?;
         let mut flags = [0];
         recv.read_exact(&mut flags).await?;
         ensure!(flags[0] <= 1, "unknown graph transfer flags");
