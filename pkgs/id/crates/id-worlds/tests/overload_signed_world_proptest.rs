@@ -3,7 +3,7 @@
 
 use id_worlds::chain::ChainError;
 use id_worlds::world::hotness::{HotnessBand, HotnessReport};
-use id_worlds::world::metrics::HostCapacitySnapshot;
+use id_worlds::world::HostCapacitySnapshot;
 use id_worlds::world::overload::{
     OVERLOAD_POLICY_VERSION, OverloadActions, OverloadController, OverloadLevel, OverloadReport,
 };
@@ -53,7 +53,7 @@ proptest! {
         prop_assert!(OverloadLevel::Warning < OverloadLevel::Critical);
         prop_assert!(OverloadLevel::Critical < OverloadLevel::RefusingNewWork);
 
-        let mut controller = OverloadController::new();
+        let mut controller = OverloadController::default();
         let backlog_host = host_with_backlog(queued_bytes, queued_age_ms);
         let clear_host = HostCapacitySnapshot::default();
 
@@ -88,7 +88,7 @@ proptest! {
             1 => HotnessBand::Warning,
             _ => HotnessBand::Critical,
         };
-        let mut controller = OverloadController::new();
+        let mut controller = OverloadController::default();
         let report = controller.observe(&hotness(band, samples), &host_with_backlog(queued_bytes, 0));
 
         let report_json = match serde_json::to_string(&report) {
