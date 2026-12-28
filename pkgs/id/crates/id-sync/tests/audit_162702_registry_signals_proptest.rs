@@ -116,7 +116,7 @@ proptest! {
         let mut reg_a = Registry::new(reg_a_key, "policy a").unwrap();
         reg_a.include(ann_1.clone(), BASE_TIME - 390).unwrap();
         let a1 = reg_a.publish(BASE_TIME - 380).unwrap();
-        reg_a.delist(world_id, reason.clone(), BASE_TIME - 300).unwrap();
+        reg_a.delist(world_id, &reason, BASE_TIME - 300).unwrap();
         let a2 = reg_a.publish(BASE_TIME - 290).unwrap();
 
         // Registry B: includes the world -> contested when combined with A's delist.
@@ -136,7 +136,7 @@ proptest! {
             .find(|h| h.registry_key == a1.list.registry_key)
             .unwrap();
         prop_assert!(!hist_a.relisted());
-        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Delisted { .. })));
+        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Delisted { .. })), "expected Delisted history state");
 
         // Registry A relists -> no longer contested, and relisted() becomes true.
         reg_a.include(ann_2, BASE_TIME - 190).unwrap();
@@ -153,7 +153,7 @@ proptest! {
             .find(|h| h.registry_key == relisted_lists[0].list.registry_key)
             .unwrap();
         prop_assert!(hist_a_after.relisted());
-        prop_assert!(matches!(hist_a_after.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(hist_a_after.current(), Some(HistoryState::Listed { .. })), "expected Listed history state after relist");
     }
 
     #[test]
@@ -242,7 +242,7 @@ proptest! {
 
         let cont = SignalLists::verified(&[l1, l2]).unwrap().continuity(&world_id);
         prop_assert_eq!(cont.links.len(), 2);
-        prop_assert_eq!(cont.regressions, vec![2]);
+        prop_assert_eq!(&cont.regressions, &vec![2]);
         prop_assert_eq!(cont.span_seconds(), backstep);
     }
 }
