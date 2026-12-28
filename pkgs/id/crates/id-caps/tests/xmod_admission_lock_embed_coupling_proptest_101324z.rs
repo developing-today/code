@@ -34,7 +34,7 @@ fn arb_direction() -> impl Strategy<Value = CouplingDirection> {
     prop_oneof![
         Just(CouplingDirection::HostToChild),
         Just(CouplingDirection::ChildToHost),
-        Just(CouplingDirection::SharedWritable),
+        Just(CouplingDirection::Both),
     ]
 }
 
@@ -110,10 +110,10 @@ proptest! {
 
         if has_channel {
             prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
-            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected Union disclosure");
         } else {
             prop_assert_eq!(eval.kind, EmbedKind::ViewportOnly);
-            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }));
+            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate disclosure");
         }
 
         let expect_warning = has_channel && direction.carries_host_data() && child_has_egress;
@@ -149,19 +149,28 @@ proptest! {
         let expect_admitted = host_certified && child_certified && waive_custom;
         prop_assert_eq!(eval.admitted(), expect_admitted);
         if !host_certified {
-            prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
-                side: "host".to_owned(),
-            }));
+            prop_assert!(
+                eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
+                    side: "host".to_owned(),
+                }),
+                "expected UncertifiedScan refusal for host"
+            );
         }
         if !child_certified {
-            prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
-                side: "child".to_owned(),
-            }));
+            prop_assert!(
+                eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
+                    side: "child".to_owned(),
+                }),
+                "expected UncertifiedScan refusal for child"
+            );
         }
         if !waive_custom {
-            prop_assert!(eval.refusals.contains(&EmbedRefusal::UnannotatedProviders {
-                names: BTreeSet::from([custom_cap]),
-            }));
+            prop_assert!(
+                eval.refusals.contains(&EmbedRefusal::UnannotatedProviders {
+                    names: BTreeSet::from([custom_cap]),
+                }),
+                "expected UnannotatedProviders refusal"
+            );
         }
     }
 
