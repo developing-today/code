@@ -15,7 +15,7 @@ use id_core::graph::journal::{
     CheckpointTrustPolicy, JournalCheckpoint, JournalCheckpointPolicy, JournalEntry,
     JournalGenesis, JournalMode, JournalPayload, JournalScope, OpenedJournalCheckpoint,
     OpenedJournalEntry, OpenedJournalGenesis, WitnessAttestation, WriterSetSpec,
-    advance_chain_acc, genesis_chain_acc, witness_preimage,
+    advance_chain_acc, genesis_chain_acc,
 };
 use id_core::graph::journal_handover::{
     HandoverError, HandoverId, JOURNAL_HANDOVER_WIRE_VERSION, PrefixPrunePayload,
@@ -25,6 +25,18 @@ use id_core::graph::journal_handover::{
 };
 use id_core::id_shape::{ContentId, DIGEST_BYTES, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
+
+/// Witness-attestation preimage, reconstructed test-side: production keeps
+/// `witness_preimage` `pub(crate)` (graph/journal.rs internal helpers), so
+/// this suite rebuilds the wire preimage from the published domain separator
+/// (`WITNESS_ATTESTATION_DOMAIN` in graph/journal.rs) and the checkpoint's
+/// public `attestation_digest`.
+fn witness_preimage(checkpoint_digest: &[u8; DIGEST_BYTES]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(b"id/journal-witness/v1\0".len() + DIGEST_BYTES);
+    out.extend_from_slice(b"id/journal-witness/v1\0");
+    out.extend_from_slice(checkpoint_digest);
+    out
+}
 
 fn key_from_seed(seed: u8) -> SigningKey {
     let mut bytes = [0u8; 32];
