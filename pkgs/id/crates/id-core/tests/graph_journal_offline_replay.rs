@@ -104,8 +104,8 @@ fn strict_chain_fold_is_order_invariant_and_ignores_unauthorized_writers()
     assert_eq!(forward.applied_entries.len(), 2);
     assert_eq!(forward.status, reversed.status);
 
-    let acc1 = advance_chain_acc(&genesis_chain_acc(&genesis.id), 1, &e1.id);
-    let acc2 = advance_chain_acc(&acc1, 2, &e2.id);
+    let acc1 = advance_chain_acc(&genesis_chain_acc(&genesis.id), &e1.id);
+    let acc2 = advance_chain_acc(&acc1, &e2.id);
     assert_eq!(
         forward.status,
         JournalStatus::Clean {
@@ -172,8 +172,8 @@ fn strict_chain_rejects_rollback_below_local_high_water_and_round_trips_cbor()
 
     let e1 = sign_entry(&genesis, &writer, 1, genesis.id, "one")?;
     let e2 = sign_entry(&genesis, &writer, 2, e1.id, "two")?;
-    let acc1 = advance_chain_acc(&genesis_chain_acc(&genesis.id), 1, &e1.id);
-    let acc2 = advance_chain_acc(&acc1, 2, &e2.id);
+    let acc1 = advance_chain_acc(&genesis_chain_acc(&genesis.id), &e1.id);
+    let acc2 = advance_chain_acc(&acc1, &e2.id);
 
     let hw = JournalHighWater {
         seq: 2,
