@@ -213,3 +213,15 @@ timers and scope identifiers only and supply no authorization.
 
 Independent wallet stores require a shared authority for cross-device
 limits. Standalone hosts still supply their own `escalationState`.
+
+## Check the Android reader across runtimes
+
+On Fleet with Gradle, JDK 17, Android SDK 35 and Node 24, run
+`bash test/android/reader-wire.sh` in `pkgs/id-explorer`. This runs
+the Launchpad debug unit tests before using the compiled
+Android admission and sheet classes and the JSON library from Gradle.
+The private test reader hands off its ticket, guest bytes and permission
+message. The Java fixture selects a one-use limit. The reader verifies
+the signed grant and the resulting balance for limits on either side
+of the purchase amount. This checks the protocol. WebView dispatch
+and a physical touch still require a device check.

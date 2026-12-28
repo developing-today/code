@@ -10,6 +10,7 @@ import { appGenesis } from "../src/payments/app-admission.mjs";
 import { verifies } from "../src/payments/signing.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { execFileSync } from "node:child_process";
 import { fixture } from "./connected-listing-fixture.mjs";
 import { identityFixture } from "./release-identity-fixture.mjs";
 import { owner } from "./release-fixture.mjs";
@@ -521,7 +522,7 @@ async function walletPlayer(t, { display, read = false, later = false, duration 
   t.after(player.disconnect);
   const step = { op: "touch", participant: 1, text: "shop" };
   const run = overrides => player.run({ actions: [step, step, { op: "effects" }, { op: "records" }], ...overrides });
-  return { ...f, run, prompts, signed, asks, records, balance: async () => (await f.ledger.account(f.user.id)).available };
+  return { ...f, bytes, run, prompts, signed, asks, records, balance: async () => (await f.ledger.account(f.user.id)).available };
 }
 
 test("#32570 one-run approvals pay through the private Worker without another permission prompt", async t => {
@@ -580,14 +581,14 @@ test("#32571 a connected reader can issue a mid-run receipt for its separately i
   assert.equal(await f.balance(), "27");
 });
 
-test("#32571 an admitted Android reader hands off a real mid-run charge through its dedicated port",
-  { timeout: 15000 }, async t => {
+for (const cap of ["3", "2"]) {
+  test(`#32571 Android reader honors a ${cap}-unit cap on a three-unit charge`, { timeout: 15000 }, async t => {
     const win = new EventTarget();
     win.top = win;
     win.location = new URL("https://appassets.androidplatform.net/try/player/?app=arcade&offline=1");
     const surface = { ownerDocument: { defaultView: win, body: { contains: el => el === surface } },
       style: { opacity: "1" }, inert: false, isConnected: true };
-    let attached, shown;
+    let attached, shown, reply;
     const display = { kind: "android", surface, attach(ticket, lifetime) {
       attached = ticket;
       assert.ok(!lifetime.aborted);
@@ -595,9 +596,15 @@ test("#32571 an admitted Android reader hands off a real mid-run charge through 
       t.after(() => port2.close());
       port2.onmessage = event => {
         shown = JSON.parse(event.data);
-        port2.postMessage(JSON.stringify({ id: shown.id, choices: [
-          { action: "once", caps: { per_tx: "3", total: "3" } },
-        ] }));
+        const compiled = process.env.ID_ANDROID_READER_CLASSPATH;
+        // The optional Fleet run uses the same Java admission and prompt
+        // classes Gradle just built. Only the WebView and touch are simulated.
+        reply = compiled ? JSON.parse(execFileSync("java", ["-cp", compiled,
+          "today.developing.id.launchpad.ReaderWire"], { timeout: 5000, encoding: "utf8",
+          input: JSON.stringify({ ticket, page: win.location.href, marker: "id.permissions/v1/" + ticket.nonce,
+            wasm: Buffer.from(f.bytes).toString("base64"), wire: event.data, cap }) })) :
+          { id: shown.id, choices: [{ action: "once", caps: { per_tx: cap, total: cap } }] };
+        port2.postMessage(JSON.stringify(reply));
       };
       win.receiver({ data: "id.permissions/v1/" + ticket.nonce, ports: [port1], source: null, isTrusted: true });
     } };
@@ -608,14 +615,21 @@ test("#32571 an admitted Android reader hands off a real mid-run charge through 
     const f = await walletPlayer(t, { later: true, display });
     assert.equal(attached, undefined);
     const result = await f.run();
-    assert.ok(result.ok, result.reason);
+    assert.equal(result.ok, cap === "3", result.reason);
     assert.equal(attached.slug, "arcade");
     assert.equal(shown.app, attached.app);
     assert.equal(shown.publisher, attached.publisher);
     assert.equal(shown.buildSha256, attached.buildSha256);
     assert.equal(shown.requests.length, 1);
     assert.equal(shown.later[0].payment.op, "currency.charge");
-    assert.equal(await f.balance(), "27");
+    assert.equal(reply.id, shown.id);
+    assert.deepEqual(reply.choices[0].caps, { per_tx: cap, total: cap });
+    assert.equal(await f.balance(), cap === "3" ? "27" : "30");
     assert.equal(f.records.length, 1);
+    const { link } = JSON.parse(new TextDecoder().decode(f.records[0].bytes));
+    assert.equal(await verifies(f.user.id, link.signature, "grant", link.grant), true);
+    assert.equal(link.grant.per_tx, cap);
+    assert.equal(link.grant.total, cap);
     assert.equal(surface.inert, false);
   });
+}
