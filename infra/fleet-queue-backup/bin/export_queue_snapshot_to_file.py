@@ -13,7 +13,7 @@ import sqlite3
 import fq_common
 
 
-def verify(path, counts, exported_at, scratch):
+def verify(path, counts, exported_at, scratch, *, meta_table=fq_common.META_TABLE):
     with sqlite3.connect(scratch) as db:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA trusted_schema = OFF")
@@ -46,8 +46,22 @@ def verify(path, counts, exported_at, scratch):
             raise RuntimeError("scratch restore did not match the emitted manifest")
 
 
-def snapshot(source, output, exported_at):
-    dump, counts, _ = fq_common.build_dump(source, exported_at)
+def snapshot(source, output, exported_at, *, retired_source_id=None):
+    if retired_source_id is None:
+        dump, counts, _ = fq_common.build_dump(source, exported_at)
+        meta_table = fq_common.META_TABLE
+    else:
+        dump, counts, _ = fq_common.build_dump(
+            source, exported_at, retired_archive=True
+        )
+        meta_table = fq_common.RETIRED_ARCHIVE_META_TABLE
+        if (
+            fq_common.META_TABLE not in counts
+            or sum(name.startswith("__turso_internal_seq_") for name in counts) < 2
+        ):
+            raise RuntimeError(
+                "expected retired provenance and legacy sequence tables are absent"
+            )
     required = {"tasks", "leases", "events"}
     if not required.issubset(counts) or counts["tasks"] == 0:
         raise RuntimeError("incomplete Fleet queue snapshot")
@@ -63,7 +77,7 @@ def snapshot(source, output, exported_at):
     del dump
     scratch = output / "restore.sqlite3"
     try:
-        verify(archive, counts, exported_at, scratch)
+        verify(archive, counts, exported_at, scratch, meta_table=meta_table)
     finally:
         scratch.unlink(missing_ok=True)
     with archive.open("rb") as f:
@@ -77,6 +91,13 @@ def snapshot(source, output, exported_at):
         "sha256": sha256,
         "tables": counts,
     }
+    if retired_source_id is not None:
+        record.update(
+            source="fleet-queue-backup",
+            source_database_id=retired_source_id,
+            archive_scope="retired-d1",
+            restore_meta_table=meta_table,
+        )
     with (output / "verified.json").open("x", encoding="utf-8") as f:
         json.dump(record, f, sort_keys=True)
         f.write("\n")
