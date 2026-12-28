@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
+import { verifyPublicConversion } from "../src/payments/public-conversion.mjs";
 import test from "node:test";
 import { getGraphBlobRange } from "../src/graph.mjs";
 import { resolveName } from "../src/graph-names.mjs";
@@ -171,7 +172,7 @@ async function fixture(t) {
     };
   }
   return { owner, buyer, ledger, currency, exchange, decisions, desk, registry, admit, signed, service,
-    trace, confirm, reverse, deadline: offset => { now = issued.at + windowMs + offset; } };
+    trace, confirm, reverse, object, resolve, deadline: offset => { now = issued.at + windowMs + offset; } };
 }
 
 test("oracle: the last reversible instant admits chargeback and excludes the owner's exchange", async t => {
@@ -280,4 +281,34 @@ test("#32915 a provider stop beats the owner's exchange after the method window"
   assert.equal((await ledger.account(buyer.id)).available, amount);
   assert.equal((await ledger.account("escrow")).held, "0");
   assert.equal((await currency.account("issuance")).available, "0");
+});
+
+test("public evidence binds purchased issuance, exact conversion and the opposing release", async t => {
+  const { ledger, currency, exchange, deadline, trace, signed, admit, service, object, resolve } = await fixture(t);
+  const source = (await trace()).byPurchase(purchase_id);
+  deadline(0);
+  const order = await admit(await signed("pair"));
+  await exchange.settle(order);
+  await ledger.checkpoint();
+  await currency.checkpoint();
+  const entries = async book => (await book.log(0, 100)).filter(e => e.record.state === "settled")
+    .map(e => e.record.tx_id);
+  const takes = await entries(ledger), gives = await entries(currency);
+  const inputs = {
+    policy: service.policy, issuance: source.tx_id, conversion: takes.at(-1), release: gives.at(-1),
+    resolveName: async path => (await resolve(path)).binding,
+    readBlob: async id => (await object(id)).bytes,
+    lookup: (name, tx) => (name === unit ? ledger : currency).verify(tx),
+  };
+  const report = await verifyPublicConversion(inputs);
+  assert.equal(report.verified, true, JSON.stringify(report));
+  assert.equal(report.pair, "verified");
+  assert.equal((await verifyPublicConversion({ ...inputs, release: gives[0] })).pair, "broken");
+  assert.equal((await verifyPublicConversion({ ...inputs, conversion: takes[0] })).pair, "broken");
+  assert.equal((await verifyPublicConversion({ ...inputs, policy: { ...service.policy } })).verified, false);
+  const unavailable = await verifyPublicConversion({ ...inputs, lookup: (name, tx) =>
+    name === trueUnit ? null : inputs.lookup(name, tx) });
+  assert.equal(unavailable.pair, "missing");
+  assert.equal(unavailable.conversion.verified, true);
+  assert.equal(unavailable.release.verified, false);
 });
