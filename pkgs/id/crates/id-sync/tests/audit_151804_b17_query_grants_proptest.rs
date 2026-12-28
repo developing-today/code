@@ -86,7 +86,7 @@ proptest! {
 
         let path = verify_chain(&q, &[g1, g2], issued_at).unwrap();
         prop_assert_eq!(path.depth(), 2);
-        prop_assert_eq!(path.relays, vec![r1_id, r2_id]);
+        prop_assert_eq!(&path.relays, &vec![r1_id, r2_id]);
         prop_assert_eq!(path.holder, Some(responder));
         prop_assert!(path.visits(&r1_id));
         prop_assert!(path.visits(&r2_id));
