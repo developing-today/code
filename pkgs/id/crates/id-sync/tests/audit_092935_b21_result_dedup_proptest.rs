@@ -130,8 +130,8 @@ proptest! {
         for expected_att in 1..=attach_count {
             let att = coord.observe(req, resv_dup, expires_at, now);
             prop_assert_eq!(
-                att,
-                ShortCircuit::Attached {
+                &att,
+                &ShortCircuit::Attached {
                     reservation: resv_orig,
                     attachments: expected_att,
                 }
