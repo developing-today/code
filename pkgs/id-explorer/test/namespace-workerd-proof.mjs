@@ -77,6 +77,14 @@ async function fixture(t, federationConfig = null) {
           try {
             if (config && op.startsWith("fed-")) {
               const authority = this.accounts.namespaces;
+              if (op === "fed-publish") {
+                if (key.event.actor !== user.id) return Response.json({ refused: "session" });
+                const writer = new NamespaceDelegates(authority, {
+                  key: actor => actor === user.id ? actor.slice(2) : null, ceiling: () => "public",
+                  exists: (id, tier) => tier === "public" && quotes.some(q => q.id === id),
+                });
+                return Response.json(await writer.commit(key));
+              }
               if (op === "fed-export") {
                 const { namespace, sequence, previous, active } = key;
                 return Response.json(await registerLocal(authority, {
@@ -89,6 +97,40 @@ async function fixture(t, federationConfig = null) {
                 normalize, registry, pin: home => home === config.remote,
                 rank: candidates => [...candidates].reverse(),
               });
+              if (op === "fed-search") {
+                // The remote home published one signed binding before this
+                // fixture started. Never take the discovery rows or evidence
+                // from the browser. The mirror still needs live recognition.
+                const trust = {
+                  normalize, federation: mirrors, ceiling: () => "public", eligible: () => true,
+                  current: id => registry.current(id),
+                  exists: (id, tier) => tier === "public" && quotes.some(q => q.id === id),
+                  policy: () => digest(Uint8Array.of(20)),
+                  index(query) {
+                    const { namespace, name } = query;
+                    const row = authority.sql("SELECT id FROM namespace_actions WHERE namespace=? AND path=? ORDER BY rank DESC,seq DESC LIMIT 1",
+                      namespace, name)[0];
+                    if (row) return [{ namespace, path: name, binding: row.id }];
+                    const { signed, receipt, chain, id } = config.publication;
+                    const head = authority.sql("SELECT registration FROM namespace_mirrors WHERE namespace=? ORDER BY sequence DESC LIMIT 1", namespace)[0];
+                    return head && signed.event.namespace === namespace && signed.event.path === name ?
+                      [{ namespace, path: name, binding: id, registration: head.registration,
+                        record: { signed, receipt, chain } }] : [];
+                  },
+                  evidence(scope) {
+                    const item = quotes.find(q => q.id === scope.id);
+                    if (!item || scope.name !== "today") return null;
+                    return { ...scope, status: "verified", classification: "public", complete: true,
+                      retained: true, expires: Date.now() + 60000, file: item.file, bytes: Uint8Array.from(item.bytes),
+                      kind: "text", signature: null, executable: false, authority: scope.binding, provenance: scope.binding,
+                      custody: digest(Uint8Array.of(21)), verifier: digest(Uint8Array.of(22)),
+                      dependencies: [], effects: [], dynamic: [] };
+                  },
+                };
+                const search = new NamespaceSearch(authority, { ...trust, signals: new NamespaceSignals(authority, trust),
+                  mirrors: new MirrorSignals(mirrors, registry, trust) });
+                return Response.json(await search.resolveIn(key.reference, key.query, user.id));
+              }
               if (op === "fed-ranked") {
                 const trust = { normalize, ceiling: () => "public", eligible: () => true, exists: () => false };
                 const local = new NamespaceSignals(authority, trust), foreign = new MirrorSignals(mirrors, registry, trust);
@@ -382,15 +424,25 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   const operators = await Promise.all(keys.map(async key =>
     Buffer.from(await crypto.subtle.exportKey("raw", key.publicKey)).toString("hex")));
   const away = await fixture(t, { registry, operators });
-  const publisher = await signIn(await away.restart());
+  const signer = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const publisher = await signIn(await away.restart(), signer);
   const foreign = await away.send(publisher, "Delta");
   const remote = foreign.claim.event.home;
-  const local = await fixture(t, { registry, operators, remote });
+  const write = (pair, session, root, item) => signNamespaceAction(pair.privateKey, {
+    schema: "id.namespace.action/v1", namespace: root.id, owner: session.actor, actor: session.actor,
+    era: root.receipt, grant: null, at: Date.now(), nonce: crypto.randomUUID(), operation: "publish",
+    path: "today", version: "", target: item.id,
+  });
+  const publication = await away.send(publisher, await write(signer, publisher, foreign, quotes[0]), "fed-publish");
+  assert.equal(publication.event.target, quotes[0].id);
+  const local = await fixture(t, { registry, operators, remote, publication });
   const actor = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const owner = await signIn(await local.restart(), actor);
   const native = await local.send(owner, "ＤＥＬＴＡ");
   assert.notEqual(native.claim.event.home, remote);
   assert.notEqual(native.id, foreign.id);
+  const localWrite = await local.send(owner, await write(actor, owner, native, quotes[1]), "fed-publish");
+  assert.equal(localWrite.event.target, quotes[1].id);
   const update = async previous => {
     const entry = await away.send(publisher, { namespace: foreign.id,
       active: !previous, sequence: previous ? 2 : 1, previous }, "fed-export");
@@ -402,6 +454,14 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   assert.deepEqual((await local.send(owner, "Delta", "fed-discover")).map(x => x.id), [admitted.id]);
   await local.restart();
   const match = { raw: "delta", home: remote };
+  const lookup = (reference, kind = "text") => local.send(owner, { reference, query: { name: "today", kind } }, "fed-search");
+  const answer = await lookup("Ｄｅｌｔａ@" + remote);
+  assert.equal(answer.winner.binding, publication.id);
+  assert.equal(answer.winner.target, quotes[0].id);
+  assert.equal(answer.trace.scope.registration, admitted.id);
+  assert.equal(answer.trace.scope.proof, foreign.receipt);
+  assert.equal((await lookup("Delta")).winner.binding, localWrite.id);
+  assert.equal((await lookup(match, "image")).winner, null);
   assert.equal((await local.send(owner, match, "fed-resolve")).namespace, foreign.id);
   assert.equal((await local.send(owner, "Delta", "fed-resolve")).namespace, native.id);
   const ranked = await local.send(owner, "delta", "fed-global");
@@ -437,9 +497,11 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   await local.restart();
   for (const key of [match, foreign.id]) assert.equal(await local.send(owner, key, "fed-resolve"), null);
   assert.equal(await local.send(owner, foreign.id, "fed-facts"), null);
+  assert.equal(await lookup(match), null);
+  assert.equal((await lookup("Delta")).winner.target, quotes[1].id);
   assert.deepEqual(await local.send(owner, "delta", "fed-discover"), []);
   assert.deepEqual((await local.send(owner, "delta", "fed-global")).map(row => row.namespace), [native.id]);
   await forge();
   t.diagnostic(JSON.stringify({ homes: 2, operators: 2, collisionCandidates: 2, restarts: 2,
-    refusedGroupWrites: 2, afterWithdrawal: 1 }));
+    typedBindings: 2, refusedGroupWrites: 2, afterWithdrawal: 1 }));
 });
