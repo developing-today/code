@@ -94,7 +94,10 @@ fn concurrent_branches_return_sorted_deduped_maximal_set() {
 
     // Both branches are maximal; duplicate inputs and dominated root h(1) are pruned.
     assert_eq!(index.frontier(&[h(4)], g).unwrap(), expected);
-    assert_eq!(index.frontier(&[h(3), h(2), h(2), h(1)], g).unwrap(), expected);
+    assert_eq!(
+        index.frontier(&[h(3), h(2), h(2), h(1)], g).unwrap(),
+        expected
+    );
 }
 
 #[test]

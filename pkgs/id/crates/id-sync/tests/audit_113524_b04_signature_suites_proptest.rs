@@ -48,19 +48,37 @@ fn build_body_entries(
 ) -> Vec<(Value, Value)> {
     let mut entries = vec![
         (Value::Text("suite".to_owned()), suite),
-        (Value::Text("key_id".to_owned()), Value::Text(key_id.to_owned())),
-        (Value::Text("event_id".to_owned()), Value::Bytes(event_id.to_vec())),
-        (Value::Text("object_id".to_owned()), Value::Bytes(object_id.to_vec())),
+        (
+            Value::Text("key_id".to_owned()),
+            Value::Text(key_id.to_owned()),
+        ),
+        (
+            Value::Text("event_id".to_owned()),
+            Value::Bytes(event_id.to_vec()),
+        ),
+        (
+            Value::Text("object_id".to_owned()),
+            Value::Bytes(object_id.to_vec()),
+        ),
         (Value::Text("issued_at".to_owned()), Value::UInt(issued_at)),
         (
             Value::Text("payload_digest".to_owned()),
             Value::Bytes(payload_digest.to_vec()),
         ),
-        (Value::Text("payload_len".to_owned()), Value::UInt(payload_len)),
-        (Value::Text("scope".to_owned()), Value::Text(scope.to_owned())),
+        (
+            Value::Text("payload_len".to_owned()),
+            Value::UInt(payload_len),
+        ),
+        (
+            Value::Text("scope".to_owned()),
+            Value::Text(scope.to_owned()),
+        ),
     ];
     if let Some(sid) = signer_id {
-        entries.push((Value::Text("signer_id".to_owned()), Value::Text(sid.to_owned())));
+        entries.push((
+            Value::Text("signer_id".to_owned()),
+            Value::Text(sid.to_owned()),
+        ));
     }
     if let Some(seq) = sequence {
         entries.push((Value::Text("sequence".to_owned()), Value::UInt(seq)));
