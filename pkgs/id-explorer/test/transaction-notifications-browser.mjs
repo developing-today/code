@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { signControl } from "../src/namespace-control-signatures.mjs";
 import { transactionFixture } from "./transaction-fixture.mjs";
 
 test("#32438 #32561 ID and PM deliver scoped transaction notices with per-wallet settings", async t => {
@@ -17,7 +18,8 @@ test("#32438 #32561 ID and PM deliver scoped transaction notices with per-wallet
   t.after(() => browser.close());
   const context = await browser.newContext({ hasTouch: true, viewport: { width: 375, height: 812 } });
   const errors = [], opened = [];
-  async function surface(app, user, broken = false) {
+  let approvals = 0;
+  async function surface(app, user, broken = false, shared = false) {
     const page = await context.newPage();
     const site = "https://" + app + ".test";
     page.setDefaultTimeout(7000);
@@ -45,18 +47,28 @@ test("#32438 #32561 ID and PM deliver scoped transaction notices with per-wallet
       assert.equal(row.destination, "transaction");
       opened.push(row.tx_id);
     });
+    const scope = await send(user, "principal");
+    if (shared) await page.exposeBinding("approve", async ({ frame }, command) => {
+      assert.equal(frame.url(), site + "/account");
+      assert.equal(command.operation, "set-transaction-notifications");
+      assert.equal(command.actor, user.actor);
+      assert.equal(command.data.wallet, user.id);
+      ++approvals;
+      return signControl(user.key, command);
+    });
     await page.goto(site + "/account");
-    await page.evaluate(async ({ app, actor, wallet, broken }) => {
+    await page.evaluate(async ({ app, actor, wallet, broken, scope }) => {
       const { mountAccountReview } = await import("/view.mjs");
       const controller = new AbortController();
-      const host = { principal: () => ({ actor }), call: window.inbox,
+      const host = { principal: () => ({ actor, ...scope }), call: window.inbox,
+        ...(window.approve && { sign: event => window.approve(event) }),
         open: row => window.showTransaction(row), transactions: {
           user: wallet, label: "Private wallet",
           ...(broken && { store: { read: async () => { throw Error("unavailable"); } } }),
         } };
       window.retire = () => controller.abort();
       await mountAccountReview(document.querySelector("main"), { app, host, signal: controller.signal });
-    }, { app, actor: user.actor, wallet: user.id, broken });
+    }, { app, actor: user.actor, wallet: user.id, broken, scope });
     return page;
   }
   const button = (p, name) => p.getByRole("button", { name, exact: true });
@@ -120,6 +132,37 @@ test("#32438 #32561 ID and PM deliver scoped transaction notices with per-wallet
   const broken = await surface("id", seller, true);
   assert.equal(await cards(broken).count(), 0);
   await broken.getByText("Could not refresh transaction notices.").waitFor();
+  // The first signed panel preserves a local opt-out. A deliberate save
+  // shares it across separate ID and PM origins, even after a restart.
+  const sharedID = await surface("id", payer, false, true);
+  const sharedPM = await surface("pm", payer, false, true);
+  assert.equal(await cards(sharedID).count(), 0);
+  assert.equal(await cards(sharedPM).count(), 4);
+  assert.equal(approvals, 0);
+  const save = "Sign and save preferences";
+  await tap(sharedID, "Transaction settings");
+  await tap(sharedPM, "Transaction settings");
+  await tap(sharedID, save);
+  await sharedID.getByText("Preferences saved.").waitFor();
+  assert.equal(approvals, 1);
+  await sharedPM.getByLabel("Failures only").check();
+  await tap(sharedPM, save);
+  await sharedPM.getByText(/Could not confirm the save/).waitFor();
+  assert.equal(approvals, 1);
+  await tap(sharedPM, "Reload preferences");
+  const enabled = sharedPM.getByLabel("Enable transaction notifications");
+  await enabled.waitFor();
+  assert.equal(await enabled.isChecked(), false);
+  await enabled.check();
+  await sharedPM.getByLabel("Failures only").check();
+  await tap(sharedPM, save);
+  await sharedPM.getByText("Preferences saved.").waitFor();
+  assert.equal(approvals, 2);
+  await f.restart();
+  await tap(sharedID, "Back to inbox");
+  await expectOnly(sharedID, failed);
+  await tap(sharedPM, "Back to inbox");
+  await expectOnly(sharedPM, failed);
   assert.equal(await queue(), before);
   await pm.evaluate(() => window.retire());
   assert.equal(await pm.locator("main").innerText(), "");

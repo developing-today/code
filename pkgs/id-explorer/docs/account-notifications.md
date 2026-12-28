@@ -156,8 +156,10 @@ recipient, active root wallet, private clearance and current per-item
 access. A selection never gives access to another wallet's notices.
 
 To enable presentation in ID and PM, supply `host.transactions` with
-the authenticated wallet as `user`, optional display label and optional
-preference store described in [transaction notifications](transaction-notifications.md).
+the authenticated wallet as `user` and an optional display label. The
+account signer enables [shared signed preferences](transaction-notifications.md).
+Without a signer, the harness keeps its local device controls. A custom
+preference store remains available for independent trusted hosts.
 The host's `open` receives only the authorized reference, transaction
 ID, unit and outcome alongside ordinary notice metadata. Recheck
 access on that destination independently. The host owns cancellation
