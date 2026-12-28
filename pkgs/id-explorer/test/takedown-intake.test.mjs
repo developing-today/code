@@ -35,7 +35,9 @@ async function fixture(t) {
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { PublisherAccounts } from "./src/identity.mjs";
       import { TakedownIntake } from "./src/takedown-intake.mjs";
-      import { digest } from "./graph/pack.mjs";
+      import { TakedownPolicy } from "./src/takedown-policy.mjs";
+      import { descriptor, digest, unpack } from "./graph/pack.mjs";
+      import { loadBatch } from "./graph/batch.mjs";
       const proof = n => digest(Uint8Array.of(n));
       export class CatalogFixture {
         constructor(state) {
@@ -46,6 +48,7 @@ async function fixture(t) {
             operator: id => id === "${operator}" && !this.demoted,
             ceiling: () => this.restricted ? "internal" : "private",
             goodStanding: () => !this.badStanding,
+            pervasive: () => this.pervasive ? proof(66) : null,
             subject: target => target.id !== proof(99) &&
               { ...target, proof: proof(3), classification: target.id === proof(7) ? "private" : "public" },
             evidence: item => item.id !== proof(99) && {
@@ -59,6 +62,7 @@ async function fixture(t) {
                 basis: ref?.id, credible: event.data.reason !== "unassessed" };
             },
           });
+          this.policy = new TakedownPolicy(this.accounts.namespaces);
         }
         async fetch(request) {
           const path = new URL(request.url).pathname;
@@ -95,6 +99,9 @@ async function fixture(t) {
               this.accounts.links.choose(session.sessionHash, session.root, "${operator}");
             }
             if (interrupt === "standing") this.badStanding = true;
+            if (interrupt === "demote") this.demoted = true;
+            if (interrupt === "scope") this.pervasive = false;
+            if (interrupt === "ceiling") this.restricted = true;
           };
           if (interrupt) authority.attestAction = async (...args) => {
             const result = await original.call(authority, ...args);
@@ -107,11 +114,44 @@ async function fixture(t) {
             else if (op === "queue") return Response.json(await this.intake.queue(request, value));
             else if (op === "reports") return Response.json(await this.intake.reports(request, value.id, value.page));
             else if (op === "file") return Response.json(await this.intake.file(request, value));
+            else if (op === "decide") return Response.json(await this.intake.decide(request, value));
+            else if (op === "history") return Response.json(await this.intake.decisions(request, value.id, value.page));
+            else if (op === "pervasive") this.pervasive = value;
+            else if (op === "inspect") return Response.json(this.policy.inspect(value));
+            else if (op === "rank") {
+              const { namespace } = value;
+              const row = { ...value, kind: "record", name: "notes", version: "1", created: 1, era: proof(9),
+                signals: { home: "a".repeat(64), asOf: 1, era: proof(9), namespace, canonical: false,
+                  classification: "public", claimClass: "standard" } };
+              return Response.json(this.policy.rank({ namespace, name: "notes" }, [row],
+                { asOf: 1, mode: "live", admit: () => true }));
+            } else if (op === "bytes") return Response.json(await this.bytes());
             return Response.json({});
           } catch (error) {
             if (error.message !== "takedown-intake-refused") throw error;
             return Response.json({ refused: true });
           } finally { authority.attestAction = original; }
+        }
+        async bytes() {
+          const files = [5, 6].map(id => ({ kind: "file", format: "bytes", size: 1, label: "item " + id,
+            hash: proof(id), sources: [] }));
+          const objects = new Map(files.map(file => [descriptor(file), file]));
+          const blobs = new Map(files.map((file, i) => [file.hash, Uint8Array.of(i + 5)]));
+          const link = { kind: "link", from: descriptor(files[0]), to: descriptor(files[1]), relation: "next", note: "" };
+          const property = { kind: "property", subject: descriptor(link), key: "label", value: "next" };
+          for (const item of [link, property]) objects.set(descriptor(item), item);
+          const packed = unpack(this.policy.pack({ objects, blobs }, true));
+          const items = files.map((file, i) => ({ id: "i" + i, priority: "soon", args: { ref: descriptor(file) } }));
+          const policy = "catalog", authorize = () => true, reads = [];
+          const result = await loadBatch({ items, store: new Map(), policy, authorize,
+            send: body => this.policy.batch(body, { policy, authorize, resolve: args => ({
+              status: "ok", object: args.ref, file: objects.get(args.ref),
+            }), source: row => { reads.push(row.hash); return blobs.get(row.hash); } }),
+          });
+          const held = { eligible: true, safe: true, held: true, publishable: true, retracted: false };
+          return { packed: packed.objects.size, hashes: [...packed.blobs.keys()].sort(), reads,
+            statuses: result.items.map(item => item.status),
+            local: this.policy.local(descriptor(files[0]), held, files[0].hash) };
         }
       }
       export default {
@@ -291,4 +331,139 @@ test("workerd: generated filings match a per-matter union and maximum classifica
       [...model.values()]);
   }
   assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 48 });
+});
+
+const decision = (operator, filing, item, overrides = {}, envelope = {}) =>
+  submit(operator, { filing, item, state: "suspended", prior: null, rationale: "abusive-content",
+    reason: "private operator determination", ...overrides }, { operation: "decide-takedown", ...envelope });
+
+const named = a => [
+  { scope: "binding", id: proof(6), namespace: a.id },
+  { scope: "name", id: proof(8), namespace: a.id },
+  { scope: "namespace-resolution", id: a.id, namespace: a.id },
+];
+
+test("workerd: credible T4 annotates, explicit signed object suspension gates batch, pack and exact replay", async t => {
+  const { a, operator, send, restart } = await fixture(t);
+  const { id } = await send(a, "file", await submit(a, note(a, "T4")));
+  const lookup = { target: object.id };
+  const annotation = { scope: "object", state: "annotated", rationale: "abusive-content", label: "under takedown review" };
+  assert.deepEqual(await send(a, "inspect", lookup), {
+    resolution: "allow", withheld: false, eligible: true, takedowns: [annotation],
+  });
+  const allowed = await send(a, "bytes");
+  assert.equal(allowed.packed, 4);
+  assert.deepEqual(allowed.reads, [proof(5), proof(6)]);
+  const command = await decision(operator, id, 0, { rationale: "fraud-deception" });
+  const saved = await send(operator, "decide", command);
+  assert.ok(saved.id);
+  assert.deepEqual(await send(operator, "decide", command), saved);
+  await restart();
+  assert.deepEqual(await send(a, "inspect", lookup), {
+    resolution: "withhold-object", withheld: true, eligible: false,
+    takedowns: [{ scope: "object", state: "suspended", rationale: "fraud-deception" }],
+  });
+  assert.deepEqual(await send(a, "bytes"), {
+    packed: 1, hashes: [proof(6)], reads: [proof(6)], statuses: ["denied-by-classification", "ok"],
+    local: { eligible: true, held: true, safe: true, retracted: true, publishable: false },
+  });
+  const lift = await decision(operator, id, 0, { state: "clear", prior: saved.id, rationale: "not-substantiated" });
+  assert.ok((await send(operator, "decide", lift)).id);
+  assert.deepEqual(await send(a, "bytes"), allowed);
+  assert.deepEqual(await send(a, "history", { id }), { refused: true });
+  const { decisions } = await send(operator, "history", { id });
+  assert.deepEqual(decisions.map(row => row.signed), [command, lift]);
+  for (const row of decisions) {
+    assert.equal(row.operator, operator.actor);
+    assert.ok(await verifyActionReceipt(row.receipt, operator.home));
+    assert.ok(await verifyControl(operator.keys.publicKey, row.signed));
+    assert.equal(row.receipt.event.action, graphRecord({ schema: "id.takedown.operator/v1", signed: row.signed }).id);
+    assert.equal(row.receipt.event.chain, graphRecord({ schema: "id.takedown.assessment/v1", review: row.review }).id);
+  }
+});
+
+test("workerd: binding, name and owner namespace restrictions compose independently before ranking", async t => {
+  const { a, operator, send } = await fixture(t);
+  const { id } = await send(a, "file", await submit(a, note(a, "T3", named(a))));
+  const row = { target: object.id, namespace: a.id, binding: proof(6), nameId: proof(8) };
+  const ranked = await send(a, "rank", row);
+  assert.equal(ranked.winner.target, object.id);
+  assert.equal(ranked.trace.takedowns.length, 3);
+  const current = [];
+  for (const [item, action] of ["skip-binding", "unresolved-name", "unresolved-namespace"].entries()) {
+    const { id: prior } = await send(operator, "decide", await decision(operator, id, item));
+    assert.ok(prior);
+    current.push(prior);
+    assert.equal((await send(a, "inspect", row)).resolution, action);
+    assert.equal((await send(a, "rank", row)).winner, null);
+    assert.equal((await send(a, "inspect", { target: row.target })).eligible, true);
+    const alternate = { ...row, binding: proof(10), nameId: proof(11) };
+    assert.equal((await send(a, "inspect", alternate)).eligible, item !== 2);
+  }
+  const { decisions } = await send(operator, "history", { id });
+  assert.deepEqual(decisions.map(row => row.review.basis), ["ownership", "ownership", "ownership"]);
+  for (const item of [0, 2, 1]) {
+    assert.ok((await send(operator, "decide", await decision(operator, id, item, {
+      state: "clear", prior: current[item],
+    }))).id);
+    assert.equal((await send(a, "inspect", row)).eligible, item === 1);
+  }
+  assert.deepEqual((await send(a, "rank", row)).trace.takedowns, []);
+  assert.deepEqual(await send(a, "model"), { freezes: 0, count: 1 });
+});
+
+test("workerd: no foreign authority, unsigned rationale, stale scope proof or T4 namespace suspension", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const ns = [named(a)[2]], refused = { refused: true };
+  const { id } = await send(b, "file", await submit(b, note(b, "T1", ns)));
+  const apply = async (user, changes = {}, interrupt) =>
+    send(user, "decide", await decision(user, id, 0, changes), interrupt);
+  assert.deepEqual(await apply(operator), refused);
+  await send(operator, "pervasive", true);
+  const t4 = await send(b, "file", await submit(b, note(b, "T4", ns)));
+  assert.deepEqual(await send(operator, "decide", await decision(operator, t4.id, 0)), refused);
+  assert.deepEqual(await apply(a), refused);
+  for (const changes of [{ rationale: "unsupported" }, { reason: " " }, { state: "ban" },
+    { evidence: proof(66) }, { prior: proof(36) }, { item: 1 }, { filing: proof(90) }])
+    assert.deepEqual(await apply(operator, changes), refused);
+  const forged = await decision(operator, id, 0);
+  assert.deepEqual(await send(operator, "file", forged), refused);
+  assert.deepEqual(await send(operator, "decide", { ...forged, signature: "0".repeat(128) }), refused);
+  assert.deepEqual(await apply(operator, {}, "demote"), refused);
+  await send(operator, "demote", false);
+  assert.deepEqual(await apply(operator, {}, "scope"), refused);
+  assert.deepEqual((await send(operator, "history", { id })).decisions, []);
+  await send(operator, "pervasive", true);
+  assert.ok((await apply(operator)).id);
+  assert.deepEqual(await apply(operator, { state: "clear" }), refused);
+  const history = await send(operator, "history", { id });
+  assert.equal(history.decisions.length, 1);
+  assert.equal(history.decisions[0].review.basis, "pervasive");
+  assert.equal(history.decisions[0].review.evidence, proof(66));
+});
+
+test("workerd: competing operator commands, sealed cases and independent filings follow the active-set model", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const lookup = { target: proof(7) };
+  const file = async actor => send(actor, "file", await submit(actor, note(actor, "T1",
+    [{ ...object, id: lookup.target }], { reason: "unassessed" })));
+  const one = await file(a), two = await file(b);
+  assert.deepEqual((await send(a, "inspect", lookup)).takedowns, []);
+  assert.deepEqual(await send(operator, "decide", await decision(operator, one.id, 0), "ceiling"), { refused: true });
+  await send(operator, "restrict", false);
+  const active = new Map();
+  for (const { id } of [one, two]) {
+    const commands = await Promise.all(["misattribution", "impersonation"].map(rationale =>
+      decision(operator, id, 0, { rationale })));
+    const results = await Promise.all(commands.map(command => send(operator, "decide", command)));
+    const winners = results.filter(result => result.id);
+    assert.equal(winners.length, 1);
+    active.set(id, winners[0].id);
+  }
+  for (const [id, prior] of active) {
+    const signed = await decision(operator, id, 0, { state: "clear", prior });
+    assert.ok((await send(operator, "decide", signed)).id);
+    active.delete(id);
+    assert.equal((await send(a, "inspect", lookup)).withheld, active.size !== 0);
+  }
 });
