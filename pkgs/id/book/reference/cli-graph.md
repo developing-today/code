@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/graph.rs`, `pkgs/id/crates/id-cli/src/commands/graph_journal.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/src/graph/mod.rs` and `pkgs/id/crates/id-core/src/portable_graph.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 29 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, `journal` groups the journal maintenance subcommands, `fork` groups signed lineage operations, `document-fork` projects two signed note heads for review, and `document-merge` handles private signed decisions. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
+`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 30 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, `journal` groups the journal maintenance subcommands, `fork` groups signed lineage operations, `document-history` lists signed heads, `document-fork` projects two signed note heads for review, and `document-merge` handles private signed decisions. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
 
 The discipline is host-selected scope: a store represents one caller-authorized scope, and a graph plan can add descriptors within it but cannot select a store, read a file or fetch bytes. Only the host supplies paths to the separate transfer methods. Pure evaluation (`eval`, `snapshot`) needs no store at all.
 
@@ -17,10 +17,11 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `--store`  | `DIR`    | none    | Private graph collection directory. Commands other than pure evaluation use the directory named here. |
 | `--inline` | `BYTES`  | `4096`  | Inline payload threshold in bytes. Zero stores nonempty files in the bucket.                          |
 
-## The 29 commands
+## The 30 commands
 
 | Command                              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `document-history <DOC>`              | List every signed tip, parent, Explorer revision and recorded merge under the supplied authority. |
 | `document-fork <DOC> <LEFT> <RIGHT>` | Review a private document with the pinned editor. Requires `--note-owner`, `--editor-build` and `--authority`.                                                                                                                                                                                                                                                                                                                                         |
 | `document-merge <DOC> <LEFT> <RIGHT>` | Preview, confirm or verify a private signed Explorer decision from stdin. See the owner workflow below.                                                                                                                                                                                                                                                                                                                                               |
 | `fork --binding <ID> <ACTION>`       | Manage signed branches of one exact owner binding in this collection (`start`, `inspect`, `compare`, `create`, `update`, `merge`, `pin`, `follow`, `replay`). No operation rebinds a name.                                                                                                                                                                                                                                                             |
@@ -67,6 +68,36 @@ Failure shapes:
 - `unpack` with `--expect-pin` refuses a pack whose reference inventory does not match the pin; `--requested` refuses anything short of a full reply to the saved request.
 - To connect devices through the ID operator relay alone, add `--operator-relay` to both `offer` and `fetch`. This disables direct IP and public discovery. The receiver rejects any ticket containing another route. The flag conflicts with `--relay`. Omitting both uses direct addresses as before.
 - `fetch` requires a trusted ticket and the expected sender (`--from`). To require an exact selection, supply `--expect-pin` with the reference inventory ID from an independently approved `share` preview. A mismatch stops before connecting. A new signed name can change this pin even when the file bytes stay the same. The reference pin differs from a single file hash. It confers no execution rights.
+
+## Discover private document heads
+
+Start with a document descriptor and independent host approvals. The
+read-only history command opens the existing private store without a
+signing key. It lists current signed heads in ID order. No position in
+the list implies a preferred branch.
+
+```sh
+id graph --store "$PRIVATE_COLLECTION" document-history "$DOC" \
+  --note-owner "$NOTE_KEY" --editor-build "$EDITOR_BUILD" --authority "$GRANT"
+```
+
+The `revisions` map includes each head and its ancestors. Follow
+`parents` in their signed order. Use `object` for the corresponding
+Explorer revision, `snapshot` for its content digest and the map key
+for the signed note ID accepted by `document-fork`. A recorded merge
+also includes its decision, base, choices and signed changelog position.
+The `object` of a merge is its original catalog target. Its
+`checkpointObject` identifies the signed checkpoint when registered as
+a fresh fork base. On ordinary revisions the two IDs are identical.
+Use `document-merge --verify` with the original catalog record to
+recompute the editor result. History checks commitments and omits PM
+text, raw steps and participant lists.
+
+The single-grant history is bounded to 256 revisions, 512 signed batches
+and 16 MiB of batch evidence. Missing witnesses, omitted siblings and
+inconsistent merge history refuse the entire listing. The result covers
+the local store. Retain an independent trusted tip to detect rollback of
+the whole store or absence of a remote edit.
 
 ## Review a private document fork
 
