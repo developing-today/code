@@ -629,6 +629,37 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
             .0,
         saved
     );
+    // Detached readers must retain the intervening merge commitment and
+    // use the explicitly authorized opening on each side of that join.
+    use id_store::collab_graph::audit::{Pins, Recording};
+    for (opening, count) in [(&local, 1), (&later, 0)] {
+        let bundle = Recording::capture(&cold, opening, "private", Some(f.owner))?;
+        let recording = Recording::decode(&bundle.encode()?)?;
+        let (initial, bytes) =
+            cold.verified_snapshot(&f.doc, Some(&opening.initial_head), f.owner, "private")?;
+        let pins = Pins {
+            opening,
+            initial: &initial,
+            head: last.entry.checkpoint()?,
+            ceiling: "private",
+        };
+        assert_eq!(recording.bytes, bytes);
+        assert_eq!(recording.verify(pins, |_| false)?.len(), count);
+        assert!(
+            recording
+                .verify(
+                    Pins {
+                        head: first.entry.checkpoint()?,
+                        ..pins
+                    },
+                    |_| false
+                )
+                .is_err()
+        );
+        let mut bad = recording.clone();
+        bad.chain.remove(1);
+        assert!(bad.verify(pins, |_| false).is_err());
+    }
     drop(cold);
     let db = Database::open(&path)?;
     let tx = db.begin_write()?;
