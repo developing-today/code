@@ -287,7 +287,7 @@ proptest! {
         let expected_disclosed = (decl_fs || scan_fs) && offer_fs && (decl_http || scan_http) && offer_http;
 
         if expected_disclosed {
-            prop_assert_eq!(report.disclosures, vec![CompoundDisclosure::ScopedFsPlusHttp]);
+            prop_assert_eq!(report.disclosures.clone(), vec![CompoundDisclosure::ScopedFsPlusHttp]);
             prop_assert_eq!(
                 report.disclosures[0].code(),
                 "compound.exfiltration.scoped_fs_plus_http"
