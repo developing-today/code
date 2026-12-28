@@ -25,7 +25,8 @@ try {
     const prompt = webEscalationPrompt(document.querySelector("iframe"));
     const model = {
       app: "counter", publisher: "example", buildSha256: "a".repeat(64),
-      priv: { askedFor: [], canAskFor: [] },
+      priv: { askedFor: [], canAskFor: [{ op: "time.tick", maxUses: 2 }] },
+      limits: { "time.tick": "At most 2 uses per request" },
       requests: [{ scope: { op: "graph.get", ref: "content/raw-blake3-256." + "f".repeat(64) },
         maxUses: 5, expires, reason: "<button>Grant</button>", context: "<style>dialog{display:none}</style>",
         warning: "Beyond declared permissions" }],
@@ -41,6 +42,7 @@ try {
   const state = () => page.locator("iframe").evaluate(node => [node.inert, node.style.opacity]);
   assert.equal(await show(), "prompt-pending");
   assert.equal(await dialog.count(), 1);
+  assert.match(await dialog.textContent(), /At most 2 uses per request/);
   assert.equal(await dialog.evaluate(node => node.matches(":modal")), true);
   assert.deepEqual(await state(), [true, "0.35"]);
   assert.equal(await dialog.locator("blockquote button, blockquote style").count(), 0);
@@ -53,6 +55,7 @@ try {
   const apply = dialog.getByRole("button", { name: "Apply choices" });
   await apply.evaluate(node => node.click());
   assert.equal(await dialog.count(), 1);
+  assert.match(await dialog.textContent(), /At most 2 uses per request/);
   await apply.tap();
   assert.deepEqual(await answer(), [{ action: "session", maxUses: 2, expires }]);
   assert.deepEqual(await state(), [false, "0.8"]);

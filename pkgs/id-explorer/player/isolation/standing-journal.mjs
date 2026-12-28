@@ -41,17 +41,23 @@ async function grantFrom(head, publicKey) {
   const { user, publisher, app, id, proof, lastUsed, uses } = head;
   const event = await unpack(publicKey, proof);
   const { buildSha256, admission, declared, selected, once, expires, decision, at, previous } = event;
+  const { limited } = event;
+  const narrowed = limited !== undefined;
+  if (narrowed) requireValid(limited && Object.getPrototypeOf(limited) === Object.prototype &&
+    Object.keys(limited).length > 0 && Object.entries(limited).every(([key, value]) =>
+      Array.isArray(selected) && selected.includes(key) && positive(value) &&
+      positive(declared?.bounds?.[key]?.maxUses) && value < declared.bounds[key].maxUses));
   requireValid(same(event, { schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256,
-    admission, declared, selected, once, expires, decision, at, previous }) &&
+    admission, declared, selected, once, expires, ...(narrowed && { limited }), decision, at, previous }) &&
     hash(buildSha256) && hash(admission) && (previous === null || hash(previous)) &&
     once === false && positive(at) && positive(expires) && positive(lastUsed) && positive(uses) &&
     at <= lastUsed && lastUsed < expires && Array.isArray(declared?.eligible) &&
     Array.isArray(declared.asked) && Array.isArray(selected) && selected.length > 0 &&
     selected.every((key, index) => typeof key === "string" && declared.eligible.includes(key) &&
       declared.asked.includes(key) && (index === 0 || selected[index - 1] < key)) &&
-    decision === (selected.length === declared.asked.length ? "grant" : "narrow") &&
+    decision === (!narrowed && selected.length === declared.asked.length ? "grant" : "narrow") &&
     await digest(proof.record) === id);
-  return { publisher, app, buildSha256, admission, declared, selected, once, expires,
+  return { publisher, app, buildSha256, admission, declared, selected, once, expires, limited,
     lastUsed, uses, id, proof };
 }
 

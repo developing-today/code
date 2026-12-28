@@ -83,6 +83,13 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
   // This set permits parsing a newly requested operation. Only the host
   // table can authorize each actual use. No guest-provided grant fields.
   const additional = new Set(), answered = new Set();
+  const limits = new Map(admission.limits);
+  function chargeScope(key) {
+    const bound = limits.get(key);
+    if (!bound) return;
+    check(bound.expires === undefined || Date.now() < bound.expires, "capability");
+    if (bound.maxUses !== undefined) check(bound.maxUses-- > 0, "capability");
+  }
   const known = key => allowed.has(key) || additional.has(key);
   const permission = request => request?.cap === "permission.request";
   function askHost(message) {
@@ -183,6 +190,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     const { id } = request;
     chargeEffects(1);
     const { ref } = request.args;
+    chargeScope(ref);
     if (additional.has(ref)) await authorize("begin", ref);
     const recorded = replay?.[events.length];
     if (rangeArgs(request.args)) {
@@ -240,6 +248,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
           // Only the recorded input sequence supplies time, never Date.now().
           check(known("time.tick") && intervals.includes(action.interval), "capability");
           spend("effects", 1);
+          chargeScope("time.tick");
           if (additional.has("time.tick")) {
             debit(256);
             progress(counters());
