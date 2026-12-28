@@ -188,15 +188,17 @@ proptest! {
     ) {
         let tally = run_async(async {
             let b = state_with(1, &[1], true);
-            let (left, right) = tokio::io::duplex(1 << 16);
-            let (_left_recv, mut left_send) = tokio::io::split(left);
+            let (mut left, right) = tokio::io::duplex(1 << 16);
             let (mut right_recv, mut right_send) = tokio::io::split(right);
             if send_empty_turn {
-                write_frame_to(&mut left_send, &[])
+                write_frame_to(&mut left, &[])
                     .await
                     .expect("write empty turn");
             }
-            drop(left_send);
+            // Drop the whole left stream: dropping only a split write
+            // half keeps the DuplexStream alive via the read half, so
+            // the answering side would never observe EOF.
+            drop(left);
             answer_exchange(&b, &mut right_recv, &mut right_send)
                 .await
                 .expect("empty turn or EOF must complete cleanly")
