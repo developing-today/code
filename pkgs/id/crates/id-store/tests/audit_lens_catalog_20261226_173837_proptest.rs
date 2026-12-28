@@ -262,7 +262,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("empty encode failed: {err:?}")))?;
         let decoded = LensCatalog::decode(&encoded)
             .map_err(|err| TestCaseError::fail(format!("empty decode failed: {err:?}")))?;
-        prop_assert_eq!(decoded, catalog);
+        prop_assert_eq!(&decoded, &catalog);
 
         let backend = ControlledBackend::default();
         backend.set_fail_read(fail_backend);
