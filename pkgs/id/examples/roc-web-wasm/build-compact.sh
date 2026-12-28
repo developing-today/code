@@ -1,16 +1,39 @@
 #!/usr/bin/env bash
-# Usage: build-compact.sh {drive-time|pet-feeding-calc|race-pace-splits|whiteboard}
-# Only first-party core apps with the dependency closures below.
+# Usage: build-compact.sh <app-id>
+# Accept exactly one of the core or game IDs in the case below. Each row
+# includes its transitive Roc packages so missing dependencies fail closed.
 set -euo pipefail
 if (( $# != 1 )); then
   printf 'Expected one compact app ID, got %s\n' "$*" >&2
   exit 2
 fi
 slug=$1
+source_dir=core
 case "$slug" in
-whiteboard) packages=() ;;
+fifteen-puzzle | whiteboard) packages=() ;;
+file-explorer) packages=(id-layout) ;;
 race-pace-splits) packages=(id-app-kit id-foundation id-utility-kit) ;;
 drive-time | pet-feeding-calc) packages=(id-app-kit id-foundation id-portions id-utility-kit) ;;
+boids-flock)
+  source_dir=game
+  packages=(id-rng)
+  ;;
+brass-lantern-if)
+  source_dir=game
+  packages=(id-brass-lantern)
+  ;;
+core-arena)
+  source_dir=game
+  packages=(id-foundation id-replay-overlay id-roguelike)
+  ;;
+dragon-inn-door)
+  source_dir=game
+  packages=(id-dragon-inn id-economy id-foundation id-json id-midway-kit id-rpg-core)
+  ;;
+fillomino)
+  source_dir=game
+  packages=()
+  ;;
 *)
   printf 'Unknown compact app ID: %s\n' "$slug" >&2
   exit 2
@@ -34,7 +57,7 @@ export ZIG_GLOBAL_CACHE_DIR="$tree/zig-cache"
 # parallel; never replace that host or reuse another app's Roc cache.
 web="$tree/examples/roc-web-wasm"
 app="$tree/apps/$slug"
-mkdir -p "$web/host" "$tree/examples/roc-world" "$app/core" "$app/web"
+mkdir -p "$web/host" "$tree/examples/roc-world" "$app/$source_dir" "$app/web"
 cp "$id/examples/roc-web-wasm/platform.roc" "$web/"
 cp "$id/examples/roc-web-wasm/host/"{build.zig,build.zig.zon} "$web/host/"
 cp -R "$id/examples/roc-web-wasm/host/src" "$web/host/"
@@ -43,7 +66,7 @@ for pkg in "${packages[@]}"; do
   mkdir -p "$tree/packages/$pkg"
   cp "$id/packages/$pkg/"*.roc "$tree/packages/$pkg/"
 done
-cp "$id/apps/$slug/core/"*.roc "$app/core/"
+cp "$id/apps/$slug/$source_dir/"*.roc "$app/$source_dir/"
 cp main.roc "$app/web/"
 
 (

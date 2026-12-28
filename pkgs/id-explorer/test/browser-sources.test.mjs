@@ -7,7 +7,9 @@ import test from "node:test";
 import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
 import { browserRebuild, browserSources } from "../scripts/browser-sources.mjs";
 
-const compactTools = ["drive-time", "pet-feeding-calc", "race-pace-splits", "whiteboard"];
+const compactGames = ["boids-flock", "brass-lantern-if", "core-arena", "dragon-inn-door", "fillomino"];
+const compactApps = [...compactGames, "drive-time", "fifteen-puzzle", "file-explorer",
+  "pet-feeding-calc", "race-pace-splits", "whiteboard"];
 const compactBuilder = "examples/roc-web-wasm/build-compact.sh";
 
 test("the browser review accepts only local, complete first-party package headers", async t => {
@@ -82,8 +84,13 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
       assert.equal(vendor.vendorRevision, row.vendorRevision);
     }
     if (id === "abyss-ledger") assert.ok(files.some(item => item.path === "scripts/build-midway.sh"));
-    if (compactTools.includes(id)) assert.ok(files.some(item => item.path === compactBuilder), id);
-    if (id === "rain-harvest-calc" || id === "launchpad" || compactTools.includes(id)) {
+    if (compactApps.includes(id)) {
+      assert.ok(files.some(item => item.path === compactBuilder), id);
+      assert.ok(!files.some(item => item.path === "scripts/build-midway.sh"), id);
+      const entry = compactGames.includes(id) ? "game/main.roc" : "core/main.roc";
+      assert.ok(files.some(item => item.path === prefix + entry), id);
+    }
+    if (id === "rain-harvest-calc" || id === "launchpad" || compactApps.includes(id)) {
       const linked = files.find(item => /\.review-host-[0-9a-f]{64}\.wasm$/.test(item.path));
       assert.ok(linked);
       assert.ok(!files.some(item => item.path === "examples/roc-web-wasm/targets/wasm32/host.wasm"));
@@ -105,7 +112,7 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
   console.log("Browser build inputs", JSON.stringify({ apps: rows.length, total, unique: objects.size, largest }));
 });
 
-for (const id of ["rain-harvest-calc", "launchpad", ...compactTools])
+for (const id of ["rain-harvest-calc", "launchpad", ...compactApps])
 test(id + " pins its private linked host to the final module digest and respects the execution ceiling", async t => {
   const root = await mkdtemp(join(tmpdir(), "source-review-linked-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -120,15 +127,17 @@ test(id + " pins its private linked host to the final module digest and respects
   const build = createHash("sha256").update(bytes).digest("hex");
   await put(output, bytes);
   await put(base + "/app.toml", '[app]\nid = "' + id + '"');
+  const [folder, exposed] = compactGames.includes(id) ? ["game", "Game"] : ["core", "App"];
   await put(base + "/web/main.roc",
-    'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc", core: "../core/main.roc" }');
-  await put(base + "/core/main.roc", "package [App] {}");
-  await put(base + "/core/App.roc", "value = 1");
+    'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc", ' +
+    folder + ': "../' + folder + '/main.roc" }');
+  await put(base + "/" + folder + "/main.roc", "package [" + exposed + "] {}");
+  await put(base + "/" + folder + "/" + exposed + ".roc", "value = 1");
   for (const name of ["platform.roc", "host/build.zig", "host/build.zig.zon",
     "host/src/host.zig", "host/src/roc_platform_abi.zig"]) await put(web + "/" + name, name);
   for (const name of [base + "/web/build.sh", "nix/roc-version", "examples/roc-toolchain.sh",
     "examples/wasm-size-budget.sh", "examples/wasm-size-budgets.txt"]) await put(name, name);
-  if (compactTools.includes(id)) {
+  if (compactApps.includes(id)) {
     await put(base + "/web/build.sh", "exec bash ../../../" + compactBuilder + " " + id);
     await put(compactBuilder, "compact host build");
   }
@@ -154,9 +163,12 @@ test(id + " pins its private linked host to the final module digest and respects
     source: reviewed.source, platform: reviewed.platform }]]);
   const verify = async () => (await browserRebuild({ root, registry }, pins, catalog))(id, reviewed.inputs);
   await verify();
-  if (compactTools.includes(id)) {
+  if (compactApps.includes(id)) {
     const wrapper = files.find(row => row.path === base + "/web/build.sh");
     assert.deepEqual(wrapper.dependencies, [files.find(row => row.path === compactBuilder).id]);
+    await put(base + "/web/build.sh", "exec bash ../../../" + compactBuilder + " other-app");
+    await assert.rejects(verify(), { message: "builtin-source: " + base + "/web/build.sh" });
+    await put(base + "/web/build.sh", "exec bash ../../../" + compactBuilder + " " + id);
     await put(compactBuilder, "changed build flags");
     await assert.rejects(verify(), { message: "builtin-source: " + id });
     await rm(join(root, compactBuilder));

@@ -11,7 +11,10 @@ export const browserFolder = slug => slug === "notes-wall" ? "examples/tutorials
 const web = "examples/roc-web-wasm";
 const platform = web + "/platform.roc";
 const compactBuilder = web + "/build-compact.sh";
-const compactTools = new Set(["drive-time", "pet-feeding-calc", "race-pace-splits", "whiteboard"]);
+const compactApps = new Set([
+  "boids-flock", "brass-lantern-if", "core-arena", "dragon-inn-door", "drive-time",
+  "fifteen-puzzle", "file-explorer", "fillomino", "pet-feeding-calc", "race-pace-splits", "whiteboard",
+]);
 const host = web + "/targets/wasm32/host.wasm";
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const app = /^(?:apps\/[a-z0-9-]+|examples\/tutorials\/notes-wall)\/(?:core|game)\/main\.roc$/;
@@ -74,7 +77,7 @@ export async function browserSources(root) {
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(storeId), "store");
     const dir = browserFolder(slug);
     const main = dir + "/web/main.roc";
-    const compact = compactTools.has(slug) || slug === "rain-harvest-calc" || slug === "launchpad";
+    const compact = compactApps.has(slug) || slug === "rain-harvest-calc" || slug === "launchpad";
     let linkedHost = host;
     if (expectedBuild !== undefined || compact) {
       // The output is an admitted module and can exceed one graph pack.
@@ -112,7 +115,7 @@ export async function browserSources(root) {
         if ((await readdir(await local(dir, true))).includes("cartridges") &&
           (await readdir(await local(cartridges, true))).includes("manifest.json"))
           children.push(cartridges + "/manifest.json");
-      } else if (name === dir + "/web/build.sh" && compactTools.has(slug)) {
+      } else if (name === dir + "/web/build.sh" && compactApps.has(slug)) {
         check(utf8.decode(bytes).trimEnd().endsWith("exec bash ../../../" + compactBuilder + " " + slug), name);
         children.push(compactBuilder);
       } else if (name === dir + "/web/build.sh" || name === "scripts/build-midway.sh" || name === compactBuilder) {
