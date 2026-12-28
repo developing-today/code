@@ -6,6 +6,7 @@ import { chromium } from "playwright-core";
 import { PURCHASE_NOTICE } from "../player/isolation/purchase-view.mjs";
 import { commitment, sign, verifies } from "../src/payments/signing.mjs";
 import { purchaseFixture } from "./payments/purchase-fixture.mjs";
+import { privateCheckoutBrowser } from "./payments/checkout-through-host.mjs";
 
 const view = (await build({ entryPoints: ["player/isolation/purchase-view.mjs"], bundle: true, write: false,
   platform: "browser", format: "esm" })).outputFiles[0].text;
@@ -244,6 +245,7 @@ try {
   assert.equal(await resume.count(), 0);
   assert.deepEqual(errors, []);
   console.log("PASS private hosted purchase notice, buyer proof, safe redirect, retry and receipt recovery");
+  await privateCheckoutBrowser(browser);
 } finally {
   await browser.close();
   for (const fn of cleanup.reverse()) await fn();
