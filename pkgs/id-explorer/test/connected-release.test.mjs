@@ -343,7 +343,7 @@ test("the run meter retains final wallet refusals and counts interruption separa
 });
 
 test("signed run settings meter a real worker, stop old leases and require fresh admission on restore", async t => {
-  const { db, writer, connect, identity, input, hooks } = await setup(t);
+  const { db, writer, connect, identity, input, hooks } = await setup(t, "{}");
   const accounts = new PublisherAccounts(db);
   const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const { actor, cookie } = await signIn({
@@ -378,7 +378,8 @@ test("signed run settings meter a real worker, stop old leases and require fresh
     return { release, meter };
   };
   const warm = open();
-  assert.ok((await warm.release.run(input)).ok);
+  const firstRun = await warm.release.run(input);
+  assert.ok(firstRun.ok, firstRun.reason);
   assert.deepEqual(warm.meter.report().outcomes, { complete: 1 });
   await save({ fuel: 0 });
   assert.equal(warm.release.hasArtifact(), false);
