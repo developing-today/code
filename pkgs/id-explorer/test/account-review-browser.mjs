@@ -65,7 +65,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
   const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
-    "contact", "moderate", "decide", "review", "administration"]);
+    "contact", "moderate", "decide", "review", "reviews", "administration"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
   async function surface(user, app, path, mobile = false, beforeRead = async () => {}) {
@@ -285,6 +285,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(exact(pm), "Review report").click();
     await ready(pm);
     assert.equal(await pm.locator(".byline bdi").innerText(), a.actor);
+    assert.equal(await pm.getByRole("list", { name: "Evidence checklist" }).getByRole("listitem").count(), 4);
+    assert.equal(await pm.locator('li[aria-current="true"]').innerText(), "First publication · Recorded");
     assert.equal(await pm.locator(".report-text").innerText(), statement);
     assert.equal(await pm.locator("img").count(), 0);
     assert.equal(await pm.locator(".review-detail > form .hash").innerText(), proof(5));
@@ -510,6 +512,61 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal(current.budget.fuel, 12345);
     await assertFits(id);
     await Promise.all([pm.close(), id.close()]);
+  });
+  await t.test("owner counters keep the suspension until a separate signed lift decision", async () => {
+    const pm = await surface(operator, "pm", "/account");
+    const owner = await surface(b, "id", "/account", true);
+    const select = (scope, name) => scope.getByRole("combobox", { name, exact: true });
+    const inspect = () => send(operator, "inspect", { target: proof(5) });
+    await button(owner, "Owner notices").tap();
+    await ready(owner);
+    assert.equal(await button(owner, "Counter review").count(), 0);
+    await button(card(owner, "Earlier ruling"), "View notice").tap();
+    await owner.getByText("A later decision replaced this ruling.").waitFor();
+    assert.equal(await button(owner, "Sign counter-notice").count(), 0);
+    await button(card(owner, "suspended"), "View notice").tap();
+    await owner.getByLabel("Counter evidence ID").fill(proof(12));
+    await button(owner, "Sign counter-notice").tap();
+    await status(owner, "Counter filed");
+    assert.equal((await inspect()).withheld, true);
+    await button(pm, "Counter review").click();
+    await button(pm, "Review counter").click();
+    await ready(pm);
+    assert.ok((await pm.locator(".review-detail").innerText()).includes(a.actor));
+    assert.ok((await pm.locator(".review-detail").innerText()).includes(proof(12)));
+    await select(pm, "Counter screening").selectOption("accept");
+    await pm.getByLabel("Public screening rationale").fill("reviewed");
+    await button(pm, "Sign screening").click();
+    await status(pm, "Screening recorded.");
+    assert.equal((await inspect()).withheld, true);
+    await button(owner, "Refresh").tap();
+    await button(owner, "View notice").last().tap();
+    await owner.getByLabel("Supporting evidence ID").fill(proof(13));
+    await button(owner, "Sign evidence").tap();
+    await status(owner, "Evidence recorded.");
+    await owner.getByLabel("Lift reason").fill("Review the new material");
+    await button(owner, "Request temporary lift").tap();
+    await status(owner, "Lift requested.");
+    assert.equal((await inspect()).withheld, true);
+    await assertFits(owner);
+    await button(pm, "Refresh").click();
+    await button(pm, "Review counter").click();
+    await select(pm, "Temporary lift").selectOption("approve");
+    await pm.getByLabel("Private lift reason").fill("Operator note");
+    await button(pm, "Sign lift decision").click();
+    await status(pm, "Lift decision recorded.");
+    assert.equal((await inspect()).withheld, false);
+    await button(owner, "Refresh").tap();
+    await button(owner, "View notice").last().tap();
+    await owner.getByText("Current state · annotated").waitFor();
+    const visible = await owner.locator("main").innerText();
+    for (const hidden of [a.actor, "Operator note", statement, address, example])
+      assert.equal(visible.includes(hidden), false);
+    await send(operator, "demote", true);
+    await button(pm, "Refresh").click();
+    await status(pm, "Could not confirm");
+    assert.equal(await pm.getByRole("article").count(), 0);
+    await Promise.all([pm.close(), owner.close()]);
   });
   assert.deepEqual(errors, []);
 });
