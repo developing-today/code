@@ -80,6 +80,6 @@ proptest! {
         let dispatch = ProfileDispatch::default();
         let _ = verify_record(&raw, &dispatch);
         prop_assert!(verify_record(&[], &dispatch).is_err());
-        prop_assert!(!format!("{}", OldBytesError::TooLarge).is_empty());
+        prop_assert!(!format!("{}", OldBytesError::TooLarge).is_empty(), "TooLarge display must be non-empty");
     }
 }
