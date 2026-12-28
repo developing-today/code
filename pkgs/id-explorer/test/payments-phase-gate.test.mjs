@@ -113,14 +113,16 @@ test("#34426 public phase verification follows the exact predecessor from the si
   const result = await verify(() => currency.verify(prior.tx_id));
   assert.equal(result.verified, true, JSON.stringify(result.elements));
   assert.deepEqual(reads, [paid.tx_id, prior.tx_id]);
-  for (const previous of [
-    () => null, () => currency.verify(funding.tx_id), () => currency.verify(paid.tx_id),
-    async () => ({ ...await currency.verify(prior.tx_id), receipts: [] }),
-    () => { throw Error("offline"); },
+  for (const [expected, previous] of [
+    ["missing", () => null],
+    ["missing", () => { throw Error("offline"); }],
+    ["broken", () => currency.verify(funding.tx_id)],
+    ["broken", () => currency.verify(paid.tx_id)],
+    ["broken", async () => ({ ...await currency.verify(prior.tx_id), receipts: [] })],
   ]) {
     const invalid = await verify(previous);
     assert.equal(invalid.verified, false);
     assert.equal(invalid.elements.checkpoint, "verified");
-    assert.notEqual(invalid.elements.outputs, "verified");
+    assert.equal(invalid.elements.outputs, expected);
   }
 });
