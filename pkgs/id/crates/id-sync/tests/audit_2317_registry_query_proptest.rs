@@ -177,7 +177,8 @@ proptest! {
         // fresh_search at BASE_NOW + lifetime + 10 must refuse list_a (older than lifetime)
         // while still evaluating list_b if fresh, or refusing both when stale.
         let search_now = BASE_NOW - 80 + lifetime + 1;
-        let fs = fresh_search(&[list_a, list_b], "harbor", None, search_now);
+        let lists = [list_a, list_b];
+        let fs = fresh_search(&lists, "harbor", None, search_now);
         prop_assert_eq!(fs.refused.len(), 1);
         prop_assert_eq!(fs.lists.len(), 1);
         prop_assert_eq!(fs.lists[0].registry_key, key_b);
