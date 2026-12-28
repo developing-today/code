@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
-import { NamespaceOverrides, OVERRIDE_RANK_VERSION, overrideConfig, signOverride } from "../src/namespace-overrides.mjs";
+import { alteredResolution, NamespaceOverrides, OVERRIDE_RANK_VERSION, overrideConfig,
+  signOverride } from "../src/namespace-overrides.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const id = n => digest(Uint8Array.of(n));
@@ -244,6 +245,34 @@ test("ranking-led intersects hard pins and applies soft weights at most once per
   const adjusted = await resolve([user]);
   assert.equal(adjusted.target, a.target);
   assert.notEqual(adjusted.trace.proposals[0].weighted.version, OVERRIDE_RANK_VERSION);
+});
+
+test("only applied overrides mark a composed choice, including every binding filter", async t => {
+  const { sign, resolve, state, rows: [a, b] } = await fixture(t);
+  const app = await sign("app", { mode: "pin-exact", target: a.target }, { context: "play", kind: query.kind });
+  const server = await sign("server", { mode: "replace", target: a.target });
+  state.policy.strategies = ["specificity", "ladder"];
+  assert.equal((await resolve([app, server])).altered, false);
+  state.policy.combine = "consensus";
+  const joint = await resolve([app, server]);
+  assert.equal(joint.rule, "app");
+  assert.equal(joint.altered, true);
+  state.policy.combine = "first";
+  state.policy.strategies = ["specificity", "ranking-led"];
+  assert.equal((await resolve([app, server])).altered, false);
+  const filter = await sign("server", { mode: "pin-version", version: a.version });
+  assert.equal((await resolve([app, filter])).altered, true);
+
+  state.policy.strategies = ["ranking-led"];
+  const weighted = await resolve([app, server]);
+  assert.equal(weighted.rule, "app");
+  assert.equal(weighted.altered, true);
+  // Older signed ledgers could record false despite an applied override.
+  assert.equal(alteredResolution({ ...weighted.receipt.event, altered: false }), true);
+  const losing = await sign("server", { mode: "replace", target: b.target });
+  assert.equal((await resolve([app, losing])).altered, false);
+  state.policy.preferences = { app: 0, server: 0, user: 0 };
+  assert.equal((await resolve([app, server])).altered, false);
 });
 
 test("host confirmation cannot be disabled, raced or bypassed with an older observed ledger", async t => {
