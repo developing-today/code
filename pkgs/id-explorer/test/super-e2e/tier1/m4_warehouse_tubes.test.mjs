@@ -427,7 +427,7 @@ defineSuperCase(
     feature: "A4-T02",
     tier: 1,
     milestone: "m4",
-    oracle: [],
+    oracle: ["ORA-WAREHOUSE-TUBE"],
     title: "Opening the Warehouse map renders its coordinates and map controls",
   },
   async (ctx) => {
@@ -436,11 +436,15 @@ defineSuperCase(
     await withActorContext(target, actor, async (page) => {
       await openMapAtOrigin(page);
       const freight = page.locator(".freight");
-      ctx.assert.equal(await page.locator("#title").textContent(), "MAP  /  0,0");
-      ctx.assert.equal(await freight.getByRole("textbox", { name: "X", exact: true }).inputValue(), "0");
-      ctx.assert.equal(await freight.getByRole("textbox", { name: "Y", exact: true }).inputValue(), "0");
-      ctx.assert.equal(await freight.getByRole("searchbox", { name: "Find" }).isVisible(), true);
-      ctx.assert.equal(await freight.getByLabel("Cabinet and visitor positions").isVisible(), true);
+      ctx.assertOracle("ORA-WAREHOUSE-TUBE", {
+        mapAtOrigin: {
+          heading: await page.locator("#title").textContent(),
+          x: await freight.getByRole("textbox", { name: "X", exact: true }).inputValue(),
+          y: await freight.getByRole("textbox", { name: "Y", exact: true }).inputValue(),
+          searchVisible: await freight.getByRole("searchbox", { name: "Find" }).isVisible(),
+          canvasVisible: await freight.getByLabel("Cabinet and visitor positions").isVisible(),
+        },
+      });
     });
   },
 );
