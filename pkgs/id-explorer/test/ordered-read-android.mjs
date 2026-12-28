@@ -81,6 +81,37 @@ async function inventory(work) {
   }));
 }
 
+async function verifyPackedRead(page) {
+  // An authorized host can extract public pack records into the same
+  // partition as the probe. The guest cannot install or select a pack.
+  const outcome = await page.evaluate(async () => {
+    const { androidGraphReader, androidObjects } = await import("../graph/android-ordered.mjs");
+    const { orderedCache } = await import("../graph/ordered-reads.mjs");
+    const { digest, descriptor, pack, unpack } = await import("../graph/pack.mjs");
+    const { MAX_ANSWER } = await import("./graph-read.mjs");
+    const store = orderedCache(androidObjects(), "anonymous-v1", "public");
+    const bytes = new TextEncoder().encode("packed picture");
+    const file = { label: "sample", format: "text", kind: "file", sources: [],
+      hash: digest(bytes), size: bytes.length };
+    const object = descriptor(file);
+    const parsed = unpack(pack({ objects: new Map([[object, file]]), blobs: new Map([[file.hash, bytes]]) }, true));
+    for (const [ref, blob] of parsed.blobs) await store.set(ref, blob);
+    for (const [ref, file] of parsed.objects) await store.set(ref, { file });
+    const get = ref => androidGraphReader()({ ref }).then(answer => answer.data, error => error.code);
+    const result = [await get(object), await get(file.hash)];
+    await store.set(file.hash, new Uint8Array(bytes.length));
+    result.push(await get(object));
+    await store.set(file.hash, null);
+    result.push(await get(object));
+    const oversized = new Uint8Array(MAX_ANSWER + 1);
+    await store.set(digest(oversized), oversized);
+    result.push(await get(digest(oversized)));
+    return result;
+  });
+  assert.deepEqual(outcome, ["packed picture", "packed picture", "unavailable", "unavailable", "unavailable"]);
+  console.log("PASS Android verified pack, corruption, removal and scalar limit");
+}
+
 async function check(work) {
   const files = await inventory(work);
   const origin = "https://appassets.androidplatform.net";
@@ -90,9 +121,13 @@ async function check(work) {
   // by the test process. No fixture code is linked into an Android asset.
   const harness = (await build({ entryPoints: ["test/ordered-read-fixture.mjs"], bundle: true,
     platform: "browser", format: "iife", globalName: "exercise", write: false })).outputFiles[0].text;
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
-  try {
-    const context = await browser.newContext({ serviceWorkers: "block", hasTouch: true,
+  let time = 1_768_000_000_000;
+  let previous;
+  for (const [phase, expected] of Object.entries(expectations)) {
+    // Close the entire host between phases. No process memory can carry
+    // the fixture's evidence, activity or bytes to the next invocation.
+    const context = await chromium.launchPersistentContext(join(work, "profile"), {
+      executablePath: process.env.CHROME_BIN || undefined, serviceWorkers: "block", hasTouch: true,
       userAgent: "Mozilla/5.0 (Linux; Android 14) IDLaunchpadAndroid/1.0 IDOffline/1" });
     await context.route("**/*", async route => {
       const request = route.request(), url = request.url();
@@ -108,10 +143,8 @@ async function check(work) {
         headers: { "cache-control": "no-store", "x-content-type-options": "nosniff",
           "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:; style-src 'self'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" } });
     });
-    let time = 1_768_000_000_000;
-    let previous;
-    for (const [phase, expected] of Object.entries(expectations)) {
-      const page = await context.newPage();
+    try {
+      const page = context.pages()[0] ?? await context.newPage();
       page.on("pageerror", error => errors.push(String(error)));
       await page.clock.setFixedTime(new Date(++time));
       await page.goto(home);
@@ -157,15 +190,15 @@ async function check(work) {
         try { await read({ name: "u-" + "d".repeat(64) + "/drawing", version: "3" }); return false; }
         catch (err) { return err.code === "unavailable" && await cache.get(key) === undefined; }
       }), true);
-      await page.close();
+      if (phase === "retract") await verifyPackedRead(page);
       console.log("PASS", phase, "ordered probe and real player graph.get");
-    }
-    for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+    } finally { await context.close(); }
+  }
+  for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
       "graph/blake3.mjs", "player/graph-stream.mjs", "player/apps/" + id + "-web.wasm"])
       assert.ok(served.has(origin + "/try/" + file), file);
-    assert.deepEqual(errors, []);
-    console.log("PASS", mode, served.size, "Android local asset URLs and app-private module");
-  } finally { await browser.close(); }
+  assert.deepEqual(errors, []);
+  console.log("PASS", mode, served.size, "Android local asset URLs including app-private module");
 }
 
 if (mode === "--stage") await stage(resolve(target));

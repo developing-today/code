@@ -1,7 +1,7 @@
 // The app-private WebView origin has durable IndexedDB. Only public
 // immutable content is available to offline first-party player effects.
 // Account objects and mutable authority never share this reader.
-import { browserObjects, validGraphRequest } from "../player/graph-read.mjs";
+import { browserObjects, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
 import { orderedReads } from "./ordered-reads.mjs";
 
 const scope = "anonymous-v1", policy = "public";
@@ -24,7 +24,13 @@ export function androidObjects() {
     } catch { return false; }
   }
   return Object.freeze({
-    async get(key) { return admitted(key) ? store.get(key) : undefined; },
+    async get(key) {
+      if (!admitted(key)) return undefined;
+      const value = await store.get(key);
+      // A full pack may hold media larger than a single scalar effect.
+      if (!admitted(key) || (value instanceof Uint8Array && value.length > MAX_ANSWER)) return undefined;
+      return value;
+    },
     async set(key, value) {
       if (!admitted(key)) throw Error("outside-public-cache");
       return value === null ? store.delete(key) : store.set(key, value);
