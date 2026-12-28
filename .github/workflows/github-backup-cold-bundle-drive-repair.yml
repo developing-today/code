@@ -1,4 +1,4 @@
-name: Repair two verified cold bundle gaps on private Drive
+name: Repair the verified historical Code bundle gap on private Drive
 
 on:
   workflow_dispatch:
@@ -24,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
-      - name: Verify and copy only allowlisted bundle gaps
+      - name: Verify and copy only the allowlisted Code bundle
         env:
           BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
           BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}

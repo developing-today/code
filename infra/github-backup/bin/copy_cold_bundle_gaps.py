@@ -20,12 +20,6 @@ KEYS = (
         "0d3ce54cf2e303ca813d6bdd3406e0fa7ae3934b60f19d4e5cee70ff72d04d40",
         483717031,
     ),
-    (
-        "developing-today-forks/opencode",
-        "c836ec44338e769b161ef0b104c5695129bcd1df",
-        "12fff8c2f9d3bd73490a7bab73f4195f724d1c0232d65afae756e00c81c2a0a4",
-        697903954,
-    ),
 )
 
 
