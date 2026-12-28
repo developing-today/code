@@ -95,8 +95,8 @@ proptest! {
             });
 
         prop_assert!(summaries_eq);
-        prop_assert_eq!(count_a, union.len());
-        prop_assert_eq!(count_b, union.len());
+        prop_assert_eq!(count_a, union.len() as u64);
+        prop_assert_eq!(count_b, union.len() as u64);
         prop_assert_eq!(opened.admitted, missing_on_a);
         prop_assert_eq!(answered.admitted, missing_on_b);
         prop_assert_eq!(opened.refused, 0);
@@ -132,7 +132,7 @@ proptest! {
 
         prop_assert_eq!(answered.admitted, 0);
         prop_assert_eq!(answered.refused, missing_on_b);
-        prop_assert_eq!(b_count_after, b_set.len());
+        prop_assert_eq!(b_count_after, b_set.len() as u64);
     }
 
     #[test]
