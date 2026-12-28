@@ -30,7 +30,8 @@ export function installGraphEditor(root: HTMLElement) {
     signal.throwIfAborted();
     requireGraph(!active && root.isConnected && !root.childElementCount, "history unavailable");
     active = true;
-    let panel: HTMLElement | undefined, closed = false;
+    let panel: HTMLElement | undefined,
+      closed = false;
     function close() {
       if (closed) return;
       closed = true;

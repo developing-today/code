@@ -9,16 +9,16 @@ usage() {
   echo "Usage: rebuild-owned.sh {checklist|core-graph|asteroids|space-invaders} [NEW_OUTPUT_DIRECTORY]" >&2
   exit 2
 }
-(( $# == 1 || $# == 2 )) || usage
+(($# == 1 || $# == 2)) || usage
 id=$1
 shift
 source_dir=core
 case "$id" in
-  checklist) packages=(id-calendar-recurrence id-sync) ;;
-  core-graph) packages=(id-app-kit id-foundation id-graph id-hash) ;;
-  asteroids) source_dir=game; packages=(id-graph id-hash id-sim-sdk id-rng) ;;
-  space-invaders) source_dir=game; packages=() ;;
-  *) usage ;;
+checklist) packages=(id-calendar-recurrence id-sync) ;;
+core-graph) packages=(id-app-kit id-foundation id-graph id-hash) ;;
+asteroids) source_dir=game; packages=(id-graph id-hash id-sim-sdk id-rng) ;;
+space-invaders) source_dir=game; packages=() ;;
+*) usage ;;
 esac
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 scratch=$(mktemp -d)
@@ -59,7 +59,7 @@ for path in "$host" "$app"; do
   cmp "$scratch/cold/$path" "$scratch/second-root/$path"
 done
 (cd "$scratch/cold" && sha256sum "$host" "$app")
-if (( $# == 1 )); then
+if (($# == 1)); then
   mkdir -- "$1"
   cp "$scratch/cold/$host" "$scratch/cold/$app" "$1/"
 fi

@@ -34,11 +34,17 @@ done
 cp "$id/apps/rain-harvest-calc/core/"*.roc "$app/core/"
 cp main.roc "$app/web/"
 
-(cd "$web/host"; "${ZIG:-zig}" build --release=small)
+(
+  cd "$web/host"
+  "${ZIG:-zig}" build --release=small
+)
 raw="$tree/rain.wasm"
 opt="$tree/rain-opt.wasm"
 final="$tree/rain-final.wasm"
-(cd "$app/web"; "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output="$raw")
+(
+  cd "$app/web"
+  "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output="$raw"
+)
 "$WASM_OPT" -Os --all-features "$raw" -o "$opt"
 "$WASM_TOOLS" strip "$opt" -o "$final"
 "$WASM_TOOLS" validate "$final"
