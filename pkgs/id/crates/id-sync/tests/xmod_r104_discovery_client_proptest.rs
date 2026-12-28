@@ -22,7 +22,7 @@ proptest! {
         let mut config = ClientDiscoveryConfig::fresh_self_host();
         prop_assert!(config.is_invite_only());
         prop_assert_eq!(config.subscription_count(), 0);
-        prop_assert_eq!(config, ClientDiscoveryConfig::default());
+        prop_assert_eq!(config.clone(), ClientDiscoveryConfig::default());
 
         let mut model: Vec<[u8; 32]> = Vec::new();
         for key in &initial {
