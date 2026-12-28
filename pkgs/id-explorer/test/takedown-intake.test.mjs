@@ -48,6 +48,9 @@ async function fixture(t) {
             goodStanding: () => !this.badStanding,
             subject: target => target.id !== proof(99) &&
               { ...target, proof: proof(3), classification: target.id === proof(7) ? "private" : "public" },
+            evidence: item => item.id !== proof(99) && {
+              ...item, proof: item.id, classification: item.id === proof(4) ? "private" : "internal",
+            },
             assess: event => {
               const ref = event.data.evidence.find(item => item.id === proof(2) && item.kind === "first-publish" ||
                 item.id === proof(1) && item.kind === "provenance");
@@ -211,9 +214,15 @@ test("workerd: standing, exact typed targets, reasons, account keys and private 
     note(a, "T4", [object], { reason: " " }), note(a, "T1", [object], { reason: "x".repeat(2049) }),
     note(a, "T4", [object], { credible: true }), note(a, "T1", [object], { matter: proof(40) }),
     note(a, "T1", [object], { evidence: [{ kind: "support", id: "https://other.test/" }] }),
+    note(a, "T1", [object], { evidence: [{ kind: "support", id: proof(99) }] }),
   ];
   for (const data of malformed) assert.deepEqual(await send(a, "file", await submit(a, data)), refused);
   assert.deepEqual(await send(a, "file", await submit(a, note(a, "T1"), { era: b.era })), refused);
+  await send(operator, "restrict", true);
+  const sealed = note(a, "T4", [object], { evidence: [{ kind: "support", id: proof(4) }] });
+  assert.deepEqual(await send(a, "file", await submit(a, sealed)), refused);
+  assert.deepEqual(await send(a, "file", await submit(a, note(a, "T1", [{ ...object, id: proof(7) }]))), refused);
+  await send(operator, "restrict", false);
   assert.deepEqual(await send(a, "file", signed, "logout"), refused);
   assert.deepEqual(await send(b, "file", await submit(b, note(b, "T1")), "switch"), refused);
   assert.deepEqual(await send(operator, "file", await submit(operator, note(operator, "T4")), "standing"), refused);
@@ -237,4 +246,32 @@ test("workerd: duplicate delivery plus altered-nonce reuse follows the unique fi
   assert.notEqual(first[0].id, next[0].id);
   assert.equal((await send(operator, "reports", next[0])).reports[0].review.credible, false);
   assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 2 });
+});
+
+test("workerd: generated filings match a per-matter union and maximum classification model", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  let seed = 32529;
+  const draw = n => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) >>> (32 - n);
+  const model = new Map();
+  for (let i = 0; i < 48; i++) {
+    const actor = draw(1) ? a : b;
+    const id = [5, 7, 8, 77][draw(2)];
+    const attachment = draw(3) === 0;
+    const data = note(actor, draw(1) ? "T1" : "T4", [{ ...object, id: proof(id) }], {
+      evidence: attachment ? [{ kind: "support", id: proof(4) }] : [],
+    });
+    const signed = await submit(actor, data);
+    const saved = await send(actor, "file", signed);
+    assert.ok(saved.id);
+    if (draw(1)) assert.deepEqual(await send(actor, "file", signed), saved);
+    const matter = id === 77 ? 77 : 40;
+    if (!model.has(matter)) model.set(matter, { accuser: actor.actor, filings: 0, classification: "internal" });
+    const row = model.get(matter);
+    row.filings++;
+    if (id === 7 || attachment) row.classification = "private";
+    const rows = await send(operator, "queue");
+    assert.deepEqual(rows.map(({ accuser, filings, classification }) => ({ accuser, filings, classification })),
+      [...model.values()]);
+  }
+  assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 48 });
 });

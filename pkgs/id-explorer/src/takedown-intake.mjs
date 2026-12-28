@@ -90,8 +90,8 @@ export class TakedownIntake {
     const actor = this.#session(session);
     check(event.actor === actor && this.#trust.key(actor) === pin &&
       sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home === home);
-    const primary = sql("SELECT id,claim_id FROM primary_namespaces WHERE actor=?", actor)[0];
-    check(primary.id === event.namespace && primary.claim_id === event.era);
+    const primary = sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0];
+    check(primary.id === event.namespace && catalogRoot(sql, primary.id).era === event.era);
   }
 
   // The host resolves each reference for this account and supplies the
@@ -113,9 +113,20 @@ export class TakedownIntake {
         check(root && canReadNamespace(root.classification, ceiling));
         if (root.classification === "private") classification = "private";
       }
-      if (data.type === "T3") check(root?.owner === actor ||
-        (root?.owner.startsWith("group:") && trust.represents?.(root.owner, actor, root.era) === true));
-      return { proof: ref.proof, era: root?.era ?? null };
+      let membership = null;
+      if (data.type === "T3" && root?.owner !== actor) {
+        check(root?.owner.startsWith("group:"));
+        membership = trust.membership?.(root.owner, actor, event.operation, target.namespace, root.era);
+        check(graph(membership));
+      }
+      return { proof: ref.proof, era: root?.era ?? null, membership };
+    });
+    const evidence = data.evidence.map(item => {
+      const ref = trust.evidence(item, actor, event);
+      check(ref && graph(ref.proof) && ref.id === item.id && ref.kind === item.kind &&
+        canReadNamespace(ref.classification, ceiling));
+      if (ref.classification === "private") classification = "private";
+      return ref.proof;
     });
     const stamp = trust.assess(event);
     check(graph(stamp?.matter) && typeof stamp.credible === "boolean" &&
@@ -128,7 +139,7 @@ export class TakedownIntake {
     const basis = corroborated ? stamp.basis : null;
     if (corroborated)
       check(data.evidence.some(item => item.id === basis && item.kind === tier));
-    return { matter: stamp.matter, subjects, classification, tier, basis, credible: stamp.credible };
+    return { matter: stamp.matter, subjects, evidence, classification, tier, basis, credible: stamp.credible };
   }
 
   async #authenticated(request) {
@@ -168,7 +179,7 @@ export class TakedownIntake {
     const receipt = await this.#authority.attestAction(action, chain, null, review.classification, pin, at);
     const stamp = receipt.event;
     check(stamp.action === action && stamp.chain === chain && stamp.member === null &&
-      stamp.key === pin && stamp.classification === review.classification &&
+      stamp.underDispute === undefined && stamp.key === pin && stamp.classification === review.classification &&
       stamp.timestamp === at && await verifyActionReceipt(receipt, home));
     const id = eventId(signed, review, receipt);
     return atomic(() => {
@@ -233,6 +244,7 @@ export class TakedownIntake {
         eventId(signed, review, receipt) === row.id && review.matter === state.matter &&
         canReadNamespace(review.classification, state.classification) &&
         stamp.classification === review.classification && stamp.action === requestId(signed) &&
+        stamp.member === null && stamp.underDispute === undefined &&
         stamp.chain === reviewId(review) && stamp.timestamp >= signed.event.at &&
         await verifyActionReceipt(receipt, state.home) && await verifyControl(await key(stamp.key), signed));
       reports.push({ accuser: row.actor, seq: row.seq, id: row.id, review, signed, receipt });
