@@ -128,7 +128,7 @@ proptest! {
         prop_assert_eq!(all.rows.len(), 2);
         prop_assert_eq!(all.rows[0].name.as_str(), "Harbor");
         prop_assert_eq!(all.rows[1].name.as_str(), "Quarry");
-        prop_assert_eq!(all.rows[0].tag_hint, None);
+        prop_assert_eq!(all.rows[0].tag_hint.as_deref(), None);
         prop_assert_eq!(all.rows[0].world_id_short.len(), SHORT_ID_CHARS);
 
         let matched = query(
