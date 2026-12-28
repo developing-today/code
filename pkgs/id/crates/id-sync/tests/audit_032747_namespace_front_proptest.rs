@@ -81,7 +81,7 @@ proptest! {
         // Unknown key with Unavailable returns Answer::Unknown (not current).
         prop_assert_eq!(front.lookup(&key, t0), Lookup::Fetch { serve: None });
         let unknown = front.complete(&key, Fetched::Unavailable, t0);
-        prop_assert_eq!(unknown.answer, Answer::Unknown);
+        prop_assert_eq!(unknown.answer.clone(), Answer::Unknown);
         prop_assert!(!is_current(&unknown.answer));
 
         // Populate verified binding at t0.
