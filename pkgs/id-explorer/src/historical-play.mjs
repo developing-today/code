@@ -86,6 +86,10 @@ function indexReads(frames) {
   return reads;
 }
 
+function bindingFor(args, answer, binding) {
+  return args.name ? typeof binding === "string" && validGraphRequest({ ref: binding }) : binding === answer.ref;
+}
+
 function provenance(bundle, release, reads) {
   if (bundle.header.modeRoot !== "historical") return false;
   const origin = bundle.frames[0].payload.historical;
@@ -98,14 +102,18 @@ function provenance(bundle, release, reads) {
     const decision = frame.payload.provenance;
     check(decision?.seq === row.completion && decision.id === row.request.id && decision.at === frame.nowMs &&
       row.answer && decision.ref === row.answer.ref, "missing-provenance");
+    const common = ["seq", "id", "at", "ref", "source", "reason"];
     if (decision.source === "recorded") {
-      check(Number.isSafeInteger(decision.completion) && decision.completion > 1 &&
+      check(fields(decision, [...common, "completion"]) &&
+        Number.isSafeInteger(decision.completion) && decision.completion > 1 &&
         decision.reason === null, "missing-provenance");
     } else {
-      check(["compatible", "current"].includes(decision.source) && token(decision.reader) &&
+      const current = decision.source === "current";
+      check(fields(decision, [...common, "reader", "binding", ...(current ? ["compatible"] : [])]) &&
+        (current ? ["unavailable", "not-configured"].includes(decision.compatible) &&
+          row.answer.via !== "kept" : decision.source === "compatible") && token(decision.reader) &&
         ["unavailable", "not_found", "new-request"].includes(decision.reason) &&
-        (row.request.args.name ? typeof decision.binding === "string" && validGraphRequest({ ref: decision.binding }) :
-          decision.binding === row.answer.ref), "missing-provenance");
+        bindingFor(row.request.args, row.answer, decision.binding), "missing-provenance");
     }
     row.decision = decision;
   }
@@ -157,7 +165,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
     try {
       return (await inspect(text)).status;
     } catch (error) {
-      const reason = error.reason ?? "invalid-transcript";
+      const reason = error?.reason ?? "invalid-transcript";
       return { status: reason === "quarantined" ? "inspection-only" : "incomplete", reason, publishable: false };
     }
   }
@@ -173,19 +181,19 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
     check(run.runId !== header.runId, "duplicate-run");
     const remaining = reads.slice(), used = [], decisions = [];
     let retracted = status.retracted, busy = false, closed = false;
-    function permitted(request, source) {
+    function permitted(request, source, reader = null) {
       check((!retracted || source === "recorded") &&
-        allow?.(clone({ ...context, runId: run.runId, request, tier: source })) === true, "read-denied");
+        allow?.(clone({ ...context, runId: run.runId, request, tier: source, reader })) === true, "read-denied");
     }
     function eligible() {
       const held = safety(), selected = guard(local, context, used);
       retracted = held || selected || retracted;
-      for (const { request, decision } of used) permitted(request, decision.source);
+      for (const { request, decision } of used) permitted(request, decision.source, decision.reader);
       check(!run.truncated, "run-budget");
     }
-    function authorize(request, source) {
+    function authorize(request, source, reader) {
       eligible();
-      permitted(request, source);
+      permitted(request, source, reader);
     }
 
     async function answer(request) {
@@ -201,16 +209,15 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
         if (!reader) continue;
         const id = reader.id;
         check(token(id), "unversioned-reader");
-        authorize(request, source);
-        const result = await reader.read(clone(request.args));
-        authorize(request, source);
+        authorize(request, source, id);
+        const result = await reader.read(clone(request.args), clone(context.release));
+        authorize(request, source, id);
         if (result === null && source === "compatible") continue;
         check(result, "missing-answer");
         check(fields(result, ["answer", "binding"]), "invalid-answer");
         const { answer, binding } = clone(result);
         graphAnswer(request.args, answer);
-        check(request.args.name ? typeof binding === "string" && validGraphRequest({ ref: binding }) :
-          binding === answer.ref, "missing-binding");
+        check(bindingFor(request.args, answer, binding), "missing-binding");
         check(source !== "current" || answer.via !== "kept", "stale-answer");
         return { answer, decision: { source, reader: id, binding, reason,
           ...(source === "current" ? { compatible: adapter ? "unavailable" : "not-configured" } : {}) } };

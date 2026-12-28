@@ -85,8 +85,9 @@ for (const source of ["compatible", "current"]) {
   test("unavailable original read uses " + source + " only in a fresh private run and replays offline", async () => {
     const { text, host } = await recorded({ missing: "unavailable" });
     const calls = [];
-    const reader = tier => ({ id: tier + "/v2", async read(args) {
+    const reader = tier => ({ id: tier + "/v2", async read(args, release) {
       assert.deepEqual(args, ask.args);
+      assert.deepEqual(release, host.archive[1].evidence);
       calls.push(tier);
       if (tier !== source) return null;
       return { answer: reply("blue", "2"), binding: digest(encode("verified binding for blue")) };
@@ -107,7 +108,8 @@ for (const source of ["compatible", "current"]) {
     assert.deepEqual(bundle.frames[2].payload.event.value, reply("blue", "2"));
     assert.deepEqual(bundle.frames[2].payload.provenance, decision);
     assert.equal((await historicalPlayer(host).exact(transcript)).status, "exact");
-    delete bundle.frames[2].payload.provenance;
+    if (source === "current") delete bundle.frames[2].payload.provenance.compatible;
+    else delete bundle.frames[2].payload.provenance;
     assert.equal((await player.exact(exportRunJson({ header: bundle.header, frames: bundle.frames }))).reason,
       "missing-provenance");
     assert.deepEqual(JSON.parse(text).frames[2].payload.event.value, { error: "unavailable" });
@@ -145,7 +147,8 @@ test("immutable refs cannot be substituted and malformed adapters do not enable 
   const answer = { ref: digest(bytes), encoding: "utf8", data: "different", size: bytes.length };
   const adapter = { id: "compat/v1", read: () => ({ answer, binding: answer.ref }) };
   await assert.rejects(historicalPlayer({ ...host, adapter, current }).play(text), /changed-content/);
-  await assert.rejects(historicalPlayer({ ...host, current, allow: () => false }).play(text), /read-denied/);
+  await assert.rejects(historicalPlayer({ ...host, current, allow: ({ reader }) => reader === "current/v2" })
+    .play(text), /read-denied/);
   await assert.rejects(historicalPlayer({ ...host, current, adapter: { ...adapter, id: "unversioned" } })
     .play(text), /unversioned-reader/);
   assert.equal(queries, 0);
