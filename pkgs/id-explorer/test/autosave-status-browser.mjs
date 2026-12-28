@@ -58,7 +58,19 @@ try {
   await page.evaluate(()=>{
     window.statusChanges=[];
     const note=document.querySelector("#auto-note");
-    new MutationObserver(()=>window.statusChanges.push(note.textContent)).observe(note,{childList:true,subtree:true});
+    // Count text transitions, not replacement of a text node with the
+    // same words. Inspect each added node so a short-lived label is not
+    // lost if Chromium delivers several mutations in one observation.
+    let previous=note.textContent;
+    new MutationObserver(records=>{
+      for (const record of records) {
+        for (const added of record.addedNodes) {
+          const next=added.textContent;
+          if (next!==previous) window.statusChanges.push(next);
+          previous=next;
+        }
+      }
+    }).observe(note,{childList:true,subtree:true});
   });
   for (const frame of [1,2,3]) {
     await page.evaluate(frame=>{window.frame=frame;window.progressTest.changed(true);},frame);
