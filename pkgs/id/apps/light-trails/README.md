@@ -64,13 +64,13 @@ CI builds and tests it with the pinned Roc toolchain in the
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "light-trails"`, `name = "Light Trails"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`):
+Declared in `app.toml` (`id = "light-trails"`, `name = "Light Trails"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`):
 
 - **Program & web interface**: `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/light-trails"` (WASM bundle `web/light-trails-web.wasm`)
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface**: `default_surface = "text"`, `line_mode = false`
-- **Capabilities & wants**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and returns `"{}"` from `wants` when `over(model) or model.ticks == 0 or model.paused`, otherwise subscribing to `{"v":1,"subscribe":["time.tick:<interval>"],"requests":[]}` (100 ms at first, faster as ticks and rounds advance, down to 20 ms)
-- **Living specifications & stdio**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_resettable(Game.program)`, and `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`
+- **Capabilities & wants**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc:57` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and `game/Game.roc:730-732` returns `"{}"` from `wants` when `over(model) or model.ticks == 0 or model.paused`, otherwise subscribing to `{"v":1,"subscribe":["time.tick:<interval>"],"requests":[]}` (100 ms at first, faster as ticks and rounds advance, down to 20 ms)
+- **Living specifications & stdio**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), and [`roc-stdio` platform](../../examples/roc-stdio/README.md); `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_resettable(Game.program)`, and `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`
 
 Build and test commands (all 75 inline `expect` tests live in `game/Game.roc` and run via `roc test game/main.roc`):
 

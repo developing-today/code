@@ -55,7 +55,7 @@ export function builtInPublications(storage) {
     // Trusted release host only. Never take the candidate approval from the
     // player catalog. The host matches the exact selection to its independent
     // review and the completed catalog gate for this source revision.
-    async promoteStaged(release, host, { revision, entry, bytes, previous }) {
+    async checkStaged(release, host, { revision, entry, bytes, previous }) {
       const key = subject(release, host);
       const { id, service, version, wasmSha256 } = entry;
       check(typeof revision === "string" && /^[a-f0-9]{40}$/.test(revision) &&
@@ -70,6 +70,15 @@ export function builtInPublications(storage) {
         namespace, name, binding, manifest, artifact, app, publisher, source, platform: release.builtIn.platform });
       const approved = () => host.approveStage(selection) === true && release.current() &&
         host.store.scope === key[0];
+      check(approved(), "builtin-gate");
+      const at = head(key)?.binding ?? null;
+      check(at === previous || at === binding, "builtin-conflict");
+      return Object.freeze({ selection, approved });
+    },
+    async promoteStaged(release, host, candidate) {
+      const { selection, approved } = await index.checkStaged(release, host, candidate);
+      const { binding, manifest, previous } = selection;
+      const key = subject(release, host);
       check(approved(), "builtin-gate");
       const guarded = { ...host, current: policy => approved() && host.current(policy) === true };
       // A retry after an uncertain response checks the same retained closure.

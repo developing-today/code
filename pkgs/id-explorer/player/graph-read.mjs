@@ -47,7 +47,33 @@ export function browserObjects(idb = globalThis.indexedDB) {
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
   };
+  // Resolve only after the database commits. A failed keep, eviction or
+  // inventory write must undo every earlier change in this transaction.
+  async function transaction(job) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("objects", "readwrite"), table = tx.objectStore("objects");
+      let value, failure;
+      tx.oncomplete = () => resolve(value);
+      tx.onabort = () => reject(failure ?? tx.error ?? Error("aborted"));
+      const wait = request => new Promise((ok, fail) => {
+        request.onsuccess = () => ok(request.result);
+        request.onerror = () => fail(request.error);
+      });
+      // Only await this transaction's own requests inside the callback.
+      Promise.resolve().then(() => job({
+        get: key => wait(table.get(key)),
+        put: (key, data) => wait(table.put(data, key)),
+        delete: key => wait(table.delete(key)),
+        keys: prefix => wait(table.getAllKeys(IDBKeyRange.bound(prefix, prefix + "\uffff"))),
+      })).then(result => { value = result; }, error => {
+        failure = error;
+        try { tx.abort(); } catch { reject(error); }
+      });
+    });
+  }
   return {
+    transaction,
     get: ref => run("readonly", store => store.get(ref)),
     set: (ref, bytes) => run("readwrite", store => store.put(bytes, ref)),
     delete: ref => run("readwrite", store => store.delete(ref)),

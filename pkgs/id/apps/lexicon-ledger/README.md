@@ -107,7 +107,7 @@ Built as a **featured** multi-chapter puzzle entry in the `roc-world` arcade cat
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), the [`roc-stdio` README](../../examples/roc-stdio/README.md), and the [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program`.
 - **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1607-1608` implements `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (graph triples are emitted passively in `records` JSON without host capability requests).
-- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to `pkgs/id/scripts/build-midway.sh`.

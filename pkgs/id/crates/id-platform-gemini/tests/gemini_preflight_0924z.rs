@@ -9,8 +9,7 @@ use id_platform_gemini::curator::{
     CuratorDeclaration, LINK_KIND, MAX_LINKS_PER_PAGE, PAGE_KIND, file_capture, outline,
 };
 use id_platform_gemini::{
-    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html,
-    render_view_as_gemtext,
+    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html, render_view_as_gemtext,
 };
 
 struct EchoQueryDriver;
@@ -84,8 +83,14 @@ fn curator_outline_caps_links_and_handles_missing_title() {
     .unwrap();
     let cap = CreationCap::issue(declaration.grant(2_000, 1)).unwrap();
     let mut ledger = CreationLedger::new();
-    let filing = file_capture(&mut ledger, &cap, "gemini://example.com/", doc.as_bytes(), 1_000)
-        .unwrap();
+    let filing = file_capture(
+        &mut ledger,
+        &cap,
+        "gemini://example.com/",
+        doc.as_bytes(),
+        1_000,
+    )
+    .unwrap();
     assert_eq!(filing.links.len(), MAX_LINKS_PER_PAGE);
     assert_eq!(filing.unfiled_links, 20);
 

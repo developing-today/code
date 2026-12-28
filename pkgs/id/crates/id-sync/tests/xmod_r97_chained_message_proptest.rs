@@ -10,8 +10,8 @@
 use ed25519_dalek::SigningKey;
 use id_sync::chained_message::{
     ChainedContent, ChainedEnvelope, DEFAULT_MAX_HOPS, DedupeSet, HopRecord,
-    MAX_INLINE_CONTENT_BYTES, RelayRefusal, RelayedMessage, chain_contains_relay,
-    check_hop_chain, relay_refusal,
+    MAX_INLINE_CONTENT_BYTES, RelayRefusal, RelayedMessage, chain_contains_relay, check_hop_chain,
+    relay_refusal,
 };
 use proptest::prelude::*;
 

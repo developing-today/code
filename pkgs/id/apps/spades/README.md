@@ -87,8 +87,8 @@ win, easing on a loss) and `reset` replays the same setup. The declared
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
+- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and [`roc-stdio` host](../../examples/roc-stdio/README.md)
 - **Manifest (`app.toml`):** `id = "spades"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/spades"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spades-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
-- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc` declares `wants = |_model| "{}"` (no host capability requests or runtime ABI drift)
+- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc:176-177` declares `wants = |_model| "{}"` per the [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (no host capability requests or runtime ABI drift)

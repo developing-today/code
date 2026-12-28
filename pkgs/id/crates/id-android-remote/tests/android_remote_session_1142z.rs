@@ -39,8 +39,8 @@ fn session_drop_classification_distinguishes_transport_drops_from_refusals() {
 #[tokio::test(start_paused = true)]
 async fn resume_with_backoff_succeeds_on_second_attempt_and_exhausts_on_empty_or_failing_budget()
 -> Result<(), Box<dyn std::error::Error>> {
-    let empty_err = resume_with_backoff(&[], |_| {}, |_| async { Ok::<usize, anyhow::Error>(1) })
-        .await;
+    let empty_err =
+        resume_with_backoff(&[], |_| {}, |_| async { Ok::<usize, anyhow::Error>(1) }).await;
     assert_eq!(
         empty_err,
         Err(ResumeExhausted {

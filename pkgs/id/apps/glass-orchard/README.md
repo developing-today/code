@@ -55,3 +55,9 @@ Build each target from `pkgs/id` using `bash apps/glass-orchard/program/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:458-459` returns
+  `wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"`
+  (subscribing to `players` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "impure"`, `permissions = ["players"]`;
+  `Game.program` at `game/Game.roc:26`, 40 inline `expect` checks).

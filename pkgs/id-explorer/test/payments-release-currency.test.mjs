@@ -1,3 +1,4 @@
+import { openApp, publisherApp } from "./payments-private-app-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { escalationState } from "../player/isolation/escalation.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
@@ -75,6 +76,39 @@ async function setup(t, options) {
     calls, grants, wallet, spend, scope, binding };
 }
 
+test("#32555 private publisher rotation preserves wallet consent and retires stale currency calls", async t => {
+  const f = await setup(t);
+  const app = await publisherApp(t, f, { currency: f.host });
+  assert.equal(app.binding, f.binding.id);
+  const { service } = await openApp(t, f, app);
+  const api = await service.currency();
+  await assert.rejects(api.charge(charge("no-permission")), refused);
+  f.grants.set("charge", f.spend);
+  const next = await app.rotate();
+  assert.ok(service.signal.aborted);
+  await assert.rejects(api.charge(charge("stale-key")), refused);
+  const fresh = await publisherApp(t, f, { currency: f.host });
+  assert.equal(fresh.binding, next.id);
+  const connected = await openApp(t, f, fresh);
+  const current = await connected.service.currency();
+  assert.equal(await current.charge(charge("renewed")), "success");
+  assert.equal((await f.ledger.account(next.key)).available, "3");
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+  const submission = f.calls.find(p => p.intent.idempotency_key === "renewed");
+  const signed = f.custody.log(f.id).find(row => row.key === next.key && row.domain === "intent");
+  assert.ok(await f.custody.verify(signed, submission.intent));
+  const lookup = { unit, account: f.user.id };
+  await assert.rejects(current.balance.read(lookup), refused);
+  f.grants.set("balance.read", await link(f.user, { ...f.scope, id: "read", kinds: ["balance.read"] }));
+  assert.deepEqual(await current.balance.read(lookup), { unit, available: "27", held: "0" });
+  assert.ok(f.custody.log(f.id).some(row => row.key === next.key && row.domain === "currency-call"));
+  await f.transition("suspend");
+  await assert.rejects(current.balance.read(lookup), refused);
+  await assert.rejects(current.charge(charge("suspended")), refused);
+  assert.ok(await f.custody.verify(signed, submission.intent));
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+});
+
 test("a connected app uses its admitted key and a separate wallet grant on the ledger", async t => {
   const f = await setup(t);
   const { api, grants, user, ledger, binding, calls } = f;
@@ -138,12 +172,13 @@ test("a disconnect while the wallet is resolving a capability prevents submissio
 
 const spendKey = "currency.charge/platform", balanceKey = "currency.balance.read/platform";
 const pin = "c".repeat(64);
-function requested({ app, namespace, name }, approval = "standing") {
+function requested({ app, namespace, name }, approval = "standing", purpose) {
   const world = digest(new TextEncoder().encode("world"));
   const base = { currency: unit, app: appGenesis(namespace, world, app).id, world,
     path: name.split("/"), expires: Date.now() + 180000 };
   return { libraries: [{ id: "id.currency", sha256: pin }], priv: {
-    askedFor: [{ ...base, op: "currency.charge", per_tx: "9", total: "50", approval },
+    askedFor: [{ ...base, op: "currency.charge", per_tx: "9", total: "50", approval,
+      ...(purpose !== undefined && { purpose }) },
       { ...base, op: "currency.balance.read" }], canAskFor: [], noAdditional: true,
   } };
 }
@@ -260,17 +295,18 @@ test("refused signing, missing custody or revocation during storage leaves the l
 });
 
 async function midrun(t, { read = false, marker = false, action = "once", repeat = false,
-  cap = "currency.charge", budget, caps, fail = false } = {}) {
+  cap = "currency.charge", budget, caps, purpose, actual, fail = false } = {}) {
   const op = read ? "currency.balance.read" : "currency.charge";
   const request = { id: "ask", cap: "permission.request",
     args: { scope: { op, currency: unit }, maxUses: 2, expires: Date.now() + 45_000 } };
   const call = { id: "call", cap: read ? op : cap, args: read ? { unit } : charge("worker") };
+  if (actual !== undefined) call.args.purpose = actual;
   const requests = [request, call];
   if (repeat) requests.push({ id: "again", cap: op, args: charge("second") });
   const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}", wantsAfterSteps: 2,
     afterUpdateWants: JSON.stringify({ requests }) });
   const f = await setup(t, { bytes, pins: [["id.currency", pin]], privileges(ids) {
-    const { priv, libraries } = requested(ids);
+    const { priv, libraries } = requested(ids, "standing", purpose);
     return { libraries, priv: { askedFor: [], canAskFor: priv.askedFor, noAdditional: marker } };
   } });
   const events = [], decisions = [], grants = [];
@@ -354,5 +390,46 @@ test("blocked, refused, mismatched, cancelled and over-budget effects cannot set
     else assert.equal((await f.run()).ok, false, JSON.stringify(options));
     assert.equal(await f.balance(), "30");
     if (options.marker) assert.deepEqual(f.events, []);
+  }
+});
+
+test("#32570 signed launch requires the exact charge purpose alongside the approval threshold", async t => {
+  const purpose = "tool:pickaxe";
+  const f = await setup(t, { privileges: ids => requested(ids, "2", purpose), pins: [["id.currency", pin]] });
+  const confirmations = [];
+  const first = await connectedWallet(t, f, { confirm: async (account, intent) => {
+    confirmations.push(intent.ops[0].purpose);
+    return sign(f.user.key, "intent", intent);
+  } });
+  assert.ok((await first.run()).ok);
+  assert.match(first.prompts[0].limits[spendKey], /Only for tool:pickaxe/);
+  assert.equal(first.decisions[0].declared.bounds[spendKey].purpose, purpose);
+  await assert.rejects(first.api.charge(charge("missing")), refused);
+  await assert.rejects(first.api.charge({ ...charge("wrong"), purpose: "tool:shovel" }), refused);
+  assert.equal((await f.ledger.account(f.user.id)).available, "30");
+  assert.deepEqual(confirmations, []);
+  assert.equal(await first.api.charge({ ...charge("valid"), purpose }), "success");
+  const { link } = JSON.parse(new TextDecoder().decode(first.evidence[0].bytes));
+  assert.deepEqual(link.grant.conditions, [
+    { approval: { above: "2" } }, { require: { field: "purpose", is: purpose } },
+  ]);
+  assert.deepEqual(confirmations, [purpose]);
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+  first.stop();
+  const second = await connectedWallet(t, f);
+  assert.ok((await second.run()).ok);
+  assert.deepEqual(second.prompts, []);
+  await assert.rejects(second.api.charge({ ...charge("attempt"), amount: "2", purpose: "Tool:pickaxe" }), refused);
+  assert.equal(await second.api.charge({ ...charge("remaining"), amount: "2", purpose }), "success");
+  assert.equal((await f.ledger.account(f.user.id)).available, "25");
+});
+
+test("#32571 mid-run charge permission binds an exact purpose, including on a single-use request", async t => {
+  for (const actual of [undefined, "other", "gear"]) {
+    const f = await midrun(t, { purpose: "gear", actual });
+    const result = await f.run();
+    assert.equal(f.events[1].purpose, "gear");
+    assert.equal(result.ok, actual === "gear");
+    assert.equal(await f.balance(), actual === "gear" ? "27" : "30");
   }
 });

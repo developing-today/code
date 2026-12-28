@@ -129,21 +129,22 @@ export class GraphForks {
     return record;
   }
 
-  #object(id, reader, proofs) {
-    const value = this.#load(id, reader, proofs);
+  #object(id, reader, proofs, budget) {
+    const value = this.#load(id, reader, proofs, budget);
     if (!value) return null;
     const takedowns = this.#takedowns.provenance({ target: id, hash: value.file.hash });
     if (suspended(takedowns)) return null;
     return takedowns.length ? { ...value, takedowns } : value;
   }
 
-  #load(id, reader, proofs) {
+  #load(id, reader, proofs, budget) {
     const { sql } = this.#authority, trust = this.#trust;
     if (!graphId(id) || trust.canRead(id, reader) !== true) return null;
     const row = sql("SELECT * FROM graph_forks WHERE target=? AND operation!='related'", id)[0];
     if (!row) {
       const external = trust.object(id, reader);
       if (!external || !canReadNamespace(external.classification, trust.ceiling(reader))) return null;
+      if (budget) check((budget.bytes -= external.bytes.byteLength) >= 0, "budget");
       const { proof, classification, document = null } = external;
       check(graphId(proof) && (document === null || graphId(document)));
       return { ...content(id, external), classification, document, proof };
@@ -153,6 +154,7 @@ export class GraphForks {
     proofs.set(record.id, record);
     const file = JSON.parse(row.file);
     check(Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= MAX_PACK);
+    if (budget) check((budget.bytes -= file.size) >= 0, "budget");
     const bytes = new Uint8Array(file.size);
     let offset = 0;
     for (const part of sql("SELECT * FROM graph_fork_bytes WHERE target=? ORDER BY start", id)) {
@@ -200,16 +202,23 @@ export class GraphForks {
     return { ...details, conflicts: [], output, proof: proposal.proof };
   }
 
-  async #verified(read) {
+  async #prepare(read) {
     const capture = () => this.#authority.atomic(() => {
       const proofs = new Map();
       return { home: this.#home(), value: read(proofs), proofs };
     });
     const before = capture();
     for (const record of before.proofs.values()) check(await verifyFork(record, before.home));
-    const after = capture();
-    check(before.home === after.home && same([...before.proofs.keys()], [...after.proofs.keys()]), "stale");
-    return after.value;
+    const ids = [...before.proofs.keys()], home = before.home;
+    return () => {
+      const after = capture();
+      check(home === after.home && same(ids, [...after.proofs.keys()]), "stale");
+      return after.value;
+    };
+  }
+
+  async #verified(read) {
+    return (await this.#prepare(read))();
   }
 
   preview({ base, left, right, resolutions = [] }, actor) {
@@ -301,27 +310,39 @@ export class GraphForks {
     });
   }
 
-  view(id, reader) {
-    return this.#verified(proofs => {
-      const object = this.#object(id, reader, proofs);
+  async view(id, reader) {
+    return (await this.prepareView(id, reader))();
+  }
+
+  // Recheck signed edges and read permissions synchronously at delivery
+  // after a separate asynchronous name or custody verification.
+  prepareView(id, reader, limits = null) {
+    const { edges: limit, bytes } = limits ?? { edges: -1 };
+    check(limits === null || (Number.isSafeInteger(limit) && limit > 0 && limit <= 4096 &&
+      Number.isSafeInteger(bytes) && bytes > 0 && bytes <= MAX_PACK));
+    return this.#prepare(proofs => {
+      const budget = limits === null ? null : { bytes };
+      const object = this.#object(id, reader, proofs, budget);
       if (!object) return null;
       const revision = proofs.get(object.proof) ?? null;
       const parents = revision?.signed.event.data.parents ?? [];
       const children = [], related = [];
-      for (const row of this.#authority.sql(`SELECT f.* FROM graph_fork_edges e
-        JOIN graph_forks f ON e.id=f.id WHERE e.source=? ORDER BY f.seq`, id)) {
+      const edges = this.#authority.sql(`SELECT f.* FROM graph_fork_edges e
+        JOIN graph_forks f ON e.id=f.id WHERE e.source=? ORDER BY f.seq LIMIT ?`, id, limit === -1 ? -1 : limit + 1);
+      check(limit === -1 || edges.length <= limit);
+      for (const row of edges) {
         const record = this.#record(row, reader);
         if (!record) continue;
         const { operation, data } = record.signed.event;
         if (operation === "related") {
           check(data.source === id || data.target === id);
           const other = data.source === id ? data.target : data.source;
-          if (!this.#object(other, reader, proofs)) continue;
+          if (!this.#object(other, reader, proofs, budget)) continue;
           proofs.set(record.id, record);
           related.push(record);
         } else {
           check(data.parents.includes(id));
-          const child = this.#object(data.target, reader, proofs);
+          const child = this.#object(data.target, reader, proofs, budget);
           if (!child) continue;
           check(child.proof === record.id);
           children.push(record);

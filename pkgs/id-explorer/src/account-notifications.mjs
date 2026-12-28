@@ -1,6 +1,10 @@
 // #32561 private inbox. A trusted catalog event is indexed once.
 // Follows restrict account reads. They do not grant access, enroll an
 // existing publisher follow, send mail or notify an external service.
+import { initializeAccountReports } from "./account-reports.mjs";
+import { checkTransactionChoice, syncTransactions, transactionCard } from "./transaction-notices.mjs";
+import { initializeTransactionPreferences, savedFilter, saveTransactionPreference,
+  transactionPreference } from "./transaction-preferences.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { stableId } from "./namespace-registry.mjs";
@@ -43,6 +47,8 @@ export class AccountNotifications {
     const { sql } = this.#authority;
     initializeControl(sql);
     initializeEvents(sql);
+    initializeAccountReports(sql);
+    initializeTransactionPreferences(sql);
     sql(`CREATE TABLE IF NOT EXISTS notification_follows(
       owner TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
       start_seq INTEGER NOT NULL, started INTEGER NOT NULL, PRIMARY KEY(owner,kind,subject))`);
@@ -92,11 +98,15 @@ export class AccountNotifications {
     return { kind, subject: id, enabled };
   }
 
-  #visible(actor, row) {
+  #visible(actor, row, transactions) {
     const { sql } = this.#authority, trust = this.#trust;
     const ceiling = trust.ceiling(actor);
     if (!canReadNamespace(row.classification, ceiling)) return null;
     const result = { id: row.id, ref: row.ref, kind: row.kind, at: row.at, read: row.seen !== null };
+    if (row.kind === "transaction") {
+      const item = transactionCard(sql, trust, actor, row, transactions);
+      return item ? { ...result, ...item } : null;
+    }
     if (row.recipient !== null) {
       const notice = takedownOwnerCard(sql, trust, actor, row, ceiling) ??
         ownerNotice(sql, trust, actor, row, ceiling);
@@ -116,6 +126,8 @@ export class AccountNotifications {
     if (trust.operator(actor) !== true || !canReadNamespace("internal", ceiling)) return null;
     if (row.kind === "user" || row.kind === "dmca-email") {
       if (trust.canReadReview?.(actor, row.ref) !== true) return null;
+      if (row.kind === "user" && sql("SELECT 1 FROM account_reports WHERE id=? AND report IS NULL", row.ref).length)
+        return { ...result, destination: "account-review" };
       return { ...result, destination: row.kind === "dmca-email" ? "priority" : "review" };
     }
     // Joining another report may have raised the entire case's ceiling.
@@ -131,24 +143,24 @@ export class AccountNotifications {
     return { ...result, destination: disposition ? "reviewed" : "screening" };
   }
 
-  #item(actor, id) {
+  #item(actor, id, transactions) {
     check(graph(id));
     const row = this.#authority.sql(`SELECT e.*,r.seen FROM notification_events e
       LEFT JOIN notification_reads r ON r.event=e.id AND r.owner=?
       WHERE e.id=?`, actor, id)[0];
-    const item = row && this.#visible(actor, row);
+    const item = row && this.#visible(actor, row, transactions);
     check(item);
     return item;
   }
 
-  #inbox(actor, command) {
+  #inbox(actor, command, transactions) {
     const { sql } = this.#authority;
     const priority = command.op === "priority";
     if (priority) check(this.#trust.operator(actor) === true && canReadNamespace("private", this.#trust.ceiling(actor)));
     const { before = null, limit = 32 } = command;
     check((before === null || graph(before)) && Number.isInteger(limit) && limit > 0 && limit <= 64);
     if (before !== null) {
-      const boundary = this.#item(actor, before);
+      const boundary = this.#item(actor, before, transactions);
       check(!priority || boundary.destination === "priority");
     }
     // Filter before pagination. Other notifications must never bury the
@@ -158,6 +170,7 @@ export class AccountNotifications {
       SELECT 1 FROM notification_follows f WHERE f.owner=?1 AND f.start_seq<e.seq AND f.started<=e.at
       AND ((f.kind='user' AND f.subject=e.actor) OR (f.kind='thread' AND f.subject=e.thread) OR
         (f.kind='chatroom' AND f.subject=e.chatroom))))`;
+    const selection = priority || transactions?.enabled ? "" : "AND e.kind<>'transaction'";
     const role = priority ? [] : [Number(this.#trust.operator(actor) === true),
       Number(typeof this.#trust.membership === "function")];
     const result = [];
@@ -166,12 +179,12 @@ export class AccountNotifications {
       const rows = sql(`SELECT e.*,r.seen FROM notification_events e
         LEFT JOIN notification_reads r ON r.event=e.id AND r.owner=?1
         WHERE (?2 IS NULL OR e.seq<(SELECT seq FROM notification_events WHERE id=?2))
-        AND ${filter}
+        AND ${filter} ${selection}
         ORDER BY e.seq DESC LIMIT 32`, actor, cursor, ...role);
       if (!rows.length) break;
       for (const row of rows) {
         cursor = row.id;
-        const item = this.#visible(actor, row);
+        const item = this.#visible(actor, row, transactions);
         if (item) result.push(item);
         if (result.length === limit) break;
       }
@@ -186,14 +199,43 @@ export class AccountNotifications {
     const command = structuredClone(input);
     const session = await this.#accounts.sessionInfo(request);
     const { sql, atomic } = this.#authority;
+    const actor = session?.id;
+    const live = () => {
+      check(!request.signal.aborted && session && session.expires > Date.now() && command?.owner === actor);
+      const identity = this.#accounts.links.identity(session.sessionHash);
+      check(identity?.id === actor && identity.root === session.root && activeAccount(sql, actor));
+    };
+    if (command?.op === "transaction-preference" || command?.op === "set-transaction-preference") {
+      live();
+      check(actor === session.root);
+      if (command.op === "transaction-preference") {
+        exact(command, ["op", "owner", "wallet"]);
+        return transactionPreference(sql, this.#trust, actor, command.wallet);
+      }
+      exact(command, ["op", "owner", "signed"]);
+      return saveTransactionPreference(this.#authority, this.#trust, actor, command.signed, live);
+    }
+    if (command?.op === "sync-transactions") {
+      live();
+      exact(command, ["op", "owner", "wallet"]);
+      check(actor === session.root);
+      return syncTransactions(this.#authority, this.#trust, actor, command.wallet, live);
+    }
+    check(command && typeof command === "object");
+    let { transactions } = command;
+    if (Object.hasOwn(command, "transactions")) {
+      check(session && actor === session.root && ["inbox", "resolve", "mark"].includes(command.op));
+      exact(transactions, ["wallet", "enabled", "mode"]);
+      checkTransactionChoice(transactions);
+      delete command.transactions;
+    }
     return atomic(() => {
-      check(session && session.expires > Date.now() && command?.owner === session.id);
-      const live = this.#accounts.links.identity(session.sessionHash), actor = session.id;
-      check(live?.id === actor && live.root === session.root && activeAccount(sql, actor));
+      live();
+      if (transactions?.enabled) transactions = savedFilter(sql, actor, transactions);
       if (command.op === "follow") return this.#follow(actor, command);
       if (command.op === "resolve") {
         exact(command, ["op", "owner", "id"]);
-        return this.#item(actor, command.id);
+        return this.#item(actor, command.id, transactions);
       }
       if (command.op === "inbox" || command.op === "priority") {
         check(Object.keys(command).every(key => ["op", "owner", "before", "limit"].includes(key)));
@@ -201,11 +243,11 @@ export class AccountNotifications {
           deliverPending(sql);
           indexSentTakedowns(sql, this.#trust, actor);
         }
-        return this.#inbox(actor, command);
+        return this.#inbox(actor, command, transactions);
       }
       exact(command, ["op", "owner", "id", "read"]);
       check(command.op === "mark" && graph(command.id) && typeof command.read === "boolean");
-      const row = this.#item(actor, command.id);
+      const row = this.#item(actor, command.id, transactions);
       if (command.read) sql("INSERT OR IGNORE INTO notification_reads VALUES(?,?,?)", actor, row.id, Date.now());
       else sql("DELETE FROM notification_reads WHERE owner=? AND event=?", actor, row.id);
       return { id: row.id, read: command.read };

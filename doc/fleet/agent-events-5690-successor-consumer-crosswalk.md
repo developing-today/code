@@ -54,3 +54,12 @@ historical parity, backup retention, restore readiness, or completion of
 follow-up, not evidence silently imported into this repo. A later slice can
 replace a `not established` entry only with dated, sourceable runtime or
 recovery evidence; production actions remain separately authorized work.
+## Schedule-registry cross-reference
+
+This crosswalk records repository-evidence boundaries only; dated schedule, retirement, and verification entries for the corresponding timers and Worker crons are tracked separately in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **W3 (`github-ci` Worker):** Surface 7 `github-ci C2 drain age sweep` (`*/5 * * * *`, declared) and `github-ci ci_events retention prune` (`17 4 * * *` daily UTC, live, `#6581`).
+- **W4 (`fleet-fetch.py`):** Surface 2 `fleet-fetch.timer` (`OnCalendar=*:3/10`, `Persistent=true`, runtime unverified).
+- **W5 / R1 (prune & park revalidation):** Surface 2 `fleet-queue-sweeper.timer` (`OnCalendar=*-*-* 05:17:00` + `RandomizedDelaySec=10m`, installed and enabled, `#6803`).
+- **R4 (queue backup):** Surface 4 `fleet-queue-backup-d1.yml` (`15 2 * * *` Drive snapshot export + `45 10,16,22 * * *` read-only Drive freshness check, active, `#32787`) and Surface 2 retired `supabase-backup.timer` (`2026-11-18 21:47:24Z`).
+- **Q1 / Q3 (quota gatherer & weekly review):** Surface 2 retired `quota-gatherer.timer` (`2026-12-04`, `#8570`) and live-verified `quota-weekly-review.timer` (`OnCalendar=Mon *-*-* 07:20:00`, `2026-12-14`, `#13591` / `#12694`).

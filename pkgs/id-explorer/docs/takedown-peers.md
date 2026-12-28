@@ -1,8 +1,8 @@
 # Private peer takedown notices
 
 A server's public decision can inform another operator. Each server
-makes its own decisions. This opt-in adapter has no public route,
-network client, replication or automatic enforcement.
+makes its own decisions. The optional private transport requires
+explicit operator delivery. No route is enabled by default.
 
 ## Home catalog
 
@@ -35,10 +35,40 @@ The list shows historical statements at issue time, including reversals.
 It does not assert that an old notice still applies. To act locally, the
 operator needs a separate local report, evidence and signed decision.
 
-The isolated test transfers envelopes between two independent SQLite
-workerd catalogs in memory. No service address or live identity is used.
-Run the following with the private Explorer test dependencies in Fleet.
+## Private delivery and confirmation
+
+The trusted ID or PM host can offer explicit delivery by supplying
+`host.deliveryPeers` as an array of `{ home, label }` rows. Each eligible
+decision in the public log preview can be sent to a selected home.
+Route `deliverPeerNotice` to `intake.deliverPeerNotice(request, input)`.
+Only `home` and `provenance` come from the panel. An authenticated direct
+operator session and a current grant in the catalog are required.
+
+1. At the sender, configure `peerChannel(home, actor)` to return a fixed
+   HTTPS origin, a synchronous `current()` guard and an authenticated
+   `dispatch(request)`. The host must honor cancellation, the 15-second
+   deadline and the no-follow redirect policy. Keep credentials private
+   to that transport. Use HTTPS with authenticated peers. Never forward
+   account requests, cookies or browser authorization.
+2. At the recipient, bind only the private POST path
+   `/private/takedowns/notices` to `intake.receivePeerDelivery(request)`.
+   Supply `peerSession(request)` that authenticates the sending server
+   independently and returns its `home` and a synchronous `current()`.
+   Both hosts also check their independent `takedownPeer` projections.
+3. The receiver rechecks session and recognition when committing the
+   notice. Its home signs a private receipt tied to its identity, the
+   notice ID and a fresh nonce. The client verifies this receipt before
+   displaying confirmation. A lost reply leaves delivery uncertain.
+   Retry the same decision to get a fresh receipt for the same notice.
+   A receipt confirms retention only. The receiving operator still needs
+   a separate local decision to take any action.
+
+The isolated tests use two independent SQLite workerd catalogs, a
+loopback HTTPS listener with a development certificate and an ephemeral
+test channel. The browser exercise sends from PM and inspects the notice
+in mobile ID. No live provider or external server participates.
+Run these checks with the private Explorer dependencies in Fleet.
 
 ```sh
-node --experimental-transform-types --test test/takedown-peers.test.mjs test/account-review-browser.mjs
+node --experimental-transform-types --test test/takedown-peers.test.mjs test/takedown-delivery.test.mjs test/account-review-browser.mjs
 ```

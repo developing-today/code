@@ -49,7 +49,7 @@ Arcade-quarter second pass (lane XW): the view/stdio/records declare a state-awa
 
 ## Host ABI & Platform Contracts
 
-- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `App.program` (`[program] kind = "roc-world"`, `source = "program/"`).
-- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `App.program` (`wasm_bundle = "web/stitch-row-counter-web.wasm"`, web adapter route `/stitch-row-counter`).
-- **`roc-stdio` target:** `stdio/main.roc` exposes `App.stdio_program` (`default_surface = "semantic"`, `line_mode = true`).
-- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` in `core/App.roc` (zero runtime ABI drift).
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` binds `App.program` (`core/App.roc:18`, via `Panel.keep_status`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` binds `App.program` (`core/App.roc:18`) against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/stitch-row-counter-web.wasm"`, web adapter route `/stitch-row-counter`).
+- **`roc-stdio` platform ([`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)):** `stdio/main.roc` binds `App.stdio_program` (`core/App.roc:25`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`default_surface = "semantic"`, `line_mode = true`).
+- **Capability & purity contract ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:108-109` (zero runtime ABI drift).

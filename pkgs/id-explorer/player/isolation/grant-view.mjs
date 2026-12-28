@@ -157,7 +157,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
       let expiry = Infinity;
       for (const grant of grants) {
         draw(grant, target, true);
-        expiry = Math.min(expiry, grant.expiresInMs);
+        if (grant.expiresInMs !== null) expiry = Math.min(expiry, grant.expiresInMs);
       }
       if (Number.isFinite(expiry)) savedTimers.set(source, setTimeout(refresh, Math.min(expiry, 2_147_483_647)));
       if (next) {

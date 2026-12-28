@@ -949,33 +949,32 @@
                 buildWebAssets = false;
                 compileRocWorldHost = false;
                 beforeCheck = ''
-                  # The private fork review tests consume the same signed catalog
-                  # implementation as Explorer. Stage its exact import closure
-                  # beside the ID source, keeping unrelated service files out.
-                  mkdir -p ../id-explorer/src
-                  cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
-                  cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
-                  cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
-                  cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
-                  cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
-                  cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
-                  cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json
-                  # Collab web tests import the canonical sibling Explorer pack codec
-                  # and fork/registry modules. The ID-only source being unpacked does
-                  # not include them.
-                  mkdir -p ../id-explorer/graph ../id-explorer/src
-                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  # Collab web tests and private fork review tests import the
+                  # canonical sibling Explorer pack codec and signed catalog
+                  # modules. Stage the exact import closure beside the ID source,
+                  # keeping unrelated service files out.
+                  mkdir -p ../id-explorer/graph ../id-explorer/player ../id-explorer/src
+                  cp ${../id-explorer/graph/batch.mjs} ../id-explorer/graph/batch.mjs
                   cp ${../id-explorer/graph/blake3.mjs} ../id-explorer/graph/blake3.mjs
+                  cp ${../id-explorer/graph/bundle-manifest.mjs} ../id-explorer/graph/bundle-manifest.mjs
+                  cp ${../id-explorer/graph/cache-summary.mjs} ../id-explorer/graph/cache-summary.mjs
+                  cp ${../id-explorer/graph/chunks.mjs} ../id-explorer/graph/chunks.mjs
+                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  cp ${../id-explorer/graph/read-pull.mjs} ../id-explorer/graph/read-pull.mjs
+                  cp ${../id-explorer/player/graph-read.mjs} ../id-explorer/player/graph-read.mjs
+                  cp ${../id-explorer/player/graph-stream.mjs} ../id-explorer/player/graph-stream.mjs
                   cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
                   cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
                   cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
                   cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
                   cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
+                  cp ${../id-explorer/src/namespace-ranking.mjs} ../id-explorer/src/namespace-ranking.mjs
                   cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
                   cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
+                  cp ${../id-explorer/src/takedown-policy.mjs} ../id-explorer/src/takedown-policy.mjs
                 '';
               };
               test-web-typecheck = mkCheckWebOnly "test-web-typecheck" "test-web-typecheck";

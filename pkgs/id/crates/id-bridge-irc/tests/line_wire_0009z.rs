@@ -38,7 +38,10 @@ fn parse_and_wire_reject_empty_control_chars_missing_command_and_oversize() {
     );
 
     let oversize = "A".repeat(MAX_LINE_BYTES + 1);
-    assert_eq!(parse(&oversize), Err(LineError::TooLong(MAX_LINE_BYTES + 1)));
+    assert_eq!(
+        parse(&oversize),
+        Err(LineError::TooLong(MAX_LINE_BYTES + 1))
+    );
 
     let empty_cmd = Line::default();
     assert_eq!(empty_cmd.to_wire_line(), Err(LineError::NoCommand));
@@ -60,7 +63,10 @@ fn rfc1459_fold_channel_validation_and_tag_escaping() {
     assert_eq!(ch1, ch2);
     assert_eq!(ch1.as_str(), "#dev{ops}");
 
-    assert_eq!(Channel::new("dev"), Err(NameError::Channel("dev".to_owned())));
+    assert_eq!(
+        Channel::new("dev"),
+        Err(NameError::Channel("dev".to_owned()))
+    );
     assert_eq!(Channel::new("#"), Err(NameError::Channel("#".to_owned())));
     assert_eq!(
         Channel::new("#a,b"),

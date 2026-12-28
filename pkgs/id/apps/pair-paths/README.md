@@ -57,18 +57,18 @@ Declared in `app.toml` (`id = "pair-paths"`, `name = "Pair Paths"`, `version = "
 - Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/pair-paths-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:908` `wants = |_model| "{}"`; see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test apps/pair-paths/game/main.roc        # 37 expect checks in game/Game.roc
-bash apps/pair-paths/program/build.sh         # builds program/pair-paths.wasm
-bash apps/pair-paths/web/build.sh             # builds web/pair-paths-web.wasm
-bash apps/pair-paths/stdio/build.sh           # builds stdio/pair-paths-stdio
-node apps/pair-paths/test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pair-paths/game/main.roc        # 37 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pair-paths/program/build.sh         # builds program/pair-paths.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/pair-paths/web/build.sh             # builds web/pair-paths-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/pair-paths/stdio/build.sh           # builds stdio/pair-paths-stdio
+node pkgs/id/apps/pair-paths/test-web.mjs
 ```
 
 ## Host ABI & Platform Contracts
@@ -79,4 +79,4 @@ This app implements the canonical host ABI contracts documented in
 
 - **Entrypoint bindings:** `program/main.roc` wires `Game.program` for `roc-world`, `web/main.roc` wires `Game.program` for `roc-web-wasm` (`web/pair-paths-web.wasm`), and `stdio/main.roc` wires `Game.stdio_program` for `roc-stdio`.
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |_model| "{}"` (lines 907–908), requesting no host capabilities and matching the pure manifest declaration.
+- **Capability subscription (`wants`, `game/Game.roc:908`):** defines `wants = |_model| "{}"`, requesting no host capabilities under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching `purity = "pure"`, `permissions = []` in `app.toml`.

@@ -186,7 +186,11 @@ fn open_rejects_persisted_tampered_signature_or_hash_for_annex_and_keyset() {
         record: RelayedRecord::Keyset(genesis),
     })
     .unwrap();
-    std::fs::write(&p3, format!("{good_line}\n{{\"first_seen\":200,\"record\":\n")).unwrap();
+    std::fs::write(
+        &p3,
+        format!("{good_line}\n{{\"first_seen\":200,\"record\":\n"),
+    )
+    .unwrap();
     assert!(RecoveryRelay::open(&p3).is_err());
 }
 
@@ -319,7 +323,10 @@ fn annex_and_keyset_views_isolate_records_and_preserve_arrival_order() {
 
     // keyset_records preserves arrival order (genesis_a then genesis_b).
     let ks_hashes: Vec<&str> = reopened.keyset_records().map(|r| r.hash.as_str()).collect();
-    assert_eq!(ks_hashes, vec![genesis_a.hash.as_str(), genesis_b.hash.as_str()]);
+    assert_eq!(
+        ks_hashes,
+        vec![genesis_a.hash.as_str(), genesis_b.hash.as_str()]
+    );
     let ks_times = reopened.keyset_first_seen();
     assert_eq!(ks_times.get(&genesis_a.hash), Some(&100));
     assert_eq!(ks_times.get(&genesis_b.hash), Some(&200));

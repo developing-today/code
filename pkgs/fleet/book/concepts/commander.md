@@ -165,6 +165,11 @@ half.
   `home/common/default.nix`. The bridge above is the only Desktop
   Commander unit. The way back is to re-add the unit and re-pair the
   device at mcp.desktopcommander.app.
+- Because `desktop-commander-bridge.service` is an always-on daemon
+  (not a timer) and the deploy pipeline is manual (`workflow_dispatch`),
+  neither appears in `doc/fleet-schedule-registry.md`, which is the
+  canonical inventory for timed Linux systemd units (Surface 2) and
+  scheduled GitHub Actions workflows (Surface 4).
 
 ## Failure shapes
 

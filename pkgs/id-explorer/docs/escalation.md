@@ -136,3 +136,50 @@ a signed graph item or `null` for a missing pair, and
 `append(pair, item, signal)`, returning the item ID only after commit.
 Both operations honor abort. The Fleet checks in `pkgs/id-explorer` are
 `node --test test/denial-store.test.mjs` and `node test/denial-store-browser.mjs`.
+
+## Signed grants on a connected private player
+
+For the wallet-bound player opened by `app.openPlayer`, the publisher
+broker supplies the current app key. A granted graph read or clock tick
+adds a wallet-signed delegation to the private decision. It identifies the
+app's stable genesis, namespace, world, path, admission and binding. The
+scope preserves any declared namespace and path selectors, the narrowed
+request count, lifetime and expiration. The guest receives only the
+existing bounded permission response. Currency has its own wallet and
+ledger verification.
+
+A newly opened wallet checks the decision signature and the authority of
+the binding at issuance before reusing a kept permission. The current
+binding must name the same app. Rotation cannot replenish the old use
+limit. An authority or admission change, expired scope, revoked permission
+or absent historical binding prevents reuse.
+
+Before each delegated operation the trusted player charges the attempt,
+checks the live permission and obtains the current app's signature over
+the decision ID and session. The private wallet saves an immutable
+`id.wallet.permission-usage/v1` graph record before permitting delivery.
+A failed audit write stops the operation. The record contains the signed
+decision and the app proof with no explanation text or graph payload.
+Attempts count even when a later read fails.
+
+## Prompt limits across private player sessions
+
+When an authenticated wallet opens an admitted app with `openPlayer`, its
+private SQLite journal also enforces the request window, denial cooldown
+and pending prompt check. The key includes the account, wallet provider,
+publisher and app. The cooldown and pending state additionally name the
+exact scope. Reopening the wallet or rotating the app key cannot reset
+these checks.
+
+The signed zone and host checks run first. No-additional refusals create
+no queue entries. Planning a shared prompt consumes nothing. A joint
+decision reserves all slots in one transaction or none. Another wallet
+using the same authority sees a pending result for an outstanding scope.
+A reservation becomes inactive on completion. An abandoned reservation
+expires after ten minutes. At most 512 live or cooling entries are kept
+per app and account, and expired entries are reclaimed on the next
+reservation. Storage failure refuses a new prompt. These rows contain
+timers and scope identifiers only and supply no authorization.
+
+Independent wallet stores require a shared authority for cross-device
+limits. Standalone hosts still supply their own `escalationState`.

@@ -85,6 +85,14 @@ on principal change. A different selection, loss of the live connection
 or a withdrawal clears the player, source and session snapshot. Restoring
 publication requires a fresh open. There is no disconnected execution grant.
 
+The trusted service also checks the signed name, namespace, binding,
+manifest, build, demos and other delivered files against its local
+account catalog. It verifies descriptor and byte-hash decisions before
+delivery and on subsequent status checks. The channel carries no
+filing or operator data. A local suspension ends the affected session
+even if admission and publication are otherwise current. A fresh session
+may still run an independently authorized build without optional source.
+
 The optional synchronous `mountMetrics({ region, signal, record, budget })`
 runs after verification. It receives a dedicated host container and the
 signed admission record text. Return `{ observe(receipt, metrics), close() }`.
@@ -118,3 +126,30 @@ receives only the checked measurements, outcome and scope. Honor its
 abort signal during delivery. Use a separately authenticated private
 collector and apply its own access checks. Collector failure cannot
 unlock a grant or interrupt the app. No public upload is configured.
+
+### Visible frame timing
+
+The private Checklist host calls `listingMeter.trackFrames()` only around
+an admitted command or touch. The meter records intervals in milliseconds
+between consecutive animation callbacks in the visible page. The resulting
+FPS measures browser scheduling during the action. It cannot establish
+guest rendering throughput. Start and restart prompts, hidden periods
+and idle time between commands contribute no interval. An action shorter
+than two animation callbacks can leave the count at zero.
+
+To retain intervals outside the local dashboard provide a separate
+`publishFrames(tags, batch, signal)` callback to `checklistMetrics`.
+Each batch contains one to 256 numbers without wall times, command text,
+viewer identity or release contents. Keep uploads in the private host,
+respect the signal and derive the destination from its authenticated
+assignment. Inside the existing SQLite actor call
+`collectListingFrames(ctx, options, observedTags, batch)`. It requires
+both listing and write grants and the exact assigned release and cache
+tags. It validates the entire batch before writing. A failed observation
+never changes the execution result.
+
+The Fleet Store check spans several Chromium frames during one private
+command, verifies the same intervals in a fresh actor read and withdraws
+measurement permission while Checklist continues running. The test
+intentionally holds a worker response across frames. Treat these results
+as wiring and counting checks, never a performance benchmark.

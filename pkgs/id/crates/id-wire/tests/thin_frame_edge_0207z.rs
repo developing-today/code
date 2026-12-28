@@ -101,7 +101,10 @@ fn all_seven_thin_message_variants_roundtrip_via_encode_ref_and_decode() {
             let decoded = decode_thin_frame(&bytes);
             assert_eq!(decoded, Ok(frame));
         } else {
-            assert!(encoded_owned.is_ok(), "valid ThinFrame variant failed to encode");
+            assert!(
+                encoded_owned.is_ok(),
+                "valid ThinFrame variant failed to encode"
+            );
         }
     }
 }

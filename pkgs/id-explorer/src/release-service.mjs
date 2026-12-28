@@ -4,6 +4,7 @@
 import { storeCatalog } from "./store.mjs";
 import { hasAppAdmission, releaseNames, releaseQuery, resolveRelease } from "./named-release.mjs";
 import { NamespaceDelegates } from "./namespace-delegates.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 
 const sessions = new WeakMap();
 
@@ -43,6 +44,12 @@ function connect(port, request, {
   // Only the committed history reader is used. No signing authority or
   // delegation-writing trust callbacks are assigned to this connection.
   const delegates = new NamespaceDelegates(accounts.namespaces, {});
+  const local = new TakedownPolicy(accounts.namespaces);
+  // Optional source is separate from the approved executable. Omit a
+  // withdrawn source on a new session. Prior offers remain in its guard.
+  const sourceEligible = (target, hash) =>
+    !local.provenance({ target, hash }).some(mark => mark.state === "suspended");
+  let delivery;
   const lifetime = new AbortController();
   const live = lifetime.signal;
   let account, release, signed, proofId, timer, busy = false, channel, serial = 0;
@@ -80,7 +87,7 @@ function connect(port, request, {
       hasAppAdmission(appRelease, signed.record, catalog.publicationRevision(release.app));
   }
   function permitted() {
-    return !live.aborted && authorized() && account.expires > Date.now() &&
+    return !live.aborted && authorized() && account.expires > Date.now() && delivery.current() &&
       (!proofId || policy.evidenceAllowed(account.id, proofId) === true);
   }
   async function admission(artifact) {
@@ -126,12 +133,20 @@ function connect(port, request, {
     release = await resolveRelease(query, {
       ...names, authority, catalog, pins, admission, status, releaseSignal: live,
       servicesCurrent: policy.servicesCurrent,
-      resolve(q) { return binding = names.resolve(q); },
-      sourceAllowed: id => policy.sourceAllowed(reader, id) === true,
+      resolve(q) {
+        binding = names.resolve(q);
+        delivery = local.watchDelivery({ ...q, binding: binding.id, target: binding.signed.event.target });
+        requireLive(delivery.current());
+        return binding;
+      },
+      sourceAllowed: id => policy.sourceAllowed(reader, id) === true && sourceEligible(id),
       async read(id) {
         const row = await archive.read(reader, id, live);
         if (row?.status === "denied" || row?.status === "unavailable") return { status: row.status };
         const object = project(row);
+        if (object.file.format === "text" && !sourceEligible(id, object.file.hash)) return { status: "denied" };
+        delivery.include(id, object.file.hash);
+        requireLive(delivery.current());
         if (object.file.format !== "text") objects.set(id, object);
         return object;
       },
@@ -139,6 +154,8 @@ function connect(port, request, {
         proofId = id;
         requireLive(permitted());
         const object = project(await archive.buildEvidence(reader, id, live));
+        delivery.include(id, object.file.hash);
+        requireLive(delivery.current());
         objects.set(id, object);
         return object;
       },
@@ -186,7 +203,7 @@ function connect(port, request, {
           await refresh();
         } else value = true;
       }
-      requireLive(!live.aborted && authorized() && release.current());
+      requireLive(permitted() && release.current());
       port.postMessage({ channel, seq, value });
       ready = true;
       arm();

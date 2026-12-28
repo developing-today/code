@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use id_platform_gemini::{
-    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html,
-    render_view_as_gemtext,
+    GeminiAppDriver, GeminiRegistry, GeminiResponse, gemtext_to_compat_html, render_view_as_gemtext,
 };
 
 struct EchoDriver;

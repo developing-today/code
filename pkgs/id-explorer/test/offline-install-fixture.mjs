@@ -69,5 +69,8 @@ export async function fixture(t,owned, storage) {
     host, cache:cacheHandle, pack, lookup:()=>record, authorized:row=>state.allowed && row.id===record.id, ...changes,
   });
   status.allowed = false;
-  return { ...f, binding, trust, cache, install, objects, state, record, boot, extra, late, requests, pack, evictUnrelated };
+  // Only the private test server may assemble a signed subset.
+  const serverPack = id => ({ ...pack(id), signer, read });
+  return { ...f, binding, trust, cache, install, objects, state, record, boot, extra, late, requests, pack,
+    serverPack, evictUnrelated };
 }

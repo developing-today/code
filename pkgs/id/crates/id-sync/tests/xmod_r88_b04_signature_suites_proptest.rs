@@ -22,7 +22,11 @@ use proptest::prelude::*;
 fn canonical_map(mut entries: Vec<(&str, Value)>) -> Value {
     // RFC 8949 deterministic CBOR map key order for text keys: shorter length first,
     // then lexicographical UTF-8 byte order.
-    entries.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.as_bytes().cmp(b.as_bytes())));
+    entries.sort_by(|(a, _), (b, _)| {
+        a.len()
+            .cmp(&b.len())
+            .then_with(|| a.as_bytes().cmp(b.as_bytes()))
+    });
     Value::Map(
         entries
             .into_iter()
@@ -272,7 +276,10 @@ fn missing_required_fields_and_wrong_types_return_typed_errors() {
         Value::UInt(u64::from(SUITE_ED25519_DET_CBOR_V1)),
     )))
     .unwrap();
-    assert_eq!(v1.verify(&no_sig_bytes, &pk), Err(SuiteError::MissingSignature));
+    assert_eq!(
+        v1.verify(&no_sig_bytes, &pk),
+        Err(SuiteError::MissingSignature)
+    );
 
     // Coerced text "1" for suite must fail with WrongType("suite").
     let mut text_suite = body_entries(&base_inp, Value::Text("1".to_owned()));
@@ -294,13 +301,11 @@ fn missing_required_fields_and_wrong_types_return_typed_errors() {
         "issued_at",
         "scope",
     ] {
-        let mut entries: Vec<(&'static str, Value)> = body_entries(
-            &base_inp,
-            Value::UInt(u64::from(SUITE_ED25519_DET_CBOR_V1)),
-        )
-        .into_iter()
-        .filter(|(k, _)| *k != drop_field)
-        .collect();
+        let mut entries: Vec<(&'static str, Value)> =
+            body_entries(&base_inp, Value::UInt(u64::from(SUITE_ED25519_DET_CBOR_V1)))
+                .into_iter()
+                .filter(|(k, _)| *k != drop_field)
+                .collect();
         entries.push(("signature", Value::Bytes(vec![0u8; ED25519_SIGNATURE_LEN])));
         let bytes = encode_canonical(&canonical_map(entries)).unwrap();
         assert_eq!(
