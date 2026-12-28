@@ -11,6 +11,7 @@ import {
   createGraphDocument,
   graphDocumentId,
   openGraphEditor,
+  openPrivateGroupEditor,
   savedPM,
 } from "./collab-graph";
 import { applyGraphFrame } from "./collab-graph-frame";
@@ -409,5 +410,75 @@ describe("exact MessagePack / PM interoperability", () => {
       ]),
     ];
     for (const frame of bad) expect(() => applyGraphFrame("rich", corpus.cases[0].base, 0, frame)).toThrow();
+  });
+});
+
+describe("#32510 encrypted group editor", () => {
+  async function group() {
+    const { host } = fixture();
+    const pm = corpus.cases[0].base;
+    const saved = await host.create({
+      owner: { kind: "group", id: graph("4") }, classification: "private", mode: "rich",
+      editor: { schema: "richSchema", build: options.build }, pm, snapshot: digest(savedPM(pm)),
+    });
+    const start = { ...opening, doc: saved.snapshot.doc };
+    const access = { ...start, head: start.initialHead, writable: false, roster: graph("a") };
+    const lifetime = new AbortController();
+    const replica = {
+      ...host,
+      signal: lifetime.signal,
+      join: vi.fn(async () => access),
+      initial: vi.fn(async () => ({ saved, pm })),
+      send: vi.fn(async (): Promise<Batch> => { throw Error("unexpected send"); }),
+      receive: vi.fn(async (): Promise<{ frame: Uint8Array; batch: Batch }> => { throw Error("unavailable"); }),
+    };
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    return { host, saved, start, access, lifetime, replica, parent };
+  }
+
+  it("keeps plaintext creation, loading and checkpoint paths closed to private group documents", async () => {
+    const { host, saved, start, access, replica, parent } = await group();
+    try {
+      expect(() => graphDocumentId(saved.descriptor, host)).toThrow(/encrypted group/);
+      await expect(createGraphDocument(editor(), { ...options, owner: saved.descriptor.owner }, host))
+        .rejects.toThrow(/encrypted group/);
+      await expect(openGraphEditor(editor(), saved, opening, host)).rejects.toThrow(/encrypted group/);
+      const active = await openPrivateGroupEditor(parent, start, replica);
+      expect("checkpoint" in active).toBe(false);
+      expect(parent.textContent).toContain("Read only");
+      expect(await active.flush()).toBeNull();
+      expect(replica.send).not.toHaveBeenCalled();
+      access.writable = true;
+      expect(await active.refresh()).toBe(true);
+      expect(parent.textContent).toContain("Can edit");
+      access.head = hex("c");
+      await expect(active.refresh()).rejects.toThrow();
+      expect(parent.textContent).toBe("");
+    } finally { parent.remove(); }
+  });
+
+  it("does not load the private snapshot before admission or expose a late reply after removal", async () => {
+    const { start, replica, lifetime, parent } = await group();
+    try {
+      replica.join.mockRejectedValueOnce(Error("denied"));
+      await expect(openPrivateGroupEditor(parent, start, replica)).rejects.toThrow();
+      expect(replica.initial).not.toHaveBeenCalled();
+      expect(parent.textContent).toBe("");
+      const active = await openPrivateGroupEditor(parent, start, replica);
+      let finish!: () => void;
+      replica.join.mockImplementationOnce(async () => {
+        await new Promise<void>(resolve => { finish = resolve; });
+        return { ...start, head: start.initialHead, writable: true, roster: graph("b") };
+      });
+      const refreshing = active.refresh();
+      lifetime.abort();
+      expect(parent.textContent).toBe("");
+      finish();
+      await expect(refreshing).rejects.toThrow();
+      await expect(active.flush()).rejects.toThrow();
+      expect(replica.send).not.toHaveBeenCalled();
+      expect(parent.textContent).toBe("");
+    } finally { parent.remove(); }
   });
 });

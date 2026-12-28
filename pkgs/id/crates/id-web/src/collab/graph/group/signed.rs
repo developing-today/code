@@ -107,7 +107,7 @@ impl<'a> SignedGroup<'a> {
         Ok(delivery.audience().clone())
     }
 
-    fn authorized<T>(
+    pub(super) fn authorized<T>(
         &self, live: Live<'_>, cleared: impl Fn(&Key, &str) -> bool,
         use_now: impl FnOnce(Delivery<'_>, Target) -> Result<T>,
     ) -> Result<T> {
@@ -142,9 +142,20 @@ impl<'a> SignedGroup<'a> {
     pub fn join(
         &self, live: Live<'_>, cipher: Option<&Cipher>, cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<Target> {
+        Ok(self.join_access(live, cipher, cleared)?.0)
+    }
+
+    /// Return the verified target and whether this account may edit.
+    /// Read-only guests cannot promote themselves through the editor.
+    /// Recheck on role changes and authorize each operation separately.
+    pub fn join_access(
+        &self, live: Live<'_>, cipher: Option<&Cipher>, cleared: impl Fn(&Key, &str) -> bool,
+    ) -> Result<(Target, bool)> {
         self.authorized(live, cleared, |delivery, target| {
             delivery.join(&live.actor, cipher)?;
-            Ok(target)
+            let writable = delivery.audience().members.get(&live.actor)
+                .is_some_and(|role| *role >= Role::Write);
+            Ok((target, writable))
         })
     }
 
