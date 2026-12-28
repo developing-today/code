@@ -246,7 +246,7 @@ proptest! {
         match verify_served(&altered, &facts, now_ms) {
             Err(discrepancy) => {
                 prop_assert_eq!(
-                    discrepancy.mismatched,
+                    discrepancy.mismatched.clone(),
                     vec![SignalKind::Continuity, SignalKind::Transparency]
                 );
                 let disc_json = match serde_json::to_string(&discrepancy) {
