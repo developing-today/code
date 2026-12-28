@@ -71,8 +71,13 @@ test("Wasm client trust is insufficient, proof custody and explicit server revie
 test("sensitive requests require explanation and an exact version disclosure on join", async t => {
   const { server, form, world, operator } = await publisher(t, { clock: true });
   await assert.rejects(server.submit(form));
-  const a = await server.submit({ ...form, justification: "Subscribed clock", intervalMs: 1000 });
-  const b = await server.submit({ ...form, justification: "Subscribed clock", intervalMs: 2000 });
+  const first = { ...form, justification: "Subscribed clock", intervalMs: 1000 };
+  const second = { ...first, intervalMs: 2000 };
+  await assert.rejects(server.submit(first));
+  const view = await server.describe(first);
+  const a = await server.submit({ ...first, acknowledged: view.id });
+  await assert.rejects(server.submit({ ...second, acknowledged: view.id }));
+  const b = await server.submit({ ...second, acknowledged: (await server.describe(second)).id });
   assert.notEqual(a.version, b.version);
   assert.deepEqual(a.effects, ["clock", "interval"]);
   operator();
