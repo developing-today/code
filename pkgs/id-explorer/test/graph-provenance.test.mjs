@@ -4,6 +4,7 @@ import { worker } from "./launchpad-fixture.mjs";
 import { digest } from "../graph/pack.mjs";
 import { checkedGraphFile, observationStore, observeGraphFile, reviewObservations } from "../src/graph-provenance.mjs";
 import { releaseBindingEvidence } from "../src/named-release.mjs";
+import { replicaReceipts, replicaReceiptService } from "../src/replica-receipts.mjs";
 import { encode, file, key, setup, owner } from "./release-fixture.mjs";
 
 const id = text => digest(encode(text));
@@ -155,4 +156,99 @@ test("binding audit uses the committed authority, preserves a legitimate rebind 
     resolve(input) { active = false; return host.resolve(input); } }), { status: "withheld" });
   status.eligible = false;
   assert.deepEqual(await audit(), { status: "unavailable" });
+});
+
+async function exchangeFixture() {
+  const f = await fixture();
+  const { uploader, right, left, store, subject, write, policy } = f;
+  const root = await write(uploader, "upload");
+  const branches = [await write(left, "pull", [root]), await write(right, "pull", [root])];
+  const head = await write(right, "serve", [...branches, root]);
+  const reader = { current: () => true };
+  const host = { store, actor: right.actor, policy, session: () => reader,
+    allow: (who, selected) => who === reader && selected.object === subject.object, tip: () => head };
+  const client = { origin: "https://host.test", policy, actor: right.actor, current: () => true };
+  const open = (server = {}, overrides = {}) => replicaReceipts({ ...client,
+    dispatch: replicaReceiptService({ ...host, ...server }), ...overrides });
+  return { ...f, open, head, root, branches, reader, service: replicaReceiptService(host) };
+}
+
+test("each peer verifies the selected custody tree including converging branches and gaps", async () => {
+  const { subject, root, head, branches, open, write, right, policy } = await exchangeFixture();
+  const trail = await open()(subject);
+  assert.equal(trail.length, 4);
+  assert.equal(trail[0].id, root);
+  assert.deepEqual(trail.slice(1, 3).map(row => row.id).sort(), branches.sort());
+  assert.equal(trail[3].id, head);
+  for (const packet of trail) assert.equal(digest(packet.bytes), packet.id);
+  const gap = await write(right, "serve", [id("not retained")]);
+  assert.deepEqual((await open({ tip: () => gap })(subject)).map(row => row.id), [gap]);
+  const refused = /replica-receipts-unavailable/;
+  await assert.rejects(open({ tip: () => root })(subject), refused);
+  await assert.rejects(open({}, { actor: "another" })(subject), refused);
+  await assert.rejects(open({}, { policy: { ...policy, trust: () => null } })(subject), refused);
+  await assert.rejects(open()({ ...subject, hash: id("different bytes") }), refused);
+  await assert.rejects(open()({ ...subject, scope: id("different scope") }), refused);
+  assert.throws(() => open({}, { origin: "http://host.test" }), refused);
+});
+
+test("a withdrawn session or hidden parent refuses all receipt export", async () => {
+  const { subject, open, store, reader, root, service } = await exchangeFixture();
+  const refused = /replica-receipts-unavailable/;
+  await assert.rejects(open({ session: () => null })(subject), refused);
+  await assert.rejects(open({ allow: (_, __, row) => row !== root })(subject), refused);
+  await assert.rejects(open({ allow: async () => true })(subject), refused);
+  let allowed = true;
+  await assert.rejects(open({}, { current: () => allowed, dispatch: async req => {
+    const response = await service(req);
+    assert.equal(response.status, 200);
+    allowed = false;
+    return response;
+  } })(subject), refused);
+  const control = new AbortController();
+  control.abort();
+  await assert.rejects(open({}, { signal: control.signal })(subject), refused);
+  for (const name of ["cookie", "origin"]) {
+    await assert.rejects(open({}, { dispatch: async req => {
+      req.headers.set(name, "untrusted");
+      const result = await service(req);
+      assert.equal(result.status, 403);
+      assert.equal(await result.text(), "");
+      return result;
+    } })(subject), refused);
+  }
+  await assert.rejects(open({ store: { ...store, async load(row) {
+    const bytes = await store.load(row);
+    if (row === root) reader.current = () => false;
+    return bytes;
+  } } })(subject), refused);
+});
+
+test("an altered, oversized or unrelated receipt never becomes part of a pull", async () => {
+  const { open, write, uploader, store, subject, service } = await exchangeFixture();
+  const extra = await write(uploader, "upload", [id("outside")]);
+  const unrelated = new TextDecoder().decode(await store.load(extra));
+  for (const change of [
+    // Parent IDs are digest-sorted. Any of the three ancestors can
+    // occupy the first wire slot. Alter every position independently.
+    ...[0, 1, 2, 3].map(i => rows => {
+      const envelope = JSON.parse(rows[i]);
+      envelope.record.actor = "other";
+      rows[i] = JSON.stringify(envelope);
+    }),
+    rows => rows.unshift(rows[0]),
+    rows => rows.unshift(unrelated),
+    rows => rows.push("x".repeat(4097)),
+    rows => rows.push("x".repeat(262145)),
+    rows => rows.reverse(),
+    rows => rows.splice(0),
+  ]) {
+    const pull = open({}, { dispatch: async req => {
+      const reply = await service(req);
+      const wire = await reply.json();
+      change(wire[1]);
+      return Response.json(wire);
+    } });
+    await assert.rejects(pull(subject), /replica-receipts-unavailable/);
+  }
 });
