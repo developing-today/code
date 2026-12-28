@@ -117,7 +117,7 @@ proptest! {
 
         // First observation creates NewWork.
         let first = coord.observe(req, resv1, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv1 });
+        prop_assert_eq!(first.clone(), ShortCircuit::NewWork { reservation: resv1 });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -126,7 +126,7 @@ proptest! {
         for step in 1..=extra_attachments {
             let attached = coord.observe(req, resv2, expires_at, now);
             prop_assert_eq!(
-                attached,
+                attached.clone(),
                 ShortCircuit::Attached {
                     reservation: resv1,
                     attachments: step,
