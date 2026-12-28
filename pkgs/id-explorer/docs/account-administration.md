@@ -122,3 +122,30 @@ an unset profile for other viewers and its profile activity is withheld.
 The owner keeps their editor, and a viewer keeps their own nickname.
 Sign-in decisions, original profile fields and graph history are unchanged.
 This opt-in applies to profile lookup and profile activity only.
+
+## Private review of requests to withhold amounts
+
+Amounts stay public. This page records a decision on a single transfer
+under #32553 and the M2 ruling in #32538. It has no activation path.
+
+Only a directly authenticated administrator with the `recordings` role
+and private clearance can see these requests. The trusted host supplies
+`recordingRequests(actor)` for the actor's eligible transfers. It must
+verify the authoritative transfer, unit and output digest and decide
+which requests the actor may review. The private fixture supplies this
+projection. No production host supplies it.
+
+Each request contains exactly `kind` (`transfer`), `unit`, `operator`,
+`tx_id`, `digest` and the requested `visibility` (`withheld`). The panel
+shows the unit, transaction ID, unit operator and output digest. A signed
+approval or rejection binds this scope, its request ID and the private
+reason. The catalog checks the current request again at commit, records
+a single immutable decision per unit and transaction, and rejects
+conflicting or stale input. Neither party details nor output amounts
+appear in the review projection.
+
+The admin decision uses the namespace control signature. It cannot serve
+as the separate operator signature in the [recording format](../src/payments/recording.md).
+No review changes a ledger output, creates a redacted lookup, enables
+the withheld format or alters the default visibility. The in-memory
+ledger test checks the same signed outputs before and after a review.
