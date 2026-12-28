@@ -1,0 +1,162 @@
+// Oracles: projection of the current follow set over verified activity,
+// the signed filing IDs and equality of PM/ID per-account read state.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { contactRecord } from "../src/takedown-copyright.mjs";
+import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
+
+const denied = { refused: true };
+function inbox(send, user) {
+  const command = data => send(user, "notifications", { owner: user.actor, ...data });
+  return {
+    list: (page = {}) => command({ op: "inbox", ...page }),
+    follow: (kind, subject, enabled = true) => command({ op: "follow", kind, subject, enabled }),
+    mark: (id, read = true) => command({ op: "mark", id, read }),
+  };
+}
+
+const activity = (actor, n, changes = {}) => ({
+  ref: proof(n), kind: "activity", source: "community", classification: "public", at: Date.now(),
+  actor: actor.actor, thread: null, chatroom: null, ...changes,
+});
+
+test("workerd: overlapping follows deliver one item and per-account state survives restarts", async t => {
+  const { a, b, operator, send, restart } = await fixture(t);
+  const self = inbox(send, a), other = inbox(send, operator);
+  const thread = proof(20), room = proof(21);
+  await send(operator, "source", activity(b, 1));
+  assert.deepEqual(await self.follow("user", b.actor), { kind: "user", subject: b.actor, enabled: true });
+  await self.follow("thread", thread);
+  await self.follow("chatroom", room);
+  await other.follow("thread", thread);
+  const shared = activity(b, 2, { kind: "comment", thread, chatroom: room });
+  const comment = await send(operator, "source", shared);
+  assert.deepEqual(await send(operator, "source", shared), comment);
+  assert.deepEqual(await send(operator, "source", { ...shared, chatroom: null }), denied);
+  await send(operator, "source", activity(b, 3));
+  await send(operator, "source", activity(operator, 4, { thread }));
+  await send(operator, "source", activity(operator, 5, { chatroom: room }));
+  const first = await self.list({ limit: 2 });
+  const next = await self.list({ before: first.at(-1).id });
+  assert.deepEqual([...first, ...next].map(row => row.ref), [5, 4, 3, 2].map(proof));
+  assert.equal(next.at(-1).kind, "comment");
+  assert.deepEqual(await self.mark(comment.id), { id: comment.id, read: true });
+  assert.deepEqual(await inbox(send, b).mark(comment.id), denied);
+  await restart();
+  assert.equal((await self.list()).at(-1).read, true);
+  assert.equal((await other.list()).at(-1).read, false);
+  assert.deepEqual(await self.mark(comment.id, false), { id: comment.id, read: false });
+  await self.follow("user", b.actor, false);
+  assert.deepEqual((await self.list()).map(row => row.ref), [5, 4, 2].map(proof));
+  await self.follow("thread", thread, false);
+  await self.follow("chatroom", room, false);
+  await self.follow("user", b.actor);
+  assert.deepEqual(await self.list(), []);
+  await send(operator, "source", activity(b, 6));
+  assert.deepEqual((await self.list()).map(row => row.ref), [proof(6)]);
+});
+
+test("workerd: account binding, current ceiling and withdrawn access gate reads and writes", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const self = inbox(send, a);
+  const read = { owner: a.actor, op: "inbox" };
+  for (const user of [null, b]) assert.deepEqual(await send(user, "notifications", read), denied);
+  assert.deepEqual(await send(a, "notifications", read, null, "https://other.test"), denied);
+  assert.deepEqual(await send(a, "notifications", { ...read, operator: true }), denied);
+  assert.deepEqual(await self.follow("thread", proof(98)), denied);
+  assert.deepEqual(await self.follow("thread", "poster"), denied);
+  assert.deepEqual(await self.follow("claim", proof(1)), denied);
+  await self.follow("user", b.actor);
+  const privateEvent = activity(b, 7, { classification: "private" });
+  const { id } = await send(operator, "source", privateEvent);
+  assert.equal((await self.list()).length, 1);
+  await send(operator, "restrict", true);
+  assert.deepEqual(await self.list(), []);
+  assert.deepEqual(await self.mark(id), denied);
+  await send(operator, "restrict", false);
+  await send(operator, "revoke", privateEvent.ref);
+  assert.deepEqual(await self.list(), []);
+  await send(operator, "revoke", null);
+  await send(operator, "unfollowable", b.actor);
+  assert.deepEqual(await self.list(), []);
+  assert.deepEqual(await self.mark(id), denied);
+  for (const change of [{ accuser: b.actor }, { source: "takedown" }, { classification: "sensitive" }])
+    assert.deepEqual(await send(operator, "source", { ...activity(b, 8), ...change }), denied);
+});
+
+test("workerd: six admin classes, priority receipts and permanent separation from public activity", async t => {
+  const { a, b, operator, form, send, restart } = await fixture(t);
+  const admin = inbox(send, operator), user = inbox(send, b);
+  await user.follow("user", a.actor);
+  const first = await submit(a, note(a, "T4", [object, { scope: "name", id: proof(8), namespace: a.id }]));
+  const one = await send(a, "file", first);
+  assert.deepEqual(await send(a, "file", first), one);
+  const copyright = { kind: "regular", claim: null, ownership: null, contact: null };
+  const regular = await submit(a, note(a, "T2", [object], { copyright }));
+  assert.ok((await form(a, "/takedown", { signed: regular, contact: null })).id);
+  const contact = { realName: "Sample Creator", address: "Sample Street" }, nonce = crypto.randomUUID();
+  const rights = { ...copyright, kind: "official", ownership: proof(70),
+    contact: contactRecord(a.actor, nonce, contact).commitment };
+  const signed = await submit(a, note(a, "T2", [object], {
+    copyright: rights, evidence: [{ kind: "first-publish", id: proof(2) }, { kind: "support", id: proof(70) }],
+  }), { nonce });
+  assert.ok((await form(a, "/dmca", { signed, contact })).id);
+  // Opaque retained-delivery fixture only. No mailbox address, message or delivery.
+  const mail = { source: "retained-delivery", ref: proof(81), kind: "dmca-email",
+    classification: "private", at: Date.now() };
+  const person = { source: "account-review", ref: proof(82), kind: "user",
+    classification: "internal", at: Date.now() };
+  for (const event of [mail, person]) {
+    const notice = await send(operator, "source", event);
+    assert.ok(notice.id);
+    assert.deepEqual(await send(operator, "source", event), notice);
+  }
+  for (const change of [{ source: "header" }, { sender: "ignored" }, { classification: "internal" }])
+    assert.deepEqual(await send(operator, "source", { ...mail, ...change, ref: proof(83) }), denied);
+  await restart();
+  const rows = await admin.list();
+  assert.deepEqual(rows.map(row => row.kind).sort(),
+    ["content", "copyright", "dmca-email", "dmca-form", "namespace", "user"]);
+  const priority = rows.find(row => row.kind === "dmca-email");
+  assert.equal(priority.destination, "priority");
+  assert.equal(rows.filter(row => row.ref === one.id).length, 2);
+  assert.equal(rows.filter(row => row.caseId).length, 4);
+  for (const secret of [a.actor, "Sample", "private statement", "accuser", "evidence", "sender"])
+    assert.equal(JSON.stringify(rows).includes(secret), false);
+  assert.deepEqual(await user.list(), []);
+  assert.deepEqual(await user.mark(priority.id), denied);
+  await send(operator, "restrict", true);
+  assert.equal((await admin.list()).length, 5);
+  assert.deepEqual(await admin.mark(priority.id), denied);
+  await send(operator, "restrict", false);
+  await send(a, "file", await submit(a, note(a, "T1", [{ ...object, id: proof(7) }])));
+  await send(operator, "restrict", true);
+  assert.deepEqual((await admin.list()).map(row => row.kind), ["user"]);
+  await send(operator, "demote", true);
+  assert.deepEqual(await admin.list(), []);
+});
+
+test("workerd: a held report alerts review once and keeps its read state when approved", async t => {
+  const { a, operator, send } = await fixture(t), admin = inbox(send, operator);
+  const file = async n => send(a, "file", await submit(a, note(a, "T1", [{ ...object, id: proof(n) }])));
+  for (const n of [5, 6]) {
+    const filing = await file(n);
+    const finding = await submit(operator, { filing: filing.id, item: 0, prior: null, state: "clear",
+      rationale: "bad-faith", reason: "reviewed" }, { operation: "find-bad-faith" });
+    assert.ok((await send(operator, "decide", finding)).id);
+  }
+  const held = await file(77);
+  const pending = (await admin.list()).find(row => row.ref === held.id);
+  assert.equal(pending.destination, "screening");
+  assert.equal(pending.caseId, undefined);
+  await admin.mark(pending.id);
+  const approval = await submit(operator, { filing: held.id, accepted: true, reason: "verified" },
+    { operation: "screen-takedown" });
+  assert.ok((await send(operator, "moderate", approval)).id);
+  const rows = (await admin.list()).filter(row => row.ref === held.id);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, pending.id);
+  assert.equal(rows[0].read, true);
+  assert.equal(rows[0].destination, "review");
+  assert.ok(rows[0].caseId);
+});
