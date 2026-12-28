@@ -70,7 +70,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
-    const result = await call(op, signed);
+    const result = await call(op, op === "administration" ? { owner: actor, op: "curate", signed } : signed);
     if (!result.id) throw Error("Missing decision");
     return result;
   }
@@ -272,7 +272,106 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (before) list.append(button("Newest notifications", () => refresh()));
   }
 
-  bar.append(brand, element("h1", "Notifications"), button("Refresh", () => refresh()));
+  let managing = false;
+  let releaseId, context;
+  async function administration() {
+    list.replaceChildren();
+    detail.replaceChildren();
+    const send = data => call("administration", { owner: actor, ...data });
+    const { releases, policies } = await send({ op: "overview" });
+    const reason = () => {
+      const input = element("input");
+      input.maxLength = 512;
+      input.required = true;
+      input.autocomplete = "off";
+      return input;
+    };
+    list.append(element("h2", "Catalog controls"));
+    if (releases.length) {
+      const release = select(releases.map(row => [row.id, row.kind + " · " + row.name]));
+      if (releases.some(row => row.id === releaseId)) release.value = releaseId;
+      const editor = element("div");
+      function editRelease() {
+        const row = releases.find(row => row.id === release.value);
+        releaseId = row.id;
+        const action = select([["", "Choose a change"], ["featured", row.featured ? "Remove from Featured" : "Add to Featured"],
+          ["hidden", row.hidden ? "Show in catalog" : "Hide from catalog"]]);
+        const why = reason();
+        const state = [row.featured ? "Featured" : "Unfeatured", row.hidden ? "Hidden" : "Listed"];
+        editor.replaceChildren(element("p", state.join(" · ")),
+          element("p", row.namespace + " · " + row.id, "hash"));
+        if (row.suspended) editor.append(element("p", "Package suspended. Catalog edits cannot lift the suspension."));
+        editor.append(labelled("Catalog change", action), labelled("Catalog reason", why),
+          button("Sign catalog change", async () => {
+            const field = action.value;
+            if (!field || !why.value.trim()) return "Choose a change and give a reason.";
+            await commit("administration", "curate-release", { id: row.id, kind: row.kind, expected: row.expected,
+              field, value: !row[field], reason: why.value.trim() });
+            await administration();
+            return "Catalog change recorded.";
+          }, true));
+      }
+      release.addEventListener("change", editRelease);
+      list.append(labelled("Publisher release", release), editor);
+      editRelease();
+    } else list.append(element("p", "No releases available to manage."));
+    if (!policies.length) return;
+    const contexts = select(policies.map(row => [row.context, row.context]));
+    if (policies.some(row => row.context === context)) contexts.value = context;
+    const editor = element("div");
+    function editPolicy() {
+      const row = policies.find(row => row.context === contexts.value);
+      context = row.context;
+      const modes = [["newest-within-branch", "Newest within branch"], ["float-to-newest", "Float to newest"]];
+      const ties = [["ascii", "ASCII order"], ["ranked", "Ranked"], ["recent", "Most recent"]];
+      const fields = [["stable", "Stable versions"], ["pre1", "Before 1.0"], ["nonSemVer", "Other versions"],
+        ["tie", "Break ties"]];
+      const controls = new Map(), why = reason();
+      const composition = row.settings?.strategies.join(", ") ?? "ladder";
+      editor.replaceChildren(element("p", row.previous ? "Current policy" : "No policy set"),
+        element("p", row.previous ?? "", "hash"), element("p", "Strategies · " + composition));
+      for (const [name, title] of fields) {
+        const choice = select([["", "Choose a rule"], ...(name === "tie" ? ties : modes)]);
+        if (row.settings) choice.value = row.settings[name];
+        controls.set(name, choice);
+        editor.append(labelled(title, choice));
+      }
+      editor.append(labelled("Policy reason", why), button("Sign float policy", async () => {
+        const settings = { ...row.settings };
+        for (const [name, input] of controls) {
+          if (!input.value) return "Choose a rule for each version group and tie.";
+          settings[name] = input.value;
+        }
+        if (!why.value.trim()) return "Give a reason for the policy.";
+        const signed = await host.signPolicy({ context: row.context, admin: row.admin,
+          previous: row.previous, settings, reason: why.value.trim() }, signal);
+        await send({ op: "policy", signed });
+        await administration();
+        return "Float policy recorded.";
+      }, true));
+    }
+    contexts.addEventListener("change", editPolicy);
+    detail.append(element("h2", "Version selection"), labelled("Resolution context", contexts), editor);
+    editPolicy();
+  }
+
+  let toggle;
+  const heading = element("h1", "Notifications");
+  bar.append(brand, heading, button("Refresh", () => managing ? administration() : refresh()));
+  if (host.administration === true) {
+    toggle = button("Administration", async () => {
+      managing = !managing;
+      heading.textContent = managing ? "Administration" : "Notifications";
+      toggle.textContent = managing ? "Back to inbox" : "Administration";
+      list.setAttribute("aria-label", managing ? "Catalog" : "Notifications");
+      detail.setAttribute("aria-label", managing ? "Version selection" : "Review");
+      if (followControls) followControls.hidden = managing;
+      if (managing) await administration();
+      else await refresh();
+    });
+    bar.append(toggle);
+  }
+  let followControls;
   if (host.topics?.length) {
     const topics = host.topics.map(({ kind, subject, label }) => ({ kind, subject, label }));
     const choices = select(topics.map(({ kind, label }, index) => [String(index), kind + " · " + label]));
@@ -284,6 +383,7 @@ export function mountAccountReview(root, { app, host, signal }) {
       await refresh();
       return enabled ? "Following." : "Stopped following.";
     }));
+    followControls = controls;
     bar.append(controls);
   }
   return run(() => refresh());

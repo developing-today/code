@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
+import { signOverridePolicy } from "../src/namespace-override-policy.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
 
@@ -21,6 +22,8 @@ const app = `
     principal: () => config.principal,
     topics: config.topics,
     sign: event => window.signEvent(event),
+    administration: config.administration,
+    signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
     resolveClaim: (actor, claim) => window.resolveClaim(actor, claim),
     call: async (op, data) => {
@@ -62,7 +65,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
   const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
-    "contact", "moderate", "decide", "review"]);
+    "contact", "moderate", "decide", "review", "administration"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
   async function surface(user, app, path, mobile = false, beforeRead = async () => {}) {
@@ -71,7 +74,9 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.setDefaultTimeout(8000);
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
-    await page.exposeFunction("hostConfig", () => ({ principal, topics: user === a ? topics : [] }));
+    await page.exposeFunction("hostConfig", () => ({ principal, topics: user === a ? topics : [],
+      administration: user === operator }));
+    await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
     await page.exposeFunction("signEvent", event => {
       assert.equal(event.actor, user.actor);
       signatures.push(event.operation);
@@ -367,6 +372,70 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await admin.waitForFunction(() => window.contactReturned && !document.querySelector(".account-review"));
     assert.equal(await admin.locator("main").innerText(), "");
     await admin.close();
+  });
+  await t.test("PM and ID sign shared catalog edits and switch the active float policy", async () => {
+    const release = await send(a, "admin:publish", { kind: "app", name: "Atlas" });
+    await send(a, "admin:publish", { kind: "cabinet", name: "Cove", version: 2 });
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    const reader = await surface(a, "id", "/account");
+    const select = (scope, name) => scope.getByRole("combobox", { name, exact: true });
+    assert.equal(await button(reader, "Administration").count(), 0);
+    await button(pm, "Administration").click();
+    await button(id, "Administration").tap();
+    for (const page of [pm, id]) {
+      await ready(page);
+      assert.equal(await select(page, "Publisher release").inputValue(), release.id);
+      await assertFits(page);
+    }
+    await select(pm, "Catalog change").selectOption("featured");
+    await button(pm, "Sign catalog change").click();
+    await status(pm, "give a reason");
+    await pm.getByLabel("Catalog reason").fill("Reviewed release");
+    await button(pm, "Sign catalog change").click();
+    await status(pm, "Catalog change recorded");
+    assert.equal((await send(a, "admin:read")).find(item => item.id === release.id).featured, true);
+
+    await select(id, "Catalog change").selectOption("hidden");
+    await id.getByLabel("Catalog reason").fill("Outdated view");
+    await button(id, "Sign catalog change").tap();
+    await status(id, "Could not confirm");
+    await button(id, "Refresh").tap();
+    await ready(id);
+    await id.getByText("Featured · Listed", { exact: true }).waitFor();
+    await select(id, "Catalog change").selectOption("hidden");
+    await id.getByLabel("Catalog reason").fill("Pause this release");
+    await button(id, "Sign catalog change").tap();
+    await status(id, "Catalog change recorded");
+    assert.equal((await send(a, "admin:read")).some(row => row.id === release.id), false);
+    await button(pm, "Refresh").click();
+    await pm.getByText("Featured · Hidden", { exact: true }).waitFor();
+
+    await button(pm, "Sign float policy").click();
+    await status(pm, "Choose a rule");
+    for (const [name, value] of [["Stable versions", "newest-within-branch"], ["Before 1.0", "newest-within-branch"],
+      ["Other versions", "float-to-newest"], ["Break ties", "ascii"]])
+      await select(pm, name).selectOption(value);
+    await pm.getByLabel("Policy reason").fill("Use the release branch");
+    await button(pm, "Sign float policy").click();
+    await status(pm, "Float policy recorded");
+    assert.equal((await send(a, "admin:resolve")).binding, proof(31));
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await select(id, "Before 1.0").inputValue(), "newest-within-branch");
+    await select(id, "Before 1.0").selectOption("float-to-newest");
+    await id.getByLabel("Policy reason").fill("Follow latest release");
+    await button(id, "Sign float policy").tap();
+    await status(id, "Float policy recorded");
+    assert.equal((await send(a, "admin:resolve")).binding, proof(30));
+    await assertFits(id);
+    await send(operator, "admin:access", { role: "catalog" });
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await button(id, "Sign float policy").count(), 0);
+    await button(id, "Back to inbox").tap();
+    await id.getByRole("heading", { name: "Inbox" }).waitFor();
+    await Promise.all([pm.close(), id.close(), reader.close()]);
   });
   assert.deepEqual(errors, []);
 });
