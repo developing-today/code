@@ -117,7 +117,7 @@ proptest! {
 
         // First sight starts new work
         let first = coord.observe(req, resv, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv });
+        prop_assert_eq!(first.clone(), ShortCircuit::NewWork { reservation: resv });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
@@ -130,7 +130,7 @@ proptest! {
 
         // In-flight duplicate attaches to existing reservation
         let second = coord.observe(req, wrong_resv, expires_at, now);
-        prop_assert_eq!(second, ShortCircuit::Attached { reservation: resv, attachments: 1 });
+        prop_assert_eq!(second.clone(), ShortCircuit::Attached { reservation: resv, attachments: 1 });
         prop_assert!(second.is_short_circuited());
         prop_assert!(!second.requires_execution());
 
