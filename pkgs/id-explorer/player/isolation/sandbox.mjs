@@ -1,5 +1,6 @@
 // The trusted caller supplies policy. An uploaded manifest never chooses the
 // worker, the admission key, the grants, the budget or the status provider.
+import { descriptor } from "../../graph/pack.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
 
@@ -146,14 +147,23 @@ function publicReads(host, admission, signal, replay, permissions) {
       check(active() && host.publicGraph.policy === policy && row?.visibility === "public", "capability");
       // Apply visibility and use checks to host-shipped files and
       // extracted bytes. Never consult either store on replay.
-      if (scalar && !replay && host.publicGraph.local) {
-        const input = await host.publicGraph.local(object, MAX_ANSWER, signal);
-        check(active() && host.publicGraph.policy === policy, "capability");
-        if (input != null) {
-          check(input instanceof Uint8Array && input.length <= MAX_ANSWER, "bad_content");
-          const bytes = new Uint8Array(input);
-          return port1.postMessage({ bytes }, [bytes.buffer]);
+      if (scalar !== undefined) {
+        const file = row.file;
+        if (file) {
+          check(file.kind === "file" && (descriptor(file) === object || file.hash === object), "bad_content");
+          check(file.size <= MAX_ANSWER, "result_too_large");
         }
+        const pin = { content: file?.hash ?? object, size: file?.size };
+        if (scalar && !replay && host.publicGraph.local) {
+          const input = await host.publicGraph.local(pin.content, MAX_ANSWER, signal);
+          check(active() && host.publicGraph.policy === policy, "capability");
+          if (input != null) {
+            check(input instanceof Uint8Array && input.length <= MAX_ANSWER, "bad_content");
+            const bytes = new Uint8Array(input);
+            return port1.postMessage({ ...pin, bytes }, [bytes.buffer]);
+          }
+        }
+        return port1.postMessage(pin);
       }
       if (!fragment) {
         if (!row.file) return port1.postMessage({ file: null });

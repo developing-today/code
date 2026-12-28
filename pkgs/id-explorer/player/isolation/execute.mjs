@@ -197,17 +197,21 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       return;
     }
     if (replay) check(recorded && !recorded.binding && recorded.id === id && recorded.ref === ref, "replay");
-    const local = await reads?.scalar(ref, !replay);
-    const data = replay ? recorded.bytes : local ?? await object(ref);
+    const pin = await reads?.scalar(ref, !replay);
+    const content = pin?.content ?? ref;
+    const data = replay ? recorded.bytes : pin?.bytes ?? await object(ref);
     check(data.length <= MAX_ANSWER, "result_too_large");
     spend("outputBytes", data.length); // retained private effect transcript
     debit(data.length);
-    check(digest(data) === ref, "bad_content");
+    check(digest(data) === content && (pin?.size === undefined || data.length === pin.size), "bad_content");
     const read = createGraphReader({
-      digest, upstreams: [], objects: { get: async key => key === ref ? data : null },
+      digest, upstreams: [], objects: { get: async key => key === content ? data : null },
     });
-    const value = await read({ ref });
-    if (reads) await reads.scalar(ref);
+    const value = await read({ ref: content });
+    if (reads) {
+      const now = await reads.scalar(ref);
+      check(now.content === content && now.size === pin.size, "bad_content");
+    }
     if (additional.has(ref)) await authorize("deliver", ref);
     check(Date.now() < admission.expires, "revoked");
     app.sendHostEvent({ cap: "result", id, ok: true, value });

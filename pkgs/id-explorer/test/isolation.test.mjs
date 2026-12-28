@@ -582,3 +582,40 @@ test("boot range observation pins the complete chunked object, never a slice or 
   assert.equal((await loadBootPack({ ...options, ...empty, variant: empty.plan.variant, store,
     request: assert.fail })).transfer.requests, 0);
 });
+
+test("a scalar descriptor binds identity, content, classification and exact replay", async () => {
+  const bytes = encode("a signed reference"), row = bootFile("message", bytes);
+  const ref = row.object;
+  const wants = JSON.stringify({ requests: [{ id: "r1", cap: "graph.get", args: { ref } }] });
+  const release = await fixture(buildSyntheticRocWasmBytes({}, { wants }),
+    { priv: { ...priv, askedFor: [{ op: "graph.get", ref }] } });
+  const input = { ...release, actions: [{ op: "effects" }, { op: "view" }] };
+  const graph = { policy: "scoped", resolve: () => ({ visibility: "public", file: row.file }) };
+  const run = (extra = {}, worker = {}, request = input) => runIsolated(request,
+    host(worker, { publicGraph: { ...graph, ...extra }, grants: new Set([ref]) }));
+  const cold = await run({}, { blob: bytes });
+  assert.equal(cold.ok, true, cold.reason);
+  assert.deepEqual(cold.events, [{ id: "r1", ref, bytes }]);
+  const local = id => {
+    assert.equal(id, row.file.hash);
+    return bytes;
+  };
+  const held = await run({ local });
+  assert.equal(held.metering.bandwidthBytes, 0);
+  assert.deepEqual(held.results, cold.results);
+  const replay = await run({ local: assert.fail }, {}, { ...input, replay: cold.events });
+  assert.deepEqual(replay.results, cold.results);
+  const pack = await publishBootPack({ ...bootContext([row]), release,
+    host: host({ blob: bytes }, { grants: new Set([ref]), publicGraph: graph }) });
+  assert.equal(pack.evidence.trace[0].content, row.file.hash);
+  assert.equal(pack.plan.rows[0].object, ref);
+  for (const visibility of ["private", "internal", "secret", undefined]) {
+    const denied = await run({ resolve: () => ({ visibility, file: row.file }), local: assert.fail });
+    assert.equal(denied.reason, "capability");
+  }
+  const other = { ...row.file, label: "substitute" };
+  assert.equal((await run({ resolve: () => ({ visibility: "public", file: other }), local })).reason, "bad_content");
+  let reads = 0;
+  const revoked = await run({ resolve: () => ++reads === 1 ? graph.resolve() : null, local });
+  assert.equal(revoked.reason, "capability");
+});

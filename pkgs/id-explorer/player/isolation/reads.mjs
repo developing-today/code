@@ -61,7 +61,7 @@ export function workerReads({ graph, admission, budget, replay, spend, debit, re
   });
 
   return {
-    async scalar(object, load = false) { return (await ask(object, undefined, load)).bytes; },
+    async scalar(object, load = false) { return ask(object, undefined, load); },
     async next(request) {
       const { id, args: { ref: object, start, end } } = request;
       try {

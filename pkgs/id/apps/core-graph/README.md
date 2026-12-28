@@ -126,3 +126,17 @@ bash program/build.sh   # roc-world module (program/core-graph.wasm)
 bash web/build.sh       # standalone roc-web-wasm module (web/core-graph-web.wasm)
 bash stdio/build.sh     # native x64musl roc-stdio binary (stdio/core-graph-stdio)
 ```
+
+## Inspect a public file
+
+On a host with `graph.get`, enter `inspect` and an exact
+`content/raw-blake3-256.<64 lowercase hex digits>` ID. Use a content
+hash or the ID of a file descriptor. The host checks access and verifies
+the bytes. The preview shows the verified content hash and small UTF-8
+text. It leaves the editable graph and public records unchanged. Binary
+files, refusals and malformed answers never become graph commands.
+Only one read can be pending. A snapshot preserves the pending request.
+Replaying a completed run uses the recorded host event.
+
+The standalone line interface has no graph reader. The interactive
+command belongs to the WebAssembly and native world editions.
