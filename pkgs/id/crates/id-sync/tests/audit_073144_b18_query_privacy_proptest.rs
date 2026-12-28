@@ -123,7 +123,7 @@ proptest! {
         let mut over_ret = valid_disclose;
         over_ret.retention_secs = MAX_RETENTION_SECS + 1;
         let mut m_over_ret = BTreeMap::new();
-        m_over_ret.insert(scope, ScopePolicy::Disclose(over_ret));
+        m_over_ret.insert(scope.clone(), ScopePolicy::Disclose(over_ret));
         prop_assert_eq!(
             PrivacyPolicy::new(m_over_ret),
             Err(PolicyError::RetentionAboveCeiling { scope })
