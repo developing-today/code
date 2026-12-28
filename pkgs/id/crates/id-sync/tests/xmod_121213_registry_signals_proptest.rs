@@ -419,7 +419,8 @@ fn distinct_world_ids_are_isolated() -> Result<()> {
     reg.include(ann_a, BASE_NOW - 50)?;
     let list = reg.publish(BASE_NOW)?;
 
-    let verified = SignalLists::verified(&[list])?;
+    let lists = [list];
+    let verified = SignalLists::verified(&lists)?;
     let sig_a = verified.signals(&wid_a, BASE_NOW);
     let sig_b = verified.signals(&wid_b, BASE_NOW);
     assert_eq!(sig_a.curators.len(), 1);
