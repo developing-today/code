@@ -7,6 +7,31 @@ adapters below discover pending jobs across restart. The trusted host
 selects eligible private work and supplies the user's sync preference.
 No guest capability or public route is registered.
 
+## Player runs
+
+The hosted Player records disconnected frames and keeps the run in the
+current profile's local replay cache. On connection, while visible and
+during play, the authenticated uploader checks the existing sync setting
+and the original archive permission. Only an explicitly public saved
+permission intersected with the current policy permits public sharing.
+Pool stays private. For supported solo score runs, the Player sends a
+single local seat and omits the game's claimed result. The verifier checks
+the complete disclosure grammar, replays the controls, computes the score
+and binds a receipt to the authenticated owner. A retry compares the same
+projected frames. Archives started with the old signed-in header resume
+privately under their original identity and remain ineligible for a rank.
+A device backup key alone cannot authorize an upload.
+Standalone replay pages have no signed-in local archive scope.
+
+Frame acceptance and score verification are separate. A matching prefix
+allows a retry to send only missing frames. A missing verdict, temporary
+issuer failure or delayed ranking keeps the check queued across reload.
+Retry delays rise from 30 seconds to eight minutes. A permanent negative
+verdict remains visible alongside the local replay without changing the
+player's progress. A saved failed check from the old three-attempt limit
+can resume. Pending checks count as unsent work during cache cleanup.
+The bounded replay cache is still subject to device limits and eviction.
+
 ## Durability and authority
 
 Use a separate durable object store for each account and classification on

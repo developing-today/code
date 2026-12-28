@@ -94,6 +94,7 @@ export function createCurrencyLibrary(host) {
     await refresh(ctx, intent.valid_until);
     const signature = await host.confirm(account, clone(intent), {
       app: ctx.app.id, world: ctx.app.world, role, purpose: intent.ops[0].kind, proposal: clone(proposal),
+      ...(intent.ops[0].kind === "purchase" && { appKey: ctx.app.key, path: [...ctx.app.path] }),
     });
     check(await verifies(account, signature, "intent", intent));
     return { signer: account, signature };
@@ -233,8 +234,13 @@ export function createCurrencyLibrary(host) {
     const ctx = await current(unit);
     check(!ctx.policy.provisional_policy && !ctx.policy.currency_frozen); // Requires an admitted order service.
     const { app, user } = ctx;
-    const item = publicQuote(await host.marketplace.resolve({ ...appRef(app), account: user, unit, quote_id }), unit);
-    check(item.quote_id === quote_id && req.valid_until <= item.valid_until && user !== item.seller);
+    const resolve = async () => publicQuote(await host.marketplace.resolve({
+      ...appRef(app), account: user, unit, quote_id,
+    }), unit);
+    const item = await resolve();
+    check(item.quote_id === quote_id && req.valid_until <= item.valid_until && user !== item.seller &&
+      !ctx.policy.disabled_keys?.includes(item.seller));
+    await refresh(ctx, req.valid_until);
     const details = { to: item.seller, amount: item.amount };
     const grant = mode === "delegated" ? await access(ctx, user, "purchase", details) : null;
     const op = { kind: "purchase", from: user, ...details, listing_id: item.listing_id, quote_id,
@@ -243,6 +249,9 @@ export function createCurrencyLibrary(host) {
     const proposal = await appProof(app, "proposal", intent);
     const signatures = grant ? [await appProof(app, "intent", intent)] : [];
     if (!grant || grant.approval) signatures.push(await approve(ctx, user, intent, "payer", proposal));
+    // The order service still admits the exact signed intent atomically.
+    // Never forward an approval if the quote changed while the wallet was open.
+    check(same(item, await resolve()));
     if (grant) check(same(grant, await access(ctx, user, "purchase", details)));
     await refresh(ctx, req.valid_until);
     const result = await host.marketplace.purchase({ intent, signatures, proposals: [proposal],

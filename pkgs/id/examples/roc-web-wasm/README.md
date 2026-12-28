@@ -86,13 +86,15 @@ browser controller), `web/live-controls.mjs` (5-bit input mask sampler),
 See [ABI.md](ABI.md) for the `web_*` v1 host/guest contract exported by
 `host/src/host.zig`.
 
-## Rebuild Checklist or Core Graph for comparison
+## Compare independent browser builds
 
-Run either command from `pkgs/id` in a Linux Fleet checkout.
+Run the selected command from `pkgs/id` in a Linux Fleet checkout.
 
 ```sh
 bash examples/roc-web-wasm/rebuild-owned.sh core-graph
 bash examples/roc-web-wasm/rebuild-owned.sh checklist
+bash examples/roc-web-wasm/rebuild-owned.sh asteroids
+bash examples/roc-web-wasm/rebuild-owned.sh space-invaders
 ```
 
 The original `rebuild-checklist.sh` calls the same Checklist recipe.
@@ -104,7 +106,7 @@ source revision and printed SHA-256 values with the result.
 The command uses separate source roots and Zig caches. It compiles the
 host with `zig build --release=small` so an absolute checkout path does
 not enter the input object. It warms the second Roc cache deliberately.
-Both apps use `--no-cache` for the final compiler invocation. Both builds
+Each app uses `--no-cache` for the final compiler invocation. Both builds
 run the normal optimizer, validation and strict app size budget. The command
 compares the full host objects and final modules before copying either file.
 
@@ -121,6 +123,14 @@ expected digest from an independent build. Run
 `node --test test/builtin-assets.test.mjs` to exercise shared boot art,
 a late read, withdrawal and replay under that identity. A mismatch with
 the catalog still prevents promotion of that module as the catalog entry.
+
+When checking the two score validators, stage the retained modules and
+their own SHA-256 values in a private copy of the player catalog. Run
+`test/score-release-matrix.mjs` and `test/score-release-browser.mjs` in
+`pkgs/id-explorer` with the remaining validator modules, release assets
+and Chromium present. Keep those results separate from previously issued
+receipts. Even identical terminal scores cannot make a different binary
+eligible to verify an old release.
 
 ## Scheduled CI & Fleet Registry
 

@@ -54,6 +54,7 @@ public final class OfflineBundleTest {
             visit(assets, path, visited);
         }
         assertTrue(visited.contains("try/graph/ordered-reads.mjs"));
+        assertTrue(visited.contains("try/graph/cache-summary.mjs"));
         assertTrue(visited.contains("try/graph/blake3.mjs"));
         assertTrue(visited.contains("try/player/graph-stream.mjs"));
         assertTrue(visited.contains("try/player/player.mjs"));
@@ -67,7 +68,7 @@ public final class OfflineBundleTest {
         // Oracle: only packaged dependencies, never a graph API or a navigation.
         String origin = "https://appassets.androidplatform.net/";
         for (String file : new String[]{"android-ordered", "ordered-reads", "batch", "bundle-manifest",
-                "read-pull", "chunks", "pack", "blake3"}) {
+                "cache-summary", "read-pull", "chunks", "pack", "blake3"}) {
             String path = "try/graph/" + file + ".mjs";
             String url = origin + path;
             assertEquals(path, OfflineAssets.resolve(url, false, Set.of()));
@@ -78,6 +79,7 @@ public final class OfflineBundleTest {
         }
         for (String path : new String[]{"try/graph/api", "try/graph/api?blob=id", "try/graph/app.mjs",
                 "try/graph/%70ack.mjs", "try/graph/../graph/pack.mjs", "try/store/store.mjs",
+                "try/graph/cache-summary.mjs#fragment", "try/graph/cache-policy.mjs",
                 "try/community/people.mjs", "try/platforms/private.mjs"}) {
             assertNull(OfflineAssets.resolve(origin + path, false, Set.of()));
         }
