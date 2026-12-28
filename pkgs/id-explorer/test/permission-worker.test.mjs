@@ -109,7 +109,11 @@ async function connected(t, denialStore, { user = "fixture", keys = wallet, answ
     const { app, publisher, buildSha256 } = JSON.parse(h.input.record);
     const extra = escalation ? {
       ...h.extra,
-      prompt(model) { prompts.push(model); return [typeof answer === "string" ? { action: answer } : answer]; },
+      prompt(model) {
+        prompts.push(model);
+        if (typeof answer === "function") return answer(model);
+        return [typeof answer === "string" ? { action: answer } : answer];
+      },
     } : undefined;
     const release = host.connect(catalog, { app, publisher, buildSha256 }, {
       ...h.host, escalation: extra, releaseSignal: new AbortController().signal,
@@ -585,7 +589,7 @@ test("withdrawal takes effect in an active read and cannot retire a replacement"
 test("a changed account, provider, app key, admission or clock never inherits the decision", async t => {
   const { start, standing, current, invalid } = keptFixture(t);
   const h = await fixture({ after: time });
-  assert.ok((await (await start("standing")).connect(h)([effects])).ok);
+  assert.ok((await (await start({ action: "standing", expires: Date.now() + 45000 })).connect(h)([effects])).ok);
   const [grant] = await current();
   for (const other of [{ user: "someone", keys: await pair() }, { standing: { ...standing, provider: "other" } },
     { now: () => grant.expires }]) {
@@ -609,7 +613,8 @@ test("a permanent refusal or unreadable signed usage prevents reuse and silent r
   const h = await fixture({ after: time });
   assert.ok((await (await start("standing")).connect(h)([effects])).ok);
   const never = await connected(t, store, { answer: "never" });
-  assert.ok((await never.connect(h)([effects])).ok);
+  await refusal(never.connect(h)([effects]));
+  assert.equal(store.rows.size, 1);
   const fresh = await start("standing");
   await refusal(fresh.connect(h)([effects, inputTick]));
   assert.deepEqual(fresh.prompts, []);
@@ -632,3 +637,63 @@ test("warned grants stay labeled and temporary choices never persist", async t =
   }
   assert.equal((await current())[0].warning, true);
 });
+
+test("a trusted touch keeps a narrowed grant for review and withdrawal in a fresh wallet",
+  { skip: !process.env.CHROME_BIN, timeout: 60000 }, async t => {
+    const { chromium } = await import("playwright-core");
+    const { build } = await import("esbuild");
+    const script = (await build({ stdin: { resolveDir: process.cwd(), contents: [
+      'export { showLaunchGrants } from "./player/isolation/grant-view.mjs";',
+      'export { webEscalationPrompt } from "./player/isolation/escalation-dialog.mjs";',
+    ].join("\n") },
+      bundle: true, format: "esm", write: false })).outputFiles[0].contents;
+    const { start, view, current } = keptFixture(t);
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 820 }, hasTouch: true });
+    await page.route("**/*", route => {
+      const url = route.request().url();
+      if (url === "https://wallet.test/") return route.fulfill({ contentType: "text/html",
+        body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
+      if (url === "https://wallet.test/grants.mjs")
+        return route.fulfill({ contentType: "text/javascript", body: Buffer.from(script) });
+      return route.abort();
+    });
+    await page.exposeFunction("reviewKept", () => view.saved());
+    await page.exposeFunction("withdrawKept", view.revoke);
+    await page.goto("https://wallet.test/");
+    const h = await fixture({ after: time });
+    h.host.budget = { timeMs: 30_000 };
+    const first = await start(model => page.evaluate(async model => {
+      const { webEscalationPrompt } = await import("./grants.mjs");
+      return webEscalationPrompt(document.querySelector("main"))(model, new AbortController().signal);
+    }, model));
+    const outcome = first.connect(h)([effects, inputTick]);
+    const select = page.locator("dialog select");
+    assert.equal(await select.inputValue(), "deny");
+    await select.selectOption("standing");
+    await page.getByLabel(/Maximum uses/).fill("2");
+    await page.getByRole("button", { name: "Apply choices" }).tap();
+    assert.ok((await outcome).ok);
+    first.session.abort();
+    await page.reload();
+    await page.evaluate(async () => {
+      const { showLaunchGrants } = await import("./grants.mjs");
+      const signal = new AbortController().signal;
+      const policy = { list: () => [], subscribe() {} };
+      const kept = { saved: window.reviewKept, revoke: window.withdrawKept, subscribe() {} };
+      showLaunchGrants(document.querySelector("main"), policy, signal, undefined, signal, kept);
+    });
+    const row = page.locator("article");
+    assert.match(await row.innerText(), /Maximum 2 attempts across sessions/);
+    assert.equal(await row.locator("dd").nth(1).innerText(), "1");
+    const button = row.getByRole("button");
+    await button.evaluate(node => node.click());
+    assert.equal((await current()).length, 1);
+    await button.tap();
+    await page.getByText("Grant revoked.", { exact: true }).waitFor();
+    assert.deepEqual(await current(), []);
+    const next = await start();
+    await refusal(next.connect(h)([effects, inputTick]));
+    assert.equal(next.prompts.length, 1);
+  });
