@@ -123,7 +123,7 @@ proptest! {
     ) {
         let neg_scope = LockExpr::Not(Box::new(LockExpr::Scope(scope.to_owned())));
         let err_scope = validate_lock(&neg_scope);
-        prop_assert_eq!(err_scope, Err(LockError::NegatedPresentedFact));
+        prop_assert_eq!(err_scope.clone(), Err(LockError::NegatedPresentedFact));
         if let Err(e) = err_scope {
             prop_assert_eq!(e.code(), "lock.negated_presented_fact");
         }
@@ -186,7 +186,7 @@ proptest! {
         if let Some(bit) = scope_by_name(scope) {
             facts.scopes = Some(bit);
             prop_assert!(evaluate(&scope_lock, &facts, &NoLocks).admitted);
-            facts.scopes = Some(bit | WorldScopes::HISTORY);
+            facts.scopes = Some(bit.union(WorldScopes::HISTORY));
             prop_assert!(evaluate(&scope_lock, &facts, &NoLocks).admitted);
         }
     }
@@ -324,7 +324,7 @@ proptest! {
         let rt = round_trip(&manifest);
         prop_assert!(rt.is_ok());
         if let Ok(parsed) = rt {
-            prop_assert_eq!(parsed, manifest);
+            prop_assert_eq!(parsed, manifest.clone());
         }
 
         let mut state = WorldState::default();
@@ -455,22 +455,31 @@ proptest! {
         prop_assert_eq!(eval.admitted(), expect_admitted);
 
         if !waive_it {
-            prop_assert!(eval.refusals.iter().any(|r| matches!(
-                r,
-                EmbedRefusal::UnannotatedProviders { names } if names.contains(&unknown_cap)
-            )));
+            prop_assert!(
+                eval.refusals.iter().any(|r| matches!(
+                    r,
+                    EmbedRefusal::UnannotatedProviders { names } if names.contains(&unknown_cap)
+                )),
+                "expected UnannotatedProviders refusal"
+            );
         }
         if !host_certified {
-            prop_assert!(eval.refusals.iter().any(|r| matches!(
-                r,
-                EmbedRefusal::UncertifiedScan { side } if side == "host"
-            )));
+            prop_assert!(
+                eval.refusals.iter().any(|r| matches!(
+                    r,
+                    EmbedRefusal::UncertifiedScan { side } if side == "host"
+                )),
+                "expected UncertifiedScan refusal for host"
+            );
         }
         if !child_certified {
-            prop_assert!(eval.refusals.iter().any(|r| matches!(
-                r,
-                EmbedRefusal::UncertifiedScan { side } if side == "child"
-            )));
+            prop_assert!(
+                eval.refusals.iter().any(|r| matches!(
+                    r,
+                    EmbedRefusal::UncertifiedScan { side } if side == "child"
+                )),
+                "expected UncertifiedScan refusal for child"
+            );
         }
     }
 }

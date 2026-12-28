@@ -169,11 +169,14 @@ proptest! {
         let used = parse_certified(used_caps)?;
         let declared = names(used_caps);
         let res = verify_factory_discreetness(&used, &declared);
-        prop_assert!(matches!(
-            res,
-            Err(DiscreetnessRefusal::ExfiltrationReachable { ref capabilities })
-                if capabilities.contains("net.http")
-        ));
+        prop_assert!(
+            matches!(
+                res,
+                Err(DiscreetnessRefusal::ExfiltrationReachable { ref capabilities })
+                    if capabilities.contains("net.http")
+            ),
+            "expected ExfiltrationReachable refusal"
+        );
 
         // StateWrite-only certified closure fails with StateWriteReachable.
         let sw_used = parse_certified(&["layout.self", "fs.sandbox.write"])?;
