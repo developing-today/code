@@ -46,9 +46,15 @@ try {
       };
     });
   });
-  await page.waitForFunction(()=>document.querySelector("#auto-note").textContent==="On this device");
+  await page.waitForFunction(()=>document.querySelector("#auto-note").textContent==="Cached locally");
+  assert.equal(await page.locator("#auto-resume").isDisabled(),true);
   assert.equal(await page.evaluate(()=>{window.progressTest.changed();return document.querySelector("#auto-note").textContent;}),"Saving on device…");
-  await page.waitForFunction(()=>document.querySelector("#auto-note").textContent==="Saved on device");
+  await page.waitForFunction(async()=>{
+    if (document.querySelector("#auto-note").textContent!=="Cached locally" ||
+      document.querySelector("#auto-resume").disabled) return false;
+    const payload=await window.readCheckpoint();
+    return !!payload && JSON.parse(JSON.parse(payload).state).frame===0;
+  });
   await page.evaluate(()=>{
     window.statusChanges=[];
     const note=document.querySelector("#auto-note");
@@ -67,7 +73,7 @@ try {
     assert.equal(actual,frame,"expected committed frame "+frame);
   }
   assert.deepEqual(await page.evaluate(()=>window.statusChanges),[],"live ticks must not flash the save indicator");
-  assert.equal(await note.textContent(),"Saved on device");
+  assert.equal(await note.textContent(),"Cached locally");
 
   // The stale tab must still surface a real write failure immediately.
   await page.evaluate(()=>new Promise((resolve,reject)=>{
