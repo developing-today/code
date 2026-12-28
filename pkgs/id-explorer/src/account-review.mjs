@@ -150,6 +150,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     } catch {
       clearDetail();
       list.replaceChildren();
+      clearFollows();
       status.textContent = "Could not confirm this action. Refresh to check your account and access.";
     } finally { shell.inert = false; }
   }
@@ -388,6 +389,7 @@ export function mountAccountReview(root, { app, host, signal }) {
 
   let cursor = null;
   async function refresh(before = null) {
+    clearFollows();
     list.replaceChildren();
     clearDetail();
     const priority = view === "priority";
@@ -448,6 +450,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     }
     if (page.length > rows.length) list.append(button("Older notifications", () => refresh(rows.at(-1).id)));
     if (before) list.append(button("Newest notifications", () => refresh()));
+    if (!priority && host.topics?.length) await showFollows();
   }
 
   let releaseId, context, subjectId, runtimeId, recordingId;
@@ -732,7 +735,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     const admin = name === "admin";
     list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
-    if (followControls) followControls.hidden = name !== "inbox";
+    clearFollows();
     if (name === "report") {
       showReportForm({ list, detail, candidates, element, labelled, select, button, commit, display });
     } else if (name === "transactions") {
@@ -767,20 +770,45 @@ export function mountAccountReview(root, { app, host, signal }) {
     navigation.set(key, control);
     bar.append(control);
   }
-  let followControls;
-  if (host.topics?.length) {
+  const followControls = element("div", undefined, "actions");
+  let selectedTopic;
+  function clearFollows() {
+    followControls.replaceChildren();
+    followControls.remove();
+  }
+  async function showFollows() {
     const topics = host.topics.map(({ kind, subject, label }) => ({ kind, subject, label }));
-    const choices = select(topics.map(({ kind, label }, index) => [String(index), kind + " · " + label]));
-    const controls = element("div", undefined, "actions");
-    controls.append(labelled("Follow activity", choices));
-    for (const enabled of [true, false]) controls.append(button(enabled ? "Follow" : "Unfollow", async () => {
-      const { kind, subject } = topics[Number(choices.value)];
+    const visible = [];
+    for (let start = 0; start < topics.length; start += 64) {
+      const batch = topics.slice(start, start + 64);
+      const states = await notify({ op: "follow-state", topics: batch.map(({ kind, subject }) => ({ kind, subject })) });
+      if (!Array.isArray(states) || states.length !== batch.length) throw Error("Missing follow state");
+      for (const [i, enabled] of states.entries())
+        if (typeof enabled === "boolean") visible.push({ ...batch[i], enabled });
+    }
+    const selected = visible.findIndex(row => row.kind === selectedTopic?.kind && row.subject === selectedTopic?.subject);
+    selectedTopic = undefined;
+    if (!visible.length) return;
+    const choices = select(visible.map(({ kind, label, enabled }, i) =>
+      [String(i), (enabled ? "Following" : "Not following") + " · " + kind + " · " + label]));
+    choices.selectedIndex = Math.max(0, selected);
+    const toggle = button("", async () => {
+      const { kind, subject, enabled: wasFollowing } = visible[choices.selectedIndex];
+      const enabled = !wasFollowing;
+      clearFollows();
       await notify({ op: "follow", kind, subject, enabled });
       await refresh();
-      return enabled ? "Following." : "Stopped following.";
-    }));
-    followControls = controls;
-    bar.append(controls);
+      if (selectedTopic?.kind === kind && selectedTopic.subject === subject && selectedTopic.enabled === enabled)
+        return enabled ? "Following." : "Stopped following.";
+    });
+    function update() {
+      selectedTopic = visible[choices.selectedIndex];
+      toggle.textContent = selectedTopic.enabled ? "Unfollow" : "Follow";
+    }
+    choices.addEventListener("change", update);
+    update();
+    followControls.append(labelled("Follow activity", choices), toggle);
+    bar.append(followControls);
   }
   return run(() => refresh());
 }

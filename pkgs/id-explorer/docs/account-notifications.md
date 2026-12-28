@@ -9,6 +9,11 @@ invalidates a request issued for the previous one.
 - `follow` takes a `kind` of `user`, `thread` or `chatroom`, its stable
   `subject` ID and a Boolean `enabled`. The host checks current visibility.
   A user uses an ID account key. Threads and chatrooms use graph IDs.
+- `follow-state` takes up to 64 `topics` containing only `kind` and
+  `subject`. Each position returns a Boolean for this account's current
+  follow state or `null` when the topic is unavailable. The catalog checks
+  current access before looking up each subscription. It never lists
+  stored subjects, labels or follow times.
 - `inbox` returns a page in descending delivery order. Pass the last
   visible item ID as `before` for another page. The maximum page size is 64.
 - `priority` pages through retained delivery receipts with the same cursor
@@ -66,6 +71,9 @@ route or production credentials are needed.
   alone cannot dispose of a review or change any enforcement decision.
 - The host supplies the current principal, a private signer, permitted
   follow topics, and adapters for authorized catalog and filing requests.
+  ID and PM check follow state on mount, inbox refresh and each change.
+  Only accessible options appear, each with its current state and one
+  action for the selected topic. Labels stay on the host.
   Abort the mount when the account, authorization or view changes. Keep
   documents private and uncached and prevent embedding. Opening an
   activity, account review or retained delivery requires a host that
