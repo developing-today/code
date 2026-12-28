@@ -6,6 +6,10 @@ import { builtInPublications } from "../src/builtin-publications.mjs";
 import { releaseManifest } from "../src/named-release.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
 import { sha } from "./release-fixture.mjs";
+import { CDC } from "../graph/chunks.mjs";
+import { MAX_PACK, descriptor, unpack } from "../graph/pack.mjs";
+import { closureArchive } from "../src/public-closure.mjs";
+import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 test("a built-in binds the platform, shared attribution, source, demos and verified boot closure", async t => {
   const f = await builtIn(t);
@@ -99,4 +103,68 @@ if (process.env.ID_OWNED_PLAYER) test("owned Checklist promotes a real boot, aut
   assert.ok(summary.restored && summary.replayed && summary.touchCommands === 1);
   t.diagnostic(JSON.stringify({ build: sha(bytes), bytes: bytes.length, boot: f.first.bootBytes,
     retained: f.transfers.length, requests: f.reports[0].requests, replay: summary.replayed }));
+});
+
+test("#32442 a build larger than one pack keeps its signed ID, replay and independent readback", async t => {
+  // A valid 16 MiB custom section makes the ordinary Wasm descriptor too
+  // large for a full graph pack without changing the executable code.
+  const base = buildSyntheticRocWasmBytes({}, { wants: "{}" });
+  const bytes = new Uint8Array(base.length + 5 + MAX_PACK);
+  bytes.set(base);
+  bytes.set([0, 0x80, 0x80, 0x80, 8], base.length);
+  const f = await builtIn(t, { bytes, maxBytes: 24 << 20 });
+  const { file, id } = f.wasm;
+  const build = f.rows.get(id);
+  build.visibility = "private";
+  await assert.rejects(f.index.promote(f.first, f.host, null), /closure-denied/);
+  assert.deepEqual(f.transfers, []);
+  build.visibility = "public";
+  const proof = await f.index.promote(f.first, f.host, null);
+  const root = [...f.bucket.data.keys()].find(key => key.endsWith("/" + id.slice(-64)));
+  const held = unpack(f.bucket.data.get(root));
+  assert.equal(held.blobs.size, 0);
+  assert.equal(held.objects.size, 2);
+  assert.deepEqual(held.objects.get(id), file);
+  const bodies = [...f.bucket.data.keys()].filter(key => key.includes("/body/"));
+  assert.ok(bodies.length && bodies.every(key => f.bucket.data.get(key).length <= CDC.max));
+  f.host.obtain = () => assert.fail("peer offline");
+  f.host.verifier = closureArchive(f.bucket, f.host.store.scope);
+  const opened = await builtInPublications(f.db).open(f.first, f.host);
+  const item = await opened.read(id);
+  assert.equal(descriptor(item.file), id);
+  assert.deepEqual(item.bytes, bytes);
+  assert.equal(sha(item.bytes), f.first.buildSha256);
+  const receipt = await f.host.verifier.read(proof.evidence);
+  const record = JSON.parse(new TextDecoder().decode(receipt.bytes));
+  assert.equal(record.objects.find(row => row.id === id).sha256, f.first.buildSha256);
+  assert.ok((await f.first.checkDemo(f.demo.id)).summary.replayed);
+  f.host.policy.maxBytes = MAX_PACK;
+  await assert.rejects(opened.read(id), /closure-budget/);
+  f.host.policy.maxBytes = 24 << 20;
+  f.bucket.data.get(bodies.at(-1))[0] ^= 1;
+  await assert.rejects(opened.read(id), /chunk|digest/);
+  await assert.rejects(f.index.open(f.first, f.host), /chunk|digest/);
+});
+
+if (process.env.ID_LARGE_PLAYER) for (const [id, steps] of [
+  ["abyss-ledger", ["shop", "map", "d"]], ["bloodline-ascent", ["n"]],
+]) test("#32440 owned " + id + " reopens the retained module from a new R2 verifier", async t => {
+  const { worker } = await import("./launchpad-fixture.mjs");
+  const mf = await worker(t);
+  const bytes = new Uint8Array(await readFile(join(process.env.ID_LARGE_PLAYER, id + "-web.wasm")));
+  const source = new Uint8Array(await readFile("../id/apps/" + id + "/web/main.roc"));
+  const f = await builtIn(t, { bytes, source, maxBytes: 24 << 20, bucket: await mf.getR2Bucket("GRAPH_BLOBS"),
+    actions: steps.map(text => ({ op: "touch", participant: 1, text })) });
+  const saved = await f.index.promote(f.first, f.host, null);
+  f.host.obtain = () => assert.fail("source offline");
+  f.host.verifier = closureArchive(await mf.getR2Bucket("GRAPH_BLOBS"), f.host.store.scope);
+  const proof = await builtInPublications(f.db).open(f.first, f.host);
+  assert.equal(saved.evidence, proof.evidence);
+  const restored = await proof.read(f.wasm.id);
+  assert.deepEqual(restored.bytes, bytes);
+  assert.deepEqual((await proof.read(f.source.id)).bytes, source);
+  const { summary } = await f.first.checkDemo(f.demo.id);
+  assert.ok(summary.restored && summary.replayed);
+  t.diagnostic(JSON.stringify({ id, build: sha(bytes), bytes: bytes.length, boot: f.first.bootBytes,
+    retained: f.transfers.length, replay: summary.replayed }));
 });

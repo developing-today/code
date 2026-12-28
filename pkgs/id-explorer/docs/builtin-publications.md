@@ -140,3 +140,27 @@ Keep the receipt private. At handoff require `receipt.current()` to be true.
 Call `receipt.disconnect()` in a finally block to release the connections.
 A serialized receipt cannot substitute for current authority. No deployment
 job can supply its own approvals from the catalog or a successful build.
+
+## Retaining large compiled modules
+
+The private closure archive preserves the module's original file descriptor,
+whole-content hash and admission SHA-256. If the module and its header would
+exceed a 16 MiB graph pack, the archive stores the payload using the existing
+content-defined chunks. A metadata-only pack at the original object ID
+pairs the original descriptor with a private chunk descriptor for the same
+size and hash. Only the original ID appears in the release and its evidence.
+
+The writer reads all chunks back before committing the root. The independent
+verifier reopens the root and verifies all chunks and the whole digest before
+a signed hold. A stale permission, missing chunk, damaged tree or mismatched
+hash stops the promotion. Only the admitted build role can use this path.
+The 24 MiB module ceiling, policy limit and 32 MiB total closure budget
+still apply. The wire bundle also counts toward that total. Existing graph
+packs and streamed dependency descriptors keep their formats.
+
+For a private integration check, set `ID_LARGE_PLAYER` to the directory
+containing the compiled `abyss-ledger-web.wasm` and
+`bloodline-ascent-web.wasm` from this checkout. The built-in publication
+suite exercises their authored inputs, restore, replay, archive retention
+and readback against a local R2 test service. These checks use test signing
+keys and grant no catalog or deployment authority.

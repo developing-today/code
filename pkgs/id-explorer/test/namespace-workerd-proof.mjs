@@ -530,7 +530,6 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   const mirror = await (await sendRead(owner, open(match))).json();
   assert.equal(mirror.target, quotes[0].id);
   assert.equal((await sendRead(owner, read(mirror.target, mirror.view))).status, 200);
-  if (process.env.ID_GRAPH_BROWSER === "1") await browserProof(runtime, owner, remote);
   const lookup = (reference, kind = "text") => local.send(owner, { reference, query: { name: "today", kind } }, "fed-search");
   const answer = await lookup("Ｄｅｌｔａ@" + remote);
   assert.equal(answer.winner.binding, publication.id);
@@ -569,19 +568,22 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     assert.deepEqual(await local.send(owner, signed, "fed-forge"), { refused: "Namespace action refused" });
   };
   await forge();
-  const removed = await update(admitted.id);
-  assert.equal(removed.entry.current.previous, admitted.id);
-  await refused(sendRead(owner, read(mirror.target, mirror.view)));
-  assert.equal((await sendRead(owner, read(handle.target))).status, 200);
   const historical = { ...open("Delta"), pin: { target: handle.target, binding: handle.binding } };
   const pin = await (await sendRead(owner, historical)).json();
-  const moved = await local.send(owner, await write(actor, owner, native, quotes[0]), "fed-publish");
+  const advance = async () => local.send(owner, await write(actor, owner, native, quotes[0]), "fed-publish");
+  const moved = process.env.ID_GRAPH_BROWSER === "1" ?
+    await browserProof(runtime, owner, remote, advance, handle) : await advance();
   assert.notEqual(moved.id, localWrite.id);
   await refused(sendRead(owner, read(edits[0].id)));
   assert.equal((await sendRead(owner, read(pin.target, pin.view))).status, 200);
   const changed = await (await sendRead(owner, open("Delta"))).json();
   assert.equal(changed.target, quotes[0].id);
   assert.equal(changed.binding, moved.id);
+  const removed = await update(admitted.id);
+  assert.equal(removed.entry.current.previous, admitted.id);
+  await refused(sendRead(owner, read(mirror.target, mirror.view)));
+  assert.equal((await sendRead(owner, read(changed.target, changed.view))).status, 200);
+  assert.equal((await sendRead(owner, read(pin.target, pin.view))).status, 200);
   const cold = await local.restart();
   await refused(cold.dispatchFetch(origin + "/private/graph-browser", {
     method: "POST", headers: { cookie: owner.cookie, origin, "content-type": "application/json" },
@@ -598,7 +600,7 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     typedBindings: 2, signedChildren: 2, refusedGroupWrites: 2, afterWithdrawal: 1 }));
 });
 
-async function browserProof(runtime, owner, remote) {
+async function browserProof(runtime, owner, remote, advance, handle) {
   const { chromium } = await import("playwright-core");
   const { outputFiles } = await build({ entryPoints: ["src/graph-browser.mjs"],
     format: "iife", globalName: "GraphBrowser", bundle: true, write: false });
@@ -645,13 +647,37 @@ async function browserProof(runtime, owner, remote) {
     await text("Edited local line");
     await button("Back").click();
     await text("Today 2");
+    await button("Pin this binding").click();
+    await button("Open current binding").click();
+    await text("The current binding matches your pin.");
+    await button("Reopen pinned binding").click();
+    await button("Open current binding").waitFor();
+    const moved = await advance();
+    await button("Refresh").click();
+    await text("Today 2");
     await page.getByLabel("Namespace", { exact: true }).fill("delta@" + remote);
+    await button("Open current binding").click();
+    await text("The name now points to a different revision. Your pin is unchanged.");
+    await text("Today 1");
+    await page.getByText("Selected binding", { exact: true }).click();
+    await text("Binding · " + moved.id);
+    await text("Pinned binding · " + handle.binding);
+    await text("Pinned target · " + handle.target);
+    await button("Reopen pinned binding").click();
+    await text("Today 2");
+    await page.getByText("Pinned binding", { exact: true }).click();
+    await text("Binding · " + handle.binding);
     await button("Open revision").click();
     await text("Today 1");
+    await button("Pin this binding").click();
+    await button("Open current binding").waitFor();
     await page.context().clearCookies();
     await button("Refresh").click();
     await text("Revision unavailable. Check the name and your access, then reopen it.");
     assert.equal(await page.getByText("Today 1", { exact: true }).count(), 0);
-    console.log("PASS private Chromium revision lookup, sibling comparison, navigation, qualified home and logout");
+    assert.equal(await button("Open current binding").count(), 0);
+    assert.equal(await page.getByText("Pinned binding", { exact: true }).count(), 0);
+    console.log("PASS Chromium revision lookup, siblings, pin, live rebind, qualified home and logout");
+    return moved;
   } finally { await browser.close(); }
 }
