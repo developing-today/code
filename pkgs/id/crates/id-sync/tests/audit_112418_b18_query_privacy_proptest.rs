@@ -118,7 +118,7 @@ proptest! {
 
         let mut high_scopes = BTreeMap::new();
         high_scopes.insert(
-            scope,
+            scope.clone(),
             ScopePolicy::Disclose(Disclose {
                 recipients: BTreeSet::from([peer]),
                 fields: BTreeSet::from(Field::REQUIRED),
