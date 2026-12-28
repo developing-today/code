@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { serveBatch } from "../graph/batch.mjs";
-import { orderedCache, orderedReads } from "../graph/ordered-reads.mjs";
+import { orderedCache, orderedHttp, orderedReads } from "../graph/ordered-reads.mjs";
 
 const bytes = new TextEncoder().encode("shared drawing");
 const file = { kind: "file", format: "text", label: "kept", sources: [], hash: digest(bytes), size: bytes.length };
@@ -146,4 +146,51 @@ test("storage quota cannot corrupt a verified answer or silently install half a 
   assert.equal((await run(request)).value.data, "shared drawing");
   assert.equal(cache.size, 1);
   assert.equal((await reader([], { cache: limited, allowStale: true })(request)).status, "not-held");
+});
+
+test("a direct peer can leave and rejoin without changing the held object or its binding", async t => {
+  const { createServer } = await import("node:http");
+  const { once } = await import("node:events");
+  const observed = [];
+  const server = createServer(async (req, res) => {
+    try {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const { batch, path } = JSON.parse(Buffer.concat(parts));
+      observed.push([req.method, req.url, req.headers.cookie, path]);
+      const result = await serveBatch(batch, { policy, authorize: () => true,
+        resolve: args => reply(args, "ok"), source: () => bytes });
+      res.writeHead(result.status, { ...Object.fromEntries(result.headers), connection: "close" });
+      res.end(Buffer.from(await result.arrayBuffer()));
+    } catch {
+      res.writeHead(400).end();
+    }
+  });
+  const start = async port => {
+    server.listen(port, "127.0.0.1");
+    await once(server, "listening");
+    return server.address().port;
+  };
+  const stop = () => new Promise(resolve => server.close(resolve));
+  const port = await start(0);
+  t.after(() => server.listening ? stop() : undefined);
+  const peer = orderedHttp({ id: "home", endpoint: "http://127.0.0.1:" + port + "/batch" });
+  const cache = new Map(), read = reader([peer], { cache, allowStale: true, hopMs: 4000, timeoutMs: 10000 });
+  const [online, duplicate] = await Promise.all([read(request), read(request)]);
+  assert.equal(online.status, "ok");
+  assert.deepEqual(online, duplicate);
+  assert.deepEqual(observed, [["POST", "/batch", undefined, { visited: ["local"], left: 0 }]]);
+  await stop();
+  const offline = await read(request);
+  assert.equal(offline.stale, true);
+  assert.equal(offline.value.via, "kept");
+  assert.deepEqual(offline.evidence, online.evidence);
+  assert.equal((await read(ref)).from, "local");
+  assert.equal((await read({ ref: digest(Uint8Array.of(11)) })).status, "unavailable");
+  await start(port);
+  assert.deepEqual(await read(request), online);
+  assert.equal(observed.length, 2);
+  for (const endpoint of ["http://remote.invalid/batch", "https://alice@example.test/", "https://peer.test/q?a=b"]) {
+    assert.throws(() => orderedHttp({ id: "other", endpoint }));
+  }
 });
