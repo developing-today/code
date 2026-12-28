@@ -153,7 +153,8 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
     if (owner !== user) return;
     const id = identity(publisher, app);
     active.get(id)?.abort();
-    if (standing.delete(id)) notifyGrants();
+    standing.delete(id);
+    notifyGrants();
   });
   function subscribe(listener) {
     check(typeof listener === "function", "launch-listener");
@@ -341,16 +342,34 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
     return true;
   }
 
+  function display({ publisher, app, declared, limited, selected, expires, uses, lastUsed, id }, at) {
+    return { publisher, app, selected: [...selected], expires, uses, lastUsed, id,
+      ...(declared.bounds && { limits: labels(declared, limited) }),
+      noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at };
+  }
+
   function list() {
     const at = now();
     return [...standing.values()].filter(grant => !grant.once && grant.selected.length && live(grant, at) &&
-      (!grant.source || grant.source.authorized(grant.id)))
-      .map(({ publisher, app, declared, limited, selected, expires, uses, lastUsed, id }) =>
-        ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id,
-          ...(declared.bounds && { limits: labels(declared, limited) }),
-          noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at }));
+      (!grant.source || grant.source.authorized(grant.id))).map(grant => display(grant, at));
   }
-  const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user });
+
+  async function saved(cursor) {
+    const { grants, next } = await journal.saved(cursor, now);
+    const at = now(), visible = new Set(list().map(grant => grant.id));
+    return { next, grants: grants.filter(grant => !visible.has(grant.id) && live(grant, at))
+      .map(grant => display(grant, at)) };
+  }
+
+  async function revokeSaved(publisher, app, expectedId) {
+    const grant = await journal.withdrawSaved(publisher, app, expectedId, now);
+    if (!grant) return false;
+    await record(grant, "revoke", now());
+    return true;
+  }
+
+  const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user,
+    ...(journal && { saved, revokeSaved }) });
   policies.add(policy);
   return policy;
 }

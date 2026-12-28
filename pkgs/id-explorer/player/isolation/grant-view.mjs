@@ -34,18 +34,23 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
 
   const panel = doc.createElement("section");
   panel.setAttribute("aria-label", "Standing app permissions");
-  add(panel, "h2", "App access in this session");
+  add(panel, "h2", policy.saved ? "App access on this wallet" : "App access in this session");
   const reload = add(panel, "button", "Refresh permissions");
   reload.type = "button";
   const status = add(panel, "p");
   status.setAttribute("role", "status");
   const rows = add(panel, "div");
-  let timer, unsubscribe, rules, editor, operation = 0;
+  let timer, savedTimer, unsubscribe, rules, editor, operation = 0, page = 0;
+  function clearSaved() {
+    ++page;
+    clearTimeout(savedTimer);
+  }
   const active = () => mounted.get(region) === close && !signal.aborted &&
     region.isConnected && panel.parentNode === region;
 
   function close() {
     clearTimeout(timer);
+    clearSaved();
     unsubscribe?.();
     signal.removeEventListener("abort", close);
     grantSignal.removeEventListener("abort", retire);
@@ -62,14 +67,15 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     if (!active()) return;
     ++operation;
     clearTimeout(timer);
+    clearSaved();
     unsubscribe?.();
     reload.hidden = true;
     rows.replaceChildren();
     status.textContent = "Reopen this wallet to review app permissions.";
   }
 
-  function draw(grant) {
-    const article = add(rows, "article");
+  function draw(grant, target = rows, saved = false) {
+    const article = add(target, "article");
     add(add(article, "h3"), "bdi", grant.app);
     add(add(article, "p", "Published by "), "bdi", grant.publisher);
     const scopes = add(article, "ul");
@@ -102,11 +108,13 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
       status.textContent = "Revoking access…";
       let message;
       try {
-        const removed = await policy.revoke(grant.publisher, grant.app, grant.id);
+        const revoke = saved ? policy.revokeSaved : policy.revoke;
+        const removed = await revoke(grant.publisher, grant.app, grant.id);
         message = removed ? "Grant revoked." : "This grant has changed or expired.";
       } catch {
         // The policy withdraws authority before attempting durable storage.
-        message = "Access removed from this session. The revocation record could not be saved.";
+        message = saved ? "Could not confirm the saved permission change. Refresh to check." :
+          "Access removed from this session. The revocation record could not be saved.";
       }
       if (!active() || ticket !== operation) return;
       refresh();
@@ -115,18 +123,52 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     };
   }
 
+  async function showSaved(target, cursor) {
+    clearSaved();
+    const ticket = page;
+    const current = () => active() && !grantSignal.aborted && page === ticket && rows.contains(target);
+    target.replaceChildren();
+    add(target, "p", "Checking saved permissions…");
+    try {
+      const { grants, next } = await policy.saved(cursor);
+      if (!current()) return;
+      target.replaceChildren();
+      add(target, "h3", "Saved permissions from other sessions");
+      if (!grants.length) add(target, "p", next || cursor ? "No active entries on this page." :
+        "No other saved permissions.");
+      let expiry = Infinity;
+      for (const grant of grants) {
+        draw(grant, target, true);
+        expiry = Math.min(expiry, grant.expiresInMs);
+      }
+      if (Number.isFinite(expiry)) savedTimer = setTimeout(refresh, Math.min(expiry, 2_147_483_647));
+      if (next) {
+        const more = add(target, "button", "Next saved permissions");
+        more.type = "button";
+        more.onclick = event => {
+          if (event.isTrusted && current()) showSaved(target, next);
+        };
+      }
+    } catch {
+      if (current()) target.textContent = "Saved permissions unavailable. Refresh to try again.";
+    }
+  }
+
   function refresh() {
     if (!active()) return close();
     if (grantSignal.aborted) return retire();
     clearTimeout(timer);
+    clearSaved();
     rows.replaceChildren();
     const grants = policy.list();
-    if (!grants.length) add(rows, "p", "No standing app permissions.");
+    if (!grants.length && !policy.saved) add(rows, "p", "No standing app permissions.");
+    if (grants.length && policy.saved) add(rows, "h3", "Open in this session");
     let next = Infinity;
     for (const grant of grants) {
       draw(grant);
       if (grant.expiresInMs !== null) next = Math.min(next, grant.expiresInMs);
     }
+    if (policy.saved) showSaved(add(rows, "section"));
     // The default 30 days exceeds the browser's largest timer delay.
     if (Number.isFinite(next)) timer = setTimeout(refresh, Math.min(next, 2_147_483_647));
   }
