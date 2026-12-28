@@ -20,31 +20,11 @@ export async function verifyAuthorPreview(preview, key, { origin, cookie, accoun
   unpublished();
   const post = () => new Request(origin + "/draft", { method: "POST", headers: { origin, cookie } });
   const publicKey = Array.from(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
-  const modules = new Map();
-  for (const path of ["store/author-preview.mjs", "player/isolation/worker.mjs"]) {
-    const result = await bundle({ entryPoints: [path], bundle: true, write: false, format: "esm" });
-    modules.set(origin + "/" + path.split("/").pop(), result.outputFiles[0].contents);
-  }
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
   try {
-    const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
-    page.setDefaultTimeout(12000);
-    let failures = 0, workers = 0, remainingChecks, loggedOut = false;
+    const { page, stats } = await previewPage(browser, origin);
+    let remainingChecks, loggedOut = false;
     const receipts = [];
-    page.on("pageerror", () => ++failures);
-    page.on("worker", () => ++workers);
-    await page.route("**/*", route => {
-      const address = route.request().url();
-      if (address === origin + "/") return route.fulfill({ contentType: "text/html",
-        headers: { "cache-control": "no-store", "content-security-policy":
-          "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'unsafe-inline'" },
-        body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main></main>' });
-      if (modules.has(address)) return route.fulfill({
-        contentType: "text/javascript", body: Buffer.from(modules.get(address)),
-      });
-      ++failures;
-      return route.abort();
-    });
     await page.exposeBinding("host", async ({ frame }, op) => {
       assert.equal(frame.url(), origin + "/");
       if (op === "read") {
@@ -95,7 +75,7 @@ export async function verifyAuthorPreview(preview, key, { origin, cookie, accoun
       assert.equal(await open(mode), false, mode);
       assert.equal(await main.textContent(), "");
     }
-    assert.equal(workers, 0);
+    assert.equal(stats.workers, 0);
     const button = name => page.getByRole("button", { name, exact: true });
     assert.equal(await open("fuel"), true);
     await button("Start app").tap();
@@ -109,7 +89,7 @@ export async function verifyAuthorPreview(preview, key, { origin, cookie, accoun
     assert.ok((await main.innerText()).includes(build));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await button("Start app").evaluate(el => el.click());
-    assert.equal(workers, 1);
+    assert.equal(stats.workers, 1);
     const ready = () => page.getByText("Ready", { exact: true }).waitFor();
     await button("Start app").tap();
     await ready();
@@ -132,14 +112,40 @@ export async function verifyAuthorPreview(preview, key, { origin, cookie, accoun
     assert.equal(await page.evaluate(() => window.prior.textContent), "");
     assert.equal(await main.textContent(), "");
     assert.equal(await open("run"), false);
-    assert.equal(workers, 5);
+    assert.equal(stats.workers, 5);
     assert.deepEqual(receipts.map(row => row.outcome), ["fuel", "complete", "complete", "complete"]);
     assert.ok(receipts.slice(1).every(row => row.fuel > 0 && row.bandwidthBytes === 0 && row.effects === 0));
     assert.doesNotMatch(JSON.stringify(receipts), /Milk|Bread|sessionHash|https:/);
-    assert.equal(failures, 0);
+    assert.equal(stats.failures, 0);
     unpublished();
-    console.log("Author preview passed", { workers, current: !loggedOut, published: false, publicRequests: failures });
+    console.log("Author preview passed", { workers: stats.workers, current: !loggedOut, published: false, publicRequests: stats.failures });
   } finally {
     await browser.close();
   }
+}
+
+export async function previewPage(browser, origin) {
+  const modules = new Map();
+  for (const path of ["store/author-preview.mjs", "player/isolation/worker.mjs"]) {
+    const result = await bundle({ entryPoints: [path], bundle: true, write: false, format: "esm" });
+    modules.set(origin + "/" + path.split("/").pop(), result.outputFiles[0].contents);
+  }
+  const page = await browser.newPage({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(12000);
+  const stats = { failures: 0, workers: 0 };
+  page.on("pageerror", () => ++stats.failures);
+  page.on("worker", () => ++stats.workers);
+  await page.route("**/*", route => {
+    const address = route.request().url();
+    if (address === origin + "/") return route.fulfill({ contentType: "text/html",
+      headers: { "cache-control": "no-store", "content-security-policy":
+        "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'unsafe-inline'" },
+      body: '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><main></main>' });
+    if (modules.has(address)) return route.fulfill({
+      contentType: "text/javascript", body: Buffer.from(modules.get(address)),
+    });
+    ++stats.failures;
+    return route.abort();
+  });
+  return { page, stats };
 }

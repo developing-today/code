@@ -532,3 +532,52 @@ Chromium installed, run the private browser oracle from `pkgs/id-explorer`.
 ```sh
 node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --preview
 ```
+
+### Private group drafts and promotion
+
+A group draft uses the same personal device session and metered private
+archive. The host connects `host.group` to `NamespaceDelegates` on the
+same account authority. Supply the delegates object, stable namespace
+and signed grant ID as `{ delegates, namespace, grant }`. Both catalog
+membership and a current group mandate for the actor are required. The
+delegation chain must permit publishing to `apps/<listing name>`. The
+group account, namespace and ownership era must match the storage
+authority. Replacing the grant requires a new submission.
+
+For a separate share request call
+`shareRocEntry(request, host, runner, viewer)`. The viewer is one exact
+account selected by the publisher. Keep this adapter on the private host.
+Its authenticated operations use the same empty POST convention as the
+personal preview. Bind the viewer's session to `describe`, `trust`,
+`read`, `current` and `revoke`. Only the original publisher session can
+`withdraw` the invitation. Trust, revocation and withdrawal take the exact
+invitation ID after the request. No operation on this adapter publishes
+a package, binds a name or grants a server capability.
+
+On the viewer's private page call `mountGroupPreview(parent, options)`
+from the author preview entry. Supply the viewer's `reader`, pinned
+`authority`, `pins`, `budget`, abort `signal` and an `invitation` adapter.
+The adapter exposes the five viewer operations. Pass the invitation ID
+first for trust or revocation and the abort signal last for all calls.
+Show the group principal, name, exact build and expiry before consent.
+The viewer needs no membership. The Meadowcap preview area is limited to
+that viewer, path and time. It cannot be delegated or used for namespace
+actions. The host also pins the device session and signed build. Revoking
+trust closes the player. The invitation expires with its signed admission
+or when its private host is discarded.
+
+For the first group package, call `submitRocEntry` separately and use the
+normal `publishFirst` path. Both inline and large-object promotions recheck
+the signed lineage, membership and exact package at commit. The private
+`roc_group_promotions` row records the app, validated listing, artifact,
+build, publisher, actor, membership proof, grant, lineage and ownership
+era in the same transaction. Package admission does not create a signed
+namespace binding. Existing listings and general release review have
+their own gates.
+
+On a fresh disposable Fleet worker with the compiler and browser
+prerequisites above, run the group oracle from `pkgs/id-explorer`.
+
+```sh
+node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --group-preview
+```
