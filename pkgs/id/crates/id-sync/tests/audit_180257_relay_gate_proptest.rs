@@ -99,11 +99,11 @@ proptest! {
             unreachable!();
         };
 
-        prop_assert_eq!(forwarded.envelope, inbound.envelope);
+        prop_assert_eq!(&forwarded.envelope, &inbound.envelope);
         prop_assert_eq!(forwarded.message_id().unwrap(), original_id);
         prop_assert_eq!(forwarded.hops.len(), 1);
         prop_assert_eq!(&forwarded.hops[0].relay, &gate.relay_id());
-        prop_assert_eq!(forwarded.hops[0].previous_hop, None);
+        prop_assert_eq!(&forwarded.hops[0].previous_hop, &None);
         prop_assert_eq!(gate.forwarded(), 1);
         prop_assert_eq!(gate.dedupe_len(), 1);
 
@@ -139,7 +139,7 @@ proptest! {
         prop_assert!(matches!(
             non_member,
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized for non-member");
         prop_assert_eq!(empty_gate.forwarded(), 0);
 
         // 2. Forged content refusal leaves dedupe untouched even for an authorized origin.
