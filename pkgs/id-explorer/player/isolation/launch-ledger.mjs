@@ -136,9 +136,15 @@ export function launchLedger(rows, user, provider) {
     const row = rows("SELECT data FROM wallet_launch_objects WHERE user=? AND provider=? AND id=?",
       user, provider, id)[0];
     check(row && row.data.length <= 524288);
-    const record = JSON.parse(row.data);
-    check(graph(record).id === id && JSON.stringify(record) === row.data);
-    return record;
+    try {
+      const record = JSON.parse(row.data);
+      check(["id.wallet.launch-selection/v1", "id.wallet.launch-usage/v1"].includes(record?.schema));
+      check(graph(record).id === id && JSON.stringify(record) === row.data);
+      return record;
+    } catch {
+      // Corrupt private bytes must not leak through JSON or descriptor errors.
+      throw Error("launch-evidence");
+    }
   }
   function put(item) {
     rows("INSERT INTO wallet_launch_objects(user,provider,id,data) VALUES(?,?,?,?) ON CONFLICT DO NOTHING",
