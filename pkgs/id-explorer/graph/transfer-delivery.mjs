@@ -291,18 +291,9 @@ async function bundled(ctx, host, misses, candidate, decision) {
   const response = await serveBundle(options);
   const bytes = new Uint8Array(await response.arrayBuffer());
   ctx.charge(bytes);
-  await extractBundle({ ...options, bytes, store, decodeBrotli: host.decodeBrotli });
-  const stats = new Map();
-  for (const { object, codec, length } of bundle.manifest.items) {
-    const { format, size } = selected.get(object).file;
-    const type = ["text", "json"].includes(format) ? format : "other";
-    const key = type + "-" + codec;
-    if (!stats.has(key)) stats.set(key, { type, codec, original: 0, packed: 0 });
-    const entry = stats.get(key);
-    entry.original += size;
-    entry.packed += length;
-  }
-  evidence.compression = [...stats.values()];
+  const extracted = await extractBundle({ ...options, bytes, store, decodeBrotli: host.decodeBrotli,
+    measureCompression: true });
+  evidence.compression = extracted.compression;
   if (reusable) {
     evidence.reusableBytes = bytes.length;
     evidence.wasteBytes = candidate.inputs.wasteBytes;

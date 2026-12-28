@@ -332,3 +332,39 @@ test("#32570 release withdrawal during app evidence signing prevents usage and d
   assert.deepEqual(policy.list(), []);
   assert.deepEqual((await f.wallet().policy.saved()).grants, []);
 });
+
+test("#32570 explicit wallet lifetime carries exact graph and clock grants and revokes across logins", async t => {
+  const f = await walletApp(t, { duration: "wallet-until-revoked" });
+  const first = f.wallet();
+  assert.ok((await f.run(await f.open())).ok);
+  assert.equal(f.prompts.length, 1);
+  assert.equal(f.prompts[0].walletLifetime, true);
+  const [grant] = first.policy.list();
+  const event = JSON.parse(f.rows()[0].proof.record);
+  assert.equal(event.walletLifetime, true);
+  assert.equal(event.capability.once, false);
+  assert.equal(event.capability.end, null);
+  assert.deepEqual(event.capability.scopes.map(scope => scope.maxUses), [1, 1]);
+  first.close();
+
+  const second = f.wallet(), [saved] = (await second.policy.saved()).grants;
+  assert.equal(saved.id, grant.id);
+  assert.equal(saved.expiresInMs, null);
+  assert.equal(saved.expires, null);
+  const session = await f.open();
+  assert.ok((await f.run(session)).ok);
+  assert.equal((await f.run(session, [tick, tick])).reason, "capability");
+  assert.equal(f.prompts.length, 1);
+  assert.equal(second.policy.list()[0].uses, 2);
+  second.close();
+
+  const third = f.wallet();
+  assert.ok(await third.policy.revokeSaved(saved.publisher, saved.app, saved.id));
+  assert.equal(JSON.parse(f.rows().at(-1).proof.record).revokes, grant.capability);
+  assert.deepEqual((await third.policy.saved()).grants, []);
+  third.close();
+  f.wallet();
+  assert.ok((await f.run(await f.open())).ok);
+  assert.equal(f.prompts.length, 2);
+  assert.equal(f.prompts[1].reason, "withdrawn");
+});

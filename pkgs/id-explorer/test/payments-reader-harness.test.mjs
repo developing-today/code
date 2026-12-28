@@ -87,3 +87,28 @@ test("#32570 refusal runs the connected app with no grant and leaves user effect
   assert.ok(f.signed.every(item => JSON.parse(item.record).decision === "deny"));
   assert.equal(f.custody.log(f.id).length, 0);
 });
+
+test("#32570 explicit wallet lifetime still requires review at the inactivity boundary", async t => {
+  const f = await harnessFixture(t, { launch: () => ({
+    duration: "wallet-until-revoked", selected: ["time.tick"], uses: { "time.tick": 1 },
+  }) });
+  let now = Date.now();
+  async function play() {
+    const account = await f.wallet(owner, { now: () => now, windowMs: 3000 });
+    const { open } = await f.publish(account);
+    const player = await open();
+    assert.ok((await player.run({ actions: [step, step, tick] })).ok);
+    account.close();
+  }
+  await play();
+  now += 2999;
+  await play();
+  assert.equal(f.prompts.length, 1);
+  now += 3000;
+  await play();
+  assert.equal(f.prompts.length, 2);
+  assert.equal(f.prompts[1].reason, "stale");
+  assert.deepEqual(f.prompts[1].retained, ["time.tick"]);
+  assert.equal(f.prompts[1].uses["time.tick"].value, 1);
+  assert.equal(JSON.parse(f.signed.at(-1).record).walletLifetime, true);
+});

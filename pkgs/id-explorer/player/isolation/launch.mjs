@@ -7,7 +7,7 @@ import { checkRideAlong } from "./conditions.mjs";
 import { admit, defaultBudget, runIsolated } from "./sandbox.mjs";
 import { permissionChannel } from "./permission-channel.mjs";
 import { activeScope, ceiling, keyOf, privileges, scopeText } from "./scopes.mjs";
-import { launchRights, recipient, selection as graphSelection, withCapability } from "./launch-ledger.mjs";
+import { launchRights, recipient, selection as graphSelection, walletLifetimeEligible, withCapability } from "./launch-ledger.mjs";
 import { checkJournal } from "./standing-journal.mjs";
 
 const policies = new WeakSet();
@@ -107,7 +107,7 @@ function labels(declared, limited) {
       paymentOp(scope.op) ? { ...scope, ...limited[key] } : { ...scope, maxUses: limited[key] })])));
 }
 
-function model(claim, declared, prior, reason, windowMs, explanation) {
+function model(claim, declared, prior, reason, windowMs, explanation, walletLifetime) {
   const previous = prior?.selected ?? [];
   const { eligible, libraries } = declared;
   const differs = key => JSON.stringify(declared.bounds?.[key]) !== JSON.stringify(prior?.declared.bounds?.[key]);
@@ -124,7 +124,7 @@ function model(claim, declared, prior, reason, windowMs, explanation) {
     removed: Object.freeze(previous.filter(key => !eligible.includes(key) || differs(key))),
     retained: Object.freeze(previous.filter(key => eligible.includes(key) && !differs(key))),
     libraries: Object.freeze([...libraries]), noAdditional: declared.noAdditional,
-    recipient: declared.recipient,
+    recipient: declared.recipient, walletLifetime,
     laterCount: declared.noAdditional ? 0 : declared.later.length,
     // Compare declarations separately from the user's grant. Later scopes
     // explain a re-ask but are never selectable in this decision.
@@ -137,7 +137,7 @@ function model(claim, declared, prior, reason, windowMs, explanation) {
   });
 }
 
-function selection(answer, declared, at, windowMs) {
+function selection(answer, declared, at, windowMs, walletLifetime) {
   const { selected = [], duration = "default" } = answer ?? {};
   check(Array.isArray(selected) && selected.length <= declared.eligible.length &&
     new Set(selected).size === selected.length && selected.every(key => declared.eligible.includes(key)),
@@ -157,10 +157,14 @@ function selection(answer, declared, at, windowMs) {
     check(selected.includes(key) && validTime(value) && validTime(maximum) && value <= maximum, "outside-request");
     if (value < maximum) limited[key] = value;
   }
-  const period = duration === "default" || duration === "once" ? windowMs : duration;
+  const persist = duration === "wallet-until-revoked";
+  check(!persist || walletLifetime, "outside-request");
+  const period = persist ? "until-revoked" :
+    duration === "default" || duration === "once" ? windowMs : duration;
   const expires = period === "until-revoked" ? null : at + period;
   check(period === "until-revoked" || (validTime(period) && validTime(expires)), "grant-expiry");
   return { selected: [...selected].sort(), expires, once: duration === "once",
+    ...(persist && selected.length && { walletLifetime: true }),
     ...(Object.keys(limited).length && { limited: Object.freeze(limited) }) };
 }
 
@@ -207,6 +211,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
     const event = await withCapability({
       schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256, admission,
       declared, selected, once, expires, ...(grant.limited && { limited: grant.limited }),
+      ...(grant.walletLifetime && { walletLifetime: true }),
       decision, at, previous: grant.id ?? null,
       ...(declared.recipient && decision === "revoke" && grant.proof && { revokes: graphSelection(grant.proof).id }),
     }, keys.publicKey);
@@ -254,10 +259,10 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       const unchanged = denied => JSON.stringify(declaration(claim, host, denied)) === JSON.stringify(declared);
       const source = journal ? await guarded(signal, () => journal.open(claim, host, signal, declared.recipient)) : null;
       const cached = standing.get(id);
-      // Only a verified bounded grant may cross sessions. Explicit until-
-      // revoked choices remain local and tied to their current provider.
+      // Legacy open-ended grants remain local to this provider session.
+      // Only a signed wallet lifetime can persist without a fixed expiry.
       const prior = !source ? cached : source.grant ??
-        (source.sameProvider && cached?.expires === null && source.id === cached.id &&
+        (source.sameProvider && cached?.expires === null && !cached.walletLifetime && source.id === cached.id &&
           source.authorized(cached.id) ? cached : undefined);
       if (source && cached && !prior && standing.delete(id)) notifyGrants();
       let grant = prior, previous = source?.id ?? prior?.id;
@@ -279,7 +284,9 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       if (!silent && (grant || declared.eligible.length || declared.libraries.length)) {
         const reason = !prior ? source?.reason ?? "first" : changed ? "changed" :
           source && !live(prior, now()) ? "expired" : "stale";
-        const display = model(claim, declared, prior, reason, windowMs, JSON.parse(snapshot.record).explanation);
+        const walletLifetime = !!source && walletLifetimeEligible(declared);
+        const display = model(claim, declared, prior, reason, windowMs, JSON.parse(snapshot.record).explanation,
+          walletLifetime);
         const remaining = claim.expires - Date.now();
         check(remaining > 0, "revoked");
         timer = setTimeout(() => lease.abort(), Math.min(remaining, 2_147_483_647));
@@ -290,7 +297,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         await verifiedLaunch(snapshot, { ...host, signal });
         check(unchanged(await refusals()), "policy-changed");
         const at = now();
-        const choice = selection(answer, declared, at, windowMs);
+        const choice = selection(answer, declared, at, windowMs, walletLifetime);
         grant = { app, publisher, buildSha256, declared, ...choice, lastUsed: null, uses: 0,
           admission: await sha(utf8.encode(snapshot.record)), id: previous };
         const decision = !grant.selected.length ? "deny" :
@@ -298,12 +305,12 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         grant.id = await record(grant, decision, at);
         check(unchanged(await refusals()), "capability");
         check(!signal.aborted && live(grant, now()), "revoked");
-        if (source && (grant.once || grant.expires === null || !grant.selected.length))
+        if (source && (grant.once || (grant.expires === null && !grant.walletLifetime) || !grant.selected.length))
           await source.stop(grant.id, grant.selected.length ? "changed" : "withdrawn");
       }
       const authority = () => !source || (grant?.selected.length ? source.authorized(grant.id) : source.current());
       check(!signal.aborted && authority(), "revoked");
-      const durable = source && grant?.selected.length && !grant.once && grant.expires !== null;
+      const durable = source && grant?.selected.length && !grant.once && (grant.expires !== null || grant.walletLifetime);
       const started = now();
       const rights = grant?.declared.recipient && launchRights(grant, host.launchDelegate);
       const tracked = source && grant?.capability;

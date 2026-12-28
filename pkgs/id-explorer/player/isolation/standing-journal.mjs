@@ -2,7 +2,7 @@
 // handle and controls the current head. Local copies are never authority.
 import { readEscalation } from "./denial-store.mjs";
 import { currentPermission } from "./escalation-capability.mjs";
-import { launchLedger, withCapability } from "./launch-ledger.mjs";
+import { launchLedger, walletLifetimeEligible, withCapability } from "./launch-ledger.mjs";
 import { narrower } from "./currency-scope.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
 
@@ -45,25 +45,28 @@ async function grantFrom(head, publicKey, ledger, delegate) {
   const { user, publisher, app, id, proof, lastUsed, uses } = head;
   const event = await unpack(publicKey, proof);
   const { buildSha256, admission, declared, selected, once, expires, decision, at, previous } = event;
-  const { limited } = event;
+  const { limited, walletLifetime } = event;
+  if (walletLifetime !== undefined)
+    requireValid(walletLifetime === true && expires === null && walletLifetimeEligible(declared));
   const narrowed = limited !== undefined;
   if (narrowed) requireValid(limited && Object.getPrototypeOf(limited) === Object.prototype &&
     Object.keys(limited).length > 0 && Object.entries(limited).every(([key, value]) =>
       Array.isArray(selected) && selected.includes(key) && (narrower(declared?.bounds?.[key], value) ||
         (positive(value) && positive(declared?.bounds?.[key]?.maxUses) && value < declared.bounds[key].maxUses))));
   const expected = await withCapability({ schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256,
-    admission, declared, selected, once, expires, ...(narrowed && { limited }), decision, at, previous }, publicKey);
+    admission, declared, selected, once, expires, ...(narrowed && { limited }),
+    ...(walletLifetime && { walletLifetime }), decision, at, previous }, publicKey);
   requireValid(same(event, expected) &&
     hash(buildSha256) && hash(admission) && (previous === null || hash(previous)) &&
-    once === false && positive(at) && positive(expires) && positive(lastUsed) && positive(uses) &&
-    at <= lastUsed && lastUsed < expires && Array.isArray(declared?.eligible) &&
+    once === false && positive(at) && (walletLifetime || positive(expires)) && positive(lastUsed) && positive(uses) &&
+    at <= lastUsed && (walletLifetime || lastUsed < expires) && Array.isArray(declared?.eligible) &&
     Array.isArray(declared.asked) && Array.isArray(selected) && selected.length > 0 &&
     selected.every((key, index) => typeof key === "string" && declared.eligible.includes(key) &&
       declared.asked.includes(key) && (index === 0 || selected[index - 1] < key)) &&
     decision === (!narrowed && selected.length === declared.asked.length ? "grant" : "narrow") &&
     await digest(proof.record) === id);
   const grant = { publisher, app, buildSha256, admission, declared, selected, once, expires, limited,
-    lastUsed, uses, id, proof };
+    lastUsed, uses, id, proof, ...(walletLifetime && { walletLifetime }) };
   if (ledger && expected.capability) {
     grant.capability = expected.capability;
     grant.usage = await ledger.restore(grant, head.usage, delegate);
@@ -209,7 +212,7 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       Array.isArray(head.provider) && head.provider.length === 4);
     if (head.status !== "approved" || head.provider[0] !== provider) return null;
     const grant = await grantFrom(head, keys.publicKey, ledger);
-    if (grant.expires <= now() || !valid(head.id)) return null;
+    if ((!grant.walletLifetime && grant.expires <= now()) || !valid(head.id)) return null;
     return { grant, revision, provider: head.provider };
   }
 
@@ -237,7 +240,7 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     const last = batch.at(-1);
     const next = more ? Object.freeze({}) : null;
     if (more) cursors.set(next, { publisher: last.publisher, app: last.app });
-    return { grants: grants.filter(grant => valid(grant.id) && grant.expires > now()), next };
+    return { grants: grants.filter(grant => valid(grant.id) && (grant.walletLifetime || grant.expires > now())), next };
   }
 
   async function withdrawSaved(publisher, app, id, now) {
