@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { publishReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
 import { stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
 import { builtInPublications } from "../src/builtin-publications.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
@@ -126,6 +127,13 @@ if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its v
   assert.equal(full.entries.length, 1);
   assert.equal(full.entries[0].evidence, receipt.evidence);
   assert.ok(full.current());
+  const handoff = await publishReviewedCatalog(directory, { revision, catalogSha256,
+    authorized: scope => scope.revision === revision && scope.catalogSha256 === catalogSha256,
+    reviews: [review(f, row.id, release, row.version)] });
+  assert.ok(handoff.current());
+  assert.deepEqual(handoff.entries, full.entries);
+  handoff.disconnect();
+  assert.equal(handoff.current(), false);
   assert.deepEqual(await promote(row.id, release, reopened, host, selection), receipt);
   const { release: live, proof } = await reopened.latest(f.query, f.host);
   t.after(live.disconnect);
@@ -165,7 +173,7 @@ async function catalogFixture(t) {
   };
   const options = await write(rows);
   const stage = changes => stageCatalog(directory, { ...options, ...changes });
-  return { first, second, bindings, rows, write, stage, path };
+  return { first, second, bindings, rows, write, stage, path, directory, options };
 }
 
 test("the catalog confirms every release, reopens retries and invalidates stale receipts", async t => {
@@ -232,4 +240,48 @@ test("interrupted catalogs resume committed slots and reject changes during fina
   target.index = index;
   assert.ok((await stage()).current());
   assert.equal(first.transfers.length, count);
+});
+
+function review(f, id, release = f.first, version = release.version) {
+  return { storage: f.db, host: f.host, current: selection => Object.isFrozen(selection),
+    selection: { revision, previous: null, id, version, wasmSha256: sha(f.wasm.bytes), scope: f.host.store.scope,
+      namespace: f.query.namespace, name: f.query.name, binding: release.binding, manifest: release.manifest,
+      artifact: f.wasm.id, app: f.app, publisher: release.publisher, source: f.source.id, platform: f.platform.id } };
+}
+
+test("the operator requires complete independent approvals before the first append", async t => {
+  const { first, second, directory, options } = await catalogFixture(t);
+  const a = review(first, "first"), b = review(second, "second");
+  const publish = reviews => publishReviewedCatalog(directory, { ...options, reviews });
+  await assert.rejects(publish([a]), /builtin-catalog/);
+  await assert.rejects(publish([a, b, review(second, "extra")]), /builtin-catalog/);
+  await assert.rejects(publish([a, a]), /builtin-inventory/);
+  await assert.rejects(publish([a, { ...b, current: async () => true }]), /builtin-gate/);
+  for (const key of ["source", "platform", "app", "artifact", "scope", "publisher", "wasmSha256"]) {
+    await assert.rejects(publish([a, { ...b, selection: { ...b.selection, [key]: "incorrect" } }]), /builtin-gate/);
+  }
+  assert.equal(first.transfers.length + second.transfers.length, 0);
+  await assert.rejects(first.index.latest(first.query, first.host), /builtin-unknown/);
+});
+
+test("the operator reopens every head, honors withdrawal and releases the catalog handles", async t => {
+  const { first, second, directory, options } = await catalogFixture(t);
+  let active = true;
+  const reviews = [review(first, "first"), { ...review(second, "second"), current: () => active }];
+  const publish = () => publishReviewedCatalog(directory, { ...options, reviews });
+  const firstReceipt = await publish();
+  t.after(firstReceipt.disconnect);
+  assert.equal(firstReceipt.services, 1);
+  assert.deepEqual(firstReceipt.entries.map(row => row.id), ["first", "second"]);
+  assert.ok(firstReceipt.current());
+  const transfers = first.transfers.length + second.transfers.length;
+  const again = await publish();
+  assert.deepEqual(again.entries, firstReceipt.entries);
+  assert.equal(first.transfers.length + second.transfers.length, transfers);
+  again.disconnect();
+  assert.equal(again.current(), false);
+  assert.ok(firstReceipt.current());
+  active = false;
+  assert.equal(firstReceipt.current(), false);
+  await assert.rejects(publish(), /builtin-gate/);
 });
