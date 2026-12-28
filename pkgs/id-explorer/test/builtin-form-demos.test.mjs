@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { distribution } from "../player/run-metering.mjs";
 import { tools } from "../player/touch/tools.mjs";
+import { browserFolder } from "../scripts/browser-sources.mjs";
 import { captureFormDemo, formDemo } from "../scripts/builtin-form-demos.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
 import { submitForms } from "./play-catalog.mjs";
@@ -13,7 +14,8 @@ test("built-in form demos contain only the publisher's examples for browser apps
   const registry = JSON.parse(await readFile("src/packaged.json"));
   for (const id of Object.keys(tools)) {
     assert.equal(registry.filter(x => x.id === id && !x.service).length, 1, id);
-    const { actions } = formDemo(id);
+    const { seed, actions } = formDemo(id);
+    assert.equal(seed, ["jira", "sticky-didit"].includes(id) ? "18446744073709551615" : "13", id);
     assert.ok(actions.length > 0 && actions.length <= 1024, id);
     for (const action of actions) {
       assert.equal(action.op, "input");
@@ -24,6 +26,8 @@ test("built-in form demos contain only the publisher's examples for browser apps
   assert.throws(() => formDemo("constructor"), /builtin-form/);
   assert.throws(() => formDemo("not-a-tool"), /builtin-form/);
   const words = id => formDemo(id).actions.map(a => a.text);
+  assert.deepEqual(words("timers"), ["manual 1766560000000", "start tea 4m", "pomodoro 25 5 15 4", "pause tea"]);
+  assert.equal(browserFolder("notes-wall"), "examples/tutorials/notes-wall");
   assert.deepEqual(words("dice-notation-lab"), ["dice 4d6kh3", "roll 2d20+5"]);
   assert.deepEqual(words("laundry-symbols"), ["decode wash40 nobleach tumblelow ironlow"]);
   assert.deepEqual(words("mind-map").map(x => JSON.parse(x).kind), ["AddCrossLink", "Rename"]);
@@ -117,13 +121,13 @@ const samples = [];
 // Explicit opt-in for the isolated Fleet build of our own sources only.
 const requested = process.env.ID_FORM_DEMOS;
 if (requested) for (const id of requested === "all" ? Object.keys(tools) : requested.split(",")) {
-  const { actions } = formDemo(id);
+  const { seed, actions } = formDemo(id);
   test("#32440 " + id + " retains its first-party form demo with its exact build", async t => {
-    const root = join("../id/apps", id, "web");
+    const root = join("../id", browserFolder(id), "web");
     const bytes = new Uint8Array(await readFile(join(root, id + "-web.wasm")));
     const source = new Uint8Array(await readFile(join(root, "main.roc")));
     assert.equal(await submitForms(id, bytes), tools[id].length);
-    const f = await builtIn(t, { storeName: id, bytes, source, maxBytes: 24 << 20, actions });
+    const f = await builtIn(t, { storeName: id, bytes, source, maxBytes: 24 << 20, seed, actions });
     const entry = { id, service: false, wasmSha256: sha(bytes) };
     const { object, summary } = await captureFormDemo(entry, { ...f.status.packet, bytes }, f.namesHost);
     assert.equal(object.id, f.demo.id);
