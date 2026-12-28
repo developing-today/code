@@ -6,7 +6,7 @@
 //! content-addressed integrity checks (`Missing`, `TooLarge`, `HashMismatch`, exact match).
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 use id_worlds::kitty_graphics::{GraphicsGate, MAX_STILL_PIXELS, PayloadClass, StillPayload};
 use id_worlds::kitty_still::{
@@ -37,7 +37,7 @@ fn make_p6_ppm(width: u32, height: u32, rgb: [u8; 3]) -> Vec<u8> {
 }
 
 struct MapStillSource {
-    blobs: BTreeMap<blake3::Hash, Vec<u8>>,
+    blobs: HashMap<blake3::Hash, Vec<u8>>,
 }
 
 impl StillSource for MapStillSource {
@@ -220,7 +220,7 @@ proptest! {
         let oversized_key = blake3::hash(b"oversized-still-entry");
         prop_assume!(oversized_key != good_hash && oversized_key != bad_key && oversized_key != missing_hash);
 
-        let mut blobs = BTreeMap::new();
+        let mut blobs = HashMap::new();
         blobs.insert(good_hash, payload.clone());
         blobs.insert(bad_key, bad_payload);
         blobs.insert(oversized_key, vec![0u8; MAX_ASSET_BYTES.saturating_add(1)]);
