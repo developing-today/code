@@ -200,16 +200,23 @@ export class GraphForks {
     return { ...details, conflicts: [], output, proof: proposal.proof };
   }
 
-  async #verified(read) {
+  async #prepare(read) {
     const capture = () => this.#authority.atomic(() => {
       const proofs = new Map();
       return { home: this.#home(), value: read(proofs), proofs };
     });
     const before = capture();
     for (const record of before.proofs.values()) check(await verifyFork(record, before.home));
-    const after = capture();
-    check(before.home === after.home && same([...before.proofs.keys()], [...after.proofs.keys()]), "stale");
-    return after.value;
+    const ids = [...before.proofs.keys()];
+    return () => {
+      const after = capture();
+      check(before.home === after.home && same(ids, [...after.proofs.keys()]), "stale");
+      return after.value;
+    };
+  }
+
+  async #verified(read) {
+    return (await this.#prepare(read))();
   }
 
   preview({ base, left, right, resolutions = [] }, actor) {
@@ -301,15 +308,24 @@ export class GraphForks {
     });
   }
 
-  view(id, reader) {
-    return this.#verified(proofs => {
+  async view(id, reader) {
+    return (await this.prepareView(id, reader))();
+  }
+
+  // Recheck signed edges and read permissions synchronously at delivery
+  // after a separate asynchronous name or custody verification.
+  prepareView(id, reader, limit = -1) {
+    check(limit === -1 || Number.isSafeInteger(limit) && limit > 0 && limit <= 4096);
+    return this.#prepare(proofs => {
       const object = this.#object(id, reader, proofs);
       if (!object) return null;
       const revision = proofs.get(object.proof) ?? null;
       const parents = revision?.signed.event.data.parents ?? [];
       const children = [], related = [];
-      for (const row of this.#authority.sql(`SELECT f.* FROM graph_fork_edges e
-        JOIN graph_forks f ON e.id=f.id WHERE e.source=? ORDER BY f.seq`, id)) {
+      const edges = this.#authority.sql(`SELECT f.* FROM graph_fork_edges e
+        JOIN graph_forks f ON e.id=f.id WHERE e.source=? ORDER BY f.seq LIMIT ?`, id, limit === -1 ? -1 : limit + 1);
+      check(limit === -1 || edges.length <= limit);
+      for (const row of edges) {
         const record = this.#record(row, reader);
         if (!record) continue;
         const { operation, data } = record.signed.event;
