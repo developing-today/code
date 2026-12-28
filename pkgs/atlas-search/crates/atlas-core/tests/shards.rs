@@ -189,6 +189,25 @@ impl PipelineTransport for Gauge {
     }
 }
 
+/// Connector whose file transports are read-write: the
+/// embedding-cache proof (#34352) needs shard files the cache
+/// tier may write its table into — the owning-process shape.
+/// The default test connector stays read-only, like the
+/// production oracle/replica reads.
+struct RwConnector;
+
+impl ShardConnector for RwConnector {
+    fn can_open(&self, _tier: Tier) -> bool {
+        true
+    }
+    fn connect(&self, ep: &ShardEndpoint, _tier: Tier) -> Result<Arc<dyn ShardTransport>> {
+        let ShardLocation::File(p) = &ep.location else {
+            panic!("tests use files");
+        };
+        Ok(Arc::new(LocalShardTransport::open_read_write(p)?))
+    }
+}
+
 impl ShardConnector for LogConnector {
     fn can_open(&self, tier: Tier) -> bool {
         !self.closed.contains(&tier)
@@ -272,7 +291,7 @@ fn corpus(tag: &str, seed: u64) -> Corpus {
 }
 
 impl Corpus {
-    fn discover(&self, conn: &LogConnector, ceiling: Tier) -> Result<ShardSet> {
+    fn discover(&self, conn: &dyn ShardConnector, ceiling: Tier) -> Result<ShardSet> {
         discover(
             &DirLister {
                 dir: self.dir.clone(),
@@ -1831,14 +1850,14 @@ impl RawQueryEmbedder for CountingRef {
 /// a SECOND, independent cache instance (fresh memory tier) from
 /// the shard files themselves — the embedder runs exactly once —
 /// and the row physically lives in a shard's
-/// `query_embedding_cache` table.
+/// `query_embedding_cache` table. The corpus is opened
+/// read-write (the owning-process shape): over the read-only
+/// transports of the oracle/replica reads the tier degrades to
+/// memory-only by design, as its contract states.
 #[test]
 fn in_shard_embedding_cache_skips_the_embedder_on_repeat() {
     let c = corpus("embedcache", 67);
-    let set = Arc::new(
-        c.discover(&LogConnector::new(vec![]), Tier::Internal)
-            .unwrap(),
-    );
+    let set = Arc::new(c.discover(&RwConnector, Tier::Internal).unwrap());
     let raw: Vec<f32> = (0..DIM).map(|i| (i as f32) / 10.0).collect();
     let embedder = Arc::new(CountingEmbedder {
         calls: AtomicU32::new(0),

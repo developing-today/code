@@ -18,12 +18,15 @@
 //!   the key (model id, model revision, normalized text).
 //! * `put` writes every shard. The §3.1 cache already queues puts
 //!   to a background writer, so the fan-out write never blocks a
-//!   search; a shard that refuses the write (notably a read-only
-//!   tier token, where the CREATE/INSERT fails) is skipped and
-//!   the entry simply lives in the remaining shards and the
-//!   memory tier. Under a fully read-only token set this tier
-//!   silently degrades to memory-only — reads still work, they
-//!   just never hit.
+//!   search; a shard that refuses the write is skipped and the
+//!   entry simply lives in the remaining shards and the memory
+//!   tier. Writes are refused by a read-only tier token (the
+//!   CREATE/INSERT fails) and by read-only local-file transports
+//!   — the offline oracle and replica homes are read-only by
+//!   design, and a process that owns its shard files opens them
+//!   read-write instead. Under a fully read-only transport set
+//!   this tier silently degrades to memory-only — reads still
+//!   work, they just never hit.
 //! * The table is created lazily per shard (`CREATE TABLE IF NOT
 //!   EXISTS`, once per store per shard, retried on the next call
 //!   after a failure).
