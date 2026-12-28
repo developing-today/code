@@ -477,7 +477,12 @@ if (process.env.ID_BOARD_BROWSER === "1")
       return route.fulfill({ body: await result.text(), status: result.status, headers: Object.fromEntries(result.headers) });
     });
     await page.goto(issuer);
-    const compiled = await build({ bundle: true, write: false, platform: "browser", format: "iife",
+    const compiled = await build({ bundle: true, write: false, platform: "browser", format: "esm",
+      plugins: [{ name: "staged-player", setup(builder) {
+        builder.onResolve({ filter: /^\.\/(runtime|renderer|live-session)\.mjs$/ }, ({ path }) => ({
+          path: fileURLToPath(new URL("../../id/examples/roc-web-wasm/web/" + path.slice(2), import.meta.url)),
+        }));
+      } }],
       stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
         import { mountScorebook } from "./player/club/scores.mjs";
         import { createAppServices } from "./player/club/app-services.mjs";
@@ -486,7 +491,7 @@ if (process.env.ID_BOARD_BROWSER === "1")
         const services = createAppServices({ id, hosted: true, canonicalRunJson, request: fetch.bind(window) });
         mountScorebook({ id, host: document.querySelector("#book"), game: { name: "Trio" }, services, redraw() {} });
       ` } });
-    await page.addScriptTag({ content: compiled.outputFiles[0].text });
+    await page.addScriptTag({ type: "module", content: compiled.outputFiles[0].text });
     await page.locator("#book > summary").click();
     await page.getByRole("button", { name: "Public standings", exact: true }).click();
     const scores = page.locator(".verified-scores");

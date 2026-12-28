@@ -1,7 +1,7 @@
 // Host policy. No guest code, ambient fetch, storage or DOM at import time.
 // A new score adapter must describe a *terminal* outcome, not a round win.
-import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest, verifyScoreReceipt } from "./score-proof.mjs";
-import { verifyCompetitionPage, verifyCompetitionReceipt } from "./score-proof.mjs";
+import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previewScoreRun, scoreEvidenceDigest,
+  verifyScoreReceipt, verifyCompetitionPage, verifyCompetitionReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
 function yachtComplete(record) {
