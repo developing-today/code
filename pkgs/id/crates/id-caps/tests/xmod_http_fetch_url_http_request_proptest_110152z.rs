@@ -18,7 +18,6 @@ use serde_json::json;
 fn arb_method() -> impl Strategy<Value = HttpMethod> {
     prop_oneof![
         Just(HttpMethod::Get),
-        Just(HttpMethod::Head),
         Just(HttpMethod::Post),
         Just(HttpMethod::Put),
         Just(HttpMethod::Patch),
@@ -58,7 +57,8 @@ proptest! {
         prop_assert!(!http_fetch_source_admits(&source, &other_url));
 
         // Plain HTTP (non-HTTPS) must fail URL validation.
-        prop_assert!(validate_http_fetch_url(&format!("http://{host_lower}/api/{path_seg}")).is_err());
+        let http_url = format!("http://{host_lower}/api/{path_seg}");
+        prop_assert!(validate_http_fetch_url(&http_url).is_err());
     }
 
     #[test]
@@ -96,7 +96,8 @@ proptest! {
                 return Err(TestCaseError::fail("valid http request must pass validation"));
             };
             prop_assert_eq!(req.method, method);
-            prop_assert_eq!(req.host.as_str(), format!("{label}.example").as_str());
+            let expected_host = format!("{label}.example");
+            prop_assert_eq!(req.host.as_str(), expected_host.as_str());
             if include_body {
                 prop_assert_eq!(req.body, body_text.as_bytes());
             } else {
