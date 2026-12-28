@@ -1,0 +1,959 @@
+[
+  {
+    "name": "payload neighbors of the hub: a full default page plus a cursor",
+    "requests": [
+      {
+        "payload": {
+          "id": "hub",
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 90,
+            "edge": "shared-as",
+            "from": "hub",
+            "node": {
+              "created_at": 50,
+              "id": "post",
+              "kind": "post"
+            },
+            "to": "post"
+          },
+          {
+            "created_at": 100,
+            "edge": "authored-by",
+            "from": "hub",
+            "node": {
+              "created_at": 1,
+              "id": "alice",
+              "kind": "actor"
+            },
+            "to": "alice"
+          },
+          {
+            "created_at": 200,
+            "edge": "references",
+            "from": "s00",
+            "node": {
+              "created_at": 101,
+              "id": "s00",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 201,
+            "edge": "references",
+            "from": "s01",
+            "node": {
+              "created_at": 102,
+              "id": "s01",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 202,
+            "edge": "references",
+            "from": "s02",
+            "node": {
+              "created_at": 103,
+              "id": "s02",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 203,
+            "edge": "references",
+            "from": "s03",
+            "node": {
+              "created_at": 104,
+              "id": "s03",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 204,
+            "edge": "references",
+            "from": "s04",
+            "node": {
+              "created_at": 105,
+              "id": "s04",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 205,
+            "edge": "references",
+            "from": "s05",
+            "node": {
+              "created_at": 106,
+              "id": "s05",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 206,
+            "edge": "references",
+            "from": "s06",
+            "node": {
+              "created_at": 107,
+              "id": "s06",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 207,
+            "edge": "references",
+            "from": "s07",
+            "node": {
+              "created_at": 108,
+              "id": "s07",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 208,
+            "edge": "references",
+            "from": "s08",
+            "node": {
+              "created_at": 109,
+              "id": "s08",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 209,
+            "edge": "references",
+            "from": "s09",
+            "node": {
+              "created_at": 110,
+              "id": "s09",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 210,
+            "edge": "references",
+            "from": "s10",
+            "node": {
+              "created_at": 111,
+              "id": "s10",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 211,
+            "edge": "references",
+            "from": "s11",
+            "node": {
+              "created_at": 112,
+              "id": "s11",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 212,
+            "edge": "references",
+            "from": "s12",
+            "node": {
+              "created_at": 113,
+              "id": "s12",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 213,
+            "edge": "references",
+            "from": "s13",
+            "node": {
+              "created_at": 114,
+              "id": "s13",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 214,
+            "edge": "references",
+            "from": "s14",
+            "node": {
+              "created_at": 115,
+              "id": "s14",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 215,
+            "edge": "references",
+            "from": "s15",
+            "node": {
+              "created_at": 116,
+              "id": "s15",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 216,
+            "edge": "references",
+            "from": "s16",
+            "node": {
+              "created_at": 117,
+              "id": "s16",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 217,
+            "edge": "references",
+            "from": "s17",
+            "node": {
+              "created_at": 118,
+              "id": "s17",
+              "kind": "note"
+            },
+            "to": "hub"
+          }
+        ],
+        "next": "hQJYINURDykJKk5LQQb0NwxPTtts8_jHadbWdrUWuGwazVKNABjZcnJlZmVyZW5jZXM6czE3Pmh1Yg",
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload backlinks of the hub: thirty spokes, paged",
+    "requests": [
+      {
+        "payload": {
+          "id": "hub",
+          "op": "backlinks"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 200,
+            "edge": "references",
+            "from": "s00",
+            "node": {
+              "created_at": 101,
+              "id": "s00",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 201,
+            "edge": "references",
+            "from": "s01",
+            "node": {
+              "created_at": 102,
+              "id": "s01",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 202,
+            "edge": "references",
+            "from": "s02",
+            "node": {
+              "created_at": 103,
+              "id": "s02",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 203,
+            "edge": "references",
+            "from": "s03",
+            "node": {
+              "created_at": 104,
+              "id": "s03",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 204,
+            "edge": "references",
+            "from": "s04",
+            "node": {
+              "created_at": 105,
+              "id": "s04",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 205,
+            "edge": "references",
+            "from": "s05",
+            "node": {
+              "created_at": 106,
+              "id": "s05",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 206,
+            "edge": "references",
+            "from": "s06",
+            "node": {
+              "created_at": 107,
+              "id": "s06",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 207,
+            "edge": "references",
+            "from": "s07",
+            "node": {
+              "created_at": 108,
+              "id": "s07",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 208,
+            "edge": "references",
+            "from": "s08",
+            "node": {
+              "created_at": 109,
+              "id": "s08",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 209,
+            "edge": "references",
+            "from": "s09",
+            "node": {
+              "created_at": 110,
+              "id": "s09",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 210,
+            "edge": "references",
+            "from": "s10",
+            "node": {
+              "created_at": 111,
+              "id": "s10",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 211,
+            "edge": "references",
+            "from": "s11",
+            "node": {
+              "created_at": 112,
+              "id": "s11",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 212,
+            "edge": "references",
+            "from": "s12",
+            "node": {
+              "created_at": 113,
+              "id": "s12",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 213,
+            "edge": "references",
+            "from": "s13",
+            "node": {
+              "created_at": 114,
+              "id": "s13",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 214,
+            "edge": "references",
+            "from": "s14",
+            "node": {
+              "created_at": 115,
+              "id": "s14",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 215,
+            "edge": "references",
+            "from": "s15",
+            "node": {
+              "created_at": 116,
+              "id": "s15",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 216,
+            "edge": "references",
+            "from": "s16",
+            "node": {
+              "created_at": 117,
+              "id": "s16",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 217,
+            "edge": "references",
+            "from": "s17",
+            "node": {
+              "created_at": 118,
+              "id": "s17",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 218,
+            "edge": "references",
+            "from": "s18",
+            "node": {
+              "created_at": 119,
+              "id": "s18",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 219,
+            "edge": "references",
+            "from": "s19",
+            "node": {
+              "created_at": 120,
+              "id": "s19",
+              "kind": "note"
+            },
+            "to": "hub"
+          }
+        ],
+        "next": "hQJYIG_WOr6_qE_KzctrzRzKuzkYchW1QlfVM0MgVM6oR1gtABjbcnJlZmVyZW5jZXM6czE5Pmh1Yg",
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload neighbors of the hub with limit 7",
+    "requests": [
+      {
+        "payload": {
+          "id": "hub",
+          "limit": 7,
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 90,
+            "edge": "shared-as",
+            "from": "hub",
+            "node": {
+              "created_at": 50,
+              "id": "post",
+              "kind": "post"
+            },
+            "to": "post"
+          },
+          {
+            "created_at": 100,
+            "edge": "authored-by",
+            "from": "hub",
+            "node": {
+              "created_at": 1,
+              "id": "alice",
+              "kind": "actor"
+            },
+            "to": "alice"
+          },
+          {
+            "created_at": 200,
+            "edge": "references",
+            "from": "s00",
+            "node": {
+              "created_at": 101,
+              "id": "s00",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 201,
+            "edge": "references",
+            "from": "s01",
+            "node": {
+              "created_at": 102,
+              "id": "s01",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 202,
+            "edge": "references",
+            "from": "s02",
+            "node": {
+              "created_at": 103,
+              "id": "s02",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 203,
+            "edge": "references",
+            "from": "s03",
+            "node": {
+              "created_at": 104,
+              "id": "s03",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 204,
+            "edge": "references",
+            "from": "s04",
+            "node": {
+              "created_at": 105,
+              "id": "s04",
+              "kind": "note"
+            },
+            "to": "hub"
+          }
+        ],
+        "next": "hQJYINURDykJKk5LQQb0NwxPTtts8_jHadbWdrUWuGwazVKNABjMcnJlZmVyZW5jZXM6czA0Pmh1Yg",
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "wire cursor walk over the hub's neighbors, page size 5",
+    "requests": [
+      {
+        "wire": {
+          "op": "neighbors",
+          "page_size": 5,
+          "target": "hub"
+        }
+      },
+      {
+        "wire": {
+          "cursor": "hQJYINURDykJKk5LQQb0NwxPTtts8_jHadbWdrUWuGwazVKNABjKcnJlZmVyZW5jZXM6czAyPmh1Yg",
+          "op": "neighbors",
+          "page_size": 5,
+          "target": "hub"
+        }
+      },
+      {
+        "wire": {
+          "cursor": "hQJYINURDykJKk5LQQb0NwxPTtts8_jHadbWdrUWuGwazVKNABjPcnJlZmVyZW5jZXM6czA3Pmh1Yg",
+          "op": "neighbors",
+          "page_size": 5,
+          "target": "hub"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 90,
+            "edge": "shared-as",
+            "from": "hub",
+            "node": {
+              "created_at": 50,
+              "id": "post",
+              "kind": "post"
+            },
+            "to": "post"
+          },
+          {
+            "created_at": 100,
+            "edge": "authored-by",
+            "from": "hub",
+            "node": {
+              "created_at": 1,
+              "id": "alice",
+              "kind": "actor"
+            },
+            "to": "alice"
+          },
+          {
+            "created_at": 200,
+            "edge": "references",
+            "from": "s00",
+            "node": {
+              "created_at": 101,
+              "id": "s00",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 201,
+            "edge": "references",
+            "from": "s01",
+            "node": {
+              "created_at": 102,
+              "id": "s01",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 202,
+            "edge": "references",
+            "from": "s02",
+            "node": {
+              "created_at": 103,
+              "id": "s02",
+              "kind": "note"
+            },
+            "to": "hub"
+          }
+        ],
+        "next": "hQJYINURDykJKk5LQQb0NwxPTtts8_jHadbWdrUWuGwazVKNABjKcnJlZmVyZW5jZXM6czAyPmh1Yg",
+        "result": "page"
+      },
+      {
+        "items": [
+          {
+            "created_at": 203,
+            "edge": "references",
+            "from": "s03",
+            "node": {
+              "created_at": 104,
+              "id": "s03",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 204,
+            "edge": "references",
+            "from": "s04",
+            "node": {
+              "created_at": 105,
+              "id": "s04",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 205,
+            "edge": "references",
+            "from": "s05",
+            "node": {
+              "created_at": 106,
+              "id": "s05",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 206,
+            "edge": "references",
+            "from": "s06",
+            "node": {
+              "created_at": 107,
+              "id": "s06",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 207,
+            "edge": "references",
+            "from": "s07",
+            "node": {
+              "created_at": 108,
+              "id": "s07",
+              "kind": "note"
+            },
+            "to": "hub"
+          }
+        ],
+        "next": "hQJYINURDykJKk5LQQb0NwxPTtts8_jHadbWdrUWuGwazVKNABjPcnJlZmVyZW5jZXM6czA3Pmh1Yg",
+        "result": "page"
+      },
+      {
+        "items": [
+          {
+            "created_at": 208,
+            "edge": "references",
+            "from": "s08",
+            "node": {
+              "created_at": 109,
+              "id": "s08",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 209,
+            "edge": "references",
+            "from": "s09",
+            "node": {
+              "created_at": 110,
+              "id": "s09",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 210,
+            "edge": "references",
+            "from": "s10",
+            "node": {
+              "created_at": 111,
+              "id": "s10",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 211,
+            "edge": "references",
+            "from": "s11",
+            "node": {
+              "created_at": 112,
+              "id": "s11",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 212,
+            "edge": "references",
+            "from": "s12",
+            "node": {
+              "created_at": 113,
+              "id": "s12",
+              "kind": "note"
+            },
+            "to": "hub"
+          }
+        ],
+        "next": "hQJYINURDykJKk5LQQb0NwxPTtts8_jHadbWdrUWuGwazVKNABjUcnJlZmVyZW5jZXM6czEyPmh1Yg",
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload history of the hub reaches the legacy version at u64::MAX",
+    "requests": [
+      {
+        "payload": {
+          "id": "hub",
+          "op": "history-for-object"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 18446744073709551615,
+            "edge": "edited-as",
+            "from": "hub",
+            "node": {
+              "created_at": 18446744073709551615,
+              "id": "legacy-v",
+              "kind": "version"
+            },
+            "to": "legacy-v"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload threads for the hub resolve to the shared post only",
+    "requests": [
+      {
+        "payload": {
+          "id": "hub",
+          "op": "threads-for-object"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 50,
+            "id": "post",
+            "kind": "post"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "payload neighbors of a spoke see the hub in both directions",
+    "requests": [
+      {
+        "payload": {
+          "id": "s00",
+          "op": "neighbors"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 200,
+            "edge": "references",
+            "from": "s00",
+            "node": {
+              "created_at": 100,
+              "id": "hub",
+              "kind": "note"
+            },
+            "to": "hub"
+          },
+          {
+            "created_at": 300,
+            "edge": "references",
+            "from": "hub",
+            "node": {
+              "created_at": 100,
+              "id": "hub",
+              "kind": "note"
+            },
+            "to": "s00"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  },
+  {
+    "name": "wire neighbors of the hub, outgoing references only",
+    "requests": [
+      {
+        "wire": {
+          "direction": "out",
+          "edge_kinds": [
+            "references"
+          ],
+          "op": "neighbors",
+          "target": "hub"
+        }
+      }
+    ],
+    "responses": [
+      {
+        "items": [
+          {
+            "created_at": 300,
+            "edge": "references",
+            "from": "hub",
+            "node": {
+              "created_at": 101,
+              "id": "s00",
+              "kind": "note"
+            },
+            "to": "s00"
+          },
+          {
+            "created_at": 301,
+            "edge": "references",
+            "from": "hub",
+            "node": {
+              "created_at": 102,
+              "id": "s01",
+              "kind": "note"
+            },
+            "to": "s01"
+          },
+          {
+            "created_at": 302,
+            "edge": "references",
+            "from": "hub",
+            "node": {
+              "created_at": 103,
+              "id": "s02",
+              "kind": "note"
+            },
+            "to": "s02"
+          },
+          {
+            "created_at": 303,
+            "edge": "references",
+            "from": "hub",
+            "node": {
+              "created_at": 104,
+              "id": "s03",
+              "kind": "note"
+            },
+            "to": "s03"
+          },
+          {
+            "created_at": 304,
+            "edge": "references",
+            "from": "hub",
+            "node": {
+              "created_at": 105,
+              "id": "s04",
+              "kind": "note"
+            },
+            "to": "s04"
+          }
+        ],
+        "result": "page"
+      }
+    ]
+  }
+]
