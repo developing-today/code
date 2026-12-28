@@ -91,6 +91,7 @@ interface Env {
   R2_SIGNED_URL_SECRET?: string;
   SUPER_ADMIN_EMAILS?: string;
   AI?: { run(model: string, input: { text: string[] }): Promise<{ data?: number[][] }> };
+  PM_SEARCH_DOOR_SVC?: Fetcher;
   ATLAS_DOOR_URL?: string;
   ATLAS_DOOR_TOKEN?: string;
 }
@@ -1165,19 +1166,31 @@ export default {
         return semanticSearchResponse(request, env, { ctx });
       }
       if (url.pathname === "/try/store/api/atlas") {
-        let actor: { id: string; guest?: boolean } | null = null;
-        if (signedIn) {
+        const headers = { "cache-control": "private, no-store", "x-content-type-options": "nosniff" };
+        const current = async () => {
+          if (!signedIn) return null;
           const profile = await env.STORE.get(env.STORE.idFromName("catalog")).fetch(
             new Request("https://catalog.internal/try/player/profile", {
               headers: { cookie: request.headers.get("cookie")! },
             }),
           );
-          if (profile.ok) {
-            const info = await profile.json<{ id: string | null }>();
-            if (info?.id) actor = { id: info.id, guest: false };
-          }
+          if (!profile.ok) throw Error("Atlas profile unavailable");
+          const info = await profile.json<{ id: string | null }>();
+          return typeof info?.id === "string" && info.id ? info.id : null;
+        };
+        try {
+          const id = await current();
+          const result = await atlasSearchResponse(request, env, id ? { id, guest: false } : null);
+          if (!id || !result.ok) return result;
+          // A linked identity can change without the session cookie changing.
+          // Recheck at delivery, after the full upstream body has arrived.
+          const active = await current();
+          if (!active) return Response.json({ results: [], authenticated: false }, { status: 401, headers });
+          if (active !== id) return Response.json({ results: [], error: "account_changed" }, { status: 409, headers });
+          return result;
+        } catch {
+          return Response.json({ results: [], unavailable: true }, { status: 503, headers });
         }
-        return atlasSearchResponse(request, env, actor);
       }
       if (
         url.pathname === roomPath ||
