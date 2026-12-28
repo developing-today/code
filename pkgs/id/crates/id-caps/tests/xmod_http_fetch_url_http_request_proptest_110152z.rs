@@ -34,8 +34,11 @@ proptest! {
     ) {
         let host_lower = format!("{label}.{tld}");
         let host_upper = host_lower.to_ascii_uppercase();
-        prop_assert_eq!(normalize_http_fetch_host(&host_upper), host_lower);
-        prop_assert_eq!(normalize_http_fetch_host(&format!("{host_lower}.")), host_lower);
+        let normalized_upper = normalize_http_fetch_host(&host_upper);
+        prop_assert_eq!(normalized_upper.as_str(), host_lower.as_str());
+        let dotted = format!("{host_lower}.");
+        let normalized_dotted = normalize_http_fetch_host(&dotted);
+        prop_assert_eq!(normalized_dotted.as_str(), host_lower.as_str());
 
         let Ok(canon_entry) = validate_http_fetch_entry(&host_upper) else {
             return Err(TestCaseError::fail("valid domain entry must validate"));
