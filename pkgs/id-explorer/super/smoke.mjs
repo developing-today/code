@@ -167,7 +167,8 @@ async function check(browser,url,mobile) {
       await tap('Back to journal')
       await tap('Clear local journal')
       await tap('Confirm local clear')
-      await panel.getByText(/No more local pages/).waitFor({state:'visible',timeout:5000})
+      await panel.getByText(/No more cached pages/).waitFor({state:'visible',timeout:5000})
+      assert.equal(await position.count(),0,'Clearing the journal leaves no playable local page')
     }else{
       await capture('reception')
       // Reception-to-Atrium wall at y=2640 is solid; bypass east through Hall.
