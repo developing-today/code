@@ -128,6 +128,7 @@ if (requested) for (const id of requested === "all" ? Object.keys(tools) : reque
     const source = new Uint8Array(await readFile(join(root, "main.roc")));
     assert.equal(await submitForms(id, bytes), tools[id].length);
     const f = await builtIn(t, { storeName: id, bytes, source, maxBytes: 24 << 20, seed, actions });
+    assert.equal(f.pack.evidence.seed, seed);
     const entry = { id, service: false, wasmSha256: sha(bytes) };
     const { object, summary } = await captureFormDemo(entry, { ...f.status.packet, bytes }, f.namesHost);
     assert.equal(object.id, f.demo.id);

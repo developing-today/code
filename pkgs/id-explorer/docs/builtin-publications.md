@@ -287,6 +287,10 @@ selects a fixed manual clock. Jira and Sticky Didit use the local startup
 preset to avoid subscribing to live channels. The normal launch keeps
 its host behavior. Demo replay grants no extra effects. It runs the
 commands, reloads a save and replays offline inside the existing sandbox.
+For the private preview boot trace, pass `BigInt(formDemo(id).seed)` as
+`release.seed` to `prepareBootRelease`. Record the evidence seed along
+with that trace. A local preview does not verify the live startup path.
+
 Retain the resulting `object` with the demo role and pass its exact ID to
 `prepareBootRelease` in `demos` before signing the binding. Review the
 result along with its build. Keep the old demo bytes when the examples
