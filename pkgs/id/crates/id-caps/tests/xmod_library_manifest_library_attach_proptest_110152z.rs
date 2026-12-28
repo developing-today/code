@@ -23,8 +23,8 @@ fn manifest_toml(name: &str, version: &str, reqs: &[&str]) -> String {
         "[library]\n\
          name = \"{name}\"\n\
          version = \"{version}\"\n\
-         kind = \"behavior\"\n\
-         build_mode = \"source\"\n\
+         kind = \"source-library\"\n\
+         build_mode = \"compile-in\"\n\
          hash = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n\
          license = \"MIT\"\n\
          \n\
@@ -56,8 +56,10 @@ proptest! {
         prop_assert_eq!(v1.cmp(&v2), (maj1, min1, pat1).cmp(&(maj2, min2, pat2)));
 
         // Malformed versions fail closed.
-        prop_assert!(LibraryVersion::parse(&format!("{maj1}.{min1}")).is_err());
-        prop_assert!(LibraryVersion::parse(&format!("v{maj1}.{min1}.{pat1}")).is_err());
+        let two_part = format!("{maj1}.{min1}");
+        prop_assert!(LibraryVersion::parse(&two_part).is_err());
+        let v_prefixed = format!("v{maj1}.{min1}.{pat1}");
+        prop_assert!(LibraryVersion::parse(&v_prefixed).is_err());
     }
 
     #[test]
@@ -75,8 +77,8 @@ proptest! {
         };
         prop_assert_eq!(manifest.name.as_str(), lib_name.as_str());
         prop_assert_eq!(manifest.version.as_str(), ver.as_str());
-        prop_assert_eq!(manifest.kind, LibraryKind::Behavior);
-        prop_assert_eq!(manifest.build_mode, BuildMode::Source);
+        prop_assert_eq!(manifest.kind, LibraryKind::SourceLibrary);
+        prop_assert_eq!(manifest.build_mode, BuildMode::CompileIn);
 
         let Ok(offer) = LibraryOffer::from_manifest(&manifest) else {
             return Err(TestCaseError::fail("valid manifest semver must build LibraryOffer"));
