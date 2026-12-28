@@ -8,11 +8,20 @@ if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE=process.env.ID_BRO
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
   const page=await browser.newPage();
-  await page.route("https://id.test/**",async route=>{
-    const name=new URL(route.request().url()).pathname.slice(1);
-    if (["progress.mjs","saves.mjs"].includes(name))
-      return route.fulfill({body:await readFile("player/"+name),contentType:"text/javascript"});
-    if (name) return route.abort();
+  // Serve the real modules from their deployed paths so relative player
+  // and community imports resolve without opening any network access.
+  const modules=new Map([
+    ["/try/player/progress.mjs","player/progress.mjs"],
+    ["/try/player/saves.mjs","player/saves.mjs"],
+    ["/try/player/club/identity.mjs","player/club/identity.mjs"],
+    ["/try/community/portraits.mjs","community/portraits.mjs"],
+  ]);
+  await page.route("**/*",async route=>{
+    const url=new URL(route.request().url());
+    if (url.origin!=="https://id.test" || route.request().method()!=="GET") return route.abort();
+    const module=modules.get(url.pathname);
+    if (module) return route.fulfill({body:await readFile(module),contentType:"text/javascript"});
+    if (url.pathname!=="/") return route.abort();
     const ids=["note","cloud","resume","previous","forget","private","keep","refresh","clear","history","description"];
     return route.fulfill({contentType:"text/html",body:
       '<main id="autosave">'+ids.map(id=>'<button id="auto-'+id+'"></button>').join("")+'</main>'});
@@ -20,7 +29,7 @@ try {
   await page.goto("https://id.test/");
   const note=page.locator("#auto-note");
   await page.evaluate(async()=>{
-    const {installProgress}=await import("/progress.mjs");
+    const {installProgress}=await import("/try/player/progress.mjs");
     window.frame=0;
     window.progressTest=installProgress({id:"pacifism",version:"fixture"},{
       hosted:false,capture:()=>({state:JSON.stringify({frame:window.frame})}),
