@@ -226,14 +226,14 @@ update = |model, _pid, raw| {
 
 apply_form_event : Model, RocJson -> Model
 apply_form_event = |model, doc| {
-    action = strip_brackets(lower_ascii(Str.trim(json_str_or(doc, "action", json_str_or(doc, "action_id", "")))))
-    kind = strip_brackets(lower_ascii(Str.trim(json_str_or(doc, "kind", ""))))
+    action = strip_brackets(lower_ascii(Str.trim(RocJson.get_string_or(doc, "action", RocJson.get_string_or(doc, "action_id", "")))))
+    kind = strip_brackets(lower_ascii(Str.trim(RocJson.get_string_or(doc, "kind", ""))))
     verb = if action != "" { action } else { kind }
     values = json_value_or(doc, "values")
-    equipment_code = upper_ascii(Str.trim(json_str_or(values, "equipment", "")))
-    borrower_code = upper_ascii(Str.trim(json_str_or(values, "borrower", "")))
-    answer_code = Str.trim(json_str_or(values, "answer", ""))
-    answer_pick = if answer_code != "" { answer_code } else { Str.trim(json_str_or(values, "choice", "")) }
+    equipment_code = upper_ascii(Str.trim(RocJson.get_string_or(values, "equipment", "")))
+    borrower_code = upper_ascii(Str.trim(RocJson.get_string_or(values, "borrower", "")))
+    answer_code = Str.trim(RocJson.get_string_or(values, "answer", ""))
+    answer_pick = if answer_code != "" { answer_code } else { Str.trim(RocJson.get_string_or(values, "choice", "")) }
     playing = model.challenge.status == 1
     if verb == "desk" or verb == "back" {
         { ..model, preview: Bool.False, ok: Bool.True, message: "NOTICE: back at the lending desk." }
@@ -340,15 +340,6 @@ update_line = |model, raw| {
 
 word_at : List(Str), U64 -> Str
 word_at = |words, index| List.get(words, index) ?? ""
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |doc, key, fallback| match RocJson.get(doc, key) {
-    Ok(value) => match RocJson.as_string(value) {
-        Ok(text) => text
-        Err(_) => fallback
-    }
-    Err(_) => fallback
-}
 
 json_value_or : RocJson, Str -> RocJson
 json_value_or = |doc, key| match RocJson.get(doc, key) {
@@ -958,8 +949,8 @@ restore_rows = |initial, rows| {
         List.fold(rows, Ok([]), |state, row| match state {
             Err(_) => Err(BadSnapshot)
             Ok(loans) => {
-                equipment_code = json_str_or(row, "equipment", "")
-                borrower_code = json_str_or(row, "borrower", "")
+                equipment_code = RocJson.get_string_or(row, "equipment", "")
+                borrower_code = RocJson.get_string_or(row, "borrower", "")
                 duplicate = List.any(loans, |loan| loan.equipment_code == equipment_code)
                 if duplicate or !equipment_exists(initial, equipment_code) or !borrower_exists(initial, borrower_code) {
                     Err(BadSnapshot)
@@ -975,7 +966,7 @@ restore_document : Model, Str -> Try(RestoredDesk, [BadSnapshot])
 restore_document = |initial, text| match RocJson.decode(text) {
     Err(_) => Err(BadSnapshot)
     Ok(doc) => {
-        if json_str_or(doc, "format", "") == "id.lending-desk.loans.v1" {
+        if RocJson.get_string_or(doc, "format", "") == "id.lending-desk.loans.v1" {
             match RocJson.as_array(json_value_or(doc, "loans")) {
                 Ok(rows) => match restore_rows(initial, rows) {
                     Ok(loans) => Ok({ loans: loans, challenge: restore_challenge(doc) })
