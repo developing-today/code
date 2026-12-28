@@ -61,7 +61,7 @@ fn make_registry(seed: u8) -> Registry {
 
 fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
     prop_oneof![
-        Just(Occupancy::Empty),
+        Just(Occupancy::NearFull),
         Just(Occupancy::HasRoom),
         Just(Occupancy::Full),
     ]
@@ -90,7 +90,7 @@ proptest! {
                 BASE_NOW - 40,
             )
             .unwrap();
-        let reg_c = make_registry(3);
+        let mut reg_c = make_registry(3);
 
         let list_a = reg_a.publish(BASE_NOW - 10).unwrap();
         let list_b = reg_b.publish(BASE_NOW - 10).unwrap();
@@ -135,7 +135,7 @@ proptest! {
 
         let mut reg_delisted = make_registry(5);
         reg_delisted.include(ann, BASE_NOW - 50).unwrap();
-        reg_delisted.remove(&wid, &reason, BASE_NOW - 20).unwrap();
+        reg_delisted.delist(wid, &reason, BASE_NOW - 20).unwrap();
 
         let lists = vec![
             reg_live.publish(BASE_NOW - 10).unwrap(),
@@ -164,7 +164,7 @@ proptest! {
                 seed,
                 name,
                 1,
-                Occupancy::Empty,
+                Occupancy::NearFull,
                 Visibility::Listed,
                 BASE_NOW - 60,
                 BASE_NOW + 3_600,
@@ -214,7 +214,8 @@ proptest! {
         prop_assert!(!err.to_string().is_empty());
 
         // fresh_search refuses stale list and serves 0 rows.
-        let fs = fresh_search(&[published], "", None, stale_now);
+        let lists = [published];
+        let fs = fresh_search(&lists, "", None, stale_now);
         prop_assert!(fs.lists.is_empty());
         prop_assert_eq!(fs.refused.len(), 1);
         prop_assert!(fs.rows.is_empty());
@@ -248,7 +249,7 @@ proptest! {
 
 #[test]
 fn empty_registry_list_defaults_staleness_bound_to_max_lifetime() {
-    let reg = make_registry(9);
+    let mut reg = make_registry(9);
     let published = reg.publish(BASE_NOW).unwrap();
     assert_eq!(staleness_bound(&published.list), MAX_LIFETIME_SECONDS);
 }
