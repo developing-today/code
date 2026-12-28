@@ -7,6 +7,13 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#2240`, `#6439`, `#2031`, `#3788`, `#6377`, `#6381`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-27, `main` at `09672f844e`):** Packet G2-A and related schema-migration plumbing triaged at `842e72beb099` now have landed implementations in `pkgs/id/crates/id-core/src/graph/`:
+>
+> - **`IDEA-0569` (Packet G2-A, `#21521` & `#23175`):** `pkgs/id/crates/id-core/src/graph/external_write.rs` (`SchemaRegistry`, `SchemaDef`, `FieldSpec`, `FieldType`, `Submission`, `ValidateError`) implements the capability-scoped typed write pipeline core.
+> - **`IDEA-0243` (Packet G2-A, `#23175`):** `pkgs/id/crates/id-core/src/graph/schema_lineage.rs` (`schema_preimage`, `schema_id`, `Succession`, `Derivative`, `LineageError`) implements version lineage, signed cross-schema derivatives, and admission fan-out.
+> - **Related expand-contract migration & lens plumbing (`IDEA-0637`, `#22023`, `#22947`):** `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (`LensMigration`, `RoutedWrite`, `forward`, `backward`) and `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (`MigrationPlan`, `TickBudget`, `Phase`, `Watermark`).
+> - **Still open:** Packet G2-B (`IDEA-0636` standalone Cambria lens runtime), Packet G2-C (`#2240` / `#6439`), Packet G2-D (`#2031` / `#3788`), Packet G2-E (`IDEA-0236` / `IDEA-0241`), and Packet G2-F (`#6377` / `#6381`).
+
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                 |
@@ -71,15 +78,3 @@
 - **Problem statement**: `#6377`/`#6381` need an explicit decision on compile-time `web/dist` embedding vs runtime loading before wiring Atlas-derived file-tag views.
 - **Acceptance criteria**:
   1. Record the embedding ADR and wire `#6381` file-tag views accordingly.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0231` | 3 | **Clustered -> Packet G2-D** | Explicit embedder compatibility boundary with minimal headless graph-snapshot + renderer consumer fixture. |
-| `IDEA-0232` | 3 | **Clustered -> Packet G2-D** | First app (`#2031`) composing reusable slices (durable generic event bodies, did-it schema/evaluator `#3788`). |
-| `IDEA-0234` | 3 | **Clustered -> Packet G2-C** | Full-fidelity knowledge interchange and export carrying revisions, links, and provenance (`#6439`). |
-| `IDEA-0236` | 3 | **Clustered -> Packet G2-E** | IRC-first chat on ID (channels as graph-linked objects, signed 1:1 envelopes, dedicated chat ALPN). |
-| `IDEA-0241` | 3 | **Clustered -> Packet G2-E** | Roclet reactive notebooks as an ID app (authoritative source/attachments/dependency hashes + pinned guest recomputation). |
-| `IDEA-0242` | 3 | **Clustered -> Packet G2-C** | Session headers and segment checkpoints in the event graph (`#2240`). |
-| `IDEA-0243` | 3 | **Clustered -> Packet G2-A** | Versioned schema registry (`succeeds` edges for same-schema; signed provenance derivatives for cross-schema migration). |
-| `IDEA-0244` | 3 | **Clustered -> Packet G2-F** | Web asset embedding decision for `#6377`/`#6381` (compile-time `web/dist` vs runtime) + Atlas file-tag wiring. |
-| `IDEA-0569` | 2 | **Clustered -> Packet G2-A** | External typed object/entity/link creation pipeline with `AppendAdmission` schema validation and watcher fan-out. |
-| `IDEA-0636` | 2 | **Clustered -> Packet G2-B** | Content-addressed bidirectional schema lens runtime (Cambria lineage: rename/add/remove/hoist/plunge/wrap/convert, BLAKE3 `lens_hash`). |

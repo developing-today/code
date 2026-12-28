@@ -10,6 +10,7 @@ named (never silently dropped or rewritten), a dirty tree blocks
 the fast-forward with a named reason, and the receipt binds the
 before/after SHAs it claims.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -33,7 +34,9 @@ def validate(items) -> list:
         if r.ahead < 0 or r.behind < 0:
             f.append(f"{p} ahead/behind counts cannot be negative")
         if r.reported_success and (r.ahead > 0 or r.behind > 0):
-            f.append(f"{p} sync reported success while main is ahead {r.ahead} / behind {r.behind}; diverged is not updated")
+            f.append(
+                f"{p} sync reported success while main is ahead {r.ahead} / behind {r.behind}; diverged is not updated"
+            )
         if r.ahead > 0 and not r.local_commits_preserved:
             f.append(f"{p} local file-changing commits not preserved across sync")
         if r.ahead > 0 and not r.local_commits_named:
@@ -51,8 +54,9 @@ def _sound():
 
 def _self_check():
     assert validate([_sound()]) == []
-    assert validate([Receipt("laptop-main", ahead=2, behind=3,
-                             local_commits_preserved=False)])
+    assert validate(
+        [Receipt("laptop-main", ahead=2, behind=3, local_commits_preserved=False)]
+    )
     print("pm_git_sync_rebuild_receipt_guard self-check OK")
 
 

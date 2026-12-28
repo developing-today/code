@@ -6,6 +6,7 @@ Phase-14 principles in operation — hosted is a backstop, never a
 requirement; offline work is durable; sync conflicts surface instead of
 silently overwriting; capability degradation is declared, not hidden.
 """
+
 import sys
 
 CONFLICT_POLICIES = {"surface", "merge", "keep-both"}
@@ -26,10 +27,10 @@ def validate(record):
         findings.append("offline writes without a durable queue")
     policy = record.get("sync_conflict_policy")
     if policy not in CONFLICT_POLICIES:
-        findings.append(f"sync conflict policy {policy!r} silently overwrites "
-                        "or is undeclared")
-    if record.get("capabilities_missing") and not record.get(
-            "degradation_declared"):
+        findings.append(
+            f"sync conflict policy {policy!r} silently overwrites or is undeclared"
+        )
+    if record.get("capabilities_missing") and not record.get("degradation_declared"):
         findings.append("missing capabilities are not declared to the user")
     if not record.get("direct_peer_transfer"):
         findings.append("no direct peer transfer path; hosted relay is forced")
@@ -40,12 +41,16 @@ def validate(record):
 
 def _self_check():
     good = {
-        "shell": "mobile", "hosted_required": False,
-        "self_host_usable": True, "queued_ops": 3,
-        "offline_queue_durable": True, "offline_writes": True,
+        "shell": "mobile",
+        "hosted_required": False,
+        "self_host_usable": True,
+        "queued_ops": 3,
+        "offline_queue_durable": True,
+        "offline_writes": True,
         "sync_conflict_policy": "surface",
         "capabilities_missing": ["hardware-keys"],
-        "degradation_declared": True, "direct_peer_transfer": True,
+        "degradation_declared": True,
+        "direct_peer_transfer": True,
         "sync_state": "pending",
     }
     assert validate(good) == [], validate(good)

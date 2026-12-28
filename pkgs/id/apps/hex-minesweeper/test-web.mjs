@@ -9,6 +9,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
+// A refused command may explain itself in the saved notice, and changes
+// nothing else.
+const withoutNotice = (text) => {
+  const doc = JSON.parse(text);
+  delete doc.notice;
+  return JSON.stringify(doc);
+};
+
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(new URL("./web/hex-minesweeper-web.wasm", import.meta.url));
 
@@ -36,9 +44,9 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   assert.equal(initial.status, "playing");
 
   for (const bad of ["reveal 0 1", `reveal ${2 * radius + 2} 1`, "chord 1 1", "reveal 1", "nonsense", click("primary", 2 * radius + 1, 0)]) {
-    const before = scout.snapshot();
+    const before = withoutNotice(scout.snapshot());
     scout.update(1, bad);
-    assert.equal(scout.snapshot(), before, `illegal move changed state: ${bad}`);
+    assert.equal(withoutNotice(scout.snapshot()), before, `illegal move changed state: ${bad}`);
   }
 
   // The first reveal is always safe and opens an area.
@@ -60,9 +68,9 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   assert.equal(rec.app_result.outcome, "lost");
   const mines = cellsOf(rec.board).filter(c => c.ch === "*" || c.ch === "X");
   assert.equal(mines.length, rec.mines);
-  const after = scout.snapshot();
+  const after = withoutNotice(scout.snapshot());
   scout.update(1, click("primary", 0, 0));
-  assert.equal(scout.snapshot(), after, "moves after the end are rejected");
+  assert.equal(withoutNotice(scout.snapshot()), after, "moves after the end are rejected");
 
   // Replay with the same seed and first reveal, flag the mines, open the rest.
   const game = await WebWasmApp.instantiate(bytes, seed);
@@ -91,9 +99,9 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n]) {
   assert.equal(done.status, "won", `seed ${seed}: opening every safe cell should win`);
   assert.equal(done.app_result.outcome, "won");
   await roundTrip(game);
-  const final = game.snapshot();
+  const final = withoutNotice(game.snapshot());
   game.update(1, click("secondary", 0, 0));
-  assert.equal(game.snapshot(), final, "moves after the win are rejected");
+  assert.equal(withoutNotice(game.snapshot()), final, "moves after the win are rejected");
   won += 1;
 }
 assert.ok(won >= 3, "most seeds should give a loss to learn from");

@@ -55,9 +55,10 @@ Three mature Rust-core engines cover collaborative rich text with WebAssembly an
 3. [loro-dev/loro GitHub Repository](https://github.com/loro-dev/loro)
 4. [Automerge Local-First CRDT Library](https://automerge.org/)
 5. [y-crdt/y-crdt (Yrs) GitHub Repository](https://github.com/y-crdt/y-crdt)
-- **Boundary expansion semantics**: Different mark types behave differently when a user types at the boundary of a span - bold/italic marks expand to include newly typed characters after the end of a bold word (`expand: after`), whereas hyperlinks or inline comments do *not* expand (`expand: none`) so typing after a link stays plain text.
-| Engine | Text Algorithm | Rich-Text Marks | Movable Tree | Ephemeral Presence |
-| --- | --- | --- | --- | --- |
-| Loro | Fugue + Eg-walker | Peritext-style marks | Built-in | Separate ephemeral store |
-| Automerge | RGA + columnar compression | Peritext marks | Manual / map-based | Separate ephemeral messages |
-| Yrs (Yjs) | YATA | Formatting attributes | Map/array composition | Awareness protocol |
+
+- **Boundary expansion semantics**: Different mark types behave differently when a user types at the boundary of a span - bold/italic marks expand to include newly typed characters after the end of a bold word (`expand: after`), whereas hyperlinks or inline comments do _not_ expand (`expand: none`) so typing after a link stays plain text.
+  | Engine | Text Algorithm | Rich-Text Marks | Movable Tree | Ephemeral Presence |
+  | --- | --- | --- | --- | --- |
+  | Loro | Fugue + Eg-walker | Peritext-style marks | Built-in | Separate ephemeral store |
+  | Automerge | RGA + columnar compression | Peritext marks | Manual / map-based | Separate ephemeral messages |
+  | Yrs (Yjs) | YATA | Formatting attributes | Map/array composition | Awareness protocol |

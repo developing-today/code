@@ -374,6 +374,10 @@ pub struct PullResult {
     /// from a store that leaves its heads out of the header (#29872);
     /// the last page always carries them.
     pub heads: Vec<Head>,
+    /// Where the next window starts, on a page with `more` from a
+    /// server that pages by window (#31335); `None` from one that
+    /// does not.
+    pub next_from: Option<String>,
 }
 
 /// The longest validity a B02 snapshot may claim (#19800): the
@@ -578,6 +582,10 @@ struct PullBody<'a> {
     positions: &'a [PullPosition],
     #[serde(skip_serializing_if = "Option::is_none")]
     max_events: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<&'a str>,
 }
 
 /// The native client for the bridge's one-shot HTTPS legs: one
@@ -867,9 +875,29 @@ impl BridgeHttpClient {
         positions: &[PullPosition],
         max_events: Option<u32>,
     ) -> Result<PullResult> {
+        self.pull_window(http, positions, max_events, None, None)
+            .await
+    }
+
+    /// [`Self::pull`] over a window of authors (#31335): `from`
+    /// (inclusive) to `until` (exclusive), either open. Inside it
+    /// `positions` are the whole truth, an author they leave out being
+    /// pulled from zero, so only the window's positions need be sent;
+    /// past `until` the page ends with `more`, and
+    /// [`PullResult::next_from`] says where the next window starts.
+    pub async fn pull_window<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        positions: &[PullPosition],
+        max_events: Option<u32>,
+        from: Option<&str>,
+        until: Option<&str>,
+    ) -> Result<PullResult> {
         let body = serde_json::to_vec(&PullBody {
             positions,
             max_events,
+            from,
+            until,
         })
         .context("the bridge pull body does not serialize")?;
         let response = self
@@ -897,10 +925,12 @@ impl BridgeHttpClient {
             }
             None => bail!("the bridge pull answer carries no heads header"),
         };
+        let next_from = response.header("x-bridge-next-from").map(str::to_owned);
         Ok(PullResult {
             events,
             more,
             heads,
+            next_from,
         })
     }
 
@@ -951,6 +981,11 @@ impl BridgeHttpClient {
 /// The most pull calls one [`pull_all`] makes before it stops: a
 /// guard against a hosted store that keeps answering `more`.
 pub const MAX_PULLS: usize = 100_000;
+
+/// How many authors' positions one [`pull_all`] page sends (#31335):
+/// about 370 KB, well inside the hosted pull body cap of 1 MiB, which
+/// every author's positions passed at about 11,000 authors.
+pub const PULL_WINDOW_AUTHORS: usize = 4096;
 
 /// What a whole-store transfer did, tallied across its batches.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1149,6 +1184,20 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
     store: &mut S,
     now_ms: u64,
 ) -> Result<TransferReport> {
+    pull_all_windowed(client, http, store, now_ms, PULL_WINDOW_AUTHORS).await
+}
+
+/// [`pull_all`] with `window` authors' positions a page (#31335). A
+/// server that names no next window is pulled with every position, as
+/// before.
+async fn pull_all_windowed<S: BridgeStore, H: BridgeHttp>(
+    client: &BridgeHttpClient,
+    http: &mut H,
+    store: &mut S,
+    now_ms: u64,
+    window: usize,
+) -> Result<TransferReport> {
+    let window = window.max(1);
     let admission = client
         .admission
         .as_deref()
@@ -1159,20 +1208,31 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         .map(|head| (head.author, head.next_seq))
         .collect();
     let mut report = TransferReport::default();
+    // Where this page's window starts; `windowed` turns off for a
+    // server that does not page by window.
+    let mut from: Option<String> = None;
+    let mut windowed = true;
     loop {
         ensure!(
             report.calls < MAX_PULLS,
             "the hosted store still reports more after {MAX_PULLS} pulls"
         );
-        let list: Vec<PullPosition> = positions
-            .iter()
-            .map(|(author, next_seq)| PullPosition {
+        let in_window = |author: &String| from.as_ref().is_none_or(|f| author >= f);
+        let mut list: Vec<PullPosition> = Vec::new();
+        let mut until: Option<String> = None;
+        for (author, next_seq) in positions.iter().filter(|(author, _)| in_window(author)) {
+            if windowed && list.len() == window {
+                until = Some(author.clone());
+                break;
+            }
+            list.push(PullPosition {
                 author: author.clone(),
                 next_seq: *next_seq,
-            })
-            .collect();
+            });
+        }
+        let window_from = if windowed { from.clone() } else { None };
         let pulled = client
-            .pull(http, &list, None)
+            .pull_window(http, &list, None, window_from.as_deref(), until.as_deref())
             .await
             .context("pull a batch")?;
         report.calls += 1;
@@ -1219,10 +1279,30 @@ pub async fn pull_all<S: BridgeStore, H: BridgeHttp>(
         if !pulled.more {
             return Ok(report);
         }
-        ensure!(
-            advanced,
-            "the hosted pull reported more events but sent none past the local positions"
-        );
+        match pulled.next_from {
+            Some(next) if windowed => {
+                // A page may send nothing and only end its window; it
+                // must then move the window on.
+                ensure!(
+                    advanced || from.as_ref().is_none_or(|f| next > *f),
+                    "the hosted pull named no later window and sent nothing past the local positions"
+                );
+                from = Some(next);
+            }
+            _ => {
+                ensure!(
+                    advanced || (windowed && until.is_some()),
+                    "the hosted pull reported more events but sent none past the local positions"
+                );
+                if windowed && until.is_some() {
+                    // A server that ignores windows paged every author
+                    // with only this window's positions; pull the rest
+                    // with every position.
+                    windowed = false;
+                }
+                from = None;
+            }
+        }
     }
 }
 
@@ -1983,6 +2063,9 @@ mod tests {
         // Hand on the next leg's nonce when asked (#29731); off, the
         // mirror is a server from before nonce chaining.
         hands_nonces: bool,
+        // Page pulls by author window (#31335); off, the mirror is a
+        // server from before windows.
+        windows: bool,
         _dir: tempfile::TempDir,
     }
 
@@ -2015,6 +2098,7 @@ mod tests {
                 batch_heads_asked: false,
                 heads_at_end: false,
                 hands_nonces: false,
+                windows: true,
                 _dir: dir,
             }
         }
@@ -2440,6 +2524,8 @@ mod tests {
                         #[serde(default)]
                         positions: Vec<PullPosition>,
                         max_events: Option<u32>,
+                        from: Option<String>,
+                        until: Option<String>,
                     }
                     let parsed: PullIn = match serde_json::from_slice(&request.body) {
                         Ok(parsed) => parsed,
@@ -2460,11 +2546,21 @@ mod tests {
                     // prefix and payload (#14644).
                     let mut batch_bytes = 4usize;
                     let mut more = false;
+                    let mut last_author: Option<String> = None;
                     // The sync set is key-ordered: author, then
                     // sequence — the hosted pull's sort.
                     for (key, id) in self.store.bridge_sync_entries().unwrap() {
                         let author = hex_encode(&key[0..32]);
                         let seq = u64::from_be_bytes(key[32..40].try_into().unwrap());
+                        if self.windows {
+                            if parsed.from.as_ref().is_some_and(|from| author < *from) {
+                                continue;
+                            }
+                            if parsed.until.as_ref().is_some_and(|until| author >= *until) {
+                                more = true;
+                                break;
+                            }
+                        }
                         let wanted_from = parsed
                             .positions
                             .iter()
@@ -2500,7 +2596,9 @@ mod tests {
                         }
                         batch_bytes += 4 + bytes.len();
                         batch.push(bytes);
+                        last_author = Some(author);
                     }
+                    let next_from = last_author.or_else(|| parsed.until.clone());
                     let heads_at_end = request
                         .headers
                         .iter()
@@ -2521,7 +2619,14 @@ mod tests {
                                 if more { "1" } else { "0" }.to_owned(),
                             ),
                             heads,
-                        ],
+                        ]
+                        .into_iter()
+                        .chain(
+                            next_from
+                                .filter(|_| self.windows && more)
+                                .map(|next| ("x-bridge-next-from".to_owned(), next)),
+                        )
+                        .collect(),
                         body: encode_batch(&batch),
                     })
                 }
@@ -3146,6 +3251,59 @@ mod tests {
             "no extra heads read: {:?}",
             mirror.seen
         );
+    }
+
+    /// A fresh store and one holding part of a mirror of many authors
+    /// both converge by windowed pulls, with a window smaller than
+    /// their authors and pages that cut authors (#31335).
+    async fn windowed_pull_converges(windows: bool) {
+        let mut mirror = MirrorDo::new(1);
+        mirror.windows = windows;
+        mirror.limits.max_batch_events = 3;
+        let mut all = Vec::new();
+        for seed in 20..34u8 {
+            all.extend(make_events(seed, u64::from(seed % 3) + 1));
+        }
+        mirror.seed(&all);
+        let want = mirror.store.bridge_sync_entries().unwrap();
+        // One store holds every other author's first event.
+        let partial: Vec<Vec<u8>> = (20..34u8)
+            .filter(|seed| seed % 2 == 0)
+            .map(|seed| make_events(seed, 1).remove(0))
+            .collect();
+        for start in [Vec::new(), partial] {
+            // A client per store: an admission pipeline belongs to one
+            // store, and it skips a batch it already admitted as a replay.
+            let client = client(1).with_limits(BridgeLimits {
+                max_batch_events: 3,
+                ..BridgeLimits::default()
+            });
+            let (mut local, _dir) = local_store(&start);
+            let report = pull_all_windowed(&client, &mut mirror, &mut local, NOW_MS, 2)
+                .await
+                .unwrap();
+            assert_eq!(local.bridge_sync_entries().unwrap(), want);
+            if windows {
+                assert_eq!(
+                    report.events,
+                    want.len() - start.len(),
+                    "an event arrived twice"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_windowed_pull_converges() {
+        windowed_pull_converges(true).await;
+    }
+
+    #[tokio::test]
+    async fn a_windowed_pull_from_a_server_without_windows_still_converges() {
+        // Such a server pages every author with only the first
+        // window's positions, so an event may arrive twice; the client
+        // then pulls with every position and still converges.
+        windowed_pull_converges(false).await;
     }
 
     #[tokio::test]

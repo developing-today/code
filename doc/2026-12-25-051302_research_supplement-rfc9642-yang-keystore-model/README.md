@@ -3,7 +3,7 @@
 - **Batch**: `21513-b664` (`offset-producer-seat`)
 - **Track / Cells**: Track G (`G877-G879`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9642, *A YANG Data Model for a Keystore* (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9642/
+- **Primary Source**: IETF RFC 9642, _A YANG Data Model for a Keystore_ (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9642/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary

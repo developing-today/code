@@ -47,4 +47,4 @@ Each entry under `queries:` defines a `sql:` statement plus `metrics:` and/or `l
   2. Verify `data_type: sum` enforces valid `aggregation` (`cumulative`/`delta`) and `monotonic` settings.
   3. Verify `tracking_column` advances strictly monotonically across scrapes and persists via the `storage` extension across restarts.
   4. Verify `attribute_columns` and `static_attributes` attach cleanly to emitted datapoints without clobbering `value_column`.
-- **Primary Source**: OpenTelemetry Collector Contrib, *SQL Query Receiver (`sqlqueryreceiver`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/sqlqueryreceiver
+- **Primary Source**: OpenTelemetry Collector Contrib, _SQL Query Receiver (`sqlqueryreceiver`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/sqlqueryreceiver

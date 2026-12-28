@@ -193,6 +193,7 @@ final class AppSession {
     static AppSession signedInForUserId(String userId) {
         String tail = accountTail(userId);
         if (tail == null) return UNVERIFIED;
-        return new AppSession("Account\n#" + tail, "Signed in to this app as #" + tail + ".", true, false);
+        return new AppSession("Account\n#" + tail, "Signed in to this app as #" + tail + ".", true, false,
+                "", "", userId);
     }
 }

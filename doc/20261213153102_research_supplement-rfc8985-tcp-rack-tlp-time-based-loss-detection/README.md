@@ -38,8 +38,8 @@ This supplement synthesizes time-based TCP loss detection and Tail Loss Probe (T
 ## 5. Sources
 
 - [RFC 8985: The RACK-TLP Loss Detection Algorithm for TCP -- RFC Editor](https://www.rfc-editor.org/rfc/rfc8985.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Spurious fast recovery on ECMP/multipath reordered links | Fixed 3-DupACK threshold misclassifies out-of-order delivery as packet loss | Enable RFC 8985 RACK-TLP so `RACK.reo_wnd` dynamically widens on reordering and resets after 16 recoveries |
-| Multi-hundred-millisecond tail latency spikes on short RPCs | Tail segment drops cannot trigger DupACK fast retransmit and fall back to full RTO | Rely on TLP PTO probes to elicit SACK feedback in ~2 RTTs instead of waiting for an RTO |
-| O(N) CPU spikes scanning large SACK scoreboards on high-BDP WANs | Linearly scanning every unacknowledged segment on each ACK | Maintain a transmission-time-ordered doubly linked list of in-flight segments so RACK stops once `xmit_ts >= RACK.xmit_ts` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Spurious fast recovery on ECMP/multipath reordered links | Fixed 3-DupACK threshold misclassifies out-of-order delivery as packet loss | Enable RFC 8985 RACK-TLP so `RACK.reo_wnd` dynamically widens on reordering and resets after 16 recoveries |
+  | Multi-hundred-millisecond tail latency spikes on short RPCs | Tail segment drops cannot trigger DupACK fast retransmit and fall back to full RTO | Rely on TLP PTO probes to elicit SACK feedback in ~2 RTTs instead of waiting for an RTO |
+  | O(N) CPU spikes scanning large SACK scoreboards on high-BDP WANs | Linearly scanning every unacknowledged segment on each ACK | Maintain a transmission-time-ordered doubly linked list of in-flight segments so RACK stops once `xmit_ts >= RACK.xmit_ts` |

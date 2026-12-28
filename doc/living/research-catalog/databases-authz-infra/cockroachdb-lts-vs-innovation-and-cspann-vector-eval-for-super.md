@@ -28,12 +28,12 @@ Promoting this evaluation from starter notes to `r2` clarifies two concrete arch
 
 Per Cockroach Labs' [Release Support Policy](https://docs.cockroachlabs.com/docs/releases/release-support-policy) and [Releases Overview](https://docs.cockroachlabs.com/docs/releases):
 
-| Release Track | Maintenance Window | Assistance Window | Direct Upgrade Targets | Operational Fit |
-| --- | --- | --- | --- | --- |
-| **Regular (GA)** | 365 days from `.0` GA | 180 days after Maintenance | Next Innovation or next Regular | Standard baseline prior to LTS nomination |
-| **Regular (LTS)** | 365 days from first LTS patch | 365 days after Maintenance | Next Innovation, next Regular, or next `.4` (from `v26.4+`) | Recommended for `Super`, `Fleet`, and `SpiceDB` |
-| **Innovation (`.1`/`.3`)** | 180 days from `.0` GA | None (immediate EOL) | Next Regular only (never Innovation → Innovation) | Avoid for long-lived homelab/cloud clusters |
-| **Annual `.4` Hop (`v26.4+`)** | Same as Regular/LTS | Same as Regular/LTS | Direct `.4` → next year's `.4` (e.g., `v26.4` → `v27.4`) | Best long-term low-churn cadence once on `v26.4` |
+| Release Track                  | Maintenance Window            | Assistance Window          | Direct Upgrade Targets                                      | Operational Fit                                  |
+| ------------------------------ | ----------------------------- | -------------------------- | ----------------------------------------------------------- | ------------------------------------------------ |
+| **Regular (GA)**               | 365 days from `.0` GA         | 180 days after Maintenance | Next Innovation or next Regular                             | Standard baseline prior to LTS nomination        |
+| **Regular (LTS)**              | 365 days from first LTS patch | 365 days after Maintenance | Next Innovation, next Regular, or next `.4` (from `v26.4+`) | Recommended for `Super`, `Fleet`, and `SpiceDB`  |
+| **Innovation (`.1`/`.3`)**     | 180 days from `.0` GA         | None (immediate EOL)       | Next Regular only (never Innovation → Innovation)           | Avoid for long-lived homelab/cloud clusters      |
+| **Annual `.4` Hop (`v26.4+`)** | Same as Regular/LTS           | Same as Regular/LTS        | Direct `.4` → next year's `.4` (e.g., `v26.4` → `v27.4`)    | Best long-term low-churn cadence once on `v26.4` |
 
 - **Current standings (Dec 2026)**: `v26.4` is the latest Regular GA release (and the first eligible for the annual `.4` → `.4` hop); `v26.2` (starting at `v26.2.7`) is the latest LTS-promoted release; `v25.4` LTS remains in extended maintenance. Note that upgrading directly from `v26.4` to `v27.4` replays all skipped major-version migrations and can take roughly **twice as long** to finalize as a single-hop upgrade.
 - **Cloud plan constraint**: CockroachDB Basic and Standard only run Regular releases (auto-upgraded on Basic, optional manual window on Standard); Innovation releases and LTS extended windows in Cloud apply only to Advanced/Mission Critical.
@@ -68,14 +68,14 @@ Per AuthZed's [SpiceDB Datastores Documentation](https://authzed.com/docs/spiced
 
 ## Trade-Offs, Failure Modes & Comparison vs. `PostgreSQL` + `pgvector`
 
-| Dimension | `CockroachDB` LTS (`v25.4+`/`v26.2+`) + `C-SPANN` | `PostgreSQL` (`CloudNativePG`) + `pgvector` |
-| --- | --- | --- |
-| **Scale-to-zero / RAM footprint** | Disk-backed partitions; no multi-GB HNSW RAM warm-up | HNSW graph requires substantial `shared_buffers`/RAM to avoid disk thrash |
-| **Multi-region & HA** | Active-active Raft ranges, geo-partitioning, native PCR | Single primary + async/sync streaming replicas (manual or operator failover) |
-| **Multi-tenant filtering** | Exact-equality/`IN` prefix columns (`prefix spans`) | Partial indexes or iterative post-filtering (`hnsw.iterative_scan`) |
-| **Bulk ingest & backfill** | `IMPORT INTO` unsupported with vector index; large batch `VECTOR` inserts degrade; backfill blocks table writes (requires `sql_safe_updates = false`) | `COPY` fast into unindexed table + `CREATE INDEX CONCURRENTLY` without blocking writes |
-| **Distance opclasses** | L2, Cosine, IP (`l1`, binary Hamming/Jaccard unimplemented) | L2, Cosine, IP, L1, binary Hamming/Jaccard, `halfvec`/`sparsevec` |
-| **`SpiceDB` consistency** | Needs `--datastore-tx-overlap-strategy` + `ZedToken`; exclusive HMAC Relationship Integrity | Single-primary MVCC (`track_commit_timestamp = on`); `pg_dump`/`pg_restore` XID desync hazard |
+| Dimension                         | `CockroachDB` LTS (`v25.4+`/`v26.2+`) + `C-SPANN`                                                                                                     | `PostgreSQL` (`CloudNativePG`) + `pgvector`                                                   |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| **Scale-to-zero / RAM footprint** | Disk-backed partitions; no multi-GB HNSW RAM warm-up                                                                                                  | HNSW graph requires substantial `shared_buffers`/RAM to avoid disk thrash                     |
+| **Multi-region & HA**             | Active-active Raft ranges, geo-partitioning, native PCR                                                                                               | Single primary + async/sync streaming replicas (manual or operator failover)                  |
+| **Multi-tenant filtering**        | Exact-equality/`IN` prefix columns (`prefix spans`)                                                                                                   | Partial indexes or iterative post-filtering (`hnsw.iterative_scan`)                           |
+| **Bulk ingest & backfill**        | `IMPORT INTO` unsupported with vector index; large batch `VECTOR` inserts degrade; backfill blocks table writes (requires `sql_safe_updates = false`) | `COPY` fast into unindexed table + `CREATE INDEX CONCURRENTLY` without blocking writes        |
+| **Distance opclasses**            | L2, Cosine, IP (`l1`, binary Hamming/Jaccard unimplemented)                                                                                           | L2, Cosine, IP, L1, binary Hamming/Jaccard, `halfvec`/`sparsevec`                             |
+| **`SpiceDB` consistency**         | Needs `--datastore-tx-overlap-strategy` + `ZedToken`; exclusive HMAC Relationship Integrity                                                           | Single-primary MVCC (`track_commit_timestamp = on`); `pg_dump`/`pg_restore` XID desync hazard |
 
 ### Key Failure Modes to Guard Against
 

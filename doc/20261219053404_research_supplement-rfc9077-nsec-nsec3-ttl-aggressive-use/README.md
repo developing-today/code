@@ -24,4 +24,4 @@ RFC 9077 updates RFCs 4034, 4035, 5155, and 8198 and upgrades the requirement le
 
 - DNSSEC signer and authoritative server conformance tests should verify that changing either `SOA.TTL` or `SOA.MINIMUM` clamps emitted NSEC/NSEC3 TTLs to `min(SOA.MINIMUM, SOA.TTL)`.
 - Operators lowering `SOA.TTL` should also check whether their signer reuses `SOA.TTL` or `SOA.MINIMUM` as a default for `DNSKEY` or wildcard expansion lifetimes.
-  - P. van Dijk, *NSEC and NSEC3: TTLs and Aggressive Use*, RFC 9077 (Proposed Standard, July 2021; Updates RFCs 4034, 4035, 5155, and 8198): https://www.rfc-editor.org/info/rfc9077/
+  - P. van Dijk, _NSEC and NSEC3: TTLs and Aggressive Use_, RFC 9077 (Proposed Standard, July 2021; Updates RFCs 4034, 4035, 5155, and 8198): https://www.rfc-editor.org/info/rfc9077/

@@ -94,7 +94,7 @@ proptest! {
         prop_assert_eq!(snap.total_pauses(), expected_obj_pauses + expected_byte_pauses);
         prop_assert_eq!(snap.total_freshness_refusals(), 0);
         prop_assert_eq!(snap.total_events(), expected_obj_pauses + expected_byte_pauses);
-        prop_assert_eq!(snap.has_recorded_events(), snap.total_events() > 0);
+        prop_assert_eq!(snap.has_refusals(), snap.total_events() > 0);
     }
 
     #[test]
@@ -144,12 +144,12 @@ proptest! {
         prop_assert_eq!(metrics.total_pauses(), pauses.len() as u64);
         prop_assert_eq!(metrics.total_freshness_refusals(), refusals.len() as u64);
         prop_assert_eq!(metrics.total_events(), (pauses.len() + refusals.len()) as u64);
-        prop_assert_eq!(metrics.has_recorded_events(), !pauses.is_empty() || !refusals.is_empty());
+        prop_assert_eq!(metrics.has_refusals(), !pauses.is_empty() || !refusals.is_empty());
 
         metrics.reset();
         prop_assert_eq!(metrics, ReceiveHeadroomMetrics::default());
         prop_assert_eq!(metrics.total_events(), 0);
-        prop_assert!(!metrics.has_recorded_events());
+        prop_assert!(!metrics.has_refusals());
 
         // Saturation check at u64::MAX must never overflow.
         let mut maxed = ReceiveHeadroomMetrics {

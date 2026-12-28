@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b659` (`code-producer-seat`)
 - **Track / Cells**: Track F (`F871-F873`)
-- **Primary Source**: IETF RFC 9621, *Architecture and Requirements for Transport Services* (TAPS, January 2025) -- https://www.rfc-editor.org/info/rfc9621/
+- **Primary Source**: IETF RFC 9621, _Architecture and Requirements for Transport Services_ (TAPS, January 2025) -- https://www.rfc-editor.org/info/rfc9621/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

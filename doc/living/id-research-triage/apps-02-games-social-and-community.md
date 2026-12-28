@@ -7,6 +7,12 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21553`, `#21455`, `#21460`, `#21458`, `#2051`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`b8e17472fa`, 2026-12-27):** Core `id-core::graph` modules tracked in Packet **A2-C** and deduped `#21458` have landed in `pkgs/id/`:
+>
+> - **Packet A2-C (`IDEA-0366`, `#23192`, curated-board intake queues):** Signed, reversible board admission (`INTAKE_DOMAIN`, `INTAKE_CONTEXT`, `INTAKE_VERSION`, `MAX_URI_BYTES`, `INTAKE_PAYLOAD_PROFILE`, `IntakeAction`, `IntakeError`, `IntakeDecision`, `DecisionFields`, `IntakePolicy`, `grant_intake_role`, `revoke_intake_role`, `sign`, `verify`) has landed in `pkgs/id/crates/id-core/src/graph/board_intake.rs` (604 lines), backed by invariant oracle tests in `pkgs/id/crates/id-core/tests/board_intake.rs` (355 lines). Playable board posts with succession saves (`IDEA-0375`) remain open.
+> - **Deduped `#21458` / `#21460` (`IDEA-0486`, live-query graph app kinds):** The first slice defining the five graph-manipulating app kinds (`DeltaKind`, `SubscriptionSpec`, `WriteLevel`, `GraphAppKind`, `AppKindSpec`, `AppKindError`, `validate_subscription`) has landed in `pkgs/id/crates/id-core/src/graph/app_kinds.rs` (257 lines).
+> - **Remaining scope:** Packets **A2-A** (`IDEA-0490`), **A2-B** (`IDEA-0363`, `IDEA-0364`), **A2-D** (`IDEA-0365`, `IDEA-0374`), **A2-E** (`IDEA-0372`, `IDEA-0376`, `IDEA-0377`), and **A2-F** (`IDEA-0367`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
+
 ## 1. Entry Accounting Table (14 Entries)
 
 | Entry ID    | Tier | Disposition                             | Target Packet / Existing Issue / Reason                                                                                         |
@@ -75,19 +81,3 @@
 - **Problem statement**: Hardware-constrained embedded presenters need concrete reference slices carrying the touch/rotary verb vocabulary over the semantic surface contract.
 - **Acceptance criteria**:
   1. Deliver the reference embedded presenter slices with documented resource budgets and verb mappings.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0363` | 3 | **Clustered -> Packet A2-B** | Causal history (`History::Causal`) and message-level `Recent` windows for chat (currently narrowing to key epochs / from-join). |
-| `IDEA-0364` | 3 | **Clustered -> Packet A2-B** | Chat v1 (`#2051`) with durable anchors (typed links and durable part selectors into other objects). |
-| `IDEA-0365` | 3 | **Clustered -> Packet A2-D** | Colony oracle: exact one-ore conservation under duplicate committed event delivery. |
-| `IDEA-0366` | 3 | **Clustered -> Packet A2-C** | Curated-board submissions: board-scoped intake role, signed post + intake decision, reversible signed unadmit. |
-| `IDEA-0367` | 3 | **Clustered -> Packet A2-F** | Embedded presenter slices (ESP32 round-panel glance card, Tanmatsu AppFS, e-paper ambient cards, rotary-knob touch verbs). |
-| `IDEA-0372` | 3 | **Clustered -> Packet A2-E** | Mind Map oracle: stable-ID acyclic tree convergence under concurrent opposing parent moves and non-reparenting cross-links. |
-| `IDEA-0374` | 3 | **Clustered -> Packet A2-D** | Orbit Arcade oracle: tick-ordered shooting so pause/resume/frame drops never mint shots and hosts agree on first hit. |
-| `IDEA-0375` | 3 | **Clustered -> Packet A2-C** | Playable board posts with succession saves (pinned package version, reproducible branches, attributable late-arrival forks). |
-| `IDEA-0376` | 3 | **Clustered -> Packet A2-E** | Sketch redo as fresh attributed object (copy-own-stroke with new ID/provenance immune to delayed undo replay). |
-| `IDEA-0377` | 3 | **Clustered -> Packet A2-E** | Sketch offline undo of immutable strokes (exact ordered point list convergence under duplicate delivery). |
-| `IDEA-0485` | 2 | **Deduped -> open `#21455`** | Hidden-information games as privacy witness (poker-class) is covered by `#21455`. |
-| `IDEA-0486` | 2 | **Deduped -> open `#21460` / `#21458`** | Live-query apps over scoped, journaled graph subscriptions are covered by `#21460` and `#21458`. |
-| `IDEA-0490` | 2 | **Clustered -> Packet A2-A** | End-to-end research gatherer as the first real phase-record citizen (`IDEA-0475`). |
-| `IDEA-0603` | 3 | **Deduped -> open `#21553`** | Board, dice, and real-time multiplayer arcade conformance gap games are verbatim `#21553`. |

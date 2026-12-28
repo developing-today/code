@@ -34,5 +34,5 @@ Clients accessed both services through a client-side mediation library communica
 
 - Grapevine pioneered decoupled naming/directory replication and asynchronous update propagation decades before modern gossip/anti-entropy systems.
 - Operational experience showed that treating transient inboxes as semi-permanent storage and scaling flat registry replication require explicit capacity bounds and hierarchy partitioning.
-  - Andrew D. Birrell, Roy Levin, Roger M. Needham, and Michael D. Schroeder, *Grapevine: An Exercise in Distributed Computing*, Communications of the ACM, Vol. 25, No. 4, April 1982, pp. 260-274: https://www.microsoft.com/en-us/research/publication/grapevine-an-exercise-in-distributed-computing/
-  - Follow-on Operational Retrospective, *Experience with Grapevine: The Growth of a Distributed System*: http://birrell.org/andrew/papers/ExperienceWithGrapevine.pdf
+  - Andrew D. Birrell, Roy Levin, Roger M. Needham, and Michael D. Schroeder, _Grapevine: An Exercise in Distributed Computing_, Communications of the ACM, Vol. 25, No. 4, April 1982, pp. 260-274: https://www.microsoft.com/en-us/research/publication/grapevine-an-exercise-in-distributed-computing/
+  - Follow-on Operational Retrospective, _Experience with Grapevine: The Growth of a Distributed System_: http://birrell.org/andrew/papers/ExperienceWithGrapevine.pdf

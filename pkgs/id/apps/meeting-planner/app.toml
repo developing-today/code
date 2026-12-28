@@ -11,7 +11,7 @@ kind = "local-service"
 source = "planner.py"
 
 [interfaces.cli]
-commands = ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve"]
+commands = ["plan", "calendar", "draft", "portable", "review", "prune-expired", "serve", "arcade"]
 
 [interfaces.web]
 mode = "direct"

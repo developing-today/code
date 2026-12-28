@@ -7,6 +7,7 @@ is never immutable, every index-referenced asset is hashed, and
 unreferenced hashed assets from a previous deploy are named as stale
 instead of lingering.
 """
+
 from __future__ import annotations
 
 import sys
@@ -43,11 +44,18 @@ def validate_assets(assets: list) -> list[str]:
 
 def main() -> int:
     assets = [
-        {"path": "index.html", "content_hash": "c" * 64,
-         "cache_control": "no-cache", "referenced_by_index": False},
-        {"path": "assets/app-abcdef01.js", "content_hash": "abcdef01" + "d" * 56,
-         "cache_control": "public, max-age=31536000, immutable",
-         "referenced_by_index": True},
+        {
+            "path": "index.html",
+            "content_hash": "c" * 64,
+            "cache_control": "no-cache",
+            "referenced_by_index": False,
+        },
+        {
+            "path": "assets/app-abcdef01.js",
+            "content_hash": "abcdef01" + "d" * 56,
+            "cache_control": "public, max-age=31536000, immutable",
+            "referenced_by_index": True,
+        },
     ]
     errs = validate_assets(assets)
     print("id_explorer_deploy_asset_fingerprint_guard self-check:", errs or "ok")

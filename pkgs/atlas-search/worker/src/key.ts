@@ -35,16 +35,33 @@
  * another user or to an unscoped caller. Material without a
  * Launchpad user is byte-identical to v4/v5, so the unscoped
  * paths keep their keys.
+ *
+ * KEY_SCHEMA 7 / TENANT_KEY_SCHEMA 8 / LAUNCHPAD_KEY_SCHEMA 9
+ * (#32979): every material gains the pinned vector strategy
+ * (space.ts VECTOR_BACKEND). The strategy is part of what a
+ * correct answer is — an answer computed by exact scan must
+ * never be served for an index-mode request or vice versa — so
+ * all three shapes advance together and pre-7/8/9 entries are
+ * orphaned under the usual rule.
  */
-import { isCeiling, isLaunchpadUser, MODEL_REV, normalizeCorpora, VEC_TABLE, type Ceiling, type DisclosureContext } from "./space";
+import {
+  isCeiling,
+  isLaunchpadUser,
+  MODEL_REV,
+  normalizeCorpora,
+  VEC_TABLE,
+  VECTOR_BACKEND,
+  type Ceiling,
+  type DisclosureContext,
+} from "./space";
 
-export const KEY_SCHEMA = 4;
+export const KEY_SCHEMA = 7;
 
 /** Key schema for tenant-bound material (#10166). */
-export const TENANT_KEY_SCHEMA = 5;
+export const TENANT_KEY_SCHEMA = 8;
 
 /** Key schema for Launchpad-scoped material (#30921). */
-export const LAUNCHPAD_KEY_SCHEMA = 6;
+export const LAUNCHPAD_KEY_SCHEMA = 9;
 
 /** Trim, NFC, and collapse every whitespace run to one space. */
 export function normalizeQuery(q: string): string {
@@ -85,9 +102,7 @@ export function keyMaterial(parts: KeyParts): string {
     return JSON.stringify({
       v: LAUNCHPAD_KEY_SCHEMA,
       launchpad_user: parts.launchpadUser,
-      ...(parts.tenant === undefined
-        ? {}
-        : { tenant: parts.tenant, policy_epoch: parts.policyEpoch }),
+      ...(parts.tenant === undefined ? {} : { tenant: parts.tenant, policy_epoch: parts.policyEpoch }),
       q: parts.q,
       ceiling: parts.ceiling,
       context: parts.context,
@@ -95,6 +110,7 @@ export function keyMaterial(parts: KeyParts): string {
       model_rev: MODEL_REV,
       vec_table: VEC_TABLE,
       k: parts.k,
+      vector_backend: VECTOR_BACKEND,
     });
   }
   if (parts.tenant !== undefined || parts.policyEpoch !== undefined) {
@@ -118,6 +134,7 @@ export function keyMaterial(parts: KeyParts): string {
       model_rev: MODEL_REV,
       vec_table: VEC_TABLE,
       k: parts.k,
+      vector_backend: VECTOR_BACKEND,
     });
   }
   return JSON.stringify({
@@ -129,6 +146,7 @@ export function keyMaterial(parts: KeyParts): string {
     model_rev: MODEL_REV,
     vec_table: VEC_TABLE,
     k: parts.k,
+    vector_backend: VECTOR_BACKEND,
   });
 }
 

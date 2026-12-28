@@ -1,3 +1,9 @@
+//! ABI.md drift audit (2026-12-26): pure safe Rust integration test suite for
+//! `id_core::graph::reach` bounded transitive closure; defines no `extern "C"`,
+//! `#[no_mangle]`, or `unsafe` FFI symbols and does not drift from
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! or `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! Bounded transitive closure over a graph snapshot (#21524).
 
 #![allow(

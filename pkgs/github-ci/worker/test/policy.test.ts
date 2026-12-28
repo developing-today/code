@@ -30,6 +30,7 @@ describe("fleet repos", () => {
       "developing-today-forks/opencode",
       "developing-today-forks/openchamber",
       "dezren39/darwin-nix",
+      "developing-today/fleet",
     ])
       expect(FLEET_REPOS.has(r)).toBe(true);
     expect(FLEET_REPOS.has("developing-today/other")).toBe(false);

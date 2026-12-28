@@ -746,7 +746,7 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_model| "{}"
 
 phase_number : Str -> U64
 phase_number = |phase| if phase == "draw" { 0 } else if phase == "play" { 1 } else if phase == "over" { 2 } else { 3 }

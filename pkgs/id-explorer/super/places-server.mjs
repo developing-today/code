@@ -45,6 +45,7 @@ function ensurePlacesSchema(sql){
   if(!cols.has('transferred_to'))sql.exec('ALTER TABLE places ADD COLUMN transferred_to TEXT')
   if(!cols.has('transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN transfer_token TEXT')
   if(!cols.has('committed_transfer_token'))sql.exec('ALTER TABLE places ADD COLUMN committed_transfer_token TEXT')
+  if(!cols.has('public'))try{sql.exec('ALTER TABLE places ADD COLUMN public INTEGER NOT NULL DEFAULT 0')}catch{}
   sql.exec('CREATE TABLE IF NOT EXISTS place_lookup_rates(actor TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)')
   ensurePlaceCounts(sql)
 }
@@ -125,7 +126,23 @@ export function directory(sql,request,opts={}){
     const {total,active,deleted,transferred}=placeCounts(sql)
     return Response.json({count:total,active,deleted,transferred,quota})
   }
+  if(path==='/public'){
+    const rows=[...sql.exec("SELECT owner,name,updated_at FROM places WHERE status='active' AND public=1 AND transfer_token IS NULL ORDER BY updated_at DESC LIMIT 50")]
+    return Response.json({rooms:rows.map(r=>({owner:r.owner,name:r.name||'Side room',updatedAt:r.updated_at}))})
+  }
   if(!address(owner)||!address(actor))return DENIED_RESPONSE()
+  if(path==='/sync-meta'){
+    if(actor!==owner)return DENIED_RESPONSE()
+    const pub=request.headers.get('X-Super-Public')==='1'?1:0
+    const rawName=request.headers.get('X-Super-Name')||''
+    let name='Side room'
+    try{
+      const decoded=decodeURIComponent(rawName).trim().slice(0,40)
+      if(decoded)name=decoded
+    }catch{}
+    sql.exec("UPDATE places SET public=?,name=?,updated_at=? WHERE owner=? AND status='active'",pub,name,now,owner)
+    return new Response(null,{status:204})
+  }
 
   if(path==='/registered'||path==='/lookup'){
     if(actor!==owner&&!checkLookupRate(sql,actor,now,lookupLimit))return new Response('Rate limited',{status:429})

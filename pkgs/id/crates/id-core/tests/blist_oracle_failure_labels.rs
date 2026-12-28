@@ -1,4 +1,4 @@
-//! BlockList oracle: BlockLookupFailure operator labels.
+//! `BlockList` oracle: `BlockLookupFailure` operator labels.
 //!
 //! Refs #10192
 

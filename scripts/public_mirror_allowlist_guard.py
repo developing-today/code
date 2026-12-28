@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Guard: public mirror explicit, allowlisted, operation-scoped (#9499)."""
+
 import sys
 
 PRIVATE = {"private", "secret", "token", "password", "email"}
+
 
 def validate(rec):
     f = []
@@ -30,9 +32,20 @@ def validate(rec):
         f.append("unlisted item mirrored")
     return f
 
-GOOD = {"default": "deny", "audit_log": True, "mirrored_unlisted": False,
-        "allowlist": [{"operation": "publish_status", "fields": ["id", "state"],
-                       "review_at": "2027-01-01", "revoked": False}]}
+
+GOOD = {
+    "default": "deny",
+    "audit_log": True,
+    "mirrored_unlisted": False,
+    "allowlist": [
+        {
+            "operation": "publish_status",
+            "fields": ["id", "state"],
+            "review_at": "2027-01-01",
+            "revoked": False,
+        }
+    ],
+}
 
 if __name__ == "__main__":
     assert validate(GOOD) == [], validate(GOOD)

@@ -53,12 +53,12 @@ A naive singly-linked hash chain requires $O(n)$ steps to verify that entry $k$ 
 - **S3:** Holepunch / Pears Documentation — _Hypercore_: <https://docs.pears.com/building-blocks/hypercore>
 - **S4:** IPLD — _Data Model Specification_: <https://ipld.io/docs/data-model/>
 - **S5:** IETF RFC 6962 — _Certificate Transparency_ (Merkle Tree Hash, inclusion & consistency proofs): <https://datatracker.ietf.org/doc/html/rfc6962>
-| System | Link / Tree Structure | Proof Size | Partial Replication / Pruning Support | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **Bamboo** | Back-link + Lipmaa skip-link per signed entry | $O(\log n)$ | Entry payloads hashed separately from metadata, enabling payload pruning while preserving chain verification | S2 |
-| **Hypercore** | Signed append-only log over a flat-tree BLAKE2b Merkle tree | $O(\log n)$ | Supports sparse random-access reads and bitfield-driven partial sync over P2P peers | S3 |
-| **RFC 6962 (CT)** | Append-only binary Merkle Tree Hash (MTH) with Signed Tree Heads | $O(\log n)$ | Formalizes `inclusion proof` (leaf in tree) and `consistency proof` (older root is prefix of newer root) | S5 |
-- **S1:** Git Book — *Git Internals: Git Objects*: <https://git-scm.com/book/en/v2/Git-Internals-Git-Objects>
-- **S3:** Holepunch / Pears Documentation — *Hypercore*: <https://docs.pears.com/building-blocks/hypercore>
-- **S4:** IPLD — *Data Model Specification*: <https://ipld.io/docs/data-model/>
-- **S5:** IETF RFC 6962 — *Certificate Transparency* (Merkle Tree Hash, inclusion & consistency proofs): <https://datatracker.ietf.org/doc/html/rfc6962>
+  | System | Link / Tree Structure | Proof Size | Partial Replication / Pruning Support | Source |
+  | :--- | :--- | :--- | :--- | :--- |
+  | **Bamboo** | Back-link + Lipmaa skip-link per signed entry | $O(\log n)$ | Entry payloads hashed separately from metadata, enabling payload pruning while preserving chain verification | S2 |
+  | **Hypercore** | Signed append-only log over a flat-tree BLAKE2b Merkle tree | $O(\log n)$ | Supports sparse random-access reads and bitfield-driven partial sync over P2P peers | S3 |
+  | **RFC 6962 (CT)** | Append-only binary Merkle Tree Hash (MTH) with Signed Tree Heads | $O(\log n)$ | Formalizes `inclusion proof` (leaf in tree) and `consistency proof` (older root is prefix of newer root) | S5 |
+- **S1:** Git Book — _Git Internals: Git Objects_: <https://git-scm.com/book/en/v2/Git-Internals-Git-Objects>
+- **S3:** Holepunch / Pears Documentation — _Hypercore_: <https://docs.pears.com/building-blocks/hypercore>
+- **S4:** IPLD — _Data Model Specification_: <https://ipld.io/docs/data-model/>
+- **S5:** IETF RFC 6962 — _Certificate Transparency_ (Merkle Tree Hash, inclusion & consistency proofs): <https://datatracker.ietf.org/doc/html/rfc6962>

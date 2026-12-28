@@ -8,6 +8,7 @@ families appear with both members, and outcome counts sum to the
 batch size. Triage annotates/routes only; a batch claiming done
 items from triage alone is named.
 """
+
 from __future__ import annotations
 
 OUTCOMES = {"close", "route-to-fix", "hold-duplicate-pair", "hold-needs-revalidation"}
@@ -45,9 +46,12 @@ def validate(batch: dict) -> list[str]:
     for fam, members in sorted(families.items()):
         if len(members) < 2:
             findings.append(f"duplicate family {fam!r} lists only one member")
-        if any(m.get("disposition") not in (None, "hold-duplicate-pair") for m in members) \
-                and not batch.get("families_resolved", {}).get(fam):
-            findings.append(f"duplicate family {fam!r} routed before pairwise resolution")
+        if any(
+            m.get("disposition") not in (None, "hold-duplicate-pair") for m in members
+        ) and not batch.get("families_resolved", {}).get(fam):
+            findings.append(
+                f"duplicate family {fam!r} routed before pairwise resolution"
+            )
     counts = batch.get("outcome_counts") or {}
     if counts and sum(counts.values()) != len(prs):
         findings.append("outcome counts do not sum to batch size")
@@ -59,10 +63,30 @@ def validate(batch: dict) -> list[str]:
 def _good() -> dict:
     return {
         "prs": [
-            {"repo": "code", "number": 1, "disposition": "close", "reason": "behind only"},
-            {"repo": "code", "number": 2, "disposition": "route-to-fix", "follow_on": "task-9"},
-            {"repo": "opencode", "number": 3, "disposition": "hold-duplicate-pair", "duplicate_family": "fam-a"},
-            {"repo": "opencode", "number": 4, "disposition": "hold-duplicate-pair", "duplicate_family": "fam-a"},
+            {
+                "repo": "code",
+                "number": 1,
+                "disposition": "close",
+                "reason": "behind only",
+            },
+            {
+                "repo": "code",
+                "number": 2,
+                "disposition": "route-to-fix",
+                "follow_on": "task-9",
+            },
+            {
+                "repo": "opencode",
+                "number": 3,
+                "disposition": "hold-duplicate-pair",
+                "duplicate_family": "fam-a",
+            },
+            {
+                "repo": "opencode",
+                "number": 4,
+                "disposition": "hold-duplicate-pair",
+                "duplicate_family": "fam-a",
+            },
         ],
         "triage_tasks": {"code": "t1", "opencode": "t2"},
         "outcome_counts": {"close": 1, "route-to-fix": 1, "hold-duplicate-pair": 2},
@@ -71,7 +95,8 @@ def _good() -> dict:
 
 def main() -> int:
     assert validate(_good()) == []
-    bad = _good(); bad["done_from_triage"] = 2
+    bad = _good()
+    bad["done_from_triage"] = 2
     assert any("triage counted" in f for f in validate(bad))
     print("unowned_pr_batch_completeness_guard self-check ok")
     return 0

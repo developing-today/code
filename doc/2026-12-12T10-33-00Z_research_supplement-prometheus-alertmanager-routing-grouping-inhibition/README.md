@@ -53,10 +53,10 @@ Primary references:
 3. **Validate Alertmanager Routing Trees in CI**: Run `amtool check-config` and
    `amtool config routes test` on every config change to verify matcher
    precedence before deploying.
-| Setting / Mechanism | Default / Semantics | Tuning Trade-Off |
-| --- | --- | --- |
-| **`group_by`** | Label list defining alert bundles (e.g., `[alertname, cluster, service]`) | Coarser grouping shrinks notification volume; finer grouping preserves per-component routing |
-| **`group_wait`** | Default `30s`; initial buffer before sending the first notification for a new group | Too short: misses sibling alerts or inhibiting alerts; too long: delays paging. Alerts resolving before `group_wait` elapses send zero notifications |
-| **`group_interval`** | Recurring timer after `group_wait` (commonly `5m`) | Sends an update when new alerts fire or existing alerts resolve in the group; also bounds notification context timeout |
-| **`repeat_interval`** | Resend cadence when nothing changed in the group (commonly `4h`) | Reminds responders of unacknowledged ongoing alerts without spamming every evaluation cycle |
-| **`inhibit_rules`** | Suppresses lower-severity target alerts when a matching higher-severity source alert is firing | Example: suppress `severity="warning"` latency/error alerts when `severity="critical"` `InstanceDown` fires for the same `cluster`/`service` |
+   | Setting / Mechanism | Default / Semantics | Tuning Trade-Off |
+   | --- | --- | --- |
+   | **`group_by`** | Label list defining alert bundles (e.g., `[alertname, cluster, service]`) | Coarser grouping shrinks notification volume; finer grouping preserves per-component routing |
+   | **`group_wait`** | Default `30s`; initial buffer before sending the first notification for a new group | Too short: misses sibling alerts or inhibiting alerts; too long: delays paging. Alerts resolving before `group_wait` elapses send zero notifications |
+   | **`group_interval`** | Recurring timer after `group_wait` (commonly `5m`) | Sends an update when new alerts fire or existing alerts resolve in the group; also bounds notification context timeout |
+   | **`repeat_interval`** | Resend cadence when nothing changed in the group (commonly `4h`) | Reminds responders of unacknowledged ongoing alerts without spamming every evaluation cycle |
+   | **`inhibit_rules`** | Suppresses lower-severity target alerts when a matching higher-severity source alert is firing | Example: suppress `severity="warning"` latency/error alerts when `severity="critical"` `InstanceDown` fires for the same `cluster`/`service` |

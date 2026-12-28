@@ -51,9 +51,9 @@ HTTP/3 separates connection management onto a dedicated unidirectional QUIC stre
 
 - [RFC 9114: HTTP/3](https://www.rfc-editor.org/info/rfc9114/)
 - [RFC 9308: Applicability of the QUIC Transport Protocol](https://www.rfc-editor.org/info/rfc9308/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Connection teardown on peer extension streams | Treating unknown unidirectional stream types as fatal | Ignore/cancel unknown unidirectional stream types cleanly per RFC 9114 Section 6.2 |
-| Deadlocked HTTP/3 control plane | QUIC stream flow-control window starves control stream `0x00` | Provision dedicated flow-control credit for control and QPACK streams |
-| Abrupt client failures during rolling deploys | Closing QUIC connections immediately without `GOAWAY` | Send `GOAWAY` with the last accepted bidirectional stream ID and wait for in-flight streams to drain |
-| Client rejects server `GOAWAY` with `H3_ID_ERROR` | Server encodes a unidirectional or server-initiated stream ID in `GOAWAY` | Ensure server-to-client `GOAWAY` always encodes a valid client-initiated bidirectional stream ID |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Connection teardown on peer extension streams | Treating unknown unidirectional stream types as fatal | Ignore/cancel unknown unidirectional stream types cleanly per RFC 9114 Section 6.2 |
+  | Deadlocked HTTP/3 control plane | QUIC stream flow-control window starves control stream `0x00` | Provision dedicated flow-control credit for control and QPACK streams |
+  | Abrupt client failures during rolling deploys | Closing QUIC connections immediately without `GOAWAY` | Send `GOAWAY` with the last accepted bidirectional stream ID and wait for in-flight streams to drain |
+  | Client rejects server `GOAWAY` with `H3_ID_ERROR` | Server encodes a unidirectional or server-initiated stream ID in `GOAWAY` | Ensure server-to-client `GOAWAY` always encodes a valid client-initiated bidirectional stream ID |

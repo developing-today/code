@@ -35,4 +35,4 @@ RFC 7639 defines the **`ALPN`** HTTP request header field so clients can declare
   2. Verify unescaped `/` inside `ALPN: http/1.1` is rejected as invalid `protocol-id` token syntax.
   3. Verify `ALPN` with a literal `%` in an ALPN ID encodes as `%25` and round-trips losslessly.
   4. Verify multiple `ALPN` header lines on a `CONNECT` request combine identically to a single comma-separated list.
-- **Primary Source**: A. Hutton, J. Uberti, and M. Thomson, *The ALPN HTTP Header Field*, RFC 7639, August 2015 -- https://www.rfc-editor.org/rfc/rfc7639
+- **Primary Source**: A. Hutton, J. Uberti, and M. Thomson, _The ALPN HTTP Header Field_, RFC 7639, August 2015 -- https://www.rfc-editor.org/rfc/rfc7639

@@ -72,7 +72,7 @@ pub type MessageId = String;
 /// What a chained message carries: bounded inline bytes, or a
 /// content-addressed blob reference.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChainedContent {
     /// Bounded inline content, at most [`MAX_INLINE_CONTENT_BYTES`].
     Inline {
@@ -94,6 +94,7 @@ pub enum ChainedContent {
 /// a server. The envelope has no hop field by construction: hops
 /// cannot enter the signed body or the message ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ChainedEnvelope {
     /// The origin's account ID: the hex of its Ed25519 public key,
     /// which is also the key the signature verifies against.
@@ -265,6 +266,7 @@ impl ChainedEnvelope {
 /// record to one message ID, so a hop record cannot be transplanted
 /// onto another message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HopRecord {
     /// The relay's account ID: the hex of its Ed25519 public key,
     /// which is also the key the signature verifies against.
@@ -379,6 +381,7 @@ impl HopRecord {
 /// chain relays have appended. The envelope is the validity input;
 /// the chain is audit/loop metadata only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RelayedMessage {
     /// The origin-signed envelope, unchanged since the origin sent it.
     pub envelope: ChainedEnvelope,
@@ -927,5 +930,114 @@ mod tests {
         assert!(!dedupe.contains(&boundary_evicted_id));
         assert!(dedupe.contains(&first_retained_id));
         assert!(dedupe.contains(&last_id));
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    fn sample_envelope() -> ChainedEnvelope {
+        ChainedEnvelope {
+            origin: "00".repeat(32),
+            group: "group-1".to_owned(),
+            sequence: 1,
+            predecessors: vec!["11".repeat(32)],
+            class: "durable".to_owned(),
+            content: ChainedContent::Inline {
+                bytes: vec![10, 20, 30],
+            },
+            at: 1_700_000_000_000,
+            signature: "22".repeat(64),
+        }
+    }
+
+    fn sample_hop() -> HopRecord {
+        HopRecord {
+            relay: "33".repeat(32),
+            previous_hop: Some("44".repeat(32)),
+            received_at: 1_700_000_001_000,
+            signature: "55".repeat(64),
+        }
+    }
+
+    #[test]
+    fn chained_content_rejects_unknown_fields() {
+        let inline = ChainedContent::Inline {
+            bytes: vec![1, 2, 3],
+        };
+        let mut value = serde_json::to_value(&inline).unwrap();
+        let round_tripped: ChainedContent = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, inline);
+
+        value["inline"]
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<ChainedContent>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+
+        let blob = ChainedContent::Blob {
+            hash: "aa".repeat(32),
+            size: 128,
+        };
+        let mut blob_val = serde_json::to_value(&blob).unwrap();
+        let blob_rt: ChainedContent = serde_json::from_value(blob_val.clone()).unwrap();
+        assert_eq!(blob_rt, blob);
+
+        blob_val["blob"]
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(1));
+        let err = serde_json::from_value::<ChainedContent>(blob_val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn chained_envelope_rejects_unknown_fields() {
+        let env = sample_envelope();
+        let mut value = serde_json::to_value(&env).unwrap();
+        let round_tripped: ChainedEnvelope = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, env);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!("smuggled"));
+        let err = serde_json::from_value::<ChainedEnvelope>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn hop_record_rejects_unknown_fields() {
+        let hop = sample_hop();
+        let mut value = serde_json::to_value(&hop).unwrap();
+        let round_tripped: HopRecord = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, hop);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(42));
+        let err = serde_json::from_value::<HopRecord>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn relayed_message_rejects_unknown_fields() {
+        let msg = RelayedMessage {
+            envelope: sample_envelope(),
+            hops: vec![sample_hop()],
+        };
+        let mut value = serde_json::to_value(&msg).unwrap();
+        let round_tripped: RelayedMessage = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, msg);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<RelayedMessage>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
     }
 }

@@ -24,7 +24,9 @@ const OTHER_BINDING = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 function freshTenancyDb(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
-  for (const f of readdirSync(migrationsDir).filter((n) => n.endsWith(".sql")).sort()) {
+  for (const f of readdirSync(migrationsDir)
+    .filter((n) => n.endsWith(".sql"))
+    .sort()) {
     db.exec(readFileSync(join(migrationsDir, f), "utf8"));
   }
   db.prepare(
@@ -36,12 +38,30 @@ function freshTenancyDb(): DatabaseSync {
   return db;
 }
 
-function makeDo(
-  db: DatabaseSync,
-  name: string,
-  env: Record<string, unknown> = {},
-  jurisdiction?: string,
-) {
+// The central registry the DO reads and writes (TENANCY_DB), over the
+// same in-memory database as the DO's own storage, as tenant-ops.test.ts
+// does.
+function fakeTenancyDb(db: DatabaseSync) {
+  return {
+    prepare(query: string) {
+      let params: unknown[] = [];
+      return {
+        bind(...values: Array<string | number | null>) {
+          params = values;
+          return this;
+        },
+        async first<T extends Record<string, unknown>>(): Promise<T | null> {
+          return (db.prepare(query).get(...(params as never[])) as T | undefined) ?? null;
+        },
+        async run(): Promise<unknown> {
+          return db.prepare(query).run(...(params as never[]));
+        },
+      };
+    },
+  };
+}
+
+function makeDo(db: DatabaseSync, name: string, env: Record<string, unknown> = {}, jurisdiction?: string) {
   const sql = {
     exec(query: string, ...params: unknown[]) {
       const stmt = db.prepare(query);
@@ -58,7 +78,7 @@ function makeDo(
       storage: { sql },
       blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
     },
-    env,
+    { TENANCY_DB: fakeTenancyDb(db), ...env } as never,
   );
 }
 

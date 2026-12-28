@@ -56,14 +56,14 @@ Request smuggling arises whenever a frontend proxy/load balancer and a backend o
 ## 5. Sources
 
 - [RFC 9112: HTTP/1.1 (Message Syntax and Routing)](https://www.rfc-editor.org/rfc/rfc9112.txt)
-| Control | Normative Basis | Effect |
-| --- | --- | --- |
-| Reject any request containing both `Transfer-Encoding` and `Content-Length` with `400` + `Connection: close` | RFC 9112 Section 6.3 | Eliminates CL.TE and TE.CL ambiguity at the edge |
-| Reject whitespace between header field-name and colon (`Transfer-Encoding : chunked`) and obs-fold (`
+  | Control | Normative Basis | Effect |
+  | --- | --- | --- |
+  | Reject any request containing both `Transfer-Encoding` and `Content-Length` with `400` + `Connection: close` | RFC 9112 Section 6.3 | Eliminates CL.TE and TE.CL ambiguity at the edge |
+  | Reject whitespace between header field-name and colon (`Transfer-Encoding : chunked`) and obs-fold (`
  `) | RFC 9112 Section 5.1 / 5.2 | Eliminates TE.TE header-name obfuscation |
-| Reject duplicate `Content-Length` headers even if values match, or strictly normalize to a single canonical header | RFC 9112 Section 6.3 | Prevents parser divergence on comma-joined vs repeated headers |
-| Require strict CRLF (`
+  | Reject duplicate `Content-Length` headers even if values match, or strictly normalize to a single canonical header | RFC 9112 Section 6.3 | Prevents parser divergence on comma-joined vs repeated headers |
+  | Require strict CRLF (`
 `) line endings; reject bare LF (`
 `) or bare CR (`
 `) in request-line, headers, and chunk-size lines | RFC 9112 Section 2.2 / 7.1 | Prevents line-ending desynchronization across proxies |
-| Prefer HTTP/2 end-to-end (frontend-to-backend) where frame lengths are explicit binary fields | RFC 9113 | Removes text-based framing ambiguity when HTTP/1.1 downgrade is avoided |
+  | Prefer HTTP/2 end-to-end (frontend-to-backend) where frame lengths are explicit binary fields | RFC 9113 | Removes text-based framing ambiguity when HTTP/1.1 downgrade is avoided |

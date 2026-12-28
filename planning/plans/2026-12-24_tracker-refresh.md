@@ -37,13 +37,13 @@ Bands and child counts are GitHub's own on 2026-12-24.
 
 ### Now
 
-| Tracker                                                                    | Band   | Children closed | Next                                                                        | Labels to add                       |
-| -------------------------------------------------------------------------- | ------ | --------------- | --------------------------------------------------------------------------- | ----------------------------------- |
-| #8976 main-broken — main-branch CI failure reports                         | high   | 33 of 34        | Original five reports closed. Check the `id` benchmark (#30424).           | `roadmap/fleet-health`              |
-| #8988 storage program — backups, cold store, and disk headroom             | normal | 9 of 11         | Laptop at 2.1% free: #6797                                                  | `roadmap/fleet-health`              |
-| #14866 move PM Stack, queues, and all unblocked services to Workers + D1 … | high   | 15 of 29        | #22556, then #14987 and #14945                                              | `roadmap/infra-independence` `epic` |
-| #1233 queue fleet reliability — lane workers for every queue, certified …  | high   | 6 of 7          | #17145, waiting on the laptop                                               | `app/fleet` `roadmap/fleet-health`  |
-| #8990 fleet tool — one door for coordination, mirroring, and backups       | high   | 8 of 16         | #8583: the outage and recovery drill                                        | `app/fleet` `roadmap/fleet-health`  |
+| Tracker                                                                    | Band   | Children closed | Next                                                             | Labels to add                       |
+| -------------------------------------------------------------------------- | ------ | --------------- | ---------------------------------------------------------------- | ----------------------------------- |
+| #8976 main-broken — main-branch CI failure reports                         | high   | 33 of 34        | Original five reports closed. Check the `id` benchmark (#30424). | `roadmap/fleet-health`              |
+| #8988 storage program — backups, cold store, and disk headroom             | normal | 9 of 11         | Laptop at 2.1% free: #6797                                       | `roadmap/fleet-health`              |
+| #14866 move PM Stack, queues, and all unblocked services to Workers + D1 … | high   | 15 of 29        | #22556, then #14987 and #14945                                   | `roadmap/infra-independence` `epic` |
+| #1233 queue fleet reliability — lane workers for every queue, certified …  | high   | 6 of 7          | #17145, waiting on the laptop                                    | `app/fleet` `roadmap/fleet-health`  |
+| #8990 fleet tool — one door for coordination, mirroring, and backups       | high   | 8 of 16         | #8583: the outage and recovery drill                             | `app/fleet` `roadmap/fleet-health`  |
 
 ### Next
 
@@ -151,13 +151,13 @@ The order of work across the repository, as set on 2026-12-24. The living docume
 
 ## Top priorities, in order
 
-| #   | Priority                                                                       | Issues                                                 |
-| --- | ------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| 1   | **Restore the full `id` and benchmark checks.**                                | #29822, #30424                                         |
-| 2   | **Disk headroom on the laptop.** 2.1% free against a floor of 10%.             | #6797, #8988                                           |
-| 3   | **Finish the queue's move to D1.**                                             | #22556 (`expedite`), #14942, #14987, #23208            |
-| 4   | **Test `id` before it merges.** Verify the batched gate.                       | #12229                                                 |
-| 5   | **Check all ten release signals before tagging `id/v0.12.0`.**                 | #12231                                                 |
+| #   | Priority                                                           | Issues                                      |
+| --- | ------------------------------------------------------------------ | ------------------------------------------- |
+| 1   | **Restore the full `id` and benchmark checks.**                    | #29822, #30424                              |
+| 2   | **Disk headroom on the laptop.** 2.1% free against a floor of 10%. | #6797, #8988                                |
+| 3   | **Finish the queue's move to D1.**                                 | #22556 (`expedite`), #14942, #14987, #23208 |
+| 4   | **Test `id` before it merges.** Verify the batched gate.           | #12229                                      |
+| 5   | **Check all ten release signals before tagging `id/v0.12.0`.**     | #12231                                      |
 
 ## Now (`now`)
 

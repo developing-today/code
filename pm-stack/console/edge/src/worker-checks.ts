@@ -87,6 +87,7 @@ export interface WorkerBindingSpec {
 export const WORKER_BINDINGS: WorkerBindingSpec[] = [
   { name: "message-bridge", binding: "BRIDGE" },
   { name: "pm-service", binding: "PM_SERVICE" },
+  { name: "pm-search-door", binding: "PM_SEARCH_DOOR" },
   { name: "pm-dispatch-hosted", binding: "PM_DISPATCH_HOSTED" },
   { name: "decision-events", binding: "DECISION_EVENTS" },
   { name: "pm-notify", binding: "PM_NOTIFY" },

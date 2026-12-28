@@ -6,6 +6,7 @@ and was itself verified, the rollback target is exactly that previous
 deploy, a post-deploy health check actually ran, and a failed health
 check leads to a rollback or a named incident -- never to silence.
 """
+
 from __future__ import annotations
 
 import sys
@@ -39,8 +40,9 @@ def validate_deploy(rec: dict) -> list[str]:
         errors.append("post-deploy health check missing or unknown")
     elif not health.get("checked_after_deploy"):
         errors.append("health check did not run after the deploy")
-    if status == "fail" and not (rec.get("rollback_executed")
-                                  or rec.get("incident_tracked")):
+    if status == "fail" and not (
+        rec.get("rollback_executed") or rec.get("incident_tracked")
+    ):
         errors.append("failed health check with neither rollback nor incident")
 
     if rec.get("automatic_rollback") and not rec.get("rollback_trigger"):
@@ -52,11 +54,14 @@ def validate_deploy(rec: dict) -> list[str]:
 
 def main() -> int:
     good = {
-        "deploy_sha": "abc123", "previous_sha": "def456",
-        "previous_artifact_retained": True, "previous_verified": True,
+        "deploy_sha": "abc123",
+        "previous_sha": "def456",
+        "previous_artifact_retained": True,
+        "previous_verified": True,
         "rollback_target_sha": "def456",
         "health_check": {"status": "pass", "checked_after_deploy": True},
-        "automatic_rollback": True, "rollback_trigger": "health-check-fail",
+        "automatic_rollback": True,
+        "rollback_trigger": "health-check-fail",
     }
     errs = validate_deploy(good)
     print("id_explorer_deploy_rollback_guard self-check:", errs or "ok")

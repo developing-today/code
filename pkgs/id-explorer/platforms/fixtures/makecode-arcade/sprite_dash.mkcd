@@ -1,0 +1,203 @@
+{
+  "schema": "id.arcade-bundle/v1",
+  "title": "Sprite Dash",
+  "bgColor": 8,
+  "sprites": {
+    "hero": {
+      "rows": [
+        "..7777..",
+        ".777777.",
+        ".71f71f.",
+        ".777777.",
+        ".777777.",
+        "..7..7..",
+        "..7..7..",
+        ".44..44."
+      ]
+    },
+    "coin": {
+      "rows": [
+        "..55..",
+        ".5555.",
+        "551155",
+        "551155",
+        ".5555.",
+        "..55.."
+      ]
+    }
+  },
+  "onStart": [
+    {
+      "op": "set",
+      "name": "speed",
+      "value": 4
+    },
+    {
+      "op": "info.setScore",
+      "value": 0
+    },
+    {
+      "op": "sprite.create",
+      "id": "player",
+      "sprite": "hero",
+      "x": 20,
+      "y": 56,
+      "kind": "player"
+    },
+    {
+      "op": "sprite.create",
+      "id": "coin",
+      "sprite": "coin",
+      "x": 32,
+      "y": 57,
+      "kind": "food"
+    },
+    {
+      "op": "sprite.say",
+      "id": "player",
+      "text": "GO!"
+    }
+  ],
+  "onUpdate": [
+    {
+      "op": "scene.bg",
+      "color": 8
+    },
+    {
+      "op": "scene.drawRect",
+      "x": 2,
+      "y": 2,
+      "w": 156,
+      "h": 116,
+      "color": 9
+    },
+    {
+      "op": "if",
+      "cond": {
+        "btn": "left"
+      },
+      "then": [
+        {
+          "op": "sprite.move",
+          "id": "player",
+          "dx": {
+            "bin": [
+              "-",
+              0,
+              {
+                "var": "speed"
+              }
+            ]
+          },
+          "dy": 0
+        }
+      ]
+    },
+    {
+      "op": "if",
+      "cond": {
+        "btn": "right"
+      },
+      "then": [
+        {
+          "op": "sprite.move",
+          "id": "player",
+          "dx": {
+            "var": "speed"
+          },
+          "dy": 0
+        }
+      ]
+    },
+    {
+      "op": "if",
+      "cond": {
+        "btn": "up"
+      },
+      "then": [
+        {
+          "op": "sprite.move",
+          "id": "player",
+          "dx": 0,
+          "dy": {
+            "bin": [
+              "-",
+              0,
+              {
+                "var": "speed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "op": "if",
+      "cond": {
+        "btn": "down"
+      },
+      "then": [
+        {
+          "op": "sprite.move",
+          "id": "player",
+          "dx": 0,
+          "dy": {
+            "var": "speed"
+          }
+        }
+      ]
+    },
+    {
+      "op": "sprite.clamp",
+      "id": "player"
+    },
+    {
+      "op": "if",
+      "cond": {
+        "overlaps": [
+          "player",
+          "coin"
+        ]
+      },
+      "then": [
+        {
+          "op": "info.changeScore",
+          "by": 10
+        },
+        {
+          "op": "sprite.setPos",
+          "id": "coin",
+          "x": {
+            "rand": [
+              16,
+              136
+            ]
+          },
+          "y": {
+            "rand": [
+              16,
+              96
+            ]
+          }
+        },
+        {
+          "op": "sprite.say",
+          "id": "player",
+          "text": "NICE!"
+        },
+        {
+          "op": "music.playTone",
+          "freq": 523,
+          "durationMs": 80
+        }
+      ]
+    },
+    {
+      "op": "scene.text",
+      "text": "DASH",
+      "x": 8,
+      "y": 6,
+      "color": 1
+    }
+  ]
+}

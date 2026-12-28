@@ -8,6 +8,7 @@ completion, out-of-order sequence numbers, or a terminal event
 with no preceding claim make the stamps unmeasurable and are
 findings. Pure core; live broker telemetry stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -43,8 +44,7 @@ def validate(items) -> list:
             term_at = min(e.at_s for e in events if e.kind in TERMINAL)
             if term_at < claim_at:
                 f.append(f"{p} completion recorded before claim")
-            late = [e for e in events
-                    if e.kind == "stamped" and e.at_s > term_at]
+            late = [e for e in events if e.kind == "stamped" and e.at_s > term_at]
             if late:
                 f.append(f"{p} telemetry stamp arrived after completion")
         if any(e.at_s < 0 for e in events):
@@ -53,16 +53,23 @@ def validate(items) -> list:
 
 
 def _sound():
-    return [Event("t1", "claimed", 1, 10), Event("t1", "stamped", 2, 11),
-            Event("t1", "completed", 3, 20)]
+    return [
+        Event("t1", "claimed", 1, 10),
+        Event("t1", "stamped", 2, 11),
+        Event("t1", "completed", 3, 20),
+    ]
 
 
 def _self_check():
     assert validate(_sound()) == []
-    assert validate([Event("t1", "completed", 2, 5),
-                     Event("t1", "claimed", 1, 10),
-                     Event("t1", "failed", 3, 30),
-                     Event("t1", "stamped", 4, 40)])
+    assert validate(
+        [
+            Event("t1", "completed", 2, 5),
+            Event("t1", "claimed", 1, 10),
+            Event("t1", "failed", 3, 30),
+            Event("t1", "stamped", 4, 40),
+        ]
+    )
     print("queue_telemetry_event_order_guard self-check OK")
 
 

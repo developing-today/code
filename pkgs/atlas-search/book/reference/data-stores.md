@@ -3,7 +3,7 @@
 Source: `schema/atlas_stage_v1.sql`, `schema/stage_registry_v1.sql` and
 `schema/gate_records_v1.sql`, `fixtures/fixture_corpus.sql`,
 `crates/atlas-core/src/{stage,gate,manifest,embed_cache,aggregate,feedback,shards}.rs`
-and `worker/migrations/0001_hot_cache.sql` and `worker/src/cache_do.ts` in
+and `worker/migrations/0001_hot_cache.sql`, `worker/src/cache_do.ts` and `worker/src/watermark_do.ts` in
 https://github.com/developing-today/code/blob/main/pkgs/atlas-search/ — provenance
 only; this chapter is complete without following it.
 
@@ -39,6 +39,7 @@ encodes that mapping.
 | Feedback store                                                   | JSONL files under `~/.local/state/atlas-search/feedback/`                                                                                                                                   | Append-only feedback records, one file per day, plus derived normalised files                                                            |
 | D1 hot cache (`atlas-hot-cache`)                                 | A Cloudflare D1 database bound to the Atlas Worker                                                                                                                                          | Opaque cached payloads keyed by tenant and cache key; storage layer only, not wired into the request path                                |
 | Worker Durable Object entry                                      | SQLite storage inside one `QueryCache` Durable Object instance per cache key                                                                                                                | One row: the normalised query, its embedding, its search result and hit bookkeeping                                                      |
+| Worker `WatermarkCoordinator` DO                                 | SQLite storage inside the singleton `WatermarkCoordinator` Durable Object (`WATERMARK` binding, migration `v2`, #18630)                                                                     | One row (`id = 1`): the highest monotonic `corpus_watermark` observed by the Worker                                                      |
 
 ## The canonical Turso DB
 
@@ -246,14 +247,17 @@ layout under `~/.local/state/atlas-search/traces/`. See
 
 ## The D1 hot cache (Worker)
 
-The migration `worker/migrations/0001_hot_cache.sql` creates one table in one
-shared D1 database (binding name `HOT_CACHE`, database name
-`atlas-hot-cache`); the tenant is carried in the key, never in a per-tenant
-database. Summarised:
+The shared `atlas-hot-cache` D1 database (binding name `HOT_CACHE`) starts
+with `worker/migrations/0001_hot_cache.sql`, where the tenant is carried in
+the key rather than a per-tenant database, and now carries six additional
+migrations (`0002` through `0007`) in `worker/migrations/`. Summarised:
 
-| Table       | Columns and shape                                                                                                                                                                                                                                                                                                                                                                                                           | What it holds                                                                                                                                                                       |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `hot_cache` | `tenant_id TEXT NOT NULL`, `cache_key TEXT NOT NULL`, `class TEXT NOT NULL` (one of `A`, `B` or `C`), `payload BLOB NOT NULL`, `payload_bytes INTEGER NOT NULL`, `source_watermark TEXT NOT NULL`, `filled_at INTEGER NOT NULL` (unix seconds), `last_hit_at INTEGER NOT NULL`, `hit_count INTEGER NOT NULL DEFAULT 0`; primary key `(tenant_id, cache_key)`; one index, `hot_cache_eviction` on `(tenant_id, last_hit_at)` | Opaque payloads supplied by a future filler, with their byte length, an opaque source watermark, and hit bookkeeping. The eviction index orders rows by least-recent hit per tenant |
+| Table                                                                          | Columns and shape                                                                                                                                                                                                                                                                                                                                                                                                           | What it holds                                                                                                                                                                       |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hot_cache`                                                                    | `tenant_id TEXT NOT NULL`, `cache_key TEXT NOT NULL`, `class TEXT NOT NULL` (one of `A`, `B` or `C`), `payload BLOB NOT NULL`, `payload_bytes INTEGER NOT NULL`, `source_watermark TEXT NOT NULL`, `filled_at INTEGER NOT NULL` (unix seconds), `last_hit_at INTEGER NOT NULL`, `hit_count INTEGER NOT NULL DEFAULT 0`; primary key `(tenant_id, cache_key)`; one index, `hot_cache_eviction` on `(tenant_id, last_hit_at)` | Opaque payloads supplied by a future filler, with their byte length, an opaque source watermark, and hit bookkeeping. The eviction index orders rows by least-recent hit per tenant |
+| `hot_cache_tenant_state`, `hot_cache_purge_audit`                              | Added by `0002_hot_cache_invalidation.sql` (#13106)                                                                                                                                                                                                                                                                                                                                                                         | Per-tenant invalidation/forced-revalidation state and audited operator purge records                                                                                                |
+| `atlas_retention_classes`, `atlas_retained_objects`, `atlas_retention_reports` | Added and evolved by `0003_retained_objects.sql` through `0006_query_archive_class.sql` (#9140)                                                                                                                                                                                                                                                                                                                             | Retained-object envelopes, retirement timestamps, retention modes/scheduled reports, and the `query-archive` class (used when `RETAINED` is bound)                                  |
+| `atlas_versions`                                                               | Added by `0007_atlas_versions.sql` (#18610)                                                                                                                                                                                                                                                                                                                                                                                 | Automated Atlas Worker upload, promotion, and rollback deploy registry                                                                                                              |
 
 There is no expiry column and no freshness check: an entry lives until it is
 explicitly evicted or replaced, and no automatic eviction sweep exists. As
@@ -327,6 +331,25 @@ Object alarm deletes the entry and its control record once the object has
 been idle for 7 days, so a later request starts from an empty object. The
 live REST and MCP paths thread no authorization yet, so they keep the
 indefinite path until their callers thread a tenant.
+
+## The Worker `WatermarkCoordinator` table
+
+A second SQLite-backed Durable Object class, `WatermarkCoordinator`
+(binding `WATERMARK`, migration tag `v2`, #18630), runs as a single named
+instance per
+deployment (`worker/src/watermark_do.ts`). Its constructor creates one table:
+
+```sql
+CREATE TABLE IF NOT EXISTS watermark (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  corpus_watermark INTEGER
+)
+```
+
+The single row (`id = 1`) stores the highest `corpus_watermark` observed from
+the service's `versions.corpus_watermark` responses. Updates via
+`POST /observe` are strictly monotonic: a lower incoming watermark is refused,
+logged (`ignored-lower`), and never overwrites the stored value.
 
 ## Failure shapes
 

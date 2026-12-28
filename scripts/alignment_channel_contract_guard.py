@@ -8,6 +8,7 @@ is ACK/BLOCKED then RESULT in its own thread, dedupes by dispatch ID,
 and never carries credentials. A roster member whose bot binding and
 delivery are unverified must not be relied on for dispatch.
 """
+
 from __future__ import annotations
 
 REQUIRED_DISPATCH_FIELDS = ("dispatch_id", "owner", "scope", "evidence")
@@ -19,13 +20,17 @@ def evaluate(record: dict) -> list[str]:
     if topology not in ("shared", "point_to_point"):
         findings.append("topology not decided (shared vs point_to_point)")
     elif topology == "point_to_point" and not record.get("pairwise_justification"):
-        findings.append("point-to-point without high-volume/private-content justification")
+        findings.append(
+            "point-to-point without high-volume/private-content justification"
+        )
     members = record.get("members") or []
     if not members:
         findings.append("channel roster not recorded")
     for member in members:
         if member.get("relied_on") and not member.get("binding_verified"):
-            findings.append(f"member {member.get('name', '?')} relied on with unverified bot binding/delivery")
+            findings.append(
+                f"member {member.get('name', '?')} relied on with unverified bot binding/delivery"
+            )
     seen_ids: set = set()
     for dispatch in record.get("dispatches") or []:
         for field in REQUIRED_DISPATCH_FIELDS:
@@ -50,12 +55,22 @@ def evaluate(record: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"topology": "shared",
-            "members": [{"name": "aster", "relied_on": True, "binding_verified": True}],
-            "dispatches": [{"dispatch_id": "d1", "owner": "aster", "scope": "x",
-                            "evidence": "link", "sender_verified": True,
-                            "states": ["ACK", "RESULT"], "result_in_thread": True,
-                            "claimed_complete": True}]}
+    good = {
+        "topology": "shared",
+        "members": [{"name": "aster", "relied_on": True, "binding_verified": True}],
+        "dispatches": [
+            {
+                "dispatch_id": "d1",
+                "owner": "aster",
+                "scope": "x",
+                "evidence": "link",
+                "sender_verified": True,
+                "states": ["ACK", "RESULT"],
+                "result_in_thread": True,
+                "claimed_complete": True,
+            }
+        ],
+    }
     assert evaluate(good) == []
     assert evaluate({}) != []
     print("alignment_channel_contract_guard self-check OK")

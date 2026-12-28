@@ -6,6 +6,7 @@ complete: every expected binary appears in exactly one shard, no
 shard is empty, no shard exceeds the bound, and nothing unknown
 sneaks in. A silently dropped binary is a false-green full tier.
 """
+
 from __future__ import annotations
 
 import sys
@@ -29,7 +30,8 @@ def validate_shards(expected: list, shards: list, max_per_shard: int) -> list[st
             errors.append(f"shard {i} is empty")
         if max_per_shard and len(shard) > max_per_shard:
             errors.append(
-                f"shard {i} has {len(shard)} binaries, over bound {max_per_shard}")
+                f"shard {i} has {len(shard)} binaries, over bound {max_per_shard}"
+            )
         for name in shard:
             if name in seen:
                 errors.append(f"binary {name!r} in shards {seen[name]} and {i}")

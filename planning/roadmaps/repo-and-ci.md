@@ -6,11 +6,11 @@ This file covers `.github/workflows`, the pm-dispatch automation (formerly Jules
 
 Queue fleet reliability, OpenChamber dispatch, and pool and routing intelligence were listed here as well as in the fleet's roadmap. They are kept in one place now: [fleet](fleet.md).
 
-| Title                            | Status      | Intent                                                                                                                                                                                                            | Links                                         |
-| -------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| Main is green and stays readable | in-progress | Get a full `id` verdict after the runner disk fixes and restore the benchmark check. Track new failures under #8976.                                                                                              | #8976, #29822, #30424                         |
-| Main runs finish                 | in-progress | Since #29704 a new manual `id` dispatch on main waits for the active run. Check that three consecutive full dispatches reach a verdict. A replaced pending run does not count.                                    | #29507, #8985                                 |
-| Open-PR clearance                | in-progress | Every open PR is merged, fixed and merged, or has a task.                                                                                                                                                         | #14166                                        |
+| Title                            | Status      | Intent                                                                                                                                                                         | Links                 |
+| -------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| Main is green and stays readable | in-progress | Get a full `id` verdict after the runner disk fixes and restore the benchmark check. Track new failures under #8976.                                                           | #8976, #29822, #30424 |
+| Main runs finish                 | in-progress | Since #29704 a new manual `id` dispatch on main waits for the active run. Check that three consecutive full dispatches reach a verdict. A replaced pending run does not count. | #29507, #8985         |
+| Open-PR clearance                | in-progress | Every open PR is merged, fixed and merged, or has a task.                                                                                                                      | #14166                |
 
 ## Next
 

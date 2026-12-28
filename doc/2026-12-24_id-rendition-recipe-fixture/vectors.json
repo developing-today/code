@@ -3,28 +3,14 @@
   "kind": "synthetic-design-fixture",
   "coordinateRule": "Half-open pixel crop [x,y,width,height] in the oriented source, not raw encoded axes.",
   "source": {
-    "rawSize": [
-      4,
-      2
-    ],
+    "rawSize": [4, 2],
     "orientation": "rotate-90-clockwise",
-    "uprightSize": [
-      2,
-      4
-    ]
+    "uprightSize": [2, 4]
   },
   "baseRecipe": {
     "sourceVersion": "source-v1",
-    "crop": [
-      0,
-      2,
-      2,
-      2
-    ],
-    "output": [
-      1,
-      1
-    ],
+    "crop": [0, 2, 2, 2],
+    "output": [1, 1],
     "color": "srgb",
     "alpha": "straight",
     "transformRevision": "renderer-v1"
@@ -53,12 +39,7 @@
     {
       "name": "crop-change",
       "change": {
-        "crop": [
-          0,
-          0,
-          2,
-          2
-        ]
+        "crop": [0, 0, 2, 2]
       },
       "sameRecipe": false,
       "validCrop": true,
@@ -69,10 +50,7 @@
     {
       "name": "output-change",
       "change": {
-        "output": [
-          2,
-          2
-        ]
+        "output": [2, 2]
       },
       "sameRecipe": false,
       "validCrop": true,
@@ -116,12 +94,7 @@
     {
       "name": "crop-fits-raw-but-not-upright",
       "change": {
-        "crop": [
-          2,
-          0,
-          2,
-          2
-        ]
+        "crop": [2, 0, 2, 2]
       },
       "sameRecipe": false,
       "validCrop": false,

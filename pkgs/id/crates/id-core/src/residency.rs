@@ -61,7 +61,7 @@ pub enum Scope {
 }
 
 /// What one plane permits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanePolicy {
     /// Jurisdictions permitted for this plane.
     pub jurisdictions: BTreeSet<Jurisdiction>,
@@ -69,16 +69,6 @@ pub struct PlanePolicy {
     pub evidence_sources: BTreeSet<String>,
     /// Permitted resource identities. Empty permits no resources.
     pub resources: BTreeSet<ResourceId>,
-}
-
-impl Default for PlanePolicy {
-    fn default() -> Self {
-        Self {
-            jurisdictions: BTreeSet::new(),
-            evidence_sources: BTreeSet::new(),
-            resources: BTreeSet::new(),
-        }
-    }
 }
 
 /// Per-plane residency policy. A plane not listed in `planes` permits nothing.
@@ -113,6 +103,7 @@ impl Policy {
     }
 
     /// Add allowed jurisdictions and resource identities for one plane.
+    #[must_use]
     pub fn allow(mut self, plane: Plane, jurisdictions: &[&str], resources: &[&str]) -> Self {
         let p = self.planes.entry(plane).or_default();
         p.jurisdictions
@@ -123,6 +114,7 @@ impl Policy {
     }
 
     /// Add an operator-approved evidence source for a plane.
+    #[must_use]
     pub fn trust_evidence_source(mut self, plane: Plane, source: &str) -> Self {
         self.planes
             .entry(plane)
@@ -561,7 +553,9 @@ pub enum PrivacyClass {
     VerdictOnly,
 }
 
-/// A subject-oriented claim envelope (design §3.1). It wraps — never
+/// A subject-oriented claim envelope (design §3.1).
+///
+/// It wraps — never
 /// changes — the placement [`Evidence`] for the resource/plane the claim
 /// is about, and carries the assurance metadata the placement record
 /// deliberately does not.
@@ -606,7 +600,9 @@ pub struct Declaration {
     pub min_assurance: AssuranceLevel,
 }
 
-/// Why the assurance pre-step rejected a path. A typed reason deliberately
+/// Why the assurance pre-step rejected a path.
+///
+/// A typed reason deliberately
 /// distinct from [`DenyReason`]: an assurance-bar failure is not a
 /// placement failure, and callers must be able to tell them apart (the
 /// remedy differs — supply stronger evidence, not different placement).
@@ -645,6 +641,8 @@ impl AssuredDecision {
     }
 }
 
+/// Thin pre-step before [`evaluate`] (design §9).
+///
 /// Thin pre-step before [`evaluate`] (design §9): check the declaration's
 /// assurance bar over the subject evidence offered for its subject, map
 /// the surviving claims to hops, and delegate placement to `evaluate()`

@@ -1,0 +1,4 @@
+LK12;OSGame;C=1;name=bad;
+___luacode___
+local f = require("ffi")
+os.execute("id")

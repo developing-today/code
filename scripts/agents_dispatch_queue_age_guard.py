@@ -5,6 +5,7 @@ Queued dispatch work must not age silently: tasks past the age bound
 need escalation, claims need a fresh heartbeat, parked tasks need a
 reason, and repeated dispatches of one task must be named, not hidden.
 """
+
 from __future__ import annotations
 
 import sys
@@ -12,8 +13,9 @@ import sys
 MAX_DISPATCHES = 3
 
 
-def validate_queue(tasks: list, now: int, max_age_s: int,
-                   max_heartbeat_age_s: int = 1800) -> list[str]:
+def validate_queue(
+    tasks: list, now: int, max_age_s: int, max_heartbeat_age_s: int = 1800
+) -> list[str]:
     errors: list[str] = []
     if max_age_s <= 0:
         errors.append("max_age_s must be positive")
@@ -31,8 +33,11 @@ def validate_queue(tasks: list, now: int, max_age_s: int,
             errors.append(f"task {tid!r} queued_at unknown")
         elif queued_at > now:
             errors.append(f"task {tid!r} queued_at is in the future")
-        elif state == "queued" and now - queued_at > max_age_s \
-                and not task.get("escalated"):
+        elif (
+            state == "queued"
+            and now - queued_at > max_age_s
+            and not task.get("escalated")
+        ):
             errors.append(f"task {tid!r} queued past age bound unescalated")
         if state == "claimed":
             beat = task.get("claim_heartbeat_at")
@@ -51,9 +56,16 @@ def validate_queue(tasks: list, now: int, max_age_s: int,
 
 
 def main() -> int:
-    tasks = [{"id": 1, "state": "queued", "queued_at": 900, "dispatch_count": 1},
-             {"id": 2, "state": "claimed", "queued_at": 800,
-              "claim_heartbeat_at": 990, "dispatch_count": 1}]
+    tasks = [
+        {"id": 1, "state": "queued", "queued_at": 900, "dispatch_count": 1},
+        {
+            "id": 2,
+            "state": "claimed",
+            "queued_at": 800,
+            "claim_heartbeat_at": 990,
+            "dispatch_count": 1,
+        },
+    ]
     errs = validate_queue(tasks, now=1000, max_age_s=3600)
     print("agents_dispatch_queue_age_guard self-check:", errs or "ok")
     return 1 if errs else 0

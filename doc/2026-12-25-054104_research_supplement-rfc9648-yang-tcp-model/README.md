@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track D (`D880-D882`)
 - **Batch**: `21513-b665` (`code-producer-seat`)
-- **Primary Source**: IETF RFC 9648, *YANG Data Model for TCP* (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9648/
+- **Primary Source**: IETF RFC 9648, _YANG Data Model for TCP_ (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9648/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

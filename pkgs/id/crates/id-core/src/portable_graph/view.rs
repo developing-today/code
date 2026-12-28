@@ -159,6 +159,11 @@ fn scalar(mut values: Vec<Value>) -> Value {
     }
 }
 
+// The Avg arm divides in f64 by design: every input value is already
+// bounded to the exactly representable range (< 2^53) by the checks in
+// the loop below, and an average's result is an f64 whether or not the
+// intermediate sum is. No more precise conversion exists to make.
+#[allow(clippy::cast_precision_loss)] // bounded inputs, f64 average - see #30152
 fn aggregate(agg: Aggregate, values: Vec<Value>) -> Result<Value> {
     match agg {
         Aggregate::Count => Ok(Value::from(values.len())),
@@ -377,7 +382,13 @@ mod tests {
             assert!(run(&invalid, &[], 1).is_err());
         }
         assert!(aggregate(Aggregate::Sum, vec![json!("x")]).is_err());
-        assert!(aggregate(Aggregate::Sum, vec![json!(9007199254740991i64), json!(1)]).is_err());
+        assert!(
+            aggregate(
+                Aggregate::Sum,
+                vec![json!(9_007_199_254_740_991_i64), json!(1)]
+            )
+            .is_err()
+        );
         Ok(())
     }
 }

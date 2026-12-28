@@ -8,6 +8,7 @@ p95 among configurations with recall@10 at least the monolith's and
 held-out recall no worse. Tables must recompute from raw samples;
 cloud arms need approved credentials and a cost cap.
 """
+
 import sys
 
 REQUIRED_SHARDS = {8, 16, 29, 64}
@@ -27,8 +28,9 @@ def validate(record):
         findings.append("monolith arm missing")
     shards = {a.get("shards") for a in arms if a.get("kind") == "fanout"}
     if shards != REQUIRED_SHARDS:
-        findings.append(f"fan-out shard counts {sorted(s for s in shards if s)}"
-                        " != 8/16/29/64")
+        findings.append(
+            f"fan-out shard counts {sorted(s for s in shards if s)} != 8/16/29/64"
+        )
     d1 = next((a for a in arms if a.get("kind") == "d1"), None)
     if d1 is None:
         findings.append("D1 arm missing")
@@ -42,10 +44,12 @@ def validate(record):
             findings.append(f"{label}: held-out recall not measured")
         if not arm.get("raw_samples_shipped"):
             findings.append(f"{label}: raw samples not shipped for recompute")
-        if arm.get("cloud") and not (arm.get("credentials_approved")
-                                      and arm.get("cost_cap")):
-            findings.append(f"{label}: cloud arm without approved"
-                            " credentials and cost cap")
+        if arm.get("cloud") and not (
+            arm.get("credentials_approved") and arm.get("cost_cap")
+        ):
+            findings.append(
+                f"{label}: cloud arm without approved credentials and cost cap"
+            )
     mono = next((a for a in arms if a.get("kind") == "monolith"), None)
     chosen = record.get("chosen")
     if chosen and mono:
@@ -57,9 +61,12 @@ def validate(record):
                 findings.append("chosen recall@10 below monolith")
             if (pick.get("heldout_recall") or 0) < (mono.get("heldout_recall") or 0):
                 findings.append("chosen held-out recall worse than monolith")
-            eligible = [a for a in arms
-                        if (a.get("recall_at_10") or 0) >= (mono.get("recall_at_10") or 0)
-                        and (a.get("heldout_recall") or 0) >= (mono.get("heldout_recall") or 0)]
+            eligible = [
+                a
+                for a in arms
+                if (a.get("recall_at_10") or 0) >= (mono.get("recall_at_10") or 0)
+                and (a.get("heldout_recall") or 0) >= (mono.get("heldout_recall") or 0)
+            ]
             if eligible and pick.get("p95_ms") != min(a["p95_ms"] for a in eligible):
                 findings.append("chosen is not the lowest-p95 eligible arm")
     if not record.get("report_path"):
@@ -68,9 +75,14 @@ def validate(record):
 
 
 def _arm(kind, p95, recall, heldout, **kw):
-    arm = {"id": kw.pop("id", kind), "kind": kind, "p95_ms": p95,
-           "recall_at_10": recall, "heldout_recall": heldout,
-           "raw_samples_shipped": True}
+    arm = {
+        "id": kw.pop("id", kind),
+        "kind": kind,
+        "p95_ms": p95,
+        "recall_at_10": recall,
+        "heldout_recall": heldout,
+        "raw_samples_shipped": True,
+    }
     arm.update(kw)
     return arm
 
@@ -87,8 +99,16 @@ def _good():
             _arm("fanout", 110, 0.80, 0.90, id="fanout-16", shards=16),
             _arm("fanout", 95, 0.81, 0.91, id="fanout-29", shards=29),
             _arm("fanout", 130, 0.79, 0.89, id="fanout-64", shards=64),
-            _arm("d1", 200, 0.78, 0.88, vector_method="vectorize",
-                 cloud=True, credentials_approved=True, cost_cap="usd-50"),
+            _arm(
+                "d1",
+                200,
+                0.78,
+                0.88,
+                vector_method="vectorize",
+                cloud=True,
+                credentials_approved=True,
+                cost_cap="usd-50",
+            ),
         ],
         "chosen": "fanout-29",
     }

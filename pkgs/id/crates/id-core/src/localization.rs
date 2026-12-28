@@ -8,7 +8,7 @@
 //! Format decision: Fluent gives the shared Rust host an established parser and
 //! formatter with message IDs, variables, selectors, and locale-aware plural
 //! selection. The two checklist renderers consume the same resolved output.
-//! MessageFormat 2 is a Unicode standard, but its documented ICU Java runtime
+//! `MessageFormat` 2 is a Unicode standard, but its documented ICU Java runtime
 //! is a technical preview; this slice keeps one formatter for both ID surfaces.
 //! See the maintained decision in `pkgs/id/book/design/first-apps.md`.
 
@@ -572,6 +572,7 @@ impl MessageCatalog {
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn parse_locale(value: &str) -> Result<LanguageIdentifier, LocalizationError> {
     LanguageIdentifier::from_str(value)
         .map_err(|_| LocalizationError::InvalidLocale(value.to_owned()))
@@ -750,7 +751,7 @@ mod tests {
             "0.1.0",
             FLUENT_FORMAT_VERSION,
             "en-US",
-            r#"
+            r"
 checklist-title = Checklist for { $name }
 item-count = { $count ->
     [one] { $count } item
@@ -760,7 +761,7 @@ empty-state = No items yet
 long-label = { $value }
 add-action = Add item
 capability-prompt = Allow checklist storage
-"#,
+",
             BTreeSet::from([
                 "checklist-title".to_owned(),
                 "item-count".to_owned(),
@@ -779,7 +780,7 @@ capability-prompt = Allow checklist storage
             locale: "ar".to_owned(),
             app_release: "0.1.0".to_owned(),
             format_version: FLUENT_FORMAT_VERSION.to_owned(),
-            source: r#"
+            source: r"
 checklist-title = قائمة { $name }
 item-count = { $count ->
     [zero] لا عناصر
@@ -790,7 +791,7 @@ item-count = { $count ->
    *[other] { $count } عنصر
 }
 long-label = عنوان عربي طويل { $value }
-"#
+"
             .to_owned(),
         }
     }

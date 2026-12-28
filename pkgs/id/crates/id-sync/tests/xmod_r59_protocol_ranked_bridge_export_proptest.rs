@@ -16,6 +16,10 @@ use iroh_blobs::api::tags::TagInfo;
 use iroh_blobs::{BlobFormat, Hash};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 fn make_tag(name: &str, byte: u8) -> TagInfo {
     TagInfo {
         name: name.into(),
@@ -41,8 +45,8 @@ proptest! {
         };
         prop_assert_eq!(window.rows(), expected_rows);
 
-        let json = serde_json::to_string(&window).expect("FindWindow should serialize");
-        let back: FindWindow = serde_json::from_str(&json).expect("FindWindow should deserialize");
+        let json = serde_json::to_string(&window).map_err(failed("FindWindow should serialize"))?;
+        let back: FindWindow = serde_json::from_str(&json).map_err(failed("FindWindow should deserialize"))?;
         prop_assert_eq!(back, window);
     }
 
@@ -102,11 +106,11 @@ proptest! {
 
         for window in windows {
             let mut finder = RankedFind::new("FOO", prefer_name, window, &exclude)
-                .expect("window <= MAX_FIND_ROWS must be accepted");
+                .map_err(failed("window <= MAX_FIND_ROWS must be accepted"))?;
             for &(idx, byte) in &items {
                 finder
                     .push(make_tag(vocab[usize::from(idx)], byte))
-                    .expect("small tags stay within 8 MiB window budget");
+                    .map_err(failed("small tags stay within 8 MiB window budget"))?;
             }
             let (total, rows) = finder.finish();
             prop_assert_eq!(total, u64::try_from(expected.len()).unwrap_or(u64::MAX));
@@ -186,15 +190,15 @@ proptest! {
             blob_refs,
             bytes: bytes.clone(),
         };
-        let obj_json = serde_json::to_vec(&obj).expect("ExportObjectWire should serialize");
+        let obj_json = serde_json::to_vec(&obj).map_err(failed("ExportObjectWire should serialize"))?;
         let obj_back: ExportObjectWire =
-            serde_json::from_slice(&obj_json).expect("ExportObjectWire should deserialize");
+            serde_json::from_slice(&obj_json).map_err(failed("ExportObjectWire should deserialize"))?;
         prop_assert_eq!(obj_back, obj);
 
         let blob = ExportBlobWire { hash, bytes };
-        let blob_json = serde_json::to_vec(&blob).expect("ExportBlobWire should serialize");
+        let blob_json = serde_json::to_vec(&blob).map_err(failed("ExportBlobWire should serialize"))?;
         let blob_back: ExportBlobWire =
-            serde_json::from_slice(&blob_json).expect("ExportBlobWire should deserialize");
+            serde_json::from_slice(&blob_json).map_err(failed("ExportBlobWire should deserialize"))?;
         prop_assert_eq!(blob_back, blob);
     }
 }

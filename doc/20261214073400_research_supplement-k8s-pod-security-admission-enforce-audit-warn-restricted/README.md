@@ -53,8 +53,8 @@ Cluster operators configure cluster-wide defaults and exemptions in the API serv
 - [Kubernetes Documentation: Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/)
 - [Kubernetes Documentation: Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
 - [Kubernetes Documentation: Apply Pod Security Standards at the Cluster Level](https://kubernetes.io/docs/tutorials/security/cluster-level-pss/)
-| Mode | Namespace Level Label | Namespace Version Label | Effect on Violation |
-| --- | --- | --- | --- |
-| `enforce` | `pod-security.kubernetes.io/enforce` | `pod-security.kubernetes.io/enforce-version` | Rejects pod admission request. |
-| `audit` | `pod-security.kubernetes.io/audit` | `pod-security.kubernetes.io/audit-version` | Allows pod; adds audit annotation to the API audit event. |
-| `warn` | `pod-security.kubernetes.io/warn` | `pod-security.kubernetes.io/warn-version` | Allows pod; returns user-facing HTTP Warning header. |
+  | Mode | Namespace Level Label | Namespace Version Label | Effect on Violation |
+  | --- | --- | --- | --- |
+  | `enforce` | `pod-security.kubernetes.io/enforce` | `pod-security.kubernetes.io/enforce-version` | Rejects pod admission request. |
+  | `audit` | `pod-security.kubernetes.io/audit` | `pod-security.kubernetes.io/audit-version` | Allows pod; adds audit annotation to the API audit event. |
+  | `warn` | `pod-security.kubernetes.io/warn` | `pod-security.kubernetes.io/warn-version` | Allows pod; returns user-facing HTTP Warning header. |

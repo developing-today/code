@@ -1,5 +1,6 @@
 // Run with Node after web/build.sh. An independent JavaScript model of the
-// same rules is the oracle: random tap scripts must match on every tick.
+// same rules (windows, groove, stray cost, win and loss) is the oracle:
+// random tap scripts must match on every tick.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
@@ -23,20 +24,39 @@ function init(seed) {
   }
   return { t: 0, notes, marks: notes.map(() => 0), score: 0, combo: 0, best: 0 };
 }
-const over = m => m.marks.every(k => k !== 0);
+// The good window is three ticks, two in the final third; misses drain the
+// groove harder as the song escalates.
+const section = at => (at < LEAD * BEAT ? 0 : (b => (b >= 32 ? 2 : b >= 16 ? 1 : 0))(Math.floor(at / BEAT) - LEAD));
+const windowFor = at => (section(at) >= 2 ? 2 : WIN);
+const missPenalty = at => [12, 16, 20][section(at)];
+const STRAY = 100;
+// Groove (health) is derived from the judgements, note by note.
+const groove = m => m.marks.reduce((g, k, i) => (k === 1 ? Math.min(100, g + 4) : k === 2 ? Math.min(100, g + 2) : k === 3 ? Math.max(0, g - missPenalty(m.notes[i][1])) : g), 100);
+const allJudged = m => m.marks.every(k => k !== 0);
+function accuracy(m) {
+  const judged = m.marks.filter(k => k !== 0).length;
+  if (judged === 0) return 100;
+  const n = k => m.marks.filter(x => x === k).length;
+  return Math.floor((n(1) * 300 + n(2) * 100) / (judged * 3));
+}
+const cleared = m => allJudged(m) && groove(m) > 0 && accuracy(m) >= 50;
+const failed = m => groove(m) === 0 || (allJudged(m) && accuracy(m) < 50);
+const over = m => cleared(m) || failed(m);
 function tick(m) {
   if (over(m)) return;
   m.t++;
   m.notes.forEach(([, at], i) => {
-    if (m.marks[i] === 0 && at + WIN < m.t) { m.marks[i] = 3; m.combo = 0; }
+    if (m.marks[i] === 0 && at + windowFor(at) < m.t) { m.marks[i] = 3; m.combo = 0; }
   });
 }
 function tap(m, lane) {
+  if (over(m)) return;
   let best = -1;
   m.notes.forEach(([l, at], i) => {
-    if (best < 0 && m.marks[i] === 0 && l === lane && Math.abs(at - m.t) <= WIN) best = i;
+    if (best < 0 && m.marks[i] === 0 && l === lane && Math.abs(at - m.t) <= windowFor(at)) best = i;
   });
-  if (best < 0) return;
+  // A stray tap costs points and the combo, so mashing every lane nets nothing.
+  if (best < 0) { m.score = Math.max(0, m.score - STRAY); m.combo = 0; return; }
   const perfect = Math.abs(m.notes[best][1] - m.t) <= 1;
   m.score += Math.floor(((perfect ? 300 : 100) * (10 + Math.min(m.combo, 30))) / 10);
   m.marks[best] = perfect ? 1 : 2;
@@ -79,6 +99,7 @@ for (const seed of [0, 1, 42, 9001]) {
       assert.equal(r.score, m.score, where);
       assert.equal(r.combo, m.combo, where);
       assert.equal(r.best_combo, m.best, where);
+      assert.equal(r.groove, groove(m), where);
       assert.deepEqual([r.perfect, r.good, r.miss], [1, 2, 3].map(k => m.marks.filter(x => x === k).length), where);
       if (m.t === 150) {
         const snap = app.snapshot();

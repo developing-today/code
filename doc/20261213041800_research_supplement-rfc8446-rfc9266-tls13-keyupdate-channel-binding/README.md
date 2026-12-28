@@ -53,9 +53,9 @@ RFC 9266 fills the TLS 1.3 channel-binding gap left in RFC 8446 Appendix C.5 by 
 
 - [RFC 9266: Channel Bindings for TLS 1.3](https://www.rfc-editor.org/info/rfc9266/)
 - [RFC 8446: The Transport Layer Security (TLS) Protocol Version 1.3](http://pike.lysator.liu.se/rfc8446.xml)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Infinite `KeyUpdate` loop between peers | Responder replies to `update_requested` with another `update_requested` | Always set `request_update = update_not_requested` in reply `KeyUpdate` messages |
-| Accepting unknown `KeyUpdateRequest` byte values | Non-strict enum decoding | Terminate immediately with TLS `illegal_parameter` alert for values outside `{0, 1}` |
-| Using `tls-unique` on TLS 1.3 connections | Legacy SASL/SCRAM configuration predating RFC 9266 | Negotiate `tls-exporter` (32-byte EKM with `"EXPORTER-Channel-Binding"`) for TLS 1.3+ |
-| Weak channel binding on TLS 1.2 fallback | Negotiating `tls-exporter` without RFC 7627 Extended Master Secret | Enforce TLS 1.3 (or require RFC 7627 EMS on TLS 1.2) whenever channel binding is enabled |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Infinite `KeyUpdate` loop between peers | Responder replies to `update_requested` with another `update_requested` | Always set `request_update = update_not_requested` in reply `KeyUpdate` messages |
+  | Accepting unknown `KeyUpdateRequest` byte values | Non-strict enum decoding | Terminate immediately with TLS `illegal_parameter` alert for values outside `{0, 1}` |
+  | Using `tls-unique` on TLS 1.3 connections | Legacy SASL/SCRAM configuration predating RFC 9266 | Negotiate `tls-exporter` (32-byte EKM with `"EXPORTER-Channel-Binding"`) for TLS 1.3+ |
+  | Weak channel binding on TLS 1.2 fallback | Negotiating `tls-exporter` without RFC 7627 Extended Master Secret | Enforce TLS 1.3 (or require RFC 7627 EMS on TLS 1.2) whenever channel binding is enabled |

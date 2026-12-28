@@ -1,0 +1,29 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "pyxel/beacon",
+    "systemId": "pyxel",
+    "profileId": "pyxel-subset-v1",
+    "title": "Beacon",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "0a23562e75732976dfecff05e3ba95894b6bfa2e30e7690b04e039f17c27ccb3",
+    "sizeBytes": 620,
+    "description": "Original clean-room Pyxel .pyxapp DEFLATE package exercising init, cls, rect, rectb, circ, circb, line, pset, text, btn/btnp, f-strings, classes, muted play metadata, and private save_data/load_data.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/pyxel.json",
+    "quirks": {
+      "subset": "Clean-room Python/Pyxel-subset AST interpreter; full CPython/Pyodide excluded."
+    },
+    "keyMap": {
+      "ArrowUp": "Up",
+      "ArrowDown": "Down",
+      "ArrowLeft": "Left",
+      "ArrowRight": "Right",
+      "z": "Z (ping & save_data[0])"
+    },
+    "deepLink": "/try/system/pyxel/cart/beacon/?sha256=0a23562e7573"
+  }
+]

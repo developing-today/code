@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
+// The challenge panel has its own live region. Require the notebook's status role.
+function notebookStatus(page: Page) {
+  return page.getByRole("status").and(page.locator("#status"));
+}
+
 const app = new URL("../../apps/atlas-notes/web/", import.meta.url);
 const fixture = "http://atlas-notes.test";
 const source = { source_id: "note-a", revision_id: "rev-2" };
@@ -185,7 +190,7 @@ test("browser fixture: inspect with keys, open exact revision, then refuse a sta
   await expect(page.getByRole("heading", { name: "Opened revision" })).toBeFocused();
   await page.getByRole("button", { name: "Open exact revision" }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status")).toContainText("Search again");
+  await expect(notebookStatus(page)).toContainText("Search again");
   await expect(page.locator("#text")).toBeEmpty();
   await expect(page.locator("summary")).toHaveCount(0);
 });
@@ -200,9 +205,9 @@ test("browser fixture: empty results and unavailable retrieval are distinguishab
   });
   await page.goto(fixture + "/atlas-notes");
   await search(page, "empty");
-  await expect(page.getByRole("status")).toHaveText("No matching notes.");
+  await expect(notebookStatus(page)).toHaveText("No matching notes.");
   await search(page, "offline");
-  await expect(page.getByRole("status")).toHaveText("Search unavailable: offline");
+  await expect(notebookStatus(page)).toHaveText("Search unavailable: offline");
   await expect(page.locator("summary")).toHaveCount(0);
 });
 
@@ -211,9 +216,9 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   test.skip(!base, "Run against serve.py with ATLAS_NOTES_BASE_URL to exercise the actual host");
   await page.goto(new URL("/atlas-notes", base).href);
   await page.getByRole("button", { name: "Create Reader A sample notes" }).click();
-  await expect(page.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
+  await expect(notebookStatus(page)).toContainText("note-a@r2 and note-b@r1");
   await page.getByRole("button", { name: "Grant note-a@r2 to Reader B" }).click();
-  await expect(page.getByRole("status")).toContainText("Granted Reader B access");
+  await expect(notebookStatus(page)).toContainText("Granted Reader B access");
   await search(page, "orchard");
   await inspectFirst(page);
   await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
@@ -227,7 +232,7 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
     "Browser transcript: /atlas-notes → orchard → inspect note-a · r2 → open pub-a2 → The orchard ledger records spring grafts.",
   );
   await search(page, "quasarzz");
-  await expect(page.getByRole("status")).toHaveText("No matching notes.");
+  await expect(notebookStatus(page)).toHaveText("No matching notes.");
   await expect(page.locator("#text")).toBeEmpty();
   await page.getByLabel("ID session").selectOption("reader-b");
   await search(page, "orchard");
@@ -255,17 +260,17 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     const reader = await browser.newPage();
     await owner.goto(new URL("/atlas-notes", service.url).href);
     await reader.goto(new URL("/atlas-notes", service.url).href);
-    await expect(owner.getByRole("status")).toContainText("Reader A ID session active");
-    await expect(reader.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(notebookStatus(owner)).toContainText("Reader A ID session active");
+    await expect(notebookStatus(reader)).toContainText("Reader A ID session active");
     await reader.getByLabel("ID session").selectOption("reader-b");
-    await expect(reader.getByRole("status")).toContainText("Reader B session active");
+    await expect(notebookStatus(reader)).toContainText("Reader B session active");
 
     await owner.getByRole("button", { name: "Create Reader A sample notes" }).click();
-    await expect(owner.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
+    await expect(notebookStatus(owner)).toContainText("note-a@r2 and note-b@r1");
     await search(reader, "orchard");
-    await expect(reader.getByRole("status")).toHaveText("No matching notes.");
+    await expect(notebookStatus(reader)).toHaveText("No matching notes.");
     await owner.getByRole("button", { name: "Grant note-a@r2 to Reader B" }).click();
-    await expect(owner.getByRole("status")).toContainText("Granted Reader B access");
+    await expect(notebookStatus(owner)).toContainText("Granted Reader B access");
 
     const searchbox = reader.getByRole("searchbox", { name: "Words from the note" });
     await expect(searchbox).toHaveAccessibleName("Words from the note");
@@ -287,7 +292,7 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     await expect(openButton).toHaveAccessibleName("Open exact revision");
     await expect(openButton).toBeFocused();
     await reader.keyboard.press("Enter");
-    await expect(reader.getByRole("status")).toHaveText("Revision opened.");
+    await expect(notebookStatus(reader)).toHaveText("Revision opened.");
     const heading = reader.getByRole("heading", { name: "Opened revision" });
     await expect(heading).toBeFocused();
     expect(openRequests).toBe(1);
@@ -321,40 +326,40 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     console.log("Browser download and terminal export match exactly for pub-a2.");
 
     await owner.getByRole("button", { name: "Revoke Reader B grant" }).click();
-    await expect(owner.getByRole("status")).toContainText("Revoked Reader B's note-a@r2 grant");
+    await expect(notebookStatus(owner)).toContainText("Revoked Reader B's note-a@r2 grant");
     const staleExport = reader.waitForResponse((response) => response.url().endsWith("/export"));
     await reader.getByRole("button", { name: "Export revision as JSON" }).click();
     expect((await staleExport).status()).toBe(409);
-    await expect(reader.getByRole("status")).toHaveText("Export refused. Search again to check current access.");
+    await expect(notebookStatus(reader)).toHaveText("Export refused. Search again to check current access.");
     const staleOpen = reader.waitForResponse((response) => response.url().endsWith("/open"));
     await openButton.focus();
     await reader.keyboard.press("Enter");
     expect((await staleOpen).status()).toBe(409);
-    await expect(reader.getByRole("status")).toContainText("Search again");
+    await expect(notebookStatus(reader)).toContainText("Search again");
     await expect(reader.locator("#text")).toBeEmpty();
     const deniedTree = await reader.locator("body").ariaSnapshot();
     expect(deniedTree).not.toContain("The orchard ledger records spring grafts.");
     expect(deniedTree).not.toContain("note-b");
     expect(openRequests).toBe(2);
     await search(reader, "orchard");
-    await expect(reader.getByRole("status")).toHaveText("No matching notes.");
+    await expect(notebookStatus(reader)).toHaveText("No matching notes.");
 
     const port = service.port;
     await stopRevocationService(service);
     service = await startRevocationService(statePath, port);
     await owner.reload();
-    await expect(owner.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(notebookStatus(owner)).toContainText("Reader A ID session active");
     await owner.getByRole("button", { name: "Create Reader A sample notes" }).click();
-    await expect(owner.getByRole("status")).toContainText("note-a@r2 and note-b@r1");
+    await expect(notebookStatus(owner)).toContainText("note-a@r2 and note-b@r1");
     await search(owner, "orchard");
     await expect(owner.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
 
     await reader.reload();
-    await expect(reader.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(notebookStatus(reader)).toContainText("Reader A ID session active");
     await reader.getByLabel("ID session").selectOption("reader-b");
-    await expect(reader.getByRole("status")).toContainText("Reader B session active");
+    await expect(notebookStatus(reader)).toContainText("Reader B session active");
     await search(reader, "orchard");
-    await expect(reader.getByRole("status")).toHaveText("No matching notes.");
+    await expect(notebookStatus(reader)).toHaveText("No matching notes.");
 
     mkdirSync(dirname(receiptPath!), { recursive: true });
     writeFileSync(
@@ -421,7 +426,7 @@ test("identical Unicode text keeps each permitted publication in both hosts", as
       { source_id: "note-b", revision_id: "r1", publication: "pub-b1" },
     ];
     await page.goto(new URL("/atlas-notes", service.url).href);
-    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(notebookStatus(page)).toContainText("Reader A ID session active");
     expect(terminal("publish\ngrant")).toContain("Granted Reader B");
     await search(page, "orchard");
     await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
@@ -447,7 +452,7 @@ test("identical Unicode text keeps each permitted publication in both hosts", as
       });
     }
     await page.getByLabel("ID session").selectOption("reader-b");
-    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await expect(notebookStatus(page)).toContainText("Reader B session active");
     await search(page, "orchard");
     await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
     await inspectFirst(page);
@@ -465,9 +470,9 @@ test("identical Unicode text keeps each permitted publication in both hosts", as
     service = await startRevocationService(state, 0, script);
     expect(terminal("publish\nreader b\nsearch orchard\nopen 1")).toContain("Opened: note-a @ r2");
     await page.goto(new URL("/atlas-notes", service.url).href);
-    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(notebookStatus(page)).toContainText("Reader A ID session active");
     await page.getByLabel("ID session").selectOption("reader-b");
-    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await expect(notebookStatus(page)).toContainText("Reader B session active");
     await search(page, "orchard");
     await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
   } finally {
@@ -494,28 +499,28 @@ test("author across both hosts, replace a shared revision and reopen the local n
   };
   const ready = async () => {
     await page.goto(new URL("/atlas-notes", service.url).href);
-    await expect(page.getByRole("status")).toContainText("Write a note or search this local notebook.");
+    await expect(notebookStatus(page)).toContainText("Write a note or search this local notebook.");
     await expect(page.getByRole("button", { name: "Create Reader A sample notes" })).toBeHidden();
   };
   const switchToReader = async () => {
     await page.getByLabel("ID session").selectOption("reader-b");
-    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await expect(notebookStatus(page)).toContainText("Reader B session active");
     await expect(page.getByRole("button", { name: "Publish revision" })).toBeHidden();
   };
   try {
     await ready();
     await page.getByLabel("New revision").fill("界".repeat(342));
     await page.getByRole("button", { name: "Publish revision" }).click();
-    await expect(page.getByRole("status")).toContainText("at most 1,024 UTF-8 bytes");
+    await expect(notebookStatus(page)).toContainText("at most 1,024 UTF-8 bytes");
     await page.getByLabel("New revision").fill("Lantern café — 東京");
     await page.getByRole("button", { name: "Publish revision" }).click();
-    await expect(page.getByRole("status")).toContainText("Published note-a@r1");
+    await expect(notebookStatus(page)).toContainText("Published note-a@r1");
     const owner = terminal("publish b Lantern owner only\nsearch lantern\nopen 1\nopen 2");
     expect(owner).toContain("Created note-b@r1");
     expect(owner).toContain("Lantern café — 東京");
     expect(owner).toContain("Lantern owner only");
     await page.getByRole("button", { name: "Grant current Note A to Reader B" }).click();
-    await expect(page.getByRole("status")).toContainText("Granted Reader B access to note-a@r1");
+    await expect(notebookStatus(page)).toContainText("Granted Reader B access to note-a@r1");
     await switchToReader();
     await search(page, "lantern");
     await expect(page.locator("summary")).toHaveText(["note-a · r1"]);
@@ -527,7 +532,7 @@ test("author across both hosts, replace a shared revision and reopen the local n
     await page.getByRole("button", { name: "Open exact revision" }).click();
     expect((await stale).status()).toBe(409);
     await search(page, "lantern");
-    await expect(page.getByRole("status")).toHaveText("No matching notes.");
+    await expect(notebookStatus(page)).toHaveText("No matching notes.");
     expect(terminal("grant")).toContain("Granted Reader B access to note-a@r2");
     await search(page, "lantern");
     await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
@@ -547,14 +552,14 @@ test("author across both hosts, replace a shared revision and reopen the local n
       text: "Lantern changed",
     });
     await page.getByRole("button", { name: "Revoke Reader B grant" }).click();
-    await expect(page.getByRole("status")).toContainText("Revoked Reader B's note-a@r2");
+    await expect(notebookStatus(page)).toContainText("Revoked Reader B's note-a@r2");
     expect(terminal("reader b\nsearch lantern")).toContain("No matches.");
     await stopRevocationService(service);
     service = await start();
     await ready();
     await switchToReader();
     await search(page, "lantern");
-    await expect(page.getByRole("status")).toHaveText("No matching notes.");
+    await expect(notebookStatus(page)).toHaveText("No matching notes.");
     console.log("PASS two authored notes, replacement, regrant, reopen and persisted revocation");
   } finally {
     await stopRevocationService(service);
@@ -580,7 +585,7 @@ test("reader-scoped quote round trips between the browser and terminal", async (
     const note = "Orchard 🍎 café and cafe\u0301 share a table";
     expect(terminal("publish a " + note)).toContain("Created note-a@r1");
     await page.goto(service.url + "/atlas-notes");
-    const status = page.getByRole("status");
+    const status = notebookStatus(page);
     await expect(status).toContainText("Reader A ID session active");
     await search(page, "orchard");
     await inspectFirst(page);
@@ -667,9 +672,9 @@ test("terminal passage becomes one reader-scoped card through a fresh browser an
   try {
     terminal("publish a " + note + "\npublish b " + note + "\ngrant");
     await page.goto(service.url + "/atlas-notes");
-    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(notebookStatus(page)).toContainText("Reader A ID session active");
     await reader.selectOption("reader-b");
-    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await expect(notebookStatus(page)).toContainText("Reader B session active");
     const cancelled = create();
     await open(cancelled);
     const reviewTitle = page.getByRole("heading", { name: "Review before saving" });
@@ -716,7 +721,7 @@ test("terminal passage becomes one reader-scoped card through a fresh browser an
     await reader.selectOption("reader-a");
     await expect(page.locator("#answer")).toHaveText("");
     await expect(page.locator("#card-list li")).toHaveCount(0);
-    await expect(page.getByRole("status")).toContainText("Reader A session active");
+    await expect(notebookStatus(page)).toContainText("Reader A session active");
     await list.click();
     await expect(message).toContainText("0 saved");
     await stopRevocationService(service);

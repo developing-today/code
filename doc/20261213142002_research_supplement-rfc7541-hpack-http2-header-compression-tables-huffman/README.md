@@ -41,8 +41,8 @@ This supplement synthesizes the HTTP/2 header compression wire format, indexing 
 ## 5. Sources
 
 - [RFC 7541: HPACK -- Header Compression for HTTP/2](https://httpwg.org/specs/rfc7541.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Cross-origin compression oracle (CRIME-style leak) | Indexing sensitive headers (`Authorization`, `Cookie`) alongside attacker-controlled headers in the dynamic table | Encode sensitive headers using RFC 7541 Section 6.2.3 **Never Indexed** literals (`0001xxxx`) |
-| Unbounded decoder memory exhaustion (HPACK bomb) | Accepting arbitrary dynamic table growth or repeated small-index expansions | Enforce `SETTINGS_HEADER_TABLE_SIZE` bounds with 32-octet per-entry accounting and cap decoded header list size (`SETTINGS_MAX_HEADER_LIST_SIZE`) |
-| Stream desynchronization / decoding error | Processing HTTP/2 header blocks out of connection order | Decode HPACK header blocks strictly in wire arrival order across the single connection-scoped dynamic table |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Cross-origin compression oracle (CRIME-style leak) | Indexing sensitive headers (`Authorization`, `Cookie`) alongside attacker-controlled headers in the dynamic table | Encode sensitive headers using RFC 7541 Section 6.2.3 **Never Indexed** literals (`0001xxxx`) |
+  | Unbounded decoder memory exhaustion (HPACK bomb) | Accepting arbitrary dynamic table growth or repeated small-index expansions | Enforce `SETTINGS_HEADER_TABLE_SIZE` bounds with 32-octet per-entry accounting and cap decoded header list size (`SETTINGS_MAX_HEADER_LIST_SIZE`) |
+  | Stream desynchronization / decoding error | Processing HTTP/2 header blocks out of connection order | Decode HPACK header blocks strictly in wire arrival order across the single connection-scoped dynamic table |

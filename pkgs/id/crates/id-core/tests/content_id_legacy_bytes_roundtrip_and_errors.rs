@@ -1,3 +1,9 @@
+//! ABI boundary note: pure Rust unit tests for `id_core::content_id` legacy
+//! 32-byte digest round-trip and length-validation errors. Exports no FFI
+//! symbols or Roc host shims; host ABI contracts live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::content_id::{parse_legacy_bytes, raw_content_id, to_legacy_bytes};

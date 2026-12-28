@@ -51,8 +51,8 @@ When a `RestartAllContainers` action fires, kubelet restarts the Pod in place ra
 
 - **Distroless Shutdown Hygiene**: Prefer `lifecycle.preStop.sleep` (with `seconds: 0` overrides where disabled) over `exec: ["sleep", "..."]` so minimal images do not need a shell or coreutils.
 - **Avoid Mixing `RestartAllContainers` with Stateful Flush Expectations**: Because `RestartAllContainers` skips `preStop` hooks and `terminationGracePeriodSeconds`, ensure workloads using it tolerate abrupt termination or flush checkpoints before exiting with the trigger exit code.
-| Handler Type | Mechanism | Key Semantics & Evolution |
-| --- | --- | --- |
-| `exec` | Runs a command inside the container's cgroups and namespaces | Consumes container CPU/memory quota; requires a binary inside distroless/minimal images. |
-| `httpGet` | Issues an HTTP request to a container endpoint | Single-delivery best effort (at-least-once if kubelet restarts mid-hook). |
-| `sleep` | Kubelet-managed pause (`time.Sleep`) with no in-container binary | Enabled by default since v1.30; `PodLifecycleSleepActionAllowZero` graduated to Beta (enabled by default) in v1.33, allowing `seconds: 0` as a clean no-op override in Helm/Kustomize overlays. |
+  | Handler Type | Mechanism | Key Semantics & Evolution |
+  | --- | --- | --- |
+  | `exec` | Runs a command inside the container's cgroups and namespaces | Consumes container CPU/memory quota; requires a binary inside distroless/minimal images. |
+  | `httpGet` | Issues an HTTP request to a container endpoint | Single-delivery best effort (at-least-once if kubelet restarts mid-hook). |
+  | `sleep` | Kubelet-managed pause (`time.Sleep`) with no in-container binary | Enabled by default since v1.30; `PodLifecycleSleepActionAllowZero` graduated to Beta (enabled by default) in v1.33, allowing `seconds: 0` as a clean no-op override in Helm/Kustomize overlays. |

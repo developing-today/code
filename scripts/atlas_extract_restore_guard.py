@@ -26,9 +26,14 @@ def check(record: dict) -> list[str]:
             findings.append(f"corpus {name} has no recorded restore drill")
         if corpus.get("stripped_for_space"):
             findings.append(f"corpus {name} stripped data to save space")
-        before, after = corpus.get("occurrences_before"), corpus.get("occurrences_after_restore")
+        before, after = (
+            corpus.get("occurrences_before"),
+            corpus.get("occurrences_after_restore"),
+        )
         if before is not None and after is not None and after < before:
-            findings.append(f"corpus {name} lost occurrences on restore: {before}->{after}")
+            findings.append(
+                f"corpus {name} lost occurrences on restore: {before}->{after}"
+            )
     res = record.get("vector_resolution") or {}
     if res.get("multi_db") and not res.get("tie_break_named"):
         findings.append("multi-DB vector resolution has no named tie-break")
@@ -41,14 +46,23 @@ def check(record: dict) -> list[str]:
 
 def _self_check() -> None:
     ok = {
-        "corpora": [{
-            "name": "notes", "backup": True, "plain_extract": True,
-            "extract": "cas:abc", "extract_hash_verified": True,
-            "restore_drill_at": "2026-12-24", "occurrences_before": 10,
-            "occurrences_after_restore": 10,
-        }],
-        "vector_resolution": {"multi_db": True, "tie_break_named": True,
-                              "deterministic": True},
+        "corpora": [
+            {
+                "name": "notes",
+                "backup": True,
+                "plain_extract": True,
+                "extract": "cas:abc",
+                "extract_hash_verified": True,
+                "restore_drill_at": "2026-12-24",
+                "occurrences_before": 10,
+                "occurrences_after_restore": 10,
+            }
+        ],
+        "vector_resolution": {
+            "multi_db": True,
+            "tie_break_named": True,
+            "deterministic": True,
+        },
     }
     assert check(ok) == [], check(ok)
     print("atlas_extract_restore_guard self-check ok")

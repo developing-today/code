@@ -12,8 +12,8 @@ lands before chat surface and decision variant; the epic never
 closes on subtask completion alone.
 """
 
-SCOPES = ("section", "page", "pm-stack", "generic-agent",
-          "specialized-variant")
+SCOPES = ("section", "page", "pm-stack", "generic-agent", "specialized-variant")
+
 
 def evaluate(snap):
     f = []
@@ -27,8 +27,7 @@ def evaluate(snap):
         f.append("async-without-checkable-id")
     if snap.get("second_queue_invented"):
         f.append("second-queue-invented")
-    if snap.get("decision_variant") and not snap.get(
-            "not_confident_allowed"):
+    if snap.get("decision_variant") and not snap.get("not_confident_allowed"):
         f.append("decision-variant-without-not-confident")
     if not snap.get("defaults_overridable"):
         f.append("chat-defaults-not-overridable")
@@ -38,18 +37,24 @@ def evaluate(snap):
         f.append("epic-closed-on-subtask-completion")
     return f
 
+
 def _self_check():
-    ok = {"widget_scopes": list(SCOPES), "target_selector": True,
-          "async": True, "checkable_id": True,
-          "second_queue_invented": False,
-          "decision_variant": True, "not_confident_allowed": True,
-          "defaults_overridable": True,
-          "chat_or_decision_before_core": False,
-          "epic_closed_on_subtasks": False}
+    ok = {
+        "widget_scopes": list(SCOPES),
+        "target_selector": True,
+        "async": True,
+        "checkable_id": True,
+        "second_queue_invented": False,
+        "decision_variant": True,
+        "not_confident_allowed": True,
+        "defaults_overridable": True,
+        "chat_or_decision_before_core": False,
+        "epic_closed_on_subtasks": False,
+    }
     assert evaluate(ok) == []
-    assert "second-queue-invented" in evaluate(
-        dict(ok, second_queue_invented=True))
+    assert "second-queue-invented" in evaluate(dict(ok, second_queue_invented=True))
     print("pm_prompt_surface_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

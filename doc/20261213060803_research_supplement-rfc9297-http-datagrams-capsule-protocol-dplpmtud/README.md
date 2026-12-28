@@ -40,8 +40,8 @@ This supplement synthesizes [RFC 9297: HTTP Datagrams and the Capsule Protocol](
 
 - [RFC 9297: HTTP Datagrams and the Capsule Protocol -- RFC Editor](https://www.rfc-editor.org/info/rfc9297/)
 - [RFCs about MASQUE -- RFC Editor](https://www.rfc-editor.org/subjects/masque/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Broken end-to-end PMTU discovery (DPLPMTUD) | Proxy falls back to `DATAGRAM` Capsules whenever a QUIC `DATAGRAM` exceeds next-hop PMTU | Drop oversized QUIC `DATAGRAM` frames on datagram-capable hops rather than silently wrapping them in Capsules |
-| Proxy memory exhaustion / OOM | Buffering arbitrarily large `DATAGRAM` Capsules (varint length up to `2^62 - 1`) before validation | Enforce strict per-extension maximum datagram payload sizes and discard oversized capsules without buffering |
-| Accidental re-encoding of opaque streams | Intermediary translates capsules without verifying `Capsule-Protocol` header or known upgrade token | Re-encode between QUIC `DATAGRAM` frames and `DATAGRAM` Capsules only after confirming Capsule Protocol negotiation |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Broken end-to-end PMTU discovery (DPLPMTUD) | Proxy falls back to `DATAGRAM` Capsules whenever a QUIC `DATAGRAM` exceeds next-hop PMTU | Drop oversized QUIC `DATAGRAM` frames on datagram-capable hops rather than silently wrapping them in Capsules |
+  | Proxy memory exhaustion / OOM | Buffering arbitrarily large `DATAGRAM` Capsules (varint length up to `2^62 - 1`) before validation | Enforce strict per-extension maximum datagram payload sizes and discard oversized capsules without buffering |
+  | Accidental re-encoding of opaque streams | Intermediary translates capsules without verifying `Capsule-Protocol` header or known upgrade token | Re-encode between QUIC `DATAGRAM` frames and `DATAGRAM` Capsules only after confirming Capsule Protocol negotiation |

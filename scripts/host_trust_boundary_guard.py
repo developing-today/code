@@ -10,8 +10,10 @@ surface and operator surface are distinct; migration recovery
 restores sealed state only to the replacement host.  Pure
 decision core; the spike stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
+
 
 @dataclass(frozen=True)
 class Hire:
@@ -25,31 +27,48 @@ class Hire:
     sealed_state_restored_only_to_replacement: bool = True
     chargeable_hosting_decided: bool = True
 
+
 def validate(hires) -> list:
     findings = []
     for h in hires:
         if not h.listed_in_registry:
-            findings.append(f"{h.hire_id}: agent program must be listed in the registry before hiring")
+            findings.append(
+                f"{h.hire_id}: agent program must be listed in the registry before hiring"
+            )
         if not h.hired_from_separate_host:
-            findings.append(f"{h.hire_id}: spike hires from a separate host into the shared world")
+            findings.append(
+                f"{h.hire_id}: spike hires from a separate host into the shared world"
+            )
         if h.sealed_state_plaintext_on_operator_surface:
-            findings.append(f"{h.hire_id}: sealed state never appears in plaintext on the operator surface")
+            findings.append(
+                f"{h.hire_id}: sealed state never appears in plaintext on the operator surface"
+            )
         if not h.operator_and_owner_surfaces_distinct:
             findings.append(f"{h.hire_id}: operator and owner surfaces are distinct")
         if not h.drained_before_replacement:
-            findings.append(f"{h.hire_id}: incumbent is drained before replacement mid-work")
+            findings.append(
+                f"{h.hire_id}: incumbent is drained before replacement mid-work"
+            )
         if not h.audit_continuity_recorded:
-            findings.append(f"{h.hire_id}: audit log shows continuity of who did what across the drain")
+            findings.append(
+                f"{h.hire_id}: audit log shows continuity of who did what across the drain"
+            )
         if not h.sealed_state_restored_only_to_replacement:
-            findings.append(f"{h.hire_id}: migration recovery restores sealed state only to the replacement host")
+            findings.append(
+                f"{h.hire_id}: migration recovery restores sealed state only to the replacement host"
+            )
         if not h.chargeable_hosting_decided:
-            findings.append(f"{h.hire_id}: hosting-as-chargeable-resource question must be decided, not assumed")
+            findings.append(
+                f"{h.hire_id}: hosting-as-chargeable-resource question must be decided, not assumed"
+            )
     return findings
+
 
 def _self_check() -> None:
     assert validate([Hire("h1")]) == []
     assert validate([Hire("h2", listed_in_registry=False)])
     print("host_trust_boundary_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

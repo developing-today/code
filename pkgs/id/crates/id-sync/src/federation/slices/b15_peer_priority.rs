@@ -432,13 +432,13 @@ mod tests {
         assert_eq!(search.remaining_remotes(), 2);
         assert!(!search.is_stopped());
 
-        search.record_local(Answer::NotFound).unwrap();
-        assert_eq!(search.next(10).unwrap(), Next::Ask("peer-a".to_owned()));
+        assert_eq!(search.record_local(Answer::NotFound), Ok(()));
+        assert_eq!(search.next(10), Ok(Next::Ask("peer-a".to_owned())));
         assert_eq!(search.remaining_remotes(), 1);
         assert!(search.outcome().has_gaps());
 
-        search.record_remote("peer-a", Answer::NotFound).unwrap();
-        assert_eq!(search.next(100).unwrap(), Next::Stop(StopReason::Deadline));
+        assert_eq!(search.record_remote("peer-a", Answer::NotFound), Ok(()));
+        assert_eq!(search.next(100), Ok(Next::Stop(StopReason::Deadline)));
         assert!(search.is_stopped());
         let outcome = search.outcome();
         assert!(outcome.is_stopped());

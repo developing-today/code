@@ -438,10 +438,7 @@ pub fn select_rollback_target(
                 seen.insert(&c.version_id, (c.generation, &c.sha, &c.bindings));
             }
             Some(&(prev_gen, prev_sha, prev_bindings)) => {
-                if prev_gen != c.generation
-                    || prev_sha != &c.sha
-                    || prev_bindings != &c.bindings
-                {
+                if prev_gen != c.generation || prev_sha != &c.sha || prev_bindings != &c.bindings {
                     disqualified.insert(&c.version_id);
                 }
             }

@@ -55,9 +55,9 @@ breaking downstream feature unification.
 
 - The Cargo Book -- Features (`dep:`, optional dependencies, default features):
   https://doc.rust-lang.org/cargo/reference/features.html
-| Syntax in `[features]` | Behavior | Public Feature Surface |
-| --- | --- | --- |
-| *(omitted for `foo = { optional = true }`)* | Cargo implicitly synthesizes `foo = ["dep:foo"]` | `foo` is exposed as a public feature (`cfg(feature = "foo")`) |
-| `avif = ["dep:ravif", "dep:rgb"]` | Referencing an optional dependency with `dep:` anywhere in `[features]` **disables** its implicit feature | Only `avif` is public; `ravif` and `rgb` are hidden internal details |
-| `foo = ["dep:foo", "other"]` | Explicitly keeps `foo` as a public feature while attaching extra feature activations | `foo` remains public with explicit semantics |
-  additively across the dependency graph, if *any* crate in the graph omits
+  | Syntax in `[features]` | Behavior | Public Feature Surface |
+  | --- | --- | --- |
+  | _(omitted for `foo = { optional = true }`)_ | Cargo implicitly synthesizes `foo = ["dep:foo"]` | `foo` is exposed as a public feature (`cfg(feature = "foo")`) |
+  | `avif = ["dep:ravif", "dep:rgb"]` | Referencing an optional dependency with `dep:` anywhere in `[features]` **disables** its implicit feature | Only `avif` is public; `ravif` and `rgb` are hidden internal details |
+  | `foo = ["dep:foo", "other"]` | Explicitly keeps `foo` as a public feature while attaching extra feature activations | `foo` remains public with explicit semantics |
+  additively across the dependency graph, if _any_ crate in the graph omits

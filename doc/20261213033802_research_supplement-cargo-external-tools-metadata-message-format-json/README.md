@@ -49,9 +49,9 @@ Passing `--message-format=json` to Cargo build/check/test invocations emits newl
 
 - [External Tools -- The Cargo Book](https://doc.rust-lang.org/cargo/reference/external-tools.html)
 - [The Manifest Format -- The Cargo Book](https://doc.rust-lang.org/cargo/reference/manifest.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent schema breakage on Cargo upgrades | Calling `cargo metadata` without `--format-version` | Always pass `--format-version 1` explicitly |
-| JSON parser crashes during `cargo check`/`run` | Proc-macros or user binaries write plain text to `stdout` | Filter `stdout` lines and parse only lines starting with `{` |
-| Brittle builds and version skew in custom subcommands | Linking the `cargo` crate directly instead of shelling out | Invoke the binary at `$CARGO` and consume `cargo metadata` / `--message-format=json` |
-| Cargo unused-key warnings for tool config | Placing custom keys at top level of `Cargo.toml` | Namespace tool settings under `[package.metadata.<tool>]` or `[workspace.metadata.<tool>]` |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent schema breakage on Cargo upgrades | Calling `cargo metadata` without `--format-version` | Always pass `--format-version 1` explicitly |
+  | JSON parser crashes during `cargo check`/`run` | Proc-macros or user binaries write plain text to `stdout` | Filter `stdout` lines and parse only lines starting with `{` |
+  | Brittle builds and version skew in custom subcommands | Linking the `cargo` crate directly instead of shelling out | Invoke the binary at `$CARGO` and consume `cargo metadata` / `--message-format=json` |
+  | Cargo unused-key warnings for tool config | Placing custom keys at top level of `Cargo.toml` | Namespace tool settings under `[package.metadata.<tool>]` or `[workspace.metadata.<tool>]` |

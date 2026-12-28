@@ -13,6 +13,11 @@
 //!
 //! Oracle: p2panda-core's Hash (BLAKE3) and chain::decode /
 //! EventStore::ingest_batch — the native implementation itself.
+//!
+//! ABI.md drift audit (Run 84): pure Rust cross-language fixture suite for the
+//! hosted signed-object bridge; exposes no FFI/ABI symbols or Roc host shims
+//! and introduces no drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

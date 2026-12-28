@@ -41,17 +41,17 @@ releases `pm-console-android-v<code>` plus the fixed address
   app holds no fleet credentials; the door's credentials stay in the
   Worker.
 - **Emulator check**: `.github/workflows/pm-console-search-emulator-check.yml`
-  + `pm-stack/console/android/emulator_search_check.py`, the #30686
-  device-path proof carried to this app.
+  - `pm-stack/console/android/emulator_search_check.py`, the #30686
+    device-path proof carried to this app.
 
 ## Verification
 
-| check | result |
-| --- | --- |
-| Seat replay of the app-exact request (vaulted token; its sha256 is the door's recorded gate key `fe61c885…`) | 200 in 3.4 s; groups Atlas (live) 8, Atlas Ledger 8, Drive 0, GitHub 16, ID graph + Fleet queue `not_wired` |
+| check                                                                                                                                                    | result                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Seat replay of the app-exact request (vaulted token; its sha256 is the door's recorded gate key `fe61c885…`)                                             | 200 in 3.4 s; groups Atlas (live) 8, Atlas Ledger 8, Drive 0, GitHub 16, ID graph + Fleet queue `not_wired`                                                                                                                                                                                                                                                         |
 | Branch build proof — `pm-console-android-offline` on the PR branch, run [51675934999](https://github.com/developing-today/code/actions/runs/51675934999) | **success**: the integrated app builds, its unit tests pass, the APK installs on an emulator and the app is driven. (The first branch run, [51675530898](https://github.com/developing-today/code/actions/runs/51675530898), caught a real port bug — `JSONException` is checked in Java where Kotlin never declared it — fixed with `optJSONObject` before merge.) |
-| Release build — `pm-console-android` on main, run [51676815865](https://github.com/developing-today/code/actions/runs/51676815865) | build + sign **green**; the signed artifact carries `SearchActivity` in its dex, the door URL in its resources, and the real token (not the build placeholder) |
-| Emulator search check on main, run [51678148929](https://github.com/developing-today/code/actions/runs/51678148929) | **SUCCESS** — the driver opened the main app's search, typed `provider quota registry`, tapped Search, and printed `SEARCH RENDERED RESULTS`; UI dumps + screenshot are the run's `pm-console-search-emulator-evidence` artifact |
+| Release build — `pm-console-android` on main, run [51676815865](https://github.com/developing-today/code/actions/runs/51676815865)                       | build + sign **green**; the signed artifact carries `SearchActivity` in its dex, the door URL in its resources, and the real token (not the build placeholder)                                                                                                                                                                                                      |
+| Emulator search check on main, run [51678148929](https://github.com/developing-today/code/actions/runs/51678148929)                                      | **SUCCESS** — the driver opened the main app's search, typed `provider quota registry`, tapped Search, and printed `SEARCH RENDERED RESULTS`; UI dumps + screenshot are the run's `pm-console-search-emulator-evidence` artifact                                                                                                                                    |
 
 (The evidence artifact's exact result-count text was not read back
 from the seat — the GitHub API rate limit intervened at read time.
@@ -71,7 +71,7 @@ returned 32 results across the four wired groups.)
   holds the same build.
 - **One deviation, recorded**: the release workflow's own Release
   step failed twice with `HTTP 403: Resource not accessible by
-  integration` on release creation — the same step was green on
+integration` on release creation — the same step was green on
   2026-12-16 with unchanged workflow permissions, so the workflow
   token's effective rights changed outside the workflow. Filed as
   #30959. The build was shipped by running the app's own

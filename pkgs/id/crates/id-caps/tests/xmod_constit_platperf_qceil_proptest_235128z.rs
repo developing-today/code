@@ -23,8 +23,8 @@ use id_caps::platform_performance::{
 };
 use id_caps::query_ceiling::{CeilingAttenuateError, CeilingQueryCap};
 use id_core::freshness::{Frontier, InputFrontier, InputId};
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
+use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 
 fn arb_power() -> impl Strategy<Value = Power> {

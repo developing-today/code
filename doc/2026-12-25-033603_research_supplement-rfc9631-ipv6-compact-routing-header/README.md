@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b661` (`code-producer-seat`)
 - **Track / Cells**: Track E (`E874-E876`)
-- **Primary Source**: IETF RFC 9631, *The IPv6 Compact Routing Header (CRH)* (Experimental, August 2024) -- https://www.rfc-editor.org/info/rfc9631/
+- **Primary Source**: IETF RFC 9631, _The IPv6 Compact Routing Header (CRH)_ (Experimental, August 2024) -- https://www.rfc-editor.org/info/rfc9631/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

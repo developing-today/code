@@ -20,4 +20,5 @@ Array expressions (`[ ArrayElements? ]`) construct fixed-length homogeneous arra
 ## 3. Verification Notes
 
 This supplement is documentation-only (`compiled_by_producer: false`). Landing verification should confirm clean `git am --3way` application, ASCII hygiene, and that the Rust Reference URL resolves.
-- **Primary Source**: The Rust Reference, *Array and index expressions* (`[expr.array]`): <https://doc.rust-lang.org/reference/expressions/array-expr.html>
+
+- **Primary Source**: The Rust Reference, _Array and index expressions_ (`[expr.array]`): <https://doc.rust-lang.org/reference/expressions/array-expr.html>

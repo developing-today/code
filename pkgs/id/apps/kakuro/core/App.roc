@@ -26,8 +26,14 @@ import kit.Panel
 ## - `hint` fills the first empty or disagreeing cell from the puzzle's
 ##   own digits and is counted. Any filling that meets every clue solves
 ##   the puzzle.
-## - `next` deals the next puzzle once one is solved. The tally counts
-##   puzzles solved and hints taken.
+## - `next` deals the next puzzle once one is solved or failed. Later
+##   puzzles allow fewer hints and, from puzzle 3, fewer strikes. A
+##   `check` that names a broken run is a strike; running out of strikes
+##   (or `giveup`) fails the puzzle. `reset` empties the grid but keeps
+##   the hints and strikes already spent. The tally counts puzzles
+##   solved, puzzles failed and hints taken. Snapshots written by the
+##   first version (KAKURO-1) still replay under its original rules:
+##   unlimited hints and checks that never fail the puzzle.
 ## - Views and records show clues, entries and pencil marks, never the
 ##   puzzle's own digits.
 
@@ -45,7 +51,11 @@ Model : {
     marks : List(U64),
     phase : Str,
     solved : U64,
+    failed : U64,
     hints : U64,
+    hints_puzzle : U64,
+    mistakes : U64,
+    rules : U64,
     viewer : Str,
     history : List({ entries : List(U64), marks : List(U64) }),
     moves : List(Str),
@@ -123,7 +133,16 @@ patterns = [
 ]
 
 init : U64 -> Model
-init = |seed| new_match(if seed == 0 { 1 } else { seed % 1000000007 }, "p1")
+init = |seed| new_match(norm_seed(seed), "p1")
+
+## A seed in 1..1000000006, so a dealt match can always be snapshotted
+## and restored (seed 0 and multiples of the modulus used to deal a
+## match whose snapshot restore then refused).
+norm_seed : U64 -> U64
+norm_seed = |seed| {
+    r = seed % 1000000007
+    if r == 0 { 1 } else { r }
+}
 
 new_match : U64, Str -> Model
 new_match = |seed, viewer| {
@@ -139,7 +158,11 @@ new_match = |seed, viewer| {
         marks: [],
         phase: "solve",
         solved: 0,
+        failed: 0,
         hints: 0,
+        hints_puzzle: 0,
+        mistakes: 0,
+        rules: 2,
         viewer: viewer,
         history: [],
         moves: [],
@@ -239,37 +262,83 @@ deal = |model| {
             marks: List.repeat(0, size),
             history: [],
             phase: "solve",
+            hints_puzzle: 0,
+            mistakes: 0,
         },
         "puzzle ${U64.to_str(puzzle)}: ${U64.to_str(grid.height)} by ${U64.to_str(grid.width)}",
     )
-    { ..dealt, last_msg: "DEAL puzzle ${U64.to_str(puzzle)} ${U64.to_str(grid.height)}x${U64.to_str(grid.width)}" }
+    { ..dealt, last_msg: "DEAL puzzle ${U64.to_str(puzzle)} ${U64.to_str(grid.height)}x${U64.to_str(grid.width)} level=${U64.to_str(puzzle)} hints=${U64.to_str(hint_limit(dealt))} strikes=${U64.to_str(strike_limit(dealt))}" }
 }
 
-# --- Command dispatch --------------------------------------------------------
+## Hints allowed on this puzzle: fewer as the puzzles climb.
+hint_limit : Model -> U64
+hint_limit = |model| if model.puzzle <= 1 { 5 } else if model.puzzle == 2 { 4 } else if model.puzzle == 3 { 3 } else { 2 }
 
+## Broken checks allowed on this puzzle before it fails.
+strike_limit : Model -> U64
+strike_limit = |model| if model.puzzle <= 2 { 3 } else { 2 }
+
+hints_left : Model -> U64
+hints_left = |model| if model.hints_puzzle >= hint_limit(model) { 0 } else { hint_limit(model) - model.hints_puzzle }
+
+# --- Command dispatch --------------------------------------------------------
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, arg(cmd.args, 0))
-        "set" => act(model, Str.join_with(List.prepend(cmd.args, "set"), " "))
-        "clear" => act(model, Str.join_with(List.prepend(cmd.args, "clear"), " "))
-        "mark" => act(model, Str.join_with(List.prepend(cmd.args, "mark"), " "))
-        "hint" => act(model, Str.join_with(List.prepend(cmd.args, "hint"), " "))
-        "undo" => act(model, Str.join_with(List.prepend(cmd.args, "undo"), " "))
-        "check" => act(model, Str.join_with(List.prepend(cmd.args, "check"), " "))
-        "next" => act(model, Str.join_with(List.prepend(cmd.args, "next"), " "))
-        "new" => handle_new(model, arg(cmd.args, 0))
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE kakuro" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
-    }
-    if cmd.command == "" { next } else { { ..next, steps: next.steps + 1 } }
+    word = unbracket(cmd.command)
+    args = List.map(cmd.args, unbracket)
+    next =
+        if word == "" {
+            model
+        } else if word == "as" {
+            if List.len(args) == 1 { handle_as(model, lower_str(arg(args, 0))) } else { fail(model, "usage_as_p1_or_spectator") }
+        } else if word == "set" or word == "place" or word == "put" {
+            if List.len(args) == 3 { act(model, Str.join_with(List.prepend(args, "set"), " ")) } else { fail(model, "usage_set_row_col_digit") }
+        } else if word == "clear" or word == "erase" {
+            if List.len(args) == 2 { act(model, Str.join_with(List.prepend(args, "clear"), " ")) } else { fail(model, "usage_clear_row_col") }
+        } else if word == "mark" or word == "pencil" {
+            if List.len(args) == 3 { act(model, Str.join_with(List.prepend(args, "mark"), " ")) } else { fail(model, "usage_mark_row_col_digits") }
+        } else if word == "hint" or word == "check" or word == "undo" {
+            if List.is_empty(args) { act(model, word) } else { fail(model, "usage_${word}_takes_no_args") }
+        } else if word == "reset" or word == "restart" {
+            if List.is_empty(args) { act(model, "reset") } else { fail(model, "usage_reset_takes_no_args") }
+        } else if word == "giveup" or word == "resign" or word == "surrender" or (word == "give" and List.len(args) == 1 and lower_str(arg(args, 0)) == "up") {
+            act(model, "giveup")
+        } else if word == "next" and (List.is_empty(args) or (List.len(args) == 1 and lower_str(arg(args, 0)) == "puzzle")) {
+            act(model, "next")
+        } else if word == "new" and List.len(args) == 1 and lower_str(arg(args, 0)) == "match" {
+            handle_new(model, "1")
+        } else if word == "new" {
+            if List.len(args) == 1 { handle_new(model, arg(args, 0)) } else { fail(model, "usage_new_seed") }
+        } else if word == "help" or word == "?" {
+            { ..model, last_msg: help_text }
+        } else if word == "quit" {
+            { ..model, last_msg: "BYE kakuro" }
+        } else {
+            { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
+        }
+    if word == "" { next } else { { ..next, steps: next.steps + 1 } }
 }
 
+## Button labels typed verbatim: "[Hint]" and "Hint" both drive hint.
+## The command word arrives lowercased from the line parser. A
+## multi-word label splits across words ("[Give Up]" arrives as the
+## command "[give" with the argument "up]"), so a leading "[" and a
+## trailing "]" are stripped independently, from the command and from
+## each argument alike.
+unbracket : Str -> Str
+unbracket = |word| {
+    bytes = Str.to_utf8(word)
+    opened = if List.first(bytes) == Ok(91) { List.drop_first(bytes, 1) } else { bytes }
+    closed = if List.last(opened) == Ok(93) { List.take_first(opened, List.len(opened) - 1) } else { opened }
+    RocText.text_of(closed)
+}
+
+lower_str : Str -> Str
+lower_str = |text| RocText.text_of(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
+
 help_text : Str
-help_text = "COMMANDS: as p1|spectator | set <row> <col> <digit> | clear <row> <col> | mark <row> <col> <digits> | check | hint | undo | next | new <seed> | quit. Rows and columns count from 0 at the top-left clue corner; a clue shows down\\across"
+help_text = "COMMANDS: as p1|spectator | set <row> <col> <digit> (place/put) | clear <row> <col> (erase) | mark <row> <col> <digits> (pencil) | check | hint | undo | reset (restart; keeps hints/strikes spent) | giveup (give up/resign) | next | new <seed> | quit. GOAL: every run sums to its clue with no digit repeated. DANGER: a check naming broken runs is a strike and strikes fail the puzzle; hints are limited per puzzle and undo/reset never refund hints or strikes. Rows and columns count from 0 at the top-left clue corner; a clue shows down\\across"
 
 handle_as : Model, Str -> Model
 handle_as = |model, who| {
@@ -283,10 +352,12 @@ handle_as = |model, who| {
 handle_new : Model, Str -> Model
 handle_new = |model, seed_text| {
     seed = RocText.digits_u64_or(seed_text, 12, 0)
-    if seed == 0 {
+    if model.viewer != "p1" {
+        fail(model, "only_p1_solves")
+    } else if seed == 0 {
         { ..model, last_msg: "ERROR: invalid_seed" }
     } else {
-        fresh = new_match(seed % 1000000007, model.viewer)
+        fresh = new_match(norm_seed(seed), model.viewer)
         { ..fresh, last_msg: "NEW match ${fresh.last_msg}" }
     }
 }
@@ -305,18 +376,20 @@ act = |model, text| {
         fail(model, "match_too_long")
     } else {
         moved = match arg(words, 0) {
-            "set" => do_set(model, arg(words, 1), arg(words, 2), arg(words, 3))
-            "clear" => do_set(model, arg(words, 1), arg(words, 2), "0")
-            "mark" => do_mark(model, arg(words, 1), arg(words, 2), arg(words, 3))
-            "check" => do_check(model)
-            "hint" => do_hint(model)
-            "undo" => do_undo(model)
-            "next" => do_next(model)
+            "set" => if List.len(words) == 4 { do_set(model, arg(words, 1), arg(words, 2), arg(words, 3)) } else { fail(model, "usage_set_row_col_digit") }
+            "clear" => if List.len(words) == 3 { do_set(model, arg(words, 1), arg(words, 2), "clear") } else { fail(model, "usage_clear_row_col") }
+            "mark" => if List.len(words) == 4 { do_mark(model, arg(words, 1), arg(words, 2), arg(words, 3)) } else { fail(model, "usage_mark_row_col_digits") }
+            "check" => if List.len(words) == 1 { do_check(model) } else { fail(model, "usage_check_takes_no_args") }
+            "hint" => if List.len(words) == 1 { do_hint(model) } else { fail(model, "usage_hint_takes_no_args") }
+            "undo" => if List.len(words) == 1 { do_undo(model) } else { fail(model, "usage_undo_takes_no_args") }
+            "reset" => if List.len(words) == 1 { do_reset(model) } else { fail(model, "usage_reset_takes_no_args") }
+            "giveup" => if List.len(words) == 1 { do_giveup(model) } else { fail(model, "usage_giveup_takes_no_args") }
+            "next" => if List.len(words) == 1 { do_next(model) } else { fail(model, "usage_next_takes_no_args") }
             _ => fail(model, "unknown_move")
         }
         if Str.starts_with(moved.last_msg, "ERROR") {
             moved
-        } else if arg(words, 0) == "check" or arg(words, 0) == "next" or arg(words, 0) == "undo" {
+        } else if arg(words, 0) == "check" or arg(words, 0) == "next" or arg(words, 0) == "undo" or arg(words, 0) == "reset" or arg(words, 0) == "giveup" {
             { ..moved, moves: List.append(model.moves, Str.join_with(words, " ")) }
         } else {
             { ..moved, moves: List.append(model.moves, Str.join_with(words, " ")), history: List.append(model.history, { entries: model.entries, marks: model.marks }) }
@@ -329,23 +402,29 @@ cell_at : Model, Str, Str -> U64
 cell_at = |model, row_text, col_text| {
     r = RocText.digits_u64_or(row_text, 12, 999)
     c = RocText.digits_u64_or(col_text, 12, 999)
-    i = r * model.width + c
-    if r < model.height and c < model.width and bool_at(model.white, i) { i } else { 9999 }
+    if r < model.height and c < model.width and bool_at(model.white, r * model.width + c) { r * model.width + c } else { 9999 }
 }
 
 spot : Model, U64 -> Str
 spot = |model, i| "row ${U64.to_str(i / model.width)} col ${U64.to_str(i % model.width)}"
 
+over_error : Model -> Str
+over_error = |model| if model.phase == "failed" { "failed_say_next" } else { "solved_say_next" }
+
 do_set : Model, Str, Str, Str -> Model
 do_set = |model, row_text, col_text, digit_text| {
     i = cell_at(model, row_text, col_text)
-    d = RocText.digits_u64_or(digit_text, 12, 99)
+    d = if digit_text == "clear" { 0 } else { RocText.digits_u64_or(digit_text, 12, 99) }
     if model.phase != "solve" {
-        fail(model, "solved_say_next")
+        fail(model, over_error(model))
     } else if i == 9999 {
         fail(model, "not_a_white_cell")
-    } else if d > 9 {
+    } else if d > 9 or (model.rules >= 2 and d == 0 and digit_text != "clear") {
         fail(model, "digit_1_to_9")
+    } else if model.rules >= 2 and d == 0 and at(model.entries, i) == 0 {
+        fail(model, "cell_already_empty")
+    } else if model.rules >= 2 and d > 0 and at(model.entries, i) == d {
+        fail(model, "already_set")
     } else {
         placed = { ..model, entries: RocList.replace_at(model.entries, i, d), marks: if d > 0 { RocList.replace_at(model.marks, i, 0) } else { model.marks } }
         said = if d == 0 { "CLEAR ${spot(model, i)}" } else { "SET ${spot(model, i)} ${U64.to_str(d)}" }
@@ -359,11 +438,13 @@ do_mark = |model, row_text, col_text, digits_text| {
     i = cell_at(model, row_text, col_text)
     wanted = List.map(Str.to_utf8(digits_text), |b| if b >= 49 and b <= 57 { (b - 48).to_u64() } else { 0 })
     if model.phase != "solve" {
-        fail(model, "solved_say_next")
+        fail(model, over_error(model))
     } else if i == 9999 {
         fail(model, "not_a_white_cell")
     } else if List.is_empty(wanted) or List.any(wanted, |d| d == 0) {
         fail(model, "digits_1_to_9")
+    } else if model.rules >= 2 and List.any(wanted, |d| List.len(List.keep_if(wanted, |x| x == d)) > 1) {
+        fail(model, "duplicate_mark_digit")
     } else if at(model.entries, i) > 0 {
         fail(model, "cell_is_filled")
     } else {
@@ -411,6 +492,8 @@ settle = |model, said| {
     if List.all(model.runs, |run| run_state(model, run) == "right") {
         done = log({ ..model, phase: "solved", solved: model.solved + 1 }, "puzzle ${U64.to_str(model.puzzle)} solved")
         { ..done, last_msg: "${said} SOLVED puzzle ${U64.to_str(model.puzzle)} score=${U64.to_str(score(done))} grade=${grade(done)} say next" }
+    } else if List.all(RocList.indices(List.len(model.white)), |i| !(bool_at(model.white, i)) or at(model.entries, i) > 0) {
+        { ..model, last_msg: "${said} FULL but wrong; check names the broken runs (a broken check is a strike)" }
     } else {
         { ..model, last_msg: said }
     }
@@ -422,31 +505,67 @@ do_check = |model| {
     right = List.len(List.keep_if(states, |s| s == "right"))
     bad = List.keep_if(model.runs, |run| run_state(model, run) == "repeat" or run_state(model, run) == "wrong_sum")
     problems = if List.is_empty(bad) { "no problems" } else { Str.join_with(List.map(bad, |run| "${run_name(model, run)} ${run_state(model, run)}"), "; ") }
-    { ..model, last_msg: "CHECK ${U64.to_str(right)} of ${U64.to_str(List.len(model.runs))} runs right; ${problems}" }
+    base = "CHECK ${U64.to_str(right)} of ${U64.to_str(List.len(model.runs))} runs right; ${problems}"
+    if model.rules >= 2 and model.phase == "solve" and !(List.is_empty(bad)) {
+        strikes = model.mistakes + 1
+        if strikes >= strike_limit(model) {
+            done = log({ ..model, phase: "failed", failed: model.failed + 1, mistakes: strikes }, "puzzle ${U64.to_str(model.puzzle)} failed")
+            { ..done, last_msg: "${base} FAILED puzzle ${U64.to_str(model.puzzle)} strikes=${U64.to_str(strikes)}/${U64.to_str(strike_limit(model))} score=${U64.to_str(score(done))} grade=${grade(done)} say next" }
+        } else {
+            { ..model, mistakes: strikes, last_msg: "${base} strike ${U64.to_str(strikes)} of ${U64.to_str(strike_limit(model))}" }
+        }
+    } else {
+        { ..model, last_msg: base }
+    }
 }
 
 do_hint : Model -> Model
 do_hint = |model| {
     target = List.fold(RocList.indices(List.len(model.white)), 9999, |found, i| if found == 9999 and bool_at(model.white, i) and at(model.entries, i) != at(model.digits, i) { i } else { found })
     if model.phase != "solve" {
-        fail(model, "solved_say_next")
+        fail(model, over_error(model))
+    } else if model.rules >= 2 and model.hints_puzzle >= hint_limit(model) {
+        fail(model, "hint_limit_reached")
     } else if target == 9999 {
         fail(model, "nothing_to_hint")
     } else {
         d = at(model.digits, target)
-        hinted = log({ ..model, entries: RocList.replace_at(model.entries, target, d), marks: RocList.replace_at(model.marks, target, 0), hints: model.hints + 1 }, "hint at ${spot(model, target)}")
-        settle(hinted, "HINT ${spot(model, target)} ${U64.to_str(d)}")
+        hinted = log({ ..model, entries: RocList.replace_at(model.entries, target, d), marks: RocList.replace_at(model.marks, target, 0), hints: model.hints + 1, hints_puzzle: model.hints_puzzle + 1 }, "hint at ${spot(model, target)}")
+        settle(hinted, "HINT ${spot(model, target)} ${U64.to_str(d)} hints_left=${U64.to_str(hints_left(hinted))}")
     }
 }
 
 do_next : Model -> Model
 do_next = |model| if model.phase == "solve" { fail(model, "puzzle_in_progress") } else { deal(model) }
 
+## Empty the grid on the same puzzle; hints and strikes already spent
+## stay spent, so reset cannot refund them.
+do_reset : Model -> Model
+do_reset = |model| {
+    if model.phase != "solve" {
+        fail(model, over_error(model))
+    } else {
+        size = model.width * model.height
+        cleared = log({ ..model, entries: List.repeat(0, size), marks: List.repeat(0, size), history: [] }, "puzzle ${U64.to_str(model.puzzle)} reset")
+        { ..cleared, last_msg: "RESET puzzle ${U64.to_str(model.puzzle)} hints_left=${U64.to_str(hints_left(model))} strikes=${U64.to_str(model.mistakes)}/${U64.to_str(strike_limit(model))}" }
+    }
+}
+
+do_giveup : Model -> Model
+do_giveup = |model| {
+    if model.phase != "solve" {
+        fail(model, over_error(model))
+    } else {
+        done = log({ ..model, phase: "failed", failed: model.failed + 1 }, "puzzle ${U64.to_str(model.puzzle)} failed")
+        { ..done, last_msg: "FAILED puzzle ${U64.to_str(model.puzzle)} gave up score=${U64.to_str(score(done))} grade=${grade(done)} say next" }
+    }
+}
+
 ## Take back the last set, clear, mark or hint (a hint still counts).
 do_undo : Model -> Model
 do_undo = |model| {
     if model.phase != "solve" {
-        fail(model, "solved_say_next")
+        fail(model, over_error(model))
     } else {
         match List.last(model.history) {
             Err(_) => fail(model, "nothing_to_undo")
@@ -459,20 +578,24 @@ do_undo = |model| {
 }
 
 ## Live arcade score: 100 a run full and right, 10 a filled cell, 50 off
-## a run that repeats or sums wrong, 150 off a hint, 500 for the solve.
+## a run that repeats or sums wrong, 150 off a hint taken on this
+## puzzle, 100 off a strike, and a solve bonus that climbs with the
+## puzzle number (500, then 100 more a puzzle).
 score : Model -> U64
 score = |model| {
     states = List.map(model.runs, |run| run_state(model, run))
     right = List.len(List.keep_if(states, |s| s == "right"))
     bad = List.len(List.keep_if(states, |s| s == "repeat" or s == "wrong_sum"))
     filled = List.len(List.keep_if(model.entries, |v| v > 0))
-    gain = right * 100 + filled * 10 + if model.phase == "solved" { 500 } else { 0 }
-    loss = bad * 50 + model.hints * 150
+    gain = right * 100 + filled * 10 + if model.phase == "solved" { 500 + (model.puzzle - 1) * 100 } else { 0 }
+    loss = bad * 50 + model.hints_puzzle * 150 + model.mistakes * 100
     if gain > loss { gain - loss } else { 0 }
 }
 
+## Grade for this puzzle alone, so an early hint does not follow the
+## player into every later puzzle.
 grade : Model -> Str
-grade = |model| if model.hints == 0 { "S" } else if model.hints <= 2 { "A" } else if model.hints <= 5 { "B" } else { "C" }
+grade = |model| if model.phase == "failed" { "F" } else if model.hints_puzzle == 0 and model.mistakes == 0 { "S" } else if model.hints_puzzle <= 2 and model.mistakes <= 1 { "A" } else if model.hints_puzzle <= 5 { "B" } else { "C" }
 
 # --- Projection ----------------------------------------------------------------
 
@@ -511,17 +634,27 @@ pencil_lines = |model| {
 }
 
 tally : Model -> Str
-tally = |model| "solved ${U64.to_str(model.solved)}, hints ${U64.to_str(model.hints)}"
+tally = |model| "solved ${U64.to_str(model.solved)}, failed ${U64.to_str(model.failed)}, hints ${U64.to_str(model.hints)}"
 
 ## The lines anyone may see: clues, entries and pencil marks.
 projection : Model -> List(Str)
 projection = |model| {
-    state = if model.phase == "solved" { "solved; say next for another puzzle" } else { "${U64.to_str(List.len(List.keep_if(RocList.indices(List.len(model.white)), |i| bool_at(model.white, i) and at(model.entries, i) == 0)))} cells to fill" }
-    List.concat(List.concat(List.concat(["puzzle ${U64.to_str(model.puzzle)}: ${state}", "tally: ${tally(model)} score=${U64.to_str(score(model))}"], grid_lines(model)), pencil_lines(model)), ["[Hint] [Check] [Undo] [Next]"])
+    state = if model.phase == "solved" { "solved; say next for another puzzle" } else if model.phase == "failed" { "failed; say next for another puzzle" } else { "${U64.to_str(List.len(List.keep_if(RocList.indices(List.len(model.white)), |i| bool_at(model.white, i) and at(model.entries, i) == 0)))} cells to fill" }
+    danger = if model.rules >= 2 {
+        "DANGER: a check naming broken runs is a strike (${U64.to_str(model.mistakes)}/${U64.to_str(strike_limit(model))}); ${U64.to_str(strike_limit(model))} strikes or giveup fails the puzzle. Hints left ${U64.to_str(hints_left(model))} (150 score each); undo/reset never refund hints or strikes"
+    } else {
+        "DANGER: legacy snapshot rules: hints are unlimited and a broken check never fails this puzzle"
+    }
+    List.concat(List.concat(List.concat([
+        "GOAL: fill every white cell with 1-9 so each run sums to its clue with no digit repeated; solve puzzle ${U64.to_str(model.puzzle)} to advance to a harder one",
+        danger,
+        "puzzle ${U64.to_str(model.puzzle)}: ${state}",
+        "tally: ${tally(model)} score=${U64.to_str(score(model))}",
+    ], grid_lines(model)), pencil_lines(model)), ["[Hint] [Check] [Undo] [Reset] [Give Up] [Next]"])
 }
 
 status_line : Model -> Str
-status_line = |model| "KAKURO viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} phase=${model.phase} solved=${U64.to_str(model.solved)} hints=${U64.to_str(model.hints)} score=${U64.to_str(score(model))}"
+status_line = |model| "KAKURO viewer=${model.viewer} puzzle=${U64.to_str(model.puzzle)} phase=${model.phase} solved=${U64.to_str(model.solved)} failed=${U64.to_str(model.failed)} hints=${U64.to_str(model.hints)} hints_left=${U64.to_str(hints_left(model))} strikes=${U64.to_str(model.mistakes)}/${U64.to_str(strike_limit(model))} score=${U64.to_str(score(model))}"
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -545,6 +678,8 @@ layout = |model, width, height| {
         Ui.action("check", "check", "Check"),
         Ui.action("hint", "hint", "Hint"),
         Ui.action("undo", "undo", "Undo"),
+        Ui.action("reset", "reset", "Reset"),
+        Ui.action("giveup", "giveup", "Give Up"),
         Ui.action("next", "next", "Next puzzle"),
         Ui.action("new", "new 1", "New match"),
         Ui.action("help", "help", "Help"),
@@ -571,7 +706,12 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "entries", value: RocJson.Array(List.map(model.entries, num)) },
     { key: "marks", value: RocJson.Array(List.map(model.marks, num)) },
     { key: "solved", value: num(model.solved) },
+    { key: "failed", value: num(model.failed) },
     { key: "hints", value: num(model.hints) },
+    { key: "hints_puzzle", value: num(model.hints_puzzle) },
+    { key: "hints_left", value: num(hints_left(model)) },
+    { key: "strikes", value: num(model.mistakes) },
+    { key: "strike_limit", value: num(strike_limit(model)) },
     { key: "score", value: num(score(model)) },
     { key: "journal", value: RocJson.from_strings(model.journal) },
     { key: "steps", value: num(model.steps) },
@@ -582,7 +722,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
             { key: "app_id", value: RocJson.String("kakuro") },
             { key: "result_kind", value: RocJson.String("puzzle") },
             { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if model.phase == "solved" { "solved" } else { "in_progress" }) },
+            { key: "outcome", value: RocJson.String(if model.phase == "solved" { "solved" } else if model.phase == "failed" { "failed" } else { "in_progress" }) },
         ]),
     },
 ]), "{}")
@@ -595,7 +735,8 @@ num = |n| RocJson.Number(U64.to_str(n))
 ## is refused.
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "v", value: RocJson.String("KAKURO-1") },
+    { key: "v", value: RocJson.String("KAKURO-2") },
+    { key: "rules", value: num(model.rules) },
     { key: "seed", value: num(model.seed) },
     { key: "moves", value: RocJson.from_strings(model.moves) },
     { key: "viewer", value: RocJson.String(model.viewer) },
@@ -609,8 +750,10 @@ replay = |model, line| if Str.starts_with(model.last_msg, "ERROR") { model } els
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
-    Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "KAKURO-1" {
+    Ok(obj) => {
+        version = RocJson.get_string_or(obj, "v", "")
+        rules = if version == "KAKURO-1" { 1 } else { RocJson.get_u64_or(obj, "rules", 0) }
+        if (version != "KAKURO-1" and version != "KAKURO-2") or (rules != 1 and rules != 2) {
             init(0)
         } else {
             seed = RocJson.get_u64_or(obj, "seed", 0)
@@ -620,7 +763,7 @@ restore = |raw| match RocJson.decode(raw) {
             if seed == 0 or seed >= 1000000007 or List.len(moves) > max_moves or !(List.any(viewers, |v| v == viewer)) {
                 init(0)
             } else {
-                played = List.fold(moves, new_match(seed, "p1"), replay)
+                played = List.fold(moves, { ..new_match(seed, "p1"), rules: rules }, replay)
                 if Str.starts_with(played.last_msg, "ERROR") or List.len(played.moves) != List.len(moves) {
                     init(0)
                 } else {
@@ -628,6 +771,7 @@ restore = |raw| match RocJson.decode(raw) {
                 }
             }
         }
+    }
 }
 
 # --- Small helpers -------------------------------------------------------------
@@ -792,11 +936,19 @@ expect {
     run(blind, solution(m)).phase == "solved"
 }
 
-# Hints alone finish a puzzle.
+# Hints are limited per puzzle, and neither undo nor reset refunds one:
+# hint-spam no longer solves a puzzle for free.
 expect {
     m = init(17)
-    h = run(m, List.repeat("hint", List.len(whites(m))))
-    h.phase == "solved" and h.hints == List.len(whites(m))
+    h = run(m, List.repeat("hint", 5))
+    over = run(h, ["hint"])
+    reset = run(h, ["reset"])
+    h.hints_puzzle == 5 and hints_left(h) == 0 and h.phase == "solve"
+    and over.last_msg == "ERROR: hint_limit_reached" and over.hints == 5
+    and run(h, ["undo", "hint"]).last_msg == "ERROR: hint_limit_reached"
+    and List.all(reset.entries, |v| v == 0) and reset.hints_puzzle == 5
+    and run(reset, ["hint"]).last_msg == "ERROR: hint_limit_reached"
+    and restore(snapshot(h)) == h
 }
 
 # Records and views show clues and entries, never the dealt digits.
@@ -847,6 +999,118 @@ expect {
     and u.entries == m.entries
     and u.hints == 1
     and run(m, ["undo"]).last_msg == "ERROR: nothing_to_undo"
-    and List.any(projection(m), |l| l == "[Hint] [Check] [Undo] [Next]")
+    and List.any(projection(m), |l| l == "[Hint] [Check] [Undo] [Reset] [Give Up] [Next]")
+    and List.any(projection(m), |l| Str.starts_with(l, "GOAL:"))
+    and List.any(projection(m), |l| Str.starts_with(l, "DANGER:"))
     and restore(snapshot(u)) == u
+}
+
+# Win to completion: a clean solve grades S, banks the escalating bonus,
+# and next deals a harder puzzle with fewer hints.
+expect {
+    m = init(29)
+    s = run(m, solution(m))
+    nxt = run(s, ["Next puzzle"])
+    s.phase == "solved" and s.solved == 1 and has_text(s.last_msg, "grade=S")
+    and score(s) > 500 and nxt.puzzle == 2 and nxt.phase == "solve"
+    and hint_limit(nxt) == 4 and hints_left(nxt) == 4 and nxt.mistakes == 0
+    and restore(snapshot(s)) == s and restore(snapshot(nxt)) == nxt
+}
+
+# Lose to completion: three broken checks strike the puzzle out, play
+# stops, and next deals a fresh one with the failure on the tally.
+expect {
+    m = init(31)
+    first = List.first(m.runs) ?? { cells: [], clue: 0, across: Bool.True, sum: 0 }
+    a = at(first.cells, 0)
+    b = at(first.cells, 1)
+    bad = ["set ${rc(m, a)} 3", "set ${rc(m, b)} 3"]
+    one = run(m, List.concat(bad, ["check"]))
+    lost = run(one, ["check", "check"])
+    nxt = run(lost, ["[Next]"])
+    has_text(one.last_msg, "strike 1 of 3") and one.mistakes == 1 and one.phase == "solve"
+    and lost.phase == "failed" and lost.failed == 1 and has_text(lost.last_msg, "FAILED puzzle 1")
+    and has_text(lost.last_msg, "grade=F")
+    and run(lost, ["set ${rc(m, a)} 1"]).last_msg == "ERROR: failed_say_next"
+    and run(lost, ["undo"]).last_msg == "ERROR: failed_say_next"
+    and nxt.puzzle == 2 and nxt.phase == "solve" and nxt.failed == 1 and nxt.mistakes == 0
+    and restore(snapshot(lost)) == lost
+}
+
+# Every declared button label works typed verbatim, brackets and all,
+# as do the multi-word labels; giveup loses and next recovers.
+expect {
+    m = init(37)
+    h = run(m, ["[Hint]"])
+    c = run(h, ["[Check]"])
+    u = run(c, ["[Undo]"])
+    r = run(u, ["[Reset]"])
+    g = run(r, ["[Give Up]"])
+    nxt = run(g, ["[Next]"])
+    h.hints == 1 and Str.starts_with(c.last_msg, "CHECK") and u.entries == m.entries
+    and Str.starts_with(r.last_msg, "RESET") and g.phase == "failed" and g.failed == 1
+    and nxt.puzzle == 2 and nxt.phase == "solve"
+    and run(m, ["Give Up"]).phase == "failed"
+    and run(m, ["resign"]).phase == "failed"
+    and run(m, ["New match"]).seed == 1
+    and restore(snapshot(g)) == g
+}
+
+# Case-insensitive viewers and aliases; a spectator cannot reset the
+# match out from under the solver.
+expect {
+    m = init(41)
+    i = List.first(whites(m)) ?? 0
+    spec = run(m, ["as Spectator"])
+    run(m, ["as P1"]).viewer == "p1" and spec.viewer == "spectator"
+    and run(spec, ["new 5"]).last_msg == "ERROR: only_p1_solves"
+    and run(spec, ["New match"]).last_msg == "ERROR: only_p1_solves"
+    and at(run(m, ["place ${rc(m, i)} 4"]).entries, i) == 4
+    and at(run(m, ["place ${rc(m, i)} 4", "erase ${rc(m, i)}"]).entries, i) == 0
+    and at(run(m, ["pencil ${rc(m, i)} 12"]).marks, i) == bit(1) + bit(2)
+    and run(m, ["restart"]).last_msg == run(m, ["reset"]).last_msg
+}
+
+# Nothing is silently swallowed: extra arguments, redundant fills and
+# duplicate pencil digits are all refused and record no move.
+expect {
+    m = init(43)
+    i = List.first(whites(m)) ?? 0
+    filled = run(m, ["set ${rc(m, i)} 4"])
+    run(m, ["set ${rc(m, i)} 4 extra"]).last_msg == "ERROR: usage_set_row_col_digit"
+    and run(m, ["hint please"]).last_msg == "ERROR: usage_hint_takes_no_args"
+    and run(m, ["check now"]).last_msg == "ERROR: usage_check_takes_no_args"
+    and run(m, ["new 5 6"]).last_msg == "ERROR: usage_new_seed"
+    and run(m, ["as p1 extra"]).last_msg == "ERROR: usage_as_p1_or_spectator"
+    and run(filled, ["set ${rc(m, i)} 4"]).last_msg == "ERROR: already_set"
+    and run(m, ["clear ${rc(m, i)}"]).last_msg == "ERROR: cell_already_empty"
+    and run(m, ["set ${rc(m, i)} 0"]).last_msg == "ERROR: digit_1_to_9"
+    and run(m, ["mark ${rc(m, i)} 11"]).last_msg == "ERROR: duplicate_mark_digit"
+    and run(m, ["set 999999999999 1 5"]).last_msg == "ERROR: not_a_white_cell"
+    and run(m, ["hint please", "set ${rc(m, i)} 4 extra"]).moves == []
+}
+
+# A seed that is a multiple of the modulus still deals a match whose
+# snapshot restores, instead of seed 0, which restore refuses.
+expect {
+    fresh = run(init(3), ["new 1000000007"])
+    fresh.seed == 1 and restore(snapshot(fresh)) == fresh
+    and init(1000000007).seed == 1
+}
+
+# Legacy KAKURO-1 snapshots replay under the original rules: unlimited
+# hints still finish the puzzle and broken checks never fail it. The
+# restored match then round-trips through a KAKURO-2 snapshot.
+expect {
+    m = init(17)
+    hint_moves = Str.join_with(List.repeat("\"hint\"", List.len(whites(m))), ",")
+    legacy = restore("{\"v\":\"KAKURO-1\",\"seed\":17,\"moves\":[${hint_moves}],\"viewer\":\"p1\"}")
+    first = List.first(m.runs) ?? { cells: [], clue: 0, across: Bool.True, sum: 0 }
+    a = at(first.cells, 0)
+    b = at(first.cells, 1)
+    checked = restore("{\"v\":\"KAKURO-1\",\"seed\":17,\"moves\":[\"set ${rc(m, a)} 3\",\"set ${rc(m, b)} 3\",\"check\",\"check\",\"check\"],\"viewer\":\"p1\"}")
+    legacy.rules == 1 and legacy.phase == "solved" and legacy.hints == List.len(whites(m))
+    and checked.phase == "solve" and checked.mistakes == 0
+    and restore(snapshot(legacy)) == legacy
+    and has_text(snapshot(legacy), "KAKURO-2")
 }

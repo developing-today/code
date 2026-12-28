@@ -36,4 +36,4 @@ Each entry under `extensions.headers_setter.headers` supports:
   2. Verify `from_context: X-Scope-OrgID` forwards the incoming header value when `include_metadata: true` is set, and falls back to `default_value` when absent.
   3. Verify `action: insert` does not overwrite an existing header on the outgoing request, while `action: delete` strips it.
   4. Verify config specifying both `value` and `from_context` in one header rule fails validation cleanly.
-- **Primary Source**: OpenTelemetry Collector Contrib, *Headers Setter Extension (`headerssetterextension`)* -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/headerssetterextension
+- **Primary Source**: OpenTelemetry Collector Contrib, _Headers Setter Extension (`headerssetterextension`)_ -- https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/extension/headerssetterextension

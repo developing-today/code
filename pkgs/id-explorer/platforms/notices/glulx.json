@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "glulx",
+  "component": "clean-room-glulx-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://www.eblong.com/zarf/glulx/Glulx-Spec.html",
+  "revision": "original",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room bounded Glulx v2/v3 VM and mediated Glk subset (pkgs/id-explorer/platforms/adapters/glulx.mjs) plus original story fixtures (pkgs/id-explorer/platforms/fixtures/glulx/) implemented from the public Glulx and Glk specifications with zero vendored third-party code or stories.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

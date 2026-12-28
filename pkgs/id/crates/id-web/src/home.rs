@@ -15,6 +15,7 @@ const SYSTEM_KEYS: &[&str] = &["created", "modified", "deleted", "name", "file",
 
 /// A locally available document carrying public global metadata.
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct FeedDocument {
     name: String,
     hash: String,
@@ -24,6 +25,7 @@ pub(super) struct FeedDocument {
 }
 
 #[derive(Debug, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct FeedResponse {
     scope: String,
     popularity_metric: String,
@@ -35,6 +37,7 @@ pub(super) struct FeedResponse {
 
 /// A public tag attached to a locally available document.
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct FeedTag {
     label: String,
     /// Subject is present for recent tags; popular tags aggregate across subjects.
@@ -740,5 +743,40 @@ mod tests {
             assert_eq!(frame["type"], "event");
             assert!(frame.to_string().contains("hello from home"));
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn home_feed_structs_reject_unknown_fields() {
+        let doc_err = serde_json::from_str::<FeedDocument>(
+            r#"{"name":"n","hash":"h","updated_at":1,"tag_count":0,"tags":[],"private":true}"#,
+        )
+        .unwrap_err();
+        assert!(doc_err.to_string().contains("unknown field"));
+
+        let tag_err = serde_json::from_str::<FeedTag>(
+            r#"{"label":"k:v","timestamp":1,"occurrences":1,"extra":true}"#,
+        )
+        .unwrap_err();
+        assert!(tag_err.to_string().contains("unknown field"));
+
+        let resp_err = serde_json::from_str::<FeedResponse>(
+            r#"{
+                "scope":"global",
+                "popularity_metric":"tags",
+                "recent":[],
+                "popular":[],
+                "recent_tags":[],
+                "popular_tags":[],
+                "unexpected":1
+            }"#,
+        )
+        .unwrap_err();
+        assert!(resp_err.to_string().contains("unknown field"));
     }
 }

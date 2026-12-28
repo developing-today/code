@@ -10,8 +10,10 @@ stated, plan cost identical or named, workhorse-class tasks
 only.  Pure decision core; the live A/B stays with the
 umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
+
 
 @dataclass(frozen=True)
 class RungTest:
@@ -29,33 +31,46 @@ class RungTest:
     plan_cost_named: bool = True
     workhorse_class_only: bool = True
 
+
 def validate(tests) -> list:
     findings = []
     for t in tests:
         if not t.via_controlled_test_mechanism:
-            findings.append(f"{t.test_id}: config change only via the controlled-test mechanism (#1342)")
+            findings.append(
+                f"{t.test_id}: config change only via the controlled-test mechanism (#1342)"
+            )
         if not t.via_steward_pr_path:
             findings.append(f"{t.test_id}: seat change lands via the steward PR path")
         if not t.same_door or not t.same_window:
             findings.append(f"{t.test_id}: comparison is same door, same window")
         if not t.both_halves_reported:
-            findings.append(f"{t.test_id}: both window halves reported, not a time-of-window artifact")
+            findings.append(
+                f"{t.test_id}: both window halves reported, not a time-of-window artifact"
+            )
         if t.incumbent_success_pct - t.candidate_success_pct > t.reliability_bound_pct:
-            findings.append(f"{t.test_id}: candidate reliability {t.candidate_success_pct}% is below parity bound vs {t.incumbent_success_pct}%")
+            findings.append(
+                f"{t.test_id}: candidate reliability {t.candidate_success_pct}% is below parity bound vs {t.incumbent_success_pct}%"
+            )
         if t.throughput_ratio <= 1.0:
-            findings.append(f"{t.test_id}: throughput claim needs a measured ratio above 1.0, got {t.throughput_ratio}")
+            findings.append(
+                f"{t.test_id}: throughput claim needs a measured ratio above 1.0, got {t.throughput_ratio}"
+            )
         if not t.intelligence_delta_stated:
-            findings.append(f"{t.test_id}: intelligence delta stated alongside throughput")
+            findings.append(
+                f"{t.test_id}: intelligence delta stated alongside throughput"
+            )
         if not t.plan_cost_named:
             findings.append(f"{t.test_id}: plan cost identical or named")
         if not t.workhorse_class_only:
             findings.append(f"{t.test_id}: test runs on workhorse-class tasks only")
     return findings
 
+
 def _self_check() -> None:
     assert validate([RungTest("t1")]) == []
     assert validate([RungTest("t2", candidate_success_pct=98.0)])
     print("pool_rung_ab_test_guard self-check ok")
+
 
 if __name__ == "__main__":
     _self_check()

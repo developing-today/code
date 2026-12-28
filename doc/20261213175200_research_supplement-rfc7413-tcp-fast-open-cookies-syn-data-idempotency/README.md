@@ -39,8 +39,8 @@ This supplement synthesizes TCP Fast Open (TFO) 0-RTT handshake data delivery, s
 
 - [RFC 7413: TCP Fast Open -- RFC Editor](https://www.rfc-editor.org/info/rfc7413)
 - [RFC 9623: Implementing Interfaces to Transport Services -- RFC Editor](https://www.rfc-editor.org/info/rfc9623/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Duplicate execution of state-mutating RPCs or payments | Sending non-idempotent payloads inside TFO `SYN` early data | Restrict TFO `SYN` payloads strictly to safely replayable data (e.g., TLS `ClientHello` or idempotent reads) |
-| Server SYN-flood / resource amplification via TFO | Skipping TFO cookie validation or allowing unbounded pending TFO connections | Validate server-generated IP-bound TFO cookies and enforce `PendingFastOpenRequests` server caps |
-| Blackholed connections behind broken middleboxes | Retrying `SYN` with TFO option + data indefinitely after no `SYN-ACK` | Fall back to a plain `SYN` without TFO option/data on timeout and cache negative TFO results per destination |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Duplicate execution of state-mutating RPCs or payments | Sending non-idempotent payloads inside TFO `SYN` early data | Restrict TFO `SYN` payloads strictly to safely replayable data (e.g., TLS `ClientHello` or idempotent reads) |
+  | Server SYN-flood / resource amplification via TFO | Skipping TFO cookie validation or allowing unbounded pending TFO connections | Validate server-generated IP-bound TFO cookies and enforce `PendingFastOpenRequests` server caps |
+  | Blackholed connections behind broken middleboxes | Retrying `SYN` with TFO option + data indefinitely after no `SYN-ACK` | Fall back to a plain `SYN` without TFO option/data on timeout and cache negative TFO results per destination |

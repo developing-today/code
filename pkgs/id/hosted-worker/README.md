@@ -11,7 +11,16 @@ Missing service or context configuration fails closed. The local-only
 declarative production deployment uses `wrangler.deploy.toml` and
 `.github/workflows/id-hosted-worker-deploy.yml` (#27686), which provision
 `TENANCY_DB` (applying `tenancy/migrations/0001`–`0005`), US/EU R2 buckets
-(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`), and both
+(`BLOBS_US`, `WORLD_BLOBS_US`, `BLOBS_EU`, `WORLD_BLOBS_EU`),
+`REGISTRY_CACHE_TTL_MS = "30000"` (#29625, #30040, #30203: allowing
+bodyless requests and replayable bodies up to 1 MiB
+(`REGISTRY_REPLAY_BODY_MAX`) to route on a 30 s cached registry row with
+`x-hosted-registry-cached: 1`, while `UserDO` verifies the forwarded
+`x-hosted-registry-stamp` at least every 10 s on reads and 1 s on writes
+(`REGISTRY_WRITE_VERIFY_MAX_AGE_MS`), tenant Workers gate on
+`x-hosted-registry-verified: 1` or query `TenantOpsDO`
+`GET /v1/tenant/registry-stamp`, and `POST /v1/registry/drop` clears the
+cache on rebind), and both
 cron triggers (`23 */6 * * *` for the six-hourly publication GC sweep
 plus holder/meter steps, and `41 * * * *` for hourly holder backfill and
 metering rollup, #29651) while omitting account-entitled bindings
@@ -49,7 +58,9 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   subject. Both the ID and the stub come from the same
   `env.USERS.jurisdiction(jurisdiction)` restricted namespace. There is
   no unrestricted fallback: an unavailable restriction fails closed.
-- `src/user-do.ts` — `UserDO`: versioned SQLite schema bootstrapped
+- `src/user-do.ts` — `UserDO`: versioned SQLite schema (`SCHEMA_VERSION = 3`,
+  core KV/blob/meter tables, 17 `bridge_*` tables, and `sync_coord` /
+  `sync_coord_heads` from `src/sync-coord.ts`, #30582) bootstrapped
   idempotently in `blockConcurrencyWhile` before serving; the first
   routed request binds the object immutably to its
   (binding_id, jurisdiction); a common guard runs before every read or
@@ -348,8 +359,12 @@ without that pinned key, the route stays closed.
   (`503 tenant_ops_unavailable`) when unconfigured (operator and
   platform roles are never minted at the front door). The Turso
   management API sits behind a provider seam; unconfigured, it
-  fails closed. `test/tenant-ops.test.ts` exercises the machine
-  against the real tenancy migrations.
+  fails closed. It also serves the internal
+  `GET /v1/tenant/registry-stamp` verification route (#30203) for
+  tenant Workers, refusing front-door callers (`x-hosted-front-door: 1`)
+  with `404 not_found` and unbound `TENANCY_DB` with
+  `503 tenancy_db_unavailable`. `test/tenant-ops.test.ts` exercises the
+  machine against the real tenancy migrations.
 
 ## Local reality check (verified 2026-11-03, wrangler dev / workerd)
 
@@ -386,8 +401,8 @@ serves no authoritative snapshot.
 
 - `src/event.ts` + `src/ed25519.ts` — the signed event as
   `chain.rs::decode` verifies it (canonical CBOR via
-  `hosted-primitives/src/canonical-cbor.ts`, Ed25519 over the signing
-  bytes, BLAKE3 operation IDs via `hosted-primitives/src/blake3.ts`),
+  `pkgs/hosted-primitives/src/canonical-cbor.ts`, Ed25519 over the signing
+  bytes, BLAKE3 operation IDs via `pkgs/hosted-primitives/src/blake3.ts`),
   and a signer for clients/tests.
 - `src/bridge-store.ts` — native ingest semantics (accept /
   duplicate / fork / waiting / frozen, the release drain, fork
@@ -464,10 +479,12 @@ Triggers, both tracked under Surface 7 in `doc/fleet-schedule-registry.md`
 
 ## Tests
 
-- `npm test` — routing unit tests (validation, restricted-namespace
-  selection, fail-closed on unavailable restriction) with plain
-  `node --test`; the bridge suites (codec, store, range, session
-  acceptance, DO routes) run in the same command.
+- `npm test` discovers every top-level `test/*.test.ts` file in sorted order
+  and runs the suite with `node --experimental-transform-types --test`.
+  New suites are included automatically. An empty inventory or a failing
+  test fails the command.
+- `npm run test:world-blobs` — targeted `node --experimental-transform-types --test`
+  run of `test/routing.test.ts` and `test/world-blob-store.test.ts`.
 - `npm run smoke` — two local `wrangler dev` passes: (1) the app
   worker fail-closed matrix (401/403/503 above); (2) `UserDO`
   bootstrap / identity-guard / isolation through the test-only harness

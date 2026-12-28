@@ -21,13 +21,9 @@ def check_chunks(record: dict) -> list[str]:
             continue
         if cls == "secret":
             if chunk.get("exported") and not chunk.get("redacted"):
-                findings.append(
-                    f"secret chunk {chunk.get('id')} exported unredacted"
-                )
+                findings.append(f"secret chunk {chunk.get('id')} exported unredacted")
             if chunk.get("redacted") and not chunk.get("redaction_proof_hash"):
-                findings.append(
-                    f"redacted chunk {chunk.get('id')} has no proof hash"
-                )
+                findings.append(f"redacted chunk {chunk.get('id')} has no proof hash")
             for copy in chunk.get("copies") or ():
                 if not copy.get("named_in_remediation"):
                     findings.append(

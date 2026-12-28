@@ -8,9 +8,11 @@ dependencies satisfied) is rechecked, the fence strictly increases, and a
 failed revalidation leaves no partial mutation. Ownership, execution and
 GitHub state stay distinct identifiers.
 """
+
 import sys
 
 INELIGIBLE = {"blocked", "parked", "done", "cancelled"}
+
 
 def validate(rec):
     f = []
@@ -35,12 +37,23 @@ def validate(rec):
         f.append("claimed with unsatisfied dependencies")
     return f
 
-GOOD = {"revalidation": "typed", "atomic_cas": True,
-        "expected_version": 7, "current_version": 7,
-        "eligibility_rechecked": True, "state": "ready", "claimed": True,
-        "fence": 8, "previous_fence": 7,
-        "owner_id": "felix", "execution_id": "sess-1", "github_ref": "code#9492",
-        "partial_mutation_on_failure": False, "dependencies_satisfied": True}
+
+GOOD = {
+    "revalidation": "typed",
+    "atomic_cas": True,
+    "expected_version": 7,
+    "current_version": 7,
+    "eligibility_rechecked": True,
+    "state": "ready",
+    "claimed": True,
+    "fence": 8,
+    "previous_fence": 7,
+    "owner_id": "felix",
+    "execution_id": "sess-1",
+    "github_ref": "code#9492",
+    "partial_mutation_on_failure": False,
+    "dependencies_satisfied": True,
+}
 
 if __name__ == "__main__":
     assert validate(GOOD) == [], validate(GOOD)

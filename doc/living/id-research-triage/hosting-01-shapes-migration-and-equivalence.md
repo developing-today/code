@@ -60,14 +60,14 @@
 - **Dedupe evidence**: Checked open ops issues; no open issue tracks bootstrapping `mail-worker-production`.
 - **Acceptance sketch**:
   1. Create and protect the `mail-worker-production` GitHub environment, configure `CLOUDFLARE_ACCOUNT_ID` (by secret name only), and run one dry-run/staging deploy check.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0021` | 1 | **Clustered -> Packet H1-A** | Peer/hosted equivalence fixture (identical signed inputs, policy snapshot, causal cut -> identical admitted IDs, projections, refusal classes). |
-| `IDEA-0052` | 2 | **Clustered -> Packet H1-A** | Hosted edition Cloudflare Workers/Durable Objects peer equivalence (`#2046`, `#9078`; currently local-only scaffold). |
-| `IDEA-0423` | 3 | **Clustered -> Packet H1-A** | Differential peer/hosted operation histories comparing canonical admitted events, projections at common frontier, refusal classes, and hashes. |
-| `IDEA-0424` | 3 | **Clustered -> Packet H1-D** | Mail worker production environment bootstrap (`mail-worker-production` protected GitHub environment + `CLOUDFLARE_ACCOUNT_ID` secret). |
-| `IDEA-0455` | 3 | **Clustered -> Packet H1-B** | Ticket-based friend hosting flow (Shape 2: run simple local server, invite friend by iroh ticket/ID with zero central infrastructure). |
-| `IDEA-0483` | 3 | **Clustered -> Packet H1-B** | Journaled host succession protocol moving a world's hosting and registration to a new operator so worlds outlive their first host. |
-| `IDEA-0520` | 2 | **Clustered -> Packet H1-B** | The four-shape hosting contract (solo, friend-by-ticket, community hub, hosted backstop): shape changes are ops events, never app changes. |
-| `IDEA-0521` | 3 | **Clustered -> Packet H1-C** | Capacity honesty for operators: report distance-to-cap (members, storage, fan-out) from measured curves before refusals occur. |
-| `IDEA-0630` | 2 | **Clustered -> Packet H1-B** | 4-shape world graduation/evacuation CLI (`id world migrate`, `id world evacuate`, signed `WorldMoved` petname handoff) and `hosted-worker` `POST /v1/import` parity. |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0021` | 1 | **Clustered -> Packet H1-A** | Peer/hosted equivalence fixture (identical signed inputs, policy snapshot, causal cut -> identical admitted IDs, projections, refusal classes). |
+     | `IDEA-0052` | 2 | **Clustered -> Packet H1-A** | Hosted edition Cloudflare Workers/Durable Objects peer equivalence (`#2046`, `#9078`; currently local-only scaffold). |
+     | `IDEA-0423` | 3 | **Clustered -> Packet H1-A** | Differential peer/hosted operation histories comparing canonical admitted events, projections at common frontier, refusal classes, and hashes. |
+     | `IDEA-0424` | 3 | **Clustered -> Packet H1-D** | Mail worker production environment bootstrap (`mail-worker-production` protected GitHub environment + `CLOUDFLARE_ACCOUNT_ID` secret). |
+     | `IDEA-0455` | 3 | **Clustered -> Packet H1-B** | Ticket-based friend hosting flow (Shape 2: run simple local server, invite friend by iroh ticket/ID with zero central infrastructure). |
+     | `IDEA-0483` | 3 | **Clustered -> Packet H1-B** | Journaled host succession protocol moving a world's hosting and registration to a new operator so worlds outlive their first host. |
+     | `IDEA-0520` | 2 | **Clustered -> Packet H1-B** | The four-shape hosting contract (solo, friend-by-ticket, community hub, hosted backstop): shape changes are ops events, never app changes. |
+     | `IDEA-0521` | 3 | **Clustered -> Packet H1-C** | Capacity honesty for operators: report distance-to-cap (members, storage, fan-out) from measured curves before refusals occur. |
+     | `IDEA-0630` | 2 | **Clustered -> Packet H1-B** | 4-shape world graduation/evacuation CLI (`id world migrate`, `id world evacuate`, signed `WorldMoved` petname handoff) and `hosted-worker` `POST /v1/import` parity. |

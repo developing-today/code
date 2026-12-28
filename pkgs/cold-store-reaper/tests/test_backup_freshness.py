@@ -38,7 +38,9 @@ from test_cold_store import ColdStoreTestBase  # noqa: E402
 
 def make_gzip_bytes(payload: bytes, *, mtime: int) -> bytes:
     buf = io.BytesIO()
-    with gzip.GzipFile(filename="muse-meta.db", mode="wb", fileobj=buf, mtime=mtime) as fh:
+    with gzip.GzipFile(
+        filename="muse-meta.db", mode="wb", fileobj=buf, mtime=mtime
+    ) as fh:
         fh.write(payload)
     return buf.getvalue()
 
@@ -52,7 +54,9 @@ class TestBackupFreshnessCore(unittest.TestCase):
             "muse-meta",
         )
         self.assertEqual(
-            cold_store.backup_source_from_filename("d1", "d1-20261224T010203Z-fleet-platform.db.gz"),
+            cold_store.backup_source_from_filename(
+                "d1", "d1-20261224T010203Z-fleet-platform.db.gz"
+            ),
             "fleet-platform",
         )
         self.assertEqual(
@@ -60,11 +64,15 @@ class TestBackupFreshnessCore(unittest.TestCase):
             "muse-meta",
         )
         self.assertEqual(
-            cold_store.backup_source_from_filename("d1", "cold-store-manifest-export.sql"),
+            cold_store.backup_source_from_filename(
+                "d1", "cold-store-manifest-export.sql"
+            ),
             "cold-store-manifest-export",
         )
 
-    def test_oracle_reproduces_muse_meta_frozen_payload_with_varying_gzip_mtimes(self) -> None:
+    def test_oracle_reproduces_muse_meta_frozen_payload_with_varying_gzip_mtimes(
+        self,
+    ) -> None:
         payload = b"SQLite format 3\x00" + (b"muse-meta-frozen-row" * 128)
         expected_sha = hashlib.sha256(payload).hexdigest()
         with tempfile.TemporaryDirectory() as tmp:
@@ -149,7 +157,9 @@ class TestBackupFreshnessCore(unittest.TestCase):
         empty_report = cold_store.evaluate_backup_health(
             [empty], now=now, static_dbs=frozenset({"empty-db"})
         )
-        self.assertEqual(empty_report["anomalies"][0]["issues"], ["empty_payload", "overdue"])
+        self.assertEqual(
+            empty_report["anomalies"][0]["issues"], ["empty_payload", "overdue"]
+        )
 
     def test_pbt_250_freshness_sequences_preserve_invariants(self) -> None:
         rng = random.Random(20261224)
@@ -171,7 +181,9 @@ class TestBackupFreshnessCore(unittest.TestCase):
                     sha = last_sha
                     nbytes = last_size
                 else:
-                    raw = f"{step}:{rng.randint(0, 100000)}".encode() * rng.randint(0, 20)
+                    raw = f"{step}:{rng.randint(0, 100000)}".encode() * rng.randint(
+                        0, 20
+                    )
                     sha = hashlib.sha256(raw).hexdigest()
                     nbytes = len(raw)
                 if prev is not None and sha == last_sha:
@@ -197,7 +209,9 @@ class TestBackupFreshnessCore(unittest.TestCase):
                 self.assertEqual(prev["unchanged_streak"], expected_streak)
                 self.assertEqual(prev["first_seen_at"], expected_first)
                 self.assertEqual(prev["peak_payload_bytes"], expected_peak)
-                self.assertEqual(prev["prev_distinct_payload_bytes"], expected_prev_distinct)
+                self.assertEqual(
+                    prev["prev_distinct_payload_bytes"], expected_prev_distinct
+                )
 
             check_now = dt + timedelta(hours=rng.randint(0, 72))
             report = cold_store.evaluate_backup_health([prev], now=check_now)
@@ -219,7 +233,9 @@ class TestBackupFreshnessCore(unittest.TestCase):
 class TestBackupFreshnessIntegration(ColdStoreTestBase):
     def test_put_backup_refuses_corrupt_gzip_before_upload(self) -> None:
         bad_gz = self.write_src("muse-meta.db.gz", b"\x1f\x8bnot-a-valid-gzip-stream")
-        with self.assertRaisesRegex(cold_store.ColdStoreError, "corrupt or truncated gzip"):
+        with self.assertRaisesRegex(
+            cold_store.ColdStoreError, "corrupt or truncated gzip"
+        ):
             self.store.put_backup("turso", str(bad_gz))
         self.assertEqual(self.fake.files, {})
         self.assertEqual(self.fake.sessions, {})
@@ -229,7 +245,9 @@ class TestBackupFreshnessIntegration(ColdStoreTestBase):
         real_http = cold_store.http_request
 
         def tamper_readback(method, url, headers=None, data=None, timeout=60):
-            st, h, body = real_http(method, url, headers=headers, data=data, timeout=timeout)
+            st, h, body = real_http(
+                method, url, headers=headers, data=data, timeout=timeout
+            )
             if method == "GET" and "md5Checksum" in url:
                 info = json.loads(body)
                 info["md5Checksum"] = "0" * 32
@@ -237,7 +255,9 @@ class TestBackupFreshnessIntegration(ColdStoreTestBase):
             return st, h, body
 
         with mock.patch.object(cold_store, "http_request", side_effect=tamper_readback):
-            with self.assertRaisesRegex(cold_store.ColdStoreError, "verification mismatch"):
+            with self.assertRaisesRegex(
+                cold_store.ColdStoreError, "verification mismatch"
+            ):
                 self.store.put_backup("turso", str(gz))
 
         conn = self.store.db()
@@ -248,10 +268,14 @@ class TestBackupFreshnessIntegration(ColdStoreTestBase):
         conn.close()
         self.assertEqual(rows, [])
 
-    def test_put_backup_tracks_streak_syncs_manifest_and_status_reports_it(self) -> None:
+    def test_put_backup_tracks_streak_syncs_manifest_and_status_reports_it(
+        self,
+    ) -> None:
         payload = b"same-sqlite-bytes" * 64
         for mtime in (1000, 2000, 3000):
-            gz = self.write_src("muse-meta.db.gz", make_gzip_bytes(payload, mtime=mtime))
+            gz = self.write_src(
+                "muse-meta.db.gz", make_gzip_bytes(payload, mtime=mtime)
+            )
             res = self.store.put_backup("turso", str(gz))
             self.assertEqual(res["source"], "muse-meta")
             self.assertEqual(res["payload_bytes"], len(payload))
@@ -271,7 +295,9 @@ class TestBackupFreshnessIntegration(ColdStoreTestBase):
         dry = self.store.sync_manifest(dry_run=True)
         self.assertGreaterEqual(dry["tables"]["meta"]["rows"], 4)
 
-    def test_cli_backup_health_archive_dir_json_exit_codes_and_strict_args(self) -> None:
+    def test_cli_backup_health_archive_dir_json_exit_codes_and_strict_args(
+        self,
+    ) -> None:
         script = REAPER_DIR / "cold_store.py"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -341,12 +367,20 @@ class TestBackupFreshnessIntegration(ColdStoreTestBase):
                 ["backup-health", "--arch"],  # allow_abbrev=False
             ):
                 bad = subprocess.run(
-                    [sys.executable, str(script), "--home", str(root / "never-created"), *bad_args],
+                    [
+                        sys.executable,
+                        str(script),
+                        "--home",
+                        str(root / "never-created"),
+                        *bad_args,
+                    ],
                     capture_output=True,
                     text=True,
                     check=False,
                 )
-                self.assertEqual(bad.returncode, 2, f"{bad_args}: {bad.stdout} {bad.stderr}")
+                self.assertEqual(
+                    bad.returncode, 2, f"{bad_args}: {bad.stdout} {bad.stderr}"
+                )
                 self.assertFalse((root / "never-created").exists())
 
 

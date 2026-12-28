@@ -26,8 +26,17 @@ that keep background child sessions alive across preset and viewport switches.
 - **Platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`,
   `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`,
   `line_mode = true`)
-- **Purity & permissions**: `purity = "pure"`, `default_composition_mode = "embed"`,
-  `permissions = ["layout.self"]`
+- **Purity & permissions**: `purity = "pure"` (in both `[app]` and `[platforms]`),
+  `default_composition_mode = "embed"`, `permissions = ["layout.self"]`
+
+> **Spec-vs-manifest note:** `core/App.roc` (`wants = |_model| "{}"` at lines 122–123)
+> and `program/main.roc` (`App.program_pure` against
+> `../../examples/roc-world/platform-pure.roc`) emit zero capability requests at runtime,
+> whereas `app.toml` declares `permissions = ["layout.self"]` alongside `purity = "pure"`.
+> In [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), `layout.self` is a
+> `Request` capability while pure layout helpers live under the `LayoutPure` platform
+> module. See [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
+> [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) for the host ABI contracts.
 
 ## Commands (WASM & `roc-stdio`)
 
@@ -40,10 +49,37 @@ that keep background child sessions alive across preset and viewport switches.
 - `page <idx>` / `next_page` / `prev_page` — switch workspace page
 - `focus <slot_id>` — focus a slot
 - `sessions` / `presets` / `status` / `step` — inspect live & background sessions
+- `challenge` / `answer <n>` (or a bare number) / `hint` / `next` / `help` — arcade challenge (below)
+
+## Arcade Challenge
+
+`challenge` starts 5 escalating rounds of deterministic questions about the
+built-in layout described in each prompt (preset slot counts, the 12-preset
+list, `sm` page splitting, nesting); answers are computed in code from the
+`Layout` presets. Set 1 answers are 4, 5, 12, 9, 17; set 2 answers are
+7, 8, 9, 17, 20; set 3+ answers are 12, 14, 7, 8, 43. Each round allows
+3 tries and scores 100/60/30 by try plus a streak bonus of 10 per
+consecutive correct round already in the streak; `hint` costs 25 points
+(once per round) and gives a range plus a first step. Reaching the
+300-point goal by the end of round 5 shows the WIN banner (otherwise LOSE)
+with `Grade: X` in the stdio reply; the last try and a short final round
+raise DANGER. `next` banks a finished set's score and starts a harder set.
+The view and stdio both carry the `[Challenge] [Hint] [Next] [Help]` button
+row and a goal/score/banked/round/tries/streak HUD. Challenge state is
+presenter state only — it changes no preset, tree, breakpoint, page, or
+session — and snapshots taken before a challenge starts keep the legacy
+form with no challenge keys, restoring with the challenge inactive.
+
+## Host ABI & Build Targets
+
+- **Entrypoints:**
+  - `program/main.roc` binds `App.program_pure` against `../../examples/roc-world/platform-pure.roc` ([`roc-world/ABI.md`](../../examples/roc-world/ABI.md)); `program/build.sh` builds `layout.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+  - `web/main.roc` binds `App.program` against `../../examples/roc-web-wasm/platform.roc` ([`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)); `web/build.sh` builds `layout-web.wasm` with the same WASM pipeline plus `wasm_size_budget layout layout-web.wasm`.
+  - `stdio/main.roc` binds `App.stdio_program` against `../../examples/roc-stdio/platform.roc`; `stdio/build.sh` builds `layout-stdio` (`--target=x64musl`).
 
 ## Build & Test
 
-`core/App.roc` defines 5 inline `expect` tests. From `pkgs/id`, inside `nix develop`:
+`core/App.roc` defines 10 inline `expect` tests. From `pkgs/id`, inside `nix develop`:
 
 ```sh
 roc test apps/layout/core/main.roc

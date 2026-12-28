@@ -1,7 +1,9 @@
 import sys, unittest
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import account_connection_campaign_guard as guard
+
 
 class TestGuard(unittest.TestCase):
     def test_good_record_passes(self):
@@ -9,7 +11,7 @@ class TestGuard(unittest.TestCase):
 
     def test_rule_0_auth_preference(self):
         record = dict(guard.GOOD)
-        record["auth_preference"] = ['oauth', 'api']
+        record["auth_preference"] = ["oauth", "api"]
         self.assertTrue(guard.validate(record))
 
     def test_rule_1_new_mfa_only_if_forced(self):
@@ -44,8 +46,9 @@ class TestGuard(unittest.TestCase):
 
     def test_rule_7_living_doc(self):
         record = dict(guard.GOOD)
-        record["living_doc"] = ''
+        record["living_doc"] = ""
         self.assertTrue(guard.validate(record))
+
 
 if __name__ == "__main__":
     unittest.main()

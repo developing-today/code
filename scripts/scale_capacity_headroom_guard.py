@@ -5,6 +5,7 @@ Distinct from lane JO's scale_degradation_policy (shed order): this checks
 that saturation is seen coming — measured usage only, headroom warning
 before the limit, and a growth projection with a plan when full is near.
 """
+
 import sys
 
 WARN_HEADROOM = 0.20
@@ -30,31 +31,46 @@ def validate(record):
             findings.append(f"resource {name} used amount unknown")
             continue
         if used > capacity:
-            findings.append(f"resource {name} used {used} exceeds "
-                            f"capacity {capacity}")
+            findings.append(f"resource {name} used {used} exceeds capacity {capacity}")
             continue
         headroom = (capacity - used) / capacity
         if headroom < WARN_HEADROOM and not res.get("warning_raised"):
-            findings.append(f"resource {name} headroom {headroom:.0%} below "
-                            f"{WARN_HEADROOM:.0%} with no warning")
+            findings.append(
+                f"resource {name} headroom {headroom:.0%} below "
+                f"{WARN_HEADROOM:.0%} with no warning"
+            )
         growth = res.get("growth_per_day") or 0
         if growth > 0:
             days = (capacity - used) / growth
             if days < PLAN_DAYS and not res.get("capacity_plan"):
-                findings.append(f"resource {name} full in {days:.0f} days "
-                                "with no capacity plan")
+                findings.append(
+                    f"resource {name} full in {days:.0f} days with no capacity plan"
+                )
     return findings
 
 
 def _self_check():
-    good = {"resources": [
-        {"name": "journal", "used": 40, "capacity": 100, "measured": True,
-         "growth_per_day": 1, "warning_raised": False,
-         "capacity_plan": "compact weekly"},
-    ]}
+    good = {
+        "resources": [
+            {
+                "name": "journal",
+                "used": 40,
+                "capacity": 100,
+                "measured": True,
+                "growth_per_day": 1,
+                "warning_raised": False,
+                "capacity_plan": "compact weekly",
+            },
+        ]
+    }
     assert validate(good) == [], validate(good)
-    assert validate({"resources": [
-        {"name": "journal", "used": 95, "capacity": 100, "measured": True}]})
+    assert validate(
+        {
+            "resources": [
+                {"name": "journal", "used": 95, "capacity": 100, "measured": True}
+            ]
+        }
+    )
     print("scale_capacity_headroom_guard self-check PASS")
 
 

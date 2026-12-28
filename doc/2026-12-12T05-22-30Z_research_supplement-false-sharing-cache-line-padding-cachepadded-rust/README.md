@@ -58,10 +58,10 @@ Primary references:
 3. **Pair with `crossbeam_utils::Backoff` in Spin Loops**: When a brief user-space
    spin loop is unavoidable, use `Backoff` rather than a tight atomic spin to reduce
    cache-coherency bus traffic.
-| Target Architecture | Assumed Cache-Line Alignment `N` | Layout Guarantee |
-| --- | --- | --- |
-| **`x86_64`, `aarch64`, `powerpc64`** | **128 bytes** | Accounts for spatial adjacent-line prefetchers (Intel) and 128B lines (Apple Silicon / ARM64) |
-| **`s390x`** | **256 bytes** | Matches mainframe cache-line width |
-| **`arm`, `mips`, `mips64`, `sparc`, `hexagon`** | **32 bytes** | Avoids excessive memory overhead on smaller targets |
-| **`m68k`** | **16 bytes** | Compact embedded alignment |
-| **All other targets** | **64 bytes** | Conservative general default |
+   | Target Architecture | Assumed Cache-Line Alignment `N` | Layout Guarantee |
+   | --- | --- | --- |
+   | **`x86_64`, `aarch64`, `powerpc64`** | **128 bytes** | Accounts for spatial adjacent-line prefetchers (Intel) and 128B lines (Apple Silicon / ARM64) |
+   | **`s390x`** | **256 bytes** | Matches mainframe cache-line width |
+   | **`arm`, `mips`, `mips64`, `sparc`, `hexagon`** | **32 bytes** | Avoids excessive memory overhead on smaller targets |
+   | **`m68k`** | **16 bytes** | Compact embedded alignment |
+   | **All other targets** | **64 bytes** | Conservative general default |

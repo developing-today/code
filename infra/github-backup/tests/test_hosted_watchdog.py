@@ -149,6 +149,63 @@ class PlanTests(unittest.TestCase):
         )
 
 
+class FetchTests(unittest.TestCase):
+    """The heartbeat read must not read rclone's startup NOTICE as a miss.
+
+    rclone prints `NOTICE: Config file "...rclone.conf" not found - using
+    defaults` on every invocation (this workflow configures rclone purely
+    from the environment). Matching "not found" anywhere in stderr
+    therefore turned a read that failed for any other reason — Forbidden,
+    a timeout — into "no heartbeat exists", i.e. a probe-missed alert
+    claiming the probe never ran (#31547). Only a missing object is a
+    miss; every other read failure is FAILED and proves nothing.
+    """
+
+    def fake_run(self, stderr="", stdout="{}"):
+        def _run(argv, timeout=None):
+            if stderr:
+                raise RuntimeError(f"{' '.join(argv[:3])} failed: {stderr}")
+            return stdout
+
+        return _run
+
+    def test_object_not_found_is_missing(self):
+        hw._run = self.fake_run(
+            stderr="ERROR : github-backup/hosted-freshness/heartbeat.json: "
+            "object not found"
+        )
+        self.assertIsNone(hw.fetch_heartbeat("supabase-backups"))
+
+    def test_config_notice_alone_is_not_a_miss(self):
+        hw._run = self.fake_run(
+            stderr="ESOCKETTIMEDOUT: connection timed out",
+            stdout="",
+        )
+        with self.assertRaises(RuntimeError):
+            hw.fetch_heartbeat("supabase-backups")
+
+    def test_notice_plus_forbidden_is_not_a_miss(self):
+        stderr = (
+            "2026/12/25 06:17:50 NOTICE: Config file "
+            '"/home/runner/.config/rclone/rclone.conf" not found - using defaults\n'
+            "ERROR : github-backup/hosted-freshness/heartbeat.json: "
+            "Forbidden: 403"
+        )
+        hw._run = self.fake_run(stderr=stderr)
+        with self.assertRaises(RuntimeError):
+            hw.fetch_heartbeat("supabase-backups")
+
+    def test_notice_plus_object_not_found_is_missing(self):
+        stderr = (
+            'NOTICE: Config file "/home/runner/.config/rclone/rclone.conf" '
+            "not found - using defaults\n"
+            "ERROR : github-backup/hosted-freshness/heartbeat.json: "
+            "object not found"
+        )
+        hw._run = self.fake_run(stderr=stderr)
+        self.assertIsNone(hw.fetch_heartbeat("supabase-backups"))
+
+
 class RunTests(unittest.TestCase):
     def test_read_failure_is_failed_and_alerts_nothing(self):
         def boom():

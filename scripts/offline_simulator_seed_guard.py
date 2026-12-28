@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Guard: seeded offline simulator/reference-model determinism (#9495)."""
+
 import sys
+
 
 def validate(rec):
     f = []
@@ -28,10 +30,16 @@ def validate(rec):
         f.append("no scenarios covered")
     return f
 
-GOOD = {"seed": 42, "fixture_version": "v3", "reference_model_version": "rm1",
-        "uses_wall_clock": False, "uses_network": False,
-        "scenarios": ["claim", "expire"],
-        "runs": [{"seed": 42, "trace_hash": "abc"}, {"seed": 42, "trace_hash": "abc"}]}
+
+GOOD = {
+    "seed": 42,
+    "fixture_version": "v3",
+    "reference_model_version": "rm1",
+    "uses_wall_clock": False,
+    "uses_network": False,
+    "scenarios": ["claim", "expire"],
+    "runs": [{"seed": 42, "trace_hash": "abc"}, {"seed": 42, "trace_hash": "abc"}],
+}
 
 if __name__ == "__main__":
     assert validate(GOOD) == [], validate(GOOD)

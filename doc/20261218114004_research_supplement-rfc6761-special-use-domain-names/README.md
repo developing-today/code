@@ -46,4 +46,4 @@ Section 6 of RFC 6761 codifies concrete requirements for five foundational class
   2. Verify `localhost.` and `foo.localhost.` resolve to loopback (`127.0.0.1` / `::1`) without upstream forwarding.
   3. Verify `example.com.` is NOT short-circuited by resolver special-use logic and follows normal resolution.
   4. Verify RFC 1918 reverse zones (`10.in-addr.arpa.`, `168.192.in-addr.arpa.`, `16.172.in-addr.arpa.` through `31.172.in-addr.arpa.`) return local `NXDOMAIN` by default unless overridden by explicit operator zone config.
-- **Primary Source**: S. Cheshire and M. Krochmal, *Special-Use Domain Names*, RFC 6761, February 2013 -- https://www.rfc-editor.org/rfc/rfc6761
+- **Primary Source**: S. Cheshire and M. Krochmal, _Special-Use Domain Names_, RFC 6761, February 2013 -- https://www.rfc-editor.org/rfc/rfc6761

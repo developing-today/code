@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Guard: lease-fenced outbox relay ordering/supersede (#9515)."""
+
 import sys
+
 
 def validate(rec):
     f = []
@@ -10,8 +12,10 @@ def validate(rec):
     seen_keys, last_seq, last_fence = set(), {}, 0
     for e in entries:
         k = e.get("dedupe_key")
-        if not k: f.append("entry missing dedupe_key")
-        elif k in seen_keys: f.append(f"duplicate dedupe_key {k}")
+        if not k:
+            f.append("entry missing dedupe_key")
+        elif k in seen_keys:
+            f.append(f"duplicate dedupe_key {k}")
         seen_keys.add(k)
         fence = e.get("fence")
         if not isinstance(fence, int) or fence <= 0:
@@ -40,11 +44,33 @@ def validate(rec):
             f.append("retries over bound without dead-letter")
     return f
 
-GOOD = {"max_retries": 5, "entries": [
-    {"dedupe_key": "a1", "fence": 3, "aggregate": "x", "seq": 1, "version": 2,
-     "supersedes_version": 1, "delivered": True, "acked": True, "retries": 1},
-    {"dedupe_key": "a2", "fence": 3, "aggregate": "x", "seq": 2, "version": 1,
-     "delivered": True, "acked": False, "retries": 0}]}
+
+GOOD = {
+    "max_retries": 5,
+    "entries": [
+        {
+            "dedupe_key": "a1",
+            "fence": 3,
+            "aggregate": "x",
+            "seq": 1,
+            "version": 2,
+            "supersedes_version": 1,
+            "delivered": True,
+            "acked": True,
+            "retries": 1,
+        },
+        {
+            "dedupe_key": "a2",
+            "fence": 3,
+            "aggregate": "x",
+            "seq": 2,
+            "version": 1,
+            "delivered": True,
+            "acked": False,
+            "retries": 0,
+        },
+    ],
+}
 
 if __name__ == "__main__":
     assert validate(GOOD) == [], validate(GOOD)

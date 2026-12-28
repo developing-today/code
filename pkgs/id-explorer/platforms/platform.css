@@ -51,6 +51,15 @@ p {
   margin: 0.8rem 0 1.4rem;
   color: #bdd1e1;
 }
+.classification {
+  margin: 0.5rem 0 1rem;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid #344e62;
+  border-radius: 10px;
+  background: #102030;
+  color: #dbeafe;
+  font-size: 0.92rem;
+}
 #stage {
   background: #142637;
   border: 1px solid #344e62;

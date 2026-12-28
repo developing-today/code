@@ -1,5 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+// ABI scope: host-side Rust integration test verifying `WorldJournalAdmission`
+// prepare-hook short-circuiting over `FileJournal` in `id-worlds`. Exercises
+// host Rust types only and invokes no guest FFI exports from
+// `../../../examples/roc-world/ABI.md`, `../../../examples/roc-web-wasm/ABI.md`,
+// or `../../../examples/roc-stdio/platform.roc`.
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 

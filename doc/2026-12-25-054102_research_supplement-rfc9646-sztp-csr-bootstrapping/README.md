@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track B (`B880-B882`)
 - **Batch**: `21513-b665` (`code-producer-seat`)
-- **Primary Source**: IETF RFC 9646, *Conveying a Certificate Signing Request (CSR) in a Secure Zero-Touch Provisioning (SZTP) Bootstrapping Request* (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9646/
+- **Primary Source**: IETF RFC 9646, _Conveying a Certificate Signing Request (CSR) in a Secure Zero-Touch Provisioning (SZTP) Bootstrapping Request_ (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9646/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

@@ -3,6 +3,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/color-contrast-palette-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const linear = v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
@@ -27,7 +29,7 @@ for (const a of steps) for (const b of [0, 119, 255]) for (const c of [0, 200]) 
       const rating = exact >= 7 ? "AAA" : exact >= 4.5 ? "AA" : exact >= 3 ? "AA large only" : "fails AA";
       assert.ok(first.endsWith("(" + rating + ")"), command + " " + first);
     }
-    assert.equal(app.snapshot(), command);
+    assert.equal(snapshotBody(app.snapshot()), command);
     app.update(1, "reset");
     app.restore(command);
     assert.equal(app.records().lines[0], first, command);

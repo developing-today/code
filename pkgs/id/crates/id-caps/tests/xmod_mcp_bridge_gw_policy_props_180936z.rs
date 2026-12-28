@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
-use id_caps::role_config::QuotaClass;
 use id_caps::mcp_bridge::{
     BridgeError, BridgeSession, FORBIDDEN_TOOL_NAMES, ToolDefinition, v1_tool_definitions,
 };
@@ -13,6 +12,7 @@ use id_caps::mcp_policy::{
     CapabilityCeiling, PolicyOutcome, PolicySession, Quota, RefusalKind, RoleGrant,
     verify_audit_chain,
 };
+use id_caps::role_config::QuotaClass;
 use proptest::prelude::*;
 
 fn make_grant(world: &str, tool_budget: u64, allow_tools: BTreeSet<String>) -> RoleGrant {

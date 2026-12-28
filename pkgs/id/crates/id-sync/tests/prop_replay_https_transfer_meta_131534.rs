@@ -37,7 +37,7 @@ proptest! {
             message: msg.clone(),
         });
         prop_assert!(err.is_err());
-        let rendered = format!("{}", err.expect_err("error variant"));
+        let rendered = format!("{}", err.err().ok_or_else(|| TestCaseError::fail("error variant"))?);
         prop_assert!(rendered.contains(&msg));
 
         let put_ok = expect_ok(MetaResponse::Put { success: flag });

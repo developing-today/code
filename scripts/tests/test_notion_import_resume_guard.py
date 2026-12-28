@@ -8,12 +8,17 @@ import notion_import_resume_guard as guard
 
 
 GOOD = {
-    "interrupted": True, "resumed": True, "dedupe_on_resume": True,
+    "interrupted": True,
+    "resumed": True,
+    "dedupe_on_resume": True,
     "checkpoint": {"cursor": "page-42", "source_identity": "ws-1"},
-    "rate_limited": True, "backoff": True,
+    "rate_limited": True,
+    "backoff": True,
     "attachments": {"expected": 5, "fetched": 5},
-    "failed_objects": 0, "reported": "complete",
-    "creates_on_resume": 0, "new_source_objects": 0,
+    "failed_objects": 0,
+    "reported": "complete",
+    "creates_on_resume": 0,
+    "new_source_objects": 0,
 }
 
 
@@ -49,7 +54,8 @@ class GuardTest(unittest.TestCase):
 
     def test_failed_no_manifest(self):
         r = copy.deepcopy(GOOD)
-        r["failed_objects"] = 2; r["reported"] = "partial"
+        r["failed_objects"] = 2
+        r["reported"] = "partial"
         self.assertTrue(guard.validate(r))
 
     def test_resume_creates_duplicates(self):

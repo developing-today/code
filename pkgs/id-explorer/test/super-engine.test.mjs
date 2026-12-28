@@ -1944,3 +1944,51 @@ test("oracle: MBT walkthrough verifies Reception -> BigRoom -> SouthBar -> Plant
   assert.equal(neOpen.events.some((e) => e.type === "toggle_ne_gate" && e.closed === false), true);
   assert.equal(topo.getState().neGateClosed, false);
 });
+
+test("oracle: mountEngineLoop resumes scheduling after visibilitychange unhides document", async () => {
+  const { mountEngineLoop } = await import("../super/engine/renderer.mjs");
+  const docHandlers = new Map();
+  let hidden = false;
+  const doc = {
+    get hidden() { return hidden; },
+    addEventListener(type, fn) { docHandlers.set(type, fn); },
+    removeEventListener(type) { docHandlers.delete(type); },
+  };
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  const win = {
+    devicePixelRatio: 1,
+    innerWidth: 640,
+    innerHeight: 480,
+    performance: { now: () => 0 },
+    requestAnimationFrame(fn) { const id = nextRafId++; rafQueue.set(id, fn); return id; },
+    cancelAnimationFrame(id) { rafQueue.delete(id); },
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  };
+  const ctx = new Proxy({ imageSmoothingEnabled: false }, { get: (o, k) => o[k] ?? (() => {}) });
+  const canvas = {
+    width: 640, height: 480,
+    clientWidth: 640, clientHeight: 480,
+    getBoundingClientRect: () => ({ width: 640, height: 480 }),
+    getContext: () => ctx,
+  };
+  const loop = mountEngineLoop({
+    canvas, win, doc,
+    getFrame: () => ({ avatar: { x: 10, y: 10 }, camera: { x: 10, y: 10, w: 640, h: 480 }, moving: true }),
+    onStep() {}, onDraw() {},
+  });
+  assert.ok(rafQueue.size > 0, "initial RAF must be scheduled");
+  // Simulate tab hide during RAF callback -> RAF stops without rescheduling.
+  hidden = true;
+  const [firstId, firstFn] = [...rafQueue.entries()][0];
+  rafQueue.delete(firstId);
+  firstFn(16);
+  assert.equal(rafQueue.size, 0, "hidden tick must not reschedule RAF");
+  // Returning to the tab triggers visibilitychange -> RAF resumes.
+  hidden = false;
+  docHandlers.get("visibilitychange")?.();
+  assert.ok(rafQueue.size > 0, "visibilitychange must resume RAF scheduling");
+  loop.destroy();
+  assert.equal(docHandlers.has("visibilitychange"), false, "destroy must remove visibilitychange listener");
+});
+

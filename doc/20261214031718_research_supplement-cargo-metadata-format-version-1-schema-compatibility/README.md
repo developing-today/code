@@ -39,8 +39,8 @@ This supplement synthesizes the machine-readable JSON output, `--format-version`
 ## 5. Sources
 
 - [`cargo metadata` -- The Cargo Book (Rust Documentation)](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Tooling breaks on Rust toolchain upgrade | Using strict deserialization (`#[serde(deny_unknown_fields)]`) or exhaustive enum matching on `cargo metadata` JSON | Ignore unknown JSON fields, handle unknown enum variants gracefully, or consume via the `cargo_metadata` crate |
-| Regex parser breaks when Cargo updates Package ID syntax | Splitting `package.id` on whitespace or parentheses to extract crate name/version | Read structured `package.name`, `package.version`, and `package.source` fields directly; treat `package.id` strictly as an opaque join key |
-| Slow or network-failing CI lints on workspace manifests | Running `cargo metadata` without `--no-deps` when only workspace member paths are required | Pass `cargo metadata --format-version 1 --no-deps` (or `--offline --locked` when resolved dependencies are needed) |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Tooling breaks on Rust toolchain upgrade | Using strict deserialization (`#[serde(deny_unknown_fields)]`) or exhaustive enum matching on `cargo metadata` JSON | Ignore unknown JSON fields, handle unknown enum variants gracefully, or consume via the `cargo_metadata` crate |
+  | Regex parser breaks when Cargo updates Package ID syntax | Splitting `package.id` on whitespace or parentheses to extract crate name/version | Read structured `package.name`, `package.version`, and `package.source` fields directly; treat `package.id` strictly as an opaque join key |
+  | Slow or network-failing CI lints on workspace manifests | Running `cargo metadata` without `--no-deps` when only workspace member paths are required | Pass `cargo metadata --format-version 1 --no-deps` (or `--offline --locked` when resolved dependencies are needed) |

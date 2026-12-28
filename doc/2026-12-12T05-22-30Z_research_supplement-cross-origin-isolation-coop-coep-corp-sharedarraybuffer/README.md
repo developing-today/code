@@ -57,9 +57,9 @@ Primary references:
 3. **Wire `report-to` During Rollout**: Deploy COEP reporting endpoints first to catch
    any missing `crossorigin` attributes or third-party assets lacking CORP headers
    before enforcing hard blocks.
-| Header | Required Value for Isolation | Security Role |
-| --- | --- | --- |
-| **`Cross-Origin-Opener-Policy` (COOP)** | `same-origin` | Isolates the document's browsing context group so cross-origin popups cannot share a process or `window.opener` reference |
-| **`Cross-Origin-Embedder-Policy` (COEP)** | `require-corp` or `credentialless` | Blocks unconsented `no-cors` cross-origin subresources (`require-corp`), or fetches them without credentials/cookies (`credentialless`) |
-| **`Cross-Origin-Resource-Policy` (CORP)** | `same-origin` (private APIs), `same-site`, or `cross-origin` (public CDN assets) | Allows resource providers to declare who may embed them; turns disallowed responses into network errors |
-| **`Permissions-Policy`** | Must not block `cross-origin-isolated` (default allowlist is `self`) | Controls delegation of cross-origin isolation to embedded iframes |
+   | Header | Required Value for Isolation | Security Role |
+   | --- | --- | --- |
+   | **`Cross-Origin-Opener-Policy` (COOP)** | `same-origin` | Isolates the document's browsing context group so cross-origin popups cannot share a process or `window.opener` reference |
+   | **`Cross-Origin-Embedder-Policy` (COEP)** | `require-corp` or `credentialless` | Blocks unconsented `no-cors` cross-origin subresources (`require-corp`), or fetches them without credentials/cookies (`credentialless`) |
+   | **`Cross-Origin-Resource-Policy` (CORP)** | `same-origin` (private APIs), `same-site`, or `cross-origin` (public CDN assets) | Allows resource providers to declare who may embed them; turns disallowed responses into network errors |
+   | **`Permissions-Policy`** | Must not block `cross-origin-isolated` (default allowlist is `self`) | Controls delegation of cross-origin isolation to embedded iframes |

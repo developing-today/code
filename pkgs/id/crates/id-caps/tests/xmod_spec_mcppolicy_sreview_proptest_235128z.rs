@@ -17,13 +17,13 @@ use id_caps::mcp_policy::{CapabilityCeiling, PolicySession, Quota, RoleGrant};
 use id_caps::role_config::QuotaClass;
 use id_caps::shared_review::{SharedOp, surface_delta};
 use id_caps::specialization::{
-    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1,
-    SPECIALIZATION_SCHEMA_VERSION, SpecializationEntry, SpecializationKind,
-    SpecializationManifest, evaluate_specializations, validate_specializations,
+    DivergenceSeverity, EquivalenceMode, PORTABLE_CORE_SEMANTIC_V1, SPECIALIZATION_SCHEMA_VERSION,
+    SpecializationEntry, SpecializationKind, SpecializationManifest, evaluate_specializations,
+    validate_specializations,
 };
 use id_caps::work_surfaces::{
-    DocumentDefinition, DocumentPermissions, EditOp, ItemDraft, ReviewState, SurfaceActor,
-    SurfaceId, WorkSurfaces, ConflictModel,
+    ConflictModel, DocumentDefinition, DocumentPermissions, EditOp, ItemDraft, ReviewState,
+    SurfaceActor, SurfaceId, WorkSurfaces,
 };
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;

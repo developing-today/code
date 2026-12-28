@@ -1,3 +1,8 @@
+// ABI scope: pure Rust id-core shape oracle test (`id_core::id_shape::{ArrayId, Id, IdShape}`).
+// Outside the Wasm32 guest FFI boundaries in `pkgs/id/examples/roc-world/ABI.md`
+// (Plaza ABI v1) and `pkgs/id/examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1);
+// defines no FFI exports, host shims, or Roc platform bindings.
+
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_core::id_shape::{ArrayId, Id, IdShape};

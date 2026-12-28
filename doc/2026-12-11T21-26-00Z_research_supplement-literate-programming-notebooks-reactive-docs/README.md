@@ -52,9 +52,9 @@ Mixing base64 PNG plots, execution counts, and prose inside JSON makes `.ipynb` 
 3. [Marimo Repository](https://github.com/marimo-team/marimo)
 4. [Jupyter Documentation](https://jupyter.org/documentation)
 5. [Quarto Get Started Guide](https://quarto.org/docs/get-started/)
-| Document Property | Recommended Default for ID | Trade-Off / Guardrail |
-| :--- | :--- | :--- |
-| Source representation | Plain-text Markdown / structured blocks with zero embedded base64 output blobs in source | Keeps diffs clean and CRDT merges conflict-free |
-| Execution model | Prefer pure DAG-reactive expressions (no hidden mutable cell state) | Prevents stale outputs and makes narrative reading order independent of eval order |
-| Output caching | Store computed outputs in a separate content-addressed cache keyed by `(code_hash, input_hashes)` | Allows instant read-only viewing without executing untrusted code on open |
-| Security boundary | Execute embedded doc code strictly inside capability-restricted WASM / sandboxed iframes | Opening an untrusted ID document must never grant ambient host filesystem or network access |
+   | Document Property | Recommended Default for ID | Trade-Off / Guardrail |
+   | :--- | :--- | :--- |
+   | Source representation | Plain-text Markdown / structured blocks with zero embedded base64 output blobs in source | Keeps diffs clean and CRDT merges conflict-free |
+   | Execution model | Prefer pure DAG-reactive expressions (no hidden mutable cell state) | Prevents stale outputs and makes narrative reading order independent of eval order |
+   | Output caching | Store computed outputs in a separate content-addressed cache keyed by `(code_hash, input_hashes)` | Allows instant read-only viewing without executing untrusted code on open |
+   | Security boundary | Execute embedded doc code strictly inside capability-restricted WASM / sandboxed iframes | Opening an untrusted ID document must never grant ambient host filesystem or network access |

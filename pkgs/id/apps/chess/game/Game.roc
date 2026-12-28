@@ -607,9 +607,23 @@ legal_moves = |pos, side|
     List.keep_if(pseudo_moves(pos, side), |move| !in_check(apply_move(pos, move).board, side))
 
 ## The state of the game for the side to move.
+## K vs K, or K+minor vs K, can never mate: an automatic draw so the
+## game always terminates.
+insufficient_material : Str -> Bool
+insufficient_material = |board| {
+    others = List.keep_if(Str.to_utf8(board), |cell| cell != 46 and cell != 75 and cell != 107)
+    List.len(others) == 0
+    or (List.len(others) == 1 and match List.first(others) {
+        Ok(cell) => cell == 66 or cell == 98 or cell == 78 or cell == 110
+        Err(_) => Bool.False
+    })
+}
+
 position_status : Pos, Str -> Str
 position_status = |pos, side|
-    if List.is_empty(legal_moves(pos, side)) {
+    if insufficient_material(pos.board) {
+        "draw"
+    } else if List.is_empty(legal_moves(pos, side)) {
         if in_check(pos.board, side) {
             "checkmate"
         } else {
@@ -697,6 +711,8 @@ input = |model, pid, ev|
         side = seat_side(seated, pid)
         if side == "" {
             model
+        } else if RocText.trim(ev) == "resign" and seated.phase == "playing" {
+            { ..seated, phase: "resigned", winner: enemy_of(side) }
         } else if seated.phase == "playing" and side != seated.turn {
             seated
         } else {
@@ -1260,7 +1276,8 @@ complete_turn = |before, model, move| {
     status = position_status(model_pos(passed), passed.turn)
     if status == "checkmate" {
         finish(passed, "checkmate", mover)
-    } else if status == "stalemate" {
+    } else if status == "stalemate" or status == "draw" {
+        # "draw" is insufficient material; both pay out via finish.
         finish(passed, "draw", "")
     } else if seat_of(passed, passed.turn).pid == 0 {
         ai_turn(passed)
@@ -1283,7 +1300,7 @@ ai_turn = |model| {
         status = position_status(model_pos(settled), settled.turn)
         if status == "checkmate" {
             finish(settled, "checkmate", side)
-        } else if status == "stalemate" {
+        } else if status == "stalemate" or status == "draw" {
             finish(settled, "draw", "")
         } else {
             settled
@@ -1571,7 +1588,7 @@ status_text = |model| {
     } else if model.phase == "resigned" {
         "WHITE RESIGNED - BLACK WINS"
     } else if model.phase == "draw" {
-        "STALEMATE - DRAW"
+        "DRAW"
     } else if model.promo == 1 {
         "PROMOTE: ${promo_letter(model.promo_choice)} ([Prev] [Next] [Select])"
     } else if in_check(model.board, model.turn) and model.selected == 1 {
@@ -1581,7 +1598,9 @@ status_text = |model| {
     } else if model.selected == 1 {
         "selected ${square_name(model.sel)}: pick a landing"
     } else if versus or black_solo {
-        "${model.turn} to play"
+        if in_check(model.board, model.turn) { "CHECK - ${model.turn} to play" } else { "${model.turn} to play" }
+    } else if in_check(model.board, model.turn) {
+        "CHECK - your move"
     } else {
         "your move: white to play"
     }
@@ -2330,3 +2349,7 @@ arcade_state = { ..solo_mate, note: "", roster: [] }
 expect restore(snapshot(arcade_state)) == arcade_state
 expect restore("{\"board\":\"${start_board}\"}").level == 1 and restore("{\"board\":\"${start_board}\"}").score == 0
 expect restore(snapshot(resigned)).phase == "resigned" and restore(snapshot(resigned)).winner == "black"
+
+## Merge oracle: insufficient material is a draw (K vs K, K+N vs K).
+expect position_status({ board: "....k...${Str.repeat(".", 48)}....K...", castling: 0, ep: 64 }, "white") == "draw"
+expect insufficient_material("....k...${Str.repeat(".", 47)}...NK...") and !insufficient_material(start_board)

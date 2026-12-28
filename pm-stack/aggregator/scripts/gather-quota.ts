@@ -769,6 +769,9 @@ function parseSubcommandResults(stdout: string, label: string): QuotaProviderRes
  * as fallback; missing local auth configuration is an authoritative error.
  */
 async function fetchServerOpenDesignQuota(): Promise<QuotaProviderResult | null> {
+  // Keep fixture and compatibility-fallback runs independent of a live
+  // provider-only OpenCode endpoint, even when the runner has auth configured.
+  if (process.env.OPENCODE_PROVIDER_QUOTA_DISABLED === "1") return null;
   const authPath = process.env.OPENCODE_AUTH_FILE ?? join(HOME, ".local/state/opencode/service-prod.json");
   let auth: { username?: unknown; password?: unknown };
   try {

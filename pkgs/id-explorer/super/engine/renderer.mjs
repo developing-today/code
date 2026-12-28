@@ -32,7 +32,7 @@ const DEFAULT_PALETTE = Object.freeze({
   ballShadow: "rgba(10, 15, 28, 0.45)",
   avatarBody: "#66d9b8",
   avatarShadow: "rgba(8, 12, 22, 0.45)",
-  shroud: "#120f23",
+  shroud: "#10192b",
 });
 
 function fin(v, fallback = 0) {
@@ -362,7 +362,7 @@ export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
           if (cw <= 0 || ch <= 0) continue;
           renderItems.push({
             id: obj.id,
-            sortY: cy + ch,
+            sortY: obj.w < obj.h ? cy : cy + ch,
             sortOrder: 0,
             kind: "prop",
             prop: { ...obj, x: cx, y: cy, w: cw, h: ch },
@@ -372,7 +372,7 @@ export function renderWorld(ctx, frame, viewport, camState, opts = {}) {
         if (obj.x + (obj.w ?? 0) < minX || obj.x > maxX || obj.y + (obj.h ?? 0) < minY || obj.y > maxY) continue;
         renderItems.push({
           id: obj.id,
-          sortY: obj.y + (obj.h ?? 0),
+          sortY: (obj.kind === "wall" || obj.kind === "door" || obj.kind === "gate") && (obj.w ?? 0) < (obj.h ?? 0) ? obj.y : obj.y + (obj.h ?? 0),
           sortOrder: 1,
           kind: "prop",
           prop: obj,
@@ -569,7 +569,12 @@ export function mountEngineLoop({
     requestDraw();
   };
 
+  const onVisibilityChange = () => {
+    if (!resolvedDoc?.hidden) requestDraw();
+  };
+
   reducedQuery?.addEventListener?.("change", onReducedChange);
+  resolvedDoc?.addEventListener?.("visibilitychange", onVisibilityChange);
   const ro = resolvedWin?.ResizeObserver ? new resolvedWin.ResizeObserver(resize) : null;
   ro?.observe?.(canvas);
   resize();
@@ -587,6 +592,7 @@ export function mountEngineLoop({
       rafId = 0;
       ro?.disconnect?.();
       reducedQuery?.removeEventListener?.("change", onReducedChange);
+      resolvedDoc?.removeEventListener?.("visibilitychange", onVisibilityChange);
     },
   };
 }

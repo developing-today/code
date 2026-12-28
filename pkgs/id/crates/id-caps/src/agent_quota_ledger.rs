@@ -24,6 +24,7 @@ use crate::role_config::{QuotaClass, Replenishment};
 /// A refused charge: the axis that would be exceeded, and when the
 /// ledger next regains budget (`None` for a never-replenishing role).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LedgerExhaustion {
     /// The budget axis the charge would have exceeded.
     pub axis: String,
@@ -35,6 +36,7 @@ pub struct LedgerExhaustion {
 /// already checked out by a live handle, so a second open would
 /// hand out a divergent copy of the same budget (#14526).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LedgerCheckedOut {
     /// The agent whose ledger is checked out.
     pub agent_key: [u8; 32],
@@ -44,6 +46,7 @@ pub struct LedgerCheckedOut {
 
 /// The quota ledger for one agent in one world.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentQuotaLedger {
     agent_key: [u8; 32],
     world: String,
@@ -244,6 +247,7 @@ pub fn spend_by_role(ledgers: &mut [AgentQuotaLedger], now: u64) -> BTreeMap<Str
 /// itself do not -- the handle owns them until close, which is
 /// why close remains the only way to bank a session's spend.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QuotaLedgerStore {
     ledgers: BTreeMap<([u8; 32], String), AgentQuotaLedger>,
     /// Pairs whose ledger is currently checked out by a live
@@ -904,5 +908,78 @@ mod tests {
         assert!(store.close(holder));
         assert!(!store.is_checked_out(&AGENT, "w"));
         assert_eq!(store.spend_for_agent(&AGENT, "w", 1).unwrap().tool_calls, 1);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn quota_ledger_types_round_trip_and_reject_unknown_fields() {
+        let exh = LedgerExhaustion {
+            axis: "tool_calls".to_owned(),
+            replenishes_at: Some(1_700_000_000),
+        };
+        let mut exh_val = serde_json::to_value(&exh).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LedgerExhaustion>(exh_val.clone()).unwrap(),
+            exh
+        );
+        exh_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<LedgerExhaustion>(exh_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let checked = LedgerCheckedOut {
+            agent_key: [0x44; 32],
+            world: "w1".to_owned(),
+        };
+        let mut checked_val = serde_json::to_value(&checked).unwrap();
+        assert_eq!(
+            serde_json::from_value::<LedgerCheckedOut>(checked_val.clone()).unwrap(),
+            checked
+        );
+        checked_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<LedgerCheckedOut>(checked_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let ledger_err =
+            serde_json::from_str::<AgentQuotaLedger>(r#"{"checkout_gen":99}"#).unwrap_err();
+        assert!(
+            ledger_err.to_string().contains("unknown field"),
+            "{ledger_err}"
+        );
+
+        let store = QuotaLedgerStore::new();
+        let mut store_val = serde_json::to_value(&store).unwrap();
+        assert_eq!(
+            serde_json::from_value::<QuotaLedgerStore>(store_val.clone()).unwrap(),
+            store
+        );
+        store_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<QuotaLedgerStore>(store_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
     }
 }

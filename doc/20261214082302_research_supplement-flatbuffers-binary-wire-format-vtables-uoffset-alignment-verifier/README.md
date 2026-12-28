@@ -49,7 +49,7 @@ Because zero-copy readers dereference offsets directly into memory without an un
 - [FlatBuffers Official Documentation](https://flatbuffers.dev/)
 - [FlatBuffers Internals](https://flatbuffers.dev/internals/)
 - [dvidelabs/flatcc: FlatBuffers Binary Format Specification](https://github.com/dvidelabs/flatcc/blob/master/doc/binary-format.md)
-| Construct | Layout Mutability | Presence / Defaults | Storage |
-| --- | --- | --- | --- |
-| `table` | Evolvable (new fields appended at end of vtable; old fields deprecated, never deleted) | Optional; omitted scalars return schema default (or `0`), omitted strings/vectors/tables/structs return `null` | Referenced via `uoffset_t`; field offsets looked up through 16-bit `voffset_t` entries in `vtable` |
-| `struct` | Fixed binary layout (cannot add/remove/reorder fields without breaking compatibility) | All fields always present inline; cannot be empty; cannot reference itself | Stored in-place inside parent table or contiguously in a vector |
+  | Construct | Layout Mutability | Presence / Defaults | Storage |
+  | --- | --- | --- | --- |
+  | `table` | Evolvable (new fields appended at end of vtable; old fields deprecated, never deleted) | Optional; omitted scalars return schema default (or `0`), omitted strings/vectors/tables/structs return `null` | Referenced via `uoffset_t`; field offsets looked up through 16-bit `voffset_t` entries in `vtable` |
+  | `struct` | Fixed binary layout (cannot add/remove/reorder fields without breaking compatibility) | All fields always present inline; cannot be empty; cannot reference itself | Stored in-place inside parent table or contiguously in a vector |

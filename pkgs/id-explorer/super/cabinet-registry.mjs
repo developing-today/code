@@ -391,7 +391,30 @@ export const CABINET_REGISTRY = Object.freeze([
   "powder-gates",
   "skyline-roll",
   "summit-circuit",
-  "windward"
+  "windward",
+  "star-swarm",
+  "bubble-keep",
+  "ember-quest",
+  "girder-climb",
+  "gb",
+  "gba",
+  "gbc",
+  "glulx",
+  "liko12",
+  "lowres-nx",
+  "makecode-arcade",
+  "microw8",
+  "nes",
+  "pico8",
+  "pyxel",
+  "superchip",
+  "tic80",
+  "uxn",
+  "vircon32",
+  "wasm4",
+  "xochip",
+  "zmachine",
+  "zzt"
 ]);
 export const CABINET_INDEX = Object.freeze(
   Object.fromEntries(CABINET_REGISTRY.map((id, index) => [id, index]))

@@ -11,7 +11,9 @@
 use std::collections::BTreeSet;
 
 use id_core::waiting::AuthorKey;
-use id_grants::{Delegation, Duration, Grant, GrantError, GrantId, GrantSet, Operation, Scope, Subject};
+use id_grants::{
+    Delegation, Duration, Grant, GrantError, GrantId, GrantSet, Operation, Scope, Subject,
+};
 use id_store::grant_authority::identity_key;
 use id_store::grant_store::{GRANT_STORE_FILE_NAME, GrantStore, GrantStoreError};
 use tempfile::tempdir;
@@ -91,7 +93,11 @@ fn foreign_root_is_rejected_on_save_and_update_without_mutating_store() {
 
     let update_err = store
         .update(owner, |set| {
-            set.insert_root(standing_read_grant("foreign-root-2", foreign_issuer, reader))
+            set.insert_root(standing_read_grant(
+                "foreign-root-2",
+                foreign_issuer,
+                reader,
+            ))
         })
         .unwrap_err();
     assert!(matches!(update_err, GrantStoreError::ForeignRoot { .. }));

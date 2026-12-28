@@ -188,6 +188,9 @@ export async function routeSaves(request, store, actor) {
   if (isReadMethod && !["read", "list", "quota", "upload_status"].includes(c.op)) {
     return fail(405, "Use POST.");
   }
+  if (request.method === "HEAD" && c.op !== "read") {
+    return fail(405, "Use GET or POST.");
+  }
   if (actor.id !== c.owner) return fail(403, "Save ID changed. Reload to continue.");
   let size = 0;
   if (!isReadMethod) {

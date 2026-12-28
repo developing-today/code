@@ -67,7 +67,22 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
 
         self.assertRegex(
             workflow,
-            r'(?m)^on:\n  workflow_dispatch:\n  schedule:\n    - cron: "17 4 \* \* \*"$',
+            r"(?m)^on:\n  workflow_dispatch:\n    inputs:\n      bundle_target:$",
+        )
+        self.assertRegex(
+            workflow,
+            r"(?ms)^      bundle_target:\n(?:(?!^  schedule:).)*?^        default: drive$",
+        )
+        bundle_target = re.search(
+            r"(?ms)^      bundle_target:\n(.*?)(?=^  schedule:)", workflow
+        )
+        self.assertIsNotNone(bundle_target)
+        for option in ("r2", "drive", "both"):
+            self.assertRegex(bundle_target.group(1), rf"(?m)^          - {option}$")
+        self.assertRegex(bundle_target.group(1), r"(?m)^        required: true$")
+        self.assertRegex(
+            workflow,
+            r'(?m)^  schedule:\n    - cron: "17 4 \* \* \*"$',
         )
         self.assertNotRegex(workflow, r"(?m)^\s*(pull_request|pull_request_target):")
         self.assertRegex(

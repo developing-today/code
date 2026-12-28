@@ -25,3 +25,8 @@ Cross-target lowering snapshots live in `../target-goldens/` (verified by
 `web` (`basic.web.golden`), `mac` (`basic.mac.golden`), and `gui`
 (`basic.gui.golden`) — exercising each web/native/gui mapping and explicit
 platform-default marker.
+
+## Scheduled verification & fleet registry
+
+- **Workspace test workflow:** [`.github/workflows/id-check.yml`](../../../../../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts running the `pkgs/id` workspace test suite, including `id-render` conformance tests).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../../../../../doc/fleet-schedule-registry.md).

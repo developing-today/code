@@ -7,8 +7,12 @@ from pg_concurrent_index_guard import validate, _good
 
 
 def _stmt(**kw):
-    base = {"kind": "create_index", "production": True,
-            "concurrently": True, "in_transaction": False}
+    base = {
+        "kind": "create_index",
+        "production": True,
+        "concurrently": True,
+        "in_transaction": False,
+    }
     base.update(kw)
     return base
 
@@ -26,13 +30,13 @@ class PgConcurrentIndexGuardTest(unittest.TestCase):
         self.assertTrue(validate(rec))
 
     def test_blocking_drop_flagged(self):
-        rec = dict(_good(), statements=[
-            _stmt(kind="drop_index", concurrently=False)])
+        rec = dict(_good(), statements=[_stmt(kind="drop_index", concurrently=False)])
         self.assertTrue(validate(rec))
 
     def test_blocking_reindex_flagged(self):
-        rec = dict(_good(), statements=[
-            _stmt(kind="reindex_index", concurrently=False)])
+        rec = dict(
+            _good(), statements=[_stmt(kind="reindex_index", concurrently=False)]
+        )
         self.assertTrue(validate(rec))
 
     def test_missing_lock_timeout_flagged(self):

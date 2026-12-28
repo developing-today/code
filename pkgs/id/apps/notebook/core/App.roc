@@ -830,7 +830,7 @@ is_sandbox_forbidden : Str -> Bool
 is_sandbox_forbidden = |src| {
     bytes = Str.to_utf8(src)
     clean = RocText.text_of(bytes)
-    low = RocText.text_of(lowercase_bytes(bytes))
+    low = RocText.text_of(RocText.lowercase_bytes(bytes))
     Str.contains(clean, "__import__")
         or Str.contains(clean, "__builtins__")
         or Str.contains(clean, "__subclasses__")
@@ -1667,7 +1667,6 @@ escape_html = |s| {
     RocText.text_of(escaped)
 }
 
-
 # --- Arcade Challenge: Reactive Cell Gauntlet ------------------------------
 #
 # Five escalating rounds over the notebook's own domain: predict a value
@@ -2298,14 +2297,8 @@ trim_sp_end : List(U8), U64 -> U64
 trim_sp_end = |bytes, end_i|
     if end_i > 0 and (RocText.byte_at(bytes, end_i - 1) == 32 or RocText.byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
 
-lower_byte : U8 -> U8
-lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
-
 lower_ascii : Str -> Str
-lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), lower_byte))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bs| List.map(bs, lower_byte)
+lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), RocText.lower_byte))
 
 is_digit : U8 -> Bool
 is_digit = |b| b >= 48 and b <= 57

@@ -1,0 +1,149 @@
+// Private host surface. Give it the authenticated wallet's launch policy
+// and a session lifetime. Neither the view nor the policy enters the worker.
+import { showRideConditions } from "./condition-view.mjs";
+
+const mounted = new WeakMap();
+
+export function showLaunchGrants(region, policy, signal, settings, grantSignal = signal) {
+  const doc = region.ownerDocument;
+  if (!doc.defaultView || doc.defaultView !== doc.defaultView.top || region === doc.body || !doc.body?.contains(region) ||
+      !region.isConnected || !(signal instanceof AbortSignal) || !(grantSignal instanceof AbortSignal) ||
+      (settings && typeof policy.owns !== "function")) throw Error("trusted-host-required");
+  mounted.get(region)?.();
+
+  function add(parent, tag, text) {
+    const node = doc.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+  function date(parent, ms) {
+    const instant = new Date(ms);
+    if (!Number.isFinite(instant.getTime())) return add(parent, "span", "Outside calendar range");
+    add(parent, "time", instant.toLocaleString()).dateTime = instant.toISOString();
+  }
+  function scope(list, key) {
+    if (key === "time.tick") return add(list, "li", "Receive clock ticks");
+    const item = add(list, "li", "Read public graph object ");
+    const code = add(item, "code");
+    for (let start = 0; start < key.length; start += 16) {
+      if (start) add(code, "wbr");
+      code.append(key.slice(start, start + 16));
+    }
+  }
+
+  const panel = doc.createElement("section");
+  panel.setAttribute("aria-label", "Standing app permissions");
+  add(panel, "h2", "App access in this session");
+  const reload = add(panel, "button", "Refresh permissions");
+  reload.type = "button";
+  const status = add(panel, "p");
+  status.setAttribute("role", "status");
+  const rows = add(panel, "div");
+  let timer, unsubscribe, rules, editor, operation = 0;
+  const active = () => mounted.get(region) === close && !signal.aborted &&
+    region.isConnected && panel.parentNode === region;
+
+  function close() {
+    clearTimeout(timer);
+    unsubscribe?.();
+    signal.removeEventListener("abort", close);
+    grantSignal.removeEventListener("abort", retire);
+    editor?.close();
+    rules?.remove();
+    doc.removeEventListener("visibilitychange", refresh);
+    if (mounted.get(region) === close) mounted.delete(region);
+    panel.remove();
+  }
+
+  // A saved policy retires its connected session. Keep the wallet editor
+  // available, but never display the old session as current authority.
+  function retire() {
+    if (!active()) return;
+    ++operation;
+    clearTimeout(timer);
+    unsubscribe?.();
+    reload.hidden = true;
+    rows.replaceChildren();
+    status.textContent = "Reopen this wallet to review app permissions.";
+  }
+
+  function draw(grant) {
+    const article = add(rows, "article");
+    add(add(article, "h3"), "bdi", grant.app);
+    add(add(article, "p", "Published by "), "bdi", grant.publisher);
+    const scopes = add(article, "ul");
+    for (const key of grant.selected) scope(scopes, key);
+    add(article, "p", grant.noAdditional ? "This app cannot request additional access." :
+      "Additional requests follow your permission rules.");
+
+    const facts = add(article, "dl");
+    add(facts, "dt", "Access expires");
+    const expiry = add(facts, "dd");
+    if (grant.expires === null) expiry.textContent = "When you revoke it";
+    else date(expiry, grant.expires);
+    add(facts, "dt", "Successful launches with this grant");
+    add(facts, "dd", String(grant.uses));
+    add(facts, "dt", "Last successful launch");
+    const last = add(facts, "dd");
+    if (grant.lastUsed === null) last.textContent = "None yet";
+    else date(last, grant.lastUsed);
+
+    const button = add(article, "button", "Revoke access");
+    button.type = "button";
+    button.setAttribute("aria-label", "Revoke access for " + grant.app + " by " + grant.publisher);
+    button.onclick = async event => {
+      if (!event.isTrusted || button.disabled || !active() || !rows.contains(button)) return;
+      button.disabled = true;
+      const ticket = ++operation;
+      status.textContent = "Revoking access…";
+      let message;
+      try {
+        const removed = await policy.revoke(grant.publisher, grant.app, grant.id);
+        message = removed ? "Grant revoked." : "This grant has changed or expired.";
+      } catch {
+        // The policy withdraws authority before attempting durable storage.
+        message = "Access removed from this session. The revocation record could not be saved.";
+      }
+      if (!active() || ticket !== operation) return;
+      refresh();
+      status.textContent = message;
+      reload.focus();
+    };
+  }
+
+  function refresh() {
+    if (!active()) return close();
+    if (grantSignal.aborted) return retire();
+    clearTimeout(timer);
+    rows.replaceChildren();
+    const grants = policy.list();
+    if (!grants.length) add(rows, "p", "No standing app permissions.");
+    let next = Infinity;
+    for (const grant of grants) {
+      draw(grant);
+      if (grant.expiresInMs !== null) next = Math.min(next, grant.expiresInMs);
+    }
+    // The default 30 days exceeds the browser's largest timer delay.
+    if (Number.isFinite(next)) timer = setTimeout(refresh, Math.min(next, 2_147_483_647));
+  }
+  reload.onclick = event => {
+    if (!event.isTrusted || !active()) return;
+    refresh();
+    status.textContent = "Permissions refreshed.";
+  };
+  if (!signal.aborted) {
+    mounted.set(region, close);
+    region.replaceChildren(panel);
+    signal.addEventListener("abort", close, { once: true });
+    grantSignal.addEventListener("abort", retire, { once: true });
+    if (settings) {
+      rules = add(region, "div");
+      editor = showRideConditions(rules, settings, signal, policy.owns);
+    }
+    doc.addEventListener("visibilitychange", refresh);
+    unsubscribe = policy.subscribe(refresh);
+    refresh();
+  }
+  return Object.freeze({ refresh, close });
+}

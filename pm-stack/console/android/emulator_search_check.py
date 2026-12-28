@@ -79,9 +79,7 @@ def main():
             continue
         field = center(
             xml,
-            lambda n: (
-                "android.widget.EditText" in n and f'package="{PACKAGE}"' in n
-            ),
+            lambda n: "android.widget.EditText" in n and f'package="{PACKAGE}"' in n,
         )
         if field:
             break

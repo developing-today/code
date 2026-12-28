@@ -7,6 +7,12 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21531`, `#21527`, `#21548`, `#5800`) and `pkgs/id/crates/id-core/src/sync_method.rs:18`, `pkgs/id/crates/id-sync/src/federation/slices/b09_anti_entropy.rs:40`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-27, verified at `b17567ca22`)**: Several sync, wire-framing, confidentiality, and store-port slices have landed since the `2026-12-09` snapshot (`9198bf5c85`):
+>
+> - **Packet `Y1-A` (`IDEA-0216`) & Packet `Y1-D` (`IDEA-0014`)**: The 3.5% Range-vs-LogSync crossover rule (`CROSSOVER_PER_THOUSAND = 35`, `SyncMethod`, `SyncStats`, `choose`, `Estimate`, `SyncSupport`) lives in `pkgs/id/crates/id-core/src/sync_method.rs` (388 lines), while explicit backend capability profiles against `id_core::port` landed in `pkgs/id/crates/id-store/src/port_adapter.rs` (356 lines, `#10174`: `StoreProfile`, `AtomicScope`, `CommitAmbiguity`, `CommitOutcome`, `RetryRule`, `redb_profile`). Unified `/id-sync/1` ALPN consolidation (`IDEA-0013`), per-call lock range seam (`IDEA-0208`), and production group-sync initiator (`IDEA-0207`) remain open.
+> - **Packet `Y1-C` (`IDEA-0504` / `#21531`) & wire/scope foundations**: WGPS Confidential Sync Private Interest Overlap and range reconciliation landed in `pkgs/id/crates/id-sync/src/pio.rs` (398 lines, `#21531` / `IDEA-0573`: `Interest`, `BindHash`, `read_cap_hash`, `bind_hash`, `PioAnnouncement`, `overlap`, `Fingerprint`, `Reconciliation`), alongside postcard wire schema v1 in `pkgs/id/crates/id-sync/src/wire_frame.rs` (637 lines, `#21548` / `#5808`: `SCHEMA_MAJOR = 1`, `MAX_FRAME_BYTES = 1 << 20`, `FrameKind`, `ErrorCode`) and implicit-trust scope bounds in `pkgs/id/crates/id-sync/src/federation/slices/b08_sync_scope.rs` (919 lines, `#10209`).
+> - **Packet `Y1-B` (`IDEA-0190`, `IDEA-0198`, `IDEA-0202`) & still open**: `pkgs/id/crates/id-sync/src/federation/slices/b09_anti_entropy.rs` (650 lines, `#10262`: `Inventory`, `ObjectDivergence`, `divergence`, `Replica`) intentionally moves signed versions without merging (`S1.33`/`S1.35`); divergent-version merge resolution, the 32-head overflow cap, `recent:N` lazy welcome, shared-knowledge read-access policy (`IDEA-0188`), and the AoI-vs-B09 disclosed-fields transcript fixture (`IDEA-0504`) remain open.
+
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                                                       |
@@ -63,16 +69,3 @@
 - **Dedupe evidence**: Checked open architecture/store issues; no conformance gate enforces zero silent cross-port emulation.
 - **Acceptance sketch**:
   1. Add trait/conformance checks verifying each adapter declares its exact port set and returns typed `Unsupported` for unimplemented ports.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0013` | 1 | **Clustered -> Packet Y1-A** | One `/id-sync/1` ALPN handshake with range transfer as a method inside it through a per-call lock store seam (replacing `/iroh-meta/3` + `/id-envelope/1`). |
-| `IDEA-0014` | 1 | **Clustered -> Packet Y1-D** | Strict store-port boundaries (record, blob, event, world, object-bucket, message-stream, transport): serve one port or return structured unsupported, never silently emulate. |
-| `IDEA-0188` | 3 | **Clustered -> Packet Y1-C** | Real event and blob read-access policy for shared knowledge layer (writer-set views are not read access control). |
-| `IDEA-0190` | 3 | **Clustered -> Packet Y1-B** | Anti-entropy merging mechanism beyond conflict reports (S1.39, `b09_anti_entropy.rs:40`). |
-| `IDEA-0198` | 3 | **Clustered -> Packet Y1-B** | Heads rule: cap 32, author's latest always named, merge on overflow to bound storm costs. |
-| `IDEA-0202` | 3 | **Clustered -> Packet Y1-B** | Lazy history with `recent:N` welcome (default 32, 128 churn preset) for new members. |
-| `IDEA-0206` | 3 | **Clustered -> Packet Y1-C** | Partial replication with existence privacy (`#5800`): references to unheld objects are a designed state, not an error. |
-| `IDEA-0207` | 3 | **Clustered -> Packet Y1-A** | Production group-sync initiator with difference estimator and persisted per-topic/peer sync completion (`sync_method.rs:18`). |
-| `IDEA-0208` | 3 | **Clustered -> Packet Y1-A** | Wire `SyncMethod::Range` under unified handshake through a per-call lock store seam rather than a global store lock. |
-| `IDEA-0216` | 3 | **Clustered -> Packet Y1-A** | Sync method crossover: Range above ~3.5%, LogSync below, with K and T kept local and validated. |
-| `IDEA-0504` | 2 | **Clustered -> Packet Y1-C** | Scoped comparison fixture: Willow area-of-interest vs B09 anti-entropy on disclosed-fields transcripts (indistinguishable outside grant). |

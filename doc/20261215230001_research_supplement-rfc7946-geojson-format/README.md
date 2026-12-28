@@ -32,4 +32,5 @@ Strict winding-order compliance is required by modern vector renderers and spati
 ## 4. Antimeridian Cutting (Section 3.1.9)
 
 Geometries crossing the +/-180 degree longitude antimeridian MUST NOT wrap longitudes outside `[-180, 180]`. Instead, RFC 7946 specifies splitting antimeridian-crossing LineStrings and Polygons into separate parts (such as `MultiLineString` or `MultiPolygon`) at the +/-180 degree boundary so planar and spherical parsers avoid cross-globe rendering artifacts.
-- **Primary Source**: H. Butler, M. Daly, A. Doyle, S. Gillies, S. Hagen, and T. Schaub, IETF RFC 7946 (August 2016), *The GeoJSON Format* (`https://www.rfc-editor.org/rfc/rfc7946`)
+
+- **Primary Source**: H. Butler, M. Daly, A. Doyle, S. Gillies, S. Hagen, and T. Schaub, IETF RFC 7946 (August 2016), _The GeoJSON Format_ (`https://www.rfc-editor.org/rfc/rfc7946`)

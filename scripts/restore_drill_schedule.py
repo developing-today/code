@@ -82,6 +82,13 @@ class DrillPolicy:
         """Cross-host adoption gate. Returns (bool, reason)."""
         if last_success_at is None:
             return False, "no successful drill to adopt from"
+        if last_success_at > now:
+            return False, "last successful drill is in the future"
+        if not all(
+            isinstance(checksum, str) and checksum.strip()
+            for checksum in (drill_checksum, head_checksum)
+        ):
+            return False, "both drill and world-head checksums are required"
         if drill_checksum != head_checksum:
             return False, "drill checksum does not match world head"
         if now - last_success_at > self.cadence + self.grace:

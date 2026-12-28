@@ -120,10 +120,7 @@ impl ContentStores {
     /// admitted tier content stores, merging exactly like
     /// `chunk_details`. A store predating the generic label store
     /// contributes no owners (fail closed), never an error.
-    pub fn chunk_owners(
-        &self,
-        ids: &[i64],
-    ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+    pub fn chunk_owners(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
         let mut out = std::collections::HashMap::new();
         if ids.is_empty() {
             return Ok(out);

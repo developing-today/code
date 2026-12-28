@@ -39,4 +39,4 @@ This supplement synthesizes [The Cargo Book: `cargo report future-incompatibilit
 - [The Cargo Book: Future Incompat Report](https://doc.rust-lang.org/cargo/reference/future-incompat-report.html)
 - [Rust RFC 2834: `cargo-report-future-incompat`](https://rust-lang.github.io/rfcs/2834-cargo-report-future-incompat.html)
 - [rust-lang/cargo#16400: Future Incompatibility Report Diagnostics Context](https://github.com/rust-lang/cargo/issues/16400)
-- **Hard errors outside editions**: As noted in [rust-lang/cargo#16400](https://github.com/rust-lang/cargo/issues/16400), future-incompatibility reports typically cover soundness fixes or bug-dependent code that will become hard errors across *all* editions in a future Rust version (unlike ordinary edition-scoped syntax changes).
+- **Hard errors outside editions**: As noted in [rust-lang/cargo#16400](https://github.com/rust-lang/cargo/issues/16400), future-incompatibility reports typically cover soundness fixes or bug-dependent code that will become hard errors across _all_ editions in a future Rust version (unlike ordinary edition-scoped syntax changes).

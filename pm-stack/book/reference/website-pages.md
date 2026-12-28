@@ -233,7 +233,7 @@ On 2026-12-24 the dashboard had **35 page routes**. The manifest in `pages.ts` s
 
 - **What it is:** The preferences surface for every notification class: per-class toggles, quiet hours, and a per-class test send. Parent: `/alerts`. Recorded in `SUBROUTE_PARENTS`.
 - **Inputs:** Twin: `/api/alerts/preferences.json`. The page reads stored subscriptions through the `/api/push/subscriptions` upsert path (comment in `server.ts`).
-- **Defaults:** All eight preference classes default on for a new subscription; quiet hours default to 23:00–07:00 America/Chicago. The eight classes are `incident`, `needs-drew`, `quota-wall`, `quota-near-wall`, `section-risk`, `stack-health`, `blocked-age`, and `prompt`. D14: issue #8882's premise of six classes is stale; the code defines eight.
+- **Defaults:** All nine preference classes default on for a new subscription; quiet hours default to 23:00–07:00 America/Chicago. The nine classes are `incident`, `needs-user` (renamed from `needs-drew`), `quota-wall`, `quota-near-wall`, `section-risk`, `stack-health`, `trouble`, `blocked-age`, and `prompt`. D14: issue #8882's premise of six classes (and an earlier survey count of eight) is stale; `pm-stack/aggregator/src/notifications.ts` defines nine.
 - **Behaviour:** Toggles write the subscription's class map, which the engine reads on its next tick. Breakthrough classes ignore quiet hours: an incident is always immediate.
 - **Failure shapes:** None recorded in the survey.
 
@@ -241,7 +241,7 @@ On 2026-12-24 the dashboard had **35 page routes**. The manifest in `pages.ts` s
 
 - **What it is:** One decision set's answer page, reached from `/decisions` and from the decision-set push. The model is in the header of `pm-stack/aggregator/src/decisions.ts`.
 - **Inputs:** The token in the URL, `?t=&lt;token&gt;`, is part of the address. Answers post to `/api/decisions/&lt;setId&gt;/submit`, `/defer`, and `/request-info`, with draft and edit events to `/api/decisions/&lt;setId&gt;/events`.
-- **Behaviour:** The page is the answer surface for a set: one push covers the whole set and its tap opens this page. Parent by navigation is the `/decisions` manifest page. D8: `SUBROUTE_PARENTS` does not list this page, so `manifestRouteFor` returns null for it and its renders sit outside the #1147 render registry that `/api/health` reports.
+- **Behaviour:** The page is the answer surface for a set: one push covers the whole set and its tap opens this page. Parent by navigation is the `/decisions` manifest page. Book gap D8 (fixed under #17449): `SUBROUTE_PARENTS` in `pm-stack/aggregator/src/pages.ts` now includes the `decisions-detail` entry (`/decisions/` → `/decisions`), so `manifestRouteFor` maps its renders to `/decisions` in the #1147 render registry that `/api/health` reports.
 - **Failure shapes:** None recorded in the survey.
 
 ## `/reports/incident/<id>` — C6 incident page

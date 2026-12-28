@@ -8,10 +8,16 @@ import shell_offline_sync_guard as guard
 
 
 GOOD = {
-    "shell": "mobile", "hosted_required": False, "self_host_usable": True,
-    "queued_ops": 3, "offline_queue_durable": True, "offline_writes": True,
-    "sync_conflict_policy": "surface", "capabilities_missing": ["hw-keys"],
-    "degradation_declared": True, "direct_peer_transfer": True,
+    "shell": "mobile",
+    "hosted_required": False,
+    "self_host_usable": True,
+    "queued_ops": 3,
+    "offline_queue_durable": True,
+    "offline_writes": True,
+    "sync_conflict_policy": "surface",
+    "capabilities_missing": ["hw-keys"],
+    "degradation_declared": True,
+    "direct_peer_transfer": True,
     "sync_state": "pending",
 }
 

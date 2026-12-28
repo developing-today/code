@@ -39,4 +39,4 @@ Every Kubernetes `Service` controls IP family allocation via two interacting fie
   2. Verify `ipFamilyPolicy: RequireDualStack` with only 1 entry in `ipFamilies` (or on a single-stack cluster) fails validation.
   3. Verify `spec.clusterIP` always equals `spec.clusterIPs[0]` and matches `spec.ipFamilies[0]`.
   4. Verify dual-stack Service produces distinct `EndpointSlice` objects with `addressType: IPv4` and `addressType: IPv6`.
-- **Primary Source**: Kubernetes Documentation, *IPv4/IPv6 dual-stack* -- https://kubernetes.io/docs/concepts/services-networking/dual-stack/
+- **Primary Source**: Kubernetes Documentation, _IPv4/IPv6 dual-stack_ -- https://kubernetes.io/docs/concepts/services-networking/dual-stack/

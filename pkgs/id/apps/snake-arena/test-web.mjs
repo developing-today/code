@@ -27,7 +27,7 @@ assert.equal(rec.app_result.app_id, "snake-arena");
 assert.equal(rec.round, 1);
 assert.ok(rec.ticks > 0);
 assert.ok(["playing", "player_won", "rival_won", "draw"].includes(rec.outcome));
-assert.ok(app.snapshot().startsWith("SA2|"));
+assert.ok(app.snapshot().startsWith("SA3|"));
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Reset returns to the initial state for the same seed.
@@ -56,7 +56,7 @@ assert.equal(resumed.snapshot(), direct);
 // Tampered or malformed snapshots reset safely to seed 0.
 app.reset(0);
 const init0 = app.snapshot();
-for (const bad of [`${snap}q`, ...["SA2", "SA2|bad", "bad", ""]]) {
+for (const bad of [`${snap}q`, ...["SA3", "SA3|bad", "SA2", "bad", ""]]) {
   resumed.restore(bad);
   assert.equal(resumed.snapshot(), init0, `expected reset to init(0) for ${JSON.stringify(bad)}`);
 }

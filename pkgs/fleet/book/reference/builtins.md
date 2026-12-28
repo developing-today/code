@@ -1,6 +1,6 @@
 # Built-in commands
 
-The `fleet` binary has five root built-in commands that belong to no domain: `init`, `session bind`, `version`, `capabilities`, and `help`. They are available in every build variant (`fleet`, `fleet-serve`, `fleet-connect`) because they describe the binary and its registry rather than any domain's work. A sixth root built-in, `git-credential`, sits beside them in `main.rs` (see its section at the end of this chapter): it belongs to no domain either, but it is built only with the `gh` feature, and git — not an operator — is its normal caller.
+The `fleet` binary has five always-compiled root built-in commands that belong to no domain: `init`, `session bind`, `version`, `capabilities`, and `help`. They are available in every build variant (`fleet`, `fleet-serve`, `fleet-connect`) because they describe the binary and its registry rather than any domain's work. Three additional release-workflow built-ins — `pre-release`, `release`, and `build` — sit beside them in `main.rs` (`release_cli.rs`) behind the `release` Cargo feature (answering with exit 69 `EX_UNAVAILABLE` when compiled without it), and a final root built-in, `git-credential`, sits beside them behind the `gh` feature (see their sections at the end of this chapter).
 
 Two rules govern the five, without exception:
 
@@ -193,6 +193,22 @@ Commands: validate, enqueue, list, meta, claim, release, lane, bind, heartbeat, 
 Status: included in this build
 ```
 
+## fleet pre-release, fleet release, and fleet build
+
+```text
+fleet pre-release [args...]
+fleet release [args...]
+fleet build [args...]
+```
+
+These three root built-ins live in `crates/fleet/src/release_cli.rs` behind the `release` Cargo feature (backed by `fleet-release`):
+
+- **`fleet pre-release`** — mint `-dev.N+meta` prerelease tags only (spec §7.2).
+- **`fleet release`** — promote or release verified units with atomic tags and ledger records.
+- **`fleet build`** — stamp a derived local build version (`R-PRE-5`; no local compile).
+
+When `fleet` is built without the `release` feature, each command prints `fleet <cmd>: unavailable in this build (missing 'release' feature)` to stderr and exits `69` (`EX_UNAVAILABLE`).
+
 ## fleet git-credential
 
 ```text
@@ -223,5 +239,18 @@ Seats configure it in place of `gh auth git-credential` (the canonical seat gitc
 `useHttpPath` is what lets git tell the helper which repo a query is for; without it the helper cannot check visibility and offers the first resolvable credential, as `gh auth git-credential` does.
 
 Exit codes: 0 ok (including a declined non-GitHub query and the `store` / `erase` no-ops) · 2 usage error · 3 no token source could be resolved (the provider errors are named on stderr, value-free — the same unresolved exit shape as the `gh` domain).
+
+## fleet --on
+
+Root-level remote execution dispatch (`main.rs`, design #10393 D4, slice S3):
+
+```text
+Usage: fleet --on <target> <command...>
+       fleet --on=<target> <command...>
+```
+
+Checks the `remote` domain capability before dispatching to `remote::run_on`. If `remote` is unavailable in the current build or disabled by config, `fleet --on` prints the standard unavailability stub on stderr and exits `69` (`EX_UNAVAILABLE`). Full targeting rules and flags live in [fleet remote](remote.md).
+
+Note on version channels: `fleet --version` and `fleet -V` emit both the crate version and the `Derived version:` line baked at build time from `FLEET_DERIVED_VERSION` (alongside `FLEET_SOURCE_REV`).
 
 Next: the queue domain itself, starting with [fleet queue: core verbs](queue-core.md).

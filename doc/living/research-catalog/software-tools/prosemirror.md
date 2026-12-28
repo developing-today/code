@@ -23,11 +23,13 @@ ProseMirror is a modular toolkit for building structured, schema-validated rich-
 ## Known Operational & Runtime Edge Cases (2026 Audit)
 
 ### 1. Android IME & Composition Handling
+
 - **Composition Model**: Since `prosemirror-view` 1.9.0, ProseMirror no longer freezes DOM synchronization for the entire duration of an IME composition; instead, it emits fine-grained transactions during composition while avoiding decoration mutations on the actively composed text node unless the node itself is replaced (which forces composition termination).
 - **Android `contenteditable` Pitfalls**: Almost all typing on Android soft keyboards flows through IME composition. Inclusive marks and synthetic mark-cursor DOM elements can still trigger single-character selection jumps or split-mark glitches on Android WebView/Chrome.
 - **Step Volume on CJK / IME Input**: Fine-grained composition transactions generate multiple intermediate steps per committed word; persistence layers and collaborative sync logs should apply step merging or debounce history/storage writes rather than storing every intermediate composition step verbatim.
 
 ### 2. Large Document Performance & Browser Reflows
+
 - **Chromium `contenteditable` Bottleneck**: On very large documents (50+ to 100+ pages), typing and layout lag in Chromium-based browsers is frequently dominated by browser `contenteditable` reflows and third-party spellcheck/grammar extensions (e.g., Grammarly, OS spellcheckers) running in the same browsing context.
 - **Focus Class Reflows**: Toggling wrapper classes such as `ProseMirror-focused` on focus/blur can trigger full-document style recalculation and multi-hundred-millisecond stalls on massive documents if CSS selectors descend from `.ProseMirror-focused`.
 - **Custom Style / Decoration Plugins**: Recomputing node attributes or heavy decoration sets across the entire document on every transaction degrades O(N) with document length; use `DecorationSet.map(tr.mapping, tr.doc)` and scope recalculations to changed ranges (`tr.steps`).

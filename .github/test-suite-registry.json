@@ -75,12 +75,13 @@
     5935, 5942, 5946, 5952, 5992, 5993, 6065, 6082, 6084, 6085, 6091, 6092, 6093, 6099, 5582, 5937, 5945, 5951, 6034,
     6081, 6090, 6094, 6095, 6178, 6179
   ],
-  "uncovered_count": 34,
+  "uncovered_count": 27,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
       "id": "id.hosted-worker.package-tests",
       "paths": [
+        "pkgs/id/hosted-worker/test/*.test.ts",
         "pkgs/id/hosted-worker/test/admission-gate-ops-0753z.test.ts",
         "pkgs/id/hosted-worker/test/admission-gate-scale.test.ts",
         "pkgs/id/hosted-worker/test/admission-gate-telemetry.test.ts",
@@ -160,7 +161,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Explicit arguments to the hosted-worker package test script. Tests outside that list are tracked separately."
+      "notes": "scripts/run-tests.mjs passes the sorted top-level regular *.test.ts files from scripts/test-files.mjs to Node. The exact paths retain dangling-file checks for previously registered suites.",
+      "related_issues": [6095, 32027, 34294]
     },
     {
       "id": "id.android.launchpad.publish-offline",
@@ -204,21 +206,126 @@
     },
     {
       "id": "id.sprite-studio.bulk",
-      "paths": ["pkgs/id/apps/sprite-studio/studio/bulk.test.mjs"],
-      "invocation": "node --test pkgs/id/apps/sprite-studio/studio/bulk.test.mjs",
-      "venue": null,
-      "status": "uncovered",
+      "paths": [
+        "pkgs/id/apps/sprite-studio/studio/bulk.test.mjs",
+        "pkgs/id/apps/sprite-studio/studio/shelf.test.mjs",
+        "pkgs/id/apps/sprite-studio/studio/studio.test.mjs"
+      ],
+      "invocation": "node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test Sprite Studio contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [6185],
-      "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+      "notes": "Node runs the bulk, shelf and studio suites with local fixtures."
+    },
+    {
+      "id": "id.source-contracts.python",
+      "paths": [
+        "pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py",
+        "pkgs/id/platforms/fantasy-console/test_check_declarations.py",
+        "pkgs/id/scripts/test_check_licenses.py",
+        "pkgs/id/scripts/test_roc_app_ux_conformance.py",
+        "pkgs/id/scripts/test_roc_package_modules.py"
+      ],
+      "invocation": "python3 -I pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v && python3 -I pkgs/id/platforms/fantasy-console/test_check_declarations.py -v && python3 -I pkgs/id/scripts/test_check_licenses.py -v && python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v && python3 -I pkgs/id/scripts/test_roc_package_modules.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test CHIP-8, fantasy console, license and Roc contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Each isolated unittest script runs directly and propagates failures.",
+      "related_issues": [34294]
+    },
+    {
+      "id": "id.web.collab-graph.schema",
+      "paths": ["pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py"],
+      "invocation": "python3 -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "source-contracts / Test collaboration graph schema",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Uses the jsonschema version declared by the fixture suite in an isolated virtual environment.",
+      "related_issues": [34294]
+    },
+    {
+      "id": "id.benchmarks.vm.node",
+      "paths": [
+        "pkgs/id/benchmarks/vm/run_vm_bench.test.mjs",
+        "pkgs/id/benchmarks/vm/host-bridge.test.mjs",
+        "pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs"
+      ],
+      "invocation": "node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id/benchmarks/vm/host-bridge.test.mjs pkgs/id/benchmarks/vm/native-compare/run_native_compare.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vm-bench-arm64 / Run VM benchmark and native-compare unit tests (ARM64)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The ARM64 job includes native-compare as well as the VM runner and host bridge.",
+      "related_issues": [34294]
+    },
+    {
+      "id": "id.benchmarks.vm.python",
+      "paths": ["pkgs/id/benchmarks/vm/test_vm_bench.py"],
+      "invocation": "python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py",
+      "venue": {
+        "workflow": ".github/workflows/vm-bench.yml",
+        "job_step": "vm-bench / Run regression checker unit tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The regression checker suite runs on both VM benchmark architectures.",
+      "related_issues": [34294]
     },
     {
       "id": "id.rust.pcap-vectors",
-      "paths": ["pkgs/id/crates/id-pcap/tests/conformance_vectors.rs"],
-      "invocation": "cd pkgs/id && cargo test --locked -p id-pcap --test conformance_vectors",
-      "venue": null,
-      "status": "uncovered",
+      "paths": [
+        "pkgs/id/crates/id-pcap/tests/conformance_vectors.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_1342z.rs"
+      ],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-wire -p id-pcap --tests",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "native-formats / Run ID wire and capture contract tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [6185],
-      "reason": "id-pcap is outside the default workspace members. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+      "notes": "Manual dispatch selects the non-default id-pcap member with its default receipts feature."
+    },
+    {
+      "id": "id.rust.id-wire.integration",
+      "paths": [
+        "pkgs/id/crates/id-wire/tests/thin_codec_contract_1707z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_bounds_2056z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_core_contract_1216z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_perf_hardening_1342z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_protocol_contract_1118z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_standards_1618z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_standards_1808z.rs"
+      ],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-wire -p id-pcap --tests",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "native-formats / Run ID wire and capture contract tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch selects the non-default id-wire member and its integration targets.",
+      "related_issues": [34294]
     },
     {
       "id": "id.flock-view.simulator",
@@ -249,7 +356,7 @@
       "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
     },
     {
-      "id": "id.hosted-worker.outside-package-list",
+      "id": "id.hosted-worker.additional-regressions",
       "paths": [
         "pkgs/id/hosted-worker/test/admission-gate-scale-2046z.test.ts",
         "pkgs/id/hosted-worker/test/bridge-admission-scale-2202z.test.ts",
@@ -270,11 +377,16 @@
         "pkgs/id/hosted-worker/test/tenant-worker-transfer.test.ts",
         "pkgs/id/hosted-worker/test/usage-meter-scale-1946z.test.ts"
       ],
-      "invocation": "node --experimental-transform-types --test pkgs/id/hosted-worker/test/admission-gate-scale-2046z.test.ts pkgs/id/hosted-worker/test/bridge-admission-scale-2202z.test.ts pkgs/id/hosted-worker/test/bridge-admission.test.ts pkgs/id/hosted-worker/test/bridge-auth.test.ts pkgs/id/hosted-worker/test/currency-crypto.test.ts pkgs/id/hosted-worker/test/d1-drain-scale-1946z.test.ts pkgs/id/hosted-worker/test/export-scale.test.ts pkgs/id/hosted-worker/test/gc-sweep-scale-2046z.test.ts pkgs/id/hosted-worker/test/migration-control-scale-1946z.test.ts pkgs/id/hosted-worker/test/migration-fence-scale-2046z.test.ts pkgs/id/hosted-worker/test/publish-index-scale-2202z.test.ts pkgs/id/hosted-worker/test/range-index-scale-2202z.test.ts pkgs/id/hosted-worker/test/registry-stamp-scale-1946z.test.ts pkgs/id/hosted-worker/test/routing-scale-2202z.test.ts pkgs/id/hosted-worker/test/storage-contract-hardening.test.ts pkgs/id/hosted-worker/test/sync-coord-scale-2046z.test.ts pkgs/id/hosted-worker/test/tenant-worker-transfer.test.ts pkgs/id/hosted-worker/test/usage-meter-scale-1946z.test.ts",
-      "venue": null,
-      "status": "uncovered",
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [6185],
-      "reason": "These paths are absent from the explicit npm test list. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+      "notes": "Pinned subset of the top-level test/*.test.ts files discovered by the package test runner (#32027)."
     },
     {
       "id": "id.scripts.asset-catalog",
@@ -832,7 +944,14 @@
         "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
         "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
         "pkgs/id/crates/id-caps/src/preflight.rs",
-        "pkgs/id/crates/id-caps/src/platform_performance.rs"
+        "pkgs/id/crates/id-caps/src/platform_performance.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/history.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/tests.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/tests/access_history.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/presence.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/session.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
@@ -1213,7 +1332,8 @@
         "pkgs/id/crates/id-render/tests/*.rs",
         "pkgs/id/crates/id-sync/tests/*.rs",
         "pkgs/id/crates/id-transport-nats/tests/*.rs",
-        "pkgs/id/crates/id-store/tests/graph_index_secondary/transactional_recovery.rs"
+        "pkgs/id/crates/id-store/tests/graph_index_secondary/transactional_recovery.rs",
+        "pkgs/id/crates/id-worlds/tests/host_migration_atomicity/prepared_resume.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --locked --profile ci-check --features web,sandbox-exec,ssh,world-state -- --skip serve_tests",
       "venue": {
@@ -1223,7 +1343,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The id-web runtime derivation's check phase runs Cargo from the workspace root with the web variant features and no package selector. These are default members. The nested transactional_recovery module is included by graph_index_secondary.rs. This mapping describes target discovery, not a passing verdict or coverage of serve_tests."
+      "notes": "The id-web runtime derivation's check phase runs Cargo from the workspace root with the web variant features and no package selector. These are default members. The nested transactional_recovery module is included by graph_index_secondary.rs. This mapping describes target discovery, not a passing verdict or coverage of serve_tests. host_migration_atomicity.rs includes prepared_resume.rs."
     },
     {
       "id": "id.web.playwright",
@@ -1328,7 +1448,7 @@
         "pkgs/id/hosted-worker/test/publish-index.test.ts",
         "pkgs/id/hosted-worker/test/tenancy-services-entry.test.ts"
       ],
-      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/world-blob-store.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenancy-rebind.test.ts test/tenancy-rebind-route.test.ts test/tenancy-initial-binding-route.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/attachment-availability.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
         "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
@@ -1337,7 +1457,7 @@
       },
       "status": "mapped",
       "related_issues": [6095],
-      "notes": "The registry paths match every file in npm test, including canonical-cbor and currency; path coverage trued up 2026-11-17 while restoring the #6188 ratchet (#10329). Trued up again 2026-11-23 (#12230): the bridge suites and provisioning had joined npm test without registry rows, and admission-gate was added to the npm test script in the same change (it ran nowhere; verified 8/8 standalone before wiring). Trued up again 2026-11-28 (#12808 slice 6): nine suites had joined npm test without registry rows (storage-contract, sync-peer-auth, sync-coord, migration-fence, migration-snapshot, migration-coordinator, gc-sweep, publication, gc-revocation-conformance); full npm test verified 427/427 green on origin/main and the invocation re-synced to the package.json file list. Trued up again 2026-11-30 (#17791): four suites that had joined npm test without registry paths (front-door-auth, publication-entry, publish-index, tenancy-services-entry); paths and invocation re-synced to the package.json file list."
+      "notes": "Pinned subset of the top-level test/*.test.ts files discovered by the package test runner (#32027)."
     },
     {
       "id": "id.hosted-worker.d1-and-custody",
@@ -1351,7 +1471,7 @@
         "pkgs/id/hosted-worker/test/d1-rehome-route.test.ts",
         "pkgs/id/hosted-worker/test/d1-rehome.test.ts"
       ],
-      "invocation": "cd pkgs/id/hosted-worker && npm test (package test script)",
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
         "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
@@ -1359,7 +1479,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "The package test script names these eight test files, and the active hosted-worker-tests workflow runs npm test."
+      "notes": "Pinned subset of the top-level test/*.test.ts files discovered by the package test runner (#32027)."
     },
     {
       "id": "id.hosted-worker.smoke",
@@ -1367,7 +1487,7 @@
       "invocation": "cd pkgs/id/hosted-worker && npm install && npm run smoke (node smoke/smoke.mjs)",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
-        "job_step": "hosted-worker-tests / Run the hosted-worker smoke suite",
+        "job_step": "hosted-worker-tests / Run the hosted-worker typecheck and smoke (UserDO + fail-closed matrix)",
         "state": "active",
         "dispatchable": true
       },
@@ -1432,7 +1552,9 @@
       "id": "id.rust.id-hw-shell.integration",
       "paths": [
         "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
-        "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs"
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract_1142z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1530z.rs"
       ],
       "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest -p id-hw-shell)",
       "venue": {
@@ -1724,7 +1846,7 @@
         "workflow": ".github/workflows/mcpx-worker-tests.yml",
         "job_step": "Run Worker tests",
         "state": "active",
-        "dispatchable": true
+        "dispatchable": false
       },
       "status": "mapped",
       "notes": "The active workflow runs npm test in pkgs/mcpx/worker; that package script executes this Vitest test."
@@ -1962,6 +2084,34 @@
       "status": "mapped",
       "related_issues": [17727, 18034],
       "notes": "Registered by #18034: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.scripts.linux-install-oracle-args",
+      "paths": ["pkgs/id/scripts/linux-install-oracle-args-test.sh"],
+      "invocation": "bash pkgs/id/scripts/linux-install-oracle-args-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id linux install oracle argument contract tests (#23089)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23089],
+      "notes": "Argument contract, manifest guard and pack refusals of the clean-distro Linux installation oracle; the oracle itself runs nightly in id-install-oracle.yml."
+    },
+    {
+      "id": "id.roc-stdio.stdio-contract",
+      "paths": ["pkgs/id/examples/roc-stdio/test/test_stdio_contract.py"],
+      "invocation": "python3 -B pkgs/id/examples/roc-stdio/test/test_stdio_contract.py",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run id terminal (stdio) contract tests (#23089)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23089],
+      "notes": "Failure reasons and sharding of the terminal contract on stand-in binaries; the contract itself runs over every app's built binary nightly in id-roc-game.yml (stdio-contract job)."
     },
     {
       "id": "identity.provider.core-static",
@@ -2341,10 +2491,12 @@
     {
       "id": "github-backup.rehost-worker",
       "paths": [
+        "infra/github-backup/rehost/worker/test/api.test.mjs",
         "infra/github-backup/rehost/worker/test/protocol.test.mjs",
+        "infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs",
         "infra/github-backup/rehost/worker/test/version.test.mjs"
       ],
-      "invocation": "node --test infra/github-backup/rehost/worker/test/protocol.test.mjs infra/github-backup/rehost/worker/test/version.test.mjs",
+      "invocation": "node --test infra/github-backup/rehost/worker/test/api.test.mjs infra/github-backup/rehost/worker/test/protocol.test.mjs infra/github-backup/rehost/worker/test/rehost-refs-packs.test.mjs infra/github-backup/rehost/worker/test/version.test.mjs",
       "venue": {
         "workflow": ".github/workflows/github-backup-tests.yml",
         "job_step": "tests / Run the github-backup rehost Worker tests (node --test)",
@@ -2352,8 +2504,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [17840],
-      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered \u2014 the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing."
+      "related_issues": [17840, 32332],
+      "notes": "Wired by #17840: the fleet-git-rehost Worker's hermetic node suites (pkt-line protocol framing, 5 tests; version, 4 tests) were run by no workflow and unregistered \u2014 the package's npm test was invoked nowhere and the only workflow touching the directory (cf-worker-versions-release.yml) deploys without testing. Extended by #32332: api.test.mjs (query API, 11 tests) and rehost-refs-packs.test.mjs (PR-ref isolation / multi-pack selection, 8 tests) added to the same workflow step and to this entry's paths/invocation."
     },
     {
       "id": "d1-gateway.worker",
@@ -4560,21 +4712,28 @@
     {
       "id": "mcpx.worker",
       "paths": [
+        "pkgs/mcpx/worker/test/bootstrap-rpc.test.ts",
         "pkgs/mcpx/worker/test/filter.test.ts",
+        "pkgs/mcpx/worker/test/fleet-mcp.test.ts",
+        "pkgs/mcpx/worker/test/id-mcp.test.ts",
+        "pkgs/mcpx/worker/test/launchpad-mcp.test.ts",
+        "pkgs/mcpx/worker/test/m4-hardening.test.ts",
+        "pkgs/mcpx/worker/test/managed-mcp.test.ts",
+        "pkgs/mcpx/worker/test/oauth-m4.test.ts",
         "pkgs/mcpx/worker/test/oauth.test.ts",
         "pkgs/mcpx/worker/test/promote.test.ts",
         "pkgs/mcpx/worker/test/proxy.test.ts",
         "pkgs/mcpx/worker/test/version.test.ts"
       ],
-      "invocation": "cd pkgs/mcpx/worker && npm test (vitest run)",
+      "invocation": "cd pkgs/mcpx/worker && npm test",
       "venue": {
         "workflow": ".github/workflows/mcpx-worker-tests.yml",
         "job_step": "test / Run Worker tests",
         "state": "active",
-        "dispatchable": true
+        "dispatchable": false
       },
       "status": "mapped",
-      "notes": "Registered 2026-11-30 (#17791): mcpx-worker-tests.yml already runs the worker's vitest suite, which discovers the whole test/ directory; the registry named no row for this family until now, so check-suite-registry.sh flagged all five suites unwired."
+      "notes": "The Worker Vitest configuration includes test/**/*.test.ts. The release-version suite has its own row."
     },
     {
       "id": "mcpx.scripts.conformance-record",
@@ -4846,6 +5005,18 @@
         "pkgs/id/crates/id-store/tests/sidecar_snapshot.rs",
         "pkgs/id/crates/id-store/tests/stream_subscribe.rs"
       ],
+      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.rust.id-directory.integration",
+      "paths": ["pkgs/id/crates/id-directory/tests/derived_visibility.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -6371,38 +6542,58 @@
     {
       "id": "id.hosted-worker.fork-frozen-equivalence",
       "paths": ["pkgs/id/hosted-worker/test/fork-frozen-equivalence.test.ts"],
-      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/fork-frozen-equivalence.test.ts",
-      "venue": null,
-      "status": "uncovered",
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [22076],
-      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+      "notes": "Pinned subset of the top-level test/*.test.ts files discovered by the package test runner (#32027)."
     },
     {
       "id": "id.hosted-worker.policy-snapshot-matrix",
       "paths": ["pkgs/id/hosted-worker/test/policy-snapshot-matrix.test.ts"],
-      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/policy-snapshot-matrix.test.ts",
-      "venue": null,
-      "status": "uncovered",
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [22076],
-      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+      "notes": "Pinned subset of the top-level test/*.test.ts files discovered by the package test runner (#32027)."
     },
     {
       "id": "id.hosted-worker.three-store-equivalence",
       "paths": ["pkgs/id/hosted-worker/test/three-store-equivalence.test.ts"],
-      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/three-store-equivalence.test.ts",
-      "venue": null,
-      "status": "uncovered",
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [22076],
-      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+      "notes": "Pinned subset of the top-level test/*.test.ts files discovered by the package test runner (#32027)."
     },
     {
       "id": "id.hosted-worker.three-store-remainder",
       "paths": ["pkgs/id/hosted-worker/test/three-store-remainder.test.ts"],
-      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/three-store-remainder.test.ts",
-      "venue": null,
-      "status": "uncovered",
+      "invocation": "cd pkgs/id/hosted-worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
       "related_issues": [22076],
-      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+      "notes": "Pinned subset of the top-level test/*.test.ts files discovered by the package test runner (#32027)."
     },
     {
       "id": "id-explorer.unit-price-packaged-browser",
@@ -6417,6 +6608,20 @@
       "status": "mapped",
       "related_issues": [24400],
       "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px, checks all three visible lines for the documented 3.75/12 versus 6.50/24 comparison, and reports target checkout SHA plus stable app ID (not runner GITHUB_SHA)."
+    },
+    {
+      "id": "id-explorer.tool-restore-browser",
+      "paths": ["pkgs/id-explorer/test/tool-restore-browser.mjs"],
+      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [31541],
+      "notes": "Builds only the two fixture apps, then stages the actual player sources and WASM in an isolated test tree. A real browser reloads the same local session and checks restored job, submitted values and result; reset and invalid submissions must leave committed recovery intact."
     },
     {
       "id": "id-explorer.seed-germination-planner-browser",

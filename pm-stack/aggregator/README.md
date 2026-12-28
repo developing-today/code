@@ -897,13 +897,13 @@ the load-bearing claims against the code and configuration (see
 | Board                        | Kaneo REST (`/api/task/tasks/<project>`, all four projects), enriched with projector registry links                                                                     | none: empty, `unavailable` names the cause (#14065)        | Kaneo container (compose, `pm-stack/`)                                                                                                                                                                                        |
 | Roadmap                      | Grist REST (`/api/docs/<doc>/tables/Roadmap/records`), enriched with projector registry links                                                                           | none: empty, `unavailable` names the cause (#14065)        | Grist container (compose, `pm-stack/`)                                                                                                                                                                                        |
 | Registry links               | Projector `GET /links?subject=…`, unioned into board cards and roadmap rows                                                                                             | Kaneo external links / text refs                           | projector (below)                                                                                                                                                                                                             |
-| Items (refs)                 | Fleet feed's GitHub Project pool FIRST (#910 stage 5); refs outside the pool resolve via projector `GET /items?refs=…`                                                  | none: unresolved, `unavailable` names the cause (#14065)   | feed collector (sandbox) + projector                                                                                                                                                                                          |
+| Items (refs)                 | Fleet feed's GitHub Project pool FIRST (#910 stage 5); refs outside the pool resolve via projector `GET /items?refs=…`                                                  | none: unresolved, `unavailable` names the cause (#14065)   | aggregator in-process fleet-feed scheduler (5m, #8570) + projector                                                                                                                                                            |
 | Comments (GitHub projection) | Projector `GET /comments?refs=…`                                                                                                                                        | none: empty, `unavailable` names the cause (#14065)        | projector (below)                                                                                                                                                                                                             |
 | Dashboard comments           | Aggregator-local store (`PM_AGG_COMMENTS_FILE`, default `./comments.json`) — written by the dashboard itself, never projected                                           | none (local file)                                          | aggregator unit                                                                                                                                                                                                               |
-| Quota (#851)                 | Fleet feed file (`fleet-feed.json`), overlaid by the quota gatherer's `quota-current.json`                                                                              | none: no pools, `unavailable` names the cause (#14065)     | collector (sandbox) + gatherer timer                                                                                                                                                                                          |
+| Quota (#851)                 | Fleet feed file (`fleet-feed.json`), overlaid by the quota gatherer's `quota-current.json`                                                                              | none: no pools, `unavailable` names the cause (#14065)     | aggregator in-process PM-core schedulers (5m fleet-feed + 15m quota; `fleet-feed-collector.timer` and `quota-gatherer.timer` retired, #8570)                                                                                  |
 | Attention (#852)             | Laptop OpenCode server live (state file, 45s cache) + sandbox via fleet feed                                                                                            | none: empty, `unavailable` names the cause (#1116)         | OpenCode servers (both hosts)                                                                                                                                                                                                 |
-| DNS (#906)                   | Fleet feed `dns` section, parsed collector-side from the #902 register                                                                                                  | none: the page says the section is not collected           | collector (sandbox)                                                                                                                                                                                                           |
-| Registry (#906)              | Feed registry records (sandbox OpenCode, Muse launches) merged with live laptop OpenCode records into the durable registry file                                         | the stored registry, marked `store only`                   | aggregator unit + collector                                                                                                                                                                                                   |
+| DNS (#906)                   | Fleet feed `dns` section, parsed collector-side from the #902 register                                                                                                  | none: the page says the section is not collected           | aggregator in-process fleet-feed scheduler (5m, #8570)                                                                                                                                                                        |
+| Registry (#906)              | Feed registry records (sandbox OpenCode, Muse launches) merged with live laptop OpenCode records into the durable registry file                                         | the stored registry, marked `store only`                   | aggregator unit (including in-process 5m fleet-feed scheduler, #8570)                                                                                                                                                         |
 | **Projector** (service)      | GitHub projection + link registry at `PM_PROJECTOR_URL` (default `http://127.0.0.1:7801`); 15-minute reconcile timer keeps it fresh (no public webhook route by design) | facets fall back per the rows above when it is unreachable | **Deployed**: `pm-projector` user unit declared in `nixos/services/pm-stack`; the aggregator unit `Wants`/`After` it and pins `PM_PROJECTOR_URL` to it                                                                        |
 | **Pad** (service)            | — (the aggregator reads no Pad data; Pad is not a facet source)                                                                                                         | —                                                          | **Deployed as the planning layer only**: NixOS OCI container `pm-pad`, declared by `services.pm-apps` (`nixos/services/pm-apps/default.nix`); named here so its absence from the facet rows is a stated fact, not an omission |
 
@@ -1370,4 +1370,34 @@ in **Surface 2b** of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule
 - [`systemd/drop-service-drill.timer`](systemd/drop-service-drill.timer) (`OnCalendar=Fri 04:07`, `RandomizedDelaySec=15min`, `Persistent=false`, `#1283`)
 - [`systemd/standing-refresh.timer`](systemd/standing-refresh.timer) (`OnCalendar=hourly`, `RandomizedDelaySec=120`, `Persistent=true`, `#13983`)
 
+Scheduled GitHub Actions CI exercising the aggregator is tracked in **Surface 4**
+of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
+
+- [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) —
+  scheduled daily at `17 7 * * *` (07:17 UTC) plus manual `workflow_dispatch`
+  (`#17379`); job `provenance` (5 min timeout) runs `bun run provenance:check`,
+  and job `test` (20 min timeout) runs `bun test` and `bash test/install-rehearsal.sh`
+  (`#18121`) in `working-directory: pm-stack/aggregator`.
+
 Update the registry whenever any interval, timer cadence, or gating condition changes.
+
+### AInventory workbook lookup maintenance
+
+Fleet-platform D1 uses a raw workbook table behind the existing batch-scoped
+collector queries. In a six-hour D1 Insights sample on 2026-12-27, numeric
+validation alone scanned 16.85 million rows across 99 queries. The live
+table had no secondary indexes, and the selected-batch predicate did not
+prevent a full-table scan.
+
+[`scripts/ainventory-sheet-rows-d1-index.sql`](scripts/ainventory-sheet-rows-d1-index.sql)
+restores a single lookup by import batch, sheet and row. This is an explicit
+operator migration, not application startup logic. It does not change
+writes to workbook values, readiness, validation or retention. Before
+applying to fleet-platform D1, check for an equivalent index, confirm
+the current raw staging write rate and approximate backfill size, and
+schedule an appropriate low-traffic window. Each indexed row adds one
+index entry to maintain, so compare the measured write cost with the
+expected query savings. Verify with `EXPLAIN QUERY PLAN` and same-window D1
+read/write metrics; if needed, roll back with
+`DROP INDEX IF EXISTS ainventory_sheet_rows_batch_sheet_row_idx`.
+The raw workbook data remains unchanged throughout.

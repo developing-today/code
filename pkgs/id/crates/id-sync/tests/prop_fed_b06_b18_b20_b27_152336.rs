@@ -17,6 +17,10 @@ use id_sync::federation::slices::b32_ingest_gate::{
 };
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -84,7 +88,7 @@ proptest! {
             ledger.observe(&identity, issued_at),
             Classification::DuplicateInFlight
         );
-        ledger.complete(&identity, outcome).expect("complete succeeds");
+        ledger.complete(&identity, outcome).map_err(failed("complete succeeds"))?;
         prop_assert_eq!(
             ledger.observe(&identity, issued_at),
             Classification::DuplicateCompleted
@@ -116,15 +120,15 @@ proptest! {
         };
         let signed = sign_event(&body, &key);
         let wire = signed.encode();
-        let decoded = SignedEvent::decode(&wire).expect("signed event decodes");
+        let decoded = SignedEvent::decode(&wire).map_err(failed("signed event decodes"))?;
         prop_assert_eq!(&decoded, &signed);
 
         let mut log = ClaimLog::new();
         let mut registry = BindingRegistry::new();
         registry
             .bind("author-1", key.verifying_key().to_bytes())
-            .expect("bind author");
-        log.append(&registry, &wire).expect("claim appends");
+            .map_err(failed("bind author"))?;
+        log.append(&registry, &wire).map_err(failed("claim appends"))?;
         prop_assert_eq!(log.len(), 1);
         prop_assert!(log.contains(&event_id));
         prop_assert_eq!(log.count_for_subject("server-x"), 1);

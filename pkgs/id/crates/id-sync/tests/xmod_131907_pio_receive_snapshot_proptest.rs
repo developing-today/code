@@ -71,7 +71,7 @@ proptest! {
                 prop_assert_eq!(budget.remaining_objects(), max_objects - req_objects);
                 prop_assert_eq!(budget.remaining_bytes(), max_bytes - req_bytes);
                 prop_assert_eq!(metrics.total_pauses(), 0);
-                prop_assert!(!metrics.has_recorded_events());
+                prop_assert!(!metrics.has_refusals());
             }
             Err(pause) => {
                 // Denied charge must leave budget completely untouched.

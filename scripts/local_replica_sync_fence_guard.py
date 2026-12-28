@@ -19,9 +19,7 @@ def check_replica(record: dict) -> list[str]:
     if fence is None or write_fence is None:
         findings.append("replica fence state is unrecorded")
     elif write_fence < fence:
-        findings.append(
-            f"stale fence {write_fence} wrote under current fence {fence}"
-        )
+        findings.append(f"stale fence {write_fence} wrote under current fence {fence}")
     lag = record.get("lag_seconds")
     if lag is None or lag > MAX_LAG_SECONDS:
         findings.append(f"replica lag exceeds {MAX_LAG_SECONDS}s or is unmeasured")

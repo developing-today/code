@@ -6,7 +6,9 @@
 use ed25519_dalek::SigningKey;
 use id_sync::envelope::{Envelope, EnvelopeKind};
 use id_sync::envelope_net::{ENVELOPE_ALPN, Reply};
-use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, Payload};
+use id_sync::envelope_outbox::{
+    Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, Payload,
+};
 use proptest::prelude::*;
 use tempfile::tempdir;
 
@@ -19,10 +21,19 @@ fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-fn signed_envelope(sender_seed: [u8; 32], target_seed: [u8; 32], now: u64, world: &str) -> (String, Envelope) {
+fn signed_envelope(
+    sender_seed: [u8; 32],
+    target_seed: [u8; 32],
+    now: u64,
+    world: &str,
+) -> (String, Envelope) {
     let sender_key = SigningKey::from_bytes(&sender_seed);
     let from_hex = hex_lower(&sender_key.verifying_key().to_bytes());
-    let to_hex = hex_lower(&SigningKey::from_bytes(&target_seed).verifying_key().to_bytes());
+    let to_hex = hex_lower(
+        &SigningKey::from_bytes(&target_seed)
+            .verifying_key()
+            .to_bytes(),
+    );
     let env = Envelope::signed(
         &sender_key,
         EnvelopeKind::FriendRequest,

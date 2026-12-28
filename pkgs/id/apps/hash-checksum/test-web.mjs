@@ -6,6 +6,8 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import zlib from "node:zlib";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/hash-checksum-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 // An independent BLAKE3 reference (hash mode, 32-byte output), written from
@@ -94,7 +96,7 @@ function check(command, lines) {
   const records = app.records();
   assert.equal(records.ok, true, command);
   assert.deepEqual(records.lines, lines, command);
-  assert.equal(app.snapshot(), command);
+  assert.equal(snapshotBody(app.snapshot()), command);
   app.update(1, "reset");
   app.restore(command);
   assert.deepEqual(app.records().lines, lines, command);

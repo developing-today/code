@@ -699,7 +699,7 @@ pub struct Request {
     /// leave it at 0, which binds their cursors to generation 0 only.
     pub authority_generation: u64,
     /// How many results this page may hold (clamped to
-    /// `1..=`[`Bounds::max_page_size`]).
+    /// <code>1..=[Bounds::max_page_size]</code>).
     pub page_size: usize,
 }
 
@@ -875,14 +875,15 @@ fn paginate<T>(
         .transpose()?;
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
     candidates.dedup_by(|a, b| a.0 == b.0);
-    let mut truncated = fanout_cut;
-    if candidates.len() > bounds.max_results {
+    let truncated = if candidates.len() > bounds.max_results {
         candidates.truncate(bounds.max_results);
-        truncated = Some(Truncation {
+        Some(Truncation {
             bound: Bound::Results,
             limit: bounds.max_results,
-        });
-    }
+        })
+    } else {
+        fanout_cut
+    };
     let page_size = request.page_size.clamp(1, bounds.max_page_size.max(1));
     let mut rest = candidates
         .into_iter()
@@ -976,7 +977,9 @@ pub fn neighbors(
 
 /// `backlinks(node)`: the visible content that points at the target —
 /// incoming [`EdgeKind::BACKLINKS`] edges (narrowed further by the
-/// request's edge filter), with the node each comes from. The request's
+/// request's edge filter), with the node each comes from.
+///
+/// The request's
 /// direction is ignored: a backlink is incoming by definition.
 ///
 /// # Errors
@@ -1029,7 +1032,9 @@ fn thread_root<'g>(graph: &'g NavGraph, node: &'g Node, can_see: CanSee<'_>) -> 
 
 /// `threads-for-object(object)`: the visible discussion threads the
 /// object takes part in, as their root nodes (posts and chat threads),
-/// ordered by the root's `(created_at, id)`. An object takes part in a
+/// ordered by the root's `(created_at, id)`.
+///
+/// An object takes part in a
 /// thread when the thread shares it (`shared-as`), a reply or chat thread
 /// in it points at it (`anchored-to`, `discusses`, `derived-from`, or
 /// `talk-for`), a post or reply in it references or mentions it, or it is
@@ -1116,6 +1121,7 @@ pub fn threads_for_object(
 /// `history-for-object(object)`: the object's lineage — its edit states
 /// (`edited-as` versions) and the visible objects forked from it
 /// (incoming `forked-from`) — ordered by the edge's `(created_at, id)`.
+///
 /// The request's direction and edge filter do not apply (invariant 7:
 /// one lineage, however it is viewed).
 ///
@@ -1177,6 +1183,8 @@ pub struct PathResult {
     pub truncated: Option<Truncation>,
 }
 
+/// `path(from, to, maxDepth)`: a shortest visible path from `from` to `to`.
+///
 /// `path(from, to, maxDepth)`: a shortest visible path from `from` to
 /// `to` over edges the request's filter admits, followed in the
 /// request's direction, at most `max_depth` steps (clamped to
@@ -1372,6 +1380,7 @@ mod tests {
     }
 
     /// Walk every page of an operation and return all items in order.
+    #[allow(clippy::type_complexity)] // one-off operation fn-pointer in a test helper - see #30153
     fn walk(
         op: fn(&NavGraph, &Request, CanSee<'_>, &Bounds) -> Result<Page<Step>, NavError>,
         graph: &NavGraph,

@@ -6,6 +6,7 @@ bounded, a pass after more than one attempt is recorded as a flake,
 every case carries its seed for reproduction, and a failure that did
 not exhaust its retries is named instead of silently dropped.
 """
+
 from __future__ import annotations
 
 import sys
@@ -30,30 +31,39 @@ def validate_retries(cases: list) -> list[str]:
             continue
         if max_retries > MAX_RETRIES_CAP:
             errors.append(
-                f"case {name} max_retries {max_retries} over cap {MAX_RETRIES_CAP}")
+                f"case {name} max_retries {max_retries} over cap {MAX_RETRIES_CAP}"
+            )
         attempts = c.get("attempts")
         if not attempts or attempts < 1:
             errors.append(f"case {name} without attempts")
             continue
         if attempts > max_retries + 1:
-            errors.append(
-                f"case {name} attempts {attempts} exceed max_retries+1")
+            errors.append(f"case {name} attempts {attempts} exceed max_retries+1")
         outcome = c.get("outcome")
         if outcome == "pass" and attempts > 1 and not c.get("flake_recorded"):
             errors.append(
-                f"case {name} passed on attempt {attempts} without flake record")
+                f"case {name} passed on attempt {attempts} without flake record"
+            )
         if outcome == "fail" and attempts < max_retries + 1:
             errors.append(
                 f"case {name} failed without exhausting retries "
-                f"({attempts}/{max_retries + 1} attempts)")
+                f"({attempts}/{max_retries + 1} attempts)"
+            )
         if outcome not in ("pass", "fail"):
             errors.append(f"case {name} outcome {outcome!r} not pass/fail")
     return errors
 
 
 def main() -> int:
-    cases = [{"case": "login", "seed": 42, "max_retries": 2,
-              "attempts": 1, "outcome": "pass"}]
+    cases = [
+        {
+            "case": "login",
+            "seed": 42,
+            "max_retries": 2,
+            "attempts": 1,
+            "outcome": "pass",
+        }
+    ]
     errs = validate_retries(cases)
     print("id_e2e_nightly_retry_mask_guard self-check:", errs or "ok")
     return 1 if errs else 0

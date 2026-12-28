@@ -4,6 +4,7 @@
 Bounded slice: pure validation core for the named invariants.
 Live/host wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -26,7 +27,9 @@ def validate(items) -> list:
     for it in items:
         p = f"{it.name}:"
         if not it.lifecycle_states:
-            f.append(f"{p} provider lifecycle states incomplete (filed/admitted/live/suspended/superseded/stale/tombstoned)")
+            f.append(
+                f"{p} provider lifecycle states incomplete (filed/admitted/live/suspended/superseded/stale/tombstoned)"
+            )
         if not it.signed_manifest:
             f.append(f"{p} provider manifest not signed")
         if not it.grant_bound:

@@ -6,7 +6,7 @@ Use 24-hour start and end times in HH:MM form. An earlier end falls on the next 
 
 The calculation uses whole wall-clock minutes. It sums those minutes before rounding each displayed decimal to the nearest hundredth of an hour. Clocks changing, pay rules and overtime are outside its scope.
 
-Declared in `app.toml` (`id = "shift-hours"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/shift-hours`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) use the same Roc logic (`wants = |_model| "{}"`, 23 inline `expect` tests in `core/App.roc`). `example` loads the overnight example. `reset` clears it. A snapshot is the last valid command in normalized form, plus a `game ...` suffix while a challenge campaign is running or finished; legacy snapshots restore unchanged. The app uses no network services or device clock.
+Declared in `app.toml` (`id = "shift-hours"`, `name = "Shift Hours"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/shift-hours`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) use the same Roc logic (`wants = |_model| "{}"` at `core/App.roc:37`, 23 inline `expect` tests in `core/App.roc`; checked-in build scripts `program/build.sh`, `web/build.sh`, and `stdio/build.sh`). `example` loads the overnight example. `reset` clears it. A snapshot is the last valid command in normalized form, plus a `game ...` suffix while a challenge campaign is running or finished; legacy snapshots restore unchanged. The app uses no network services or device clock.
 
 ## Workspace commands
 
@@ -25,3 +25,37 @@ Declared in `app.toml` (`id = "shift-hours"`, `version = "0.1.0"`, `kind = "roc-
 - 3 tries per job, 3 lives per campaign: running out of tries costs a life and retries the job; running out of lives ends the campaign. Clearing all 8 jobs wins. `DANGER` warnings flag the last try and the last life.
 - `hint` gives up to 3 staged hints per job (each −15 off that job's award), `undo` takes back one game move, `next` starts a fresh campaign after a win or retries after a loss, and `quit` leaves the game. The button row `[Play] [Answer] [+] [-] [Hint] [Undo] [Next] [Quit] [Reset]` (and the Panel actions) drive the same commands.
 - The calculator and workspace are paused mid-job; using the calculator after a win or loss clears the campaign. `undo` is the game's one-move undo only while a campaign move exists — otherwise it is the workspace undo. Campaign state rides in the snapshot's `game ...` suffix, so host saves restore mid-game and legacy snapshots stay byte-identical.
+
+## Manifest & Platforms
+
+Declared in `app.toml`:
+
+- **Identity:** `id = "shift-hours"`, `name = "Shift Hours"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/shift-hours"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:37` declares `wants = |_model| "{}"`; 23 inline `expect` checks in `core/App.roc`)
+- **Build & test:** From the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/shift-hours/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/shift-hours/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/shift-hours/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/shift-hours/stdio/build.sh
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

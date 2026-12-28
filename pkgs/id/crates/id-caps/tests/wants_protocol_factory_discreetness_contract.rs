@@ -21,8 +21,8 @@ use id_caps::factory_discreetness::{
     sense_key_projection, verify_factory_discreetness,
 };
 use id_caps::used_caps::UsedCaps;
-use id_caps::world_caps::WANTS_VERSION;
 use id_caps::world_caps::ImpurityKind;
+use id_caps::world_caps::WANTS_VERSION;
 use proptest::prelude::*;
 
 fn names(items: &[&str]) -> BTreeSet<String> {
@@ -132,10 +132,8 @@ fn discreetness_refusal_precedence_and_display_are_pinned() -> Result<(), String
 
     // 4. StateWriteReachable fails closed when no exfiltration is present.
     let write_only = build_scan(&["layout.self", "kv.set", "chat.say"], true, false)?;
-    let err_write = verify_factory_discreetness(
-        &write_only,
-        &names(&["layout.self", "kv.set", "chat.say"]),
-    );
+    let err_write =
+        verify_factory_discreetness(&write_only, &names(&["layout.self", "kv.set", "chat.say"]));
     assert_eq!(
         err_write,
         Err(DiscreetnessRefusal::StateWriteReachable {
@@ -150,8 +148,8 @@ fn discreetness_refusal_precedence_and_display_are_pinned() -> Result<(), String
 }
 
 #[test]
-fn sense_key_projection_projects_read_only_and_refuses_non_ambient_impurities()
--> Result<(), String> {
+fn sense_key_projection_projects_read_only_and_refuses_non_ambient_impurities() -> Result<(), String>
+{
     let ok_scan = build_scan(
         &["layout.self", "fs.sandbox.read", "layout.inspect.page"],
         true,

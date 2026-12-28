@@ -210,11 +210,11 @@ describe("github-ci worker", () => {
     expect(res.status).toBe(202);
   });
 
-  it("push on a fleet repo advances the snapshot and appends a sink event", async () => {
+  it("push on a fleet repo advances the snapshot, tracks ref, enqueues sync, and appends a sink event", async () => {
     const seen: string[] = [];
     const queueMock = fetchMock.get(QUEUE);
-    // snapshot read (1 pipeline) + upsert (1) + event insert (1)
-    for (let i = 0; i < 3; i++) {
+    // snapshot read (1) + snapshot upsert (1) + ref+sync batch (1) + event insert (1)
+    for (let i = 0; i < 4; i++) {
       queueMock.intercept({ path: "/v2/pipeline", method: "POST" }).reply(200, (opts) => {
         seen.push(String(opts.body));
         return tursoOk();
@@ -229,6 +229,8 @@ describe("github-ci worker", () => {
     expect(res.status).toBe(200);
     const all = seen.join("\n");
     expect(all).toContain("agent_repo_snapshots");
+    expect(all).toContain("github_mirror_refs");
+    expect(all).toContain("github_rehost_sync_queue");
     expect(all).toContain("INSERT INTO events");
     expect(all).toContain("github-webhook");
   });

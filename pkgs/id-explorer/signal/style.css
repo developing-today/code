@@ -422,7 +422,9 @@ html[data-id-theme][data-id-theme] body {
   background-color: #071426;
   color: #f4f9ff;
 }
-html[data-id-theme][data-id-theme] body a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
+html[data-id-theme][data-id-theme]
+  body
+  a:not(.button, .logo, .brand, .primary, .home, .skip-link):not(#id-appearance *) {
   color: #77f5d7;
 }
 html[data-id-theme][data-id-theme] body button.primary {

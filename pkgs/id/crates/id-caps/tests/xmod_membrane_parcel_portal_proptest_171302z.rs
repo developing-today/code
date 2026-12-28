@@ -39,13 +39,8 @@ fn boundary_strategy() -> impl Strategy<Value = Boundary> {
 }
 
 fn scope_strategy() -> impl Strategy<Value = WorldScopes> {
-    (
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-    )
-        .prop_map(|(join, history, chat, build)| {
+    (any::<bool>(), any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
+        |(join, history, chat, build)| {
             let mut s = WorldScopes::EMPTY;
             if join {
                 s = s.union(WorldScopes::JOIN);
@@ -60,7 +55,8 @@ fn scope_strategy() -> impl Strategy<Value = WorldScopes> {
                 s = s.union(WorldScopes::BUILDER);
             }
             s
-        })
+        },
+    )
 }
 
 proptest! {

@@ -105,6 +105,16 @@ export interface HostedEnv {
    * readable back from the Worker and must never be rewritten
    * blind; CF-11 bridge-door service token records live here. */
   TENANCY_EXTRA_6_JSON?: string;
+  /** Seventh additive tenancy source (#32235): the same fixture
+   * shape, consulted after TENANCY_EXTRA_6_JSON (earlier sources win
+   * on a key collision). It exists for the same reason as the second
+   * through sixth: the earlier extra sources' full contents are not
+   * recoverable, so a new issuance must never rewrite them blind.
+   * The mcpx-broker service token record for the typed fleet.* MCP
+   * tools door (label `mcpx-broker`, route `mcp-tools`) lives here.
+   * A secret, set per issuance; never logged; health reports
+   * booleans. */
+  TENANCY_EXTRA_7_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -125,6 +135,25 @@ export interface HostedEnv {
    * rotation order: rate-limit / permission refusals fail over to
    * the next installation (the native #8887 rule). */
   GITHUB_APP_INSTALLATION_IDS?: string;
+  /** Secondary App: devtoday (`developing.today`, #32361). Optional;
+   * malformed material drops only this leg and never logs values. */
+  GITHUB_APP_DEVTODAY_ID?: string;
+  GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8?: string;
+  GITHUB_APP_DEVTODAY_INSTALLATION_IDS?: string;
+  /** Tertiary App: backup (`developing-today-backup`, #32361). Optional;
+   * malformed material drops only this leg and never logs values. */
+  GITHUB_APP_BACKUP_ID?: string;
+  GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8?: string;
+  GITHUB_APP_BACKUP_INSTALLATION_IDS?: string;
+  /** Personal-last fallback token (#13310, #32361). Strictly final fallback
+   * after App legs; never logged or exported. */
+  GITHUB_PERSONAL_TOKEN?: string;
+  /** Optional gh CLI hosts.yml carrying `oauth_token:` (and optional `user:`)
+   * for the personal-last fallback leg (#13310, #32361). Never logged. */
+  GITHUB_PERSONAL_HOSTS_YML?: string;
+  /** Optional comma-separated credential pool order override (default:
+   * `fleet,devtoday,backup,personal`). */
+  GITHUB_POOL_ORDER?: string;
   /** GitHub webhook secret (#12590): the shared secret GitHub signs
    * deliveries with (X-Hub-Signature-256, HMAC-SHA256). A secret,
    * referenced by name only; never logged. Absent → the webhook
@@ -263,6 +292,15 @@ export interface HostedEnv {
    * referenced by name only; never logged. Absent or short → the
    * bridge door fails closed (503). */
   BRIDGE_PM_TOKEN?: string;
+  /** Base URL for #32234 git.security.cab replica freshness API (IC-1).
+   * Defaults to https://git.security.cab when unset. */
+  REHOST_BASE_URL?: string;
+  /** Optional comma-separated owner/name repo ceiling for typed fleet.*
+   * MCP tools (#32235). When set, no caller may access repos outside it. */
+  MCP_ALLOWED_REPOS?: string;
+  /** Optional JSON map of service token label -> { scopes, repos, capabilities }
+   * ceiling for typed fleet.* MCP tools (#32235). */
+  MCP_SERVICE_POLICIES_JSON?: string;
 }
 
 /** Stamp signing key material: the parsed key, bytes only. */
@@ -301,6 +339,26 @@ export interface GitHubAppConfig {
   installationIds: number[];
 }
 
+export type GitHubAppSlug = "fleet" | "devtoday" | "backup";
+export type GitHubCredentialSlot = GitHubAppSlug | "personal";
+
+export const DEFAULT_GITHUB_POOL_ORDER: readonly GitHubCredentialSlot[] = ["fleet", "devtoday", "backup", "personal"];
+
+export interface GitHubAppLegConfig extends GitHubAppConfig {
+  slug: GitHubAppSlug;
+}
+
+export interface GitHubPersonalLegConfig {
+  token: string;
+  actor: string;
+}
+
+export interface GitHubCredentialPoolConfig {
+  order: GitHubCredentialSlot[];
+  apps: GitHubAppLegConfig[];
+  personal: GitHubPersonalLegConfig | null;
+}
+
 export interface HostedConfig {
   version: string;
   /** The deployed commit parsed from the VERSION var (#15793), or
@@ -326,6 +384,9 @@ export interface HostedConfig {
    * (valid) App material is set — the Worker then wires the fixture
    * GitHub writer (local/dev semantics, src/github.ts). */
   github: GitHubAppConfig | null;
+  /** Multi-App + personal-last GitHub credential pool (#32361), or null
+   * when no valid credential leg is configured. */
+  githubPool: GitHubCredentialPoolConfig | null;
   /** GitHub webhook secret (#12590), or null when unset/empty —
    * the ingestion receiver then fails closed (503). */
   webhookSecret: string | null;
@@ -381,6 +442,18 @@ export interface HostedConfig {
    * reports it so the live readback gate can check one public
    * flag instead of reading code. */
   feedKvBound: boolean;
+  /** Base URL for #32234 replica freshness reader (defaults to https://git.security.cab). */
+  rehostBaseUrl: string;
+  /** Optional owner/name allowlist ceiling for fleet.* MCP tools (null = not restricted globally). */
+  mcpAllowedRepos: string[] | null;
+  /** Optional per-service-label ceiling map for fleet.* MCP tools (#32235). */
+  mcpServicePolicies: ReadonlyMap<string, McpServicePolicy>;
+}
+
+export interface McpServicePolicy {
+  scopes: string[];
+  repos: string[];
+  capabilities: string[];
 }
 
 /** Stamp key ids name a key inside the stamp_sig value, so they may
@@ -439,24 +512,145 @@ function parseStampConfig(env: HostedEnv): StampConfig {
   return { signing, verifyKeys };
 }
 
-function parseGitHubAppConfig(env: HostedEnv): GitHubAppConfig | null {
-  if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY_PKCS8 || !env.GITHUB_APP_INSTALLATION_IDS) {
+function parseGitHubAppLeg(
+  appId: string | undefined,
+  privateKeyPkcs8: string | undefined,
+  installationIdsRaw: string | undefined,
+): GitHubAppConfig | null {
+  if (!appId || !privateKeyPkcs8 || !installationIdsRaw) {
     return null;
   }
-  if (!/^[0-9]+$/.test(env.GITHUB_APP_ID)) return null;
-  const pkcs8 = b64urlToBytesOrNull(env.GITHUB_APP_PRIVATE_KEY_PKCS8);
+  const trimmedAppId = appId.trim();
+  if (!/^[0-9]+$/.test(trimmedAppId)) return null;
+  const pkcs8 = b64urlToBytesOrNull(privateKeyPkcs8.trim());
   // A PKCS#8 RSA key is far larger than any Ed25519 material; the
   // floor only rejects obvious garbage — the real check is the
   // WebCrypto import at first use, which fails closed (502).
   if (pkcs8 === null || pkcs8.length < 256) return null;
   const installationIds: number[] = [];
-  for (const part of env.GITHUB_APP_INSTALLATION_IDS.split(",")) {
+  for (const part of installationIdsRaw.split(",")) {
     const trimmed = part.trim();
     if (!/^[0-9]+$/.test(trimmed)) return null;
     installationIds.push(Number(trimmed));
   }
   if (installationIds.length === 0) return null;
-  return { appId: env.GITHUB_APP_ID, privateKeyPkcs8: pkcs8, installationIds };
+  return { appId: trimmedAppId, privateKeyPkcs8: pkcs8, installationIds };
+}
+
+function parseGitHubAppConfig(env: HostedEnv): GitHubAppConfig | null {
+  return parseGitHubAppLeg(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY_PKCS8, env.GITHUB_APP_INSTALLATION_IDS);
+}
+
+function stripYamlQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length >= 2) {
+    if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+      return trimmed.slice(1, -1).trim();
+    }
+  }
+  return trimmed;
+}
+
+/** Extract `oauth_token` (and optional `user`) from a gh CLI hosts.yml
+ * payload, matching the native gh.rs rule. Never logs values. */
+export function parsePersonalHostsYml(raw: string): GitHubPersonalLegConfig | null {
+  const lines = raw.split(/\r?\n/);
+  let inGithubCom = false;
+  let sawGithubCom = false;
+  let token: string | null = null;
+  let actor: string | null = null;
+  let fallbackToken: string | null = null;
+  let fallbackActor: string | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0 && trimmed.endsWith(":")) {
+      const host = trimmed.slice(0, -1).trim().toLowerCase();
+      inGithubCom = host === "github.com";
+      if (inGithubCom) sawGithubCom = true;
+      continue;
+    }
+    const kv = /^([A-Za-z0-9_]+)\s*:\s*(.+)$/.exec(trimmed);
+    if (!kv) continue;
+    const key = kv[1];
+    const val = stripYamlQuotes(kv[2]);
+    if (!val) continue;
+    if (key === "oauth_token") {
+      if (inGithubCom) token = val;
+      else if (fallbackToken === null) fallbackToken = val;
+    } else if (key === "user") {
+      if (inGithubCom) actor = val;
+      else if (fallbackActor === null) fallbackActor = val;
+    }
+  }
+
+  const chosen = sawGithubCom ? token : (token ?? fallbackToken);
+  if (!chosen || /\s/.test(chosen) || chosen.length < 8) return null;
+  const chosenActor = (sawGithubCom ? actor : (actor ?? fallbackActor)) ?? "personal";
+  return { token: chosen, actor: chosenActor };
+}
+
+function parsePersonalLeg(env: HostedEnv): GitHubPersonalLegConfig | null {
+  const direct = env.GITHUB_PERSONAL_TOKEN?.trim();
+  if (direct) {
+    if (/\s/.test(direct) || direct.length < 8) return null;
+    return { token: direct, actor: "personal" };
+  }
+  const hostsYml = env.GITHUB_PERSONAL_HOSTS_YML;
+  if (hostsYml && hostsYml.trim()) {
+    return parsePersonalHostsYml(hostsYml);
+  }
+  return null;
+}
+
+const VALID_POOL_SLOTS = new Set<GitHubCredentialSlot>(DEFAULT_GITHUB_POOL_ORDER);
+
+function parseGitHubPoolOrder(raw: string | undefined): GitHubCredentialSlot[] {
+  const out: GitHubCredentialSlot[] = [];
+  if (raw?.trim()) {
+    for (const part of raw.split(",")) {
+      const slot = part.trim().toLowerCase() as GitHubCredentialSlot;
+      if (VALID_POOL_SLOTS.has(slot) && !out.includes(slot)) {
+        out.push(slot);
+      }
+    }
+  }
+  if (out.length === 0) return [...DEFAULT_GITHUB_POOL_ORDER];
+  // Append omitted App legs first, keeping personal strictly last unless explicitly ordered.
+  for (const slot of DEFAULT_GITHUB_POOL_ORDER) {
+    if (!out.includes(slot)) out.push(slot);
+  }
+  return out;
+}
+
+function parseGitHubPoolConfig(env: HostedEnv, fleetLeg: GitHubAppConfig | null): GitHubCredentialPoolConfig | null {
+  const apps: GitHubAppLegConfig[] = [];
+  if (fleetLeg) apps.push({ slug: "fleet", ...fleetLeg });
+
+  const devtoday = parseGitHubAppLeg(
+    env.GITHUB_APP_DEVTODAY_ID,
+    env.GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8,
+    env.GITHUB_APP_DEVTODAY_INSTALLATION_IDS,
+  );
+  if (devtoday) apps.push({ slug: "devtoday", ...devtoday });
+
+  const backup = parseGitHubAppLeg(
+    env.GITHUB_APP_BACKUP_ID,
+    env.GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8,
+    env.GITHUB_APP_BACKUP_INSTALLATION_IDS,
+  );
+  if (backup) apps.push({ slug: "backup", ...backup });
+
+  const personal = parsePersonalLeg(env);
+  if (apps.length === 0 && personal === null) return null;
+
+  return {
+    order: parseGitHubPoolOrder(env.GITHUB_POOL_ORDER),
+    apps,
+    personal,
+  };
 }
 
 export function configFromEnv(env: HostedEnv): HostedConfig {
@@ -482,6 +676,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     env.TENANCY_EXTRA_4_JSON,
     env.TENANCY_EXTRA_5_JSON,
     env.TENANCY_EXTRA_6_JSON,
+    env.TENANCY_EXTRA_7_JSON,
   ]) {
     if (!raw) continue;
     try {
@@ -497,6 +692,9 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
         ? tenancyDirs[0]
         : new CompositeTenancyDirectory(tenancyDirs);
 
+  const fleetGithub = parseGitHubAppConfig(env);
+  const githubPool = parseGitHubPoolConfig(env, fleetGithub);
+
   return {
     version: HOSTED_VERSION,
     deployedCommit: parseDeployedCommit(env.VERSION),
@@ -505,7 +703,8 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     authConfigured: rp !== null && tenancy !== null,
     serviceAuthConfigured: tenancy !== null,
     stamp: parseStampConfig(env),
-    github: parseGitHubAppConfig(env),
+    github: fleetGithub,
+    githubPool,
     webhookSecret: env.GITHUB_WEBHOOK_SECRET && env.GITHUB_WEBHOOK_SECRET !== "" ? env.GITHUB_WEBHOOK_SECRET : null,
     ingestionRepos: parseIngestionRepos(env.INGESTION_REPOS),
     directRead: parseDirectReadConfig(env),
@@ -518,6 +717,9 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     bridge: parseBridgeConfig(env),
     d1Bound: env.QUEUE_D1 != null,
     feedKvBound: env.FEED_KV != null,
+    rehostBaseUrl: parseRehostBaseUrl(env.REHOST_BASE_URL),
+    mcpAllowedRepos: parseMcpAllowedRepos(env.MCP_ALLOWED_REPOS),
+    mcpServicePolicies: parseMcpServicePolicies(env.MCP_SERVICE_POLICIES_JSON),
   };
 }
 
@@ -655,4 +857,63 @@ function parseDirectReadConfig(env: HostedEnv): DirectReadConfig | null {
     verifyKeys,
     maxTtlSeconds,
   };
+}
+
+const DEFAULT_REHOST_URL = "https://git.security.cab";
+
+function parseRehostBaseUrl(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return DEFAULT_REHOST_URL;
+  try {
+    const u = new URL(trimmed);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return DEFAULT_REHOST_URL;
+    return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    return DEFAULT_REHOST_URL;
+  }
+}
+
+function parseMcpAllowedRepos(raw: string | undefined): string[] | null {
+  if (raw === undefined) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const out: string[] = [];
+  for (const part of trimmed.split(",")) {
+    const repo = part.trim();
+    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && !out.includes(repo)) {
+      out.push(repo);
+    }
+  }
+  return out;
+}
+
+function stringArray(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string" || item.trim() === "") return null;
+    if (!out.includes(item.trim())) out.push(item.trim());
+  }
+  return out;
+}
+
+function parseMcpServicePolicies(raw: string | undefined): Map<string, McpServicePolicy> {
+  const map = new Map<string, McpServicePolicy>();
+  if (!raw?.trim()) return map;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return map;
+    for (const [label, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!label.trim() || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const obj = entry as Record<string, unknown>;
+      const scopes = stringArray(obj["scopes"]);
+      const repos = stringArray(obj["repos"]);
+      const capabilities = stringArray(obj["capabilities"]);
+      if (!scopes || !repos || !capabilities) continue;
+      map.set(label.trim(), { scopes, repos, capabilities });
+    }
+  } catch {
+    return new Map();
+  }
+  return map;
 }

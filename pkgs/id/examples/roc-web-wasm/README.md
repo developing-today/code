@@ -31,9 +31,10 @@ pkgs/id/apps/<game>/
 ```
 
 `build-apps.sh` automatically discovers every packaged app under
-`pkgs/id/apps/*/web/build.sh` (currently **373** apps with `web/main.roc` out of
-375 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
-timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds).
+`pkgs/id/apps/*/web/build.sh` (currently **377** apps with `web/main.roc` out of
+379 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
+timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds; builds run
+`ID_WEB_BUILD_JOBS` at a time, default the number of CPUs).
 Representative starter apps wired to both platforms include:
 
 - `pkgs/id/apps/chess`
@@ -74,7 +75,11 @@ supports **5** workspace layout presets (`single`, `split_h`, `split_v`,
 (with xterm-256 colours) and plain-text views, drives `time.tick:<ms>`
 subscriptions, supports 1-player vs AI and 2-player hot-seat modes via `players`
 events, manages background sessions via `WasmSessionPool`, and persists
-snapshots to `localStorage`.
+snapshots to `localStorage`. Four companion ESM modules under `web/` support
+hosted and live-session workflows: `web/hosting-console.mjs` (`/hosting-console`
+browser controller), `web/live-controls.mjs` (5-bit input mask sampler),
+`web/live-session.mjs` (DOM-free `WebWasmApp` session driver), and
+`web/run-replay.mjs` (`id.run/v1` replay recorder and verifier).
 
 ## ABI
 

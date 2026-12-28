@@ -292,7 +292,10 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
           failed();
         } finally {
           busy=false;
-          if (!stopped && ended && sent<frames.length) void flush();
+          if (!stopped && sent<frames.length) {
+            if (ended || frames.length-sent>=64) void flush();
+            else if (!timer) timer=setTimeout(()=>{ timer=null; void flush(); },550);
+          }
         }
       }
       const unsubscribe=session.watch(raw=>{

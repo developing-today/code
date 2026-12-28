@@ -7,6 +7,7 @@ expresses the fix; a failing or stale probe keeps the entry open and named;
 an override unrectified after three rebuild cycles escalates (decided on
 the issue). Live wiring stays open.
 """
+
 from __future__ import annotations
 
 import sys
@@ -46,15 +47,21 @@ def validate_probe_outcome(entry: dict) -> list[str]:
 
 
 def _self_check() -> int:
-    entry = {"changed": "unit foo", "host": "amd-6", "reason": "hotfix",
-             "issue": "#18342", "probe_declared": True,
-             "probe_age_seconds": 60, "probe_passed": True,
-             "flake_expresses_fix": True, "closed": True,
-             "unrectified_cycles": 0}
+    entry = {
+        "changed": "unit foo",
+        "host": "amd-6",
+        "reason": "hotfix",
+        "issue": "#18342",
+        "probe_declared": True,
+        "probe_age_seconds": 60,
+        "probe_passed": True,
+        "flake_expresses_fix": True,
+        "closed": True,
+        "unrectified_cycles": 0,
+    }
     assert validate_probe_outcome(entry) == []
     assert validate_probe_outcome(dict(entry, probe_passed=False))
-    assert validate_probe_outcome(dict(entry, closed=False,
-                                        unrectified_cycles=3))
+    assert validate_probe_outcome(dict(entry, closed=False, unrectified_cycles=3))
     print("override_ledger_probe_guard self-check OK")
     return 0
 

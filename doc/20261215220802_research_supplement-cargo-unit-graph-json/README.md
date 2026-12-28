@@ -31,5 +31,6 @@ Each entry in a unit's `dependencies` array (`SerializedUnitDep`) references ano
 ## 4. Stability Guardrail
 
 `--unit-graph` remains an unstable option requiring `-Z unstable-options` (and nightly Cargo). Always assert the top-level `version` field in downstream parsers and treat optional nightly-only fields (`public`, `noprelude`, `nounused`) as nullable.
-  - The Cargo Book, *Unstable Features (`unit-graph`)* (`https://doc.rust-lang.org/cargo/reference/unstable.html`)
-  - Cargo Source, *`cargo/compiler/unit_graph.rs`* (`https://docs.rs/cargo/latest/src/cargo/compiler/unit_graph.rs.html`)
+
+- The Cargo Book, _Unstable Features (`unit-graph`)_ (`https://doc.rust-lang.org/cargo/reference/unstable.html`)
+- Cargo Source, _`cargo/compiler/unit_graph.rs`_ (`https://docs.rs/cargo/latest/src/cargo/compiler/unit_graph.rs.html`)

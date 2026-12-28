@@ -9,6 +9,7 @@ alerted once per refusal episode, a fallback route is considered
 explicitly, and generation resumes only after a fresh balance check
 shows headroom. Pure core; topping up stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -33,17 +34,29 @@ def validate(items) -> list:
         p = f"{r.door}:"
         if r.classified_as not in ("credits", "transient", "unknown"):
             f.append(f"{p} refusal classification must be credits/transient/unknown")
-        if r.classified_as == "credits" and r.retries_after_refusal > MAX_CREDITS_RETRIES:
-            f.append(f"{p} credits refusal is terminal until balance changes; "
-                     f"{r.retries_after_refusal} retries is a retry storm")
-        if r.classified_as == "unknown" and r.retries_after_refusal > MAX_CREDITS_RETRIES:
+        if (
+            r.classified_as == "credits"
+            and r.retries_after_refusal > MAX_CREDITS_RETRIES
+        ):
+            f.append(
+                f"{p} credits refusal is terminal until balance changes; "
+                f"{r.retries_after_refusal} retries is a retry storm"
+            )
+        if (
+            r.classified_as == "unknown"
+            and r.retries_after_refusal > MAX_CREDITS_RETRIES
+        ):
             f.append(f"{p} unclassified refusal must not be retried as transient")
         if r.owner_alerts == 0:
             f.append(f"{p} credits refusal must alert the owner")
         if r.owner_alerts > 1:
-            f.append(f"{p} owner alerted {r.owner_alerts} times for one refusal episode; alert once")
+            f.append(
+                f"{p} owner alerted {r.owner_alerts} times for one refusal episode; alert once"
+            )
         if not r.fallback_considered:
-            f.append(f"{p} fallback route must be considered explicitly, not silently skipped")
+            f.append(
+                f"{p} fallback route must be considered explicitly, not silently skipped"
+            )
         if r.resumed and not r.balance_rechecked_fresh:
             f.append(f"{p} resume requires a fresh balance recheck")
         if r.resumed and r.balance_rechecked_fresh and not r.balance_headroom:

@@ -8,7 +8,9 @@ required source missing, unbounded fetch, truncation unmarked, partial
 reported complete, summary not navigable, summary link unresolved,
 freshness unknown presented fresh, duplicate entity in summary.
 """
+
 REQUIRED = ("queue", "issues", "prs", "comments", "reviews", "checks")
+
 
 def evaluate(snap):
     f = []
@@ -34,17 +36,26 @@ def evaluate(snap):
         f.append("duplicate-entity")
     return f
 
+
 def _self_check():
-    ok = {"sources_fetched": list(REQUIRED), "fetch_bound": 500,
-          "truncated_sources": [], "truncation_marked": True,
-          "partial": False, "reported_complete": True,
-          "summary_sections": ["queue", "issues"],
-          "summary_links": ["#queue"], "summary_targets": ["#queue"],
-          "fetched_at": "2026-12-24T00:00:00Z", "presented_fresh": True,
-          "entity_ids": ["a", "b"]}
+    ok = {
+        "sources_fetched": list(REQUIRED),
+        "fetch_bound": 500,
+        "truncated_sources": [],
+        "truncation_marked": True,
+        "partial": False,
+        "reported_complete": True,
+        "summary_sections": ["queue", "issues"],
+        "summary_links": ["#queue"],
+        "summary_targets": ["#queue"],
+        "fetched_at": "2026-12-24T00:00:00Z",
+        "presented_fresh": True,
+        "entity_ids": ["a", "b"],
+    }
     assert evaluate(ok) == []
     assert "partial-as-complete" in evaluate(dict(ok, partial=True))
     print("bounded_hydration_summary_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

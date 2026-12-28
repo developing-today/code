@@ -26,4 +26,4 @@ RFC 9115 builds on ACME (RFC 8555) and Short-Term, Automatically Renewed (STAR) 
 
 - **Zero Key Material Sharing**: Private keys remain strictly inside the NDC's security boundary while domain authority remains strictly with the IdO.
 - **State Machine Invariants**: Specifications modeling delegated ACME workflows should explicitly enforce the `Order1`/`Order2` state mapping (`ready` -> `valid` | `invalid`), forbid `notBefore`/`notAfter` on `Order1`, and verify proxy URL rewriting rules so NDC clients never bypass the IdO control plane prematurely.
-- **Primary Reference**: Y. Sheffer, D. Lopez, O. Gonzalez de Dios, A. Pastor Perales, T. Fossati, *An ACME Profile for Generating Delegated Certificates*, IETF RFC 9115, Proposed Standard, September 2021 (`https://www.rfc-editor.org/info/rfc9115/`).
+- **Primary Reference**: Y. Sheffer, D. Lopez, O. Gonzalez de Dios, A. Pastor Perales, T. Fossati, _An ACME Profile for Generating Delegated Certificates_, IETF RFC 9115, Proposed Standard, September 2021 (`https://www.rfc-editor.org/info/rfc9115/`).

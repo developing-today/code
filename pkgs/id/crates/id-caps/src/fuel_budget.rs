@@ -164,6 +164,7 @@ pub struct BudgetGrant {
 
 /// Balances of one grant.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GrantBalance {
     /// Units that may still be reserved or split.
     pub available: u64,
@@ -248,12 +249,14 @@ impl std::fmt::Display for BudgetRefusal {
 impl std::error::Error for BudgetRefusal {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Reservation {
     grant_id: String,
     quote: FuelQuote,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Settled {
     measurement: Measurement,
     receipt: SettlementReceipt,
@@ -261,6 +264,7 @@ struct Settled {
 
 /// The ledger of grants, open reservations and settlement receipts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FuelLedger {
     grants: BTreeMap<String, (BudgetGrant, GrantBalance)>,
     open: BTreeMap<String, Reservation>,
@@ -737,6 +741,33 @@ mod tests {
     }
 
     #[test]
+    fn revoking_an_ancestor_does_not_lose_an_admitted_hold() {
+        let mut ledger = FuelLedger::new();
+        ledger.issue(root("g"), 100).unwrap();
+        ledger.split(child("c", "g"), 50, NOW).unwrap();
+        ledger.reserve("i1", "c", &quote("q1", 10, 5), NOW).unwrap();
+        ledger.revoke("g").unwrap();
+        assert_eq!(ledger.balance("c"), Some(bal(35, 15, 0)));
+
+        let before_refusal = ledger.clone();
+        assert_eq!(
+            ledger.reserve("i2", "c", &quote("q2", 1, 0), NOW),
+            Err(BudgetRefusal::Revoked("g".to_owned()))
+        );
+        assert_eq!(ledger, before_refusal);
+
+        let measured = ran(7, 2);
+        let receipt = ledger.settle("i1", &measured).unwrap();
+        assert_eq!((receipt.debited_guest, receipt.debited_host), (7, 2));
+        assert_eq!(receipt.released, 6);
+        assert_eq!(ledger.balance("g"), Some(bal(50, 0, 0)));
+        assert_eq!(ledger.balance("c"), Some(bal(41, 0, 9)));
+        let settled = ledger.clone();
+        assert_eq!(ledger.settle("i1", &measured), Ok(receipt));
+        assert_eq!(ledger, settled);
+    }
+
+    #[test]
     fn expired_quote_or_grant_is_refused() {
         let mut ledger = FuelLedger::new();
         ledger.issue(root("g"), 100).unwrap();
@@ -936,5 +967,36 @@ mod tests {
         assert!(!ledger.has_open_reservation("i1"));
         assert_eq!(ledger.receipt("i1"), Some(&receipt));
         assert_eq!(ledger.balance("g").unwrap().total(), 50);
+    }
+
+    #[test]
+    fn fuel_budget_ledger_and_balance_reject_unknown_fields() {
+        let balance = GrantBalance {
+            available: 10,
+            reserved: 5,
+            consumed: 2,
+        };
+        let mut bal_val = serde_json::to_value(balance).unwrap();
+        assert_eq!(
+            serde_json::from_value::<GrantBalance>(bal_val.clone()).unwrap(),
+            balance
+        );
+        bal_val
+            .as_object_mut()
+            .unwrap()
+            .insert("unlimited".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<GrantBalance>(bal_val).is_err());
+
+        let ledger = FuelLedger::new();
+        let mut ledger_val = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(
+            serde_json::from_value::<FuelLedger>(ledger_val.clone()).unwrap(),
+            ledger
+        );
+        ledger_val
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_quota".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<FuelLedger>(ledger_val).is_err());
     }
 }

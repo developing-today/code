@@ -8,6 +8,7 @@ channel. One leg landing never closes the whole acceptance, and
 tokens never live in the repo. Pure core; manual setup and live
 probes stay with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

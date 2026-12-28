@@ -189,7 +189,9 @@ pub struct EvidenceClass {
 
 /// A #5883-style decision-log entry (§8): scope, boundary version,
 /// evidence classes and assurance levels consulted, the outcome, and the
-/// actor. Raw evidence values are not logged — no field of this struct
+/// actor.
+///
+/// Raw evidence values are not logged — no field of this struct
 /// can hold one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +216,8 @@ pub struct DecisionLogEntry {
     pub at: u64,
 }
 
+/// The result of one surface check.
+///
 /// The result of one surface check: the outcome to render, and the
 /// decision-log entry to persist when the outcome is not a plain allow
 /// (§8: every deny, step-up or quarantine is logged; `warn` logs by its
@@ -254,7 +258,9 @@ pub fn is_trusted_peer(peer: &str, trust_roots: &BTreeSet<String>) -> bool {
 
 /// A peer's claim about a subject, graded as the design grades it (§8):
 /// a federated peer's assertion is `Self`-grade evidence from that peer
-/// until the operator adds the peer to its trust roots. An untrusted
+/// until the operator adds the peer to its trust roots.
+///
+/// An untrusted
 /// peer's claim is returned with its assurance capped at
 /// [`ResidencyAssurance::SelfDeclared`], so it cannot satisfy a bar that
 /// requires a trusted issuer; a trust root's claim passes unchanged.
@@ -281,7 +287,7 @@ const fn plane_name(plane: Plane) -> &'static str {
     }
 }
 
-const fn deny_reason_class(reason: &DenyReason) -> &'static str {
+const fn deny_reason_class(reason: DenyReason) -> &'static str {
     match reason {
         DenyReason::NoRequiredPlanes => "no_required_planes",
         DenyReason::PlaneUnknown(_) => "plane_unknown",
@@ -295,14 +301,16 @@ const fn deny_reason_class(reason: &DenyReason) -> &'static str {
     }
 }
 
-const fn assurance_reason_class(reason: &AssuranceDenyReason) -> &'static str {
+const fn assurance_reason_class(reason: AssuranceDenyReason) -> &'static str {
     match reason {
         AssuranceDenyReason::BelowAssuranceBar { .. } => "below_assurance_bar",
         AssuranceDenyReason::NoSubjectEvidence(_) => "no_subject_evidence",
     }
 }
 
-/// Check one surface action through the shared evaluator. This is the
+/// Check one surface action through the shared evaluator.
+///
+/// This is the
 /// only path a surface uses: it names the specific enforcement `point`
 /// being exercised and supplies its hops (as `claims` about the subject),
 /// and the adapter does the rest —
@@ -373,8 +381,7 @@ pub fn check_surface(
         subject: subject.to_owned(),
         min_assurance: effective
             .minimum_assurance
-            .map(assurance_to_residency)
-            .unwrap_or(ResidencyAssurance::SelfDeclared),
+            .map_or(ResidencyAssurance::SelfDeclared, assurance_to_residency),
     };
     let (placement, assurance) = match evaluate_declared(&declaration, claims, now, verifier) {
         crate::residency::AssuredDecision::Allow => return allow,
@@ -422,11 +429,11 @@ pub fn check_surface(
     };
     let mut reasons: Vec<String> = placement
         .iter()
-        .map(|r| deny_reason_class(r).to_owned())
+        .map(|r| deny_reason_class(*r).to_owned())
         .chain(
             assurance
                 .iter()
-                .map(|r| assurance_reason_class(r).to_owned()),
+                .map(|r| assurance_reason_class(*r).to_owned()),
         )
         .collect();
     reasons.sort();

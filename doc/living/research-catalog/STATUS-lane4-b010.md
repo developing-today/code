@@ -9,15 +9,15 @@
 
 ## Batch 010 Deliverables (7 Files)
 
-| File | Type | Scope |
-| --- | --- | --- |
-| [cockroachdb-multi-region-pebble-survival-goals.md](software-tools/cockroachdb-multi-region-pebble-survival-goals.md) | New Deep Research | CockroachDB Pebble KV, `ZONE` vs. `REGION` survival goals, `REGIONAL BY TABLE`/`BY ROW`/`GLOBAL`, `enforce_home_region`, and unique-index overhead. |
-| [embedded-multi-model-graph-databases-cozodb-surrealdb.md](topics-concepts/embedded-multi-model-graph-databases-cozodb-surrealdb.md) | New Deep Research | CozoDB (MPL-2.0 Datalog, inactive since Dec 2024) vs. SurrealDB (BUSL-1.1 multi-model + TiKV distributed backend) architecture & maintenance audit. |
-| [graph-sharding-100m-to-1b.md](topics-concepts/graph-sharding-100m-to-1b.md) | Refreshed Baseline | Refreshed `origin/main` Active Baseline with super-node partitioning, sparse-matrix traversal cross-links, and shard-prefixed uniqueness notes. |
-| [falkordb-graphblas-sparse-matrix-graph-engine.md](software-tools/falkordb-graphblas-sparse-matrix-graph-engine.md) | New Starter Draft | FalkorDB CSC sparse-matrix GraphBLAS engine over Valkey/Redis, super-node performance, and SSPLv1/AGPLv3 license trade-offs. |
-| [google-zanzibar-zookie-leopard-new-enemy.md](topics-concepts/google-zanzibar-zookie-leopard-new-enemy.md) | New Starter Draft | Zanzibar Zookie consistency tokens against the New Enemy problem, adaptive staleness bounds, and Leopard sub-ms nested-group index. |
-| [talos-linux-immutable-mtls-grpc-security.md](software-tools/talos-linux-immutable-mtls-grpc-security.md) | New Starter Draft | Talos Linux MPL-2.0 read-only OS (`<50` binaries, no SSH/shell), mTLS gRPC API, atomic upgrades, and schematic SBOM/VEX ecosystem. |
-| `doc/living/research-catalog/STATUS-lane4-b010.md` | Batch Status | This Lane 4 `b010` manifest and handoff tracker. |
+| File                                                                                                                                 | Type               | Scope                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [cockroachdb-multi-region-pebble-survival-goals.md](software-tools/cockroachdb-multi-region-pebble-survival-goals.md)                | New Deep Research  | CockroachDB Pebble KV, `ZONE` vs. `REGION` survival goals, `REGIONAL BY TABLE`/`BY ROW`/`GLOBAL`, `enforce_home_region`, and unique-index overhead. |
+| [embedded-multi-model-graph-databases-cozodb-surrealdb.md](topics-concepts/embedded-multi-model-graph-databases-cozodb-surrealdb.md) | New Deep Research  | CozoDB (MPL-2.0 Datalog, inactive since Dec 2024) vs. SurrealDB (BUSL-1.1 multi-model + TiKV distributed backend) architecture & maintenance audit. |
+| [graph-sharding-100m-to-1b.md](topics-concepts/graph-sharding-100m-to-1b.md)                                                         | Refreshed Baseline | Refreshed `origin/main` Active Baseline with super-node partitioning, sparse-matrix traversal cross-links, and shard-prefixed uniqueness notes.     |
+| [falkordb-graphblas-sparse-matrix-graph-engine.md](software-tools/falkordb-graphblas-sparse-matrix-graph-engine.md)                  | New Starter Draft  | FalkorDB CSC sparse-matrix GraphBLAS engine over Valkey/Redis, super-node performance, and SSPLv1/AGPLv3 license trade-offs.                        |
+| [google-zanzibar-zookie-leopard-new-enemy.md](topics-concepts/google-zanzibar-zookie-leopard-new-enemy.md)                           | New Starter Draft  | Zanzibar Zookie consistency tokens against the New Enemy problem, adaptive staleness bounds, and Leopard sub-ms nested-group index.                 |
+| [talos-linux-immutable-mtls-grpc-security.md](software-tools/talos-linux-immutable-mtls-grpc-security.md)                            | New Starter Draft  | Talos Linux MPL-2.0 read-only OS (`<50` binaries, no SSH/shell), mTLS gRPC API, atomic upgrades, and schematic SBOM/VEX ecosystem.                  |
+| `doc/living/research-catalog/STATUS-lane4-b010.md`                                                                                   | Batch Status       | This Lane 4 `b010` manifest and handoff tracker.                                                                                                    |
 
 ## Next Suggested Lane 4 Targets (`b011`)
 

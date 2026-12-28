@@ -8,6 +8,7 @@ secrets broker never restarted during a refresh, prior binary retained
 until post-swap health succeeds, and a pending swap reported stale rather
 than silently forgotten. Live wiring stays open.
 """
+
 from __future__ import annotations
 
 import sys
@@ -48,14 +49,20 @@ def validate_pending_swap(record: dict) -> list[str]:
 
 
 def _self_check() -> int:
-    rec = {"binary": "fleet", "checksum_verified": True,
-           "prior_binary_retained": True, "pending_age_seconds": 3600,
-           "safe_window_declared": True,
-           "installed_version": "1.0", "pinned_version": "1.1"}
+    rec = {
+        "binary": "fleet",
+        "checksum_verified": True,
+        "prior_binary_retained": True,
+        "pending_age_seconds": 3600,
+        "safe_window_declared": True,
+        "installed_version": "1.0",
+        "pinned_version": "1.1",
+    }
     assert validate_pending_swap(rec) == []
     assert validate_pending_swap(dict(rec, checksum_verified=False))
-    assert validate_pending_swap(dict(rec, binary="bws",
-                                      broker_restarted_during_refresh=True))
+    assert validate_pending_swap(
+        dict(rec, binary="bws", broker_restarted_during_refresh=True)
+    )
     print("seat_binary_pending_swap_guard self-check OK")
     return 0
 

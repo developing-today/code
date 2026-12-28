@@ -39,6 +39,11 @@ pub trait Gh {
     fn user_token(&self) -> Option<String> {
         None
     }
+    /// A credential already present on the caller for read-only GitHub metadata.
+    /// This must not bootstrap the fleet-secrets chain or mint an App token.
+    fn ambient_read_token(&self) -> Option<String> {
+        None
+    }
     fn api(&self, method: &str, path: &str, token: &str, body: Option<&Value>) -> R<(u16, Value)>;
     /// `gh codespace list --json name,repository,state`, parsed.
     fn codespace_list(&self) -> R<Vec<Value>>;
@@ -156,6 +161,24 @@ pub(crate) fn home_dir() -> String {
     std::env::var("HOME").unwrap_or_default()
 }
 
+fn ambient_env_token() -> Option<String> {
+    ["GH_TOKEN", "GITHUB_TOKEN"]
+        .iter()
+        .filter_map(|k| std::env::var(k).ok())
+        .find(|v| !v.trim().is_empty())
+}
+
+fn ambient_gh_token() -> Option<String> {
+    let out = std::process::Command::new("gh")
+        .args(["auth", "token"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 impl Gh for RealGh {
     /// Where the user's token comes from, cheapest first: the
     /// environment, the seat's own `gh` login, then the fleet secrets
@@ -169,22 +192,6 @@ impl Gh for RealGh {
         if let Some(known) = self.user.borrow().as_ref() {
             return known.clone();
         }
-        let from_env = || {
-            ["GH_TOKEN", "GITHUB_TOKEN"]
-                .iter()
-                .filter_map(|k| std::env::var(k).ok())
-                .find(|v| !v.trim().is_empty())
-        };
-        let from_gh = || {
-            let out = std::process::Command::new("gh")
-                .args(["auth", "token"])
-                .stderr(std::process::Stdio::null())
-                .output()
-                .ok()?;
-            out.status
-                .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).to_string())
-        };
         let from_secrets = || {
             let config = fleet_config::Config::load().unwrap_or_default();
             let hosts = fleet_secrets::Resolver::default_chain(&config)
@@ -192,9 +199,13 @@ impl Gh for RealGh {
                 .ok()?;
             hosts_yml_token(hosts.expose())
         };
-        let found = pick_user_token(&[&from_env, &from_gh, &from_secrets]);
+        let found = pick_user_token(&[&ambient_env_token, &ambient_gh_token, &from_secrets]);
         *self.user.borrow_mut() = Some(found.clone());
         found
+    }
+
+    fn ambient_read_token(&self) -> Option<String> {
+        first_token(&[&ambient_env_token, &ambient_gh_token])
     }
 
     fn mint_token(&self, repo: &str) -> Option<String> {
@@ -238,11 +249,17 @@ impl Gh for RealGh {
                 .send_json(body.cloned().unwrap_or_else(|| json!({})))
                 .map_err(|e| Die(format!("github api {method} {path}: {e}")))?
         } else {
-            self.agent
+            let request = self
+                .agent
                 .get(&url)
                 .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("Authorization", &auth)
+                .header("X-GitHub-Api-Version", "2022-11-28");
+            let request = if token.is_empty() {
+                request
+            } else {
+                request.header("Authorization", &auth)
+            };
+            request
                 .call()
                 .map_err(|e| Die(format!("github api {method} {path}: {e}")))?
         };

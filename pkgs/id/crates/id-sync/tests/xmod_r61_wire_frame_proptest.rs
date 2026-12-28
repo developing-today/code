@@ -24,11 +24,28 @@ fn arb_valid_frame() -> impl Strategy<Value = FrameV1> {
         any::<u64>(),
         any::<u64>(),
         any::<u64>(),
-        proptest::collection::vec((1u16..=u16::MAX, proptest::collection::vec(any::<u8>(), 0..=32)), 0..=4),
+        proptest::collection::vec(
+            (
+                1u16..=u16::MAX,
+                proptest::collection::vec(any::<u8>(), 0..=32),
+            ),
+            0..=4,
+        ),
         proptest::collection::vec(any::<u8>(), 0..=512),
     )
         .prop_map(
-            |(minor, kind, flags, sender, recipient, stream_id, sequence, timestamp_ms, extensions, payload)| {
+            |(
+                minor,
+                kind,
+                flags,
+                sender,
+                recipient,
+                stream_id,
+                sequence,
+                timestamp_ms,
+                extensions,
+                payload,
+            )| {
                 FrameV1 {
                     major: SCHEMA_MAJOR,
                     minor,

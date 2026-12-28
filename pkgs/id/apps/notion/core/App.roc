@@ -14,13 +14,12 @@ import kit.Commands
 ## - Idempotent markdown/external-ID import (deduplicating by `external_id`).
 ## - Composable `id-layout` sidebar + workspace canvas adapting across breakpoints.
 ## - Escape-free `roc-stdio` line protocol (`page`, `block`, `row`, `filter`, `import`, `list`, `quit`).
-## - Opt-in `challenge` mode: 6 escalating workspace rounds derived from
-##   this app's own logic (first page id, block-kind normalization, markdown
-##   heading import, filter rollup, idempotent external-id skip, JSON
-##   AddBlock active-page fallback), 3 lives, `hint` -25 once/round, streak
-##   scoring, win at 4/6 with grade, `next` banks the score into a harder
-##   run. Workspace behaviour is untouched while the challenge is off;
-##   state rides in the additive `game` field.
+## - Challenge mode (`challenge`): a 6-round escalating quiz derived from this
+##   app's own commands/behaviour; `answer <n>` or bare `1`-`4`, `hint` (-25,
+##   once per round), 3 lives, streak scoring, win at >=4/6 with an S/A/B/C
+##   grade, `next` after game over banks the score into a harder run, and
+##   `challenge off` / `quit` exits. Idle records/snapshots are byte-identical
+##   to the pre-challenge format; legacy snapshots restore exactly.
 
 Block : {
     kind : Str,
@@ -52,7 +51,26 @@ Model : {
     last_payload : Str,
     outcome : Str,
     stdio_reply : Str,
-    game : Str,
+    ch_active : Bool,
+    ch_over : Bool,
+    ch_won : Bool,
+    ch_round : U64,
+    ch_level : U64,
+    ch_score : I64,
+    ch_banked : I64,
+    ch_lives : U64,
+    ch_streak : U64,
+    ch_correct : U64,
+    ch_hint_used : Bool,
+    ch_msg : Str,
+}
+
+ChalQuestion : {
+    prompt : Str,
+    options : List(Str),
+    answer : U64,
+    hint : Str,
+    points : U64,
 }
 
 App := {}.{
@@ -89,7 +107,18 @@ init = |_seed| {
     last_payload: "",
     outcome: "init",
     stdio_reply: "READY notion",
-    game: "",
+    ch_active: Bool.False,
+    ch_over: Bool.False,
+    ch_won: Bool.False,
+    ch_round: 0,
+    ch_level: 1,
+    ch_score: 0,
+    ch_banked: 0,
+    ch_lives: 3,
+    ch_streak: 0,
+    ch_correct: 0,
+    ch_hint_used: Bool.False,
+    ch_msg: "",
 }
 
 stdio_init : U64 -> Model
@@ -103,7 +132,11 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
     kind = RocJson.get_string_or(doc, "kind", "")
-    if kind == "CreatePage" or kind == "page" {
+    # Bare choices parse as JSON numbers in the browser.
+    payload = model.last_payload
+    if model.ch_active and (payload == "1" or payload == "2" or payload == "3" or payload == "4") {
+        apply_line_cmd(model, payload)
+    } else if kind == "CreatePage" or kind == "page" {
         title = RocJson.get_string_or(doc, "title", "")
         ext_id = RocJson.get_string_or(doc, "external_id", "")
         pol = RocJson.get_string_or(doc, "policy", "")
@@ -123,6 +156,14 @@ apply_json_cmd = |model, doc| {
         add_row(model, title, if status == "" { "open" } else { status }, pts)
     } else if kind == "Filter" or kind == "filter" {
         { ..model, filter_status: RocJson.get_string_or(doc, "status", ""), outcome: "filtered" }
+    } else if kind == "challenge" {
+        if RocJson.get_string_or(doc, "arg", "") == "off" { chal_exit(model) } else { chal_start_cmd(model) }
+    } else if kind == "answer" {
+        if model.ch_active { chal_answer(model, RocJson.get_digits_u64_or(doc, "n", 19, 0)) } else { chal_no_challenge(model) }
+    } else if kind == "hint" {
+        if model.ch_active { chal_hint(model) } else { chal_no_challenge(model) }
+    } else if kind == "next" {
+        if model.ch_active { chal_next(model) } else { chal_no_challenge(model) }
     } else if kind == "ImportMarkdown" or kind == "import_md" {
         title = RocJson.get_string_or(doc, "title", "")
         ext_id = RocJson.get_string_or(doc, "external_id", "")
@@ -150,14 +191,28 @@ stdio_view = |model| Line.format_line(model.stdio_reply)
 apply_line_cmd : Model, Str -> Model
 apply_line_cmd = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
-    # Challenge commands are intercepted before the workspace dispatch
-    # below. `challenge`/`answer`/`hint`/`next` are new commands; bare
-    # `1`-`4`, `help`, and `quit` are only intercepted while a game is
-    # running, so existing workspace behaviour is untouched when off.
-    if cmd.command == "challenge" or cmd.command == "answer" or cmd.command == "hint" or cmd.command == "next" or (model.game != "" and (cmd.command == "quit" or cmd.command == "help" or cmd.command == "1" or cmd.command == "2" or cmd.command == "3" or cmd.command == "4")) {
-        apply_challenge_cmd(model, cmd.command, cmd.raw)
-    } else {
-    match cmd.command {
+    arg0 = Line.arg(cmd, 0) ?? ""
+    if cmd.command == "challenge" {
+        if arg0 == "off" {
+            chal_exit(model)
+        } else {
+            chal_start_cmd(model)
+        }
+    } else if model.ch_active and cmd.command == "quit" {
+        chal_exit(model)
+    } else if model.ch_active and cmd.command == "answer" {
+        chal_answer(model, chal_parse_choice(arg0))
+    } else if model.ch_active and (cmd.command == "1" or cmd.command == "2" or cmd.command == "3" or cmd.command == "4") {
+        chal_answer(model, chal_parse_choice(cmd.command))
+    } else if cmd.command == "answer" or cmd.command == "hint" or cmd.command == "next" {
+        if !model.ch_active {
+            chal_no_challenge(model)
+        } else if cmd.command == "hint" {
+            chal_hint(model)
+        } else {
+            chal_next(model)
+        }
+    } else match cmd.command {
         "" => model
         "quit" => { ..model, outcome: "quit", stdio_reply: "BYE" }
         "page" => {
@@ -244,320 +299,323 @@ apply_line_cmd = |model, raw_line| {
         "help" => {
             ..model,
             outcome: "help",
-            stdio_reply: "COMMANDS: page <title> | open <page_id> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | quit",
+            stdio_reply: if model.ch_active { chal_hud_text(model) } else { "COMMANDS: page <title> | open <page_id> | block <id> <kind> <text> | row <title> <status> <pts> | filter <status> | import <ext_id> <md> | list | challenge | quit" },
         }
         _ => { ..model, outcome: "unknown", stdio_reply: "ERR: unknown_command" }
-    }
     }
 }
 
 # --- Challenge mode --------------------------------------------------------
-#
-# Additive game state in Model.game: "" when off, otherwise pipe-encoded
-# "run|round|score|lives|streak|correct|hint_used|over" (round is the
-# 0-based next question, 6 once all rounds are answered). Legacy snapshots
-# without a game field restore game="" and behave exactly as before.
-# Rules: 6 escalating rounds, 3 lives (wrong = -1 life and advance),
-# hint costs 25 once per round (score floors at 0), correct answers score
-# (100 + round*25 + streak*10) * run, win at >=4/6 with an S/A/B/C grade,
-# DANGER shown on the last life, and `next` after game over banks the
-# score into a harder run (fewer lives, rotated choices, scaled points).
+# 6 escalating rounds about this app's own behaviour. Correct: base points
+# (100/150/200/250/300/400, +50 per extra level) + 25 per current streak.
+# Wrong: -1 of 3 lives and advance. Hint: -25 once per round. Win at >=4/6.
+# `next` after game over banks the score into a harder run (level+1: more
+# points, answer positions rotated). Idle state adds nothing to records or
+# snapshots, so both stay byte-identical to the pre-challenge format.
 
-GameState : {
-    run : U64,
-    round : U64,
-    score : U64,
-    lives : U64,
-    streak : U64,
-    correct : U64,
-    hint_used : U64,
-    over : U64,
-}
-
-ChallengeQuestion : {
-    prompt : Str,
-    choices : List(Str),
-    correct : U64,
-    hint : Str,
-}
-
-challenge_buttons_text = "[Challenge] [Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]"
-
-encode_game : GameState -> Str
-encode_game = |gs| "${U64.to_str(gs.run)}|${U64.to_str(gs.round)}|${U64.to_str(gs.score)}|${U64.to_str(gs.lives)}|${U64.to_str(gs.streak)}|${U64.to_str(gs.correct)}|${U64.to_str(gs.hint_used)}|${U64.to_str(gs.over)}"
-
-game_part : List(Str), U64 -> U64
-game_part = |parts, idx| match U64.from_str(List.get(parts, idx) ?? "0") {
-    Ok(n) => n
-    Err(_) => 0
-}
-
-valid_game : Str -> Bool
-valid_game = |text| {
-    parts = Str.split_on(text, "|")
-    numeric = List.fold(parts, 0.U64, |acc, p| match U64.from_str(p) {
-        Ok(_) => acc + 1
-        Err(_) => acc
-    })
-    List.len(parts) == 8 and numeric == 8
-}
-
-parse_game : Str -> GameState
-parse_game = |text| {
-    parts = Str.split_on(text, "|")
-    run_raw = game_part(parts, 0)
-    round_raw = game_part(parts, 1)
-    lives_raw = game_part(parts, 3)
-    correct_raw = game_part(parts, 5)
-    hint_raw = game_part(parts, 6)
-    over_raw = game_part(parts, 7)
+chal_questions : List(ChalQuestion)
+chal_questions = [
     {
-        run: if run_raw == 0 { 1 } else { run_raw },
-        round: if round_raw > 6 { 6 } else { round_raw },
-        score: game_part(parts, 2),
-        lives: if lives_raw > 3 { 3 } else { lives_raw },
-        streak: game_part(parts, 4),
-        correct: if correct_raw > 6 { 6 } else { correct_raw },
-        hint_used: if hint_raw > 1 { 1 } else { hint_raw },
-        over: if over_raw > 1 { 1 } else { over_raw },
-    }
+        prompt: "Which block kinds does this workspace preserve as typed blocks?",
+        options: ["heading, todo, bullet and code", "heading, todo, bullet and text", "heading, quote, table and text", "todo, bullet, text and image"],
+        answer: 2,
+        hint: "Any other block_kind is normalized to plain text.",
+        points: 100,
+    },
+    {
+        prompt: "A JSON CreatePage command with an empty title creates a page titled what?",
+        options: ["Untitled", "Imported", "p1", "It is rejected with ERR: missing_title"],
+        answer: 1,
+        hint: "Imported is the fallback for markdown import, not CreatePage.",
+        points: 150,
+    },
+    {
+        prompt: "Rows Alpha (open, 3), Beta (open, 5) and Done (done, 8) are filtered to status open. What is the rollup?",
+        options: ["3", "16", "5", "8"],
+        answer: 4,
+        hint: "Only the two open rows count toward the filtered rollup.",
+        points: 200,
+    },
+    {
+        prompt: "The same ImportMarkdown external_id is imported twice. What happens?",
+        options: ["Two pages are created", "The first page is replaced", "The second import is an idempotent-skip and one page remains", "The second import errors"],
+        answer: 3,
+        hint: "Import deduplicates by external_id.",
+        points: 250,
+    },
+    {
+        prompt: "After open p1, an AddBlock JSON command with no page_id writes its block where?",
+        options: ["To a newly created page", "To the active page p1", "Nowhere, it is page-not-found", "To every page"],
+        answer: 2,
+        hint: "A missing JSON page_id falls back to the selected page.",
+        points: 300,
+    },
+    {
+        prompt: "Markdown import of a heading line followed by a dash item line creates which blocks?",
+        options: ["text then todo", "heading then todo", "heading then text", "heading then bullet"],
+        answer: 4,
+        hint: "A dash alone is a bullet; a dash with a checkbox is a todo.",
+        points: 400,
+    },
+]
+
+chal_parse_choice : Str -> U64
+chal_parse_choice = |s| match s {
+    "1" => 1
+    "2" => 2
+    "3" => 3
+    "4" => 4
+    _ => 0
 }
 
-mod4 : U64 -> U64
-mod4 = |n| if n < 4 { n } else { mod4(n - 4) }
-
-lives_for_run : U64 -> U64
-lives_for_run = |run| if run >= 3 { 1 } else { 4 - run }
-
-question_for : U64 -> ChallengeQuestion
-question_for = |round|
-    if round == 0 {
+chal_level_question = |model| {
+    if model.ch_level % 2 == 0 and model.ch_round == 1 {
         {
             prompt: "In an empty workspace you run: page Architecture Spec. What reply and page id do you get?",
-            choices: ["PAGE_CREATED id=p0 title=Architecture Spec", "PAGE_CREATED id=p1 title=Architecture Spec", "PAGE_CREATED id=page-1 title=Architecture Spec", "ERR: missing_title"],
-            correct: 2,
+            options: ["PAGE_CREATED id=p0 title=Architecture Spec", "PAGE_CREATED id=p1 title=Architecture Spec", "PAGE_CREATED id=page-1 title=Architecture Spec", "ERR: missing_title"],
+            answer: 2,
             hint: "Page ids are p followed by the current page count plus one, and the new page becomes active.",
+            points: 100,
         }
-    } else if round == 1 {
+    } else if model.ch_level % 2 == 0 and model.ch_round == 2 {
         {
             prompt: "Page p1 exists and you run: block p1 widget hello. Widget is not a known block kind, so what kind is stored?",
-            choices: ["heading", "bullet", "text", "None: the block is rejected as unknown"],
-            correct: 3,
+            options: ["heading", "bullet", "text", "None: the block is rejected as unknown"],
+            answer: 3,
             hint: "Only heading, todo, and bullet pass through normalization unchanged; everything else falls back.",
+            points: 150,
         }
-    } else if round == 2 {
-        {
-            prompt: "You import markdown whose first line is # Welcome and second line is - item. What is the first stored block?",
-            choices: ["heading block with text Welcome", "text block with text # Welcome", "bullet block with text Welcome", "todo block with text Welcome"],
-            correct: 1,
-            hint: "Markdown lines starting with hash-space are parsed before the bullet and plain-text cases.",
+    } else { chal_question_at(model.ch_round) }
+}
+
+chal_question_at : U64 -> ChalQuestion
+chal_question_at = |round| {
+    fallback = { prompt: "", options: ["", "", "", ""], answer: 1, hint: "", points: 0 }
+    if round >= 1 and round <= 6 { List.get(chal_questions, round - 1) ?? fallback } else { fallback }
+}
+
+chal_shift_of : U64 -> U64
+chal_shift_of = |level| {
+    raw = if level == 0 { 0 } else { level - 1 }
+    if raw >= 12 { 0 } else if raw >= 8 { raw - 8 } else if raw >= 4 { raw - 4 } else { raw }
+}
+
+chal_correct_pos : ChalQuestion, U64 -> U64
+chal_correct_pos = |q, shift| if q.answer > shift { q.answer - shift } else { q.answer + 4 - shift }
+
+chal_option_at : ChalQuestion, U64, U64 -> Str
+chal_option_at = |q, pos, shift| {
+    idx = if pos + shift > 4 { pos + shift - 4 } else { pos + shift }
+    List.get(q.options, idx - 1) ?? ""
+}
+
+chal_grade_of : U64, I64 -> Str
+chal_grade_of = |correct, score|
+    if correct >= 6 { "S" } else if correct == 5 { "A" } else if score >= 600 { "B" } else { "C" }
+
+chal_button_row : Str
+chal_button_row = "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]"
+
+chal_hud_text : Model -> Str
+chal_hud_text = |model| {
+    shown_round = if model.ch_round > 6 { 6 } else { model.ch_round }
+    head = "CHALLENGE Lv${U64.to_str(model.ch_level)} Round ${U64.to_str(shown_round)}/6 Score ${I64.to_str(model.ch_score)} Banked ${I64.to_str(model.ch_banked)} Lives ${U64.to_str(model.ch_lives)} Streak ${U64.to_str(model.ch_streak)} Correct ${U64.to_str(model.ch_correct)}/6"
+    danger = if model.ch_lives == 1 and !model.ch_over { " DANGER: last life!" } else { "" }
+    msg = if model.ch_msg == "" { "" } else { "${model.ch_msg} " }
+    if model.ch_over {
+        banner = if model.ch_won {
+            grade = chal_grade_of(model.ch_correct, model.ch_score)
+            "*** CHALLENGE WON *** Grade: ${grade} Correct ${U64.to_str(model.ch_correct)}/6 Score ${I64.to_str(model.ch_score)} Lives left ${U64.to_str(model.ch_lives)}. Type next to bank your score into a harder run, or challenge off to exit."
+        } else {
+            "*** CHALLENGE LOST *** Correct ${U64.to_str(model.ch_correct)}/6 (need 4) Score ${I64.to_str(model.ch_score)}. Type next to bank your score into a harder run, or challenge off to exit."
         }
-    } else if round == 3 {
-        {
-            prompt: "Rows are Alpha open 3, Beta open 5, and Done done 8. You filter status open. What rollup is reported?",
-            choices: ["16, every row counts", "5, only the last open row", "3, only the first open row", "8, the two open rows sum"],
-            correct: 4,
-            hint: "Filtering keeps rows whose status matches, then the rollup sums points over just those rows.",
-        }
-    } else if round == 4 {
-        {
-            prompt: "The same ImportMarkdown command with external_id ext-1 is sent twice. What happens on the second send?",
-            choices: ["It overwrites the first page in place", "It is skipped idempotently: outcome idempotent-skip and still one page", "A duplicate second page p2 is created", "It fails with ERR: page_not_found"],
-            correct: 2,
-            hint: "Page creation first checks whether any existing page already carries that external_id.",
-        }
+        "${msg}${head} ${banner} ${chal_button_row}"
     } else {
-        {
-            prompt: "Page p1 is the active page. A JSON AddBlock arrives with text but no page_id. Where does the block go?",
-            choices: ["Nowhere: outcome page-not-found", "A newly created Untitled page", "It is appended to the active page p1: outcome block-added", "It is stored unattached until a page is opened"],
-            correct: 3,
-            hint: "For JSON AddBlock an empty page_id defaults the target to the model active_page.",
-        }
-    }
-
-displayed_choice : GameState, ChallengeQuestion, U64 -> Str
-displayed_choice = |gs, q, slot| {
-    idx_raw = slot + mod4(gs.run - 1)
-    idx = if idx_raw >= 4 { idx_raw - 4 } else { idx_raw }
-    List.get(q.choices, idx) ?? ""
-}
-
-correct_display : GameState, ChallengeQuestion -> U64
-correct_display = |gs, q| {
-    rot = mod4(gs.run - 1)
-    base = q.correct - 1
-    shown = if base >= rot { base - rot } else { base + 4 - rot }
-    shown + 1
-}
-
-hud_text : GameState -> Str
-hud_text = |gs| {
-    danger = if gs.lives == 1 and gs.over == 0 { " DANGER last life!" } else { "" }
-    round_disp = if gs.round >= 6 { 6 } else { gs.round + 1 }
-    "HUD run=${U64.to_str(gs.run)} round=${U64.to_str(round_disp)}/6 score=${U64.to_str(gs.score)} lives=${U64.to_str(gs.lives)} streak=${U64.to_str(gs.streak)} correct=${U64.to_str(gs.correct)}/6${danger}"
-}
-
-question_text : GameState -> Str
-question_text = |gs| {
-    q = question_for(gs.round)
-    c1 = displayed_choice(gs, q, 0)
-    c2 = displayed_choice(gs, q, 1)
-    c3 = displayed_choice(gs, q, 2)
-    c4 = displayed_choice(gs, q, 3)
-    round_disp = gs.round + 1
-    "Q${U64.to_str(round_disp)}/6 ${q.prompt} | 1) ${c1} 2) ${c2} 3) ${c3} 4) ${c4} | answer <n> or bare 1-4, hint -25, challenge off quits"
-}
-
-is_win : GameState -> Bool
-is_win = |gs| gs.correct >= 4 and gs.round >= 6
-
-grade_text : GameState -> Str
-grade_text = |gs|
-    if gs.correct >= 6 {
-        "S"
-    } else if gs.correct == 5 {
-        "A"
-    } else if gs.correct == 4 and gs.score >= 500 {
-        "B"
-    } else if gs.correct == 4 {
-        "C"
-    } else {
-        "-"
-    }
-
-final_text : GameState -> Str
-final_text = |gs| {
-    grade = grade_text(gs)
-    next_run = gs.run + 1
-    if is_win(gs) {
-        "WIN grade=${grade} correct=${U64.to_str(gs.correct)}/6 score=${U64.to_str(gs.score)} lives=${U64.to_str(gs.lives)} | next banks score into harder run ${U64.to_str(next_run)}, challenge off exits"
-    } else {
-        "LOSE correct=${U64.to_str(gs.correct)}/6 (need 4) score=${U64.to_str(gs.score)} lives=${U64.to_str(gs.lives)} | next banks score into harder run ${U64.to_str(next_run)}, challenge off exits"
+        q = chal_level_question(model)
+        shift = chal_shift_of(model.ch_level)
+        o1 = chal_option_at(q, 1, shift)
+        o2 = chal_option_at(q, 2, shift)
+        o3 = chal_option_at(q, 3, shift)
+        o4 = chal_option_at(q, 4, shift)
+        "${msg}${head}${danger} Q${U64.to_str(model.ch_round)}: ${q.prompt} 1) ${o1} 2) ${o2} 3) ${o3} 4) ${o4} ${chal_button_row}"
     }
 }
 
-start_challenge_run : Model, U64, U64, Str -> Model
-start_challenge_run = |model, run, score, banner| {
-    gs = { run: run, round: 0, score: score, lives: lives_for_run(run), streak: 0, correct: 0, hint_used: 0, over: 0 }
-    hud = hud_text(gs)
-    question = question_text(gs)
-    { ..model, game: encode_game(gs), outcome: "challenge-start", stdio_reply: "${banner} | ${hud} | ${question} | ${challenge_buttons_text}" }
-}
+chal_no_challenge : Model -> Model
+chal_no_challenge = |model| { ..model, outcome: "challenge-idle", stdio_reply: "ERR: no_challenge (type challenge to start) [Challenge]" }
 
-exit_challenge : Model -> Model
-exit_challenge = |model|
-    if model.game == "" {
-        { ..model, outcome: "challenge-off", stdio_reply: "CHALLENGE already off - type challenge to start | ${challenge_buttons_text}" }
+chal_start_cmd : Model -> Model
+chal_start_cmd = |model| {
+    if model.ch_active and !model.ch_over {
+        { ..model, stdio_reply: chal_hud_text(model) }
+    } else if model.ch_over {
+        chal_start(model, 1, model.ch_banked + model.ch_score)
     } else {
-        gs = parse_game(model.game)
-        { ..model, game: "", outcome: "challenge-off", stdio_reply: "CHALLENGE OFF final_score=${U64.to_str(gs.score)} forfeited | back to workspace pages=${U64.to_str(List.len(model.pages))} active=${model.active_page} | ${challenge_buttons_text}" }
-    }
-
-answer_challenge : Model, U64 -> Model
-answer_challenge = |model, n| {
-    gs = parse_game(model.game)
-    if gs.over == 1 {
-        hud = hud_text(gs)
-        final = final_text(gs)
-        { ..model, outcome: "challenge-over", stdio_reply: "ERR: game_over | ${hud} | ${final} | ${challenge_buttons_text}" }
-    } else {
-        q = question_for(gs.round)
-        want = correct_display(gs, q)
-        right_text = displayed_choice(gs, q, want - 1)
-        points = (100 + gs.round * 25 + gs.streak * 10) * gs.run
-        gs2 = if n == want {
-            { ..gs, round: gs.round + 1, score: gs.score + points, streak: gs.streak + 1, correct: gs.correct + 1, hint_used: 0, over: if gs.round + 1 >= 6 { 1 } else { 0 } }
-        } else {
-            lives2 = if gs.lives == 0 { 0 } else { gs.lives - 1 }
-            { ..gs, round: gs.round + 1, lives: lives2, streak: 0, hint_used: 0, over: if gs.round + 1 >= 6 or lives2 == 0 { 1 } else { 0 } }
-        }
-        prefix = if n == want {
-            "CORRECT +${U64.to_str(points)} streak=${U64.to_str(gs2.streak)}"
-        } else {
-            "WRONG correct was ${U64.to_str(want)}) ${right_text} lives=${U64.to_str(gs2.lives)}"
-        }
-        outcome = if gs2.over == 1 {
-            if is_win(gs2) { "challenge-win" } else { "challenge-lose" }
-        } else if n == want {
-            "challenge-correct"
-        } else {
-            "challenge-wrong"
-        }
-        hud = hud_text(gs2)
-        tail = if gs2.over == 1 { final_text(gs2) } else { question_text(gs2) }
-        { ..model, game: encode_game(gs2), outcome: outcome, stdio_reply: "${prefix} | ${hud} | ${tail} | ${challenge_buttons_text}" }
+        chal_start(model, 1, 0)
     }
 }
 
-hint_challenge : Model -> Model
-hint_challenge = |model| {
-    gs = parse_game(model.game)
-    if gs.over == 1 {
-        hud = hud_text(gs)
-        final = final_text(gs)
-        { ..model, outcome: "challenge-over", stdio_reply: "ERR: game_over | ${hud} | ${final} | ${challenge_buttons_text}" }
-    } else if gs.hint_used == 1 {
-        hud = hud_text(gs)
-        question = question_text(gs)
-        { ..model, outcome: "challenge-hint", stdio_reply: "ERR: hint already used this round | ${hud} | ${question} | ${challenge_buttons_text}" }
+chal_start : Model, U64, I64 -> Model
+chal_start = |model, level, banked| {
+    m1 = {
+        ..model,
+        ch_active: Bool.True,
+        ch_over: Bool.False,
+        ch_won: Bool.False,
+        ch_round: 1,
+        ch_level: level,
+        ch_score: 0,
+        ch_banked: banked,
+        ch_lives: 3,
+        ch_streak: 0,
+        ch_correct: 0,
+        ch_hint_used: Bool.False,
+        ch_msg: if level > 1 { "Harder run! Answers rotated, +50 pts per question." } else { "Challenge started! Win with at least 4/6." },
+        outcome: "challenge-started",
+    }
+    { ..m1, stdio_reply: chal_hud_text(m1) }
+}
+
+chal_exit : Model -> Model
+chal_exit = |model| {
+    ..model,
+    ch_active: Bool.False,
+    ch_over: Bool.False,
+    ch_won: Bool.False,
+    ch_round: 0,
+    ch_level: 1,
+    ch_score: 0,
+    ch_banked: 0,
+    ch_lives: 3,
+    ch_streak: 0,
+    ch_correct: 0,
+    ch_hint_used: Bool.False,
+    ch_msg: "",
+    outcome: "challenge-off",
+    stdio_reply: "CHALLENGE_OFF [Challenge]",
+}
+
+chal_answer : Model, U64 -> Model
+chal_answer = |model, n| {
+    if model.ch_over {
+        { ..model, stdio_reply: chal_hud_text(model) }
+    } else if n < 1 or n > 4 {
+        { ..model, outcome: "challenge-bad-answer", stdio_reply: "ERR: answer 1-4 ${chal_button_row}" }
     } else {
-        q = question_for(gs.round)
-        score2 = if gs.score >= 25 { gs.score - 25 } else { 0 }
-        gs2 = { ..gs, score: score2, hint_used: 1 }
-        hud = hud_text(gs2)
-        question = question_text(gs2)
-        { ..model, game: encode_game(gs2), outcome: "challenge-hint", stdio_reply: "HINT -25 score=${U64.to_str(score2)} | ${q.hint} | ${hud} | ${question} | ${challenge_buttons_text}" }
+        q = chal_level_question(model)
+        shift = chal_shift_of(model.ch_level)
+        right = chal_correct_pos(q, shift)
+        if n == right {
+            gained = (q.points + (model.ch_level - 1) * 50 + model.ch_streak * 25).to_i64_wrap()
+            chal_advance({
+                ..model,
+                ch_score: model.ch_score + gained,
+                ch_streak: model.ch_streak + 1,
+                ch_correct: model.ch_correct + 1,
+                ch_msg: "Correct! +${I64.to_str(gained)}.",
+                outcome: "challenge-correct",
+            })
+        } else {
+            chal_advance({
+                ..model,
+                ch_lives: if model.ch_lives == 0 { 0 } else { model.ch_lives - 1 },
+                ch_streak: 0,
+                ch_msg: "Wrong. Correct answer was ${U64.to_str(right)}. -1 life.",
+                outcome: "challenge-wrong",
+            })
+        }
     }
 }
 
-apply_challenge_cmd : Model, Str, Str -> Model
-apply_challenge_cmd = |model, command, raw| {
-    arg = first_word_of(RocText.split_first_word(raw).rest)
-    if command == "challenge" {
-        if arg == "off" or arg == "quit" {
-            exit_challenge(model)
-        } else if model.game == "" {
-            start_challenge_run(model, 1, 0, "CHALLENGE notion workspace - 6 rounds, 3 lives, win 4/6")
-        } else {
-            gs = parse_game(model.game)
-            hud = hud_text(gs)
-            tail = if gs.over == 1 { final_text(gs) } else { question_text(gs) }
-            { ..model, outcome: "challenge-status", stdio_reply: "CHALLENGE already running | ${hud} | ${tail} | ${challenge_buttons_text}" }
-        }
-    } else if command == "quit" {
-        exit_challenge(model)
-    } else if model.game == "" {
-        { ..model, outcome: "challenge-off", stdio_reply: "ERR: no_challenge - type challenge to start | ${challenge_buttons_text}" }
-    } else if command == "help" {
-        gs = parse_game(model.game)
-        hud = hud_text(gs)
-        tail = if gs.over == 1 { final_text(gs) } else { question_text(gs) }
-        { ..model, outcome: "challenge-help", stdio_reply: "CHALLENGE COMMANDS: challenge, answer <1-4> or bare 1-4, hint (-25 once/round), next (after game over), challenge off/quit | ${hud} | ${tail} | ${challenge_buttons_text}" }
-    } else if command == "hint" {
-        hint_challenge(model)
-    } else if command == "next" {
-        gs = parse_game(model.game)
-        if gs.over == 1 {
-            start_challenge_run(model, gs.run + 1, gs.score, "BANKED score=${U64.to_str(gs.score)} into harder run ${U64.to_str(gs.run + 1)} (fewer lives, rotated choices, scaled points)")
-        } else {
-            hud = hud_text(gs)
-            question = question_text(gs)
-            { ..model, outcome: "challenge-status", stdio_reply: "ERR: finish this run first | ${hud} | ${question} | ${challenge_buttons_text}" }
-        }
+chal_advance : Model -> Model
+chal_advance = |model| {
+    next_round = model.ch_round + 1
+    dead = model.ch_lives == 0
+    done = dead or next_round > 6
+    won = !dead and model.ch_correct >= 4
+    m1 = {
+        ..model,
+        ch_round: next_round,
+        ch_hint_used: Bool.False,
+        ch_over: done,
+        ch_won: if done { won } else { Bool.False },
+        outcome: if done and won { "challenge-won" } else if done { "challenge-lost" } else { model.outcome },
+    }
+    { ..m1, stdio_reply: chal_hud_text(m1) }
+}
+
+chal_hint : Model -> Model
+chal_hint = |model| {
+    if model.ch_over {
+        { ..model, stdio_reply: chal_hud_text(model) }
+    } else if model.ch_hint_used {
+        m1 = { ..model, ch_msg: "Hint already used this round (no charge).", outcome: "challenge-hint" }
+        { ..m1, stdio_reply: chal_hud_text(m1) }
     } else {
-        n_str = if command == "answer" { arg } else { command }
-        n = match U64.from_str(n_str) {
-            Ok(v) => v
-            Err(_) => 0
+        q = chal_level_question(model)
+        m1 = {
+            ..model,
+            ch_score: model.ch_score - 25,
+            ch_hint_used: Bool.True,
+            ch_msg: "Hint (-25): ${q.hint}",
+            outcome: "challenge-hint",
         }
-        if n < 1 or n > 4 {
-            gs = parse_game(model.game)
-            hud = hud_text(gs)
-            question = question_text(gs)
-            { ..model, outcome: "challenge-error", stdio_reply: "ERR: usage answer <1-4> | ${hud} | ${question} | ${challenge_buttons_text}" }
-        } else {
-            answer_challenge(model, n)
-        }
+        { ..m1, stdio_reply: chal_hud_text(m1) }
+    }
+}
+
+chal_next : Model -> Model
+chal_next = |model| {
+    if model.ch_over {
+        banked = model.ch_banked + model.ch_score
+        m1 = chal_start(model, model.ch_level + 1, banked)
+        m2 = { ..m1, ch_msg: "Banked ${I64.to_str(model.ch_score)} (total ${I64.to_str(banked)}). Harder run Lv${U64.to_str(model.ch_level + 1)}!", outcome: "challenge-next" }
+        { ..m2, stdio_reply: chal_hud_text(m2) }
+    } else {
+        m1 = { ..model, ch_msg: "Answer the current question first.", outcome: "challenge-next" }
+        { ..m1, stdio_reply: chal_hud_text(m1) }
+    }
+}
+
+chal_suffix : Model -> Str
+chal_suffix = |model| {
+    if !model.ch_active {
+        ""
+    } else {
+        over = if model.ch_over { "true" } else { "false" }
+        won = if model.ch_won { "true" } else { "false" }
+        hint_used = if model.ch_hint_used { "true" } else { "false" }
+        score_j = Line.json_quote(I64.to_str(model.ch_score))
+        banked_j = Line.json_quote(I64.to_str(model.ch_banked))
+        msg_j = Line.json_quote(model.ch_msg)
+        ",\"ch_active\":true,\"ch_over\":${over},\"ch_won\":${won},\"ch_round\":${U64.to_str(model.ch_round)},\"ch_level\":${U64.to_str(model.ch_level)},\"ch_score\":${score_j},\"ch_banked\":${banked_j},\"ch_lives\":${U64.to_str(model.ch_lives)},\"ch_streak\":${U64.to_str(model.ch_streak)},\"ch_correct\":${U64.to_str(model.ch_correct)},\"ch_hint_used\":${hint_used},\"ch_msg\":${msg_j}"
+    }
+}
+
+chal_digit_i64 : U8 -> I64
+chal_digit_i64 = |b| match b {
+    48 => 0
+    49 => 1
+    50 => 2
+    51 => 3
+    52 => 4
+    53 => 5
+    54 => 6
+    55 => 7
+    56 => 8
+    _ => 9
+}
+
+chal_parse_i64_digits : List(U8) -> I64
+chal_parse_i64_digits = |bytes|
+    List.fold(bytes, 0, |acc, b| if b >= 48 and b <= 57 and acc <= 999999999 { acc * 10 + chal_digit_i64(b) } else { acc })
+
+chal_parse_i64 : Str -> I64
+chal_parse_i64 = |text| {
+    if Str.starts_with(text, "-") {
+        0 - chal_parse_i64_digits(List.drop_first(Str.to_utf8(text), 1))
+    } else {
+        chal_parse_i64_digits(Str.to_utf8(text))
     }
 }
 
@@ -692,6 +750,35 @@ layout = |model, width, _height| {
     db_table = Ui.table("Database (rollup=${U64.to_str(rollup)})", List.concat([header_row], data_rows))
 
     canvas = Ui.panel("Workspace Page ${model.active_page}", List.concat(active_blocks, [db_table]))
+    chal_section = if model.ch_active {
+        Ui.section("Challenge", [Ui.text(chal_hud_text(model)), Ui.note(chal_button_row)])
+    } else {
+        Ui.section("Challenge", [Ui.note("[Challenge] Type challenge for a 6-round quiz about this workspace: answer <n> or 1-4, hint -25, 3 lives, win at 4/6.")])
+    }
+    chal_actions = if model.ch_active and !model.ch_over {
+        [
+            Ui.action("answer_1", "answer 1", "Answer 1"),
+            Ui.action("answer_2", "answer 2", "Answer 2"),
+            Ui.action("answer_3", "answer 3", "Answer 3"),
+            Ui.action("answer_4", "answer 4", "Answer 4"),
+            Ui.action("hint", "hint", "Hint"),
+            Ui.action("next", "next", "Next"),
+            Ui.action("help", "help", "Help"),
+        ]
+    } else if model.ch_active {
+        [
+            Ui.action("next", "next", "Next"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("help", "help", "Help"),
+        ]
+    } else {
+        [
+            Ui.action("new_page", "page", "New Page"),
+            Ui.action("add_row", "row", "Add Row"),
+            Ui.action("challenge", "challenge", "Challenge"),
+            Ui.action("help", "help", "Help"),
+        ]
+    }
 
     body = match bp {
         SM => Ui.section("Notion Compact", [canvas, sidebar_node])
@@ -701,46 +788,10 @@ layout = |model, width, _height| {
         "notion",
         "pages=${U64.to_str(List.len(model.pages))} rows=${U64.to_str(List.len(matched))} rollup=${U64.to_str(rollup)} panes=${U64.to_str(List.len(slots))} bp=${bp_str}",
     )
-    challenge_buttons = [
-        Ui.button("challenge", "Challenge"),
-        Ui.button("answer_1", "Answer 1"),
-        Ui.button("answer_2", "Answer 2"),
-        Ui.button("answer_3", "Answer 3"),
-        Ui.button("answer_4", "Answer 4"),
-        Ui.button("hint", "Hint"),
-        Ui.button("next", "Next"),
-        Ui.button("help", "Help"),
-    ]
-    challenge_panel = if model.game == "" {
-        Ui.panel("Challenge", [
-            Ui.note("HUD challenge off - [Challenge] [Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help] 6 notion workspace rounds, 3 lives, win 4/6; type challenge to start"),
-            Ui.form("challenge_controls", challenge_buttons),
-        ])
-    } else {
-        gs = parse_game(model.game)
-        challenge_body = if gs.over == 1 { final_text(gs) } else { question_text(gs) }
-        Ui.panel("Challenge", [
-            Ui.note(hud_text(gs)),
-            Ui.note(challenge_body),
-            Ui.note(challenge_buttons_text),
-            Ui.form("challenge_controls", challenge_buttons),
-        ])
-    }
     doc = Ui.doc(
         "Notion Workspace",
-        Ui.document([Ui.page("Notion Workspace", [body, challenge_panel, status])]),
-        [
-            Ui.action("new_page", "page", "New Page"),
-            Ui.action("add_row", "row", "Add Row"),
-            Ui.action("challenge", "challenge", "Challenge"),
-            Ui.action("answer_1", "answer 1", "Answer 1"),
-            Ui.action("answer_2", "answer 2", "Answer 2"),
-            Ui.action("answer_3", "answer 3", "Answer 3"),
-            Ui.action("answer_4", "answer 4", "Answer 4"),
-            Ui.action("hint", "hint", "Hint"),
-            Ui.action("next", "next", "Next"),
-            Ui.action("help", "help", "Help"),
-        ],
+        Ui.document([Ui.page("Notion Workspace", [body, chal_section, status])]),
+        chal_actions,
     )
     Ui.render_json(doc)
 }
@@ -756,7 +807,8 @@ records = |model| {
     rollup = rollup_points(matched)
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(matched, encode_row), ",")
-    "{\"app_id\":\"notion\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_page\":${Line.json_quote(model.active_page)},\"filter_status\":${Line.json_quote(model.filter_status)},\"rollup_total\":${U64.to_str(rollup)},\"outcome\":${Line.json_quote(model.outcome)},\"game\":${Line.json_quote(model.game)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]}"
+    suffix = chal_suffix(model)
+    "{\"app_id\":\"notion\",\"events\":${U64.to_str(model.events)},\"last_participant\":${U64.to_str(model.last_participant)},\"last_payload\":${Line.json_quote(model.last_payload)},\"active_page\":${Line.json_quote(model.active_page)},\"filter_status\":${Line.json_quote(model.filter_status)},\"rollup_total\":${U64.to_str(rollup)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
 }
 
 encode_block : Block -> Str
@@ -777,7 +829,8 @@ snapshot : Model -> Str
 snapshot = |model| {
     pages_j = Str.join_with(List.map(model.pages, encode_page), ",")
     rows_j = Str.join_with(List.map(model.rows, encode_row), ",")
-    "{\"v\":\"NOT1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"game\":${Line.json_quote(model.game)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]}"
+    suffix = chal_suffix(model)
+    "{\"v\":\"NOT1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_page)},\"filter\":${Line.json_quote(model.filter_status)},\"outcome\":${Line.json_quote(model.outcome)},\"pages\":[${pages_j}],\"rows\":[${rows_j}]${suffix}}"
 }
 
 restore : Str -> Model
@@ -803,10 +856,7 @@ restore = |text| match RocJson.decode(text) {
                 status: RocJson.get_string_or(item, "status", ""),
                 points: RocJson.get_number_u64_or(item, "points", 0),
             })
-            # Legacy snapshots have no game field: restore game="" (off).
-            # A malformed game value is dropped rather than resurrected.
-            game_raw = RocJson.get_string_or(doc, "game", "")
-            {
+            restored_base = {
                 pages: pages,
                 active_page: RocJson.get_string_or(doc, "active", ""),
                 rows: rows,
@@ -816,7 +866,23 @@ restore = |text| match RocJson.decode(text) {
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
                 outcome: RocJson.get_string_or(doc, "outcome", ""),
                 stdio_reply: "READY notion",
-                game: if game_raw == "" or valid_game(game_raw) { game_raw } else { "" },
+                ch_active: RocJson.get_bool_or(doc, "ch_active", Bool.False),
+                ch_over: RocJson.get_bool_or(doc, "ch_over", Bool.False),
+                ch_won: RocJson.get_bool_or(doc, "ch_won", Bool.False),
+                ch_round: RocJson.get_digits_u64_or(doc, "ch_round", 19, 0),
+                ch_level: RocJson.get_digits_u64_or(doc, "ch_level", 19, 1),
+                ch_score: chal_parse_i64(RocJson.get_string_or(doc, "ch_score", "")),
+                ch_banked: chal_parse_i64(RocJson.get_string_or(doc, "ch_banked", "")),
+                ch_lives: RocJson.get_digits_u64_or(doc, "ch_lives", 19, 3),
+                ch_streak: RocJson.get_digits_u64_or(doc, "ch_streak", 19, 0),
+                ch_correct: RocJson.get_digits_u64_or(doc, "ch_correct", 19, 0),
+                ch_hint_used: RocJson.get_bool_or(doc, "ch_hint_used", Bool.False),
+                ch_msg: RocJson.get_string_or(doc, "ch_msg", ""),
+            }
+            if restored_base.ch_active {
+                { ..restored_base, stdio_reply: chal_hud_text(restored_base) }
+            } else {
+                restored_base
             }
         }
 }
@@ -829,9 +895,6 @@ first_word_of = |s| RocText.split_first_word(s).first
 clamp_u32 : U64, U32 -> U32
 clamp_u32 = |n, fallback|
     if n == 0 { fallback } else if n > 65535 { 65535.U32 } else { n.to_u32_wrap() }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Expect tests ----------------------------------------------------------
 
@@ -902,112 +965,93 @@ expect {
 }
 
 expect {
-    # Win path: all six correct (answers 2,3,1,4,2,3; mix of answer <n>
-    # and bare digits). Idle view advertises the challenge; bare digits
-    # and quit keep their existing behaviour while the game is off.
-    m0 = stdio_init(0)
-    bare_off = stdio_update(m0, "1")
-    quit_off = stdio_update(m0, "quit")
-    m1 = stdio_update(m0, "challenge")
-    m2 = stdio_update(m1, "answer 2")
-    m3 = stdio_update(m2, "3")
-    m4 = stdio_update(m3, "answer 1")
-    m5 = stdio_update(m4, "4")
+    # Challenge WIN: hint (-25 once/round) + all 6 correct = grade S;
+    # next banks into a harder rotated run.
+    m0 = stdio_update(stdio_init(0), "challenge")
+    m1 = stdio_update(m0, "answer 2")
+    m2 = stdio_update(m1, "hint")
+    m2b = stdio_update(m2, "hint")
+    m3 = stdio_update(m2b, "1")
+    m4 = stdio_update(m3, "answer 4")
+    m5 = stdio_update(m4, "3")
     m6 = stdio_update(m5, "answer 2")
-    m7 = stdio_update(m6, "3")
-    bare_off.outcome == "unknown"
-    and stdio_view(quit_off) == "BYE"
-    and Str.contains(stdio_view(m1), "CHALLENGE notion workspace")
-    and Str.contains(stdio_view(m1), "[Challenge] [Answer 1]")
-    and Str.contains(view(m0), "HUD challenge off")
-    and Str.contains(view(m1), "HUD run=1")
-    and Str.contains(view(m1), "Answer 1")
-    and m7.outcome == "challenge-win"
-    and Str.contains(stdio_view(m7), "WIN grade=S correct=6/6 score=1125")
-    and m7.game == "1|6|1125|3|6|6|0|1"
-}
-
-expect {
-    # Next banking: after a win, next banks the score into harder run 2
-    # (2 lives, choices rotated so Q1 correct moves 2 -> 1, points x2);
-    # challenge off then exits and workspace commands work again.
-    m1 = stdio_update(stdio_init(0), "challenge")
-    m2 = stdio_update(m1, "answer 2")
-    m3 = stdio_update(m2, "answer 3")
-    m4 = stdio_update(m3, "answer 1")
-    m5 = stdio_update(m4, "answer 4")
-    m6 = stdio_update(m5, "answer 2")
-    m7 = stdio_update(m6, "answer 3")
+    m7 = stdio_update(m6, "4")
     m8 = stdio_update(m7, "next")
     m9 = stdio_update(m8, "answer 1")
-    helped = stdio_update(m9, "help")
-    off = stdio_update(helped, "challenge off")
-    paged = stdio_update(off, "page Back Again")
-    Str.contains(stdio_view(m8), "BANKED score=1125 into harder run 2")
-    and m8.game == "2|0|1125|2|0|0|0|0"
-    and m9.outcome == "challenge-correct"
-    and m9.game == "2|1|1325|2|1|1|0|0"
-    and Str.contains(stdio_view(helped), "CHALLENGE COMMANDS")
-    and off.game == "" and off.outcome == "challenge-off"
-    and stdio_view(paged) == "PAGE_CREATED id=p1 title=Back Again"
+    Str.contains(stdio_view(m0), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(view(m0), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(stdio_view(m0), "CHALLENGE Lv1 Round 1/6")
+    and m1.ch_score == 100 and m2.ch_score == 75 and m2b.ch_score == 75
+    and m7.ch_over and m7.ch_won and m7.ch_correct == 6 and m7.ch_score == 1750
+    and Str.contains(stdio_view(m7), "CHALLENGE WON")
+    and Str.contains(stdio_view(m7), "Grade: S")
+    and m8.ch_level == 2 and m8.ch_banked == 1750 and m8.ch_round == 1 and m8.ch_lives == 3
+    and m9.ch_correct == 1 and m9.ch_score == 150
 }
 
 expect {
-    # Lose path: three wrong answers spend all lives and end the run
-    # early; the second wrong leaves one life and raises DANGER.
-    m1 = stdio_update(stdio_init(0), "challenge")
-    m2 = stdio_update(m1, "1")
-    m3 = stdio_update(m2, "answer 2")
-    m4 = stdio_update(m3, "2")
-    m2.outcome == "challenge-wrong"
-    and Str.contains(stdio_view(m3), "DANGER last life!")
-    and m4.outcome == "challenge-lose"
-    and Str.contains(stdio_view(m4), "LOSE correct=0/6 (need 4)")
-    and m4.game == "1|3|0|0|0|0|0|1"
+    # Win at exactly 4/6 (grade B), and lose by running out of lives.
+    w1 = stdio_update(stdio_init(0), "challenge")
+    w2 = stdio_update(w1, "2")
+    w3 = stdio_update(w2, "1")
+    w4 = stdio_update(w3, "4")
+    w5 = stdio_update(w4, "3")
+    w6 = stdio_update(w5, "1")
+    w7 = stdio_update(w6, "1")
+    l1 = stdio_update(stdio_init(0), "challenge")
+    l2 = stdio_update(l1, "answer 1")
+    l3 = stdio_update(l2, "answer 2")
+    l4 = stdio_update(l3, "answer 1")
+    l5 = stdio_update(l4, "next")
+    l6 = stdio_update(l5, "challenge off")
+    l7 = stdio_update(stdio_update(stdio_init(0), "challenge"), "quit")
+    w7.ch_won and w7.ch_correct == 4 and w7.ch_score == 850 and w7.ch_lives == 1
+    and Str.contains(stdio_view(w7), "Grade: B")
+    and l2.ch_lives == 2 and l3.ch_lives == 1
+    and Str.contains(stdio_view(l3), "DANGER: last life!")
+    and Str.contains(view(l3), "DANGER: last life!")
+    and l4.ch_over and !l4.ch_won and l4.ch_lives == 0
+    and Str.contains(stdio_view(l4), "CHALLENGE LOST")
+    and l5.ch_level == 2 and l5.ch_round == 1 and l5.ch_lives == 3
+    and !l6.ch_active and !l7.ch_active
+    and stdio_view(stdio_update(stdio_init(0), "quit")) == "BYE"
+    and stdio_view(stdio_update(stdio_init(0), "1")) == "ERR: unknown_command"
+    and Str.contains(stdio_view(stdio_update(stdio_init(0), "answer 1")), "no_challenge")
+    and Str.contains(stdio_view(stdio_update(stdio_init(0), "help")), "challenge")
 }
 
 expect {
-    # Hint costs 25 once per round (floored at 0); a repeat hint in the
-    # same round is refused without charge.
-    m1 = stdio_update(stdio_init(0), "challenge")
-    m2 = stdio_update(m1, "hint")
-    m3 = stdio_update(m2, "answer 2")
-    m4 = stdio_update(m3, "hint")
-    m5 = stdio_update(m4, "hint")
-    m2.game == "1|0|0|3|0|0|1|0"
-    and Str.contains(stdio_view(m2), "HINT -25 score=0")
-    and Str.contains(stdio_view(m4), "HINT -25 score=75")
-    and Str.contains(stdio_view(m5), "hint already used this round")
-    and m5.game == "1|1|75|3|1|1|1|0"
-}
-
-expect {
-    # Snapshot/records carry the game field and restore resumes mid-run.
-    m1 = stdio_update(stdio_init(0), "challenge")
-    m2 = stdio_update(m1, "answer 2")
-    restored = restore(snapshot(m2))
-    resumed = stdio_update(restored, "answer 3")
-    m2.game == "1|1|100|3|1|1|0|0"
-    and Str.contains(snapshot(m2), "\"game\":\"1|1|100|3|1|1|0|0\"")
-    and Str.contains(records(m2), "\"game\":\"1|1|100|3|1|1|0|0\"")
-    and restored.game == m2.game
-    and resumed.outcome == "challenge-correct"
-    and resumed.game == "1|2|235|3|2|2|0|0"
-}
-
-expect {
-    # Legacy snapshot without a game field restores game="" (off) with
-    # the rest of the state intact, and a fresh challenge can start;
-    # quit while on exits to the workspace instead of BYE.
-    legacy = "{\"v\":\"NOT1\",\"events\":2,\"lp\":1,\"pl\":\"page Spec\",\"active\":\"p1\",\"filter\":\"\",\"outcome\":\"created\",\"pages\":[{\"id\":\"p1\",\"external_id\":\"\",\"title\":\"Spec\",\"policy\":\"public\",\"blocks\":[]}],\"rows\":[]}"
-    restored = restore(legacy)
-    started = stdio_update(restored, "challenge")
-    quit_on = stdio_update(started, "quit")
-    answer_off = stdio_update(quit_on, "answer 1")
-    restored.game == ""
-    and restored.active_page == "p1"
+    # Snapshot round-trip mid-challenge; idle + legacy formats byte-identical.
+    legacy = "{\"v\":\"NOT1\",\"events\":0,\"lp\":0,\"pl\":\"\",\"active\":\"\",\"filter\":\"\",\"outcome\":\"init\",\"pages\":[],\"rows\":[]}"
+    restored_legacy = restore(legacy)
+    idle = stdio_update(stdio_init(0), "page Inbox")
+    c1 = stdio_update(idle, "challenge")
+    c2 = stdio_update(c1, "answer 2")
+    c3 = stdio_update(c2, "hint")
+    restored = restore(snapshot(c3))
+    j1 = update(init(0), 1, "{\"kind\":\"challenge\"}")
+    j2 = update(j1, 1, "{\"kind\":\"answer\",\"n\":2}")
+    snapshot(restored_legacy) == legacy
+    and !restored_legacy.ch_active
+    and !(Str.contains(snapshot(idle), "ch_active"))
+    and !(Str.contains(records(idle), "ch_active"))
+    and Str.contains(view(idle), "[Challenge]")
+    and restored.ch_active and restored.ch_round == 2 and restored.ch_score == 75
+    and restored.ch_lives == 3 and restored.ch_correct == 1 and restored.ch_hint_used
     and List.len(restored.pages) == 1
-    and started.game == "1|0|0|3|0|0|0|0"
-    and quit_on.game == "" and quit_on.outcome == "challenge-off"
-    and Str.contains(stdio_view(answer_off), "ERR: no_challenge")
+    and Str.contains(view(restored), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and snapshot(restored) == snapshot(c3)
+    and records(restored) == records(c3)
+    and j2.ch_active and j2.ch_round == 2 and j2.ch_score == 100
+}
+
+expect {
+    level = { ..init(1), ch_level: 2, ch_round: 1 }
+    chal_level_question(level).answer == 2 and chal_level_question({ ..level, ch_round: 2 }).answer == 3
+}
+
+expect {
+    started = update(init(1), 1, "challenge")
+    answered = update(started, 1, "2")
+    answered.ch_correct == 1
 }

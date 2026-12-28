@@ -59,10 +59,10 @@ deletes.
   https://www.postgresql.org/docs/current/ddl-partitioning.html
 - PostgreSQL Documentation -- `ALTER TABLE` (`ATTACH PARTITION`, `DETACH PARTITION [CONCURRENTLY | FINALIZE]`):
   https://www.postgresql.org/docs/current/sql-altertable.html
-| Strategy | Partition Key Rule | Best-Fit Workload |
-| --- | --- | --- |
-| **`PARTITION BY RANGE`** | Half-open intervals **`[lower, upper)`** -- lower bound is **inclusive**, upper bound is **exclusive** (e.g., `1..10` and `10..20` places `10` in the second partition) | Time-series, event logs, monotonic ID ranges with scheduled retention |
-| **`PARTITION BY LIST`** | Explicit discrete key values per partition (`FOR VALUES IN (...)`) | Tenant/region isolation with a bounded, known set of categories |
-| **`PARTITION BY HASH`** | Modulus + remainder (`MODULUS m, REMAINDER r`) | Uniformly spreading writes/indexes across fixed shards when no natural range key exists |
-| **`DEFAULT` Partition** | Catches rows matching no explicit child bound | Safety net, **but** attaching a new partition requires scanning `DEFAULT` to verify no conflicting rows exist |
-  target range on the child table *first* so `ATTACH PARTITION` attaches the
+  | Strategy | Partition Key Rule | Best-Fit Workload |
+  | --- | --- | --- |
+  | **`PARTITION BY RANGE`** | Half-open intervals **`[lower, upper)`** -- lower bound is **inclusive**, upper bound is **exclusive** (e.g., `1..10` and `10..20` places `10` in the second partition) | Time-series, event logs, monotonic ID ranges with scheduled retention |
+  | **`PARTITION BY LIST`** | Explicit discrete key values per partition (`FOR VALUES IN (...)`) | Tenant/region isolation with a bounded, known set of categories |
+  | **`PARTITION BY HASH`** | Modulus + remainder (`MODULUS m, REMAINDER r`) | Uniformly spreading writes/indexes across fixed shards when no natural range key exists |
+  | **`DEFAULT` Partition** | Catches rows matching no explicit child bound | Safety net, **but** attaching a new partition requires scanning `DEFAULT` to verify no conflicting rows exist |
+  target range on the child table _first_ so `ATTACH PARTITION` attaches the

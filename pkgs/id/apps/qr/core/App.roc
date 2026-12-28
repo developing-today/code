@@ -536,7 +536,7 @@ compute_d1_carrier_text = |uri, mode| {
     stripped = List.sublist(bytes, { start: 0, len: cut })
     match mode {
         Alphanumeric => RocText.text_of(uppercase_bytes(stripped))
-        _ => RocText.text_of(lowercase_bytes(stripped))
+        _ => RocText.text_of(RocText.lowercase_bytes(stripped))
     }
 }
 
@@ -728,8 +728,8 @@ is_valid_resolver_hint = |bytes| {
     if len == 0 {
         Bool.False
     } else {
-        first = byte_at(bytes, 0)
-        last = byte_at(bytes, len - 1)
+        first = RocText.byte_at(bytes, 0)
+        last = RocText.byte_at(bytes, len - 1)
         if first == 46 or first == 45 or last == 46 or last == 45 {
             Bool.False
         } else {
@@ -743,7 +743,7 @@ check_resolver_bytes = |bytes, idx, len, prev_dot| {
     if idx >= len {
         Bool.True
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         is_ok = (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 46 or b == 45
         if !is_ok or (prev_dot and b == 46) {
             Bool.False
@@ -767,13 +767,13 @@ check_percent_loop = |bytes, idx, len, decoded| {
             Err(_) => "noncanonical_spelling"
         }
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 37 {
             if idx + 2 >= len {
                 "invalid_percent_escape"
             } else {
-                h1 = byte_at(bytes, idx + 1)
-                h2 = byte_at(bytes, idx + 2)
+                h1 = RocText.byte_at(bytes, idx + 1)
+                h2 = RocText.byte_at(bytes, idx + 2)
                 if !is_upper_hex(h1) or !is_upper_hex(h2) {
                     "invalid_percent_escape"
                 } else {
@@ -964,7 +964,7 @@ is_canonical_decimal = |bytes| {
     len = List.len(bytes)
     if len == 0 {
         Bool.False
-    } else if len > 1 and byte_at(bytes, 0) == 48 {
+    } else if len > 1 and RocText.byte_at(bytes, 0) == 48 {
         Bool.False
     } else {
         all_digits(bytes, 0, len)
@@ -976,7 +976,7 @@ all_digits = |bytes, idx, len| {
     if idx >= len {
         Bool.True
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b >= 48 and b <= 57 {
             all_digits(bytes, idx + 1, len)
         } else {
@@ -1000,7 +1000,7 @@ all_lower_hex : List(U8), U64, U64 -> Bool
 all_lower_hex = |bytes, idx, len| {
     if idx >= len {
         Bool.True
-    } else if is_lower_hex(byte_at(bytes, idx)) {
+    } else if is_lower_hex(RocText.byte_at(bytes, idx)) {
         all_lower_hex(bytes, idx + 1, len)
     } else {
         Bool.False
@@ -1073,6 +1073,13 @@ game_decode = |raw| {
     }
 }
 
+restore_game = |raw| {
+    g = game_decode(raw)
+    if game_encode(g) == raw and g.run >= 1 and g.run <= 1000000000 and g.round >= 1 and g.round <= 6 and g.streak <= 6 and g.correct <= 6 and g.lives <= 3 and g.score <= 9000000000000000000 and g.banked <= 9000000000000000000 {
+        raw
+    } else { "" }
+}
+
 game_is_over : Str -> Bool
 game_is_over = |raw| raw != "" and game_decode(raw).over
 
@@ -1112,7 +1119,7 @@ game_grade_for = |score, correct| {
 
 game_mod4 : U64 -> U64
 game_mod4 = |n| {
-    if n < 4 { n } else { game_mod4(n - 4) }
+    n % 4
 }
 
 game_shift : U64 -> U64
@@ -1698,7 +1705,7 @@ restore = |raw| {
                         resolve_status: RocJson.get_string_or(obj, "resolve_status", "idle"),
                         resolve_uri: RocJson.get_string_or(obj, "resolve_uri", ""),
                         steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
-                        game: RocJson.get_string_or(obj, "game", ""),
+                        game: restore_game(RocJson.get_string_or(obj, "game", "")),
                         last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                     }
                 }
@@ -1718,7 +1725,7 @@ split_command_and_rest = |raw| {
     } else {
         sp = find_space_or_tab(bytes, 0, len)
         cmd_raw = List.sublist(bytes, { start: 0, len: sp })
-        cmd_clean = if List.len(cmd_raw) > 0 and byte_at(cmd_raw, 0) == 47 {
+        cmd_clean = if List.len(cmd_raw) > 0 and RocText.byte_at(cmd_raw, 0) == 47 {
             List.sublist(cmd_raw, { start: 1, len: List.len(cmd_raw) - 1 })
         } else {
             cmd_raw
@@ -1730,7 +1737,7 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            cmd: RocText.text_of(RocText.lowercase_bytes(cmd_clean)),
             rest: RocText.text_of(rest_bytes),
         }
     }
@@ -1741,7 +1748,7 @@ find_space_or_tab = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 { idx } else { find_space_or_tab(bytes, idx + 1, len) }
     }
 }
@@ -1751,7 +1758,7 @@ skip_space_or_tab = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 { skip_space_or_tab(bytes, idx + 1, len) } else { idx }
     }
 }
@@ -1779,7 +1786,7 @@ split_byte_loop = |bytes, delim, idx, len, cur, acc| {
     if idx >= len {
         List.append(acc, cur)
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == delim {
             split_byte_loop(bytes, delim, idx + 1, len, [], List.append(acc, cur))
         } else {
@@ -1792,7 +1799,7 @@ find_byte_from : List(U8), U8, U64, U64 -> U64
 find_byte_from = |bytes, needle, idx, len| {
     if idx >= len {
         len
-    } else if byte_at(bytes, idx) == needle {
+    } else if RocText.byte_at(bytes, idx) == needle {
         idx
     } else {
         find_byte_from(bytes, needle, idx + 1, len)
@@ -1804,7 +1811,7 @@ find_query_or_frag = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 63 or b == 35 { idx } else { find_query_or_frag(bytes, idx + 1, len) }
     }
 }
@@ -1819,7 +1826,7 @@ bytes_match_at : List(U8), List(U8), U64, U64 -> Bool
 bytes_match_at = |hay, prefix, idx, plen| {
     if idx >= plen {
         Bool.True
-    } else if byte_at(hay, idx) == byte_at(prefix, idx) {
+    } else if RocText.byte_at(hay, idx) == RocText.byte_at(prefix, idx) {
         bytes_match_at(hay, prefix, idx + 1, plen)
     } else {
         Bool.False
@@ -1842,7 +1849,7 @@ trim_start_idx = |bytes, idx, len| {
     if idx >= len {
         len
     } else {
-        b = byte_at(bytes, idx)
+        b = RocText.byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 {
             trim_start_idx(bytes, idx + 1, len)
         } else {
@@ -1856,7 +1863,7 @@ trim_end_idx = |bytes, end| {
     if end == 0 {
         0
     } else {
-        b = byte_at(bytes, end - 1)
+        b = RocText.byte_at(bytes, end - 1)
         if b == 32 or b == 9 or b == 10 or b == 13 {
             trim_end_idx(bytes, end - 1)
         } else {
@@ -1866,10 +1873,7 @@ trim_end_idx = |bytes, end| {
 }
 
 lowercase_ascii : Str -> Str
-lowercase_ascii = |s| RocText.text_of(lowercase_bytes(Str.to_utf8(s)))
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
+lowercase_ascii = |s| RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(s)))
 
 uppercase_bytes : List(U8) -> List(U8)
 uppercase_bytes = |bytes| List.map(bytes, |b| if b >= 97 and b <= 122 { b - 32 } else { b })
@@ -1879,9 +1883,6 @@ is_true_word = |s| s == "true" or s == "1" or s == "yes"
 
 bool_to_str : Bool -> Str
 bool_to_str = |b| if b { "true" } else { "false" }
-
-byte_at : List(U8), U64 -> U8
-byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
 
 # --- Inline expect tests ---
 

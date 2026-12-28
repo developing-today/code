@@ -88,6 +88,14 @@ run-name: "org-run ${{ inputs.dispatch_id }}"
 # append-only), so parallel runs are safe and a group would only
 # serialise them.
 #
+# Stripped-escape gate (#31894): before the caller's command, a
+# leg whose checkout is developing-today/code (single mode, or a
+# together leg co-locating code) runs the tree's own
+# pkgs/id/android/check-rust-string-escapes.py over the checkout
+# and fails on any finding, so a generated source that landed
+# with stripped \" escapes in a Rust string literal stops here
+# instead of breaking a later build.
+#
 # The legs run in the published org image
 # ghcr.io/developing-today/fleet-build:full as root: the pinned
 # toolchain, Nix, and the baked cache configuration are already
@@ -438,6 +446,39 @@ jobs:
             esac
             git clone "${clone_args[@]}" "$url" "$dest"
           done < <(jq -c '.[]' <<<"$CHECKOUTS_JSON")
+      - name: Scan for stripped-escape corruption (Rust, single)
+        if: ${{ matrix.mode == 'single' && matrix.repo == 'developing-today/code' }}
+        run: |
+          set -euo pipefail
+          # Gate (#31894): a code checkout carrying stripped \"
+          # escapes in a Rust string literal fails here, after
+          # checkout and before the caller's command, instead of
+          # breaking a later build of the whole crate. The scanner
+          # ships in the target tree itself; a ref old enough to
+          # lack it predates the gate and is skipped with a notice.
+          scanner="$GITHUB_WORKSPACE/target/pkgs/id/android/check-rust-string-escapes.py"
+          if [ -f "$scanner" ]; then
+            python3 "$scanner" "$GITHUB_WORKSPACE/target"
+          else
+            echo "check-rust-string-escapes.py absent at this ref; stripped-escape scan skipped"
+          fi
+      - name: Scan for stripped-escape corruption (Rust, together)
+        if: ${{ matrix.mode == 'together' }}
+        env:
+          CHECKOUTS_JSON: ${{ toJSON(matrix.checkouts) }}
+        run: |
+          set -euo pipefail
+          # The same gate as the single-mode step, for together
+          # legs that co-locate a developing-today/code checkout
+          # (at repos/code, beside the other co-resident repos).
+          if jq -e 'any(.[]; .repo == "developing-today/code")' <<<"$CHECKOUTS_JSON" >/dev/null; then
+            scanner="$GITHUB_WORKSPACE/repos/code/pkgs/id/android/check-rust-string-escapes.py"
+            if [ -f "$scanner" ]; then
+              python3 "$scanner" "$GITHUB_WORKSPACE/repos/code"
+            else
+              echo "check-rust-string-escapes.py absent at this ref; stripped-escape scan skipped"
+            fi
+          fi
       - name: Prepare Nix build users
         run: |
           set -euo pipefail

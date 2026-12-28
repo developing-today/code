@@ -770,11 +770,12 @@ mod proptest_invariants {
                 dup,
                 |_| None,
             );
-            prop_assert!(matches!(
+            let rejected_duplicate = matches!(
                 dup_err,
                 Err(FunctionTickDriverCheckpointError::DuplicateBinding { user, name })
                     if user == first.user && name == first.name
-            ));
+            );
+            prop_assert!(rejected_duplicate);
         }
 
         #[test]

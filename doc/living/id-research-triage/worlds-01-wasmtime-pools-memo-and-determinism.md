@@ -64,16 +64,16 @@
 - **Acceptance sketch**:
   1. Record compiler version/digest in module install metadata and run Zig SDK F12.7 conformance in CI.
   2. Publish the hosted Worker Wasm portability contract and audit guest-owned model state isolation.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0265` | 3 | **Clustered -> Packet W1-D** | Keep Roc model state inside a per-world guest instance rather than host-side structures. |
-| `IDEA-0269` | 3 | **Clustered -> Packet W1-D** | Record compiler version/digest with each installed Roc module in source-only installs (`examples/roc-world/README.md:165`). |
-| `IDEA-0276` | 3 | **Clustered -> Packet W1-C** | Visible-state guest cost experiment (verify render fuel depends on visible state rather than history length). |
-| `IDEA-0278` | 3 | **Clustered -> Packet W1-D** | World-VM Wasm portability contract for the hosted Worker edition. |
-| `IDEA-0279` | 3 | **Clustered -> Packet W1-D** | Zig guest SDK F12.7 conformance run (`examples/zig-sdk/README.md:14`, follow-up on `#12596`). |
-| `IDEA-0553` | 3 | **Clustered -> Packet W1-C** | Croquet TeaTime-style stateless input-reflector mode for deterministic pure / journal-pure (L1–L3) multiplayer worlds. |
-| `IDEA-0616` | 2 | **Clustered -> Packet W1-A** | Strict Deterministic Wasmtime Engine Pool (`DeterminismProfile::StrictV1`, `memory_init_cow=false`, NaN canonicalization, x86-64 vs ARM64 equality). |
-| `IDEA-0617` | 2 | **Clustered -> Packet W1-B** | Content-ID runtime execution memoization cache (`RuntimeMemoCache`) across L1–L6 with Nix CA early cutoff and singleflight deduplication. |
-| `IDEA-0624` | 3 | **Clustered -> Packet W1-B** | Level 3 (`JournalPure`) nondeterminism capture interceptor (`time.now`, `time.tick`, `random.u64`, `players`, numeric kernels) + periodic signed checkpoint memoization. |
-| `IDEA-0625` | 3 | **Clustered -> Packet W1-A** | Purity, Wasmtime NaN-canonicalization, and Content-ID memoization benchmark suite in `world_bench`. |
-| `IDEA-0627` | 2 | **Clustered -> Packet W1-A** | Pooled Hub Wasmtime Engine (`RuntimeProfile::PooledHubV1`: `PoolingAllocationConfig`, `memory_init_cow=true`, `InstancePre`, turn-based hibernation for 10,000 worlds in `<4.5 GiB` RSS). |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0265` | 3 | **Clustered -> Packet W1-D** | Keep Roc model state inside a per-world guest instance rather than host-side structures. |
+     | `IDEA-0269` | 3 | **Clustered -> Packet W1-D** | Record compiler version/digest with each installed Roc module in source-only installs (`examples/roc-world/README.md:165`). |
+     | `IDEA-0276` | 3 | **Clustered -> Packet W1-C** | Visible-state guest cost experiment (verify render fuel depends on visible state rather than history length). |
+     | `IDEA-0278` | 3 | **Clustered -> Packet W1-D** | World-VM Wasm portability contract for the hosted Worker edition. |
+     | `IDEA-0279` | 3 | **Clustered -> Packet W1-D** | Zig guest SDK F12.7 conformance run (`examples/zig-sdk/README.md:14`, follow-up on `#12596`). |
+     | `IDEA-0553` | 3 | **Clustered -> Packet W1-C** | Croquet TeaTime-style stateless input-reflector mode for deterministic pure / journal-pure (L1–L3) multiplayer worlds. |
+     | `IDEA-0616` | 2 | **Clustered -> Packet W1-A** | Strict Deterministic Wasmtime Engine Pool (`DeterminismProfile::StrictV1`, `memory_init_cow=false`, NaN canonicalization, x86-64 vs ARM64 equality). |
+     | `IDEA-0617` | 2 | **Clustered -> Packet W1-B** | Content-ID runtime execution memoization cache (`RuntimeMemoCache`) across L1–L6 with Nix CA early cutoff and singleflight deduplication. |
+     | `IDEA-0624` | 3 | **Clustered -> Packet W1-B** | Level 3 (`JournalPure`) nondeterminism capture interceptor (`time.now`, `time.tick`, `random.u64`, `players`, numeric kernels) + periodic signed checkpoint memoization. |
+     | `IDEA-0625` | 3 | **Clustered -> Packet W1-A** | Purity, Wasmtime NaN-canonicalization, and Content-ID memoization benchmark suite in `world_bench`. |
+     | `IDEA-0627` | 2 | **Clustered -> Packet W1-A** | Pooled Hub Wasmtime Engine (`RuntimeProfile::PooledHubV1`: `PoolingAllocationConfig`, `memory_init_cow=true`, `InstancePre`, turn-based hibernation for 10,000 worlds in `<4.5 GiB` RSS). |

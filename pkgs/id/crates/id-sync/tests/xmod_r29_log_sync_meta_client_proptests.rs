@@ -11,6 +11,10 @@ use id_sync::protocol::MetaResponse;
 use iroh::endpoint::ReadToEndError;
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 fn sync_method_strategy() -> impl Strategy<Value = SyncMethod> {
     prop_oneof![
         Just(SyncMethod::Range),
@@ -27,7 +31,7 @@ proptest! {
         let resp = MetaResponse::Error {
             message: message.clone(),
         };
-        let err = expect_ok(resp).expect_err("MetaResponse::Error must map to Err");
+        let err = expect_ok(resp).err().ok_or_else(|| TestCaseError::fail("MetaResponse::Error must map to Err"))?;
         prop_assert_eq!(err.to_string(), message);
     }
 
@@ -37,25 +41,25 @@ proptest! {
         migrated in any::<u64>(),
         warning in proptest::option::of("[a-z0-9 ]{1,32}")
     ) {
-        let ok_put = expect_ok(MetaResponse::Put { success: flag }).expect("Put passes");
+        let ok_put = expect_ok(MetaResponse::Put { success: flag }).map_err(failed("Put passes"))?;
         prop_assert!(matches!(ok_put, MetaResponse::Put { success } if success == flag), "expected Put");
 
-        let ok_del = expect_ok(MetaResponse::Delete { success: flag }).expect("Delete passes");
+        let ok_del = expect_ok(MetaResponse::Delete { success: flag }).map_err(failed("Delete passes"))?;
         prop_assert!(matches!(ok_del, MetaResponse::Delete { success } if success == flag), "expected Delete");
 
-        let ok_ren = expect_ok(MetaResponse::Rename { success: flag }).expect("Rename passes");
+        let ok_ren = expect_ok(MetaResponse::Rename { success: flag }).map_err(failed("Rename passes"))?;
         prop_assert!(matches!(ok_ren, MetaResponse::Rename { success } if success == flag), "expected Rename");
 
-        let ok_cp = expect_ok(MetaResponse::Copy { success: flag }).expect("Copy passes");
+        let ok_cp = expect_ok(MetaResponse::Copy { success: flag }).map_err(failed("Copy passes"))?;
         prop_assert!(matches!(ok_cp, MetaResponse::Copy { success } if success == flag), "expected Copy");
 
-        let ok_mig = expect_ok(MetaResponse::MigrateTags { migrated: usize::try_from(migrated).unwrap_or(0) }).expect("MigrateTags passes");
+        let ok_mig = expect_ok(MetaResponse::MigrateTags { migrated: usize::try_from(migrated).unwrap_or(0) }).map_err(failed("MigrateTags passes"))?;
         prop_assert!(matches!(ok_mig, MetaResponse::MigrateTags { migrated: m } if m == usize::try_from(migrated).unwrap_or(0)), "expected MigrateTags");
 
         let ok_pub = expect_ok(MetaResponse::Published {
             warning: warning.clone(),
         })
-        .expect("Published passes");
+        .map_err(failed("Published passes"))?;
         prop_assert!(matches!(ok_pub, MetaResponse::Published { warning: w } if w == warning), "expected Published");
     }
 

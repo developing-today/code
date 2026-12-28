@@ -1,4 +1,4 @@
-//! BlockList oracle: IPv6 text formatting in ip_blocked / ip_lookup.
+//! `BlockList` oracle: IPv6 text formatting in `ip_blocked` / `ip_lookup`.
 //!
 //! Refs #10192
 

@@ -140,7 +140,11 @@ apply_json_cmd = |model, doc| {
     link = RocJson.get_or_null(doc, "link")
     verb = RocJson.get_string_or(link, "verb", "")
     target = RocJson.get_string_or(link, "target", "")
-    if verb == "supersede" {
+    # Bare choices parse as JSON numbers in the browser.
+    payload = model.last_payload
+    if model.game != "" and (payload == "1" or payload == "2" or payload == "3" or payload == "4") {
+        apply_line_cmd(model, payload)
+    } else if verb == "supersede" {
         { ..model, outcome: "refused-supersede" }
     } else if text != "" {
         if Str.starts_with(text, "/") {
@@ -313,7 +317,9 @@ valid_game = |text| {
         Ok(_) => acc + 1
         Err(_) => acc
     })
-    List.len(parts) == 8 and numeric == 8
+    gs = parse_game(text)
+    List.len(parts) == 8 and numeric == 8 and encode_game(gs) == text
+    and gs.run <= 1000000000 and gs.score <= 9000000000000000000 and gs.streak <= 6
 }
 
 parse_game : Str -> GameState
@@ -338,7 +344,7 @@ parse_game = |text| {
 }
 
 mod4 : U64 -> U64
-mod4 = |n| if n < 4 { n } else { mod4(n - 4) }
+mod4 = |n| n % 4
 
 lives_for_run : U64 -> U64
 lives_for_run = |run| if run >= 3 { 1 } else { 4 - run }
@@ -1002,4 +1008,10 @@ expect {
     and List.len(chatted.messages) == 1
     and off.game == "" and off.outcome == "challenge-off"
     and Str.contains(stdio_view(answer_off), "ERR: no_challenge")
+}
+
+expect {
+    started = update(init(1), 1, "challenge")
+    answered = update(started, 1, "2")
+    answered.game == "1|1|100|3|1|1|0|0"
 }

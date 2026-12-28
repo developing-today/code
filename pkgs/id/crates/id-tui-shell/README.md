@@ -86,7 +86,7 @@ cargo test -p id-tui-shell   # full TUI shell, default-view, and world-mux test 
 - **Full integration test suite — landed**: `tests/app.rs`,
   `tests/app_contract.rs`, `tests/behavioral.rs`, `tests/blob_path.rs`,
   `tests/capability_statement.rs`, `tests/default_view_contract.rs`,
-  `tests/form.rs`, `tests/frames_and_session.rs`,
+  `tests/form.rs`, `tests/form_contract.rs`, `tests/frames_and_session.rs`,
   `tests/frames_contract.rs`, `tests/keys.rs`, `tests/keys_contract.rs`,
   `tests/present.rs`, `tests/present_contract.rs`,
   `tests/release_contract.rs`, `tests/release_preflight.rs`,
@@ -166,3 +166,17 @@ The interactive display keeps the latest 385–512 events once full.
 Older events remain on the host subject to its retention policy.
 A replay gap starts a fresh join and clears the previous form, room
 list and participant names before showing the replacement snapshot.
+
+## Schedule Registry
+
+- [`.github/workflows/scripts-test.yml`](../../../../.github/workflows/scripts-test.yml)
+  (**Surface 4**, `17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`,
+  `5–15 min` per-job timeout, `#17379`) runs nightly source guards on
+  `src/world_mux.rs` and `src/world_mux/draw.rs`.
+- [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+  (**Surface 4**, `41 8 * * *` / daily `08:41 UTC` + `workflow_dispatch`,
+  `#17379`) runs the `test-tui-shell` flake check (`#10928`).
+
+Both workflows are tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md);
+update the registry whenever their schedules or coverage change.

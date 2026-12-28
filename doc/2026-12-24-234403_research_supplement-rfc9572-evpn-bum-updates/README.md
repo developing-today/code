@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9572 - Updates to EVPN Broadcast, Unknown Unicast, or Multicast (BUM) Procedures
 
 - **Batch / Track**: `21513-b653` / Track I (`I862-I864`)
-- **Primary Source**: IETF RFC 9572, *Updates to EVPN Broadcast, Unknown Unicast, or Multicast (BUM) Procedures* (Proposed Standard, Z. Zhang, W. Lin, J. Rabadan, K. Patel, A. Sajassi, May 2024; updates RFC 7432)
+- **Primary Source**: IETF RFC 9572, _Updates to EVPN Broadcast, Unknown Unicast, or Multicast (BUM) Procedures_ (Proposed Standard, Z. Zhang, W. Lin, J. Rabadan, K. Patel, A. Sajassi, May 2024; updates RFC 7432)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9572/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

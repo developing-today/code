@@ -9,6 +9,7 @@ verify, whose version does not advance, or that still publishes
 through the legacy script/tag is not a self-release. Pure core;
 the live release pipeline stays with the umbrella.
 """
+
 from __future__ import annotations
 
 import re
@@ -53,37 +54,37 @@ def validate(items) -> list:
     for it in items:
         p = f"{it.name}:"
         if it.tag.startswith("fleet-static-"):
-            f.append(f"{p} legacy fleet-static-<sha7> tag {it.tag!r} "
-                     f"not replaced by fleet/vX.Y.Z")
+            f.append(
+                f"{p} legacy fleet-static-<sha7> tag {it.tag!r} "
+                f"not replaced by fleet/vX.Y.Z"
+            )
         version = parse_version(it.tag)
         if version is None:
             f.append(f"{p} tag {it.tag!r} is not fleet/vX.Y.Z")
         else:
             expected = ".".join(str(x) for x in version)
             if it.repo_version != expected:
-                f.append(f"{p} repo version {it.repo_version!r} != "
-                         f"tag version {expected!r}")
+                f.append(
+                    f"{p} repo version {it.repo_version!r} != tag version {expected!r}"
+                )
             if not is_newer(it.tag, it.previous_tag):
-                f.append(f"{p} version {it.tag} does not advance past "
-                         f"{it.previous_tag}")
+                f.append(
+                    f"{p} version {it.tag} does not advance past {it.previous_tag}"
+                )
         if not _SHA256.match(it.artifact_sha256 or ""):
             f.append(f"{p} artifact sha256 is not 64 lowercase hex")
         if it.bootstrap_pin != "latest":
-            f.append(f"{p} bootstrap pin consumes "
-                     f"{it.bootstrap_pin!r}, not latest")
+            f.append(f"{p} bootstrap pin consumes {it.bootstrap_pin!r}, not latest")
         if not it.bootstrap_verifies_sha256:
             f.append(f"{p} bootstrap does not verify sha256")
         if it.publish_path != "fleet release":
-            f.append(f"{p} publish path is {it.publish_path!r}, "
-                     f"not `fleet release`")
+            f.append(f"{p} publish path is {it.publish_path!r}, not `fleet release`")
         if not it.publish_fleet_sh_retired:
-            f.append(f"{p} publish-fleet.sh not retired (dual "
-                     f"publish path)")
+            f.append(f"{p} publish-fleet.sh not retired (dual publish path)")
         if not it.pin_update_atomic:
             f.append(f"{p} bootstrap pin update is not atomic")
         if not it.rollback_available:
-            f.append(f"{p} no rollback to the previous verified "
-                     f"release")
+            f.append(f"{p} no rollback to the previous verified release")
     return f
 
 

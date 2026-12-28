@@ -278,8 +278,14 @@ mod tests {
         let encoded = reference(b"").encode();
         let empty_door = Fixed(Vec::new());
         let mut out = Vec::new();
-        let len = write_value(REF_ENVELOPE, &encoded, &address(), Some(&empty_door), &mut out)
-            .unwrap();
+        let len = write_value(
+            REF_ENVELOPE,
+            &encoded,
+            &address(),
+            Some(&empty_door),
+            &mut out,
+        )
+        .unwrap();
         assert_eq!((len, out.len()), (0, 0));
 
         let extra_door = Fixed(b"unexpected".to_vec());

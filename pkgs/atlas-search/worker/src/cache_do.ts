@@ -223,18 +223,19 @@ export class QueryCache {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return badQueryBody("body must be a JSON object");
         }
-        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch, launchpad_user } = body as {
-          query?: unknown;
-          k?: unknown;
-          ceiling?: unknown;
-          context?: unknown;
-          corpora?: unknown;
-          no_cache?: unknown;
-          realtime?: unknown;
-          tenant?: unknown;
-          authorized_epoch?: unknown;
-          launchpad_user?: unknown;
-        };
+        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch, launchpad_user } =
+          body as {
+            query?: unknown;
+            k?: unknown;
+            ceiling?: unknown;
+            context?: unknown;
+            corpora?: unknown;
+            no_cache?: unknown;
+            realtime?: unknown;
+            tenant?: unknown;
+            authorized_epoch?: unknown;
+            launchpad_user?: unknown;
+          };
         // Tenant/epoch threading (#20619): the pair is optional for
         // pre-threading callers, but when either half is present
         // both must be well-formed — a stated tenant without a
@@ -307,7 +308,7 @@ export class QueryCache {
         // absent = unscoped; present must be a well-formed
         // identity, refused before anything is stored, never
         // resolved to a default. The DO is addressed by a key
-        // that already binds the user (key.ts schema 6), so the
+        // that already binds the user (key.ts schema 9), so the
         // entry this body creates can only ever answer the same
         // user's same query.
         let resolvedLaunchpadUser: string | undefined;
@@ -320,10 +321,19 @@ export class QueryCache {
         const flags = { noCache: no_cache === true, realtime: realtime === true };
         if (typeof tenant === "string" && typeof authorized_epoch === "number") {
           return Response.json(
-            await this.boundedQuery(query, k, resolvedCeiling, resolvedContext, resolvedCorpora, flags, {
-              tenant,
-              authorizedEpoch: authorized_epoch,
-            }, resolvedLaunchpadUser),
+            await this.boundedQuery(
+              query,
+              k,
+              resolvedCeiling,
+              resolvedContext,
+              resolvedCorpora,
+              flags,
+              {
+                tenant,
+                authorizedEpoch: authorized_epoch,
+              },
+              resolvedLaunchpadUser,
+            ),
           );
         }
         return Response.json(

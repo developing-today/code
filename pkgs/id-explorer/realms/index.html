@@ -35,7 +35,12 @@
         <button type="button" id="share">Copy link</button>
         <a id="privateWorld" href="./?party=1">Play with friends</a>
         <a id="publicRealm" href="./" hidden>← Public realms</a>
-        <button type="button" id="refresh" title="Refresh realm" aria-label="Refresh realm">
+        <button
+          type="button"
+          id="refresh"
+          title="Refresh realm"
+          aria-label="Refresh realm"
+        >
           <svg
             aria-hidden="true"
             focusable="false"
@@ -104,8 +109,12 @@
               <option value="256">256 · Frontier</option>
               <option value="512">512 · Deep world</option>
             </select>
-            <button type="button" id="startParty" class="primary">New expedition</button>
-            <button type="button" id="resumeParty" hidden>Resume saved world</button>
+            <button type="button" id="startParty" class="primary">
+              New expedition
+            </button>
+            <button type="button" id="resumeParty" hidden>
+              Resume saved world
+            </button>
           </div>
         </div>
         <div id="partyJoin" hidden>
@@ -113,13 +122,17 @@
             The host saves and runs this world. Everyone in the expedition can
             see your orders. Only join people you trust.
           </p>
-          <button type="button" id="enterParty" class="primary">Join expedition</button>
+          <button type="button" id="enterParty" class="primary">
+            Join expedition
+          </button>
         </div>
         <div id="partyHost" hidden>
           <div class="partyRow">
             <button type="button" id="nextDay" class="primary">Next day</button>
             <button type="button" id="nextSeason">+12 days</button>
-            <button type="button" id="autoRun" aria-pressed="false">Run · 5s</button>
+            <button type="button" id="autoRun" aria-pressed="false">
+              Run · 5s
+            </button>
             <span id="partyPeers">0/3 connected</span>
           </div>
           <div class="partyRow companions">
@@ -202,7 +215,12 @@
             Claim one permanent hall in this realm. Its location and orders are
             public.
           </p>
-          <button type="button" id="join" class="primary" aria-describedby="terms">
+          <button
+            type="button"
+            id="join"
+            class="primary"
+            aria-describedby="terms"
+          >
             Claim a hall
           </button>
           <div class="solo">
@@ -266,7 +284,9 @@
                   pattern="[FMBGSPCJH?NOVDfmbgspcjh?novd]{12}"
                   title="Use 12 instructions from F M B G S P C J H ? N O V D"
                 />
-                <button type="submit" id="install" class="primary">Install</button>
+                <button type="submit" id="install" class="primary">
+                  Install
+                </button>
               </div>
               <div class="row" id="presets">
                 <button type="button">Build</button
@@ -370,7 +390,9 @@
                 <button type="button" id="locate" class="push">Locate</button>
               </div>
               <div id="scout" class="row">
-                <button type="button" id="follow" aria-pressed="false">Follow</button>
+                <button type="button" id="follow" aria-pressed="false">
+                  Follow
+                </button>
                 <button type="button" id="copyHall">Copy hall link</button>
               </div>
               <label id="permalink" hidden
@@ -459,7 +481,12 @@
       </section>
       <div id="contribute" hidden>
         <p id="pledgeStatus"></p>
-        <button type="button" id="pledge" class="primary" aria-describedby="pledgeStatus">
+        <button
+          type="button"
+          id="pledge"
+          class="primary"
+          aria-describedby="pledgeStatus"
+        >
           Pledge 4 food + 4 ore
         </button>
       </div>

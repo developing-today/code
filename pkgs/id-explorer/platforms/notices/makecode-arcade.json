@@ -1,0 +1,13 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "makecode-arcade",
+  "component": "clean-room-arcade-block-simulator-adapter-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/microsoft/pxt-arcade",
+  "revision": "29da381f035c6e5278de0ee89469629e3543e1f7",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room compatible subset Arcade Block Simulator adapter (pkgs/id-explorer/platforms/adapters/makecode-arcade.mjs) and original offline bundle fixtures (pkgs/id-explorer/platforms/fixtures/makecode-arcade/). Upstream microsoft/pxt-arcade (29da381f035c6e5278de0ee89469629e3543e1f7) and microsoft/pxt (a124ae650d9a) are MIT licensed; zero upstream code, xmldom, cloud services, extensions, or ambient browser APIs are bundled. Non-affiliation disclaimer: this independent clean-room implementation is not affiliated with, endorsed by, or sponsored by Microsoft Corporation or MakeCode.",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}

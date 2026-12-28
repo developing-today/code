@@ -1984,3 +1984,162 @@ test('QX #31089 oracle \u2022 SUPER_MOD_ACTORS bootstrap grants curator only to 
   bare.setRoleAssignment(other,'receptionist')
   assert.equal(bare.getRole(other),'receptionist')
 })
+
+test('Admin group, teleport, fixture override & server auto-close oracle',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  const world=new SuperWorld({storage:{sql,transactionSync:fn=>fn()},getWebSockets:()=>sockets})
+  const makeSock=(user,rootAdmin=false)=>{
+    let data={user,tokens:35,at:Date.now(),...(rootAdmin?{rootAdmin:true}:{})}
+    const ws={readyState:1,packets:[],send:s=>ws.packets.push(JSON.parse(s)),close:()=>{ws.readyState=3},
+      serializeAttachment:a=>data=structuredClone(a),deserializeAttachment:()=>structuredClone(data)}
+    sockets.push(ws)
+    return ws
+  }
+  const send=(ws,msg)=>world.webSocketMessage(ws,JSON.stringify(msg))
+  const rootId='u-'+'1'.repeat(32),guestId='u-'+'2'.repeat(32),memberId='u-'+'3'.repeat(32)
+  const rootWs=makeSock(rootId,true),guestWs=makeSock(guestId,false),memberWs=makeSock(memberId,false)
+
+  await send(rootWs,{type:'hi',key:'a'.repeat(36),name:'Drew'})
+  await send(guestWs,{type:'hi',key:'b'.repeat(36),name:'Guest'})
+  await send(memberWs,{type:'hi',key:'c'.repeat(36),name:'Mod'})
+
+  assert.deepEqual(rootWs.packets[0].admin,{member:true,owner:true,group:'admins'})
+  assert.deepEqual(guestWs.packets[0].admin,{member:false,owner:false,group:'admins'})
+
+  // Non-admin is rejected on admin ops and adminFlags edits.
+  await send(guestWs,{type:'admin',request:1,op:'teleport',target:'self',zone:'Arcade'})
+  assert.equal(guestWs.packets.at(-1).error,'Admin access required')
+  await send(guestWs,{type:'edit',key:'adminFlags',rev:0,value:{timeOverride:'night'}})
+  assert.equal(guestWs.packets.at(-1).error,'Admin access required')
+
+  // Root admin adds a member to admins group, who can teleport & edit fixtures.
+  await send(rootWs,{type:'admin',request:2,op:'group-add',actor:memberId,role:'member'})
+  assert.ok(rootWs.packets.at(-1).members.some(m=>m.actor===memberId&&m.role==='member'))
+  await send(memberWs,{type:'admin',request:3,op:'group-add',actor:guestId,role:'admin'})
+  assert.equal(memberWs.packets.at(-1).error,'Group admin role required')
+
+  // Admin teleport moves target into Arcade, updates anchor, and sends recover.teleported.
+  await send(memberWs,{type:'admin',request:4,op:'teleport',target:guestId,zone:'Arcade'})
+  assert.equal(memberWs.packets.at(-1).ok,true)
+  const tp=guestWs.packets.find(p=>p.type==='recover'&&p.teleported===true)
+  assert.deepEqual({x:tp.x,y:tp.y},{x:-764,y:1200})
+
+  // Admin sets arcadeAlarm while Guest is inside Arcade; server keeps Arcade open until Guest leaves.
+  await send(rootWs,{type:'admin',request:5,op:'fixture',key:'arcadeAlarm',value:true})
+  assert.equal(world.state.arcadeAlarm.value,true)
+  assert.equal(world.state.arcade?.value??false,false)
+
+  // Guest disconnects -> checkPendingRoomCloses closes Arcade and clears arcadeAlarm automatically!
+  sockets.splice(sockets.indexOf(guestWs),1)
+  world.webSocketClose(guestWs,1000)
+  assert.equal(world.state.arcade.value,true,'Arcade must auto-close once last occupant leaves')
+  assert.equal(world.state.arcadeAlarm.value,false,'arcadeAlarm must clear on close')
+
+  // Admin toggles music and adminFlags without proximity checks.
+  await send(rootWs,{type:'admin',request:6,op:'fixture',key:'music',value:3})
+  assert.equal(world.state.music.value,3)
+  await send(rootWs,{type:'admin',request:7,op:'fixture',key:'adminFlags',value:{lightsOff:{arcade:'off'},timeOverride:'night',weatherOverride:'rain'}})
+  assert.equal(world.state.adminFlags.value.timeOverride,'night')
+
+  // Root admin removes member from admins group.
+  await send(rootWs,{type:'admin',request:8,op:'group-remove',actor:memberId})
+  assert.ok(!rootWs.packets.at(-1).members.some(m=>m.actor===memberId))
+
+  // Admin cannot teleport into a closed room or solid obstacle (Arcade is closed right now).
+  await send(rootWs,{type:'admin',request:9,op:'teleport',target:'self',zone:'Arcade'})
+  assert.match(rootWs.packets.at(-1).error??'',/blocked or closed/i)
+
+  // Offline root admin cannot be removed by another group admin.
+  const otherAdminId='u-'+'d'.repeat(32)
+  await send(rootWs,{type:'admin',request:10,op:'group-add',actor:otherAdminId,role:'admin'})
+  const otherWs=makeSock(otherAdminId,false)
+  await send(otherWs,{type:'hi',key:'d'.repeat(36),name:'OtherAdmin'})
+  sockets.splice(sockets.indexOf(rootWs),1)
+  await send(otherWs,{type:'admin',request:11,op:'group-remove',actor:rootId})
+  assert.match(otherWs.packets.at(-1).error??'',/root admin/i)
+  sockets.push(rootWs)
+
+  // Repeated rotate-arcade advances arcadeLineup rev monotonically.
+  world.record(rootId,'pose',{player:{game:'bricks'}})
+  await send(rootWs,{type:'admin',request:12,op:'rotate-arcade'})
+  const rev1=world.state.arcadeLineup?.rev??0
+  await send(rootWs,{type:'admin',request:13,op:'rotate-arcade'})
+  const rev2=world.state.arcadeLineup?.rev??0
+  assert.ok(rev1>0&&rev2>rev1,`expected rotate-arcade rev to increase (${rev1} -> ${rev2})`)
+})
+
+test('Admin rotate-arcade atomicity oracle • fixture write and admin-edit event commit inside one transactionSync and roll back together on failure',async t=>{
+  const sqlite=await import('node:sqlite').catch(()=>null)
+  if(!sqlite)return t.skip('Requires built-in SQLite')
+  const db=new sqlite.DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const sql={exec:(q,...args)=>db.prepare(q).all(...args)}
+  const sockets=[]
+  let txCount=0
+  const world=new SuperWorld({
+    storage:{
+      sql,
+      transactionSync:fn=>{
+        txCount++
+        db.exec('BEGIN')
+        try{const r=fn();db.exec('COMMIT');return r}
+        catch(e){db.exec('ROLLBACK');throw e}
+      }
+    },
+    getWebSockets:()=>sockets.filter(s=>s.readyState===1)
+  })
+  const makeSock=(user,rootAdmin=false)=>{
+    let data={user,tokens:35,at:Date.now(),...(rootAdmin?{rootAdmin:true}:{})}
+    const ws={readyState:1,packets:[],send:s=>ws.packets.push(JSON.parse(s)),close:()=>{ws.readyState=3},
+      serializeAttachment:a=>data=structuredClone(a),deserializeAttachment:()=>structuredClone(data)}
+    sockets.push(ws)
+    return ws
+  }
+  const send=(ws,msg)=>world.webSocketMessage(ws,JSON.stringify(msg))
+  const rootId='u-'+'a'.repeat(32),peerId='u-'+'b'.repeat(32)
+  const rootWs=makeSock(rootId,true),peerWs=makeSock(peerId,false)
+
+  await send(rootWs,{type:'hi',key:'a'.repeat(36),name:'Root'})
+  await send(peerWs,{type:'hi',key:'b'.repeat(36),name:'Peer'})
+  rootWs.packets.length=0
+  peerWs.packets.length=0
+
+  // Seed a pose event so rotateArcade produces a non-null lineup, then commit inside one transactionSync.
+  world.record(rootId,'pose',{player:{game:'bricks'}})
+  txCount=0
+  await send(rootWs,{type:'admin',request:1,op:'rotate-arcade'})
+
+  assert.equal(txCount,1,'rotate-arcade must commit fixture write and admin-edit record in exactly one transactionSync')
+  const rows=sql.exec("SELECT rev, value FROM fixtures WHERE key='arcadeLineup'")
+  assert.equal(rows.length,1)
+  assert.equal(rows[0].rev,world.state.arcadeLineup.rev)
+  assert.deepEqual(JSON.parse(rows[0].value),world.state.arcadeLineup.value)
+  const adminEvents=sql.exec("SELECT kind, payload FROM events WHERE kind='admin-edit'")
+  assert.equal(adminEvents.length,1)
+  assert.equal(JSON.parse(adminEvents[0].payload).key,'arcadeLineup')
+  assert.ok(peerWs.packets.some(pkt=>pkt.type==='edit'&&pkt.key==='arcadeLineup'))
+  const ack=rootWs.packets.find(pkt=>pkt.type==='admin'&&pkt.request===1)
+  assert.equal(ack?.ok,true)
+  assert.deepEqual(ack?.lineup,['bricks'])
+
+  // Fault injection: if record() throws inside transactionSync, fixture write rolls back, state stays untouched, and no edit broadcasts.
+  const prevState=structuredClone(world.state.arcadeLineup)
+  const prevFixture={...sql.exec("SELECT rev, value FROM fixtures WHERE key='arcadeLineup'")[0]}
+  const prevPeerCount=peerWs.packets.length
+  const origRecord=world.record.bind(world)
+  world.record=(actor,kind,payload)=>{
+    if(kind==='admin-edit')throw new Error('Event log full')
+    return origRecord(actor,kind,payload)
+  }
+  await assert.rejects(()=>send(rootWs,{type:'admin',request:2,op:'rotate-arcade'}),/Event log full/)
+  assert.deepEqual({...sql.exec("SELECT rev, value FROM fixtures WHERE key='arcadeLineup'")[0]},prevFixture)
+  assert.deepEqual(world.state.arcadeLineup,prevState)
+  assert.equal(peerWs.packets.length,prevPeerCount)
+})
+
+

@@ -539,7 +539,7 @@ impl NamespaceRegistry {
             Encoding::Extension(id) => {
                 let encoding = Encoding::Extension(id.clone());
                 let segments = uri.segment_bytes();
-                decode_extension(id, &segments).ok_or_else(|| {
+                decode_extension(id, &segments).ok_or({
                     ResolveError::UnsupportedEncoding {
                         namespace: name,
                         encoding,

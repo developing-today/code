@@ -22,15 +22,15 @@ For `developing-today/code` (`id`, `roc-arcade`, `launchpad`, and Nix builds), `
 
 ### Official `0.1.0` Immutable Assets (`ee83568`)
 
-| Artifact | Size | Notes |
-| --- | --- | --- |
-| `roc-linux_x86_64-0.1.0.tar.gz` | `90.6 MB` | Linux x86_64 CLI + prebuilt stdlib |
-| `roc-linux_arm64-0.1.0.tar.gz` | `86.9 MB` | Linux ARM64 CLI |
-| `roc-macos_apple_silicon-0.1.0.tar.gz` | `88.3 MB` | macOS Apple Silicon (macOS 13+ floor) |
-| `roc-macos_x86_64-0.1.0.tar.gz` | `93.6 MB` | macOS x86_64 |
-| `roc-windows_x86_64-0.1.0.zip` | `88.6 MB` | Windows x86_64 |
-| `echo.wasm.zst` / `playground.wasm.zst` / `repl.wasm.zst` | `6.33 MB` / `4.73 MB` / `5.26 MB` | Prebuilt compressed Wasm compiler/REPL/echo modules |
-| `roc-source-0.1.0.tar.gz` / `.zip` + `Release attestation (json)` | `31.6 MB` / `34.3 MB` | Source snapshots + GitHub release attestation |
+| Artifact                                                          | Size                              | Notes                                               |
+| ----------------------------------------------------------------- | --------------------------------- | --------------------------------------------------- |
+| `roc-linux_x86_64-0.1.0.tar.gz`                                   | `90.6 MB`                         | Linux x86_64 CLI + prebuilt stdlib                  |
+| `roc-linux_arm64-0.1.0.tar.gz`                                    | `86.9 MB`                         | Linux ARM64 CLI                                     |
+| `roc-macos_apple_silicon-0.1.0.tar.gz`                            | `88.3 MB`                         | macOS Apple Silicon (macOS 13+ floor)               |
+| `roc-macos_x86_64-0.1.0.tar.gz`                                   | `93.6 MB`                         | macOS x86_64                                        |
+| `roc-windows_x86_64-0.1.0.zip`                                    | `88.6 MB`                         | Windows x86_64                                      |
+| `echo.wasm.zst` / `playground.wasm.zst` / `repl.wasm.zst`         | `6.33 MB` / `4.73 MB` / `5.26 MB` | Prebuilt compressed Wasm compiler/REPL/echo modules |
+| `roc-source-0.1.0.tar.gz` / `.zip` + `Release attestation (json)` | `31.6 MB` / `34.3 MB`             | Source snapshots + GitHub release attestation       |
 
 ### Post-`0.1.0` Nightlies & `-safe` Compiler Variant
 
@@ -51,14 +51,14 @@ Active post-`0.1.0` development continues in [`roc-lang/nightlies`](https://gith
 
 100-million-iteration integer checksum loop (`acc = (acc * 31 + n) % 1_000_000_007`, `Roc 0.1.0` vs. `Go 1.27.4` vs. `rustc 1.100.1`, median of 5 runs) ([Frank Chu Benchmark](https://dev.to/frankchu/772ms-roc-010-runs-as-fast-as-rust-on-my-loop-47jf)):
 
-| Toolchain / Mode | Runtime (Median) | Warm Build / Check | Cold Cache | Output Binary Size |
-| --- | --- | --- | --- | --- |
-| **Roc `0.1.0` (`--opt=speed`, LLVM)** | `772 ms` | `435–551 ms` (`roc check`: `19–37 ms`) | `roc check`: `61 ms` | **`23 KB`** (static musl) |
-| **Roc `0.1.0` (`--opt=dev`)** | `801 ms` | `57–100 ms` | — | `617 KB` |
-| **Go `1.27.4`** | `785 ms` | `148–170 ms` | `14,254 ms` (stdlib rebuild) | `2.4 MB` |
-| **Rust `rustc 1.100.1 -O`** | `829 ms` | `164–213 ms` | `1,448 ms` (cold page cache) | `4.5 MB` |
+| Toolchain / Mode                      | Runtime (Median) | Warm Build / Check                     | Cold Cache                   | Output Binary Size        |
+| ------------------------------------- | ---------------- | -------------------------------------- | ---------------------------- | ------------------------- |
+| **Roc `0.1.0` (`--opt=speed`, LLVM)** | `772 ms`         | `435–551 ms` (`roc check`: `19–37 ms`) | `roc check`: `61 ms`         | **`23 KB`** (static musl) |
+| **Roc `0.1.0` (`--opt=dev`)**         | `801 ms`         | `57–100 ms`                            | —                            | `617 KB`                  |
+| **Go `1.27.4`**                       | `785 ms`         | `148–170 ms`                           | `14,254 ms` (stdlib rebuild) | `2.4 MB`                  |
+| **Rust `rustc 1.100.1 -O`**           | `829 ms`         | `164–213 ms`                           | `1,448 ms` (cold page cache) | `4.5 MB`                  |
 
-*Methodological note*: Go's `14.2 s` cold time reflects recompiling Go's standard library from scratch whereas Roc ships a prebuilt stdlib; on warm builds of a single file, `go build` (`148–170 ms`) is faster than `roc build --opt=speed` (`435–551 ms`) and close to `roc build --opt=dev` (`57–100 ms`), while `roc check` (`19–37 ms`) delivers the fastest typecheck loop.
+_Methodological note_: Go's `14.2 s` cold time reflects recompiling Go's standard library from scratch whereas Roc ships a prebuilt stdlib; on warm builds of a single file, `go build` (`148–170 ms`) is faster than `roc build --opt=speed` (`435–551 ms`) and close to `roc build --opt=dev` (`57–100 ms`), while `roc check` (`19–37 ms`) delivers the fastest typecheck loop.
 
 ### Author / Community Benchmarks (Project-Reported, Not Independently Reproduced)
 

@@ -1,0 +1,69 @@
+# MicroW8 cartridge machine declaration (Epic #31813, issue #31700;
+# classified as a cartridge machine under #32083).
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT runtime for MicroW8 (.wasm and validated .uw8 containers)
+# with strict pre-compile WASM validation, anti-decompression-bomb guards,
+# 256 KiB memory cap (4 WASM pages), 320x240 8bpp indexed framebuffer,
+# and safe allowlisted env math/helper imports only. Not an ID/Roc app
+# execution platform (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "microw8"
+display_name = "MicroW8 fantasy console"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "MicroW8"
+tier = "cartridge-runtime"
+guest_format = "MicroW8 WebAssembly / compressed cartridge (.wasm, .uw8)"
+scope = "Clean-room MicroW8 cart ABI (320x240 8bpp, 256 KiB memory cap / 4 WASM pages, anti-bomb .uw8 validation, allowlisted env math/gfx helpers, audio omitted). Runs MicroW8 cartridges only; not an ID/Roc app platform."
+
+[components.display]
+kind = "framebuffer"
+width = 320
+height = 240
+bits_per_pixel = 8
+palette_colors = 256
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "wasm-or-uw8"
+max_bytes = 262144
+max_compression_ratio = 16
+
+[components.memory]
+kind = "linear-memory"
+bytes = 262144
+max_pages = 4
+
+[components.input]
+kind = "gamepad"
+players = 1
+buttons_per_pad = 8
+button_names = ["up", "down", "left", "right", "a", "b", "x", "y"]
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.cartridge",
+]
+optional = [
+  "input.pointer",
+]
+
+[specializations]
+optional = ["input.pointer"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "full-entity-set-per-frame"

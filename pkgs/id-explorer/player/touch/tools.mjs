@@ -157,7 +157,7 @@ export function readJob(line) {
 
 /** Safely coerce an arbitrary value to a string without throwing. */
 export function safeText(value, fallback = "") {
-  if (value === null || value === undefined) return fallback;
+  if (value === null || value === undefined || typeof value === "symbol") return fallback;
   try {
     return String(value);
   } catch {

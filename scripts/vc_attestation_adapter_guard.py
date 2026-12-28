@@ -8,9 +8,11 @@ at admission boundaries to mint scoped local capabilities, while
 internal authorization stays capability-first.
 validate(record) returns named findings; empty means satisfied.
 """
+
 import sys
 
 FORMATS = {"vc-2.0", "sd-jwt"}
+
 
 def validate(record):
     f = []
@@ -39,6 +41,7 @@ def validate(record):
         f.append("revoked/suspended status refuses admission")
     return f
 
+
 GOOD = {
     "formats": ["vc-2.0", "sd-jwt"],
     "verification": "offline",
@@ -51,12 +54,16 @@ GOOD = {
     "revoked_status_refused": True,
 }
 
+
 def _self_check():
     assert validate(GOOD) == [], validate(GOOD)
     for key in GOOD:
-        broken = dict(GOOD); broken[key] = None
+        broken = dict(GOOD)
+        broken[key] = None
         assert validate(broken), key
     print("vc_attestation_adapter_guard: self-check OK")
 
+
 if __name__ == "__main__":
-    _self_check(); sys.exit(0)
+    _self_check()
+    sys.exit(0)

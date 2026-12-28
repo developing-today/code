@@ -1,3 +1,8 @@
+//! ABI scope: host-side Rust property test (`envelope`/`envelope_outbox`/`wire_frame`);
+//! defines no C/WASM FFI exports or Roc platform shims. Guest-to-host ABI contracts
+//! live in `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! Cross-module property-based tests for `envelope`, `envelope_outbox`, and
 //! `wire_frame`.
 //!

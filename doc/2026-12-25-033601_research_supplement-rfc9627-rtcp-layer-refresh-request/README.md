@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b661` (`code-producer-seat`)
 - **Track / Cells**: Track C (`C874-C876`)
-- **Primary Source**: IETF RFC 9627, *The Layer Refresh Request (LRR) RTCP Feedback Message* (J. Lennox, D. Hong, J. Uberti, S. Holmer, M. Flodman, Standards Track, March 2025) -- https://www.rfc-editor.org/info/rfc9627/
+- **Primary Source**: IETF RFC 9627, _The Layer Refresh Request (LRR) RTCP Feedback Message_ (J. Lennox, D. Hong, J. Uberti, S. Holmer, M. Flodman, Standards Track, March 2025) -- https://www.rfc-editor.org/info/rfc9627/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

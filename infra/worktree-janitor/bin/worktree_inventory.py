@@ -53,8 +53,18 @@ MTIME_WALK_FILE_CAP = 20000
 # Directories the discovery walk never descends into: app state and
 # caches cannot hold primaries, and walking them costs minutes.
 DISCOVERY_PRUNE = {
-    ".cache", ".config", ".mozilla", ".nix-defexpr", ".npm", ".bun",
-    ".rustup", ".cargo", ".local", ".vscode", ".zed", "snap",
+    ".cache",
+    ".config",
+    ".mozilla",
+    ".nix-defexpr",
+    ".npm",
+    ".bun",
+    ".rustup",
+    ".cargo",
+    ".local",
+    ".vscode",
+    ".zed",
+    "snap",
 }
 # Extra roots scanned in addition to $HOME (depth-limited there):
 # the opencode per-session worktree forest lives under .local, which
@@ -91,11 +101,15 @@ class StoreRow:
     note: str = ""
 
 
-def run(cmd: list[str], cwd: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
+def run(
+    cmd: list[str], cwd: str | None = None, timeout: int = 120
+) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
 
 
-def run_git(args: list[str], cwd: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
+def run_git(
+    args: list[str], cwd: str | None = None, timeout: int = 120
+) -> subprocess.CompletedProcess:
     return run(["git", *args], cwd=cwd, timeout=timeout)
 
 
@@ -232,7 +246,10 @@ def classify(f: WorktreeRow, now: int, min_age: int) -> None:
         f.verdict, f.verdict_reasons = "primary", ["primary checkout"]
         return
     if f.prunable:
-        f.verdict, f.verdict_reasons = "prune_registration", ["registration path already gone"]
+        f.verdict, f.verdict_reasons = (
+            "prune_registration",
+            ["registration path already gone"],
+        )
         return
     if f.locked:
         f.verdict, f.verdict_reasons = "keep_locked", ["worktree is locked"]
@@ -259,13 +276,17 @@ def classify(f: WorktreeRow, now: int, min_age: int) -> None:
         return
     if f.commits_not_on_origin > 0:
         f.verdict = "keep_unpushed"
-        f.verdict_reasons = [f"{f.commits_not_on_origin} commit(s) absent from every origin ref"]
+        f.verdict_reasons = [
+            f"{f.commits_not_on_origin} commit(s) absent from every origin ref"
+        ]
         return
     f.verdict = "safe_remove"
     f.verdict_reasons = ["clean, merged upstream, idle, aging: full gate passes"]
 
 
-def gather_worktree(primary: str, entry: dict, live: set[str], young_epoch: int) -> WorktreeRow:
+def gather_worktree(
+    primary: str, entry: dict, live: set[str], young_epoch: int
+) -> WorktreeRow:
     path = os.path.realpath(entry.get("worktree", ""))
     row = WorktreeRow(path=path, primary=primary)
     row.is_primary = path == os.path.realpath(primary)
@@ -280,7 +301,9 @@ def gather_worktree(primary: str, entry: dict, live: set[str], young_epoch: int)
     row.dirty_files = len([ln for ln in status.stdout.splitlines() if ln.strip()])
     anc = run_git(["-C", path, "merge-base", "--is-ancestor", "HEAD", "origin/main"])
     row.head_ancestor_of_origin_main = anc.returncode == 0
-    cnt = run_git(["-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"])
+    cnt = run_git(
+        ["-C", path, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"]
+    )
     try:
         row.commits_not_on_origin = int(cnt.stdout.strip() or "0")
     except ValueError:
@@ -295,7 +318,9 @@ def gather_worktree(primary: str, entry: dict, live: set[str], young_epoch: int)
     return row
 
 
-def gather_stores(home: str, worktree_paths: set[str], primary_paths: set[str]) -> list[StoreRow]:
+def gather_stores(
+    home: str, worktree_paths: set[str], primary_paths: set[str]
+) -> list[StoreRow]:
     """Large non-worktree data stores: home top level, plus the named
     sub-stores a top-level number would hide."""
     stores: list[StoreRow] = []
@@ -344,8 +369,16 @@ def gather_stores(home: str, worktree_paths: set[str], primary_paths: set[str]) 
                 add(os.path.join(bdir, name), "backup", "one local backup leg")
         except OSError:
             pass
-    add("/var/log/journal", "logs", "journal incl. foreign machine archives (root-owned)")
-    add("/nix/store", "nix-store", "the Nix store (generation-pinned; janitor scope is the profile, not this tree)")
+    add(
+        "/var/log/journal",
+        "logs",
+        "journal incl. foreign machine archives (root-owned)",
+    )
+    add(
+        "/nix/store",
+        "nix-store",
+        "the Nix store (generation-pinned; janitor scope is the profile, not this tree)",
+    )
     return stores
 
 
@@ -360,7 +393,7 @@ def fill_store_sizes(stores: list[StoreRow], workers: int) -> None:
 
 
 def gib(n: int) -> float:
-    return round(n / (1024 ** 3), 2)
+    return round(n / (1024**3), 2)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -376,11 +409,17 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="Markdown report path (default: inventory-report.md beside --out)",
     )
-    ap.add_argument("--max-depth", type=int, default=4, help="discovery walk depth from $HOME")
+    ap.add_argument(
+        "--max-depth", type=int, default=4, help="discovery walk depth from $HOME"
+    )
     ap.add_argument("--min-age-hours", type=float, default=MIN_AGE_SECONDS / 3600)
-    ap.add_argument("--no-fetch", action="store_true", help="do not fetch primaries first")
+    ap.add_argument(
+        "--no-fetch", action="store_true", help="do not fetch primaries first"
+    )
     ap.add_argument("--workers", type=int, default=8)
-    ap.add_argument("--skip-store-du", action="store_true", help="skip the /nix/store size walk")
+    ap.add_argument(
+        "--skip-store-du", action="store_true", help="skip the /nix/store size walk"
+    )
     args = ap.parse_args(argv)
 
     home = os.path.realpath(os.path.expanduser(args.home))
@@ -392,13 +431,17 @@ def main(argv: list[str] | None = None) -> int:
     primaries, bare = discover_primaries(home, args.max_depth)
     fetched: dict[str, bool] = {}
     if not args.no_fetch:
+
         def fetch_one(p: str) -> tuple[str, bool]:
             try:
                 out = run_git(["-C", p, "fetch", "origin", "--quiet"], timeout=60)
                 return p, out.returncode == 0
             except Exception:
                 return p, False
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, args.workers)
+        ) as pool:
             for p, ok in pool.map(fetch_one, sorted(primaries)):
                 fetched[p] = ok
 
@@ -416,15 +459,21 @@ def main(argv: list[str] | None = None) -> int:
 
     rows: list[WorktreeRow] = []
     errors: list[str] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=max(1, args.workers)
+    ) as pool:
         for row, err in pool.map(gather, jobs):
             if err:
                 errors.append(err)
             elif row:
                 rows.append(row)
     # sizes in a second parallel pass (du is the slow part)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-        sizes = list(pool.map(lambda r: du_bytes(r.path) if not r.prunable else 0, rows))
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=max(1, args.workers)
+    ) as pool:
+        sizes = list(
+            pool.map(lambda r: du_bytes(r.path) if not r.prunable else 0, rows)
+        )
     for r, sz in zip(rows, sizes):
         r.size_bytes = sz
         classify(r, now, min_age)
@@ -436,8 +485,12 @@ def main(argv: list[str] | None = None) -> int:
         stores = [s for s in stores if s.store_class != "nix-store"]
     fill_store_sizes(stores, args.workers)
     bare_rows = [
-        StoreRow(path=b, size_bytes=du_bytes(b), store_class="bare-repo",
-                 note="bare repository (no working tree)")
+        StoreRow(
+            path=b,
+            size_bytes=du_bytes(b),
+            store_class="bare-repo",
+            note="bare repository (no working tree)",
+        )
         for b in sorted(bare)
     ]
     stores.extend(bare_rows)
@@ -462,22 +515,33 @@ def main(argv: list[str] | None = None) -> int:
         "refs_fetched": fetched,
         "worktrees": [
             {
-                "path": r.path, "primary": r.primary, "branch": r.branch,
-                "head": r.head, "is_primary": r.is_primary, "locked": r.locked,
-                "prunable": r.prunable, "dirty_files": r.dirty_files,
+                "path": r.path,
+                "primary": r.primary,
+                "branch": r.branch,
+                "head": r.head,
+                "is_primary": r.is_primary,
+                "locked": r.locked,
+                "prunable": r.prunable,
+                "dirty_files": r.dirty_files,
                 "commits_not_on_origin": r.commits_not_on_origin,
                 "head_ancestor_of_origin_main": r.head_ancestor_of_origin_main,
-                "live_cwd": r.live_cwd, "last_commit_epoch": r.last_commit_epoch,
+                "live_cwd": r.live_cwd,
+                "last_commit_epoch": r.last_commit_epoch,
                 "newest_mtime_epoch": r.newest_mtime_epoch,
-                "size_bytes": r.size_bytes, "size_gib": gib(r.size_bytes),
-                "verdict": r.verdict, "verdict_reasons": r.verdict_reasons,
+                "size_bytes": r.size_bytes,
+                "size_gib": gib(r.size_bytes),
+                "verdict": r.verdict,
+                "verdict_reasons": r.verdict_reasons,
             }
             for r in sorted(rows, key=lambda r: -r.size_bytes)
         ],
         "stores": [
             {
-                "path": s.path, "size_bytes": s.size_bytes, "size_gib": gib(s.size_bytes),
-                "newest_mtime_epoch": s.newest_mtime_epoch, "class": s.store_class,
+                "path": s.path,
+                "size_bytes": s.size_bytes,
+                "size_gib": gib(s.size_bytes),
+                "newest_mtime_epoch": s.newest_mtime_epoch,
+                "class": s.store_class,
                 "note": s.note,
             }
             for s in sorted(stores, key=lambda s: -s.size_bytes)
@@ -490,7 +554,9 @@ def main(argv: list[str] | None = None) -> int:
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w") as fh:
         json.dump(doc, fh, indent=1)
-    report_path = args.report or os.path.join(os.path.dirname(out_path), "inventory-report.md")
+    report_path = args.report or os.path.join(
+        os.path.dirname(out_path), "inventory-report.md"
+    )
     lines = [
         f"# Worktree + data-store inventory — {time.strftime('%Y-%m-%d %H:%M %Z', time.localtime(now))}",
         "",
@@ -504,14 +570,30 @@ def main(argv: list[str] | None = None) -> int:
     for verdict in sorted(totals):
         t = totals[verdict]
         lines.append(f"| {verdict} | {t['count']} | {gib(t['bytes'])} |")
-    lines += ["", "## Largest worktrees", "", "| GiB | verdict | branch | path |", "|---|---|---|---|"]
+    lines += [
+        "",
+        "## Largest worktrees",
+        "",
+        "| GiB | verdict | branch | path |",
+        "|---|---|---|---|",
+    ]
     for r in sorted(rows, key=lambda r: -r.size_bytes)[:60]:
-        lines.append(f"| {gib(r.size_bytes)} | {r.verdict} | {r.branch or 'detached'} | {r.path} |")
-    lines += ["", "## Largest data stores", "", "| GiB | class | path | note |", "|---|---|---|---|"]
+        lines.append(
+            f"| {gib(r.size_bytes)} | {r.verdict} | {r.branch or 'detached'} | {r.path} |"
+        )
+    lines += [
+        "",
+        "## Largest data stores",
+        "",
+        "| GiB | class | path | note |",
+        "|---|---|---|---|",
+    ]
     for s in sorted(stores, key=lambda s: -s.size_bytes)[:40]:
         lines.append(f"| {gib(s.size_bytes)} | {s.store_class} | {s.path} | {s.note} |")
     if errors:
-        lines += ["", "## Errors (facts unreadable; treated as keep)", ""] + [f"- {e}" for e in errors]
+        lines += ["", "## Errors (facts unreadable; treated as keep)", ""] + [
+            f"- {e}" for e in errors
+        ]
     with open(report_path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
 

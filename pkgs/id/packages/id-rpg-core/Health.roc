@@ -1,3 +1,4 @@
+import foundation.Sat
 ## Pure vitality, resource pools, status effects, invulnerability frames, and death/revive invariants.
 Health := {}.{
     StatusKind : [Poison, Regen, Stun, Buff]
@@ -104,7 +105,7 @@ Health := {}.{
     buff_total : State -> U64
     buff_total = |state| List.fold(state.effects, 0, |acc, eff| {
         if eff.kind == Buff and eff.remaining_ticks > 0 {
-            sat_add(acc, eff.magnitude)
+            Sat.add(acc, eff.magnitude)
         } else {
             acc
         }
@@ -116,7 +117,7 @@ Health := {}.{
         if !state.alive {
             state
         } else {
-            { ..state, invuln_frames: sat_add(state.invuln_frames, frames) }
+            { ..state, invuln_frames: Sat.add(state.invuln_frames, frames) }
         }
     }
 
@@ -129,13 +130,13 @@ Health := {}.{
         } else if state.invuln_frames > 0 {
             { state, absorbed: 0, hp_lost: 0, blocked: Bool.True, died: Bool.False, game_over: Bool.False }
         } else {
-            absorbed = min_u64(amount, state.shield)
+            absorbed = Sat.min(amount, state.shield)
             remaining = amount - absorbed
-            hp_lost = min_u64(remaining, state.hp)
+            hp_lost = Sat.min(remaining, state.hp)
             next_shield = state.shield - absorbed
             next_hp = state.hp - hp_lost
             if next_hp == 0 {
-                next_lives = sat_sub(state.lives, 1)
+                next_lives = Sat.sub(state.lives, 1)
                 next_state = {
                     ..state,
                     hp: 0,
@@ -159,10 +160,10 @@ Health := {}.{
         if !state.alive or amount == 0 {
             { state, absorbed: 0, hp_lost: 0, blocked: Bool.False, died: Bool.False, game_over: is_game_over(state) }
         } else {
-            hp_lost = min_u64(amount, state.hp)
+            hp_lost = Sat.min(amount, state.hp)
             next_hp = state.hp - hp_lost
             if next_hp == 0 {
-                next_lives = sat_sub(state.lives, 1)
+                next_lives = Sat.sub(state.lives, 1)
                 next_state = {
                     ..state,
                     hp: 0,
@@ -185,8 +186,8 @@ Health := {}.{
         if !state.alive or amount == 0 {
             { state, restored: 0, overheal: amount }
         } else {
-            headroom = sat_sub(state.max_hp, state.hp)
-            restored = min_u64(amount, headroom)
+            headroom = Sat.sub(state.max_hp, state.hp)
+            restored = Sat.min(amount, headroom)
             overheal = amount - restored
             { state: { ..state, hp: state.hp + restored }, restored, overheal }
         }
@@ -198,8 +199,8 @@ Health := {}.{
         if !state.alive or amount == 0 {
             { state, restored: 0, overflow: amount }
         } else {
-            headroom = sat_sub(state.max_shield, state.shield)
-            restored = min_u64(amount, headroom)
+            headroom = Sat.sub(state.max_shield, state.shield)
+            restored = Sat.min(amount, headroom)
             overflow = amount - restored
             { state: { ..state, shield: state.shield + restored }, restored, overflow }
         }
@@ -221,7 +222,7 @@ Health := {}.{
         if !state.alive {
             state
         } else {
-            { ..state, mana: min_u64(sat_add(state.mana, amount), state.max_mana) }
+            { ..state, mana: Sat.min(Sat.add(state.mana, amount), state.max_mana) }
         }
     }
 
@@ -241,7 +242,7 @@ Health := {}.{
         if !state.alive {
             state
         } else {
-            { ..state, stamina: min_u64(sat_add(state.stamina, amount), state.max_stamina) }
+            { ..state, stamina: Sat.min(Sat.add(state.stamina, amount), state.max_stamina) }
         }
     }
 
@@ -272,7 +273,7 @@ Health := {}.{
     ## decrement status effect durations, and drop expired effects.
     tick : State -> TickOutcome
     tick = |state| {
-        next_invuln = sat_sub(state.invuln_frames, 1)
+        next_invuln = Sat.sub(state.invuln_frames, 1)
         if !state.alive {
             {
                 state: { ..state, invuln_frames: 0, effects: [] },
@@ -291,9 +292,9 @@ Health := {}.{
                         { ..acc, expired: acc.expired + 1 }
                     } else {
                         with_stats = match eff.kind {
-                            Poison => { ..acc, poison: sat_add(acc.poison, eff.magnitude) }
-                            Regen => { ..acc, regen: sat_add(acc.regen, eff.magnitude) }
-                            Buff => { ..acc, buff: sat_add(acc.buff, eff.magnitude) }
+                            Poison => { ..acc, poison: Sat.add(acc.poison, eff.magnitude) }
+                            Regen => { ..acc, regen: Sat.add(acc.regen, eff.magnitude) }
+                            Buff => { ..acc, buff: Sat.add(acc.buff, eff.magnitude) }
                             Stun => { ..acc, stunned: Bool.True }
                         }
                         left = eff.remaining_ticks - 1
@@ -335,7 +336,7 @@ Health := {}.{
         } else {
             Ok({
                 ..state,
-                hp: min_u64(revive_hp, state.max_hp),
+                hp: Sat.min(revive_hp, state.max_hp),
                 shield: 0,
                 invuln_frames: 0,
                 alive: Bool.True,
@@ -346,11 +347,11 @@ Health := {}.{
 
     ## Missing HP below max_hp (saturating).
     missing_hp : State -> U64
-    missing_hp = |state| sat_sub(state.max_hp, state.hp)
+    missing_hp = |state| Sat.sub(state.max_hp, state.hp)
 
     ## Missing shield below max_shield (saturating).
     missing_shield : State -> U64
-    missing_shield = |state| sat_sub(state.max_shield, state.shield)
+    missing_shield = |state| Sat.sub(state.max_shield, state.shield)
 
     ## Combined living damage buffer (hp + shield, saturating); 0 when dead.
     effective_hp : State -> U64
@@ -358,7 +359,7 @@ Health := {}.{
         if !state.alive {
             0
         } else {
-            sat_add(state.hp, state.shield)
+            Sat.add(state.hp, state.shield)
         }
     }
 
@@ -401,18 +402,6 @@ Health := {}.{
         bounds_ok and life_ok and effects_ok
     }
 }
-
-max_u64 : U64
-max_u64 = 18446744073709551615
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
-
-sat_add : U64, U64 -> U64
-sat_add = |a, b| if max_u64 - a < b { max_u64 } else { a + b }
-
-sat_sub : U64, U64 -> U64
-sat_sub = |a, b| if a < b { 0 } else { a - b }
 
 expect {
     bad_hp = match Health.new({ max_hp: 0, max_shield: 10, max_lives: 2, max_mana: 50, max_stamina: 50 }) {

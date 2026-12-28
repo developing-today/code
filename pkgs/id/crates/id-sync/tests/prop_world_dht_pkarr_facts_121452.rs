@@ -5,6 +5,10 @@ use id_sync::announcement_pkarr::{txt_packet, txt_packet_multi};
 use id_sync::world_facts_pkarr::{FACTS_RECORD_LABEL, facts_records, resolve_facts};
 use proptest::prelude::*;
 
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -16,16 +20,16 @@ proptest! {
         short_payload in prop::collection::vec(any::<u8>(), 0..72),
     ) {
         let single_dns = txt_packet(&world_key, FACTS_RECORD_LABEL, &[facts_body.as_slice()])
-            .expect("facts txt packet encodes");
-        let extracted = facts_records(&single_dns, &world_key).expect("facts records decode");
+            .map_err(failed("facts txt packet encodes"))?;
+        let extracted = facts_records(&single_dns, &world_key).map_err(failed("facts records decode"))?;
         prop_assert_eq!(extracted, vec![facts_body.clone()]);
 
         let multi_dns = txt_packet_multi(
             &world_key,
             &[("_ida", other_body.as_slice()), (FACTS_RECORD_LABEL, facts_body.as_slice())],
         )
-        .expect("multi-label txt packet encodes");
-        let isolated = facts_records(&multi_dns, &world_key).expect("isolated facts decode");
+        .map_err(failed("multi-label txt packet encodes"))?;
+        let isolated = facts_records(&multi_dns, &world_key).map_err(failed("isolated facts decode"))?;
         prop_assert_eq!(isolated, vec![facts_body]);
 
         // Relay payloads require 64-byte signature + 8-byte timestamp + valid DNS packet;

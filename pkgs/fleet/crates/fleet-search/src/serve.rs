@@ -653,7 +653,9 @@ mod parity_regression_tests {
         // secret-tier provenance; a secret caller sees it.
         use crate::server::SearchEngine;
         let engine = engine();
-        let personal = engine.chunk(7, 0, ProtoSensitivity::Internal, None).unwrap();
+        let personal = engine
+            .chunk(7, 0, ProtoSensitivity::Internal, None)
+            .unwrap();
         let leaked = personal
             .get("occurrences")
             .and_then(|v| v.as_array())
@@ -668,7 +670,9 @@ mod parity_regression_tests {
             !leaked,
             "personal caller must not receive secret-tier occurrence provenance: {personal}"
         );
-        let secret = engine.chunk(7, 0, ProtoSensitivity::Sensitive, None).unwrap();
+        let secret = engine
+            .chunk(7, 0, ProtoSensitivity::Sensitive, None)
+            .unwrap();
         let seen = secret
             .get("occurrences")
             .and_then(|v| v.as_array())

@@ -3,7 +3,7 @@
 - **Batch**: `21513-b664` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I877-I879`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9644, *YANG Groupings for SSH Clients and SSH Servers* (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9644/
+- **Primary Source**: IETF RFC 9644, _YANG Groupings for SSH Clients and SSH Servers_ (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9644/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary

@@ -2,7 +2,7 @@
 
 - **Track / Cells**: Track C (`C880-C882`)
 - **Batch**: `21513-b665` (`code-producer-seat`)
-- **Primary Source**: IETF RFC 9647, *A YANG Data Model for Babel* (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9647/
+- **Primary Source**: IETF RFC 9647, _A YANG Data Model for Babel_ (October 2024, Standards Track), https://www.rfc-editor.org/info/rfc9647/
 - **References**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

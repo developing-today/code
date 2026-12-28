@@ -11,6 +11,10 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1"
+# Both are already in this build through id-worlds: the Iroh content
+# hash and the base64 body of a `blob_put` (#32029).
+base64 = "0.23"
+iroh-blobs = "0.103"
 id-core = { path = "../id-core", default-features = false }
 id-worlds = { path = "../id-worlds", default-features = false }
 iroh = "1"
@@ -47,7 +51,6 @@ zeroize = "1"
 id-worlds = { path = "../id-worlds", default-features = false, features = [
   "sandbox",
 ] }
-iroh-blobs = "0.103"
 tokio = { version = "1", features = ["full", "test-util"] }
 
 [lints.rust]

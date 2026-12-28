@@ -92,8 +92,9 @@ def judge_heartbeat(heartbeat, now, slo_hours=PROBE_SLO_HOURS):
     if heartbeat is None:
         return {
             "status": MISSED,
-            "detail": "no probe heartbeat exists in R2; "
-            "the probe has never published a run record",
+            "detail": "no probe heartbeat object is present in R2 at read "
+            "time; either the probe has not published one, or the published "
+            "heartbeat is no longer present",
             "last_run_id": None,
             "last_generated_at": None,
             "age_hours": None,
@@ -282,7 +283,23 @@ def fetch_heartbeat(bucket):
     try:
         out = _run(["rclone", "cat", f"r2bak:{bucket}/{HEARTBEAT_KEY}"])
     except RuntimeError as exc:
-        if "not found" in str(exc).lower() or "404" in str(exc):
+        # rclone emits a benign startup NOTICE that its optional config
+        # file is "not found" when the remote is configured from env vars
+        # (as it is in the hosted workflow). Do not mistake that notice,
+        # followed by a Forbidden/timeout/etc., for a missing heartbeat.
+        # Only treat an object-level 404 as absence; other read failures
+        # must remain FAILED rather than creating a false probe-missed alert.
+        detail = str(exc).lower()
+        if any(
+            marker in detail
+            for marker in (
+                "object not found",
+                "nosuchkey",
+                "status code: 404",
+                "statuscode: 404",
+                "http 404",
+            )
+        ):
             return None
         raise
     return json.loads(out)

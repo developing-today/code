@@ -86,13 +86,13 @@ pub fn check_registry(
     for u in &registry.units {
         match compile_all(&u.paths) {
             Ok(globs) => unit_path_globs.extend(globs),
-            Err(err) => validation_errors.push(format!("invalid unit path glob in {}: {err}", u.id)),
+            Err(err) => {
+                validation_errors.push(format!("invalid unit path glob in {}: {err}", u.id))
+            }
         }
         match compile_all(&u.workflows) {
             Ok(globs) => workflow_globs.extend(globs),
-            Err(err) => {
-                validation_errors.push(format!("invalid workflow glob in {}: {err}", u.id))
-            }
+            Err(err) => validation_errors.push(format!("invalid workflow glob in {}: {err}", u.id)),
         }
         match compile_all(&u.tooling) {
             Ok(globs) => workflow_globs.extend(globs),
@@ -353,8 +353,12 @@ mod tests {
     #[test]
     fn is_deploy_workflow_rejects_traversal_and_nested_paths() {
         assert!(is_deploy_workflow(".github/workflows/fleet-deploy.yml"));
-        assert!(is_deploy_workflow(".github/workflows/app-auto-release.yaml"));
-        assert!(!is_deploy_workflow(".github/workflows/nested/fleet-deploy.yml"));
+        assert!(is_deploy_workflow(
+            ".github/workflows/app-auto-release.yaml"
+        ));
+        assert!(!is_deploy_workflow(
+            ".github/workflows/nested/fleet-deploy.yml"
+        ));
         assert!(!is_deploy_workflow(".github/workflows/../evil-deploy.yml"));
         assert!(!is_deploy_workflow(".github/workflows/foo\\bar-deploy.yml"));
         assert!(!is_deploy_workflow(".github/workflows/ci.yml"));

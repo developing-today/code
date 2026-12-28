@@ -20,7 +20,7 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
 ## Exported API and nominal types
 
 - **`DirectionInput`**: `start({})`, `set(state, source, direction, held)`,
-  `cancel(state, source)`, `clear_all(state)` (releases all three sources),
+  `cancel(state, source)`, `cancel_all(state)` / `clear_all(state)` (releases all three sources), `source_held(state, source)`,
   `axes(state)` (returning `{ x : I64, y : I64 }` with east/south positive and
   opposite directions cancelling per axis), and query helpers
   `is_held(state, direction)`, `any_held(state)`, and `is_neutral(state)`
@@ -28,7 +28,7 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
   Exported nominal types: `Source` (`Keyboard`, `Pad`, `Touch`), `Direction`
   (`North`, `East`, `South`, `West`), `Held` (`{ north, east, south, west }`),
   `State` (`{ keyboard, pad, touch }`), and `Axes` (`{ x, y }`).
-- **`Contacts`**: `start({})`, `count(state)`, `is_empty(state)`,
+- **`Contacts`**: `start({})`, `count(state)`, `is_empty(state)`, `is_full(state)`, `has_contact(state, id)`,
   `is_holding(state, id)`, `direction_of(state, id)` (returning
   `Try(DirectionInput.Direction, [Missing])`), `latest(state)` (returning
   `Try(Contact, [Empty])`), `hold(state, id, direction)` (returning
@@ -37,3 +37,14 @@ on focus loss. Unknown releases are harmless; overflow leaves state intact.
   on `DirectionInput.State`). Exported nominal types: `Contact`
   (`{ id, direction }`), `State` (`{ contacts }`), and `Failure`
   (`AtCapacity`).
+
+## Testing
+
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-directional-input/tests/package.roc
+```
+
+The test manifest runs `Consumer`, `ContactsConsumer` and `DirectionInput0014z`.
+The direction checks cover independent sources, axis cancellation and reset.

@@ -34,4 +34,4 @@ Kubernetes exposes two container lifecycle hooks managed directly by the `kubele
   2. Verify `PreStop` runs to completion before `SIGTERM` is delivered to container PID 1 on `kubectl delete pod`.
   3. Verify `PreStop` execution time is deducted from `terminationGracePeriodSeconds` (a `PreStop` exceeding `terminationGracePeriodSeconds` results in forced termination shortly after the grace window).
   4. Verify a `PreStop` `sleep` handler works cleanly in a minimal/distroless container image with no shell binary.
-- **Primary Source**: Kubernetes Documentation, *Container Lifecycle Hooks* -- https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/
+- **Primary Source**: Kubernetes Documentation, _Container Lifecycle Hooks_ -- https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/

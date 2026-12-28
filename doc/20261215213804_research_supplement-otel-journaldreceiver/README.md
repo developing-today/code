@@ -32,4 +32,5 @@
 1. **Validate mounted journal access directly**: Verify inside the collector pod with `kubectl exec -it <pod> -- journalctl -D /var/log/journal -n 5` to catch binary/ABI or journal-format mismatches between host `systemd` and container `journalctl`.
 2. **Pin container `systemd`/`journalctl` version**: Keep the collector container's `journalctl` version at least as new as the host's `systemd-journald` to avoid unreadable compressed journal frames or crashes.
 3. **Always pair `storage` with `start_at: end`**: Without persistent cursor storage, every pod restart drops logs emitted during the restart window (with `start_at: end`) or replays the entire host journal (with `start_at: beginning`).
-- **Primary Source**: OpenTelemetry Collector Contrib, *Journald Receiver README* (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/journaldreceiver/README.md`)
+
+- **Primary Source**: OpenTelemetry Collector Contrib, _Journald Receiver README_ (`https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/receiver/journaldreceiver/README.md`)

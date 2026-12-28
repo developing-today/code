@@ -7,12 +7,20 @@ snapshot id, and a fresh check age; failures carry a named kind;
 the same failure repeating escalates; prune never runs after a
 failed check. Live wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
 MAX_CHECK_AGE_HOURS = 48.0
 ESCALATE_AFTER_REPEATS = 3
-FAILURE_KINDS = {"lock", "repo-missing", "credentials", "timeout", "corruption", "network"}
+FAILURE_KINDS = {
+    "lock",
+    "repo-missing",
+    "credentials",
+    "timeout",
+    "corruption",
+    "network",
+}
 
 
 @dataclass(frozen=True)
@@ -42,11 +50,17 @@ def validate(items) -> list:
         if passed and not r.snapshot_id:
             f.append(f"{p} passing check names no snapshot id")
         if passed and r.age_hours > MAX_CHECK_AGE_HOURS:
-            f.append(f"{p} last passing check {r.age_hours}h old, over {MAX_CHECK_AGE_HOURS}h bound")
+            f.append(
+                f"{p} last passing check {r.age_hours}h old, over {MAX_CHECK_AGE_HOURS}h bound"
+            )
         if not passed and r.failure_kind not in FAILURE_KINDS:
-            f.append(f"{p} failed check has unnamed/unknown failure kind {r.failure_kind!r}")
+            f.append(
+                f"{p} failed check has unnamed/unknown failure kind {r.failure_kind!r}"
+            )
         if r.consecutive_same_failures >= ESCALATE_AFTER_REPEATS and not r.escalated:
-            f.append(f"{p} same failure {r.consecutive_same_failures}x without escalation")
+            f.append(
+                f"{p} same failure {r.consecutive_same_failures}x without escalation"
+            )
         if not passed and r.prune_ran:
             f.append(f"{p} prune ran after a failed check")
         if not passed and r.reported_healthy:
@@ -56,8 +70,17 @@ def validate(items) -> list:
 
 def _self_check():
     assert validate([ResticCheck("opencode-db")]) == []
-    assert validate([ResticCheck("opencode-db", exit_code=1, failure_kind="lock",
-                                  consecutive_same_failures=4, prune_ran=True)])
+    assert validate(
+        [
+            ResticCheck(
+                "opencode-db",
+                exit_code=1,
+                failure_kind="lock",
+                consecutive_same_failures=4,
+                prune_ran=True,
+            )
+        ]
+    )
     print("restic_check_outcome_guard self-check OK")
 
 

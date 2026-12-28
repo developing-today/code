@@ -1,5 +1,10 @@
 //! The fan-out query path: exact cosine scan on every selected
-//! shard in parallel (top-k each), merged by distance.
+//! shard in parallel (top-k each), merged by distance. When the
+//! caller asks for an index mode (#32979), a shard whose discovery
+//! verified a DiskANN index is served through it instead —
+//! approximate candidates, exact re-rank — while every other shard
+//! still scans, so a set with no verified index behaves exactly as
+//! the scan-only fan-out always did.
 //!
 //! Exactness: each shard returns its own exact top-k, so the global
 //! top-k is contained in the union and the merge is exact — the
@@ -18,8 +23,10 @@ use super::{ShardInfo, ShardSet, Tier, TierCeiling};
 use crate::backend::SearchBackend;
 use crate::embed::ModelQueryEmbedder;
 use crate::error::{Error, Result};
-use crate::filters::{Filters, turso_vector_scan_stmt};
-use crate::turso::qvec_json;
+use crate::filters::{
+    Filters, shard_survivor_dist_stmt, turso_vector_scan_stmt, vector_top_k_stmt,
+};
+use crate::turso::{index_depths, qvec_json};
 use crate::types::{
     BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow, Stmt, VectorBackend,
 };
@@ -130,10 +137,88 @@ fn scan_one(
         .collect())
 }
 
+/// Serve one shard through its verified DiskANN index (#32979):
+/// `vector_top_k` candidates at escalating depths (the monolith
+/// branch's schedule), exact-re-ranked under the shard's
+/// sensitivity filter, until the shard's pool fills or the depths
+/// run out. Only called for shards discovery verified an index on;
+/// the caller falls back to [`scan_one`] everywhere else.
+fn index_one(
+    set: &ShardSet,
+    shard: &ShardInfo,
+    ceiling: TierCeiling,
+    q: &FanoutQuery<'_>,
+    backend: VectorBackend,
+) -> Result<Vec<ShardHit>> {
+    if !ceiling.admits(shard.tier) {
+        return Err(Error::fatal(format!(
+            "shard fan-out: refusing to scan {} (tier {} above ceiling {})",
+            shard.name, shard.tier, ceiling.0
+        )));
+    }
+    let t = set.transport(&shard.name).ok_or_else(|| {
+        Error::backend(format!(
+            "shard fan-out: {} has no open transport",
+            shard.name
+        ))
+    })?;
+    let qvec = qvec_json(q.qvec);
+    let mut hits: Vec<ShardHit> = Vec::new();
+    for depth in index_depths(q.shard_top_k, backend) {
+        let rows = t
+            .pipeline(&[vector_top_k_stmt(set.vec_table(), &qvec, depth)])
+            .map_err(|e| Error::backend(format!("shard {}: {e}", shard.name)))?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let ids: Vec<i64> = rows.iter().filter_map(|r| r.get_i64("id")).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stmt =
+            shard_survivor_dist_stmt(set.vec_table(), q.filters, &qvec, &ids, q.shard_top_k);
+        let rows = t
+            .pipeline(&[stmt])
+            .map_err(|e| Error::backend(format!("shard {}: {e}", shard.name)))?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        hits = rows
+            .iter()
+            .filter_map(|r| {
+                Some(ShardHit {
+                    chunk_id: r.get_i64("cid")?,
+                    dist: r.get_f64("dist")?,
+                    tier: shard.tier,
+                    shard: shard.name.clone(),
+                    corpus: shard.source_unit.clone(),
+                })
+            })
+            .collect();
+        if hits.len() >= q.shard_top_k {
+            break;
+        }
+    }
+    Ok(hits)
+}
+
 /// Fan the exact scan out to the caller's shards in parallel and
 /// merge. A failing shard fails the query: a partial answer that
 /// silently omits a shard is worse than an error.
 pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> {
+    fanout_scan_mode(set, q, VectorBackend::Scan)
+}
+
+/// [`fanout_scan`] under a requested vector strategy (#32979): in
+/// an index mode, shards whose discovery verified an index are
+/// served through it and every other shard scans exactly, so the
+/// merged result is the scan result whenever no shard in the set
+/// carries a verified index.
+fn fanout_scan_mode(
+    set: &ShardSet,
+    q: &FanoutQuery<'_>,
+    backend: VectorBackend,
+) -> Result<FanoutResult> {
     if q.qvec.is_empty() {
         return Err(Error::fatal("shard fan-out: empty query vector"));
     }
@@ -172,7 +257,15 @@ pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> 
     let per_shard: Vec<Result<Vec<ShardHit>>> = std::thread::scope(|scope| {
         let handles: Vec<_> = shards
             .iter()
-            .map(|s| scope.spawn(|| scan_one(set, s, q.ceiling, &stmt)))
+            .map(|s| {
+                scope.spawn(|| {
+                    if backend != VectorBackend::Scan && s.vec_index {
+                        index_one(set, s, q.ceiling, q, backend)
+                    } else {
+                        scan_one(set, s, q.ceiling, &stmt)
+                    }
+                })
+            })
             .collect();
         handles
             .into_iter()
@@ -279,6 +372,16 @@ pub fn fuse_model_branches(branches: &[Vec<ShardHit>], rrf_k: usize, k: usize) -
 /// model takes exactly the [`fanout_scan`] path, so single-model
 /// output is unchanged.
 pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<FanoutResult> {
+    fanout_scan_multi_mode(set, q, VectorBackend::Scan)
+}
+
+/// [`fanout_scan_multi`] under a requested vector strategy
+/// (#32979), applied per shard exactly as in [`fanout_scan_mode`].
+fn fanout_scan_multi_mode(
+    set: &ShardSet,
+    q: &MultiFanoutQuery<'_>,
+    backend: VectorBackend,
+) -> Result<FanoutResult> {
     let (session_clauses, _) = q.filters.session_clauses("s2", "l2");
     if !session_clauses.is_empty() {
         return Err(Error::fatal(
@@ -321,7 +424,7 @@ pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<Fan
                 branches: Vec::new(),
             });
         }
-        return fanout_scan(
+        return fanout_scan_mode(
             set,
             &FanoutQuery {
                 qvec,
@@ -331,6 +434,7 @@ pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<Fan
                 topics: q.topics,
                 ceiling: q.ceiling,
             },
+            backend,
         );
     }
     let mut branch_hits: Vec<Vec<ShardHit>> = Vec::with_capacity(groups.len());
@@ -353,10 +457,26 @@ pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<Fan
         }
         let stmt =
             turso_vector_scan_stmt(set.vec_table(), q.filters, &qvec_json(qvec), q.shard_top_k);
+        let group_q = FanoutQuery {
+            qvec,
+            shard_top_k: q.shard_top_k,
+            global_top_k: q.global_top_k,
+            filters: q.filters,
+            topics: q.topics,
+            ceiling: q.ceiling,
+        };
         let per_shard: Vec<Result<Vec<ShardHit>>> = std::thread::scope(|scope| {
             let handles: Vec<_> = members
                 .iter()
-                .map(|s| scope.spawn(|| scan_one(set, s, q.ceiling, &stmt)))
+                .map(|s| {
+                    scope.spawn(|| {
+                        if backend != VectorBackend::Scan && s.vec_index {
+                            index_one(set, s, q.ceiling, &group_q, backend)
+                        } else {
+                            scan_one(set, s, q.ceiling, &stmt)
+                        }
+                    })
+                })
                 .collect();
             handles
                 .into_iter()
@@ -703,12 +823,10 @@ fn vector_pool(
             None,
         ));
     };
-    if q.vector_backend != VectorBackend::Scan {
-        return Err(Error::fatal(
-            "--vector-backend index modes are not available on the shard fan-out \
-             (exact-cosine scan only)",
-        ));
-    }
+    // Index modes (#32979) are served per shard: shards whose
+    // discovery verified an index take the index path inside the
+    // fan-out, the rest scan exactly — the request is never refused
+    // for asking, and never silently partial.
     let ceiling = TierCeiling::from_sensitivity(filters.max_sensitivity);
     // Mixed-model sets (#18634): when the selected shards record
     // more than one embedding model, embed the query once per
@@ -743,7 +861,7 @@ fn vector_pool(
         for m in &models_present {
             vectors.push((m.to_string(), embedder.embed_query_for_model(m, text, 0)?));
         }
-        let res = fanout_scan_multi(
+        let res = fanout_scan_multi_mode(
             set,
             &MultiFanoutQuery {
                 vectors: &vectors,
@@ -754,6 +872,7 @@ fn vector_pool(
                 ceiling,
                 rrf_k: atlas_proto::SearchParametersV1::default().rrf_k,
             },
+            q.vector_backend,
         )?;
         let note = format!(
             "vector branch fused by rank (RRF) across {} embedding models: {}",
@@ -767,7 +886,7 @@ fn vector_pool(
         (res, Some(note))
     } else {
         (
-            fanout_scan(
+            fanout_scan_mode(
                 set,
                 &FanoutQuery {
                     qvec,
@@ -777,6 +896,7 @@ fn vector_pool(
                     topics,
                     ceiling,
                 },
+                q.vector_backend,
             )?,
             None,
         )
@@ -955,10 +1075,7 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         self.inner.chunk_details(ids)
     }
 
-    fn chunk_owners(
-        &self,
-        ids: &[i64],
-    ) -> Result<std::collections::HashMap<i64, Vec<String>>> {
+    fn chunk_owners(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, Vec<String>>> {
         if let Some(content) = self.content_if_enabled() {
             return content.chunk_owners(ids);
         }
@@ -1018,7 +1135,7 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
 mod tests {
     use super::*;
     use crate::shards::{ShardEndpoint, ShardLocation, ShardTransport};
-    use crate::types::Row;
+    use crate::types::{Row, Value};
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -1042,6 +1159,7 @@ mod tests {
             embedding_model: crate::shards::EMBEDDING_MODEL_ID.to_string(),
             source_unit: None,
             chunks: 0,
+            vec_index: false,
             endpoint: ShardEndpoint {
                 name: "atlas-core-secret-main-01".into(),
                 location: ShardLocation::File("/nonexistent".into()),
@@ -1111,5 +1229,190 @@ mod tests {
             [(1, "a"), (3, "a")]
         );
         assert!(merge_top_k(vec![hit(1, 0.1, Tier::Internal, "a")], 0).is_empty());
+    }
+
+    /// Answers statements by SQL shape and records every statement
+    /// it saw, so a test can prove which path served a shard.
+    struct Scripted {
+        seen: Arc<Mutex<Vec<String>>>,
+        top_k: Vec<i64>,
+        survivors: Vec<(i64, f64)>,
+        scan: Vec<(i64, f64)>,
+    }
+
+    impl crate::turso::PipelineTransport for Scripted {
+        fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+            let mut out = Vec::new();
+            for s in stmts {
+                self.seen.lock().unwrap().push(s.sql.clone());
+                let pairs: &[(i64, f64)] = &self.scan;
+                let rows = if s.sql.contains("vector_top_k") {
+                    self.top_k
+                        .iter()
+                        .map(|id| Row::new(vec![("id".into(), Value::Integer(*id))]))
+                        .collect()
+                } else if s.sql.contains("v.chunk_id IN") {
+                    self.survivors
+                        .iter()
+                        .map(|(id, d)| {
+                            Row::new(vec![
+                                ("cid".into(), Value::Integer(*id)),
+                                ("dist".into(), Value::Float(*d)),
+                            ])
+                        })
+                        .collect()
+                } else {
+                    pairs
+                        .iter()
+                        .map(|(id, d)| {
+                            Row::new(vec![
+                                ("cid".into(), Value::Integer(*id)),
+                                ("dist".into(), Value::Float(*d)),
+                            ])
+                        })
+                        .collect()
+                };
+                out.push(rows);
+            }
+            Ok(out)
+        }
+    }
+
+    fn info(name: &str, vec_index: bool) -> ShardInfo {
+        ShardInfo {
+            name: name.into(),
+            tier: Tier::Internal,
+            topic: "main".into(),
+            part: 1,
+            expected_chunks: None,
+            embedding_model: crate::shards::EMBEDDING_MODEL_ID.to_string(),
+            source_unit: None,
+            chunks: 0,
+            vec_index,
+            endpoint: ShardEndpoint {
+                name: name.into(),
+                location: ShardLocation::File("/nonexistent".into()),
+            },
+        }
+    }
+
+    #[test]
+    fn index_mode_serves_verified_shards_by_index_and_scans_the_rest() {
+        // Oracle: the merged hits are the union of the indexed
+        // shard's re-ranked survivors and the plain shard's exact
+        // scan, ordered by distance — and each shard is touched
+        // only through its own path.
+        let a_seen = Arc::new(Mutex::new(Vec::new()));
+        let b_seen = Arc::new(Mutex::new(Vec::new()));
+        let a = info("shard-a", true);
+        let b = info("shard-b", false);
+        let ta: Arc<dyn ShardTransport> = Arc::new(Scripted {
+            seen: a_seen.clone(),
+            top_k: vec![11, 12],
+            survivors: vec![(11, 0.10), (12, 0.20)],
+            scan: vec![(99, 0.01)],
+        });
+        let tb: Arc<dyn ShardTransport> = Arc::new(Scripted {
+            seen: b_seen.clone(),
+            top_k: vec![98],
+            survivors: vec![(98, 0.01)],
+            scan: vec![(21, 0.15)],
+        });
+        let set = ShardSet {
+            shards: vec![a, b],
+            transports: BTreeMap::from([
+                ("shard-a".to_string(), ta),
+                ("shard-b".to_string(), tb),
+            ]),
+            vec_table: "v".into(),
+            discovery_ceiling: TierCeiling(Tier::Internal),
+            rejections: vec![],
+            catalog: None,
+        };
+        let filters = Filters::new(vec![], vec![], vec![], vec![], "personal", None, None).unwrap();
+        let qvec = [0.1f32, 0.2, 0.3];
+        let q = FanoutQuery {
+            qvec: &qvec,
+            shard_top_k: 2,
+            global_top_k: 10,
+            filters: &filters,
+            topics: None,
+            ceiling: TierCeiling(Tier::Internal),
+        };
+        let res = fanout_scan_mode(&set, &q, VectorBackend::IndexFill).unwrap();
+        let ids: Vec<i64> = res.hits.iter().map(|h| h.chunk_id).collect();
+        assert_eq!(ids, [11, 21, 12]);
+        {
+            let a_sql = a_seen.lock().unwrap();
+            assert_eq!(a_sql.len(), 2, "top_k + one survivor round: {a_sql:?}");
+            assert!(a_sql[0].contains("vector_top_k"), "{a_sql:?}");
+            assert!(a_sql[1].contains("v.chunk_id IN"), "{a_sql:?}");
+            let b_sql = b_seen.lock().unwrap();
+            assert_eq!(b_sql.len(), 1, "one exact scan: {b_sql:?}");
+            assert!(!b_sql[0].contains("vector_top_k"), "{b_sql:?}");
+        }
+        // Scan mode over the same set scans both shards and never
+        // touches an index.
+        let res = fanout_scan(&set, &q).unwrap();
+        let ids: Vec<i64> = res.hits.iter().map(|h| h.chunk_id).collect();
+        assert_eq!(ids, [99, 21]);
+    }
+
+    /// Scripts the discovery index probe (#32979): which objects
+    /// `sqlite_master` reports, and the two row counts.
+    struct ProbeScript {
+        objects: Vec<String>,
+        vtab: i64,
+        shadow: i64,
+        fail: bool,
+    }
+
+    impl crate::turso::PipelineTransport for ProbeScript {
+        fn pipeline(&self, stmts: &[Stmt]) -> Result<Vec<Vec<Row>>> {
+            if self.fail {
+                return Err(Error::backend("scripted failure"));
+            }
+            let mut out = Vec::new();
+            for s in stmts {
+                let rows = if s.sql.contains("sqlite_master") {
+                    self.objects
+                        .iter()
+                        .map(|n| Row::new(vec![("name".into(), Value::text(n.as_str()))]))
+                        .collect()
+                } else if s.sql.contains("_idx_shadow") {
+                    vec![Row::new(vec![("n".into(), Value::Integer(self.shadow))])]
+                } else {
+                    vec![Row::new(vec![("n".into(), Value::Integer(self.vtab))])]
+                };
+                out.push(rows);
+            }
+            Ok(out)
+        }
+    }
+
+    #[test]
+    fn vec_index_probe_accepts_only_a_complete_index() {
+        let t = |objects: Vec<String>, vtab: i64, shadow: i64, fail: bool| {
+            let t: Arc<dyn ShardTransport> = Arc::new(ProbeScript {
+                objects,
+                vtab,
+                shadow,
+                fail,
+            });
+            super::super::vec_index_verified(t.as_ref(), "v")
+        };
+        // No index registered at all (the tursodb shard fleet).
+        assert!(!t(vec![], 5, 0, false));
+        // Index without its shadow.
+        assert!(!t(vec!["v_idx".into()], 5, 0, false));
+        // Complete: shadow holds every vector row.
+        assert!(t(vec!["v_idx".into(), "v_idx_shadow".into()], 5, 5, false));
+        // The December failure shape: index registered, shadow
+        // empty — an interrupted build must not read as usable.
+        assert!(!t(vec!["v_idx".into(), "v_idx_shadow".into()], 5, 0, false));
+        // An empty table has nothing to serve through an index.
+        assert!(!t(vec!["v_idx".into(), "v_idx_shadow".into()], 0, 0, false));
+        // A probe error is "no verified index", never a failure.
+        assert!(!t(vec!["v_idx".into(), "v_idx_shadow".into()], 5, 5, true));
     }
 }

@@ -8,6 +8,7 @@ forwards to mcpx, remotes carry their own auth/secrets, fan-out
 helpers cover map/collect/any/first, and results keep depth+path
 metadata. Pure core; live wiring stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 

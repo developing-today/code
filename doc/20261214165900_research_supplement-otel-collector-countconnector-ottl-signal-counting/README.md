@@ -36,4 +36,4 @@ This supplement synthesizes [Count Connector (`countconnector`) - `opentelemetry
 ## 6. References
 
 - [Count Connector (`countconnector`) README - `opentelemetry-collector-contrib`](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/connector/countconnector/README.md)
-- **Disjunctive (OR) matching**: Each custom metric accepts an optional `conditions` list of OTTL boolean expressions (for example, `spanevent.attributes["env"] == "prod"` or `spanevent.name == "prodevent"`). A telemetry record is counted if it matches *any* condition in the list (conditions are ORed together).
+- **Disjunctive (OR) matching**: Each custom metric accepts an optional `conditions` list of OTTL boolean expressions (for example, `spanevent.attributes["env"] == "prod"` or `spanevent.name == "prodevent"`). A telemetry record is counted if it matches _any_ condition in the list (conditions are ORed together).

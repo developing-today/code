@@ -98,9 +98,7 @@ export function planServerSwitch(
 }
 
 /** Shell effects for each planned step, keyed by step (#26243). */
-export type ServerSwitchHooks = Partial<
-  Record<ServerSwitchStep, (targetOrigin: string) => Promise<void> | void>
->;
+export type ServerSwitchHooks = Partial<Record<ServerSwitchStep, (targetOrigin: string) => Promise<void> | void>>;
 
 export type ServerSwitchOutcome =
   | { ok: true; completed: ServerSwitchStep[] }

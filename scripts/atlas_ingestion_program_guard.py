@@ -9,6 +9,7 @@ disk/IO monitoring, plan spend at or under the ceiling, and every
 statement/child tracked with a disposition on the programme issue.
 """
 
+
 def evaluate(snap):
     f = []
     if not snap.get("delta_only_updates"):
@@ -36,20 +37,28 @@ def evaluate(snap):
         f.append("new-database-not-turso")
     return f
 
+
 def _self_check():
-    ok = {"delta_only_updates": True, "provenance_extends_3125": True,
-          "source_marks_and_lineage": True,
-          "secret_outside_secret_dbs": False,
-          "classification_revalidated": True,
-          "usefulness_filter": True, "disk_io_monitored": True,
-          "plan_spend_usd": 24.92, "plan_ceiling_usd": 24.92,
-          "statements_have_dispositions": True,
-          "children_linked_to_tracker": True,
-          "new_db_not_turso": False}
+    ok = {
+        "delta_only_updates": True,
+        "provenance_extends_3125": True,
+        "source_marks_and_lineage": True,
+        "secret_outside_secret_dbs": False,
+        "classification_revalidated": True,
+        "usefulness_filter": True,
+        "disk_io_monitored": True,
+        "plan_spend_usd": 24.92,
+        "plan_ceiling_usd": 24.92,
+        "statements_have_dispositions": True,
+        "children_linked_to_tracker": True,
+        "new_db_not_turso": False,
+    }
     assert evaluate(ok) == []
     assert "secret-material-outside-secret-dbs" in evaluate(
-        dict(ok, secret_outside_secret_dbs=True))
+        dict(ok, secret_outside_secret_dbs=True)
+    )
     print("atlas_ingestion_program_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

@@ -162,7 +162,9 @@ proptest! {
 
 #[test]
 fn blob_missing_message_classifier_matches_canonical_substrings() {
-    assert!(is_blob_missing_message("blob abc is not present in the store"));
+    assert!(is_blob_missing_message(
+        "blob abc is not present in the store"
+    ));
     assert!(is_blob_missing_message("rpc error: blob not found"));
     assert!(!is_blob_missing_message("permission denied"));
 }

@@ -17,11 +17,11 @@ Scoring is live: each filled blank earns 10 and each broken line costs 25, so th
 ## State, Records, and Snapshots
 
 - **Snapshots:** `snapshot` emits `BN1<seed+10><difficulty><path>` (3-byte prefix `BN1`, 2-digit offset seed `10..99`, 1-digit difficulty `1..3`, and up to 900 taped input bytes; length `6..=906`). The tape holds canonical one-letter commands plus additive rejection codes (`#` given square, `=` already that value, uppercase `W`/`A`/`S`/`D` wall bump, early `v`/`n`, `?` unknown key, `h` hint), so feedback and score replay exactly. Legacy snapshots (accepted moves only, same `BN1` header) restore identically. `restore` validates the header and replays the tape, falling back to `init(0)` unless `snapshot(replay) == text`, so a crafted snapshot carrying a code where it could not have happened (for example `#` away from a given, `D` with room to move, or `n` appended after a winning tape, which would have dealt the next puzzle) is rejected.
-- **Records & Wants:** `records` emits JSON with `seat` (`1`), `humans` (`1`), `difficulty`, `cpu` (`false`), `score`, `p1`, `marks`, `blanks`, `hints`, `invalid`, and `app_result` (`app_id: "binairo"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`). `wants` returns `{"v":1,"subscribe":[],"requests":[]}`.
+- **Records & Wants:** `records` emits JSON with `seat` (`1`), `humans` (`1`), `difficulty`, `cpu` (`false`), `score`, `p1`, `marks`, `blanks`, `hints`, `invalid`, and `app_result` (`app_id: "binairo"`, `result_kind: "completion"`, `players: ["p1"]`, `score`, `outcome` in `"in_progress" | "won" | "lost"`, `summary`). `wants` returns `"{}"` (`game/Game.roc:351`).
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "binairo"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/binairo"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; 33 inline `expect` checks in `game/Game.roc`):
+Declared in `app.toml` (`id = "binairo"`, `name = "Binairo"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/binairo"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/binairo-web.wasm"`, `purity = "pure"`, `permissions = []`; 33 inline `expect` checks in `game/Game.roc`):
 
 | Platform       | Entrypoint         | Build script            | Output                 |
 | -------------- | ------------------ | ----------------------- | ---------------------- |
@@ -33,4 +33,29 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
+node test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:44`) targeting the Wasm32
+  8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, bundle `web/binairo-web.wasm`) targeting the Web Wasm ABI v1
+  (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native
+  `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:351` returns `"{}"` (no live host
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (33 inline `expect` checks in `game/Game.roc`).

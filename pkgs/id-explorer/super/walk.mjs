@@ -1,6 +1,6 @@
 // Local route planning only. The ordinary movement controller remains the sole
 // writer of feet positions, so a tap has the same speed and collisions as a pad.
-import {gap,avatarRadiusPx} from './play.mjs'
+import {gap,avatarRadiusPx,canSitFrom} from './play.mjs'
 import {WAREHOUSE_W,WAREHOUSE_H,WAREHOUSE_HALF_W} from './tube.mjs'
 
 const cell=16, margin=384, reach=23040, onlineReach=230400, last=2147483647
@@ -121,6 +121,16 @@ function scene(api,tube,p,q){
 
 // Bounds mirror play.mjs. The room envelope has a real opening at x=0.
 // Shutters reserve the entire closed area, including the two threshold sides.
+function isBackroomInterior(p){
+  return p.x>-72&&p.x<840&&p.y>=220&&p.y<1840
+}
+function isHiddenBackroom(api,p,q){
+  if(!(p.y>=220&&!isBackroomInterior(p)&&isBackroomInterior(q)))return false
+  // Allow stepping directly through the open breakroom service doorway from Arcade.
+  if(api?.read?.('breakroom',false)===false&&p.x>=-240&&p.x<=-72&&Math.abs(p.y-1310)<=90&&q.x>-72&&q.x<=20&&Math.abs(q.y-1310)<=90)
+    return false
+  return true
+}
 function available(api,p){
   if(p.y<220)return p.x>=-WAREHOUSE_HALF_W+20&&p.x<=WAREHOUSE_W*last&&p.y>=-WAREHOUSE_H*last&&(p.y<=195||Math.abs(p.x)<=49)
   if(p.x< -1440||p.x>3052||p.y>5316)return false
@@ -156,6 +166,7 @@ function clear(a,b,solids,pad){
 function usable(p,o,objects){
   if(o.kind==='iris'||o.kind==='tube')return distance(p,o)<=24
   if(gap(p,o)>42)return false
+  if(o.kind==='chair'&&!canSitFrom(p,o))return false
   // Do not open a machine behind another one or use a fixture through a wall.
   return !objects.some(other=>other!==o&&other.solid&&crosses(p,o,other,0))
 }
@@ -295,9 +306,11 @@ export function clickWalk(api,tube,interact){
     if(length>onlineReach||!available(api,p))return fail()
     if(extended&&!api.online?.())return fail()
     const tap={x:pos.x,y:pos.y}
-    const target=hit(tap,tap.y<220?tube.objects(tap.x,tap.y):api.objects)
+    const outsideBackroom=p.y>=220&&!isBackroomInterior(p)
+    const tapList=tap.y<220?tube.objects(tap.x,tap.y):(outsideBackroom?api.objects.filter(o=>!o.backroomOnly):api.objects)
+    const target=hit(tap,tapList)
     const dest=target?{x:target.x,y:target.y}:tap
-    if(!available(api,dest))return fail()
+    if(isHiddenBackroom(api,p,dest)||!available(api,dest))return fail()
     const d=distance(p,dest),local=d<=1152
     const r={target,game:target?.game?.id,seed:target?.game?.seed,launch:target?.game?.launch,
       tap,dest,extended,elapsed:0,retried:false}

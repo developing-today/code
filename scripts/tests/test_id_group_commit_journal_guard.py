@@ -23,7 +23,7 @@ class IdGroupCommitJournalGuardTest(unittest.TestCase):
         self.assertTrue(validate(dict(_good(), order_preserved=False)))
 
     def test_non_streaming_compaction_flagged(self):
-        self.assertTrue(validate(dict(_good(), compaction='load-all')))
+        self.assertTrue(validate(dict(_good(), compaction="load-all")))
 
     def test_buffer_scales_flagged(self):
         self.assertTrue(validate(dict(_good(), buffer_scales_with_journal=True)))

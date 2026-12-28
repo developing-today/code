@@ -16,14 +16,17 @@ Cross-platform usability and accessibility architecture for browser, PWA, Androi
 ## 2. Standards, Mechanics & Specification
 
 ### Touch Target Sizing (WCAG 2.2 AA vs. Mobile HIG)
+
 - **WCAG 2.2 Success Criterion `2.5.8 Target Size (Minimum)` (Level AA, legal baseline for EAA compliance):** Interactive targets must enclose at least a **24×24 CSS pixel** square (or maintain equivalent non-overlapping spacing clearance), measured independently of browser zoom ([W3C WAI Understanding 2.5.8](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)).
 - **Mobile Game & HIG Target Floor (`>= 44–48 px`):** For active thumb controls (virtual D-pad, jump, thrust, chat Send) and WCAG AAA (`2.5.5`), enforce a **`>= 44×44 CSS px`** minimum hit-box (48 dp on Android Material, 44 pt on Apple HIG) with `>= 8 px` inter-target gutters to prevent thumb mis-taps during high-tempo arcade play. Visually compact icons can preserve small artwork while extending invisible padding to hit `44×44 px`.
 
 ### Soft-Keyboard & Safe-Area Viewport Architecture
+
 - **VirtualKeyboard API (`navigator.virtualKeyboard.overlaysContent = true`):** Opts out of jarring browser viewport resizing when mobile chat opens, exposing CSS environment variables `env(keyboard-inset-height)` / `env(keyboard-inset-bottom)` and the `geometrychange` event so chat composers and Send buttons dock cleanly above the keyboard without shrinking or resetting the game canvas ([MDN VirtualKeyboard API](https://developer.mozilla.org/en-US/docs/Web/API/VirtualKeyboard_API), [MDN overlaysContent](https://developer.mozilla.org/en-US/docs/Web/API/VirtualKeyboard/overlaysContent)).
 - **Cross-Browser Fallback (`visualViewport` + `dvh`):** Because `navigator.virtualKeyboard` is not yet Baseline across iOS Safari and Firefox, pair feature detection (`"virtualKeyboard" in navigator`) with `window.visualViewport` `resize`/`scroll` listeners and CSS `100dvh` + `env(safe-area-inset-top|right|bottom|left)` (with `viewport-fit=cover`) so HUD elements never collide with iOS Dynamic Island, Android camera cutouts, or gesture bars.
 
 ### Input Safety, Reduced Motion & Sensory Controls
+
 - **Zero Stuck-Input Invariant:** Focus loss (`window.blur`), tab switch (`visibilitychange`), `pointercancel`, and `lostpointercapture` must immediately clear all held directional, thrust, and action states (see [`../topics-concepts/html5-gamepad-pointer-haptics-input.md`](../topics-concepts/html5-gamepad-pointer-haptics-input.md)).
 - **Media-Query Defaults + User Overrides:** Respect `prefers-reduced-motion: reduce`, `prefers-contrast: more`, and `forced-colors: active` on first load, while persisting explicit per-user toggles for:
   - **Reduced Effects / No-Flash Mode:** Disables full-screen weather lightning, alarm strobes (keeping luminance flashes well below WCAG `2.3.1` 3 flashes/sec threshold), and rapid camera shake/zoom transitions.
@@ -33,12 +36,12 @@ Cross-platform usability and accessibility architecture for browser, PWA, Androi
 
 ## 3. Failure Modes & Audit Checklist
 
-| Failure Mode | Symptoms | Fix / Gate |
-| --- | --- | --- |
-| **Chat keyboard squashes game canvas** | Canvas resizes to 180 px height, triggering WebGL context resize/clear and hiding Send button | Use `overlaysContent = true` + `env(keyboard-inset-bottom)` with `visualViewport` fallback; keep canvas locked to layout viewport |
-| **Touch targets shrink under landscape notch** | Corner pause/mute buttons become unreachable or `< 44 px` in phone landscape | Apply `padding: env(safe-area-inset-*)` on HUD shell and assert `getBoundingClientRect() >= 44px` in mobile Playwright tests |
-| **Arrow keys scroll page or lose filter focus** | Pressing Up/Down in arcade catalog scrolls viewport instead of moving focus | Manage roving `tabindex` + `preventDefault()` on arrow keys inside composite widgets (`#27574`) |
-| **Stuck thrust on mobile notification** | Incoming SMS banner triggers `pointercancel`, leaving thrust latched on | Wire `pointercancel` + `visibilitychange` to `clearAllHeldInputs()` (`#27591`) |
+| Failure Mode                                    | Symptoms                                                                                      | Fix / Gate                                                                                                                        |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Chat keyboard squashes game canvas**          | Canvas resizes to 180 px height, triggering WebGL context resize/clear and hiding Send button | Use `overlaysContent = true` + `env(keyboard-inset-bottom)` with `visualViewport` fallback; keep canvas locked to layout viewport |
+| **Touch targets shrink under landscape notch**  | Corner pause/mute buttons become unreachable or `< 44 px` in phone landscape                  | Apply `padding: env(safe-area-inset-*)` on HUD shell and assert `getBoundingClientRect() >= 44px` in mobile Playwright tests      |
+| **Arrow keys scroll page or lose filter focus** | Pressing Up/Down in arcade catalog scrolls viewport instead of moving focus                   | Manage roving `tabindex` + `preventDefault()` on arrow keys inside composite widgets (`#27574`)                                   |
+| **Stuck thrust on mobile notification**         | Incoming SMS banner triggers `pointercancel`, leaving thrust latched on                       | Wire `pointercancel` + `visibilitychange` to `clearAllHeldInputs()` (`#27591`)                                                    |
 
 ## 4. Cross-Platform, Wasm & Android Implications
 

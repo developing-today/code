@@ -1,3 +1,5 @@
+//! ID shape discriminator and strict version/profile parsing.
+//!
 //! ID shape discriminator and strict version/profile parsing
 //! (slice A9113-shape-types, issue #10180; parent #9113; settled
 //! design: `doc/2026-11-13T03-40-00Z_design_id-atlas-summit/
@@ -72,8 +74,11 @@
 //! or registry lookup (the no-map rule, S3.5).
 
 use std::fmt;
+use std::fmt::Write as _;
 
-/// The shape-encoding version this module reads and writes. Adding
+/// The shape-encoding version this module reads and writes.
+///
+/// Adding
 /// a shape or profile is additive within a version; a semantics
 /// change needs a new version, and parsers reject versions they do
 /// not know instead of guessing.
@@ -215,17 +220,17 @@ impl HashProfile {
     ///
     /// The Atlas profile is defined over UTF-8 text: non-UTF-8
     /// input is an invalid profile parameter, not a digest.
-    pub fn digest(&self, bytes: &[u8]) -> Result<[u8; DIGEST_BYTES], IdShapeError> {
+    pub fn digest(self, bytes: &[u8]) -> Result<[u8; DIGEST_BYTES], IdShapeError> {
         match self {
             Self::RawBlake3_256 => Ok(*blake3::hash(bytes).as_bytes()),
             Self::AtlasChunkSha256Utf8 => {
+                use sha2::Digest as _;
                 if std::str::from_utf8(bytes).is_err() {
                     return Err(IdShapeError::InvalidProfileParameters {
-                        profile: *self,
+                        profile: self,
                         detail: "atlas-chunk-sha256-utf8 is defined over UTF-8 text",
                     });
                 }
-                use sha2::Digest as _;
                 let digest = sha2::Sha256::digest(bytes);
                 let mut out = [0u8; DIGEST_BYTES];
                 out.copy_from_slice(&digest);
@@ -242,7 +247,9 @@ impl fmt::Display for HashProfile {
 }
 
 /// Configured profile selection for parsing (A-9113.2: profile
-/// dispatch is static/configured parsing). A content ID whose
+/// dispatch is static/configured parsing).
+///
+/// A content ID whose
 /// profile is not admitted rejects as
 /// [`IdShapeError::UnsupportedProfile`]; shapes and versions are
 /// not policy-gated.
@@ -275,7 +282,7 @@ impl ParsePolicy {
     }
 
     /// Whether this policy admits `profile`.
-    pub const fn admits(&self, profile: HashProfile) -> bool {
+    pub const fn admits(self, profile: HashProfile) -> bool {
         match profile {
             HashProfile::RawBlake3_256 => self.raw_blake3_256,
             HashProfile::AtlasChunkSha256Utf8 => self.atlas_chunk_sha256_utf8,
@@ -431,6 +438,7 @@ impl ContentId {
 
 /// An array-addressed ID: an ordered list of slots, each null or
 /// bytes (the shape-level reference form of the #9118 array core).
+///
 /// `None` (null), `Some(vec![])` (empty bytes) and an absent slot
 /// are three distinct states.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -535,7 +543,9 @@ impl fmt::Display for DerivedKind {
 }
 
 /// A derived ID: a registered derived family plus its canonical
-/// payload bytes. The payload's internal semantics belong to the
+/// payload bytes.
+///
+/// The payload's internal semantics belong to the
 /// family's own slice; this layer carries it losslessly. A `Name`
 /// payload is a UTF-8 path by family rule and is validated as such.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -594,11 +604,17 @@ impl Id {
     }
 
     /// The encoding version of this ID.
+    #[allow(clippy::unused_self)] // per-instance accessor by design - see #30153
     pub const fn version(&self) -> u8 {
         ID_SHAPE_VERSION
     }
 
     /// Encode to the canonical binary form (see module docs).
+    // The wire format's length prefixes are u32. The lengths come from
+    // in-memory collections of an ID that is itself capped at
+    // MAX_ENCODED_BYTES (1 MiB) on parse, so no length can approach
+    // u32::MAX; `to_bytes` has no error channel to report one through.
+    #[allow(clippy::cast_possible_truncation)] // u32 length prefixes by format - see #30152
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![self.shape().tag(), ID_SHAPE_VERSION];
         match self {
@@ -631,13 +647,13 @@ impl Id {
     /// Parse the canonical binary form under the default policy
     /// (every known profile admitted).
     pub fn parse_bytes(bytes: &[u8]) -> Result<Self, IdShapeError> {
-        Self::parse_bytes_with(bytes, &ParsePolicy::ALL)
+        Self::parse_bytes_with(bytes, ParsePolicy::ALL)
     }
 
     /// Parse the canonical binary form under a configured profile
     /// policy. Strict: unknown critical tags, unknown versions,
     /// truncation and trailing bytes all reject.
-    pub fn parse_bytes_with(bytes: &[u8], policy: &ParsePolicy) -> Result<Self, IdShapeError> {
+    pub fn parse_bytes_with(bytes: &[u8], policy: ParsePolicy) -> Result<Self, IdShapeError> {
         if bytes.len() > MAX_ENCODED_BYTES {
             return Err(IdShapeError::ResourceLimit {
                 limit: "encoded ID bytes",
@@ -654,10 +670,11 @@ impl Id {
         let id = match shape {
             IdShape::Content => {
                 let profile_tag = reader.u8("profile tag")?;
-                let profile =
-                    HashProfile::from_tag(profile_tag).ok_or(IdShapeError::UnsupportedProfile {
+                let profile = HashProfile::from_tag(profile_tag).ok_or_else(|| {
+                    IdShapeError::UnsupportedProfile {
                         profile: format!("tag 0x{profile_tag:02x}"),
-                    })?;
+                    }
+                })?;
                 if !policy.admits(profile) {
                     return Err(IdShapeError::UnsupportedProfile {
                         profile: profile.token().to_owned(),
@@ -723,7 +740,7 @@ impl Id {
 
 /// Design-shaped free-function spelling of [`Id::parse_bytes_with`]
 /// (A-9113.2 API: `parse_id(bytes, profile_policy) -> Id | IdError`).
-pub fn parse_id_bytes(bytes: &[u8], profile_policy: &ParsePolicy) -> Result<Id, IdShapeError> {
+pub fn parse_id_bytes(bytes: &[u8], profile_policy: ParsePolicy) -> Result<Id, IdShapeError> {
     Id::parse_bytes_with(bytes, profile_policy)
 }
 
@@ -789,7 +806,7 @@ impl Id {
 
     /// Parse the canonical text form under the default policy.
     pub fn parse_text(text: &str) -> Result<Self, IdShapeError> {
-        Self::parse_text_with(text, &ParsePolicy::ALL)
+        Self::parse_text_with(text, ParsePolicy::ALL)
     }
 
     /// Parse the canonical text form under a configured profile
@@ -797,7 +814,8 @@ impl Id {
     /// uppercase hex, lowercase percent escapes, redundant escapes,
     /// unknown shape/profile/kind tokens and stray characters all
     /// reject.
-    pub fn parse_text_with(text: &str, policy: &ParsePolicy) -> Result<Self, IdShapeError> {
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
+    pub fn parse_text_with(text: &str, policy: ParsePolicy) -> Result<Self, IdShapeError> {
         if text.len() > MAX_ENCODED_BYTES {
             return Err(IdShapeError::ResourceLimit {
                 limit: "encoded ID bytes",
@@ -809,7 +827,7 @@ impl Id {
                 .split_once('.')
                 .ok_or_else(|| malformed("content text lacks the profile/digest '.'"))?;
             let profile =
-                HashProfile::from_token(token).ok_or(IdShapeError::UnsupportedProfile {
+                HashProfile::from_token(token).ok_or_else(|| IdShapeError::UnsupportedProfile {
                     profile: token.to_owned(),
                 })?;
             if !policy.admits(profile) {
@@ -872,7 +890,7 @@ impl Id {
 
 /// Design-shaped free-function spelling of [`Id::parse_text_with`]
 /// (A-9113.2 API: `parse_id(text, profile_policy) -> Id | IdError`).
-pub fn parse_id_text(text: &str, profile_policy: &ParsePolicy) -> Result<Id, IdShapeError> {
+pub fn parse_id_text(text: &str, profile_policy: ParsePolicy) -> Result<Id, IdShapeError> {
     Id::parse_text_with(text, profile_policy)
 }
 
@@ -883,7 +901,18 @@ pub fn format_id(id: &Id) -> String {
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    // Table-driven, one allocation — the same encoding as
+    // `crate::hex::hex_encode`, spelled out here because this file is
+    // also included standalone by integration-test crates (via
+    // `#[path = "../src/id_shape.rs"]`), where `crate::hex` does not
+    // resolve.
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
 }
 
 fn hex_decode(text: &str, what: &str) -> Result<Vec<u8>, IdShapeError> {
@@ -922,7 +951,7 @@ fn percent_encode(bytes: &[u8]) -> String {
         if is_unreserved(byte) {
             out.push(byte as char);
         } else {
-            out.push_str(&format!("%{byte:02X}"));
+            let _ = write!(out, "%{byte:02X}");
         }
     }
     out

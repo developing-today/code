@@ -39,8 +39,8 @@ This supplement synthesizes standardized vulnerability-disclosure metadata place
 ## 5. Sources
 
 - [RFC 9116: A File Format to Aid in Security Vulnerability Disclosure -- RFC Editor](https://www.rfc-editor.org/info/rfc9116/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Stale or dead disclosure contacts | Publishing `security.txt` once without a renewal cadence | Automate CI/monitoring alerts before the mandatory `Expires` timestamp lapses (e.g., 30-day renewal warning) |
-| Spoofed `security.txt` redirecting vulnerability reports to attackers | Hosting unsigned files or omitting `Canonical` HTTPS URIs | Sign `security.txt` with an organization OpenPGP key, enforce HTTPS-only `Canonical` URLs, and monitor hosted content |
-| Bloated or unparseable `Encryption` field | Pasting raw ASCII-armored PGP public keys directly into `security.txt` | Reference the public key by HTTPS URI or fingerprint per RFC 9116 Section 2.5.4 |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Stale or dead disclosure contacts | Publishing `security.txt` once without a renewal cadence | Automate CI/monitoring alerts before the mandatory `Expires` timestamp lapses (e.g., 30-day renewal warning) |
+  | Spoofed `security.txt` redirecting vulnerability reports to attackers | Hosting unsigned files or omitting `Canonical` HTTPS URIs | Sign `security.txt` with an organization OpenPGP key, enforce HTTPS-only `Canonical` URLs, and monitor hosted content |
+  | Bloated or unparseable `Encryption` field | Pasting raw ASCII-armored PGP public keys directly into `security.txt` | Reference the public key by HTTPS URI or fingerprint per RFC 9116 Section 2.5.4 |

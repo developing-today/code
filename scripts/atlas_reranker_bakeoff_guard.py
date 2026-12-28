@@ -7,6 +7,7 @@ settled decision: it must pass this golden-set gate alongside the other
 candidates before any reranker enters the serving path. Hosted
 rerankers stay out of scope unless Drew adds them.
 """
+
 import sys
 
 REQUIRED_CANDIDATES = {
@@ -58,8 +59,14 @@ def validate(record):
 
 
 def _arm(name, recall, mrr, p95, **kw):
-    arm = {"name": name, "model_id": f"org/{name}", "revision": "abc123",
-           "recall_at_10": recall, "mrr": mrr, "p95_latency_ms": p95}
+    arm = {
+        "name": name,
+        "model_id": f"org/{name}",
+        "revision": "abc123",
+        "recall_at_10": recall,
+        "mrr": mrr,
+        "p95_latency_ms": p95,
+    }
     arm.update(kw)
     return arm
 
@@ -68,15 +75,13 @@ def _good():
     return {
         "golden_set": "golden-311",
         "drew_added_hosted": False,
-        "baseline": {"fusion": "rrf-fts5+vectors",
-                     "recall_at_10": 0.72, "mrr": 0.448},
+        "baseline": {"fusion": "rrf-fts5+vectors", "recall_at_10": 0.72, "mrr": 0.448},
         "arms": [
             _arm("bge-reranker-v2-m3", 0.81, 0.55, 42),
             _arm("qwen3-reranker", 0.79, 0.53, 55),
             _arm("jina-reranker", 0.77, 0.51, 38),
             _arm("mxbai-rerank", 0.76, 0.50, 35),
-            _arm("colbert-late-interaction", 0.78, 0.52, 20,
-                 index_cost_named=True),
+            _arm("colbert-late-interaction", 0.78, 0.52, 20, index_cost_named=True),
         ],
         "winner": "bge-reranker-v2-m3",
         "latency_budget_ms": 80,

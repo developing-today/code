@@ -10,6 +10,7 @@ text, supersede chain broken, hard delete without tombstone, note
 visible to non-owner, export includes private notes unmarked.
 """
 
+
 def evaluate(snap):
     f = []
     if snap.get("private_note_in_public"):
@@ -30,16 +31,25 @@ def evaluate(snap):
         f.append("export-private-unmarked")
     return f
 
+
 def _self_check():
-    ok = {"private_note_in_public": False,
-          "correction_mutates_original": False, "search_scope": "owner",
-          "status_reason_contains_private": False, "superseded": True,
-          "supersede_chain_intact": True, "hard_deleted": True,
-          "tombstone_kept": True, "visible_to_non_owner": False,
-          "export_includes_private": True, "export_marks_private": True}
+    ok = {
+        "private_note_in_public": False,
+        "correction_mutates_original": False,
+        "search_scope": "owner",
+        "status_reason_contains_private": False,
+        "superseded": True,
+        "supersede_chain_intact": True,
+        "hard_deleted": True,
+        "tombstone_kept": True,
+        "visible_to_non_owner": False,
+        "export_includes_private": True,
+        "export_marks_private": True,
+    }
     assert evaluate(ok) == []
     assert "private-note-in-public" in evaluate(dict(ok, private_note_in_public=True))
     print("private_note_status_reason_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

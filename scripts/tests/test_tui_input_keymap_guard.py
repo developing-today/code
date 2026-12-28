@@ -13,8 +13,11 @@ GOOD = {
         {"name": "search", "keys": ["/"], "context": "selector"},
         {"name": "send", "keys": ["enter"], "context": "chat"},
     ],
-    "focus_visible": True, "has_overlays": True,
-    "overlay_escape": True, "resize_redraw": True, "keymap_help": True,
+    "focus_visible": True,
+    "has_overlays": True,
+    "overlay_escape": True,
+    "resize_redraw": True,
+    "keymap_help": True,
 }
 
 
@@ -40,7 +43,9 @@ class GuardTest(unittest.TestCase):
 
     def test_same_key_other_context_ok(self):
         r = copy.deepcopy(GOOD)
-        r["actions"].append({"name": "find", "keys": ["/"], "context": "chat"}); self.assertEqual(guard.validate(r), []); return
+        r["actions"].append({"name": "find", "keys": ["/"], "context": "chat"})
+        self.assertEqual(guard.validate(r), [])
+        return
 
     def test_reserved(self):
         r = copy.deepcopy(GOOD)
@@ -54,7 +59,9 @@ class GuardTest(unittest.TestCase):
 
     def test_no_escape_resize_help(self):
         r = copy.deepcopy(GOOD)
-        r["overlay_escape"] = False; r["resize_redraw"] = False; r["keymap_help"] = False
+        r["overlay_escape"] = False
+        r["resize_redraw"] = False
+        r["keymap_help"] = False
         self.assertTrue(guard.validate(r))
 
 

@@ -40,8 +40,8 @@ RFC 7591 enables OAuth 2.0 clients to register programmatically with an authoriz
 
 - [RFC 7591: OAuth 2.0 Dynamic Client Registration Protocol -- RFC Editor](https://www.rfc-editor.org/info/rfc7591/)
 - [Client ID Metadata Document Software Statement Registration -- IETF Datatracker](https://datatracker.ietf.org/doc/draft-mcguinness-oauth-cimd-sw-stmt-registration/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Unauthenticated registration endpoint abused for DB exhaustion or phishing | Allowing open dynamic registration without trust anchors or rate limits | Require either an Initial Access Token or a verified `software_statement` signed by an allowlisted issuer |
-| Attacker overrides `redirect_uris` in unsigned JSON body | Merging top-level request fields over verified `software_statement` claims | Enforce strict precedence: verified `software_statement` claims always override top-level registration parameters |
-| Orphaned dynamic clients accumulate indefinitely | RFC 7591 does not enforce automatic client expiration | Enforce TTL/inactivity pruning or bind client registration expiry to the governing `software_statement` expiry |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Unauthenticated registration endpoint abused for DB exhaustion or phishing | Allowing open dynamic registration without trust anchors or rate limits | Require either an Initial Access Token or a verified `software_statement` signed by an allowlisted issuer |
+  | Attacker overrides `redirect_uris` in unsigned JSON body | Merging top-level request fields over verified `software_statement` claims | Enforce strict precedence: verified `software_statement` claims always override top-level registration parameters |
+  | Orphaned dynamic clients accumulate indefinitely | RFC 7591 does not enforce automatic client expiration | Enforce TTL/inactivity pruning or bind client registration expiry to the governing `software_statement` expiry |

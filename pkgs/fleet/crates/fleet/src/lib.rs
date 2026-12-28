@@ -37,4 +37,8 @@ pub mod id_proxy;
 pub mod id_serve;
 #[cfg(feature = "id")]
 pub mod iroh_identity;
+#[cfg(feature = "mcp-serve")]
+pub mod mcp;
+#[cfg(feature = "mcp-http")]
+pub mod rehost_census;
 pub mod version_core;

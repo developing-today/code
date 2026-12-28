@@ -7,6 +7,11 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#2251`, `#2030`, `#2062`, `#2032`, `#2033`, `#2292`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-27 at `5573de5ddb`)**: Core control-plane and refundable-grant portions of Packets **E2-C** and **E2-F** have landed on `main` in `pkgs/id/crates/id-currency-registry/` since the `1fa949378b` triage snapshot:
+>
+> - **Packet E2-C (`IDEA-0389`)**: Currency control-plane registry, monotonic ledger-range allocator, deterministic account factory, and storage backends are implemented in `pkgs/id/crates/id-currency-registry/src/lib.rs` (`LEDGER_ID_MAX`, `CURRENCY_RANGE_START`, `SYSTEM_RANGE_END`, `LedgerKind`), `pkgs/id/crates/id-currency-registry/src/registry.rs` (`CurrencyStatus`, `SupplyPolicy`, `CurrencyRecord`, `IssuerRole`, `AccountKind`, `Registry::register_currency`, `grant_minter`, `freeze_currency`, `sunset_currency`), `pkgs/id/crates/id-currency-registry/src/allocator.rs` (`Allocator`, `allocate`, `reserve_specific`), `pkgs/id/crates/id-currency-registry/src/factory.rs` (`ACCOUNT_DOMAIN_SEP`, `derive_account_id`, `Factory::ensure_account`, `ensure_currency_accounts`, `TransferClass`), `pkgs/id/crates/id-currency-registry/src/store.rs` (`Store`, `InMemoryStore`), and `pkgs/id/crates/id-currency-registry/src/postgres.rs` (`PostgresStore`); gateway abuse controls (`IDEA-0390`) remain open.
+> - **Packet E2-F (`IDEA-0403`)**: Pending-hold refundable grants and clawback transfer specs are implemented in `pkgs/id/crates/id-currency-registry/src/grants.rs` (`GRANT_TRANSFER_CODE`, `CLAWBACK_TRANSFER_CODE`, `GrantState`, `Grant`, `GrantStore`, `InMemoryGrantStore`, `PendingTransferSpec`, `ClawbackTransferSpec`, `PendingLedger`, `StubLedger`, `GrantConfig`); offline escrow-rights allowances (`IDEA-0394`), provisional/settled payment receipts (`IDEA-0402`), and Packets **E2-A**, **E2-B**, **E2-D**, and **E2-E** remain open.
+
 ## 1. Entry Accounting Table (18 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                            |
@@ -84,23 +89,3 @@
 - **Acceptance criteria**:
   1. Enforce per-(replica,issuer,asset,epoch) offline allowances and explicit provisional/queued receipt states.
   2. Implement pending-hold void/capture flows for refundable grants on anchored currencies.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0044` | 2 | **Clustered -> Packet E2-A** | Currencies v1: signed graph definition selecting exactly one binding (graph-native offline fold vs ledger-anchored). |
-| `IDEA-0045` | 2 | **Clustered -> Packet E2-E** | Market and escrow contract with firm whole-fill offer safety (full want bundle or full escrow recovery). |
-| `IDEA-0387` | 3 | **Clustered -> Packet E2-E** | Cumulative fee rule for partial fills (monotone difference so 100x1 fills equal 1x100 fill). |
-| `IDEA-0389` | 3 | **Clustered -> Packet E2-C** | Currency control plane (registry, account factory, gateway) treating ID graph as canonical and registry as derived index. |
-| `IDEA-0390` | 3 | **Clustered -> Packet E2-C** | Currency gateway abuse controls (`#2032`/`#2033`) and minter-signed issue events. |
-| `IDEA-0391` | 3 | **Clustered -> Packet E2-D** | Currency scaling path (Redis -> multi-Turso sharded by currency -> TigerBeetle) behind one invariant-tested backend port. |
-| `IDEA-0392` | 3 | **Clustered -> Packet E2-A** | Currency-definition type (`#2251`) and issuer-rotation consumer layers (`#2030` counting-view pinning, `#2062` admission barrier). |
-| `IDEA-0393` | 3 | **Clustered -> Packet E2-E** | ERTP-style capability asset model separating view, receive, bounded-spend, and issue handles. |
-| `IDEA-0394` | 3 | **Clustered -> Packet E2-F** | Escrow-rights offline allowances per replica/issuer/asset/epoch preventing offline balance-invariant breaks. |
-| `IDEA-0396` | 3 | **Clustered -> Packet E2-A** | Graph token formats (`token.define`/`issue`/`transfer`/`burn`/`offer`/`convert_receipt`) with periodic issuer snapshots. |
-| `IDEA-0397` | 3 | **Clustered -> Packet E2-A** | Graph-native currency event contracts with zero issuance cap explicitly permitted. |
-| `IDEA-0399` | 3 | **Clustered -> Packet E2-B** | Issuer key rotation committed to stable identity plus compromise-recovery protocol. |
-| `IDEA-0402` | 3 | **Clustered -> Packet E2-F** | Payment receipt contract with explicit provisional (graph-native) vs queued (anchored) finality states. |
-| `IDEA-0403` | 3 | **Clustered -> Packet E2-F** | Pending-hold purchases and refundable grants riding pending transfers on anchored currencies. |
-| `IDEA-0404` | 3 | **Clustered -> Packet E2-A** | Per-ID token issuance with issuer snapshots and signed authorised conversion rates. |
-| `IDEA-0406` | 3 | **Clustered -> Packet E2-D** | Real TigerBeetle ledger binding and dev-cluster acceptance runs (`#2292`, replacing in-memory `StubLedger`). |
-| `IDEA-0408` | 3 | **Clustered -> Packet E2-B** | Supply-account exception marker in signed currency v1 event bodies for fold accounting. |
-| `IDEA-0411` | 3 | **Clustered -> Packet E2-B** | Unique-item (cap-one, scale-zero) collectible lifetime issuance/reissuance rules using supply-account exception. |

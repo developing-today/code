@@ -55,9 +55,9 @@ Glamorous Toolkit (feenk) demonstrates that generic text dumps and raw JSON tree
 3. [Ink & Switch: End-User Programming](https://www.inkandswitch.com/end-user-programming/)
 4. [Ink & Switch: Potluck - Dynamic Documents as Personal Software](https://www.inkandswitch.com/potluck/)
 5. [VisiCalc Overview](https://en.wikipedia.org/wiki/VisiCalc)
-Andrea diSessa's Boxer system unified programs, data, and UI into nested visual boxes governed by "naive realism" - what you see inside a box *is* the computational state, editable directly in place (see [Andrea diSessa / Boxer Lineage](https://en.wikipedia.org/wiki/Andrea_diSessa)). Ink & Switch's Potluck extended this lineage to plain-text notes by attaching lightweight live searches, computed annotations, and interactive widgets directly onto user-authored prose (see [Ink & Switch: Potluck](https://www.inkandswitch.com/potluck/)).
-| Precedent | Primary Abstraction | Live Visibility | Gradual Adoption | Key Lesson for ID |
-| --- | --- | --- | --- | --- |
-| VisiCalc | Spatial reactive cell grid | Full intermediate values | Plain data to formulas | Make reactive queries inspectable in place |
-| Boxer / Potluck | Nested boxes / live text annotations | Direct spatial state | Prose to live widgets | Keep underlying data readable without custom UI |
-| Glamorous Toolkit | Per-object moldable inspector views | Multi-view projections | Default view to custom views | Let schemas and users attach lightweight views |
+   Andrea diSessa's Boxer system unified programs, data, and UI into nested visual boxes governed by "naive realism" - what you see inside a box _is_ the computational state, editable directly in place (see [Andrea diSessa / Boxer Lineage](https://en.wikipedia.org/wiki/Andrea_diSessa)). Ink & Switch's Potluck extended this lineage to plain-text notes by attaching lightweight live searches, computed annotations, and interactive widgets directly onto user-authored prose (see [Ink & Switch: Potluck](https://www.inkandswitch.com/potluck/)).
+   | Precedent | Primary Abstraction | Live Visibility | Gradual Adoption | Key Lesson for ID |
+   | --- | --- | --- | --- | --- |
+   | VisiCalc | Spatial reactive cell grid | Full intermediate values | Plain data to formulas | Make reactive queries inspectable in place |
+   | Boxer / Potluck | Nested boxes / live text annotations | Direct spatial state | Prose to live widgets | Keep underlying data readable without custom UI |
+   | Glamorous Toolkit | Per-object moldable inspector views | Multi-view projections | Default view to custom views | Let schemas and users attach lightweight views |

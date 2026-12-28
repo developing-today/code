@@ -7,15 +7,27 @@ fi
 cd "$(dirname "${BASH_SOURCE[0]}")"
 ZIG="${ZIG:-zig}"
 if [[ $ZIG == */* ]]; then
-  [[ -x $ZIG ]] || { printf 'build-host.sh: ZIG is not executable: %q\n' "$ZIG" >&2; exit 1; }
+  [[ -x $ZIG ]] || {
+    printf 'build-host.sh: ZIG is not executable: %q\n' "$ZIG" >&2
+    exit 1
+  }
 else
-  command -v "$ZIG" >/dev/null 2>&1 || { printf 'build-host.sh: ZIG not found on PATH: %q\n' "$ZIG" >&2; exit 1; }
+  command -v "$ZIG" >/dev/null 2>&1 || {
+    printf 'build-host.sh: ZIG not found on PATH: %q\n' "$ZIG" >&2
+    exit 1
+  }
 fi
-[[ -f host/build.zig ]] || { echo 'build-host.sh: missing host/build.zig' >&2; exit 1; }
+[[ -f host/build.zig ]] || {
+  echo 'build-host.sh: missing host/build.zig' >&2
+  exit 1
+}
 # Builds the freestanding wasm host adapter into targets/wasm32/host.wasm.
 # ABI reference: compiles `./host/build.zig` into `targets/wasm32/host.wasm`
 # implementing `./ABI.md` (Plaza ABI v1: 16 `plaza_*` exports + linear memory,
 # `plaza_abi_version() -> 1`) for `./platform.roc` and `./platform-pure.roc`.
 (cd host && "$ZIG" build)
-[[ -s targets/wasm32/host.wasm ]] || { echo 'build-host.sh: build completed without producing targets/wasm32/host.wasm' >&2; exit 1; }
+[[ -s targets/wasm32/host.wasm ]] || {
+  echo 'build-host.sh: build completed without producing targets/wasm32/host.wasm' >&2
+  exit 1
+}
 echo "Built targets/wasm32/host.wasm"

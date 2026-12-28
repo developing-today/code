@@ -6,6 +6,7 @@ Every close carries an authorized actor and a recorded reason; mirrored
 state (board column, status label, queue row) moving is never itself a
 close; a Refs-only PR merge never closes. Live wiring stays open.
 """
+
 from __future__ import annotations
 
 import sys
@@ -35,8 +36,11 @@ def validate_close_event(event: dict) -> list[str]:
 
 
 def _self_check() -> int:
-    ev = {"closed_by": "felix-verified", "reason_recorded": True,
-          "trigger": "verified_completion"}
+    ev = {
+        "closed_by": "felix-verified",
+        "reason_recorded": True,
+        "trigger": "verified_completion",
+    }
     assert validate_close_event(ev) == []
     assert validate_close_event(dict(ev, trigger="board_column_move"))
     assert validate_close_event(dict(ev, closed_by="kaneo-sync"))

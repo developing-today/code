@@ -167,6 +167,6 @@ and a `state` of `available`, `not-in-build`, `narrowed-by-name`, or
 `disabled-by-config`. It prints two distinct lists: `capabilities` (what this
 invocation can use) and `compiled_capabilities` (what the binary was built
 with). Their difference is exactly the narrowing applied by the invocation
-name and the host config. On a full build both lists are the same 15
+name and the host config. On a full build both lists are the same 28
 capabilities and every domain is `available`. The Quickstart chapter,
 [Quickstart](quickstart.md), walks through what to do with this output.

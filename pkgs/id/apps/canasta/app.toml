@@ -3,8 +3,8 @@ id = "canasta"
 name = "Canasta"
 version = "0.1.0"
 description = "Four-player partnership Canasta from a seeded double deck: draw or take the pile, meld with deuces and jokers, frozen piles, red and black threes, canastas, going out and scoring to 5000, with per-seat hidden hands, across roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, and roc-ssh."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "card"
+genres = ["card", "tabletop"]
 
 [program]
 kind = "roc-world"

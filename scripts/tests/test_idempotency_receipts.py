@@ -39,6 +39,20 @@ class T(unittest.TestCase):
         v, r2 = led.finalise("k", fence=r.fence, result=2)
         self.assertEqual((v, r2.result), ("replay", 1))
 
+    def test_nested_result_is_detached_from_caller_and_wire_view(self):
+        led = Ledger()
+        _, r = led.claim("k", {}, now=0)
+        submitted = {"effect": {"id": 7}}
+        self.assertEqual(led.finalise("k", fence=r.fence, result=submitted)[0], "done")
+
+        submitted["effect"]["id"] = 8
+        first_view = receipt_view(r)
+        self.assertEqual(first_view["result"], {"effect": {"id": 7}})
+
+        first_view["result"]["effect"]["id"] = 9
+        _, replay = led.claim("k", {}, now=1)
+        self.assertEqual(receipt_view(replay)["result"], {"effect": {"id": 7}})
+
     def test_expiry_allows_fresh_claim(self):
         led = Ledger(ttl_s=10)
         led.claim("k", {"a": 1}, now=0)

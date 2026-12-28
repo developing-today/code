@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.RocJson
 import lib.RocText
 import lib.RocList
@@ -5,15 +6,31 @@ import rng.Rng
 
 # Rhythm Lanes: notes fall down four lanes on a fixed beat grid.
 #
-# The chart comes from the seed: after a four-beat lead-in, each of 48
-# beats (8 ticks apart) holds a note in one of four lanes or a rest. Tap
-# a lane with d, f, j or k (or 1 to 4) when its note reaches the line. A
-# tap within one tick of the beat is perfect (300), within three is good
-# (100), and a note that passes the line by more than three ticks is a
-# miss that breaks the combo. Each combo step adds a tenth to the points,
-# up to four times. Judging uses the tick count alone, never the wall
-# clock, so the same seed and the same taps on the same ticks always give
-# the same score.
+# GOAL: clear the chart. The chart comes from the seed: after a four-beat
+# lead-in, each of 48 beats (8 ticks apart) holds a note in one of four
+# lanes or a rest. Tap a lane with d, f, j or k (or 1 to 4) when its note
+# reaches the line. A tap within one tick of the beat is perfect (300),
+# within the good window is good (100), and a note that passes the line
+# by more than the window is a miss that breaks the combo. Each combo
+# step adds a tenth to the points, up to four times. A stray tap (no note
+# due in that lane) costs 100 points and the combo, so mashing every lane
+# cannot farm a score.
+#
+# Groove is the health meter: it starts at 100, perfects and goods refill
+# it a little, and misses drain it. The song escalates in thirds: the
+# tempo quickens, miss drain grows, and the good window tightens from
+# three ticks to two in the final third. Empty groove fails the song on
+# the spot; finishing the chart under 50% accuracy also fails. Clearing
+# the chart at 50% or better with groove left wins, graded S to F by
+# accuracy. A hint costs points and is refused when the score cannot pay
+# it, so it is never a free oracle. Judging uses the tick count alone,
+# never the wall clock, so the same seed and the same taps on the same
+# ticks always give the same score.
+#
+# Commands are case-insensitive word aliases, normalized (trimmed,
+# lowercased, single-spaced) before anything records them, so "D",
+# "Tap 1" and "d" are the same canonical command and a word like "Dance"
+# is refused whole, never decomposed into lane keys.
 
 Note : { lane : U64, at : U64 }
 
@@ -44,7 +61,7 @@ Game := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = { init, update, view, layout, records, wants, snapshot: kept_snapshot, restore: kept_restore }
 }
 
 lead_in : U64
@@ -56,12 +73,60 @@ beat_ticks = 8
 beats : U64
 beats = 48
 
-## How many ticks either side of the beat still count.
+## How many ticks either side of the beat still count, early on. The
+## final third of the chart tightens this to two (see `window_for`).
 window : U64
 window = 3
 
 perfect_window : U64
 perfect_window = 1
+
+## Which third of the chart a note falls in: 0, 1 or 2. Notes before
+## the lead-in ends (only in crafted records) count as section 0, and
+## the subtraction is guarded so it can never underflow.
+section_of_at : U64 -> U64
+section_of_at = |at| {
+    if at < lead_in * beat_ticks {
+        0
+    } else {
+        beat = at / beat_ticks - lead_in
+        if beat >= 32 { 2 } else if beat >= 16 { 1 } else { 0 }
+    }
+}
+
+## The good window for one note: three ticks, two in the final third.
+window_for : Note -> U64
+window_for = |note| if section_of_at(note.at) >= 2 { 2 } else { window }
+
+## Groove drained by one miss, growing as the song escalates.
+miss_penalty : Note -> U64
+miss_penalty = |note| {
+    section = section_of_at(note.at)
+    if section >= 2 { 20 } else if section >= 1 { 16 } else { 12 }
+}
+
+## Host tick period in milliseconds: the tempo quickens by section.
+tempo_ms : Model -> U64
+tempo_ms = |model| {
+    if model.ticks >= (lead_in + 32) * beat_ticks {
+        35
+    } else if model.ticks >= (lead_in + 16) * beat_ticks {
+        42
+    } else {
+        50
+    }
+}
+
+## Points a stray tap costs, and a hint costs.
+stray_cost : U64
+stray_cost = 100
+
+hint_cost : U64
+hint_cost = 25
+
+## Accuracy needed at the end of the chart to clear it.
+clear_accuracy : U64
+clear_accuracy = 50
 
 ## Notes show this many ticks before they reach the line, two per row.
 rows : U64
@@ -97,30 +162,102 @@ init = |seed| {
     { seed, ticks: 0, notes, marks: List.repeat(0, List.len(notes)), score: 0, combo: 0, best: 0, last: "", outcome: "" }
 }
 
+## Groove (health), derived from the judgements so the legacy snapshot
+## format needs no new field: start 100, perfect +4, good +2 (capped at
+## 100), miss drains by section, floored at 0.
+groove : Model -> U64
+groove = |model| List.fold(RocList.indices(List.len(model.marks)), 100, |acc, i| {
+    mark = List.get(model.marks, i) ?? 0
+    note = List.get(model.notes, i) ?? { lane: 0, at: 0 }
+    if mark == 1 {
+        if acc + 4 > 100 { 100 } else { acc + 4 }
+    } else if mark == 2 {
+        if acc + 2 > 100 { 100 } else { acc + 2 }
+    } else if mark == 3 {
+        penalty = miss_penalty(note)
+        if acc > penalty { acc - penalty } else { 0 }
+    } else {
+        acc
+    }
+})
+
+all_judged : Model -> Bool
+all_judged = |model| List.all(model.marks, |m| m != 0)
+
+## Win: the whole chart judged, groove left, accuracy at the bar.
+cleared : Model -> Bool
+cleared = |model| all_judged(model) and groove(model) > 0 and accuracy(model) >= clear_accuracy
+
+## Lose: groove emptied mid-song, or the chart ended under the bar.
+failed : Model -> Bool
+failed = |model| groove(model) == 0 or (all_judged(model) and accuracy(model) < clear_accuracy)
+
 over : Model -> Bool
-over = |model| List.all(model.marks, |m| m != 0)
+over = |model| cleared(model) or failed(model)
+
+state_of : Model -> Str
+state_of = |model| if cleared(model) { "won" } else if failed(model) { "failed" } else { "in_progress" }
+
+## Canonical form of a command, applied before anything records it:
+## trimmed, lowercased, runs of spaces collapsed to one. Every alias
+## below is matched against this form only, so snapshots and tapes only
+## ever see the canonical command, and a capitalized word can never
+## decompose into individual lane keys.
+canonical : Str -> Str
+canonical = |ev| {
+    parts = List.keep_if(Str.split_on(RocText.lowercase(RocText.trim(ev)), " "), |part| part != "")
+    Str.join_with(parts, " ")
+}
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = RocText.trim(ev)
-    lane = lane_of(trimmed)
-    if trimmed == "reset" {
+    cmd = canonical(ev)
+    lane = lane_of(cmd)
+    if cmd == "reset" or cmd == "restart" or cmd == "retry" or cmd == "rematch" or cmd == "again" {
+        # Restart/rematch preserve the setup: the same seed, same chart.
         { ..init(model.seed), outcome: "reset" }
+    } else if cmd == "next" or cmd == "new" or cmd == "next chart" {
+        # Next chart: the following seed, everything else fresh. The
+        # largest seed wraps to 0 instead of overflowing.
+        { ..init(if model.seed >= 18446744073709551615 { 0 } else { model.seed + 1 }), outcome: "next" }
+    } else if Str.starts_with(cmd, "seed ") {
+        chosen = digits(List.drop_first(Str.to_utf8(cmd), 5), 20)
+        if chosen.ok {
+            { ..init(chosen.value), outcome: "seed" }
+        } else {
+            { ..model, outcome: "refused" }
+        }
+    } else if cmd == "help" or cmd == "?" {
+        { ..model, outcome: "help" }
+    } else if cmd == "hint" {
+        if over(model) {
+            { ..model, outcome: "refused" }
+        } else if model.score < hint_cost {
+            # Refused whole: flooring the cost at a zero score would
+            # make hints a free, repeatable oracle at song start.
+            { ..model, outcome: "hint_refused" }
+        } else {
+            # A hint names the next note; it costs points and no tick,
+            # so it can never be farmed or used to stall the song.
+            { ..model, score: model.score - hint_cost, outcome: "hint" }
+        }
     } else if lane < 4 {
         tap(model, lane)
-    } else if trimmed == "tick" {
+    } else if cmd == "tick" or cmd == "wait" {
         advance(model, 1)
-    } else if Str.starts_with(trimmed, "step ") {
-        count = digits(List.drop_first(Str.to_utf8(trimmed), 5), 7)
+    } else if cmd == "step" {
+        advance(model, 8)
+    } else if Str.starts_with(cmd, "step ") {
+        count = digits(List.drop_first(Str.to_utf8(cmd), 5), 7)
         if count.ok and count.value >= 1 and count.value <= max_steps {
             advance(model, count.value)
         } else {
             { ..model, outcome: "refused" }
         }
     } else {
-        match RocJson.decode(trimmed) {
+        match RocJson.decode(cmd) {
             Ok(doc) =>
-                if string_field(doc, "cap") == "time.tick" or string_field(doc, "kind") == "Tick" {
+                if string_field(doc, "cap") == "time.tick" or string_field(doc, "kind") == "tick" {
                     advance(model, 1)
                 } else {
                     { ..model, outcome: "refused" }
@@ -131,32 +268,57 @@ update = |model, _pid, ev| {
     }
 }
 
-## d f j k, 1 2 3 4 or "tap N" pick a lane; anything else gives 4.
-lane_of : Str -> U64
-lane_of = |text| {
+## One lane token: d f j k or 1 2 3 4; anything else gives 4.
+lane_token : Str -> U64
+lane_token = |text| {
     keyed = List.fold(RocList.indices(4), 4, |acc, i| if acc == 4 and List.get(lane_keys, i) == Ok(text) { i } else { acc })
     if keyed < 4 {
         keyed
-    } else if text == "1" or text == "tap 1" {
+    } else if text == "1" {
         0
-    } else if text == "2" or text == "tap 2" {
+    } else if text == "2" {
         1
-    } else if text == "3" or text == "tap 3" {
+    } else if text == "3" {
         2
-    } else if text == "4" or text == "tap 4" {
+    } else if text == "4" {
         3
     } else {
         4
     }
 }
 
-advance : Model, U64 -> Model
-advance = |model, count| {
-    ran = List.fold(RocList.indices(count), model, |m, _i| tick(m))
-    { ..ran, outcome: if over(ran) { "done" } else { "ticked" } }
+## A lane command: a bare token, or "tap X" / "hit X" / "lane X".
+## Anything else gives 4 and the caller refuses it whole.
+lane_of : Str -> U64
+lane_of = |text| {
+    if Str.starts_with(text, "tap ") {
+        lane_token(Str.join_with(List.drop_first(Str.split_on(text, " "), 1), " "))
+    } else if Str.starts_with(text, "hit ") {
+        lane_token(Str.join_with(List.drop_first(Str.split_on(text, " "), 1), " "))
+    } else if Str.starts_with(text, "lane ") {
+        lane_token(Str.join_with(List.drop_first(Str.split_on(text, " "), 1), " "))
+    } else {
+        lane_token(text)
+    }
 }
 
-## The clock moves on; notes now more than `window` past the line miss.
+advance : Model, U64 -> Model
+advance = |model, count| {
+    if over(model) {
+        # The song is over: the clock is dead, say so instead of
+        # silently ticking a finished chart.
+        { ..model, outcome: "refused" }
+    } else {
+        ran = List.fold(RocList.indices(count), model, |m, _i| tick(m))
+        # A miss during this advance is this command's outcome, so its
+        # notice shows once and then clears instead of going stale.
+        missed = count_marks(ran, 3) > count_marks(model, 3)
+        { ..ran, outcome: if cleared(ran) { "won" } else if failed(ran) { "failed" } else if missed { "miss" } else { "ticked" } }
+    }
+}
+
+## The clock moves on; notes now past their window miss. A miss that
+## empties the groove ends the song at this tick: later ticks no-op.
 tick : Model -> Model
 tick = |model| {
     if over(model) {
@@ -165,7 +327,7 @@ tick = |model| {
         now = model.ticks + 1
         judged = List.fold(RocList.indices(List.len(model.notes)), { marks: model.marks, missed: Bool.False }, |acc, i| {
             note = List.get(model.notes, i) ?? { lane: 0, at: 0 }
-            if (List.get(acc.marks, i) ?? 1) == 0 and note.at + window < now {
+            if (List.get(acc.marks, i) ?? 1) == 0 and note.at + window_for(note) < now {
                 { marks: List.set(acc.marks, i, 3) ?? acc.marks, missed: Bool.True }
             } else {
                 acc
@@ -175,36 +337,45 @@ tick = |model| {
     }
 }
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 ## Points for one hit: a tenth more per combo step, up to four times.
 points : U64, U64 -> U64
 points = |base, combo| base * (10 + (if combo > 30 { 30 } else { combo })) / 10
 
 tap : Model, U64 -> Model
 tap = |model, lane| {
-    open = List.keep_if(RocList.indices(List.len(model.notes)), |i| {
-        note = List.get(model.notes, i) ?? { lane: 9, at: 0 }
-        (List.get(model.marks, i) ?? 1) == 0 and note.lane == lane and gap(note.at, model.ticks) <= window
-    })
-    match List.first(open) {
-        # A stray tap breaks the combo, so mashing every lane cannot
-        # farm hits: you have to tap the lane that is actually due.
-        Err(_) => { ..model, combo: 0, last: "stray", outcome: "stray" }
-        Ok(i) => {
-            note = List.get(model.notes, i) ?? { lane, at: model.ticks }
-            perfect = gap(note.at, model.ticks) <= perfect_window
-            combo = model.combo + 1
-            judged = if perfect { "perfect" } else if model.ticks < note.at { "early" } else { "late" }
-            {
-                ..model,
-                marks: List.set(model.marks, i, if perfect { 1 } else { 2 }) ?? model.marks,
-                score: model.score + points(if perfect { 300 } else { 100 }, model.combo),
-                combo,
-                best: if combo > model.best { combo } else { model.best },
-                last: judged,
-                outcome: judged,
+    if over(model) {
+        { ..model, outcome: "refused" }
+    } else {
+        open = List.keep_if(RocList.indices(List.len(model.notes)), |i| {
+            note = List.get(model.notes, i) ?? { lane: 9, at: 0 }
+            (List.get(model.marks, i) ?? 1) == 0 and note.lane == lane and RocNum.abs_diff(note.at, model.ticks) <= window_for(note)
+        })
+        match List.first(open) {
+            # A stray tap breaks the combo and costs points, so mashing
+            # every lane nets about nothing: you have to tap the lane
+            # that is actually due, once.
+            Err(_) => { ..model, score: if model.score > stray_cost { model.score - stray_cost } else { 0 }, combo: 0, last: "stray", outcome: "stray" }
+            Ok(i) => {
+                note = List.get(model.notes, i) ?? { lane, at: model.ticks }
+                perfect = RocNum.abs_diff(note.at, model.ticks) <= perfect_window
+                combo = model.combo + 1
+                judged = if perfect { "perfect" } else if model.ticks < note.at { "early" } else { "late" }
+                landed = {
+                    ..model,
+                    marks: List.set(model.marks, i, if perfect { 1 } else { 2 }) ?? model.marks,
+                    score: model.score + points(if perfect { 300 } else { 100 }, model.combo),
+                    combo,
+                    best: if combo > model.best { combo } else { model.best },
+                    last: judged,
+                    outcome: judged,
+                }
+                if cleared(landed) {
+                    { ..landed, outcome: "won" }
+                } else if failed(landed) {
+                    { ..landed, outcome: "failed" }
+                } else {
+                    landed
+                }
             }
         }
     }
@@ -227,7 +398,7 @@ accuracy = |model| {
 grade : Model -> Str
 grade = |model| {
     a = accuracy(model)
-    if a >= 95 { "S" } else if a >= 85 { "A" } else if a >= 70 { "B" } else if a >= 50 { "C" } else { "D" }
+    if a >= 95 { "S" } else if a >= 85 { "A" } else if a >= 70 { "B" } else if a >= 50 { "C" } else if a >= 35 { "D" } else { "F" }
 }
 
 ## The note glyph for a lane at a row, or a blank.
@@ -246,28 +417,122 @@ cell = |model, lane, row| {
     if shown { if line { "=O=" } else { " o " } } else if line { "===" } else { "   " }
 }
 
+lane_label : U64 -> Str
+lane_label = |lane| List.get(["D", "F", "J", "K"], lane) ?? "?"
+
+## Which third of the song the clock is in, 1 to 3, for the tally.
+section_now : Model -> U64
+section_now = |model| {
+    if model.ticks >= (lead_in + 32) * beat_ticks { 3 } else if model.ticks >= (lead_in + 16) * beat_ticks { 2 } else { 1 }
+}
+
+## Index of the first waiting note, or the note count if none wait.
+first_waiting : Model -> U64
+first_waiting = |model| List.fold(RocList.indices(List.len(model.marks)), List.len(model.marks), |acc, i| {
+    if acc == List.len(model.marks) and (List.get(model.marks, i) ?? 1) == 0 { i } else { acc }
+})
+
+hint_line : Model -> Str
+hint_line = |model| {
+    waiting = first_waiting(model)
+    if waiting >= List.len(model.notes) {
+        "Hint: no notes left waiting."
+    } else {
+        note = List.get(model.notes, waiting) ?? { lane: 0, at: model.ticks }
+        timing = if note.at > model.ticks {
+            "in ${(note.at - model.ticks).to_str()} ticks"
+        } else if note.at == model.ticks {
+            "due NOW"
+        } else {
+            "in its late window, tap now"
+        }
+        "Hint (-${hint_cost.to_str()} pts): next note lane ${lane_label(note.lane)} ${timing} — tap [${lane_label(note.lane)}] as it crosses the line."
+    }
+}
+
+## One feedback line for the last command: wins, losses, refusals and
+## other notices are always visible, never silent.
+notice_line : Model -> Str
+notice_line = |model| {
+    if model.outcome == "refused" and over(model) {
+        "ERROR: the song is over — nothing changed. [Rematch] same chart, [Next] new chart, or seed N."
+    } else if model.outcome == "help" {
+        "Commands: d f j k (or 1-4, tap/hit/lane N) tap a lane; tick/wait, step N (1-${max_steps.to_str()}); hint (-${hint_cost.to_str()}, refused if your score cannot pay); seed N picks a chart; reset/rematch replays it; next is seed+1. Case does not matter."
+    } else if cleared(model) {
+        "WIN! Chart cleared. [Next] for a new chart, [Rematch] to replay this seed."
+    } else if failed(model) and groove(model) == 0 {
+        "LOSE — groove empty, song stopped. [Rematch] same chart, [Next] new chart."
+    } else if failed(model) {
+        "LOSE — finished under ${clear_accuracy.to_str()}% accuracy. [Rematch] same chart, [Next] new chart."
+    } else if model.outcome == "hint_refused" {
+        "ERROR: a hint costs ${hint_cost.to_str()} pts and your score cannot pay it — nothing changed and no tick was spent."
+    } else if model.outcome == "refused" {
+        "ERROR: unknown or invalid command — nothing changed and no tick was spent. Try help, or a button below."
+    } else if model.outcome == "hint" {
+        hint_line(model)
+    } else if model.outcome == "reset" {
+        "NOTICE: chart restarted — same seed ${model.seed.to_str()}, same notes."
+    } else if model.outcome == "next" {
+        "NOTICE: next chart, seed ${model.seed.to_str()}."
+    } else if model.outcome == "seed" {
+        "NOTICE: chart seed ${model.seed.to_str()} loaded."
+    } else if model.outcome == "stray" {
+        "NOTICE: stray tap — combo lost, -${stray_cost.to_str()} pts. Tap only the lane that is due."
+    } else if model.outcome == "miss" {
+        "NOTICE: miss — groove ${groove(model).to_str()} left."
+    } else {
+        ""
+    }
+}
+
 view : Model -> Str
 view = |model| {
-    header = "Rhythm Lanes  score ${model.score.to_str()}  combo ${model.combo.to_str()}  best ${model.best.to_str()}"
+    header = "Rhythm Lanes  score ${model.score.to_str()}  combo ${model.combo.to_str()}  best ${model.best.to_str()}  groove ${groove(model).to_str()}"
+    goal = "GOAL: clear the chart — tap D F J K as notes cross the line, keep groove above 0, finish at ${clear_accuracy.to_str()}%+ accuracy. Perfect 300, good 100, stray -${stray_cost.to_str()}."
     field = List.map(RocList.indices(rows), |row| "|${Str.join_with(List.map(RocList.indices(4), |lane| cell(model, lane, row)), "|")}|")
     keys = "  D   F   J   K"
-    tally = "perfect ${count_marks(model, 1).to_str()}  good ${count_marks(model, 2).to_str()}  miss ${count_marks(model, 3).to_str()}  notes ${List.len(model.notes).to_str()}"
-    status = if over(model) {
-        "Finished: grade ${grade(model)}, ${accuracy(model).to_str()}% accuracy"
+    judged = List.len(model.marks) - count_marks(model, 0)
+    accuracy_text = if judged == 0 { "--" } else { "${accuracy(model).to_str()}%" }
+    tally = "perfect ${count_marks(model, 1).to_str()}  good ${count_marks(model, 2).to_str()}  miss ${count_marks(model, 3).to_str()}  left ${count_marks(model, 0).to_str()}  accuracy ${accuracy_text}  section ${section_now(model).to_str()}/3  seed ${model.seed.to_str()}  tempo ${tempo_ms(model).to_str()}ms"
+    status = if cleared(model) {
+        "WIN — Finished: grade ${grade(model)}, ${accuracy(model).to_str()}% accuracy"
+    } else if failed(model) {
+        "LOSE — Finished: grade ${grade(model)}, ${accuracy(model).to_str()}% accuracy, groove ${groove(model).to_str()}"
     } else if model.last == "" {
         "Tap d f j k as notes reach the line"
     } else {
         "Last: ${model.last}"
     }
-    Str.join_with(List.concat(List.concat([header], field), [keys, tally, status, "d f j k | tick | step 8 | reset"]), "\n")
+    danger = if !over(model) and groove(model) <= 30 {
+        "DANGER: groove ${groove(model).to_str()} — a few more misses end the song!"
+    } else if !over(model) and groove(model) <= 50 {
+        "Warning: groove ${groove(model).to_str()} — misses drain more as the tempo rises."
+    } else {
+        ""
+    }
+    notice = notice_line(model)
+    lines_a = List.concat(List.concat([header, goal], field), [keys, tally, status])
+    lines_b = if notice == "" { lines_a } else { List.append(lines_a, notice) }
+    lines_c = if danger == "" { lines_b } else { List.append(lines_b, danger) }
+    # State-aware: once the song ends the lane/clock/hint buttons are
+    # dead, so only the commands that still work are advertised. Every
+    # label is a verbatim accepted command in both states.
+    buttons = if over(model) {
+        "Buttons: [Rematch] [Next] [Help]"
+    } else {
+        "Buttons: [D] [F] [J] [K] [Tick] [Step 8] [Hint] [Help] [Reset] [Rematch] [Next]"
+    }
+    Str.join_with(List.append(lines_c, buttons), "\n")
 }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
-## Notes fall on the host's tick clock, 20 ticks a second.
+## Notes fall on the host's tick clock, quickening by section (50 ms a
+## tick, then 42, then 35); the subscription clears when the song ends,
+## win or lose.
 wants : Model -> Str
-wants = |model| if over(model) { "{\"v\":1,\"subscribe\":[],\"requests\":[]}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:50\"],\"requests\":[]}" }
+wants = |model| if over(model) { "{}" } else { "{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}" }
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(n.to_str())
@@ -284,6 +549,11 @@ records = |model| encode_or_crash(
         { key: "good", value: num(count_marks(model, 2)) },
         { key: "miss", value: num(count_marks(model, 3)) },
         { key: "accuracy", value: num(accuracy(model)) },
+        { key: "grade", value: RocJson.String(grade(model)) },
+        { key: "remaining", value: num(count_marks(model, 0)) },
+        { key: "groove", value: num(groove(model)) },
+        { key: "seed", value: num(model.seed) },
+        { key: "state", value: RocJson.String(state_of(model)) },
         { key: "last", value: RocJson.String(model.last) },
         { key: "outcome", value: RocJson.String(model.outcome) },
         {
@@ -293,25 +563,69 @@ records = |model| encode_or_crash(
                 { key: "result_kind", value: RocJson.String("score") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
                 { key: "score", value: num(model.score) },
-                { key: "outcome", value: RocJson.String(if over(model) { "grade_${grade(model)}" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("Rhythm Lanes ${model.score.to_str()} points, best combo ${model.best.to_str()}") },
+                { key: "outcome", value: RocJson.String(if cleared(model) { "grade_${grade(model)}" } else if failed(model) { "failed" } else { "in_progress" }) },
+                { key: "summary", value: RocJson.String("Rhythm Lanes ${model.score.to_str()} points, best combo ${model.best.to_str()}, ${state_of(model)}") },
             ]),
         },
     ]),
 )
 
 ## The chart comes from the seed, so a snapshot holds the seed, the
-## clock, the scores and one digit per note.
+## clock, the scores and one digit per note. Groove, win and lose are
+## derived from those digits, so this legacy v1 format is unchanged.
 snapshot : Model -> Str
 snapshot = |model| {
     marks = Str.join_with(List.map(model.marks, |m| m.to_str()), "")
     "rhythm-lanes v1 ${model.seed.to_str()} ${model.ticks.to_str()} ${model.score.to_str()} ${model.combo.to_str()} ${model.best.to_str()} ${marks}"
 }
 
+## The most points a mark sequence could ever have earned: hits pay
+## with the combo built by the hits before them, a miss resets it, and
+## stray/hint deductions only ever lower the real score. A snapshot
+## claiming more than this was forged, not played.
+max_score_for : List(U64) -> U64
+max_score_for = |marks| {
+    folded = List.fold(marks, { combo: 0, total: 0 }, |acc, mark| {
+        if mark == 1 {
+            { combo: acc.combo + 1, total: acc.total + points(300, acc.combo) }
+        } else if mark == 2 {
+            { combo: acc.combo + 1, total: acc.total + points(100, acc.combo) }
+        } else if mark == 3 {
+            { combo: 0, total: acc.total }
+        } else {
+            acc
+        }
+    })
+    folded.total
+}
+
+## Longest run of hits in a mark sequence (a miss breaks it): the best
+## combo a snapshot may claim. Stray taps only shorten real runs.
+longest_run : List(U64) -> U64
+longest_run = |marks| {
+    folded = List.fold(marks, { run: 0, best: 0 }, |acc, mark| {
+        if mark == 1 or mark == 2 {
+            run = acc.run + 1
+            { run, best: if run > acc.best { run } else { acc.best } }
+        } else if mark == 3 {
+            { run: 0, best: acc.best }
+        } else {
+            acc
+        }
+    })
+    folded.best
+}
+
+## Hits since the last miss: the live combo a snapshot may claim.
+trailing_run : List(U64) -> U64
+trailing_run = |marks| List.fold(marks, 0, |acc, mark| {
+    if mark == 1 or mark == 2 { acc + 1 } else if mark == 3 { 0 } else { acc }
+})
+
 restore : Str -> Model
 restore = |text| {
     words = Str.split_on(RocText.trim(text), " ")
-    field = |i| digits(Str.to_utf8(List.get(words, i) ?? ""), 19)
+    field = |i| digits(Str.to_utf8(List.get(words, i) ?? ""), 20)
     seed = field(2)
     ticks = field(3)
     score = field(4)
@@ -319,19 +633,40 @@ restore = |text| {
     best = field(6)
     marks_text = Str.to_utf8(List.get(words, 7) ?? "")
     fresh = init(seed.value)
-    marks = List.map(marks_text, |b| (b - 48).to_u64())
+    marks = List.map(marks_text, |b| if b >= 48 and b <= 57 { (b - 48).to_u64() } else { 9 })
     sane_marks = List.all(marks_text, |b| b >= 48 and b <= 51) and List.len(marks) == List.len(fresh.notes)
-    # Notes the clock has carried past the line must have been judged.
+    # Notes the clock has carried well past the line must have been
+    # judged. The bound stays the legacy three ticks so every snapshot
+    # the old rules could produce still restores; a miss is also
+    # accepted once the note's (possibly tightened) window has passed,
+    # which is the only state the new rules add. A hit, though, can
+    # only exist once its window has opened: without that, a forged
+    # snapshot could mark the whole future chart perfect at tick 0.
+    # Format is unchanged.
     consistent = List.all(RocList.indices(List.len(fresh.notes)), |i| {
         note = List.get(fresh.notes, i) ?? { lane: 0, at: 0 }
         mark = List.get(marks, i) ?? 0
-        if note.at + window < ticks.value { mark != 0 } else { mark != 3 }
+        if note.at + window < ticks.value {
+            mark != 0
+        } else if mark == 3 {
+            note.at + window_for(note) < ticks.value
+        } else if mark == 1 or mark == 2 {
+            if note.at <= window_for(note) { Bool.True } else { ticks.value >= note.at - window_for(note) }
+        } else {
+            Bool.True
+        }
     })
     shape = List.len(words) == 8 and List.get(words, 0) == Ok("rhythm-lanes") and List.get(words, 1) == Ok("v1")
     numbers = seed.ok and ticks.ok and score.ok and combo.ok and best.ok and combo.value <= best.value
     if shape and numbers and sane_marks and consistent {
         hits = List.len(List.keep_if(marks, |m| m == 1 or m == 2))
-        if best.value <= hits and score.value <= hits * 1200 {
+        # Score and combos must be reachable from the marks alone:
+        # the chronological points ceiling, the longest hit run for
+        # best, the trailing run for the live combo, and a best of at
+        # least one once anything has been hit. Every snapshot real
+        # play (legacy included) produces satisfies all four.
+        reachable = score.value <= max_score_for(marks) and best.value <= longest_run(marks) and combo.value <= trailing_run(marks) and (hits == 0 or best.value >= 1)
+        if reachable {
             { ..fresh, ticks: ticks.value, marks, score: score.value, combo: combo.value, best: best.value }
         } else {
             init(0)
@@ -341,17 +676,20 @@ restore = |text| {
     }
 }
 
-## ASCII digits only, one to `most` of them.
+## ASCII digits only, one to `most` of them, and never past the U64
+## ceiling: a 20-digit seed is legal, a value above the maximum is
+## refused instead of overflowing the fold.
 digits : List(U8), U64 -> { ok : Bool, value : U64 }
 digits = |bytes, most| {
     if List.is_empty(bytes) or List.len(bytes) > most {
         { ok: Bool.False, value: 0 }
     } else {
         List.fold(bytes, { ok: Bool.True, value: 0 }, |acc, b| {
-            if !acc.ok or b < 48 or b > 57 {
+            digit = if b >= 48 { (b - 48).to_u64() } else { 0 }
+            if !acc.ok or b < 48 or b > 57 or acc.value > 1844674407370955161 or (acc.value == 1844674407370955161 and digit > 5) {
                 { ok: Bool.False, value: 0 }
             } else {
-                { ok: Bool.True, value: acc.value * 10 + (b - 48).to_u64() }
+                { ok: Bool.True, value: acc.value * 10 + digit }
             }
         })
     }
@@ -448,3 +786,197 @@ expect update(mixed, 1, "reset").ticks == 0 and update(mixed, 1, "reset").score 
 expect Str.contains(view(seed0), "Rhythm Lanes  score 0  combo 0  best 0")
 expect Str.contains(view(perfect_run), "Finished: grade S, 100% accuracy")
 expect Str.contains(records(perfect_run), "\"score\":17550") and Str.contains(records(perfect_run), "\"outcome\":\"grade_S\"")
+
+# --- arcade-quarter additions ----------------------------------------------
+# Win to completion: perfect and mixed runs clear; the view says so.
+expect cleared(perfect_run) and !failed(perfect_run) and groove(perfect_run) == 100
+expect cleared(mixed) and accuracy(mixed) == 55
+expect Str.contains(view(perfect_run), "WIN") and Str.contains(view(seed0), "GOAL:")
+expect Str.contains(view(seed0), "Buttons: [D] [F] [J] [K] [Tick] [Step 8] [Hint] [Help] [Reset] [Rematch] [Next]")
+expect Str.contains(records(perfect_run), "\"state\":\"won\"")
+
+# Lose to completion: doing nothing empties the groove and stops the
+# song early, with notes still waiting; the clock and taps then refuse.
+idle_run : Model
+idle_run = update(seed0, 1, "step 1000")
+expect failed(idle_run) and over(idle_run) and groove(idle_run) == 0 and idle_run.outcome == "failed"
+expect count_marks(idle_run, 3) >= 7 and count_marks(idle_run, 0) > 0
+expect Str.contains(view(idle_run), "LOSE") and (wants(idle_run) == "{}")
+expect Str.contains(records(idle_run), "\"state\":\"failed\"") and Str.contains(records(idle_run), "\"outcome\":\"failed\"")
+expect update(idle_run, 1, "d").outcome == "refused" and update(idle_run, 1, "d").score == idle_run.score
+expect update(idle_run, 1, "tick").ticks == idle_run.ticks and update(idle_run, 1, "step 8").outcome == "refused"
+expect update(perfect_run, 1, "tick").outcome == "refused" and update(perfect_run, 1, "d").score == perfect_run.score
+
+# Finishing every note only "good" is under the accuracy bar: a loss
+# with groove to spare.
+good_run : Model
+good_run = autoplay(seed0, 420, |_i| 2, |_i| Bool.False)
+expect count_marks(good_run, 2) == 26 and accuracy(good_run) == 33 and groove(good_run) == 100
+expect failed(good_run) and !cleared(good_run) and over(good_run)
+
+# Restart/rematch preserve the seed; next advances it; seed picks one
+# and reset then preserves that choice.
+expect update(idle_run, 1, "Rematch").seed == 0 and update(idle_run, 1, "Rematch").ticks == 0
+expect update(idle_run, 1, "Next").seed == 1 and update(idle_run, 1, "Next").ticks == 0
+expect update(seed0, 1, "seed 42").seed == 42 and List.len(update(seed0, 1, "seed 42").notes) == 30
+expect update(update(seed0, 1, "seed 42"), 1, "reset").seed == 42
+
+# Every button label works verbatim, capitals and all.
+expect (update(update(seed0, 1, "step 32"), 1, "D")).last == "perfect"
+expect (update(update(seed0, 1, "step 32"), 1, "F")).outcome == "stray"
+expect (update(update(seed0, 1, "step 32"), 1, "J")).outcome == "stray"
+expect (update(update(seed0, 1, "step 32"), 1, "K")).outcome == "stray"
+expect update(seed0, 1, "Tick").ticks == 1 and update(seed0, 1, "Step 8").ticks == 8
+expect update(seed0, 1, "Hint").outcome == "hint_refused" and update(seed0, 1, "Help").outcome == "help"
+expect update(update(seed0, 1, "step 8"), 1, "Reset").ticks == 0
+
+# Case-insensitive word aliases all drive the same canonical commands.
+expect canonical("  Tap   1 ") == "tap 1" and canonical("D") == "d"
+expect (update(update(seed0, 1, "step 32"), 1, "TAP 1")).last == "perfect"
+expect (update(update(seed0, 1, "step 32"), 1, "Lane 1")).last == "perfect"
+expect (update(update(seed0, 1, "step 32"), 1, "hit d")).last == "perfect"
+expect update(seed0, 1, "WAIT").ticks == 1 and update(seed0, 1, "step").ticks == 8
+expect update(update(seed0, 1, "step 8"), 1, "Retry").ticks == 0
+expect update(update(seed0, 1, "step 8"), 1, "Again").ticks == 0
+expect update(seed0, 1, "New").seed == 1
+expect update(seed0, 0, "{\"v\":1,\"kind\":\"Tick\"}").ticks == 1
+
+# A capitalized word is refused whole, never decomposed into lane keys,
+# and invalid input is a visible notice that changes nothing.
+expect update(seed0, 1, "Dance").outcome == "refused" and update(seed0, 1, "Dance").ticks == 0
+expect update(seed0, 1, "Dance").marks == seed0.marks and update(seed0, 1, "dfjk").outcome == "refused"
+expect Str.contains(view(update(seed0, 1, "Dance")), "ERROR:")
+expect update(seed0, 1, "step 1001").outcome == "refused" and update(seed0, 1, "step x").outcome == "refused"
+expect update(seed0, 1, "step 8 now").outcome == "refused" and update(seed0, 1, "").outcome == "refused"
+expect update(seed0, 1, "seed x").outcome == "refused" and update(seed0, 1, "seed x").seed == 0
+expect Str.contains(view(update(seed0, 1, "help")), "Commands:")
+
+# Mashing every lane on the beat nets nothing after stray costs.
+expect {
+    mashed = update(update(update(update(update(seed0, 1, "step 32"), 1, "d"), 1, "f"), 1, "j"), 1, "k")
+    mashed.score == 0 and mashed.combo == 0 and count_marks(mashed, 1) == 1
+}
+
+# A hint costs points, spends no tick, and names the next note.
+expect {
+    hinted = update(update(update(seed0, 1, "step 32"), 1, "d"), 1, "hint")
+    hinted.score == 275 and hinted.ticks == 32 and Str.contains(view(hinted), "next note lane D in 24 ticks")
+}
+expect update(update(update(update(seed0, 1, "step 32"), 1, "d"), 1, "hint"), 1, "hint").score == 250
+
+# Escalation: tighter window and heavier miss drain late, faster tempo.
+expect window_for({ lane: 0, at: 32 }) == 3 and window_for({ lane: 0, at: 288 }) == 2
+expect miss_penalty({ lane: 0, at: 32 }) == 12 and miss_penalty({ lane: 0, at: 160 }) == 16 and miss_penalty({ lane: 0, at: 288 }) == 20
+expect tempo_ms(seed0) == 50 and tempo_ms({ ..seed0, ticks: 160 }) == 42 and tempo_ms({ ..seed0, ticks: 288 }) == 35
+expect Str.contains(wants(seed0), "time.tick:50") and Str.contains(wants({ ..seed0, ticks: 288 }), "time.tick:35")
+
+# Low groove is a visible danger state before it is a loss.
+expect {
+    danger_model = { ..seed0, marks: List.concat([3, 3, 3, 3, 3, 3], List.repeat(0, 20)) }
+    groove(danger_model) <= 30 and groove(danger_model) > 0 and Str.contains(view(danger_model), "DANGER:")
+}
+
+# Snapshots: a failed song restores as failed, and a legacy-format
+# snapshot restores exactly as before.
+expect restore(snapshot(idle_run)) == { ..idle_run, outcome: "", last: "" }
+expect failed(restore(snapshot(idle_run)))
+expect restore("rhythm-lanes v1 0 36 0 0 0 30000000000000000000000000").ticks == 36
+expect count_marks(restore("rhythm-lanes v1 0 36 0 0 0 30000000000000000000000000"), 3) == 1
+
+# --- exploit regressions ---------------------------------------------------
+# Win to completion through the public commands alone (lane keys and
+# tick), not the internal tap/tick helpers.
+autoplay_commands : Model, U64 -> Model
+autoplay_commands = |model, length| List.fold(RocList.indices(length), model, |m, _t| {
+    tapped = List.fold(RocList.indices(List.len(m.notes)), m, |acc, i| {
+        note = List.get(acc.notes, i) ?? { lane: 0, at: 0 }
+        if (List.get(acc.marks, i) ?? 1) == 0 and note.at == acc.ticks { update(acc, 1, List.get(lane_keys, note.lane) ?? "d") } else { acc }
+    })
+    update(tapped, 1, "tick")
+})
+
+expect cleared(autoplay_commands(seed0, 420)) and autoplay_commands(seed0, 420).score == 17550
+expect grade(good_run) == "F" and grade(idle_run) == "F"
+expect grade({ ..seed0, marks: List.concat([1, 1, 3, 3, 3], List.repeat(0, 21)) }) == "D"
+
+# Buttons are state-aware: no dead lane/clock/hint buttons once over,
+# and every advertised label still works verbatim in that state.
+expect Str.contains(view(idle_run), "Buttons: [Rematch] [Next] [Help]")
+expect !Str.contains(view(idle_run), "[Tick]") and !Str.contains(view(perfect_run), "[Hint]")
+expect update(idle_run, 1, "Rematch").ticks == 0 and update(idle_run, 1, "Next").seed == 1
+expect Str.contains(view(seed0), "left 26") and Str.contains(view(seed0), "accuracy --") and Str.contains(view(seed0), "section 1/3")
+expect Str.contains(records(idle_run), "\"grade\":\"F\"") and Str.contains(records(seed0), "\"remaining\":26")
+
+# A hint the score cannot pay is an ERROR with zero state change and
+# no oracle leak; exactly the cost pays, one point less refuses.
+expect update(seed0, 1, "hint").outcome == "hint_refused" and update(seed0, 1, "hint").score == 0
+expect update(seed0, 1, "hint").ticks == 0 and update(seed0, 1, "hint").marks == seed0.marks
+expect Str.contains(view(update(seed0, 1, "hint")), "ERROR:") and !Str.contains(view(update(seed0, 1, "hint")), "next note lane")
+expect update({ ..seed0, score: 25 }, 1, "hint").score == 0 and update({ ..seed0, score: 25 }, 1, "hint").outcome == "hint"
+expect update({ ..seed0, score: 24 }, 1, "hint").outcome == "hint_refused" and update({ ..seed0, score: 24 }, 1, "hint").score == 24
+
+# Forged snapshots: future perfects, inflated score and inflated best
+# all restore a fresh game; the reachable ceiling itself restores.
+expect restore("rhythm-lanes v1 0 0 0 0 0 11111111111111111111111111") == init(0)
+expect restore("rhythm-lanes v1 0 32 1200 1 1 10000000000000000000000000") == init(0)
+expect restore("rhythm-lanes v1 0 32 300 1 2 10000000000000000000000000") == init(0)
+expect restore("rhythm-lanes v1 0 32 300 1 1 10000000000000000000000000").score == 300
+expect max_score_for([1, 1, 3, 1]) == 930 and longest_run([1, 2, 3, 1]) == 2 and trailing_run([1, 2, 3, 1]) == 1
+
+# Seed extremes: next wraps instead of overflowing, a 20-digit seed
+# is legal, and one past the U64 ceiling is refused whole.
+expect update(init(18446744073709551615), 1, "next").seed == 0
+expect update(seed0, 1, "seed 18446744073709551615").seed == 18446744073709551615
+expect update(seed0, 1, "seed 18446744073709551616").outcome == "refused" and update(seed0, 1, "seed 18446744073709551616").seed == 0
+expect restore(snapshot(init(18446744073709551615))).seed == 18446744073709551615
+
+# Miss/stray notices belong to the command that caused them and clear
+# on the next command instead of going stale.
+expect update(seed0, 1, "step 36").outcome == "miss" and Str.contains(view(update(seed0, 1, "step 36")), "NOTICE: miss")
+expect !Str.contains(view(update(update(seed0, 1, "step 36"), 1, "tick")), "NOTICE: miss")
+expect {
+    strayed = update(update(update(seed0, 1, "step 32"), 1, "d"), 1, "f")
+    Str.contains(view(strayed), "NOTICE: stray") and !Str.contains(view(update(strayed, 1, "tick")), "NOTICE: stray")
+}
+
+## The world host checkpoints only when a restored probe publishes the same
+## records, and the records carry `outcome`, `last`, so the program's snapshot
+## keeps them on marker lines after the app's own snapshot, which is unchanged.
+outcome_marker : Str
+outcome_marker = "\n#outcome "
+
+last_marker : Str
+last_marker = "\n#last "
+
+kept_snapshot : Model -> Str
+kept_snapshot = |model| Str.concat(Str.concat(Str.concat(Str.concat(snapshot(model), outcome_marker), model.outcome), last_marker), model.last)
+
+kept_restore : Str -> Model
+kept_restore = |text| {
+    rest0 = text
+    split0 = Str.split_on(rest0, last_marker)
+    rest1 = List.first(split0) ?? ""
+    last_value = List.last(split0) ?? ""
+    split1 = Str.split_on(rest1, outcome_marker)
+    rest2 = List.first(split1) ?? ""
+    outcome_value = List.last(split1) ?? ""
+    restored = restore(rest2)
+    # The marker values are validated too: only outcomes/lasts play can
+    # produce, consistent with the restored song — otherwise a forged
+    # "#outcome hint" would print a hint nobody paid for.
+    known_outcome = List.any(["", "reset", "next", "seed", "help", "hint", "hint_refused", "refused", "stray", "miss", "perfect", "early", "late", "ticked", "won", "failed"], |known| known == outcome_value)
+    known_last = List.any(["", "perfect", "early", "late", "miss", "stray"], |known| known == last_value)
+    consistent = (outcome_value != "won" or cleared(restored)) and (outcome_value != "failed" or failed(restored)) and (outcome_value != "hint" or !over(restored)) and (outcome_value != "hint_refused" or !over(restored))
+    if List.len(split0) == 2 and List.len(split1) == 2 and snapshot(restored) == rest2 and known_outcome and known_last and consistent {
+        { ..restored, last: last_value, outcome: outcome_value }
+    } else {
+        restore(text)
+    }
+}
+
+# Checkpoint markers round-trip real states and reject forged ones:
+# a claimed win on a fresh chart, or an outcome play cannot produce.
+expect kept_restore(kept_snapshot(midway)) == midway
+expect kept_restore(kept_snapshot({ ..perfect_run, outcome: "won", last: "perfect" })) == { ..perfect_run, outcome: "won", last: "perfect" }
+expect kept_restore(Str.concat(snapshot(seed0), "\n#outcome won\n#last perfect")) == init(0)
+expect kept_restore(Str.concat(snapshot(seed0), "\n#outcome jackpot\n#last perfect")) == init(0)

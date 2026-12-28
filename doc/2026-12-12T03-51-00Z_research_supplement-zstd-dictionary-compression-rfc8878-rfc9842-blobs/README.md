@@ -52,7 +52,7 @@ Primary references:
 3. **Never Mix Cross-Tenant Secrets in Shared Dictionaries**: Train dictionaries strictly
    on public schemas or single-tenant corpora, and never compress secret tokens alongside
    untrusted user input in the same dictionary-compressed frame.
-| Standard | Scope | Key Wire-Format Elements | Operational Benefit |
-| --- | --- | --- | --- |
-| **RFC 8878** (`application/zstd`) | Core Zstandard compression format | Independent Zstandard frames + skippable metadata frames; `Window_Descriptor`, `Frame_Content_Size`, optional `Dictionary_ID` (little-endian) | Concatenated frames decompress independently; decoder knows minimum memory window up front |
-| **RFC 9842** (Compression Dictionary Transport) | HTTP dictionary-compressed transport (`dcz`) | 40-byte header: 8-byte fixed magic (`0x5e 0x2a 0x4d 0x18 0x20 0x00 0x00 0x00`) + 32-byte SHA-256 hash of external dictionary | Enables cross-version delta compression over HTTP with cryptographically pinned dictionaries |
+   | Standard | Scope | Key Wire-Format Elements | Operational Benefit |
+   | --- | --- | --- | --- |
+   | **RFC 8878** (`application/zstd`) | Core Zstandard compression format | Independent Zstandard frames + skippable metadata frames; `Window_Descriptor`, `Frame_Content_Size`, optional `Dictionary_ID` (little-endian) | Concatenated frames decompress independently; decoder knows minimum memory window up front |
+   | **RFC 9842** (Compression Dictionary Transport) | HTTP dictionary-compressed transport (`dcz`) | 40-byte header: 8-byte fixed magic (`0x5e 0x2a 0x4d 0x18 0x20 0x00 0x00 0x00`) + 32-byte SHA-256 hash of external dictionary | Enables cross-version delta compression over HTTP with cryptographically pinned dictionaries |

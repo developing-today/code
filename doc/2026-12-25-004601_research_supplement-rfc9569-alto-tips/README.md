@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9569 - The ALTO Transport Information Publication Service (TIPS)
 
 - **Batch / Track**: `21513-b655` / Track F (`F865-F867`)
-- **Primary Source**: IETF RFC 9569, *The Application-Layer Traffic Optimization (ALTO) Transport Information Publication Service (TIPS)* (Proposed Standard, ALTO Working Group, K. Gao, R. Schott, Y. R. Yang, September 2024)
+- **Primary Source**: IETF RFC 9569, _The Application-Layer Traffic Optimization (ALTO) Transport Information Publication Service (TIPS)_ (Proposed Standard, ALTO Working Group, K. Gao, R. Schott, Y. R. Yang, September 2024)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9569/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

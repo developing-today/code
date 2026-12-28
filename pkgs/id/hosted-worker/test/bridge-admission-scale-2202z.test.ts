@@ -26,45 +26,54 @@ test("parseB02SnapshotWire enforces byte cap, TTL cap, and duplicate record_id r
   const oversize = new Uint8Array(B02_SNAPSHOT_MAX_BYTES + 1).fill(0x20);
   assert.throws(
     () => parseB02SnapshotWire(oversize),
-    (err: unknown) => err instanceof FailClosed && err.status === 413 && err.code === "bridge_revocation_snapshot_too_large",
+    (err: unknown) =>
+      err instanceof FailClosed && err.status === 413 && err.code === "bridge_revocation_snapshot_too_large",
   );
 
   const badTtl = new TextEncoder().encode(
     JSON.stringify({
+      version: 1,
       binding_id: "tenant-scale",
       sequence: 1,
-      issued_at: 10_000,
-      expires_at: 10_000 + B02_SNAPSHOT_MAX_TTL_MS + 1,
+      issued_at_ms: 10_000,
+      expires_at_ms: 10_000 + B02_SNAPSHOT_MAX_TTL_MS + 1,
       records: [],
     }),
   );
   assert.throws(
     () => parseB02SnapshotWire(badTtl),
-    (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation_snapshot",
+    // The header check, not the version gate: the payload is a
+    // well-formed version 1 snapshot whose validity is one ms too long.
+    (err: unknown) =>
+      err instanceof FailClosed &&
+      err.status === 400 &&
+      err.code === "invalid_bridge_revocation_snapshot" &&
+      err.message.includes("header is malformed"),
   );
 
   const dupRecords = new TextEncoder().encode(
     JSON.stringify({
+      version: 1,
       binding_id: "tenant-scale",
       sequence: 1,
-      issued_at: 10_000,
-      expires_at: 20_000,
+      issued_at_ms: 10_000,
+      expires_at_ms: 20_000,
       records: [
         {
           record_id: "dup-1",
           subject: { kind: "key", value: "k1" },
-          effective_from: 10_000,
-          effective_until: null,
+          effective_from_ms: 10_000,
+          effective_until_ms: null,
           reason: "key_compromise",
-          recorded_at: 10_000,
+          recorded_at_ms: 10_000,
         },
         {
           record_id: "dup-1",
           subject: { kind: "key", value: "k2" },
-          effective_from: 10_000,
-          effective_until: null,
+          effective_from_ms: 10_000,
+          effective_until_ms: null,
           reason: "key_compromise",
-          recorded_at: 10_000,
+          recorded_at_ms: 10_000,
         },
       ],
     }),

@@ -77,7 +77,7 @@ async function signingKey(kid) {
   }
 }
 
-export async function verifyGoogle(credential,clientId,nonce,androidClientId) {
+export async function verifyGoogleClaims(credential,clientId,nonce,androidClientId) {
   requireValid(validClientId(clientId) && typeof credential === "string" && credential.length <= 16384);
   requireValid(typeof nonce === "string" && /^[A-Za-z0-9_-]{16,256}$/.test(nonce));
   const parts = credential.split(".");
@@ -104,5 +104,11 @@ export async function verifyGoogle(credential,clientId,nonce,androidClientId) {
   requireValid(Number.isSafeInteger(c.exp) && Number.isSafeInteger(c.iat) &&
     c.iat > 0 && c.iat <= now+60 && c.exp > now && c.exp > c.iat,"google_time");
   requireValid(c.nbf === undefined || (Number.isSafeInteger(c.nbf) && c.nbf <= now),"google_time");
-  return c.sub;
+  const email = c.email_verified === true && typeof c.email === "string" && c.email.length <= 320
+    ? c.email.trim().toLowerCase() : null;
+  return { sub: c.sub, email };
+}
+
+export async function verifyGoogle(credential,clientId,nonce,androidClientId) {
+  return (await verifyGoogleClaims(credential,clientId,nonce,androidClientId)).sub;
 }

@@ -42,8 +42,8 @@ WHERE backend_type = 'io worker';
 - PostgreSQL 18 Async I/O (`io_method` and `pg_aios`): https://chat2db.ai/resources/blog/postgres-18-async-io
 - pganalyze -- Waiting for Postgres 18: Accelerating Disk Reads with Asynchronous I/O: https://pganalyze.com/blog/postgres-18-async-io
 - Aiven -- Exploring Why PostgreSQL 18 Put Asynchronous I/O in Your Database: https://aiven.io/blog/exploring-why-postgresql-18-put-asynchronous-io-in-your-database
-| `io_method` | Mechanism | Availability & Trade-Offs |
-| --- | --- | --- |
-| `worker` (default) | Backends enqueue read requests in shared memory; a pool of dedicated `io worker` background processes performs reads into `shared_buffers`. | Portable across all supported OS platforms; pool size tuned via `io_workers` (`sighup`, default `3`). |
-| `io_uring` | Submits reads directly to the Linux kernel via shared `io_uring` submission/completion rings without hopping through I/O worker processes. | Linux only; requires `--with-liburing` build and a kernel/container policy permitting `io_uring` syscalls. |
-| `sync` | Executes reads synchronously via the new AIO code paths without starting I/O workers. | Baseline for A/B benchmarking and fallback if AIO issues are suspected. |
+  | `io_method` | Mechanism | Availability & Trade-Offs |
+  | --- | --- | --- |
+  | `worker` (default) | Backends enqueue read requests in shared memory; a pool of dedicated `io worker` background processes performs reads into `shared_buffers`. | Portable across all supported OS platforms; pool size tuned via `io_workers` (`sighup`, default `3`). |
+  | `io_uring` | Submits reads directly to the Linux kernel via shared `io_uring` submission/completion rings without hopping through I/O worker processes. | Linux only; requires `--with-liburing` build and a kernel/container policy permitting `io_uring` syscalls. |
+  | `sync` | Executes reads synchronously via the new AIO code paths without starting I/O workers. | Baseline for A/B benchmarking and fallback if AIO issues are suspected. |

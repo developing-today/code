@@ -7,6 +7,22 @@ Equipment := {}.{
     Row := { slot : Slot, occupant : Occupant, alternatives : List(Gear) }.{}
     Failure := [TooManyRows, BadText, DuplicateSlot, DuplicateGear, InvalidAssignment].{}
 
+    ## Maximum equipment slots (and assignments) accepted by project.
+    max_slots : U64
+    max_slots = 12
+
+    ## Maximum inventory gear items accepted by project.
+    max_inventory : U64
+    max_inventory = 48
+
+    ## Maximum UTF-8 byte length for slot and gear IDs.
+    max_id_bytes : U64
+    max_id_bytes = 48
+
+    ## Maximum UTF-8 byte length for slot and gear labels.
+    max_label_bytes : U64
+    max_label_bytes = 160
+
     ## Preserve the supplied slot and gear order. Reject stale assignments
     ## or a gear item supplied for a different slot rather than masking it.
     project : List(Slot), List(Gear), List(Assignment) -> Try(List(Row), Failure)

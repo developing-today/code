@@ -35,11 +35,11 @@ On **August 3, 2026**, Turso Cloud introduced an early preview of **SQLite Concu
 
 ### 2026 Breakthrough: Row-Level MVCC Concurrent Writes (`BEGIN CONCURRENT`)
 
-| Concurrency Model | Lock Granularity | False Conflicts (Unrelated Rows on Same Page) | Behavior on Conflict |
-| :--- | :--- | :--- | :--- |
-| **Classic SQLite WAL (`BEGIN`)** | Database-wide single writer | N/A (all concurrent writers serialized) | Immediate `SQLITE_BUSY` / backoff-retry queue |
-| **Upstream SQLite `BEGIN CONCURRENT` Branch** | **Page-level** optimistic validation | Yes — two writers touching distinct rows on the same 4 KB B-tree page conflict | Commit-time rollback & retry |
-| **Turso Rust Engine (`--tursodb`, Aug 2026)** | **Row-level MVCC** over B-tree storage | **Eliminated** — unrelated rows sharing a page commit concurrently | Only genuine same-row write conflicts roll back & retry |
+| Concurrency Model                             | Lock Granularity                       | False Conflicts (Unrelated Rows on Same Page)                                  | Behavior on Conflict                                    |
+| :-------------------------------------------- | :------------------------------------- | :----------------------------------------------------------------------------- | :------------------------------------------------------ |
+| **Classic SQLite WAL (`BEGIN`)**              | Database-wide single writer            | N/A (all concurrent writers serialized)                                        | Immediate `SQLITE_BUSY` / backoff-retry queue           |
+| **Upstream SQLite `BEGIN CONCURRENT` Branch** | **Page-level** optimistic validation   | Yes — two writers touching distinct rows on the same 4 KB B-tree page conflict | Commit-time rollback & retry                            |
+| **Turso Rust Engine (`--tursodb`, Aug 2026)** | **Row-level MVCC** over B-tree storage | **Eliminated** — unrelated rows sharing a page commit concurrently             | Only genuine same-row write conflicts roll back & retry |
 
 - **API Activation:** Enabled via `turso db create --tursodb <name>` and `BEGIN CONCURRENT` (TypeScript `@tursodatabase/serverless` `conn.transactionAsync` `.concurrent` variant, or Rust `conn.set_transaction_behavior(TransactionBehavior::Concurrent)`).
 
@@ -58,8 +58,8 @@ On **August 3, 2026**, Turso Cloud introduced an early preview of **SQLite Concu
 
 ## 5. Primary Sources
 
-- Turso Blog, *SQLite Concurrent Writes Are Here: Early Preview on Turso Cloud* (2026-08-03): https://turso.tech/blog/concurrent-writes-on-turso-cloud
-- DEV Community, *Distributed SQLite: Why LibSQL and Turso are the New Standard in 2026* (2026-01-31): https://dev.to/dataformathub/distributed-sqlite-why-libsql-and-turso-are-the-new-standard-in-2026-58fk
+- Turso Blog, _SQLite Concurrent Writes Are Here: Early Preview on Turso Cloud_ (2026-08-03): https://turso.tech/blog/concurrent-writes-on-turso-cloud
+- DEV Community, _Distributed SQLite: Why LibSQL and Turso are the New Standard in 2026_ (2026-01-31): https://dev.to/dataformathub/distributed-sqlite-why-libsql-and-turso-are-the-new-standard-in-2026-58fk
 - Related catalog entries: [Turso & libSQL](../software-tools/turso-libsql.md), [Cloudflare `workerd`](../software-tools/cloudflare-workerd.md), [Declarative Cloudflare & Turso Deploy](../crosscutting/declarative-cf-turso-deploy.md)
 
 ## Change log

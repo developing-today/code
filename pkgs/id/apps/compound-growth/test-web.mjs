@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
+// A snapshot ends with the panel status line; the body is the app state.
+const snapshotBody = (text) => text.split("\n#status ")[0];
 const file = new URL("./web/compound-growth-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
 const money = c => "$" + (c / 100n).toLocaleString("en-US") + "." + String(c % 100n).padStart(2, "0");
@@ -36,7 +38,7 @@ for (const principal of [0n, 1n, 100000n, 1000000n, 99999999n]) {
         const lines = app.records().lines;
         assert.equal(lines[0], money(final) + " after " + years + (years === 1n ? " year" : " years"), command);
         assert.deepEqual(lines.slice(3), got.map((c, i) => "Year " + (i + 1) + ": " + money(c)), command);
-        assert.equal(app.snapshot(), command);
+        assert.equal(snapshotBody(app.snapshot()), command);
         app.update(1, "reset");
         app.restore(command);
         assert.deepEqual(app.records().lines, lines, command);

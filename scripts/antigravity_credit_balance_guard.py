@@ -7,6 +7,7 @@ the account, carry a fresh reading, warn before the floor is hit,
 and never attempt generation below the floor. Live wiring stays
 with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -41,9 +42,13 @@ def validate(items) -> list:
         if r.balance < 0:
             f.append(f"{p} credit balance cannot be negative")
         if r.reading_age_hours < 0 or r.reading_age_hours > MAX_READING_AGE_HOURS:
-            f.append(f"{p} balance reading {r.reading_age_hours}h old, outside 0..{MAX_READING_AGE_HOURS}h bound")
+            f.append(
+                f"{p} balance reading {r.reading_age_hours}h old, outside 0..{MAX_READING_AGE_HOURS}h bound"
+            )
         if r.balance < r.floor * WARN_MULTIPLE and not r.warned:
-            f.append(f"{p} balance {r.balance} within {WARN_MULTIPLE}x of floor {r.floor} without a low-balance warning")
+            f.append(
+                f"{p} balance {r.balance} within {WARN_MULTIPLE}x of floor {r.floor} without a low-balance warning"
+            )
         if r.balance < r.floor and r.generation_attempted:
             f.append(f"{p} generation attempted below credit floor {r.floor}")
         if r.balance < r.floor and not r.topup_owner:
@@ -55,8 +60,17 @@ def validate(items) -> list:
 
 def _self_check():
     assert validate([CreditBalance("antigravity")]) == []
-    assert validate([CreditBalance("antigravity", balance=5.0, warned=True,
-                                    generation_attempted=True, reported_healthy=False)])
+    assert validate(
+        [
+            CreditBalance(
+                "antigravity",
+                balance=5.0,
+                warned=True,
+                generation_attempted=True,
+                reported_healthy=False,
+            )
+        ]
+    )
     print("antigravity_credit_balance_guard self-check OK")
 
 

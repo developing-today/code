@@ -2,7 +2,7 @@
 
 - **Batch**: `21513-b660` (`offset-producer-seat`)
 - **Track / Cells**: Track B (`B874-B876`)
-- **Primary Source**: IETF RFC 9626, *Video Frame Marking RTP Header Extension* (M. Zanaty, E. Berger, S. Nandakumar, Experimental, March 2025) -- https://www.rfc-editor.org/info/rfc9626/
+- **Primary Source**: IETF RFC 9626, _Video Frame Marking RTP Header Extension_ (M. Zanaty, E. Berger, S. Nandakumar, Experimental, March 2025) -- https://www.rfc-editor.org/info/rfc9626/
 - **Tracking**: Refs #21513, Refs #18437, Refs #20785
 
 ## 1. Executive Summary

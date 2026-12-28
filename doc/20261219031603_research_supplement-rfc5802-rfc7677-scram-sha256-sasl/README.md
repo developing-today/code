@@ -40,5 +40,5 @@ RFC 7677 registers `SCRAM-SHA-256` and `SCRAM-SHA-256-PLUS` using identical RFC 
 
 - Always prefer `SCRAM-SHA-256-PLUS` over TLS with channel binding enabled to prevent credential-relay and MITM attacks.
 - Enforce a minimum iteration count `i` on both client and server and verify `ServerSignature` (`v`) before trusting the authenticated session.
-  - IETF RFC 5802, *Salted Challenge Response Authentication Mechanism (SCRAM) SASL and GSS-API Mechanisms*, C. Newman, A. Menon-Sen, A. Melnikov, N. Williams (July 2010): https://www.rfc-editor.org/info/rfc5802/
-  - IETF RFC 7677, *SCRAM-SHA-256 and SCRAM-SHA-256-PLUS Simple Authentication and Security Layer (SASL) Mechanisms*, T. Hansen (November 2015): https://www.rfc-editor.org/info/rfc7677/
+  - IETF RFC 5802, _Salted Challenge Response Authentication Mechanism (SCRAM) SASL and GSS-API Mechanisms_, C. Newman, A. Menon-Sen, A. Melnikov, N. Williams (July 2010): https://www.rfc-editor.org/info/rfc5802/
+  - IETF RFC 7677, _SCRAM-SHA-256 and SCRAM-SHA-256-PLUS Simple Authentication and Security Layer (SASL) Mechanisms_, T. Hansen (November 2015): https://www.rfc-editor.org/info/rfc7677/

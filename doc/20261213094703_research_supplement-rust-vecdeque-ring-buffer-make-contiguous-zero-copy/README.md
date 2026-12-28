@@ -38,7 +38,7 @@ When an API requires a single contiguous `&mut [T]` slice (for example, sorting 
 ## 5. Sources
 
 - [VecDeque in std::collections::vec_deque -- Rust Documentation](https://doc.rust-lang.org/std/collections/vec_deque/struct.VecDeque.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| `O(n)` quadratic latency in FIFO queues | Using `Vec::remove(0)` instead of `VecDeque::pop_front` | Use `VecDeque` (`push_back` / `pop_front`) for all FIFO queues and sliding windows |
-| Retained peak memory after bursty queue drains | `VecDeque` does not automatically shrink its backing ring buffer after `pop_front` | Call `shrink_to` / `shrink_to_fit` explicitly after draining large transient bursts if memory footprint is bounded |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | `O(n)` quadratic latency in FIFO queues | Using `Vec::remove(0)` instead of `VecDeque::pop_front` | Use `VecDeque` (`push_back` / `pop_front`) for all FIFO queues and sliding windows |
+  | Retained peak memory after bursty queue drains | `VecDeque` does not automatically shrink its backing ring buffer after `pop_front` | Call `shrink_to` / `shrink_to_fit` explicitly after draining large transient bursts if memory footprint is bounded |

@@ -61,16 +61,26 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n]) {
   assert.deepEqual(initial, twin.records(), "same seed must produce the same deal");
   assert.equal(initial.app_id, "hitori");
   assert.equal(initial.won, false);
+  assert.equal(initial.lost, false);
+  assert.equal(initial.grade, "-");
+  assert.ok(initial.budget >= 40 && initial.moves_left === initial.budget);
+  assert.ok(game.view().includes("GOAL:") && game.view().includes("DANGER:"));
+  assert.ok(game.view().includes("Buttons: ^ | < | v | > | select 1 1"));
   const n = initial.size;
   assert.ok([5, 6, 7, 8].includes(n));
   assert.ok(initial.duplicates.length > 0, "a fresh deal has repeats to resolve");
   assert.ok(initial.marks.every(row => row === ".".repeat(n)));
   const digits = initial.digits.join("").split("").map(Number);
 
-  for (const bad of ["shade 0 1", `shade ${n + 1} 1`, "clear 1 1", "circle 1", "s", "nonsense", click("primary", n, 0)]) {
-    const before = game.snapshot();
+  // Illegal moves change nothing but the ERROR notice.
+  for (const bad of ["shade 0 1", `shade ${n + 1} 1`, "clear 1 1", "circle 1", "s", "nonsense", "next", "undo", click("primary", n, 0)]) {
+    const before = JSON.parse(game.snapshot());
     game.update(1, bad);
-    assert.equal(game.snapshot(), before, `illegal move changed state: ${bad}`);
+    const after = JSON.parse(game.snapshot());
+    assert.ok(after.notice.startsWith("ERROR:"), `illegal move gave no ERROR: ${bad}`);
+    delete before.notice;
+    delete after.notice;
+    assert.deepEqual(after, before, `illegal move changed core state: ${bad}`);
   }
 
   // Touching shades are flagged, then undone.
@@ -102,9 +112,48 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n]) {
   assert.deepEqual(done.duplicates, []);
   assert.equal(done.connected, true);
   assert.equal(done.app_result.outcome, "won");
-  const after = game.snapshot();
+  assert.ok(["S", "A", "B", "C", "D"].includes(done.grade), `win grade: ${done.grade}`);
+  assert.ok(game.view().includes("Buttons: next"));
+  const after = JSON.parse(game.snapshot());
   game.update(1, click("primary", 0, 0));
-  assert.equal(game.snapshot(), after, "moves after the win are rejected");
+  const rejected = JSON.parse(game.snapshot());
+  assert.ok(rejected.notice.startsWith("ERROR:"));
+  delete after.notice;
+  delete rejected.notice;
+  assert.deepEqual(rejected, after, "moves after the win are rejected");
   played += 1;
 }
-console.log(`Hitori web WASM solved and won ${played} seeded deals from the digits alone`);
+// Hint cap: three hints land, the fourth is refused with an ERROR.
+{
+  const game = await WebWasmApp.instantiate(bytes, 0n);
+  for (let k = 0; k < 3; k++) game.update(1, "hint");
+  assert.equal(game.records().hints_used, 3);
+  game.update(1, "hint");
+  assert.equal(game.records().hints_used, 3);
+  assert.ok(game.records().notice.startsWith("ERROR:"));
+  // Reset keeps cumulative hints and adds an attempt (no score farming).
+  const freshScore = (await WebWasmApp.instantiate(bytes, 0n)).records().score;
+  game.update(1, "reset");
+  assert.equal(game.records().hints, 3);
+  assert.equal(game.records().attempts, 1);
+  assert.ok(game.records().score < freshScore);
+}
+
+// Loss: toggling one cell spends the whole budget and locks the board.
+{
+  const game = await WebWasmApp.instantiate(bytes, 0n);
+  const budget = game.records().budget;
+  for (let k = 0; k < budget + 5; k++) game.update(1, click("primary", 0, 0));
+  const lost = game.records();
+  assert.equal(lost.lost, true);
+  assert.equal(lost.won, false);
+  assert.equal(lost.grade, "F");
+  assert.equal(lost.app_result.outcome, "lost");
+  assert.ok(game.view().includes("LOST") && game.view().includes("Buttons: next"));
+  game.update(1, "undo");
+  assert.ok(game.records().notice.startsWith("ERROR:"), "undo cannot reopen a loss");
+  game.update(1, "next");
+  assert.equal(game.records().seed, 1);
+  assert.equal(game.records().lost, false);
+}
+console.log(`Hitori web WASM solved and won ${played} seeded deals from the digits alone, plus hint-cap and loss paths`);

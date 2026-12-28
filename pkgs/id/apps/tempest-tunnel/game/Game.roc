@@ -69,10 +69,64 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-## The campaign is five webs; winning offers a continue into endless
-## webs (shapes keep cycling, spawn tables keep growing), bounded only
-## by this sanity cap for snapshot validation.
-max_waves : U64
+is_left_cmd : Str -> Bool
+is_left_cmd = |cmd|
+    cmd == "a" or cmd == "A" or cmd == "j" or cmd == "J"
+    or cmd == "left" or cmd == "Left" or cmd == "LEFT" or cmd == "move left"
+
+is_right_cmd : Str -> Bool
+is_right_cmd = |cmd|
+    cmd == "d" or cmd == "D" or cmd == "l" or cmd == "L"
+    or cmd == "right" or cmd == "Right" or cmd == "RIGHT" or cmd == "move right"
+
+is_fire_cmd : Str -> Bool
+is_fire_cmd = |cmd|
+    cmd == "x" or cmd == "X" or cmd == "f" or cmd == "F"
+    or cmd == "fire" or cmd == "Fire" or cmd == "FIRE" or cmd == "shoot" or cmd == "SHOOT"
+
+is_zap_cmd : Str -> Bool
+is_zap_cmd = |cmd|
+    cmd == "z" or cmd == "Z" or cmd == "zap" or cmd == "Zap" or cmd == "ZAP"
+    or cmd == "zapper" or cmd == "ZAPPER"
+
+is_pause_cmd : Str -> Bool
+is_pause_cmd = |cmd|
+    cmd == "p" or cmd == "P" or cmd == "pause" or cmd == "Pause" or cmd == "PAUSE"
+
+is_tick_cmd : Str -> Bool
+is_tick_cmd = |cmd|
+    cmd == "tick" or cmd == "Tick" or cmd == "TICK" or cmd == "wait" or cmd == "WAIT"
+    or cmd == "." or cmd == "advance" or cmd == "go"
+
+is_reset_cmd : Str -> Bool
+is_reset_cmd = |cmd|
+    cmd == "reset" or cmd == "Reset" or cmd == "RESET" or cmd == "restart" or cmd == "RESTART"
+
+is_rematch_cmd : Str -> Bool
+is_rematch_cmd = |cmd|
+    cmd == "r" or cmd == "R" or cmd == "rematch" or cmd == "Rematch" or cmd == "REMATCH"
+
+is_next_cmd : Str -> Bool
+is_next_cmd = |cmd|
+    cmd == "n" or cmd == "N" or cmd == "next" or cmd == "Next" or cmd == "NEXT"
+
+is_continue_cmd : Str -> Bool
+is_continue_cmd = |cmd|
+    cmd == "c" or cmd == "C" or cmd == "continue" or cmd == "Continue" or cmd == "CONTINUE"
+
+is_help_cmd : Str -> Bool
+is_help_cmd = |cmd|
+    cmd == "h" or cmd == "H" or cmd == "help" or cmd == "Help" or cmd == "HELP" or cmd == "?"
+
+is_diff_cmd : Str -> Bool
+is_diff_cmd = |cmd|
+    cmd == "v" or cmd == "V" or cmd == "diff" or cmd == "Diff" or cmd == "DIFF"
+    or cmd == "difficulty" or cmd == "DIFFICULTY"
+
+help_notice : Str
+help_notice = "Goal: clear every climber per web, survive the rim. [a]/[d] move, [x] fire, [z] zap, [tick] advances climbers, [p] pause."
+
+        max_waves : U64
 max_waves = 5
 
 max_endless_web : U64
@@ -258,7 +312,9 @@ wants = |_m| "{}"
 
 fire_bolt : Model -> Model
 fire_bolt = |m|
-    if m.phase != "in_progress" or List.len(m.bolts) >= max_bolts {
+    if m.phase == "in_progress" and List.len(m.bolts) >= max_bolts {
+        { ..m, notice: "Bolt rack full (${max_bolts.to_str()} in flight): [tick] to let bolts land before firing again." }
+    } else if m.phase != "in_progress" {
         m
     } else {
         # Check immediate point-blank hit at the rim or depth max_depth - 1
@@ -453,7 +509,7 @@ step_rim_collisions = |m| {
                 ebolts: kept_eb,
                 phase: "lost",
                 milestone: Bool.True,
-                notice: "Claw breached on Web ${m.web.to_str()}! Game over.",
+                notice: "Claw breached on Web ${m.web.to_str()}! Game over. [r]/[n] harder rematch, [reset] same seed/difficulty.",
             }
         } else {
             {
@@ -471,6 +527,7 @@ step_rim_collisions = |m| {
 }
 
 ## Deal the next web (campaign or endless), recharging the zapper.
+
 warp_to : Model, U64, U64 -> Model
 warp_to = |m, next_web, bonus| {
     next_shape = shape_for_web(next_web)
@@ -520,6 +577,7 @@ check_wave_clear = |m|
 
 ## Winning is not the end of the quarter: continue deals web 6 and the
 ## tunnel keeps escalating from there.
+
 continue_run : Model -> Model
 continue_run = |m| warp_to(m, max_waves + 1, 0)
 
@@ -551,47 +609,100 @@ parse_step_n = |s| match U64.from_str(s) {
     _ => 0
 }
 
+reject : Model, Str -> Model
+reject = |m, msg| { ..m, notice: msg }
+
+difficulty_name : U64 -> Str
+difficulty_name = |d|
+    if d == 1 { "EASY" }
+    else if d == 3 { "HARD" }
+    else { "NORMAL" }
+
+rematch_run : Model -> Model
+rematch_run = |m| {
+    seed = if m.seed == 18446744073709551615 { 1 } else { m.seed + 1 }
+    diff = if m.difficulty >= 3 { 3 } else { m.difficulty + 1 }
+    build_model(seed, diff)
+}
+
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = Str.trim(raw)
-    if cmd == "reset" {
+    if is_reset_cmd(cmd) {
         build_model(m.seed, m.difficulty)
-    } else if m.phase == "in_progress" and (cmd == "p" or cmd == "P" or cmd == "pause") {
-        next_paused = !m.paused
-        next_notice = if next_paused { "Paused. Press p/pause to resume." } else { "Resumed." }
-        { ..m, paused: next_paused, notice: next_notice }
-    } else if cmd == "v" or cmd == "diff" {
-        if m.tick == 0 and m.phase == "in_progress" and !m.paused {
+    } else if is_help_cmd(cmd) {
+        reject(m, help_notice)
+    } else if is_continue_cmd(cmd) or is_next_cmd(cmd) {
+        if m.phase == "won" {
+            continue_run(m)
+        } else if m.phase == "lost" and is_next_cmd(cmd) {
+            rematch_run(m)
+        } else if m.phase == "lost" {
+            reject(m, "Run over: [r]/[n] harder rematch (new seed) or [reset] same seed/difficulty.")
+        } else {
+            reject(m, "No next web yet: clear this web first. [x] fire, [tick] advances climbers, [h] help.")
+        }
+    } else if is_rematch_cmd(cmd) {
+        if m.phase == "won" or m.phase == "lost" {
+            rematch_run(m)
+        } else {
+            reject(m, "Rematch unlocks after a win/loss: finish this run, or [reset] same seed/difficulty.")
+        }
+    } else if is_pause_cmd(cmd) {
+        if m.phase != "in_progress" {
+            msg = if m.phase == "won" { "Already won: [c]/[n] endless, [r] harder rematch, [reset] replay." } else { "Run over: [r]/[n] harder rematch (new seed) or [reset] same seed/difficulty." }
+            reject(m, msg)
+        } else {
+            next_paused = !m.paused
+            next_notice = if next_paused { "Paused. [p] resume, [h] help, [reset] restart same seed/difficulty." } else { "Resumed." }
+            { ..m, paused: next_paused, notice: next_notice }
+        }
+    } else if is_diff_cmd(cmd) {
+        if m.paused {
+            reject(m, "Paused: [p] resume or [reset] restart. Difficulty changes need a fresh, unpaused run.")
+        } else if m.tick == 0 and m.phase == "in_progress" {
             nd = if m.difficulty == 2 { 3 } else if m.difficulty == 3 { 1 } else { 2 }
             build_model(m.seed, nd)
         } else {
-            m
+            reject(m, "Difficulty locked once play starts: [reset], then [v] before the first [tick].")
         }
-    } else if m.phase == "won" and (cmd == "c" or cmd == "continue") {
-        continue_run(m)
-    } else if m.phase != "in_progress" or m.paused {
-        m
-    } else if cmd == "a" or cmd == "A" or cmd == "left" or cmd == "j" {
+    } else if m.phase == "won" {
+        reject(m, "Already won: [c]/[n] endless Web 6, [r] harder rematch, [reset] replay, [h] help.")
+    } else if m.phase == "lost" {
+        reject(m, "Run over: [r]/[n] harder rematch (new seed), [reset] same seed/difficulty, [h] help.")
+    } else if m.paused {
+        reject(m, "Paused: [p] resume, [h] help, or [reset] restart. Other commands are frozen.")
+    } else if is_left_cmd(cmd) or is_right_cmd(cmd) {
         shape = shape_for_web(m.web)
-        nl = move_lane(m.lane, -1, shape)
-        { ..m, lane: nl, notice: "Lane ${nl.to_str()}/${lanes_for_shape(shape).to_str()}" }
-    } else if cmd == "d" or cmd == "D" or cmd == "right" or cmd == "l" {
-        shape = shape_for_web(m.web)
-        nl = move_lane(m.lane, 1, shape)
-        { ..m, lane: nl, notice: "Lane ${nl.to_str()}/${lanes_for_shape(shape).to_str()}" }
-    } else if cmd == "x" or cmd == "X" or cmd == "f" or cmd == "fire" {
+        delta : I64
+        delta = if is_left_cmd(cmd) { -1 } else { 1 }
+        nl = move_lane(m.lane, delta, shape)
+        if nl == m.lane {
+            reject(m, "Lane ${nl.to_str()}/${lanes_for_shape(shape).to_str()}: open web ends here, no wrap. Move back or [x] fire.")
+        } else {
+            { ..m, lane: nl, notice: "Lane ${nl.to_str()}/${lanes_for_shape(shape).to_str()}" }
+        }
+    } else if is_fire_cmd(cmd) {
         fire_bolt(m)
-    } else if cmd == "z" or cmd == "Z" or cmd == "zap" or cmd == "zapper" {
-        trigger_zapper(m)
-    } else if cmd == "tick" or cmd == "wait" or cmd == "." {
+    } else if is_zap_cmd(cmd) {
+        if m.zapper == 0 {
+            reject(m, "Zapper EMPTY: it recharges when you clear a web. [x] fire, [tick] advances climbers.")
+        } else if List.is_empty(m.enemies) {
+            reject(m, "No climbers on the web: superzapper saved. [tick] advances the next climbers in.")
+        } else {
+            trigger_zapper(m)
+        }
+    } else if is_tick_cmd(cmd) {
         step_tick(m)
-    } else if Str.starts_with(cmd, "step ") {
+    } else if Str.starts_with(cmd, "step ") or Str.starts_with(cmd, "Step ") or Str.starts_with(cmd, "STEP ") {
         bs = Str.to_utf8(cmd)
         arg = RocText.text_of(List.drop_first(bs, 5))
         n = parse_step_n(Str.trim(arg))
-        if n > 0 { advance_ticks(m, n) } else { m }
+        if n > 0 { advance_ticks(m, n) } else { reject(m, "Bad step count: use step 1 to step 500 (for example [step 5]). Nothing advanced.") }
+    } else if cmd == "" {
+        reject(m, "No command: [a]/[d] move, [x] fire, [tick] advance, [h] help.")
     } else {
-        m
+        reject(m, "Unknown command: [a]/[d] move, [x] fire, [z] zap, [tick] advance, [h] help.")
     }
 }
 
@@ -613,6 +724,99 @@ cell_glyph = |m, lane, depth| {
     }
 }
 
+goal_line : Model -> Str
+goal_line = |m| {
+    left = List.len(m.enemies) + m.remaining
+    if m.phase == "won" {
+        "GOAL: campaign cleared! [c]/[n] endless Web 6, [r] harder rematch, [reset] replay."
+    } else if m.phase == "lost" {
+        "GOAL: run over on Web ${m.web.to_str()} (score ${m.score.to_str()}). [r]/[n] harder rematch, [reset] same setup."
+    } else if m.web > max_waves {
+        "GOAL: endless Web ${m.web.to_str()} - clear ${left.to_str()} climber(s) (${List.len(m.enemies).to_str()} on web, ${m.remaining.to_str()} inbound); extra life every 5th web."
+    } else {
+        "GOAL: clear Web ${m.web.to_str()}/${max_waves.to_str()} - ${left.to_str()} climber(s) left (${List.len(m.enemies).to_str()} on web, ${m.remaining.to_str()} inbound); keep them off your rim lane."
+    }
+}
+
+deepest_enemy : Model -> { lane : U64, depth : U64 }
+deepest_enemy = |m|
+    List.fold(m.enemies, { lane: m.lane, depth: 0 }, |acc, e|
+        if e.depth > acc.depth { { lane: e.lane, depth: e.depth } } else { acc }
+    )
+
+danger_line : Model -> Str
+danger_line = |m| {
+    rim_here = List.any(m.enemies, |e| e.lane == m.lane and e.depth >= max_depth)
+    ebolt_rim_here = List.any(m.ebolts, |eb| eb.lane == m.lane and eb.depth >= max_depth)
+    near_here = List.any(m.enemies, |e| e.lane == m.lane and e.depth + 1 >= max_depth)
+    rim_anywhere = List.any(m.enemies, |e| e.depth >= max_depth)
+    ebolt_near_here = List.any(m.ebolts, |eb| eb.lane == m.lane and eb.depth + 1 >= max_depth)
+    zap_part = if m.zapper > 0 { ", [z] zap" } else { "" }
+    if m.phase == "won" {
+        "DANGER: none - all 5 webs clear."
+    } else if m.phase == "lost" {
+        "DANGER: claw breached; no lives left."
+    } else if m.paused {
+        "DANGER: frozen while paused; climbers cannot advance."
+    } else if rim_here {
+        "DANGER: climber ON THE RIM in your lane ${m.lane.to_str()} - [x] point-blank${zap_part}, or move [a]/[d] before [tick]!"
+    } else if ebolt_rim_here {
+        "DANGER: enemy bolt at the rim in your lane ${m.lane.to_str()} - move [a]/[d] before [tick]!"
+    } else if near_here {
+        "DANGER: climber about to reach the rim in your lane ${m.lane.to_str()} - [x] fire, then [tick], or move away."
+    } else if rim_anywhere {
+        "DANGER: climber stalking the rim (lane ${deepest_enemy(m).lane.to_str()}); do not [tick] into its lane."
+    } else if ebolt_near_here {
+        "DANGER: enemy bolt near the rim in your lane ${m.lane.to_str()} - move [a]/[d] before it lands."
+    } else if m.lives <= 1 {
+        "DANGER: last life - deepest climber depth ${deepest_enemy(m).depth.to_str()}/8, lane ${deepest_enemy(m).lane.to_str()}."
+    } else if List.is_empty(m.enemies) and m.remaining > 0 {
+        "DANGER: ${m.remaining.to_str()} climber(s) still inbound; [tick] to draw them onto the web."
+    } else {
+        "DANGER: no immediate rim threat; deepest climber depth ${deepest_enemy(m).depth.to_str()}/8, lane ${deepest_enemy(m).lane.to_str()}."
+    }
+}
+
+next_line : Model -> Str
+next_line = |m| {
+    aligned = List.any(m.enemies, |e| e.lane == m.lane)
+    if m.phase == "won" {
+        "NEXT: [c]/[n] endless Web 6 (harder spawns), [r] harder rematch, or [reset] replay same setup."
+    } else if m.phase == "lost" {
+        "NEXT: [r]/[n] harder rematch on a new seed, or [reset] retry same seed/difficulty."
+    } else if m.paused {
+        "NEXT: [p] resume when ready; [reset] restarts same seed/difficulty."
+    } else if List.len(m.bolts) >= max_bolts {
+        "NEXT: bolt rack full - [tick] to let bolts land before firing again."
+    } else if aligned {
+        "NEXT: climber in your lane ${m.lane.to_str()} - [x] fire, then [tick] so the bolt travels."
+    } else if m.zapper > 0 and List.len(m.enemies) >= 4 {
+        "NEXT: ${List.len(m.enemies).to_str()} climbers on the web - [z] superzapper clears them all, or line up with [a]/[d] and [x]."
+    } else if List.is_empty(m.enemies) {
+        "NEXT: web clear for now - [tick] to spawn the next climber(s)."
+    } else {
+        "NEXT: line up under lane ${deepest_enemy(m).lane.to_str()} with [a]/[d], [x] fire, [tick] advances climbers${if m.tick == 0 { "; [v] changes difficulty before tick 1" } else { "" }}."
+    }
+}
+
+## Declared button row: every bracket token is a real command in the
+## state that shows it (deck buttons, text box, and terminal all send
+## the same token). Dead-in-this-state controls are omitted, not shown.
+button_row : Model -> Str
+button_row = |m|
+    if m.phase == "won" {
+        "[c] [n] [r] [h] [reset]"
+    } else if m.phase == "lost" {
+        "[r] [n] [h] [reset]"
+    } else if m.paused {
+        "[p] [h] [reset]"
+    } else {
+        fire_part = if List.len(m.bolts) < max_bolts { " [x]" } else { "" }
+        zap_part = if m.zapper > 0 and !List.is_empty(m.enemies) { " [z]" } else { "" }
+        diff_part = if m.tick == 0 { " [v]" } else { "" }
+        "[a] [d]${fire_part}${zap_part} [tick] [step 5] [p]${diff_part} [h] [reset]"
+    }
+
 view : Model -> Str
 view = |m| {
     shape = shape_for_web(m.web)
@@ -620,19 +824,14 @@ view = |m| {
     zap_s = if m.zapper > 0 { "READY" } else { "EMPTY" }
     web_label = if m.web > max_waves { "W${m.web.to_str()} ENDLESS" } else { "W${m.web.to_str()}/${max_waves.to_str()}" }
     paused_tag = if m.paused { "  PAUSED" } else { "" }
-    hdr = "TEMPEST TUNNEL  ${web_label} (${shape_name(shape)})${paused_tag}  SCORE ${m.score.to_str()}  LIVES ${m.lives.to_str()}  ZAP ${zap_s}"
+    hdr = "TEMPEST TUNNEL  ${web_label} (${shape_name(shape)})${paused_tag}  SCORE ${m.score.to_str()}  LIVES ${m.lives.to_str()}  ZAP ${zap_s}  DIFF ${difficulty_name(m.difficulty)}"
     lane_hdr = "   ${Str.join_with(List.map(indices(nlanes), |l| (l % 10).to_str()), " ")}"
     rows = List.map(indices(max_depth + 1), |d| {
         cells = Str.join_with(List.map(indices(nlanes), |l| cell_glyph(m, l, d)), " ")
         label = if d == max_depth { "R" } else { d.to_str() }
         "${label}: ${cells}"
     })
-    hint = if m.paused {
-        "PAUSED  p/pause resume  reset restart"
-    } else {
-        "a/d (j/l) lane  x/f fire  z zap  p/pause  tick/step n  v diff  c continue (after win)  reset"
-    }
-    Str.join_with(List.concat([hdr, lane_hdr], List.concat(rows, [m.notice, hint])), "\n")
+    Str.join_with(List.concat([hdr, lane_hdr], List.concat(rows, [m.notice, goal_line(m), danger_line(m), next_line(m), button_row(m)])), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -1095,7 +1294,7 @@ expect {
     before = List.len(m0.enemies)
     m1 = update(m0, 1, "z")
     m2 = update(m1, 1, "z")
-    before > 0 and List.is_empty(m1.enemies) and m1.zapper == 0 and m1.kills == before and m1.score > 0 and m2 == m1
+    before > 0 and List.is_empty(m1.enemies) and m1.zapper == 0 and m1.kills == before and m1.score > 0 and m2.zapper == 0 and m2.score == m1.score and Str.contains(m2.notice, "EMPTY")
 }
 
 # 10: Clearing Web 1 warps to Web 2, recharges zapper, and upgrades persistence_hint to pinned_permanent
@@ -1275,12 +1474,16 @@ expect {
     Str.contains(m1.notice, "Flipper down! +100")
 }
 
-# 26: Controls legend accurately names accepted lowercase commands without ANSI escapes
+# 26: Declared button row names real lowercase commands, with goal/danger/next and no ANSI escapes
+# (intentionally updated: prose legend replaced by bracket button row)
 expect {
     v = view(init(7))
-    Str.contains(v, "a/d (j/l) lane  x/f fire  z zap  p/pause  tick/step n  v diff  c continue (after win)  reset")
+    Str.contains(v, "[a] [d] [x] [z] [tick] [step 5] [p] [v] [h] [reset]")
+    and Str.contains(v, "GOAL: clear Web 1/5")
+    and Str.contains(v, "DANGER:")
+    and Str.contains(v, "NEXT:")
+    and Str.contains(v, "DIFF NORMAL")
     and !Str.contains(v, "RESET")
-    and !Str.contains(v, "TICK/STEP N")
     and !Str.contains(v, "\u(001b)")
 }
 
@@ -1295,13 +1498,13 @@ expect {
     paused.paused
     and p_upper.paused
     and !resumed.paused
-    and update(paused, 1, "tick") == paused
-    and update(paused, 1, "step 5") == paused
-    and update(paused, 1, "a") == paused
-    and update(paused, 1, "d") == paused
-    and update(paused, 1, "x") == paused
-    and update(paused, 1, "z") == paused
-    and update(paused, 1, "v") == paused
+    and update(paused, 1, "tick").tick == paused.tick and Str.contains(update(paused, 1, "tick").notice, "Paused:")
+    and update(paused, 1, "step 5").tick == paused.tick
+    and update(paused, 1, "a").lane == paused.lane
+    and update(paused, 1, "d").lane == paused.lane
+    and List.is_empty(update(paused, 1, "x").bolts)
+    and update(paused, 1, "z").zapper == paused.zapper
+    and update(paused, 1, "v").difficulty == paused.difficulty
     and step_tick(paused) == paused
     and advance_ticks(paused, 3) == paused
     and Str.contains(view(paused), "PAUSED")
@@ -1310,7 +1513,7 @@ expect {
     and restore(snapshot(paused)) == paused
     and restore(bad_phase) == init(0)
     and update(resumed, 1, "tick").tick == 1
-    and update(won, 1, "pause") == won
+    and update(won, 1, "pause").phase == "won" and Str.contains(update(won, 1, "pause").notice, "Already won")
 }
 
 # 28: Reset from paused state returns exact initial state
@@ -1320,12 +1523,16 @@ expect {
     snapshot(update(paused, 1, "reset")) == snapshot(m0)
 }
 
-# 29: Unrecognized commands and malformed step arguments are safe no-ops
+# 29: Unrecognized commands and malformed step arguments change only the notice
+# (intentionally updated: silent no-ops replaced by rejection notices)
 expect {
     m0 = init(3)
-    update(m0, 1, "unknown_cmd") == m0
-    and update(m0, 1, "step abc") == m0
-    and update(m0, 1, "step -1") == m0
+    bad = update(m0, 1, "unknown_cmd")
+    bad.tick == m0.tick and bad.lane == m0.lane and bad.score == m0.score
+    and Str.contains(bad.notice, "Unknown command")
+    and update(m0, 1, "step abc").tick == 0 and Str.contains(update(m0, 1, "step abc").notice, "Bad step count")
+    and update(m0, 1, "step -1").tick == 0
+    and restore(snapshot(bad)) == bad
 }
 
 # 30: Multi-seed invariant — pause + frozen commands + TT1 restore + resume matches direct tick continuation
@@ -1337,8 +1544,106 @@ expect List.all([0, 3, 7, 19, 42], |seed| {
     resumed = update(restored, 1, "pause")
     t_direct = step_tick(mid)
     t_resumed = step_tick(resumed)
-    frozen == paused
-    and restored == paused
+    frozen.tick == paused.tick and frozen.lane == paused.lane and frozen.paused
+    and restored == frozen
     and resumed.notice == "Resumed."
     and snapshot({ ..t_resumed, notice: t_direct.notice }) == snapshot(t_direct)
 })
+
+# 31: Played win to completion — point-blank kill on Web 5 wins, [n] deals
+# endless Web 6, [r] is an escalating rematch; won row shows no dead buttons
+expect {
+    f = { id: 1, kind: 0, lane: 3, depth: 7, dir: 1 }
+    m0 = { ..init(7), web: 5, lane: 3, enemies: [f], remaining: 0 }
+    won = update(update(m0, 1, "x"), 1, "tick")
+    endless = update(won, 1, "n")
+    rematch = update(won, 1, "r")
+    won.phase == "won" and won.score == 1100 and won.kills == 1
+    and Str.contains(view(won), "[c] [n] [r] [h] [reset]")
+    and Str.contains(view(won), "GOAL: campaign cleared!")
+    and !Str.contains(view(won), "[a]") and !Str.contains(view(won), "[tick]")
+    and endless.phase == "in_progress" and endless.web == 6
+    and update(won, 1, "NEXT").web == 6
+    and rematch.web == 1 and rematch.seed == 8 and rematch.difficulty == 3 and rematch.lives == 2 and rematch.score == 0 and rematch.tick == 0
+    and restore(snapshot(endless)) == endless
+}
+
+# 32: Played loss to completion — rim breach on last life loses, then
+# [r]/[n] escalating rematch vs [reset] same setup; lost input is answered
+expect {
+    e = { id: 1, kind: 0, lane: 0, depth: max_depth, dir: 1 }
+    m0 = { ..init(11), lane: 0, lives: 1, invuln: 0, enemies: [e], remaining: 1 }
+    lost = update(m0, 1, "tick")
+    rematch = update(lost, 1, "r")
+    lost.phase == "lost" and lost.lives == 0
+    and Str.contains(lost.notice, "[r]/[n] harder rematch")
+    and Str.contains(view(lost), "[r] [n] [h] [reset]")
+    and Str.contains(view(lost), "DANGER: claw breached")
+    and rematch.phase == "in_progress" and rematch.web == 1 and rematch.seed == 12
+    and rematch.difficulty == 3 and rematch.lives == 2 and rematch.score == 0 and List.len(rematch.enemies) == 3
+    and update(lost, 1, "next").seed == 12 and update(lost, 1, "next").difficulty == 3
+    and update(lost, 1, "reset").seed == 11 and update(lost, 1, "reset").difficulty == 2
+    and update(lost, 1, "a").phase == "lost" and Str.contains(update(lost, 1, "a").notice, "Run over")
+    and restore(snapshot(rematch)) == rematch
+}
+
+# 33: Text aliases match the button tokens (case/word forms), help answers,
+# and next/rematch/continue explain themselves before they unlock
+expect {
+    m0 = init(7)
+    update(m0, 1, "LEFT").lane == 11
+    and update(update(m0, 1, "LEFT"), 1, "move right").lane == 0
+    and List.len(update(m0, 1, "FIRE").bolts) == 1
+    and List.len(update(m0, 1, "shoot").bolts) == 1
+    and Str.contains(update(m0, 1, "HELP").notice, "Goal: clear every climber")
+    and update(m0, 1, "?").tick == 0
+    and update(m0, 1, "STEP 2").tick == 2
+    and update(m0, 1, "advance").tick == 1
+    and update(m0, 1, "V").difficulty == 3
+    and Str.contains(update(m0, 1, "continue").notice, "No next web yet")
+    and Str.contains(update(m0, 1, "r").notice, "Rematch unlocks")
+    and update(m0, 1, "ZAP").zapper == 0
+}
+
+# 34: Goal/danger/next are contextual; dead buttons are omitted from the row
+expect {
+    e = { id: 1, kind: 0, lane: 0, depth: max_depth, dir: 1 }
+    danger = { ..init(7), lane: 0, enemies: [e], remaining: 1 }
+    dv = view(danger)
+    saved = update({ ..init(7), enemies: [], remaining: 2 }, 1, "z")
+    full = { ..init(7), bolts: List.repeat({ lane: 0, depth: max_depth }, max_bolts) }
+    edge = update({ ..init(3), web: 3, lane: 0, enemies: [], remaining: 1, spikes: List.repeat(0, 9) }, 1, "a")
+    paused = update(init(7), 1, "p")
+    Str.contains(dv, "GOAL: clear Web 1/5 - 2 climber(s) left")
+    and Str.contains(dv, "DANGER: climber ON THE RIM in your lane 0")
+    and Str.contains(dv, "NEXT: climber in your lane 0")
+    and saved.zapper == 1 and Str.contains(saved.notice, "superzapper saved")
+    and Str.contains(view(saved), "[a] [d] [x] [tick]")
+    and List.len(update(full, 1, "x").bolts) == max_bolts
+    and Str.contains(update(full, 1, "x").notice, "Bolt rack full")
+    and Str.contains(view(full), "[a] [d] [z] [tick]")
+    and Str.contains(view(full), "NEXT: bolt rack full")
+    and edge.lane == 0 and Str.contains(edge.notice, "open web ends here")
+    and Str.contains(view(paused), "[p] [h] [reset]") and !Str.contains(view(paused), "[x]")
+}
+
+# 35: Rejected input cannot poison the snapshot (no raw echo), empty and
+# out-of-range commands answer, and locked difficulty explains the unlock
+expect {
+    m0 = init(3)
+    hostile = update(m0, 1, "bogus|pipe|command that is far too long to ever fit in a snapshot notice field at all")
+    ticked = update(m0, 1, "tick")
+    Str.contains(hostile.notice, "Unknown command")
+    and restore(snapshot(hostile)) == hostile
+    and Str.contains(update(m0, 1, "").notice, "No command")
+    and update(m0, 1, "step 999").tick == 0 and Str.contains(update(m0, 1, "step 999").notice, "step 1 to step 500")
+    and update(ticked, 1, "v").difficulty == 2 and Str.contains(update(ticked, 1, "v").notice, "Difficulty locked")
+}
+
+# 36: Rematch caps at HARD and wraps a maxed seed instead of overflowing
+expect {
+    lost_hard = { ..init(7), seed: 18446744073709551615, difficulty: 3, phase: "lost", lives: 0, milestone: Bool.True }
+    rematch = update(lost_hard, 1, "rematch")
+    rematch.seed == 1 and rematch.difficulty == 3 and rematch.lives == 2 and rematch.phase == "in_progress"
+    and restore(snapshot(rematch)) == rematch
+}

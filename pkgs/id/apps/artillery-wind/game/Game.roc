@@ -19,6 +19,7 @@
 # plain words (fire, angle+, power-, level, next, retry, restart); every
 # alias canonicalises to the same single tape character, so snapshots stay
 # in the original AW1 format and old snapshots restore unchanged.
+import lib.RocNum
 import kit.Tape
 import rng.Rng
 import kit.Record
@@ -81,9 +82,6 @@ missing = 99
 at : List(U64), U64 -> U64
 at = |items, i| List.get(items, i) ?? 0
 
-gap : U64, U64 -> U64
-gap = |a, b| if a > b { a - b } else { b - a }
-
 ## ---- ballistics ----------------------------------------------------------------
 
 ## Cosine and sine times 256 for 15, 20, ... 75 degrees.
@@ -136,19 +134,19 @@ flight = |heights, col, angle, power, wind, leftward| {
 
 crater : List(U64), U64 -> List(U64)
 crater = |heights, c| List.map_with_index(heights, |h, k| {
-    depth = if k == c { 2 } else if gap(k, c) == 1 { 1 } else { 0 }
+    depth = if k == c { 2 } else if RocNum.abs_diff(k, c) == 1 { 1 } else { 0 }
     if h > depth { h - depth } else { 0 }
 })
 
 near : U64, U64 -> Bool
-near = |a, b| gap(a, b) <= 1
+near = |a, b| RocNum.abs_diff(a, b) <= 1
 
 ## ---- seeded field --------------------------------------------------------------
 
 ## Two seeded hills on a flat plain, each a stepped tent.
 hill : U64, U64, U64 -> U64
 hill = |x, centre, height| {
-    d = gap(x, centre) / 2
+    d = RocNum.abs_diff(x, centre) / 2
     if d < height { height - d } else { 0 }
 }
 
@@ -224,7 +222,7 @@ cpu_pick = |m, heights| {
             p = k + 10
             landing = flight(heights, rival_column, a, p, m.wind, Bool.True).impact
             if landing == missing or near(landing, rival_column) { inner }
-            else if gap(landing, aim) < inner.distance { { distance: gap(landing, aim), angle: a, power: p } }
+            else if RocNum.abs_diff(landing, aim) < inner.distance { { distance: RocNum.abs_diff(landing, aim), angle: a, power: p } }
             else { inner }
         }))
     { rng: side.rng, pick: chosen }
@@ -237,7 +235,7 @@ fire : Model -> Model
 fire = |m0| {
     m = { ..m0, path: "${m0.path}x" }
     shot = flight(m.heights, own_column, m.angle, m.power, m.wind, Bool.False)
-    gap_rival = if shot.impact == missing { missing } else { gap(shot.impact, rival_column) }
+    gap_rival = if shot.impact == missing { missing } else { RocNum.abs_diff(shot.impact, rival_column) }
     bonus = if gap_rival <= 15 and gap_rival > 1 { (16 - gap_rival) * 5 } else { 0 }
     best = if gap_rival < m.best { gap_rival } else { m.best }
     scored = { ..m, best, points: m.points + bonus }
@@ -266,8 +264,8 @@ fire = |m0| {
                     else { "Your shell landed in column ${(shot.impact + 1).to_str()}, ${gap_rival.to_str()} past the enemy cannon." }
                 scored_text = if bonus > 0 { " Near miss: +${bonus.to_str()} points." } else { "" }
                 replied = if reply.impact == missing { "The enemy shell left the field." }
-                    else { "Enemy shell landed in column ${(reply.impact + 1).to_str()}, ${gap(reply.impact, own_column).to_str()} from your cannon." }
-                close = if reply.impact != missing and gap(reply.impact, own_column) <= 2 { " WARNING: the enemy is ranging in on you!" } else { "" }
+                    else { "Enemy shell landed in column ${(reply.impact + 1).to_str()}, ${RocNum.abs_diff(reply.impact, own_column).to_str()} from your cannon." }
+                close = if reply.impact != missing and RocNum.abs_diff(reply.impact, own_column) <= 2 { " WARNING: the enemy is ranging in on you!" } else { "" }
                 { ..settled, volley: scored.volley + 1, notice: "${missed}${scored_text} ${replied}${close}" }
             }
         }
@@ -330,7 +328,7 @@ update = |m, _pid, raw| {
 }
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 ## ---- view ----------------------------------------------------------------------
 

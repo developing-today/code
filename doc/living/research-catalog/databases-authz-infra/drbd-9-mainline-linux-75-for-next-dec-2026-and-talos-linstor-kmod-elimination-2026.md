@@ -17,12 +17,12 @@ Three key implications stand out for `developing-today/code` (`fleet`, Talos Lin
 
 ## Track Comparison: Mainline Linux 7.5 vs. Out-of-Tree DRBD `9.3.5`
 
-| Dimension | Legacy Mainline (`8.4.11`) | Upcoming Mainline (`Linux 7.5` `for-next`, Dec 2026) | Current Production Out-of-Tree (`DRBD 9.3.5` / `9.2.21`) |
-| :--- | :--- | :--- | :--- |
-| **Upstream Status** | Frozen since Linux `2.6.33` era | Queued in Jens Axboe's `block` `for-next` (Dec 14, 2026; `+61,956` / `-14,956` LOC) | Production GA (Nov 11, 2026); supported by LINBIT & Piraeus/LINSTOR today |
-| **Replication & Transport** | 2-node DRBD 8 only | DRBD 9.x compatibility, TCP transport, abstracted transport layer, DAX/PMEM metadata | Full DRBD 9.3 feature set: multi-peer quorum, RDMA/TCP, resync without replication, `4 KiB`–`1 MiB` variable bitmaps |
-| **Immutable OS / NixOS / Talos Friction** | Unusable with LINSTOR (requires DRBD 9) | **Zero out-of-tree kmod / DKMS needed** once Linux `7.5+` ships | Requires Talos DRBD system extension, `drbd-module-loader`, or Nix kernel-pinned module |
-| **Upgrade / Rollout Caveats** | Deprecated for LINSTOR | Large merge still subject to merge-window review; **never mix in-tree + out-of-tree modules on one host** | Enabling variable bitmap block sizes (`9.2.x` → `9.3.x`) requires metadata recreation + full-sync; kernel module reload requires failover/restart |
+| Dimension                                 | Legacy Mainline (`8.4.11`)              | Upcoming Mainline (`Linux 7.5` `for-next`, Dec 2026)                                                      | Current Production Out-of-Tree (`DRBD 9.3.5` / `9.2.21`)                                                                                          |
+| :---------------------------------------- | :-------------------------------------- | :-------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Upstream Status**                       | Frozen since Linux `2.6.33` era         | Queued in Jens Axboe's `block` `for-next` (Dec 14, 2026; `+61,956` / `-14,956` LOC)                       | Production GA (Nov 11, 2026); supported by LINBIT & Piraeus/LINSTOR today                                                                         |
+| **Replication & Transport**               | 2-node DRBD 8 only                      | DRBD 9.x compatibility, TCP transport, abstracted transport layer, DAX/PMEM metadata                      | Full DRBD 9.3 feature set: multi-peer quorum, RDMA/TCP, resync without replication, `4 KiB`–`1 MiB` variable bitmaps                              |
+| **Immutable OS / NixOS / Talos Friction** | Unusable with LINSTOR (requires DRBD 9) | **Zero out-of-tree kmod / DKMS needed** once Linux `7.5+` ships                                           | Requires Talos DRBD system extension, `drbd-module-loader`, or Nix kernel-pinned module                                                           |
+| **Upgrade / Rollout Caveats**             | Deprecated for LINSTOR                  | Large merge still subject to merge-window review; **never mix in-tree + out-of-tree modules on one host** | Enabling variable bitmap block sizes (`9.2.x` → `9.3.x`) requires metadata recreation + full-sync; kernel module reload requires failover/restart |
 
 ## Deep Technical Audit
 

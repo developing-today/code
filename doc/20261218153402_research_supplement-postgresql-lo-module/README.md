@@ -40,4 +40,4 @@ PostgreSQL's `lo` module documents four critical operational caveats:
   2. Verify `UPDATE` changing an unrelated column leaves the Large Object intact, while `UPDATE` replacing `col` with a new `oid` (or `NULL`) unlinks the prior Large Object.
   3. Verify rolling back a `DELETE` that fired `lo_manage(col)` preserves the Large Object in `pg_largeobject_metadata`.
   4. Verify `TRUNCATE` does not invoke `lo_manage(col)` and leaves the Large Object orphaned until `vacuumlo` runs.
-- **Primary Source**: PostgreSQL Documentation, *F.23. lo -- manage large objects* -- https://www.postgresql.org/docs/current/lo.html
+- **Primary Source**: PostgreSQL Documentation, _F.23. lo -- manage large objects_ -- https://www.postgresql.org/docs/current/lo.html

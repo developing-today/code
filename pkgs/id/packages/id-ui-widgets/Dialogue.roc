@@ -78,6 +78,14 @@ Dialogue := {}.{
     has_enabled_choices : Panel -> Bool
     has_enabled_choices = |panel| enabled_count(panel) > 0
 
+    ## Total number of choices (enabled and disabled) retained in a projected panel.
+    choice_count : Panel -> U64
+    choice_count = |panel| List.len(panel.choices)
+
+    ## Ordered IDs of all enabled choices in a projected panel.
+    enabled_ids : Panel -> List(Str)
+    enabled_ids = |panel| List.map(List.keep_if(panel.choices, is_enabled), |choice| choice.id)
+
     ## Extract the currently focused choice ID, or NoFocus when nothing can be focused.
     focused_id : Panel -> Try(Str, [NoFocus])
     focused_id = |panel| match panel.focus {
@@ -94,6 +102,23 @@ Dialogue := {}.{
             List.fold_until(rows, Err(NoFocus), |_, row|
                 if row.choice.id == id and is_enabled(row.choice) { Break(Ok(row.index + 1)) }
                 else { Continue(Err(NoFocus)) })
+        }
+    }
+
+    ## Report whether the given choice ID is currently focused in the projected panel.
+    is_focused : Panel, Str -> Bool
+    is_focused = |panel, id| match panel.focus {
+        Focus.On(focused) => focused == id
+        Focus.None => Bool.False
+    }
+
+    ## Find the one-based display row for a choice ID in a projected panel, matching choose_row.
+    row_for_id : Panel, Str -> Try(U64, [NotFound])
+    row_for_id = |panel, id| {
+        indexed = List.map_with_index(panel.choices, |choice, index| { id: choice.id, row: index + 1 })
+        match List.find_first(indexed, |entry| entry.id == id) {
+            Ok(entry) => Ok(entry.row)
+            Err(_) => Err(NotFound)
         }
     }
 
@@ -149,4 +174,27 @@ expect {
         and Dialogue.focused_id(none_enabled) == Err(NoFocus)
         and match Dialogue.choose("Who goes there?", choices, "ask") { Ok("ask") => Bool.True, _ => Bool.False }
         and match Dialogue.choose("Who goes there?", choices, "bribe") { Err(Dialogue.Failure.Unavailable) => Bool.True, _ => Bool.False }
+}
+
+# Unit expectations for choice_count, enabled_ids, is_focused, and row_for_id.
+expect {
+    choices = [
+        { id: "ask", label: "Ask", availability: Dialogue.Availability.Enabled },
+        { id: "bribe", label: "Bribe", availability: Dialogue.Availability.Disabled("Need coin") },
+        { id: "leave", label: "Leave", availability: Dialogue.Availability.Enabled },
+    ]
+    panel = Dialogue.project("Who goes there?", choices, "ask", Dialogue.Cursor.Next) ?? crash "panel"
+    leave_row = Dialogue.row_for_id(panel, "leave") ?? 0
+    Dialogue.choice_count(panel) == 3
+        and Dialogue.enabled_ids(panel) == ["ask", "leave"]
+        and Dialogue.is_focused(panel, "leave")
+        and !Dialogue.is_focused(panel, "ask")
+        and Dialogue.row_for_id(panel, "ask") == Ok(1)
+        and Dialogue.row_for_id(panel, "bribe") == Ok(2)
+        and leave_row == 3
+        and Dialogue.row_for_id(panel, "missing") == Err(NotFound)
+        and match Dialogue.choose_row("Who goes there?", choices, leave_row, "leave") {
+            Ok("leave") => Bool.True
+            _ => Bool.False
+        }
 }

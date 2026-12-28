@@ -56,17 +56,19 @@ Hypertext systems split early along a structural fault line: one-way, fragile UR
 3. Project Xanadu, _The Xanadu Model_: https://xanadu.com/xuTheModel/
 4. Org-roam, _Rudimentary Roam replica with Org-mode_ (GitHub): https://github.com/org-roam/org-roam
 5. Ward Cunningham, _WikiWikiWeb_ (c2.com): https://wiki.c2.com/?WikiWikiWeb
-  - Track both *explicit links* (ID or slug references) and *unlinked mentions* separately so rename propagation only rewrites explicit references.
-  - Distinguish *hard anchors* (block/heading IDs or content hashes) from *soft anchors* (heading text or quote selectors) in diagnostics so broken or fuzzy-reanchored links can be surfaced cleanly to the user.
-| Dimension | Unidirectional Web Link | WikiWikiWeb Name Link | Org-roam Derived Graph | W3C Standoff Annotation |
-| :--- | :--- | :--- | :--- | :--- |
-| Link storage | Inline in source | Inline in source | Inline source + SQLite index | External annotation record |
-| Target mutation on link | None | None | None | None |
-| Rename resilience | Breaks unless redirected | Breaks unless global rewrite | Survives via stable node ID | Survives via quote selector |
-| Sub-document granularity | Fragment `#id` | Page-level | Node/heading ID | Character/quote/range selector |
-| Sync conflict surface | Low | Medium (title collisions) | Low (derived index rebuilds) | Low (append-only records) |
-1. Tim Berners-Lee, *Information Management: A Proposal* (W3C, 1989): https://www.w3.org/History/1989/proposal.html
-2. W3C Recommendation, *Web Annotation Data Model*: https://www.w3.org/TR/annotation-model/
-3. Project Xanadu, *The Xanadu Model*: https://xanadu.com/xuTheModel/
-4. Org-roam, *Rudimentary Roam replica with Org-mode* (GitHub): https://github.com/org-roam/org-roam
-5. Ward Cunningham, *WikiWikiWeb* (c2.com): https://wiki.c2.com/?WikiWikiWeb
+
+- Track both _explicit links_ (ID or slug references) and _unlinked mentions_ separately so rename propagation only rewrites explicit references.
+- Distinguish _hard anchors_ (block/heading IDs or content hashes) from _soft anchors_ (heading text or quote selectors) in diagnostics so broken or fuzzy-reanchored links can be surfaced cleanly to the user.
+  | Dimension | Unidirectional Web Link | WikiWikiWeb Name Link | Org-roam Derived Graph | W3C Standoff Annotation |
+  | :--- | :--- | :--- | :--- | :--- |
+  | Link storage | Inline in source | Inline in source | Inline source + SQLite index | External annotation record |
+  | Target mutation on link | None | None | None | None |
+  | Rename resilience | Breaks unless redirected | Breaks unless global rewrite | Survives via stable node ID | Survives via quote selector |
+  | Sub-document granularity | Fragment `#id` | Page-level | Node/heading ID | Character/quote/range selector |
+  | Sync conflict surface | Low | Medium (title collisions) | Low (derived index rebuilds) | Low (append-only records) |
+
+1. Tim Berners-Lee, _Information Management: A Proposal_ (W3C, 1989): https://www.w3.org/History/1989/proposal.html
+2. W3C Recommendation, _Web Annotation Data Model_: https://www.w3.org/TR/annotation-model/
+3. Project Xanadu, _The Xanadu Model_: https://xanadu.com/xuTheModel/
+4. Org-roam, _Rudimentary Roam replica with Org-mode_ (GitHub): https://github.com/org-roam/org-roam
+5. Ward Cunningham, _WikiWikiWeb_ (c2.com): https://wiki.c2.com/?WikiWikiWeb

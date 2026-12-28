@@ -4,6 +4,7 @@
 - **Program:** unified delivery pipeline & version algebra ([epic #25896](https://github.com/developing-today/code/issues/25896), [spec #25899](https://github.com/developing-today/code/issues/25899))
 - **Normative decisions:** [`FDR-0015`](../decisions/FDR-0015-unified-delivery-pipeline-program-decisions.md) (D1–D7), [`spec.md`](../2026-12-15T12-07-22Z_design_version-algebra/spec.md) (30 oracles), [`2026-12-19T12-40-00Z_github-permissions-and-bootstrap-secrets.md`](../2026-12-19T12-40-00Z_github-permissions-and-bootstrap-secrets.md)
 - **Migration checklist:** [`migration-checklist.md`](migration-checklist.md) (machine-verified against [`deploy/units.json`](../../deploy/units.json) by [`scripts/delivery_checklist.py`](../../scripts/delivery_checklist.py))
+- **Schedule registry:** [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) (Surface 4 tracks `.github/workflows/fleet-delivery.yml` fallback cron `7,37 * * * *`)
 
 > **Single-path rule.** One automatic delivery path governs `main`: `.github/workflows/fleet-delivery.yml` (merged in PR [#28228](https://github.com/developing-today/code/pull/28228)). All specialized workflows (`fleet-self-release.yml`, `fleet-two-secret-proof.yml`, `tofu-cloudflare.yml`) expose `workflow_call` and `workflow_dispatch` only — never separate `push` or `schedule` triggers.
 
@@ -68,7 +69,7 @@ flowchart TD
   - non-deployable diffs,
   - SHAs already processed/released, or
   - commits superseded inside the active coalescing window.
-- **Scheduled recovery fallback:** `cron: "7,37 * * * *"` exists solely to catch missed `push` webhook deliveries or queued work left behind by runner outages. When `main` has no unreleased deployable changes, the `gate` job exits before any build runner is allocated.
+- **Scheduled recovery fallback:** `cron: "7,37 * * * *"` (tracked in [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) Surface 4; `gate` `timeout-minutes: 5`) exists solely to catch missed `push` webhook deliveries or queued work left behind by runner outages. When `main` has no unreleased deployable changes, the `gate` job exits before any build runner is allocated.
 - **Reusable triggers:** `workflow_call` and `workflow_dispatch` expose explicit inputs:
   - `source_ref` (default `main`; `production` enforces `origin/main` head),
   - `units` (optional comma-separated unit filter),
@@ -103,7 +104,7 @@ flowchart TD
 The versioned ownership and dependency registry lives in [`deploy/units.json`](../../deploy/units.json) (schema [`deploy/units.schema.json`](../../deploy/units.schema.json), `deploy-units/v1`, `map_version: 2`):
 
 - **62 deployable units:** 31 `worker`, 14 `laptop-service`, 4 `pkg`, 3 `iac`, 3 `binary`, 3 `systemd-set`, 2 `android`, 1 `container`, 1 `pages` (`id-hosted-worker` and `ledger-svc` registered as `worker`; `record-only` count is now `0`).
-- **6 declared exclusions** (review date `2027-03-01`): `id-roc-kit-room-poc`, `id-worker-poc`, `message-bridge-cf11-drill-20261125-a1`, `pm-console-edge-init`, `private-laptop-bridge-smoke`, `talos-basement-cluster`.
+- **10 declared exclusions** (review date `2027-03-01`): `cold-store-reaper`, `fleet-gh-cache`, `id-roc-kit-room-poc`, `id-worker-poc`, `message-bridge-cf11-drill-20261125-a1`, `nix-cache`, `pm-console-edge-init`, `private-laptop-bridge-smoke`, `queue-transport-alert`, `talos-basement-cluster`.
 - **10 shared sets:** `toolchain.rust`, `nix.flake`, `ci.worker-release`, `pkgs.cf-wrangler`, `ci.delivery`, `registry.units`, `pm-stack.shared-schema`, `fleet.workspace`, `atlas-search.crates`, `id.core`.
 - **Ignored globs:** `doc/**`, `planning/**`, `thoughts/**`, `*.md`, `**/*.md`.
 - **Bot / mirror globs:** `pm-stack/platform/workers.json`, `PR_SERIES_MANIFEST.json`, `PR_SERIES_MANIFEST.md`.

@@ -1,7 +1,9 @@
 import sys, unittest
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pending_questions_ledger_guard as guard
+
 
 class TestGuard(unittest.TestCase):
     def test_good_record_passes(self):
@@ -14,7 +16,7 @@ class TestGuard(unittest.TestCase):
 
     def test_rule_1_statuses(self):
         record = dict(guard.GOOD)
-        record["statuses"] = ['unknown']
+        record["statuses"] = ["unknown"]
         self.assertTrue(guard.validate(record))
 
     def test_rule_2_counts_sum_to_total(self):
@@ -46,6 +48,7 @@ class TestGuard(unittest.TestCase):
         record = dict(guard.GOOD)
         record["consumers_named"] = []
         self.assertTrue(guard.validate(record))
+
 
 if __name__ == "__main__":
     unittest.main()

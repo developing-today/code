@@ -56,8 +56,8 @@ Merkle search trees provide logarithmic reconciliation but require maintaining t
 3. [hoytech/negentropy Repository](https://github.com/hoytech/negentropy)
 4. [Bloom Filter Overview](https://en.wikipedia.org/wiki/Bloom_filter)
 5. [Merkle Tree Overview](https://en.wikipedia.org/wiki/Merkle_tree)
-| Algorithm | Round Trips | Communication Overhead | Persistent Index Required | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Fixed IBLT | 1 (if sized right) | ~1.5x `d` (fails if under-sized) | None (linear scan or incremental) | Known small-diff gossip bursts |
-| Rateless IBLT (RIBLT) | 1 streaming exchange | ~1.35x-1.7x `d` (adaptive) | None (streamed on demand) | General P2P journal/blob catch-up |
-| Negentropy | O(log N) | Small fingerprint + `d` IDs | Sorted `(ts, id)` B-tree | Relay-to-client time-ordered event sync |
+   | Algorithm | Round Trips | Communication Overhead | Persistent Index Required | Best Fit in ID |
+   | --- | --- | --- | --- | --- |
+   | Fixed IBLT | 1 (if sized right) | ~1.5x `d` (fails if under-sized) | None (linear scan or incremental) | Known small-diff gossip bursts |
+   | Rateless IBLT (RIBLT) | 1 streaming exchange | ~1.35x-1.7x `d` (adaptive) | None (streamed on demand) | General P2P journal/blob catch-up |
+   | Negentropy | O(log N) | Small fingerprint + `d` IDs | Sorted `(ts, id)` B-tree | Relay-to-client time-ordered event sync |

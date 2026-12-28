@@ -1,3 +1,8 @@
+//! ABI drift audit (2026-12-27): pure safe Rust cross-module `proptest` suite exercising
+//! `b18_query_privacy`, `b19_signed_receipt`, and `b29_receipt_contradiction` with zero
+//! `unsafe` blocks, zero FFI exports, and zero Roc host ABI shims. Checked against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`; zero ABI drift observed (Refs #20792, Refs #20785).
 //! Property-based tests for `b18_query_privacy`, `b19_signed_receipt`, and
 //! `b29_receipt_contradiction`.
 //!
@@ -7,6 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
+
+#[path = "support/property.rs"]
+mod property;
+use property::failed;
 
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
 use id_sync::federation::slices::b18_query_privacy::{
@@ -112,7 +121,7 @@ proptest! {
             relay,
             decision,
         }));
-        let policy = PrivacyPolicy::new(scopes).expect("valid privacy policy");
+        let policy = PrivacyPolicy::new(scopes).map_err(failed("valid privacy policy"))?;
 
         let expires_at = now.saturating_add(ttl);
         let query = Query {
@@ -129,7 +138,7 @@ proptest! {
 
         let mut candidates: Vec<[u8; 32]> = auth_peers.iter().copied().collect();
         candidates.extend(extra_peers.iter().copied());
-        let rel = release(&policy, &query, &candidates, now).expect("unexpired release");
+        let rel = release(&policy, &query, &candidates, now).map_err(failed("unexpired release"))?;
         prop_assert_eq!(rel.decision, Some(decision));
 
         // Disjoint partition of unique candidates into sends and withheld.
@@ -180,7 +189,7 @@ proptest! {
         let mut registry = BindingRegistry::new();
         registry
             .bind("issuer.example", issuer.verifying_key())
-            .expect("bind issuer");
+            .map_err(failed("bind issuer"))?;
 
         let valid_from = issued_at;
         let valid_until = issued_at.saturating_add(window);
@@ -195,12 +204,12 @@ proptest! {
 
         let signed = issuer
             .verify_present(&content, challenge, "scope.alpha", ctx)
-            .expect("sign verified_present");
+            .map_err(failed("sign verified_present"))?;
         prop_assert_eq!(signed.body.claim.assertion(), Assertion::VerifiedPresent);
 
         // Wire roundtrip and truncation rejection.
         let encoded = signed.encode();
-        let decoded = SignedReceipt::decode(&encoded).expect("decode receipt");
+        let decoded = SignedReceipt::decode(&encoded).map_err(failed("decode receipt"))?;
         prop_assert_eq!(&decoded, &signed);
         prop_assert_eq!(
             SignedReceipt::decode(&encoded[..encoded.len() - 1]),
@@ -222,7 +231,7 @@ proptest! {
         );
 
         // Validity window and signature verification.
-        let verified = verify_receipt(&registry, &signed, valid_from).expect("valid at valid_from");
+        let verified = verify_receipt(&registry, &signed, valid_from).map_err(failed("valid at valid_from"))?;
         prop_assert_eq!(verified.assertion(), Assertion::VerifiedPresent);
         if valid_from > 0 {
             prop_assert_eq!(
@@ -287,7 +296,7 @@ proptest! {
         let signing = SigningKey::from_bytes(&seed);
         let pubkey = signing.verifying_key().to_bytes();
         let mut registry = BindingRegistry::new();
-        registry.bind("committer.example", pubkey).expect("bind committer");
+        registry.bind("committer.example", pubkey).map_err(failed("bind committer"))?;
 
         let valid_until = valid_from.saturating_add(span);
         let empty_body = CommitmentBody {
@@ -315,7 +324,7 @@ proptest! {
         valid_body.recipients = set_a;
         let signed_commit = sign_commitment(&valid_body, &signing);
         let verified_commit =
-            verify_commitment(&registry, &signed_commit, valid_from).expect("valid commitment");
+            verify_commitment(&registry, &signed_commit, valid_from).map_err(failed("valid commitment"))?;
         prop_assert_eq!(
             verify_commitment(&registry, &signed_commit, valid_from - 1),
             Err(CommitmentError::NotYetValid)
@@ -341,8 +350,8 @@ proptest! {
                     valid_until,
                 },
             )
-            .expect("sign verified_present");
-        let verified_vp = verify_receipt(&registry, &vp, valid_from).expect("verify vp");
+            .map_err(failed("sign verified_present"))?;
+        let verified_vp = verify_receipt(&registry, &vp, valid_from).map_err(failed("verify vp"))?;
         prop_assert_eq!(
             evaluate_admission(&verified_commit, &verified_vp),
             Verdict::InsufficientEvidence(InsufficientReason::Dimension(

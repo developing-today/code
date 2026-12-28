@@ -41,8 +41,8 @@ The `BatchSpanProcessor` decouples application hot paths from network I/O by buf
 ## 5. Sources
 
 - [Tracing SDK Specification (`Batching processor`) -- OpenTelemetry](https://opentelemetry.io/docs/specs/otel/trace/sdk/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent span loss during traffic bursts | Default `maxQueueSize` (2048) fills while a slow serialized `Export` is in flight | Size `maxQueueSize` >= `4 * maxExportBatchSize` and monitor SDK dropped-span metrics |
-| Missing tail spans on short-lived jobs / serverless functions | Process exits before `scheduledDelayMillis` (5000ms) fires | Explicitly invoke `ForceFlush` and `Shutdown` on the `TracerProvider` before process termination |
-| Exporter stalls block subsequent batches indefinitely | Unbounded or overly long `exportTimeoutMillis` prevents serialized `Export` from returning | Pair a bounded `exportTimeoutMillis` with local sidecar/DaemonSet OTel Collector hops to keep export RTT low |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent span loss during traffic bursts | Default `maxQueueSize` (2048) fills while a slow serialized `Export` is in flight | Size `maxQueueSize` >= `4 * maxExportBatchSize` and monitor SDK dropped-span metrics |
+  | Missing tail spans on short-lived jobs / serverless functions | Process exits before `scheduledDelayMillis` (5000ms) fires | Explicitly invoke `ForceFlush` and `Shutdown` on the `TracerProvider` before process termination |
+  | Exporter stalls block subsequent batches indefinitely | Unbounded or overly long `exportTimeoutMillis` prevents serialized `Export` from returning | Pair a bounded `exportTimeoutMillis` with local sidecar/DaemonSet OTel Collector hops to keep export RTT low |

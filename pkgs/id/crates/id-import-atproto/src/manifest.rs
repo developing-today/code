@@ -22,6 +22,7 @@ use crate::resolve::ResolvedIdentity;
 
 /// One record's provenance within a manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProvenanceRecord {
     /// The record's collection (e.g. `app.bsky.feed.post`).
     pub collection: String,
@@ -35,6 +36,7 @@ pub struct ProvenanceRecord {
 
 /// The provenance of one verified repo ingest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProvenanceManifest {
     /// The account's DID.
     pub did: String,
@@ -224,5 +226,75 @@ mod tests {
         let prev = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
         let next = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
         assert!(prev.diff(&next).is_empty());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    fn sample_manifest() -> ProvenanceManifest {
+        ProvenanceManifest {
+            did: "did:plc:subject".to_string(),
+            handle: Some("alice.example.com".to_string()),
+            pds_endpoint: "https://pds.example.com".to_string(),
+            repo_key: "did:key:zExample".to_string(),
+            commit_cid: Cid::for_bytes(b"commit"),
+            data_cid: Cid::for_bytes(b"data"),
+            rev: "3k2a1".to_string(),
+            records: vec![ProvenanceRecord {
+                collection: "app.bsky.feed.post".to_string(),
+                rkey: "1".to_string(),
+                cid: Cid::for_bytes(b"post-1"),
+                deleted: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn provenance_record_rejects_unknown_fields() {
+        let rec = sample_manifest().records.remove(0);
+        let mut val = serde_json::to_value(&rec).unwrap();
+        let roundtrip: ProvenanceRecord = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(roundtrip, rec);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_claim".to_string(), serde_json::json!(true));
+        let err = serde_json::from_value::<ProvenanceRecord>(val).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn provenance_manifest_rejects_unknown_top_level_and_nested_fields() {
+        let m = sample_manifest();
+        let mut val = serde_json::to_value(&m).unwrap();
+        let roundtrip: ProvenanceManifest = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(roundtrip, m);
+
+        let mut with_top = val.clone();
+        with_top.as_object_mut().unwrap().insert(
+            "unverified_authority".to_string(),
+            serde_json::json!("root"),
+        );
+        let err_top = serde_json::from_value::<ProvenanceManifest>(with_top).unwrap_err();
+        assert!(
+            err_top.to_string().contains("unknown field"),
+            "unexpected error: {err_top}"
+        );
+
+        val["records"][0]
+            .as_object_mut()
+            .unwrap()
+            .insert("extra".to_string(), serde_json::json!(1));
+        let err_nested = serde_json::from_value::<ProvenanceManifest>(val).unwrap_err();
+        assert!(
+            err_nested.to_string().contains("unknown field"),
+            "unexpected error: {err_nested}"
+        );
     }
 }

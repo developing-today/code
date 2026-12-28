@@ -62,11 +62,11 @@ Primary references:
 3. **Never Emit `Alt-Svc` on `421 Misdirected Request` Responses**: Ensure edge
    proxies strip or omit `Alt-Svc` on `421` responses and verify TLS SAN
    alignment across all alternative authorities.
-| Element | Specification (RFC 7838 / RFC 9114) | Operational Behavior |
-| --- | --- | --- |
-| **`Alt-Svc` Header** | `Alt-Svc: h3=":443"; ma=86400` (comma-separated list of `protocol-id="host:port"` entries; empty host means same host) | Advertises equivalent alternative endpoints; ALPN tokens are percent-encoded if non-token octets appear |
-| **`ma` (Max-Age)** | Delta seconds of freshness; defaults to **24 hours (86400 s)** when omitted | Bounds how long clients cache the alternative service mapping |
-| **`persist=1`** | Only `"1"` is valid (other values MUST be ignored) | Instructs clients not to discard cached alternative services across network configuration changes |
-| **`Alt-Svc: clear`** | Case-sensitive token `clear` | Invalidates all cached alternative services for the origin immediately |
-| **`Alt-Used` Request Header** | `Alt-Used: host[:port]` sent by clients using an alternative service | Tells the server which alternative authority was selected, aiding loop detection and routing |
-| **`421 Misdirected Request`** | Returned when an alternative server cannot serve the requested origin | Client MAY retry at the origin or another alternative regardless of method idempotency; any `Alt-Svc` header on a `421` response MUST be ignored |
+   | Element | Specification (RFC 7838 / RFC 9114) | Operational Behavior |
+   | --- | --- | --- |
+   | **`Alt-Svc` Header** | `Alt-Svc: h3=":443"; ma=86400` (comma-separated list of `protocol-id="host:port"` entries; empty host means same host) | Advertises equivalent alternative endpoints; ALPN tokens are percent-encoded if non-token octets appear |
+   | **`ma` (Max-Age)** | Delta seconds of freshness; defaults to **24 hours (86400 s)** when omitted | Bounds how long clients cache the alternative service mapping |
+   | **`persist=1`** | Only `"1"` is valid (other values MUST be ignored) | Instructs clients not to discard cached alternative services across network configuration changes |
+   | **`Alt-Svc: clear`** | Case-sensitive token `clear` | Invalidates all cached alternative services for the origin immediately |
+   | **`Alt-Used` Request Header** | `Alt-Used: host[:port]` sent by clients using an alternative service | Tells the server which alternative authority was selected, aiding loop detection and routing |
+   | **`421 Misdirected Request`** | Returned when an alternative server cannot serve the requested origin | Client MAY retry at the origin or another alternative regardless of method idempotency; any `Alt-Svc` header on a `421` response MUST be ignored |

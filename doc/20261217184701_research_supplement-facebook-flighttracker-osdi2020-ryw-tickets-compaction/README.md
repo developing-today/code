@@ -29,4 +29,4 @@ Because Tickets travel with requests and are stored per user session, unbounded 
 
 - Treat consistency tokens/Tickets as opaque at application boundaries; only storage-layer adapters should mint, merge, or compact scope-specific watermarks.
 - Monitor consistency-miss rates alongside Ticket byte sizes so compaction thresholds do not inadvertently degrade local cache hit ratios during replication lag spikes.
-- **Citation**: Xiao Shi, Scott Pruett, Kevin Doherty, Jinyu Han, Dmitri Petrov, Jim Carrig, John Hugg, and Nathan Bronson, *FlightTracker: Consistency across Read-Optimized Online Stores at Facebook*, 14th USENIX Symposium on Operating Systems Design and Implementation (OSDI '20), pp. 407--423.
+- **Citation**: Xiao Shi, Scott Pruett, Kevin Doherty, Jinyu Han, Dmitri Petrov, Jim Carrig, John Hugg, and Nathan Bronson, _FlightTracker: Consistency across Read-Optimized Online Stores at Facebook_, 14th USENIX Symposium on Operating Systems Design and Implementation (OSDI '20), pp. 407--423.

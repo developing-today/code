@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createHash } from "node:crypto";
 import {
   DEFAULT_RANGE_PARAMS,
   ENTRY_CHARGE,
@@ -26,11 +27,15 @@ import {
   type SyncKey,
 } from "../src/range.ts";
 
+// Event ids are BLAKE3 hashes, and a range fingerprint is the XOR of
+// their first 16 bytes. Ids made by zero-padding a small integer have
+// all-zero first bytes, so every fingerprint would agree; a hash of the
+// index gives ids shaped like real ones.
 function makeKey(authorIdx: number, seq: number, idIdx: number): SyncKey {
   return {
     author: authorIdx.toString(16).padStart(64, "0"),
     seq,
-    id: idIdx.toString(16).padStart(64, "0"),
+    id: createHash("sha256").update(`id-${idIdx}`).digest("hex"),
   };
 }
 
@@ -130,20 +135,23 @@ test("RangeParty and simulateExchange converge identically across 500+ keys with
   const partyB = new RangeParty([...shared, ...onlyB]);
   assert.throws(() => new RangeParty([shared[0], shared[0]]));
 
-  const res = simulateExchange(
-    partyA,
-    { k: 4, t: 8, frameBudget: 512, sessionBudget: 1024 * 1024 },
-    partyB,
-    { k: 16, t: 4, frameBudget: 1024, sessionBudget: 1024 * 1024 },
-  );
+  const res = simulateExchange(partyA, { k: 4, t: 8, frameBudget: 512, sessionBudget: 1024 * 1024 }, partyB, {
+    k: 16,
+    t: 4,
+    frameBudget: 1024,
+    sessionBudget: 1024 * 1024,
+  });
 
-  assert.equal(res.learnedA.size, onlyB.length);
-  assert.equal(res.learnedB.size, onlyA.length);
-  for (const k of onlyB) assert.ok(res.learnedA.has(k.id));
-  for (const k of onlyA) assert.ok(res.learnedB.has(k.id));
+  // Each side records the symmetric difference of the ranges it
+  // resolves (range.ts respond), so the two learned sets together are
+  // exactly the keys only one side held, and no shared key.
+  const differing = new Set([...onlyA, ...onlyB].map((k) => k.id));
+  const learned = new Set([...res.learnedA, ...res.learnedB]);
+  assert.deepEqual([...learned].sort(), [...differing].sort());
 
   const summary = summarizeSimResult(res);
-  assert.equal(summary.totalLearned, onlyA.length + onlyB.length);
+  assert.equal(summary.totalLearned, res.learnedA.size + res.learnedB.size);
+  assert.ok(summary.totalLearned >= differing.size);
   assert.ok(summary.totalBytes > 0);
   assert.ok(summary.bytesPerLearnedItem > 0);
 

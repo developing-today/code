@@ -1,6 +1,6 @@
 # The tag family
 
-Source: `pkgs/id/crates/id-cli/src/cli/tag.rs` and `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/tag.rs`, `pkgs/id/crates/id-cli/src/commands/tag.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-sync/src/protocol.rs`, and `pkgs/id/crates/id-store/src/tags.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
 `id tag` manages metadata tags: key/value pairs attached to stored files. The parent command has two aliases, `label` and `link`, so every command in this chapter also runs as `id label …` and `id link …`.
 
@@ -55,7 +55,7 @@ field-notes.txt	marker=<binary 2 bytes>
 3 tag(s)
 ```
 
-Failure shapes: `--value-hex` together with a positional value or with `--value-file` is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md): `set` writes directly to `TagStore` without requiring `FILE` to already exist in the blob store, but refuses reserved archive-reference tag keys (for example `archive.replace`).
+Failure shapes: `--value-hex` together with a positional value or with `--value-file` is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md): `set` writes directly to `TagStore` (`MetaRequest::SetTag`) without requiring `FILE` to already exist in the blob store, but refuses the reserved archive-reference keys `archive.rename`, `archive.replace`, and `archive.owner` (`archive reference tags are reserved`, exit 1).
 
 ## `tag del`
 
@@ -94,7 +94,7 @@ $ id tag list field-notes.txt
 
 The first `del` removes only `priority=high` and leaves `priority=low`. The second, with no value, removes the key entirely.
 
-Failure shapes: `--value-hex` together with a positional value is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md), including deleting when no matching tag exists (`no matching tag: <file> [<key>]`) or attempting to delete a reserved archive-reference tag key.
+Failure shapes: `--value-hex` together with a positional value is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md), including deleting when no matching tag exists (`no matching tag: <FILE> [<KEY>]`) or attempting to delete a reserved archive-reference key (`archive.rename`, `archive.replace`, `archive.owner` — `archive reference tags are reserved`).
 
 ## `tag list`
 
@@ -131,7 +131,7 @@ field-notes.txt	pinned
 
 Each tag prints as `<subject>\t<key>=<value>` (or `<subject>\t<key>` when key-only), followed by `<N> tag(s)`. An empty result prints `(no tags)` (or `(no tags for <file>)` when `FILE` is supplied) and exits 0.
 
-Failure shapes: handler errors exit 1 under the process-wide rules in [The id command line](cli.md). The display flags never change what is stored; they change only the rendering of non-UTF-8 and long values.
+Failure shapes: when no tags exist, `tag list` prints `(no tags for <FILE>)` (with `FILE`) or `(no tags)` (without `FILE`) on stdout and exits 0. Handler errors exit 1 under the process-wide rules in [The id command line](cli.md). The display flags never change what is stored; they change only the rendering of non-UTF-8 and long values.
 
 ## `tag search`
 
@@ -187,12 +187,4 @@ Failure shapes: running `tag search` with no query term is a clap error (exit 2)
 
 ## Exit behaviour for this chapter
 
-Failure shapes: running `tag search` with no query term is a clap error (exit 2), because the parser requires at least one term. A search that matches nothing prints `(no matching tags)` and exits 0; the file search family, by contrast, fails with exit 1 on no matches (see [File commands: put, get, find and kin](cli-files.md)).
-Failure shapes: `--value-hex` together with a positional value is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Deleting a tag that matches nothing prints `Error: no matching tag: <FILE> [<KEY>]` and exits 1, and deleting the FileOps-reserved archive-reference keys (`archive.rename`, `archive.replace`, `archive.owner`) is rejected by the protocol (exit 1). Other handler errors exit 1 under the process-wide rules in [The id command line](cli.md).
-Failure shapes: `--value-hex` together with a positional value or with `--value-file` is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Handler errors exit 1 under the process-wide rules in [The id command line](cli.md). `set` writes directly to the tag store (`MetaRequest::SetTag` -> `TagStore::set_tag`) and does not require a blob named `FILE` to already exist in the blob store. Mutating the FileOps-reserved archive-reference keys (`archive.rename`, `archive.replace`, `archive.owner`) is rejected by the protocol with an error (exit 1).
-Source: `pkgs/id/crates/id-cli/src/cli/tag.rs`, `pkgs/id/crates/id-cli/src/commands/tag.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/crates/id-sync/src/protocol.rs`, and `pkgs/id/crates/id-store/src/tags.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
-Failure shapes: running `tag search` with no query term is a clap error (exit 2), because the parser requires at least one term. A search that matches nothing prints `(no matching tags)` on stdout and exits 0 — unlike the file search family, which fails on no matches (see [File commands: put, get, find and kin](cli-files.md)).
-Failure shapes: when no tags exist, `tag list` prints `(no tags for <FILE>)` (with `FILE`) or `(no tags)` (without `FILE`) on stdout and exits 0. Handler errors exit 1 under the process-wide rules in [The id command line](cli.md). The display flags never change what is stored; they change only the rendering of non-UTF-8 and long values.
-Failure shapes: `--value-hex` together with a positional value is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). Attempting to delete a reserved archive-reference key (`archive.rename`, `archive.replace`, `archive.owner`) fails with `archive reference tags are reserved` (exit 1), and deleting a tag that matches nothing fails with `no matching tag: <FILE> [<KEY>]` (exit 1). Other handler errors exit 1 under the process-wide rules in [The id command line](cli.md).
-Failure shapes: `--value-hex` together with a positional value or with `--value-file` is a clap conflict (exit 2). Missing `FILE` or `KEY` positionals are clap errors (exit 2). `MetaRequest::SetTag` writes directly to `TagStore` without requiring `FILE` to already exist in the blob store, but refuses the reserved archive-reference keys `archive.rename`, `archive.replace`, and `archive.owner` (`archive reference tags are reserved`, exit 1). Other handler errors exit 1 under the process-wide rules in [The id command line](cli.md).
 All commands in this chapter follow the process-wide rules in [The id command line](cli.md): success exits 0, a handler error prints `Error: <message>` on stderr and exits 1, and a clap parse error (missing required argument, conflicting value sources) exits 2.

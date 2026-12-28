@@ -58,7 +58,7 @@ const SOURCE_TIMEOUT_MS = 8000;
 const DRIVE_CACHE_TTL_S = 600;
 
 function version(env) {
-  return env.CF_VERSION_METADATA?.id ?? "unknown";
+  return env.VERSION || env.CF_VERSION_METADATA?.id || "unknown";
 }
 
 function json(body, status = 200) {

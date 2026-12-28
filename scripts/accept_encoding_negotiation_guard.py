@@ -10,6 +10,7 @@ transform when Cache-Control carries no-transform, and
 Content-Encoding lists applied codings in application order.
 Pure core; live handlers/proxies stay with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -75,32 +76,37 @@ def validate(items) -> list:
         if parsed:
             for coding, q in parsed.items():
                 if not 0.0 <= q <= 1.0:
-                    f.append(f"{p} qvalue {q} for {coding} outside "
-                             f"0..1")
+                    f.append(f"{p} qvalue {q} for {coding} outside 0..1")
                 if coding != "*" and coding not in _KNOWN:
-                    f.append(f"{p} unknown content coding {coding!r} "
-                             f"in Accept-Encoding")
+                    f.append(
+                        f"{p} unknown content coding {coding!r} in Accept-Encoding"
+                    )
         if it.status == 200:
             if not acceptable(parsed, it.sent_coding):
-                f.append(f"{p} sent {it.sent_coding} although "
-                         f"Accept-Encoding refuses it")
+                f.append(
+                    f"{p} sent {it.sent_coding} although Accept-Encoding refuses it"
+                )
             if it.sent_coding == "identity" and it.content_encoding:
-                f.append(f"{p} identity sent but Content-Encoding "
-                         f"lists {it.content_encoding}")
-            if (it.sent_coding != "identity"
-                    and it.sent_coding not in it.content_encoding):
-                f.append(f"{p} sent {it.sent_coding} missing from "
-                         f"Content-Encoding {it.content_encoding}")
+                f.append(
+                    f"{p} identity sent but Content-Encoding "
+                    f"lists {it.content_encoding}"
+                )
+            if (
+                it.sent_coding != "identity"
+                and it.sent_coding not in it.content_encoding
+            ):
+                f.append(
+                    f"{p} sent {it.sent_coding} missing from "
+                    f"Content-Encoding {it.content_encoding}"
+                )
             if len(set(it.content_encoding)) != len(it.content_encoding):
-                f.append(f"{p} duplicate coding in Content-Encoding "
-                         f"{it.content_encoding}")
-        if it.status == 406 and any(
-                acceptable(parsed, c) for c in _KNOWN):
+                f.append(
+                    f"{p} duplicate coding in Content-Encoding {it.content_encoding}"
+                )
+        if it.status == 406 and any(acceptable(parsed, c) for c in _KNOWN):
             f.append(f"{p} 406 although an acceptable coding exists")
-        if it.proxy_transformed and "no-transform" in \
-                it.cache_control.lower():
-            f.append(f"{p} proxy transformed despite "
-                     f"Cache-Control: no-transform")
+        if it.proxy_transformed and "no-transform" in it.cache_control.lower():
+            f.append(f"{p} proxy transformed despite Cache-Control: no-transform")
     return f
 
 
@@ -113,12 +119,18 @@ def _self_check():
     assert acceptable(None, "br")
     assert acceptable(parse_accept_encoding(""), "identity")
     assert not acceptable(parse_accept_encoding(""), "gzip")
-    assert not acceptable(parse_accept_encoding("gzip, identity;q=0"),
-                          "identity")
+    assert not acceptable(parse_accept_encoding("gzip, identity;q=0"), "identity")
     assert not acceptable(parse_accept_encoding("*;q=0"), "identity")
-    assert validate([Negotiation(
-        "download", accept_encoding="identity;q=0",
-        sent_coding="identity", content_encoding=())])
+    assert validate(
+        [
+            Negotiation(
+                "download",
+                accept_encoding="identity;q=0",
+                sent_coding="identity",
+                content_encoding=(),
+            )
+        ]
+    )
     print("accept_encoding_negotiation_guard self-check OK")
 
 

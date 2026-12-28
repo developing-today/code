@@ -2,7 +2,7 @@
 id = "ribbon-rush"
 name = "Ribbon Rush"
 version = "0.1.0"
-description = "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Shed once to escape a knot."
+description = "Grow a ribbon across three escalating stages (6, 6, and 7 fruits) while dodging your tail, patrolling hazards, and pursuit AI using dash boosts and a refillable shed."
 primary_genre = "arcade"
 genres = ["arcade", "action"]
 

@@ -24,7 +24,7 @@ export const arcade = {
       tiles: { rows: r.board, look: { "@": { icon: "🧙", fill: "#0f6b66" }, b: { icon: "🦇" }, z: { icon: "🧟" }, B: { icon: "👹" }, "*": { icon: "💎" } } },
       notes: [`Health ${r.hp}/${r.max_hp} · XP ${r.xp} · wand ${r.wand} · whip ${r.whip} · garlic ${r.garlic} · magnet ${r.magnet}`],
       groups: [r.offer.length > 0 && group("Level up: choose one", r.offer.map((name, i) => key(title(name), String(i + 1), { sub: perks[name], tone: "primary" }))),
-        !over && pad(["w", "a", "s", "d"], { mid: key("Stop", "x") }), over && keys(again())].filter(Boolean),
+        !over && pad(["w", "a", "s", "d"], { repeat: 150, stick: "4way", mid: key("Stop", "x") }), over && keys(again())].filter(Boolean),
       guide: "You attack by yourself. Keep walking, gather gems to level up, and last 480 beats.",
     };
   },
@@ -35,7 +35,7 @@ export const arcade = {
       status: over ? `${r.phase === "won" ? "All waves cleared!" : "Unseated"} · ${plural(r.score, "point")}` : `Wave ${r.wave} of 3 · ${plural(r.lives, "life", "lives")} · ${plural(r.score, "point")}`,
       tiles: { rows: lines.slice(1, end), look: { P: { icon: "🐦", fill: "#0f6b66" }, X: { icon: "💥" }, E: { icon: "🦅", fill: "#5c2430" }, o: { icon: "🥚" }, "=": wall, "~": { fill: "#c2410c" }, "^": { icon: "✋", fill: "#c2410c" } } },
       notes: [lines[end + 1]],
-      groups: [over ? keys(again()) : group(undefined, [key("◀", "a", { tone: "arrow", name: "Left" }), key("Flap", "f", { tone: "primary" }), key("▶", "d", { tone: "arrow", name: "Right" })], "row")],
+      groups: [over ? keys(again()) : group(undefined, [key("◀", "a", { tone: "arrow", name: "Left", repeat: 150 }), key("Flap", "f", { tone: "primary" }), key("▶", "d", { tone: "arrow", name: "Right", repeat: 150 })], "row")],
       guide: "Flap to rise. Hit a rider from above to unseat it, then collect the egg.",
     };
   },
@@ -48,7 +48,7 @@ export const arcade = {
         g: { icon: "👻" }, r: { icon: "👺" }, G: { icon: "🕳", fill: "#4b2a5c" }, D: { icon: "🚪" }, k: { icon: "🔑" }, "%": { icon: "🍗" }, "!": { icon: "🧪" }, ">": { icon: "🏁" } } },
       notes: [plain(lines.find((line, i) => i > 13 && /[.!]$/.test(line)) ?? ""), `${r.monsters} monsters · ${r.generators} nests · ${plural(r.score, "point")}`],
       groups: [r.beat === 0 && !over && group("Hero", ["Warrior", "Valkyrie", "Wizard", "Elf"].map((name, i) => key(name, String(i + 1), { on: hero.hero === name }))),
-        !over && pad(["w", "a", "s", "d"], { repeat: 190, mid: key("Fire", "f", { tone: "primary", repeat: 260 }) }),
+        !over && pad(["w", "a", "s", "d"], { repeat: 190, stick: "4way", mid: key("Fire", "f", { tone: "primary", repeat: 260 }) }),
         !over && keys(key("Drink potion", "g", { off: !hero.potions })), over && keys(again())].filter(Boolean),
       guide: "Find the exit on each floor. Health always runs down: food restores it, keys open doors, and shooting a nest stops its monsters.",
     };
@@ -63,7 +63,7 @@ export const arcade = {
         A: { icon: "▲", fill: "#0f6b66" }, a: { icon: "△", fill: "#2a3a55" }, x: { fill: "#5c2430" }, C: { icon: "🏙", fill: "#1d3a66" }, _: { fill: "#5c2430" }, "=": { fill: "#4a3a2a" } } },
       notes: [text.split("\n").at(-2)],
       groups: [over ? keys(again()) : group("Fire from", ["Left", "Middle", "Right"].map((name, i) => key(name, "jkl"[i], { sub: `${r.ammo[i]} left`, off: !r.silos[i] || !r.ammo[i] })), "row"),
-        !over && pad(["w", "a", "s", "d"], { repeat: 90, mid: key("Fire", "f", { tone: "primary" }) })].filter(Boolean),
+        !over && pad(["w", "a", "s", "d"], { repeat: 90, stick: "4way", mid: key("Fire", "f", { tone: "primary" }) })].filter(Boolean),
       guide: "Tap the sky to fire there from the nearest silo. Aim ahead of a warhead: the blast takes a moment to arrive.",
     };
   },
@@ -185,7 +185,7 @@ export const arcade = {
       notes: [facts, fight && find(text, /^(Foe HP.+)$/m), message(text)].filter(Boolean),
       groups: over ? [group("Choose the heir", ["warden", "duelist", "mystic", "firstborn", "ember"].map(name => key(title(name), `heir ${name}`))), keys(again("Next generation", "retry"), key("Family tree", "lineage"))]
         : fight ? [keys(key("Attack", "attack", { tone: "primary" }), key("Guard", "guard"), key("Skill", "skill", { sub: "10 magic" }))]
-          : rows.length ? [pad(["n", "w", "s", "e"], { repeat: 220 }), keys(key("Search here", "loot"), key("Climb", "ascend", { tone: here.includes(">") ? "" : "primary" }), key("Ask for a blessing", "bless"), key("Duel the ghost", "duel", { off: !here.includes("G") && !/Echo|ghost/i.test(message(text)) }), key("Belongings", "inv"), key("Family tree", "lineage"))]
+          : rows.length ? [pad(["n", "w", "s", "e"], { repeat: 220, stick: "4way" }), keys(key("Search here", "loot"), key("Climb", "ascend", { tone: here.includes(">") ? "" : "primary" }), key("Ask for a blessing", "bless"), key("Duel the ghost", "duel", { off: !here.includes("G") && !/Echo|ghost/i.test(message(text)) }), key("Belongings", "inv"), key("Family tree", "lineage"))]
             : [keys(key("Back", find(text, /--- (LINEAGE)/) ? "lineage" : "inv"), key("New family", "reset"))],
       guide: "Walk into a foe to fight it, search caches and shrines where you stand, and climb the stairs. When a hero falls, an heir carries on.",
     };
@@ -216,7 +216,7 @@ export const arcade = {
       tiles: rows.length && { rows, look: { "#": wall, "@": { icon: "🧗", fill: "#0f6b66" }, E: { icon: "🚪", fill: "#2a5c3a" }, "^": { icon: "▲", color: "#ff8d7a" }, S: { icon: "⚙", color: "#ffb14d" }, "|": { fill: "#c23a4c" }, ":": { fill: "#3a2632" }, B: { icon: "🟨" }, "*": { icon: "◆", color: "#74f7d5" }, G: ghost, W: ghost, C: ghost, X: { icon: "✖", color: "#ff6b7d" }, ".": { fill: "#101b2e" } } },
       shown: rows.length ? undefined : text,
       notes: [find(text, /(Dash:\w+)/).replace("Dash:", "Dash ").toLowerCase(), lines.at(-2)],
-      groups: [pad(["up", "left", "down", "right"], { mid: key("Dash", "dash", { tone: "primary" }) }), keys(key("Wait", "wait"), key("Retry", "retry"), key("Next room", "next", { tone: cleared || !here ? "primary" : "" }), key("Show ghosts", "overlay", { on: /[GWCX]/.test(rows.slice(1, -1).join("")) || undefined })),
+      groups: [pad(["up", "left", "down", "right"], { repeat: 170, stick: "4way", mid: key("Dash", "dash", { tone: "primary" }) }), keys(key("Wait", "wait"), key("Retry", "retry"), key("Next room", "next", { tone: cleared || !here ? "primary" : "" }), key("Show ghosts", "overlay", { on: /[GWCX]/.test(rows.slice(1, -1).join("")) || undefined })),
         choices("Room", range(12, 1).map(String), n => `room ${n}`, String(r.room))],
       guide: "Reach the door. Each move is one tick, so watch the saws and lasers. A dash crosses gaps, and ◆ gives it back.",
     };
@@ -247,7 +247,7 @@ export const arcade = {
       shown: rows.length ? undefined : text,
       notes: [find(text, /^(W: .+)$/m).replace("W:", "Weapons:").replace(/ +\| +P:/, " · perks:"), r.phase === "draft" ? "" : lines[lines.findIndex(line => line.startsWith("W: ")) + 1]].filter(Boolean),
       groups: [r.phase === "draft" && group("Level up: choose one", picks.map(([, n, name, what]) => key(name, `pick ${n}`, { sub: what, tone: "primary" })), "list"),
-        !over && r.phase !== "draft" && pad(["w", "a", "s", "d"], { repeat: 150, mid: key("Dash", "dash", { tone: "primary", sub: /cd [1-9]/.test(text) ? "resting" : undefined }) }),
+        !over && r.phase !== "draft" && pad(["w", "a", "s", "d"], { repeat: 150, stick: "4way", mid: key("Dash", "dash", { tone: "primary", sub: /cd [1-9]/.test(text) ? "resting" : undefined }) }),
         !over && r.phase !== "draft" && keys(key("Wait", ".", { repeat: 170 }), key("Wait 5", "step 5")), over && keys(again(), r.phase === "victory" && key("Keep going", "endless")),
         r.ticks === 0 && choices("Hero", ["vanguard", "arcanist", "bulwark"], name => `char ${name}`, r.char),
         r.ticks === 0 && keys(key(`Perk shop · ${plural(shards, "shard")}`, "shop")),
@@ -293,7 +293,7 @@ export const arcade = {
       tiles: rows.length && { rows, tap: go, look: { "#": { fill: "#2f7f78" }, ".": { fill: "#101b2e" }, "+": { fill: "#ffd86b" }, "@": { icon: "●", color: "#fff", fill: "#2f7f78" }, Q: { icon: "✺", color: "#ff6bd0" }, "*": { icon: "✹", color: "#ffb14d", fill: "#2f7f78" }, x: { icon: "✖", color: "#ff6b7d" } } },
       shown: rows.length ? undefined : text,
       notes: [message(text)].filter(Boolean),
-      groups: over ? [keys(again())] : [pad(["u", "l", "d", "r"], { repeat: 90, mid: key("Wait", "wait") }), group("Drawing speed", ["fast", "slow"].map(name => key(title(name), name, { on: r.draw_mode === name, sub: name === "slow" ? "double points" : undefined }))), keys(key("Start over", "reset"))],
+      groups: over ? [keys(again())] : [pad(["u", "l", "d", "r"], { repeat: 90, stick: "4way", mid: key("Wait", "wait") }), group("Drawing speed", ["fast", "slow"].map(name => key(title(name), name, { on: r.draw_mode === name, sub: name === "slow" ? "double points" : undefined }))), keys(key("Start over", "reset"))],
       guide: "Draw a line from the edge and back to claim ground. The spinner must not touch an unfinished line. Tap ahead of you to go that far.",
     };
   },
@@ -311,14 +311,14 @@ export const arcade = {
       shown: rows.length ? undefined : text,
       notes: [[...find(text, /^FOES: (.+)$/m).matchAll(/([bnsgrM]):(\d+\/\d+)/g)].map(([, ch, health]) => `${{ b: "Brawler", n: "Knife", s: "Shield", g: "Grappler", r: "Biker", M: "Boss" }[ch]} ${health}`).join(" · "),
         `Stamina ${find(text, /STM (\d+)/)} · weapon: ${find(text, /WEP (.+)$/m).toLowerCase()}`, rows.length ? lines[lines.findIndex(line => line.startsWith("FOES")) + 1] : ""].filter(Boolean),
-      groups: [!over && pad(["w", "a", "s", "d"], { repeat: 170, mid: key("Wait", "p") }), !over && group("Fight", [key("Jab", "j", { tone: "primary" }), key("Hook", "k"), key("Special", "u", { sub: `${r.meter} of 100` }), key("Parry", "b"), key("Roll", "r"), key("Throw", "t"), key("Pick up", "e")]),
+      groups: [!over && pad(["w", "a", "s", "d"], { repeat: 170, stick: "4way", mid: key("Wait", "p") }), !over && group("Fight", [key("Jab", "j", { tone: "primary" }), key("Hook", "k"), key("Special", "u", { sub: `${r.meter} of 100` }), key("Parry", "b"), key("Roll", "r"), key("Throw", "t"), key("Pick up", "e")]),
         over && keys(again()), (r.ticks === 0 || over) && choices("Fighter", ["kira", "brutus", "vex"], name => `char ${name}`, r.fighter), (r.ticks === 0 || over) && choices("Mode", ["arcade", "duel"], name => `mode ${name}`, r.mode)].filter(Boolean),
       guide: "Red means a blow is coming: parry or roll. Throw a guarding foe (blue). Jab, jab, hook, special is the big combo.",
     };
   },
   "twinstick-arena"({ r, text }) {
     const rows = text.split("\n").filter(line => /^[#+].{18}[#+]$/.test(line)), over = r.phase !== "playing";
-    const stick = (word, mid) => pad([`${word} n`, `${word} w`, `${word} s`, `${word} e`], { mid: key(mid, `${word} stop`), corners: { nw: key("◤", `${word} nw`, { name: "Up left" }), ne: key("◥", `${word} ne`, { name: "Up right" }), sw: key("◣", `${word} sw`, { name: "Down left" }), se: key("◢", `${word} se`, { name: "Down right" }) } });
+    const stick = (word, mid) => pad([`${word} n`, `${word} w`, `${word} s`, `${word} e`], { stick: "8way", stickRelease: true, mid: key(mid, `${word} stop`), corners: { nw: key("◤", `${word} nw`, { name: "Up left" }), ne: key("◥", `${word} ne`, { name: "Up right" }), sw: key("◣", `${word} sw`, { name: "Down left" }), se: key("◢", `${word} se`, { name: "Down right" }) } });
     return {
       arcade: true,
       status: over ? `${r.phase === "won" ? "Arena cleared!" : "Overrun"} · ${plural(r.score, "point")}` : `Wave ${r.wave} of ${r.waves} · ${plural(r.lives, "life", "lives")} · ${plural(r.score, "point")}${r.multiplier > 1 ? ` · ×${r.multiplier}` : ""}`,
@@ -339,7 +339,7 @@ export const arcade = {
       tiles: rows.length && { rows, tap: step, look: foe },
       shown: rows.length ? undefined : text,
       notes: [plain(find(text, /^Msg: (.+)$/m)), r.cloak_turns ? `Cloaked for ${plural(r.cloak_turns, "turn")}` : ""].filter(Boolean),
-      groups: [!over && pad(["w", "a", "s", "d"], { mid: key("Hack", "hack", { tone: "primary" }) }), keys(!over && key("Scan wide", "pulse"), !over && key("Cloak", "cloak", { sub: find(text, /Cloak:\d+\((\d)\)/) + " left" }), !over && key("Wait", "wait"), key("Try again", "retry", { tone: over && !done ? "primary" : "" }), over && key("Next vault", "next", { tone: done ? "primary" : "" }), key("Ghosts", "overlay")),
+      groups: [!over && pad(["w", "a", "s", "d"], { repeat: 190, stick: "4way", mid: key("Hack", "hack", { tone: "primary" }) }), keys(!over && key("Scan wide", "pulse"), !over && key("Cloak", "cloak", { sub: find(text, /Cloak:\d+\((\d)\)/) + " left" }), !over && key("Wait", "wait"), key("Try again", "retry", { tone: over && !done ? "primary" : "" }), over && key("Next vault", "next", { tone: done ? "primary" : "" }), key("Ghosts", "overlay")),
         choices("Vault", ["1", "2", "3", "4"], n => `vault ${n}`, String(r.vault_index + 1))].filter(Boolean),
       guide: "Reach the core 💾 and hack it from the next square. Sensors cost three steps unless you are cloaked or hack them; relays 🔌 give steps back.",
     };
@@ -351,7 +351,7 @@ export const arcade = {
       status: over ? `${r.phase === "won" ? "Arena cleared!" : "Tank destroyed"} · ${plural(r.score, "point")}` : `${plural(r.enemies.length, "enemy tank")} · ${plural(r.score, "point")}`,
       tiles: [{ rows: r.screen, aspect: 0.6, look: { " ": { fill: "#081018" }, "|": { fill: "#74f7d5" }, "-": { fill: "#1d4a46" }, ":": { fill: "#3d7f78" }, "*": { fill: "#ffd86b" }, "+": { fill: "#74f7d5" }, ...foes } },
         { rows: r.radar, small: true, look: { ".": { fill: "#0f1a2c" }, "#": wall, "@": { icon: "●", color: "#74f7d5" }, "*": { icon: "●", color: "#ffd86b" }, ...foes } }],
-      groups: over ? [keys(again("Fight again", "restart"))] : [pad(["w", "a", "s", "d"], { repeat: 200, mid: key("Fire", "x", { tone: "primary", repeat: 260 }) })],
+      groups: over ? [keys(again("Fight again", "restart"))] : [pad(["w", "a", "s", "d"], { repeat: 200, stick: "4way", mid: key("Fire", "x", { tone: "primary", repeat: 260 }) })],
       guide: "The top view is what you see; the small map shows the arena, with you in green. ◀ and ▶ turn. Fire when an enemy is in the middle.",
     };
   },

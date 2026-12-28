@@ -978,8 +978,8 @@ test("RT-09/RT-10 oracle: stepAlarms guards online range & unconfirmed write; st
   let fakeNow = 1_700_000_000_000;
   Date.now = () => fakeNow;
   try {
-    // RT-09a: out-of-range online alarm never calls write()
-    const state = { arcade: false, den: false, breakroom: false };
+    // RT-09a: rejected online alarm write must NOT stick active, and moving out of range + emptying must never write('arcade', true) or dim
+    const state = { arcade: false, arcadeAlarm: false, den: false, denAlarm: false, breakroom: false };
     const objects = floor({ read: (k, f) => state[k] ?? f, catalog: [] }).objects;
     const arcadeBtn = objects.find((o) => o.kind === "button" && o.key === "arcade");
     const player = { x: arcadeBtn.x, y: arcadeBtn.y };
@@ -1000,26 +1000,21 @@ test("RT-09/RT-10 oracle: stepAlarms guards online range & unconfirmed write; st
       write: (k, v) => { writes.push([k, v]); return false; },
     });
     env.act(arcadeBtn);
+    assert.deepEqual(writes, [["arcadeAlarm", true]], "occupied online close requests shared arcadeAlarm");
+    assert.equal(env.alarmState().arcade.active, false, "rejected online arcadeAlarm write must not stick local alarm active");
     // Move player 453px south of button & clear occupant from arcade
     player.y = arcadeBtn.y + 453;
     occupant.x = -550;
     occupant.y = 2950;
     env.step(0.1);
-    assert.equal(writes.length, 0, "out-of-range online alarm must not write");
+    assert.deepEqual(writes, [["arcadeAlarm", true]], "out-of-range online stepAlarms must not write('arcade', true)");
     assert.equal(env.roomLightLevel("arcade"), 1);
 
-    // RT-09b: move in range, write() rejected (state.arcade stays false) -> no dimming, no reload
-    player.y = arcadeBtn.y;
-    env.step(0.1);
-    assert.equal(writes.length, 1);
-    for (let i = 0; i < 15; i++) env.step(0.15);
-    assert.equal(env.roomLightLevel("arcade"), 1, "unconfirmed close must never dim room");
-    assert.deepEqual(reloads, [], "unconfirmed close must never trigger onRoomEmptyReload");
-
-    // RT-09c: sync.mjs-style synchronous optimistic true followed by server rejection -> keeps alarm active & retries after 2500ms;
-    // confirmed true dims room & triggers onRoomEmptyReload.
+    // RT-09b: online server-authoritative arcadeAlarm never triggers client-side write('arcade', true) or unconfirmed dim/reload;
+    // optimistic arcade=true without server confirmation must never dim or trigger onRoomEmptyReload until confirmed.
     let confirmedArcade = false;
     let optimisticArcade = null;
+    let sharedAlarm = false;
     const optWrites = [];
     const optReloads = [];
     const optPlayer = { x: arcadeBtn.x, y: arcadeBtn.y };
@@ -1029,39 +1024,79 @@ test("RT-09/RT-10 oracle: stepAlarms guards online range & unconfirmed write; st
       objects,
       room: floor({ read: (k, f) => (k === "arcade" ? (optimisticArcade ?? confirmedArcade) : f), catalog: [] }).room,
       online: () => true,
-      read: (k, f) => (k === "arcade" ? (optimisticArcade ?? confirmedArcade) : f),
-      confirmed: (k, f) => (k === "arcade" ? confirmedArcade : f),
+      read: (k, f) => (k === "arcade" ? (optimisticArcade ?? confirmedArcade) : k === "arcadeAlarm" ? sharedAlarm : f),
+      confirmed: (k, f) => (k === "arcade" ? confirmedArcade : k === "arcadeAlarm" ? sharedAlarm : f),
       local: (_k, d) => d,
       save() {},
       say() {},
       onRoomEmptyReload: (r) => optReloads.push(r),
       write: (k, v) => {
-        if (k === "arcade") optimisticArcade = v;
         optWrites.push({ k, v, t: fakeNow });
         return true;
       },
     });
-    optEnv.triggerAlarm("arcade");
+    sharedAlarm = true;
     optEnv.step(0.1);
-    assert.equal(optWrites.length, 1);
-    assert.equal(optimisticArcade, true);
+    assert.equal(optEnv.alarmState().arcade.active, true, "shared server arcadeAlarm activates local warning");
+    assert.equal(optWrites.length, 0, "online stepAlarms must defer arcade auto-close to Durable Object server");
+    // Unconfirmed optimistic arcade=true must never dim or reload.
+    optimisticArcade = true;
+    for (let i = 0; i < 15; i++) optEnv.step(0.15);
     assert.equal(optEnv.alarmState().arcade.active, true, "optimistic write must not clear alarm before server confirmation");
-    // Server rejects and reverts read() to false.
+    assert.equal(optEnv.roomLightLevel("arcade"), 1, "unconfirmed close must never dim room");
+    assert.deepEqual(optReloads, [], "unconfirmed close must never trigger onRoomEmptyReload");
+    // Server rejects optimistic close -> reverts read() to false, still no dim/reload; server clearing sharedAlarm clears local alarm.
     optimisticArcade = null;
     optEnv.step(0.1);
     assert.equal(optEnv.alarmState().arcade.active, true);
-    assert.equal(optEnv.roomLightLevel("arcade"), 1);
-    assert.deepEqual(optReloads, []);
-    fakeNow += 2600;
+    sharedAlarm = false;
     optEnv.step(0.1);
-    assert.equal(optWrites.length, 2, "must retry after 2500ms backoff following rejected optimistic write");
-    // Server now confirms true.
-    optimisticArcade = null;
+    assert.equal(optEnv.alarmState().arcade.active, false, "clearing server arcadeAlarm clears synced local alarm");
+    // Re-activate sharedAlarm and have server confirm arcade=true -> dims room & triggers onRoomEmptyReload.
+    sharedAlarm = true;
+    optEnv.step(0.1);
+    assert.equal(optEnv.alarmState().arcade.active, true);
     confirmedArcade = true;
+    sharedAlarm = false;
     for (let i = 0; i < 15; i++) optEnv.step(0.15);
     assert.equal(optEnv.alarmState().arcade.active, false);
     assert.equal(optEnv.roomLightLevel("arcade"), 0);
     assert.deepEqual(optReloads, ["Arcade"]);
+
+    // RT-09c: offline stepAlarms retries write('arcade', true) with 2500ms backoff when rejected, and dims/reloads once written.
+    let offlineArcade = false;
+    const offWrites = [];
+    const offReloads = [];
+    const offEnv = atmosphere({
+      player: { x: arcadeBtn.x, y: arcadeBtn.y },
+      people: () => [],
+      objects,
+      room: floor({ read: (k, f) => (k === "arcade" ? offlineArcade : f), catalog: [] }).room,
+      online: () => false,
+      read: (k, f) => (k === "arcade" ? offlineArcade : f),
+      local: (_k, d) => d,
+      save() {},
+      say() {},
+      onRoomEmptyReload: (r) => offReloads.push(r),
+      write: (k, v) => {
+        offWrites.push({ k, v, t: fakeNow });
+        return false;
+      },
+    });
+    offEnv.triggerAlarm("arcade");
+    offEnv.step(0.1);
+    assert.equal(offWrites.filter((w) => w.k === "arcade").length, 1);
+    assert.equal(offEnv.alarmState().arcade.active, true);
+    assert.equal(offEnv.roomLightLevel("arcade"), 1);
+    assert.deepEqual(offReloads, []);
+    fakeNow += 2600;
+    offEnv.step(0.1);
+    assert.equal(offWrites.filter((w) => w.k === "arcade").length, 2, "offline stepAlarms must retry after 2500ms backoff following rejected write");
+    offlineArcade = true;
+    for (let i = 0; i < 15; i++) offEnv.step(0.15);
+    assert.equal(offEnv.alarmState().arcade.active, false);
+    assert.equal(offEnv.roomLightLevel("arcade"), 0);
+    assert.deepEqual(offReloads, ["Arcade"]);
 
     // T4-WT-01 regression: waiting >1s far away must NOT slam breakroom shut immediately upon entering 150px reach.
     const door = objects.find((o) => o.kind === "shutter" && o.key === "breakroom");

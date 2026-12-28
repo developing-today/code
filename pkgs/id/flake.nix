@@ -72,7 +72,6 @@
           rustToolchain
           fmtBins
           rocCompiler
-          buildWasmHost
           testSslCertFile
           ;
 
@@ -198,6 +197,75 @@
           bunNix = ./e2e/bun.nix;
         };
 
+        # Shared prebuilt web/dist and roc-world host.wasm derivations so
+        # checks and runtime builds stage cached artifacts instead of
+        # re-running Bun/Tailwind and Zig/Roc compilation inline.
+        # Sandboxed derivations must use the patchelf'd nixpkgs pkgs.bun,
+        # never bunPinned (#13751): bunPinned requires /lib64/ld-linux.
+        webDist = pkgs.stdenv.mkDerivation {
+          name = "id-web-dist";
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./web
+              ./browser/src/indexeddb_store.ts
+              ./contract/shell-contract.v1.json
+              ./crates/id-web/src/templates.rs
+            ];
+          };
+          nativeBuildInputs = [
+            pkgs.bun
+            bun2nixPkg.hook
+          ];
+          inherit bunDeps postBunSetInstallCacheDirPhase;
+          bunRoot = "web";
+          bunInstallFlags = [ "--linker=hoisted" ];
+          dontUseBunBuild = true;
+          dontUseBunCheck = true;
+          dontUseBunInstall = true;
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$(mktemp -d)
+            # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
+            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            (cd web && bun run build)
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            cp -r web/dist "$out"
+            runHook postInstall
+          '';
+        };
+        stageWebDist = ''
+          rm -rf web/dist
+          cp -r --no-preserve=mode,timestamps "${webDist}" web/dist
+          find web/dist -exec touch {} +
+        '';
+
+        # zig is named by path (not in nativeBuildInputs) because its setup
+        # hook replaces the default buildPhase (see nix-common.nix).
+        rocWasmHost = pkgs.stdenv.mkDerivation {
+          name = "id-roc-world-host-wasm";
+          src = ./examples/roc-world;
+          nativeBuildInputs = [ rocCompiler ];
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$(mktemp -d)
+            export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global-cache"
+            ROC=${rocCompiler}/bin/roc ZIG=${pkgs.zig_0_16}/bin/zig bash ./build-host.sh
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            install -Dm644 targets/wasm32/host.wasm "$out/host.wasm"
+            runHook postInstall
+          '';
+        };
+        stageRocWasmHost = ''
+          install -Dm644 "${rocWasmHost}/host.wasm" examples/roc-world/targets/wasm32/host.wasm
+        '';
+
         # Pre-built integration test binary for NixOS VM tests.
         # Compiles `cargo test --test cli_integration --no-run` in the sandbox,
         # producing a standalone test binary that can be executed inside a VM
@@ -210,8 +278,6 @@
             rustToolchain
             pkgs.pkg-config
             pkgs.cmake
-            pkgs.bun
-            bun2nixPkg.hook
             pkgs.rustPlatform.cargoSetupHook
           ];
           inherit cargoDeps;
@@ -219,25 +285,13 @@
           inherit (opensslEnv) OPENSSL_LIB_DIR;
           inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
           inherit (opensslEnv) PKG_CONFIG_PATH;
-
-          # bun2nix hook: install web deps offline via pre-fetched cache
-          inherit bunDeps;
-          bunRoot = "web";
-          bunInstallFlags = [ "--linker=hoisted" ];
-          dontUseBunBuild = true;
-          dontUseBunCheck = true;
-          dontUseBunInstall = true;
           dontUseCmakeConfigure = true;
 
           buildPhase = ''
             export HOME=$(mktemp -d)
             export CARGO_HOME=$HOME/.cargo
 
-            # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-            # Build web assets (bun2nix hook already installed node_modules via bunNodeModulesInstallPhase)
-            (cd web && bun run build)
+            ${stageWebDist}
 
             # Build the integration test binary (--no-run: compile only, don't execute)
             # --all-features includes web feature for serve web port tests
@@ -262,13 +316,11 @@
         signedWorldFixture = pkgs.stdenv.mkDerivation {
           name = "id-signed-world-e2e-fixture";
           src = ./.;
-          inherit buildInputs cargoDeps bunDeps;
+          inherit buildInputs cargoDeps;
           nativeBuildInputs = [
             rustToolchain
             pkgs.pkg-config
             pkgs.cmake
-            pkgs.bun
-            bun2nixPkg.hook
             pkgs.rustPlatform.cargoSetupHook
           ];
           inherit (opensslEnv)
@@ -277,18 +329,12 @@
             OPENSSL_INCLUDE_DIR
             PKG_CONFIG_PATH
             ;
-          bunRoot = "web";
-          bunInstallFlags = [ "--linker=hoisted" ];
-          dontUseBunBuild = true;
-          dontUseBunCheck = true;
-          dontUseBunInstall = true;
           dontUseCmakeConfigure = true;
           buildPhase = ''
             runHook preBuild
             export HOME=$(mktemp -d)
             export CARGO_HOME=$HOME/.cargo
-            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-            (cd web && bun run build)
+            ${stageWebDist}
             cargo build --locked -p id-web --example signed_world_e2e --profile ci-check
             runHook postBuild
           '';
@@ -380,6 +426,7 @@
             needsCargoSetup = false;
             needsRustToolchain = false;
             needsBuildInputs = false;
+            installWebDeps = true;
             buildWebAssets = false;
             compileRocWorldHost = false;
           };
@@ -394,7 +441,7 @@
             needsCargoSetup ? true,
             needsRustToolchain ? true,
             needsBuildInputs ? true,
-            installWebDeps ? true,
+            installWebDeps ? false,
             buildWebAssets ? true,
             compileRocWorldHost ? true,
           }:
@@ -447,20 +494,9 @@
                 export HOME=$(mktemp -d)
                 export CARGO_HOME=$HOME/.cargo
 
-                ${
-                  if buildWebAssets then
-                    ''
-                      # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-                      export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+                ${if buildWebAssets then stageWebDist else ""}
 
-                      # Build web assets (bun2nix hook installed node_modules).
-                      (cd web && bun run build)
-                    ''
-                  else
-                    ""
-                }
-
-                ${if compileRocWorldHost then buildWasmHost else ""}
+                ${if compileRocWorldHost then stageRocWasmHost else ""}
 
                 ${beforeCheck}
 
@@ -515,6 +551,17 @@
             // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
               idCargoTarget = pkgs.stdenv.targetPlatform.rust.cargoShortTarget;
               installPhase = builtins.readFile ./nix/install-runtime.sh;
+              # #29822: a single cargo test held thousands of integration
+              # executables until the end of the build. Limit their lifetime
+              # without changing the release build or the ci-check profile.
+              idCheckFeatures = pkgs.lib.concatStringsSep "," args.buildFeatures;
+              idCheckDefaults = if args.buildNoDefaultFeatures or false then "no" else "yes";
+              idCheckFlags = builtins.toJSON args.checkFlags;
+              checkPhase = ''
+                runHook preCheck
+                ${pkgs.python3}/bin/python3 -I ${./nix/check-runtime.py}
+                runHook postCheck
+              '';
             }
           );
 
@@ -727,23 +774,6 @@
                   path = individualChecks.${member};
                 }) members
               );
-            ciBuildChecks = {
-              # python3 via variantFeaturesNativeBuildInputs: just build /
-              # just release run scripts/build.sh, which resolves the
-              # variant feature set with scripts/variant-features.sh
-              # (`python3 -I`, tomllib). The lean sandbox has no python3
-              # otherwise (id-release exit 127, #16350).
-              build = mkCheckWith {
-                name = "build";
-                justCmd = "build";
-                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
-              };
-              release = mkCheckWith {
-                name = "release";
-                justCmd = "release";
-                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
-              };
-            };
             # #29822: the full check compiled the identical release crash
             # binary five times. Keep all five recipes and their filters in
             # one build directory. A failure still runs the other recipes
@@ -767,6 +797,21 @@
               # instead of rerunning the full CI recipe in a second derivation.
 
               # Individual checks
+              # python3 via variantFeaturesNativeBuildInputs: just build /
+              # just release run scripts/build.sh, which resolves the
+              # variant feature set with scripts/variant-features.sh
+              # (`python3 -I`, tomllib). The lean sandbox has no python3
+              # otherwise (id-release exit 127, #16350).
+              build = mkCheckWith {
+                name = "build";
+                justCmd = "build";
+                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
+              };
+              release = mkCheckWith {
+                name = "release";
+                justCmd = "release";
+                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
+              };
               cargo-fmt-check = mkCheckRustOnly "cargo-fmt-check" "cargo-fmt-check";
               web-fmt-check = mkCheckBiome "web-fmt-check" "web-fmt-check";
               clippy-lint = mkCheck "clippy-lint" "clippy-lint";
@@ -851,15 +896,16 @@
               # (3 → 4 shards in #551: the 3-way shards had drifted to
               # ~12.5 min, close to the fast-lane exit.)
               # Keep the shard argument/empty-selection regression in the PR
-              # gate once, alongside shard 0, before running its real partition.
-              test-shard-0 = mkCheckWith {
-                name = "test-shard-0";
+              # gate once, alongside shard 1, so shard 0 (which also runs
+              # --bins and --doc) does not carry the extra harness check.
+              test-shard-0 = mkCheck "test-shard-0" "test-shard-sandbox 0 4";
+              test-shard-1 = mkCheckWith {
+                name = "test-shard-1";
                 checkCommand = ''
                   bash scripts/test-shard-sandbox-test.sh
-                  just test-shard-sandbox 0 4
+                  just test-shard-sandbox 1 4
                 '';
               };
-              test-shard-1 = mkCheck "test-shard-1" "test-shard-sandbox 1 4";
               test-shard-2 = mkCheck "test-shard-2" "test-shard-sandbox 2 4";
               test-shard-3 = mkCheck "test-shard-3" "test-shard-sandbox 3 4";
               # Compose the Rust and web checks already run separately
@@ -879,12 +925,18 @@
                 needsCargoSetup = false;
                 needsRustToolchain = false;
                 needsBuildInputs = false;
+                installWebDeps = true;
                 buildWebAssets = false;
                 compileRocWorldHost = false;
                 beforeCheck = ''
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json
+                  # Collab web tests import the canonical sibling Explorer pack codec.
+                  # The ID-only source being unpacked does not include it.
+                  mkdir -p ../id-explorer/graph
+                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  cp ${../id-explorer/graph/blake3.mjs} ../id-explorer/graph/blake3.mjs
                 '';
               };
               test-web-typecheck = mkCheckWebOnly "test-web-typecheck" "test-web-typecheck";
@@ -977,6 +1029,7 @@
               # in check-id-pr-checks.sh.
               planted-bug-check = mkCheckWith {
                 name = "planted-bug-check";
+                buildWebAssets = false;
                 extraNativeBuildInputs = [ pkgs.git ];
                 checkCommand = ''
                   stage=$(mktemp -d)
@@ -1080,7 +1133,6 @@
                   pkgs.pkg-config
                   pkgs.cmake
                   pkgs.bun
-                  bun2nixPkg.hook
                   pkgs.rustPlatform.cargoSetupHook
                   # TODO: Switch back to `bunx playwright test` once Bun supports Playwright's
                   # ESM config loader (.esm.preflight virtual imports). Bun's runtime doesn't handle
@@ -1093,25 +1145,13 @@
                 inherit (opensslEnv) OPENSSL_LIB_DIR;
                 inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
                 inherit (opensslEnv) PKG_CONFIG_PATH;
-
-                # bun2nix hook: install web deps offline via pre-fetched cache
-                inherit bunDeps;
-                bunRoot = "web";
-                bunInstallFlags = [ "--linker=hoisted" ];
-                dontUseBunBuild = true;
-                dontUseBunCheck = true;
-                dontUseBunInstall = true;
                 dontUseCmakeConfigure = true;
 
                 buildPhase = ''
                   export HOME=$(mktemp -d)
                   export CARGO_HOME=$HOME/.cargo
 
-                  # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-                  export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-                  # Build web assets (bun2nix hook already installed node_modules via bunNodeModulesInstallPhase)
-                  (cd web && bun run build)
+                  ${stageWebDist}
 
                   # Build the binary with web feature
                   cargo build --features web
@@ -1336,44 +1376,45 @@
               };
             }
             // (
+              let
+                # The VM oracle is the test itself; don't rerun the package's
+                # full Cargo suite as a prerequisite. Named Cargo checks cover
+                # that suite independently, and a failing unrelated test must
+                # not prevent these deployment scenarios from executing. Sharing
+                # the exported id-web-unchecked derivation ensures warmup and
+                # all 5 NixOS VM tests hit the exact same store path.
+                idWebNoCheck = self.packages.${system}.id-web-unchecked;
+              in
               # NixOS VM integration tests (Linux only — VMs require KVM)
               pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
                 nixos-serve = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/serve-test.nix { idPackage = self.packages.${system}.id-web; }
+                  import ./nix/tests/serve-test.nix { idPackage = idWebNoCheck; }
                 );
                 nixos-world-host = pkgs.testers.runNixOSTest (
-                  # The VM oracle is the test itself; don't rerun the package's
-                  # full Cargo suite as a prerequisite. Named Cargo checks cover
-                  # that suite independently, and a failing unrelated test must
-                  # not prevent this deployment scenario from executing.
-                  import ./nix/tests/world-host-test.nix {
-                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: {
-                      doCheck = false;
-                    });
-                  }
+                  import ./nix/tests/world-host-test.nix { idPackage = idWebNoCheck; }
                 );
                 nixos-e2e = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/e2e-test.nix { idPackage = self.packages.${system}.id-web; }
+                  import ./nix/tests/e2e-test.nix { idPackage = idWebNoCheck; }
                 );
                 signed-world-services-contract =
                   assert (import ./nix/tests/signed-world-services-contract.nix).success;
                   pkgs.runCommand "id-signed-world-services-contract" { } "touch $out";
                 nixos-playwright-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/playwright-e2e-test.nix {
-                    idPackage = self.packages.${system}.id-web;
+                    idPackage = idWebNoCheck;
                     inherit e2eTestRunner signedWorldFixture;
                     playwrightBrowsers = pkgs.playwright-driver.browsers;
                   }
                 );
                 nixos-integration = pkgs.testers.runNixOSTest (
                   import ./nix/tests/integration-test.nix {
-                    idPackage = self.packages.${system}.id-web;
+                    idPackage = idWebNoCheck;
                     inherit integrationTestRunner;
                   }
                 );
               }
             );
-            ciChecks = individualChecks // ciBuildChecks;
+            ciChecks = individualChecks;
           in
           individualChecks
           // {
@@ -1433,25 +1474,13 @@
                   pkgs.pkg-config
                   pkgs.cmake
                   rustToolchain
-                  pkgs.bun
-                  bun2nixPkg.hook
                   rocCompiler
                 ];
                 buildArgs = {
-                  inherit bunDeps postBunSetInstallCacheDirPhase;
-                  bunRoot = "web";
-                  bunInstallFlags = [ "--linker=hoisted" ];
-                  dontUseBunBuild = true;
-                  dontUseBunCheck = true;
-                  dontUseBunInstall = true;
                   dontUseCmakeConfigure = true;
                   preBuild = ''
-                    # @tailwindcss/cli uses @parcel/watcher (native module) and needs libstdc++.
-                    export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                    cd web
-                    bun run build
-                    cd ..
-                    ${buildWasmHost}
+                    ${stageWebDist}
+                    ${stageRocWasmHost}
                   '';
                 };
                 meta = commonMeta // {
@@ -1479,20 +1508,10 @@
                   pkgs.pkg-config
                   pkgs.cmake
                   rustToolchain
-                  pkgs.bun
-                  bun2nixPkg.hook
                   # The tests compile roc worlds. zig is not listed: its setup hook would
-                  # replace this derivation's build phase (buildWasmHost finds it by path).
+                  # replace this derivation's build phase (rocWasmHost builds host.wasm).
                   rocCompiler
                 ];
-
-                # bun2nix: offline web dependency installation
-                inherit bunDeps postBunSetInstallCacheDirPhase;
-                bunRoot = "web";
-                bunInstallFlags = [ "--linker=hoisted" ];
-                dontUseBunBuild = true;
-                dontUseBunCheck = true;
-                dontUseBunInstall = true;
                 dontUseCmakeConfigure = true;
 
                 inherit (opensslEnv) OPENSSL_DIR;
@@ -1500,14 +1519,8 @@
                 inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
 
                 preBuild = ''
-                  # Build web assets (bun2nix hook already installed node_modules)
-                  # @tailwindcss/cli uses @parcel/watcher (native module) which needs libstdc++
-                  export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-                  cd web
-                  bun run build
-                  cd ..
-
-                  ${buildWasmHost}
+                  ${stageWebDist}
+                  ${stageRocWasmHost}
                 '';
 
                 doCheck = checkRuntimePackages;
@@ -1545,6 +1558,13 @@
                 };
               };
 
+          # Unchecked id-web build shared by all NixOS VM tests and the
+          # id-e2e-nightly warmup job so every consumer hits the exact same
+          # store path without re-running the Cargo suite as a prerequisite.
+          id-web-unchecked = self.packages.${system}.id-web.overrideAttrs (_: {
+            doCheck = false;
+          });
+
           # Library-only package (no web UI, no bun required)
           id-lib =
             if craneLib != null && !checkRuntimePackages then
@@ -1561,7 +1581,7 @@
                 ];
                 buildArgs = {
                   dontUseCmakeConfigure = true;
-                  preBuild = buildWasmHost;
+                  preBuild = stageRocWasmHost;
                 };
                 meta = commonMeta // {
                   description = "A peer-to-peer file sharing CLI built with Iroh";
@@ -1597,7 +1617,7 @@
                 inherit (opensslEnv) OPENSSL_LIB_DIR;
                 inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
 
-                preBuild = buildWasmHost;
+                preBuild = stageRocWasmHost;
 
                 doCheck = checkRuntimePackages;
                 # Test phase under the ci-check profile (#3195), not release.

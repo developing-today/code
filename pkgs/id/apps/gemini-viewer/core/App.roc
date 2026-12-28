@@ -16,9 +16,22 @@ import lib.RocText
 ##   60..69 (client cert required, empty body).
 ## - Arcade CHALLENGE mode (additive, `challenge` to start): 6 escalating
 ##   multiple-choice rounds on the Gemini protocol as implemented above,
-##   3 lives, streak scoring, `hint`/`next`/`answer <n>`/bare `1`-`4`;
-##   `challenge off` or `quit` while playing exits back to the viewer.
-##   Idle viewer behaviour, records and legacy snapshots are unchanged.
+##   3 lives, streak scoring, `hint`/`next`/`answer <n>`/bare `1`-`4`
+##   (or bare `one`-`four`); button labels are verbatim commands.
+##   The init seed rotates question order and option positions, and each
+##   won level rotates them again with fewer lives and pricier hints.
+##   Hints are never free (denied when the score cannot pay), only a WIN
+##   banks its score (a loss or mid-run exit forfeits it, and `next`
+##   after a loss retries the same level instead of escalating), and
+##   `challenge off`/`quit` exits back to the viewer, banking a win.
+##   Resetting never drops difficulty: exiting or restarting preserves
+##   the level (a banked win preserves the next, harder level), so
+##   level 1 cannot be farmed for banked score. Wrong answers never
+##   reveal the correct slot, and options carry no self-labelling tells.
+##   Every state declares a verbatim `Buttons: [...]` row matching the
+##   semantic action deck exactly (idle includes open/back/follow).
+##   Idle viewer behaviour and legacy snapshots are unchanged; banked
+##   score and a non-zero seed survive snapshot/restore.
 
 GemBlock : {
     kind : Str,
@@ -53,6 +66,7 @@ ChalState : {
     level : U64,
     hint_used : Bool,
     grade : Str,
+    seed : U64,
 }
 
 Model : {
@@ -74,6 +88,7 @@ Model : {
     history : List(Str),
     steps : U64,
     chal : ChalState,
+    seed : U64,
     last_msg : Str,
 }
 
@@ -156,7 +171,7 @@ sample_redirect_target_gemtext = Str.join_with(
 )
 
 init : U64 -> Model
-init = |_seed| {
+init = |seed| {
     parsed = parse_gemtext(sample_root_gemtext)
     {
         current_url: default_capsule_url,
@@ -177,6 +192,7 @@ init = |_seed| {
         history: [],
         steps: 0,
         chal: chal_idle,
+        seed: seed % 1000003,
         last_msg: "READY 20 text/gemini url=${default_capsule_url}",
     }
 }
@@ -188,7 +204,7 @@ update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     split = split_command_and_rest(raw_ev)
     if split.cmd == "" {
-        model
+        with_msg(model, "ERR empty command - type 'help'")
     } else {
         match split.cmd {
             "open" => cmd_open(model, split.rest)
@@ -199,18 +215,22 @@ update = |model, _pid, raw_ev| {
             "input" => cmd_input(model, split.rest)
             "parse" => cmd_parse(model, split.rest)
             "follow" => cmd_follow(model, split.rest)
-            "back" => cmd_back(model)
+            "back" => cmd_back(model, split.rest)
             "challenge" => cmd_challenge(model, split.rest)
             "answer" => cmd_answer(model, split.rest)
-            "1" => cmd_bare_answer(model, 1)
-            "2" => cmd_bare_answer(model, 2)
-            "3" => cmd_bare_answer(model, 3)
-            "4" => cmd_bare_answer(model, 4)
-            "hint" => cmd_hint(model)
-            "next" => cmd_next(model)
-            "help" => cmd_help(model)
-            "quit" => cmd_quit(model)
-            _ => with_msg(model, "OK ev=${Line.format_line(split.cmd)}")
+            "1" => cmd_bare_answer(model, 1, split.rest)
+            "2" => cmd_bare_answer(model, 2, split.rest)
+            "3" => cmd_bare_answer(model, 3, split.rest)
+            "4" => cmd_bare_answer(model, 4, split.rest)
+            "one" => cmd_bare_word(model, 1, "one", split.rest)
+            "two" => cmd_bare_word(model, 2, "two", split.rest)
+            "three" => cmd_bare_word(model, 3, "three", split.rest)
+            "four" => cmd_bare_word(model, 4, "four", split.rest)
+            "hint" => cmd_hint(model, split.rest)
+            "next" => cmd_next(model, split.rest)
+            "help" => cmd_help(model, split.rest)
+            "quit" => cmd_quit(model, split.rest)
+            _ => with_msg(model, "ERR unknown command '${Line.format_line(split.cmd)}' - type 'help'")
         }
     }
 }
@@ -261,8 +281,8 @@ cmd_pin = |model, rest| {
     tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
     hp = RocText.text_of(List.get(tokens, 0) ?? [])
     fp = RocText.text_of(List.get(tokens, 1) ?? [])
-    if hp == "" or fp == "" {
-        with_msg(model, "ERR pin requires <host:port> <fp>")
+    if hp == "" or fp == "" or List.len(tokens) > 2 {
+        with_msg(model, "ERR pin requires exactly <host:port> <fp>")
     } else {
         next_pins = upsert_tofu_pin(model.tofu_pins, hp, fp)
         {
@@ -284,6 +304,7 @@ cmd_pin = |model, rest| {
             history: model.history,
             steps: model.steps + 1,
             chal: model.chal,
+            seed: model.seed,
             last_msg: "TOFU_PINNED host=${hp} fp=${fp}",
         }
     }
@@ -294,8 +315,8 @@ cmd_verify_tofu = |model, rest| {
     tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
     hp = RocText.text_of(List.get(tokens, 0) ?? [])
     fp = RocText.text_of(List.get(tokens, 1) ?? [])
-    if hp == "" or fp == "" {
-        with_msg(model, "ERR verify_tofu requires <host:port> <fp>")
+    if hp == "" or fp == "" or List.len(tokens) > 2 {
+        with_msg(model, "ERR verify_tofu requires exactly <host:port> <fp>")
     } else {
         res = check_tofu(model.tofu_pins, hp, fp)
         if res.status == "tofu_mismatch" {
@@ -318,6 +339,7 @@ cmd_verify_tofu = |model, rest| {
                 history: model.history,
                 steps: model.steps + 1,
                 chal: model.chal,
+                seed: model.seed,
                 last_msg: "HALT: tofu_mismatch host=${hp} expected=${res.expected} actual=${fp}",
             }
         } else {
@@ -340,6 +362,7 @@ cmd_verify_tofu = |model, rest| {
                 history: model.history,
                 steps: model.steps + 1,
                 chal: model.chal,
+                seed: model.seed,
                 last_msg: "TOFU ${res.status} host=${hp} fp=${fp}",
             }
         }
@@ -353,40 +376,45 @@ cmd_open = |model, rest| {
     tokens = split_spaces(Str.to_utf8(Line.sanitize(rest)))
     raw_url = RocText.text_of(List.get(tokens, 0) ?? [])
     opt_fp = RocText.text_of(List.get(tokens, 1) ?? [])
-    url = if raw_url == "" { default_capsule_url } else { normalize_gemini_url(raw_url) }
-    hp = extract_host_port(url)
-    eff_fp = if opt_fp != "" {
-        opt_fp
-    } else if hp == "capsule.local:1965" {
-        default_capsule_fp
+    if List.len(tokens) > 2 {
+        with_msg(model, "ERR open takes <url> [fp] - type 'help'")
     } else {
-        "sha256:auto-${hp}"
-    }
-    tofu = check_tofu(model.tofu_pins, hp, eff_fp)
-    if tofu.status == "tofu_mismatch" {
-        {
-            current_url: url,
-            status_code: 0,
-            status_category: "halted",
-            status_meta: "tofu_mismatch",
-            raw_body: "",
-            has_empty_body: Bool.True,
-            blocks: [],
-            links: [],
-            tofu_pins: tofu.pins,
-            tofu_status: "tofu_mismatch",
-            halted: Bool.True,
-            last_error: "tofu_mismatch",
-            redirect_hops: 0,
-            input_masked: Bool.False,
-            display_echo: "",
-            history: model.history,
-            steps: model.steps + 1,
-            chal: model.chal,
-            last_msg: "HALT: tofu_mismatch host=${hp} expected=${tofu.expected} actual=${eff_fp}",
+        url = if raw_url == "" { default_capsule_url } else { normalize_gemini_url(raw_url) }
+        hp = extract_host_port(url)
+        eff_fp = if opt_fp != "" {
+            opt_fp
+        } else if hp == "capsule.local:1965" {
+            default_capsule_fp
+        } else {
+            "sha256:auto-${hp}"
         }
-    } else {
-        open_trusted_url(model, url, tofu.pins, tofu.status, Bool.True)
+        tofu = check_tofu(model.tofu_pins, hp, eff_fp)
+        if tofu.status == "tofu_mismatch" {
+            {
+                current_url: url,
+                status_code: 0,
+                status_category: "halted",
+                status_meta: "tofu_mismatch",
+                raw_body: "",
+                has_empty_body: Bool.True,
+                blocks: [],
+                links: [],
+                tofu_pins: tofu.pins,
+                tofu_status: "tofu_mismatch",
+                halted: Bool.True,
+                last_error: "tofu_mismatch",
+                redirect_hops: 0,
+                input_masked: Bool.False,
+                display_echo: "",
+                history: model.history,
+                steps: model.steps + 1,
+                chal: model.chal,
+                seed: model.seed,
+                last_msg: "HALT: tofu_mismatch host=${hp} expected=${tofu.expected} actual=${eff_fp}",
+            }
+        } else {
+            open_trusted_url(model, url, tofu.pins, tofu.status, Bool.True)
+    }
     }
 }
 
@@ -419,6 +447,7 @@ open_trusted_url = |model, url, pins, tofu_st, push_hist| {
             history: next_hist,
             steps: model.steps + 1,
             chal: model.chal,
+            seed: model.seed,
             last_msg: "ABORT: too_many_redirects (limit=5)",
         }
     } else if path == "/redirect" {
@@ -443,6 +472,7 @@ open_trusted_url = |model, url, pins, tofu_st, push_hist| {
             history: next_hist,
             steps: model.steps + 1,
             chal: model.chal,
+            seed: model.seed,
             last_msg: "OPENED 20 (via 30 hops=1) url=${target}",
         }
     } else if path == "/input" {
@@ -470,51 +500,57 @@ open_trusted_url = |model, url, pins, tofu_st, push_hist| {
 cmd_redirect : Model, Str -> Model
 cmd_redirect = |model, raw_target| {
     target = trim_str(Line.sanitize(raw_target))
-    eff_target = if target == "" { model.current_url } else { normalize_gemini_url(target) }
-    next_hops = model.redirect_hops + 1
-    if next_hops > max_redirects {
-        {
-            current_url: eff_target,
-            status_code: 30,
-            status_category: "redirect",
-            status_meta: eff_target,
-            raw_body: "",
-            has_empty_body: Bool.True,
-            blocks: [],
-            links: [],
-            tofu_pins: model.tofu_pins,
-            tofu_status: model.tofu_status,
-            halted: Bool.True,
-            last_error: "too_many_redirects",
-            redirect_hops: next_hops,
-            input_masked: Bool.False,
-            display_echo: "",
-            history: model.history,
-            steps: model.steps + 1,
-            chal: model.chal,
-            last_msg: "ABORT: too_many_redirects (hops=${U64.to_str(next_hops)} > 5)",
-        }
+    if List.len(split_spaces(Str.to_utf8(target))) > 1 {
+        with_msg(model, "ERR redirect takes exactly one <url> - type 'help'")
     } else {
-        {
-            current_url: eff_target,
-            status_code: 30,
-            status_category: "redirect",
-            status_meta: eff_target,
-            raw_body: "",
-            has_empty_body: Bool.True,
-            blocks: [],
-            links: [],
-            tofu_pins: model.tofu_pins,
-            tofu_status: model.tofu_status,
-            halted: Bool.False,
-            last_error: "",
-            redirect_hops: next_hops,
-            input_masked: Bool.False,
-            display_echo: "",
-            history: model.history,
-            steps: model.steps + 1,
-            chal: model.chal,
-            last_msg: "REDIRECT hop=${U64.to_str(next_hops)}/5 -> ${eff_target}",
+        eff_target = if target == "" { model.current_url } else { normalize_gemini_url(target) }
+        next_hops = model.redirect_hops + 1
+        if next_hops > max_redirects {
+            {
+                current_url: eff_target,
+                status_code: 30,
+                status_category: "redirect",
+                status_meta: eff_target,
+                raw_body: "",
+                has_empty_body: Bool.True,
+                blocks: [],
+                links: [],
+                tofu_pins: model.tofu_pins,
+                tofu_status: model.tofu_status,
+                halted: Bool.True,
+                last_error: "too_many_redirects",
+                redirect_hops: next_hops,
+                input_masked: Bool.False,
+                display_echo: "",
+                history: model.history,
+                steps: model.steps + 1,
+                chal: model.chal,
+                seed: model.seed,
+                last_msg: "ABORT: too_many_redirects (hops=${U64.to_str(next_hops)} > 5)",
+            }
+        } else {
+            {
+                current_url: eff_target,
+                status_code: 30,
+                status_category: "redirect",
+                status_meta: eff_target,
+                raw_body: "",
+                has_empty_body: Bool.True,
+                blocks: [],
+                links: [],
+                tofu_pins: model.tofu_pins,
+                tofu_status: model.tofu_status,
+                halted: Bool.False,
+                last_error: "",
+                redirect_hops: next_hops,
+                input_masked: Bool.False,
+                display_echo: "",
+                history: model.history,
+                steps: model.steps + 1,
+                chal: model.chal,
+                seed: model.seed,
+                last_msg: "REDIRECT hop=${U64.to_str(next_hops)}/5 -> ${eff_target}",
+            }
         }
     }
 }
@@ -547,6 +583,7 @@ cmd_status = |model, rest| {
                 history: model.history,
                 steps: model.steps + 1,
                 chal: model.chal,
+                seed: model.seed,
                 last_msg: "ABORT: too_many_redirects (hops=${U64.to_str(next_hops)} > 5)",
             }
         } else {
@@ -587,6 +624,7 @@ apply_status_transition = |model, url, code, meta, body, pins, tofu_st, hist, ho
         history: hist,
         steps: model.steps + 1,
         chal: model.chal,
+        seed: model.seed,
         last_msg: "STATUS ${U64.to_str(code)} (${cat}) ${meta}",
     }
 }
@@ -618,6 +656,7 @@ cmd_input = |model, raw_input| {
             history: model.history,
             steps: model.steps + 1,
             chal: model.chal,
+            seed: model.seed,
             last_msg: "INPUT_MASKED ${masked}",
         }
     } else {
@@ -640,6 +679,7 @@ cmd_input = |model, raw_input| {
             history: model.history,
             steps: model.steps + 1,
             chal: model.chal,
+            seed: model.seed,
             last_msg: "INPUT ${clean}",
         }
     }
@@ -668,6 +708,7 @@ cmd_parse = |model, raw_gemtext| {
         history: model.history,
         steps: model.steps + 1,
         chal: model.chal,
+        seed: model.seed,
         last_msg: "PARSED blocks=${U64.to_str(List.len(parsed.blocks))} links=${U64.to_str(List.len(parsed.links))}",
     }
 }
@@ -675,7 +716,9 @@ cmd_parse = |model, raw_gemtext| {
 cmd_follow : Model, Str -> Model
 cmd_follow = |model, raw_idx| {
     idx = RocText.digits_u64_or(trim_str(Line.sanitize(raw_idx)), 19, 0)
-    if idx < 1 or idx > List.len(model.links) {
+    if List.len(split_spaces(Str.to_utf8(trim_str(Line.sanitize(raw_idx))))) != 1 {
+        with_msg(model, "ERR follow takes exactly one <idx> - type 'help'")
+    } else if idx < 1 or idx > List.len(model.links) {
         with_msg(model, "ERR invalid_link_index=${U64.to_str(idx)}")
     } else {
         match List.get(model.links, idx - 1) {
@@ -685,10 +728,12 @@ cmd_follow = |model, raw_idx| {
     }
 }
 
-cmd_back : Model -> Model
-cmd_back = |model| {
+cmd_back : Model, Str -> Model
+cmd_back = |model, rest| {
     hlen = List.len(model.history)
-    if hlen == 0 {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR back takes no arguments - type 'help'")
+    } else if hlen == 0 {
         with_msg(model, "BACK: history empty")
     } else {
         prev = List.get(model.history, hlen - 1) ?? default_capsule_url
@@ -712,6 +757,7 @@ cmd_back = |model| {
             history: rest_hist,
             steps: model.steps,
             chal: model.chal,
+            seed: model.seed,
             last_msg: model.last_msg,
         }
         open_trusted_url(m_trim, prev, model.tofu_pins, model.tofu_status, Bool.False)
@@ -738,6 +784,7 @@ with_msg = |model, msg| {
     history: model.history,
     steps: model.steps + 1,
     chal: model.chal,
+    seed: model.seed,
     last_msg: msg,
 }
 
@@ -747,14 +794,25 @@ with_msg = |model, msg| {
 # protocol as implemented/documented in this app. One answer per round:
 # a wrong answer costs 1 of 3 lives, resets the streak, and advances.
 # Correct = 100 pts + 25 per current streak. `hint` costs 25 pts (times
-# level, floored at score 0), once per round. `next` mid-game SKIPS the
-# round at the cost of 1 life; `next` after game over banks the score and
-# starts a harder run (level +1: fewer lives, pricier hints). Win = at
-# least 4/6 correct when round 6 ends; running out of lives loses at once.
-# Grade on a win, by score: S >= 800, A >= 600, B >= 450, else C.
+# level), once per round, and is DENIED when the score cannot pay - there
+# are no free hints (re-reading an already-paid hint is free). `next`
+# mid-game SKIPS the round at the cost of 1 life; `next` after a WIN banks
+# the score and starts a harder run (level +1: fewer lives, pricier hints,
+# question order and options rotated), while `next` after a LOSS forfeits
+# the score and retries the same level. Only a win ever banks: quitting
+# mid-run or after a loss forfeits the run score, quitting after a win
+# banks it. Win = at least 4/6 correct when round 6 ends; running out of
+# lives loses at once. Grade on a win, by score: S >= 800, A >= 600,
+# B >= 450, else C. The init seed rotates question order/options, so a
+# memorised answer sequence only works for seed 0 at level 1.
 # `challenge off` / `quit` while playing exits back to the viewer.
-# When no challenge is active, `answer`/`1`-`4`/`hint`/`next` keep their
-# legacy idle reply ("OK ev=<cmd>") and `quit` still replies "BYE".
+# Reset preserves setup: exit/restart keeps the current level (a banked
+# win keeps level+1), so quitting to re-farm level 1 is impossible.
+# A wrong answer never reveals the correct slot (that would leak the
+# rotated answer key for the retry), and no option labels itself wrong.
+# When no challenge is active, `answer`/`1`-`4`/`one`-`four`/`hint`/`next`
+# keep their legacy idle reply ("OK ev=<cmd>") and `quit` still replies
+# "BYE"; unknown or empty commands are loud ERRs, never silent OKs.
 
 chal_idle : ChalState
 chal_idle = {
@@ -770,22 +828,50 @@ chal_idle = {
     level: 1,
     hint_used: Bool.False,
     grade: "-",
+    seed: 0,
 }
 
-chal_fresh : U64, U64 -> ChalState
-chal_fresh = |banked, level| {
+chal_clamp_level : U64 -> U64
+chal_clamp_level = |level| {
+    if level < 1 { 1 } else if level > 20 { 20 } else { level }
+}
+
+# Banked score is capped at the snapshot ceiling so banking can never
+# overflow or mint a value restore would silently truncate.
+chal_bank_add : U64, U64 -> U64
+chal_bank_add = |banked, score| {
+    total = banked + score
+    if total > 999999 { 999999 } else { total }
+}
+
+# Highest score reachable with `correct` correct answers (all consecutive,
+# no hint bought); used to clamp forged snapshots to reachable states.
+chal_max_score : U64 -> U64
+chal_max_score = |correct| match correct {
+    0 => 0
+    1 => 100
+    2 => 225
+    3 => 375
+    4 => 550
+    5 => 750
+    _ => 975
+}
+
+chal_fresh : U64, U64, U64 -> ChalState
+chal_fresh = |banked, level, seed| {
     active: Bool.True,
     over: Bool.False,
     won: Bool.False,
     round: 1,
     score: 0,
-    banked: banked,
-    lives: chal_lives_for_level(level),
+    banked: if banked > 999999 { 999999 } else { banked },
+    lives: chal_lives_for_level(chal_clamp_level(level)),
     streak: 0,
     correct: 0,
-    level: level,
+    level: chal_clamp_level(level),
     hint_used: Bool.False,
     grade: "-",
+    seed: seed % 1000003,
 }
 
 chal_lives_for_level : U64 -> U64
@@ -825,41 +911,70 @@ ChalQuestion : {
 
 # Questions are derived from this app's own code/README (default capsule URL
 # and port, gemtext parser line types, status families, redirect cap, TOFU).
-chal_question : U64 -> ChalQuestion
-chal_question = |round| match round {
+# Seed 0 at level 1 is the identity rotation (documented answer sequence);
+# any other seed, and every won level, rotates both the question order and
+# the option positions so memorised sequences stop working.
+chal_question : ChalState -> ChalQuestion
+chal_question = |c| {
+    level = if c.level < 1 { 1 } else { c.level }
+    round = if c.round < 1 { 1 } else if c.round > 6 { 6 } else { c.round }
+    q_shift = (c.seed % 6 + (level - 1) % 6) % 6
+    opt_rot = (c.seed % 4 + (level - 1) % 4) % 4
+    base = chal_question_base((round - 1 + q_shift) % 6 + 1)
+    {
+        prompt: base.prompt,
+        opt1: chal_opt(base, opt_rot % 4 + 1),
+        opt2: chal_opt(base, (opt_rot + 1) % 4 + 1),
+        opt3: chal_opt(base, (opt_rot + 2) % 4 + 1),
+        opt4: chal_opt(base, (opt_rot + 3) % 4 + 1),
+        correct: (base.correct + 3 - opt_rot) % 4 + 1,
+        hint_text: base.hint_text,
+    }
+}
+
+chal_opt : ChalQuestion, U64 -> Str
+chal_opt = |q, idx| match idx {
+    1 => q.opt1
+    2 => q.opt2
+    3 => q.opt3
+    _ => q.opt4
+}
+
+chal_question_base : U64 -> ChalQuestion
+chal_question_base = |round| match round {
     1 => {
         prompt: "A Gemini URL looks like gemini://capsule.local:1965/ - what is the default port?",
-        opt1: "70 (the Gopher port)",
+        opt1: "70",
         opt2: "1965",
-        opt3: "443 (the HTTPS port)",
-        opt4: "23 (the Telnet port)",
+        opt3: "443",
+        opt4: "23",
         correct: 2,
         hint_text: "It is right there in this viewer's default capsule URL.",
     }
     2 => {
         prompt: "Which gemtext line type starts a link?",
-        opt1: "* url label (list item)",
-        opt2: "> url label (block quote)",
+        opt1: "* url label",
+        opt2: "> url label",
         opt3: "=> url label",
-        opt4: "# url label (heading)",
+        opt4: "# url label",
         correct: 3,
         hint_text: "Link lines are the only gemtext lines carrying a URL; they start with an arrow.",
     }
     3 => {
         prompt: "Status 20 (the 2x family) means what?",
         opt1: "Success - meta is the MIME type and a body follows (e.g. text/gemini)",
-        opt2: "Input required (that is status 10)",
-        opt3: "Permanent failure (that is the 5x family, e.g. 51 not found)",
-        opt4: "Client certificate required (that is status 60)",
+        opt2: "Input required from the user",
+        opt3: "Permanent failure",
+        opt4: "Client certificate required",
         correct: 1,
         hint_text: "20 text/gemini is what this viewer shows for the home capsule.",
     }
     4 => {
         prompt: "Which status asks for sensitive input, masked with * and never echoed in cleartext?",
-        opt1: "10 (plain input)",
-        opt2: "40 (temporary failure)",
-        opt3: "60 (client certificate required)",
-        opt4: "11 (sensitive input)",
+        opt1: "10",
+        opt2: "40",
+        opt3: "60",
+        opt4: "11",
         correct: 4,
         hint_text: "It is in the 1x input family, one past plain input 10.",
     }
@@ -879,13 +994,23 @@ chal_question = |round| match round {
         opt3: "Ignores it as long as the status is 20",
         opt4: "Treats it as a 30 redirect and follows it",
         correct: 2,
-        hint_text: "TOFU is trust on first use; a changed cert is never silently accepted. (Status 60 separately means a client certificate is required.)",
+        hint_text: "TOFU is trust on first use; a changed cert is never silently accepted.",
     }
 }
 
 chal_hud : ChalState -> Str
 chal_hud = |c| {
-    "CHALLENGE goal=answer at least 4/6 correct score=${U64.to_str(c.score)} banked=${U64.to_str(c.banked)} round=${U64.to_str(c.round)}/6 lives=${U64.to_str(c.lives)} streak=${U64.to_str(c.streak)} level=${U64.to_str(c.level)}"
+    "CHALLENGE goal=answer at least 4/6 correct score=${U64.to_str(c.score)} banked=${U64.to_str(c.banked)} round=${U64.to_str(c.round)}/6 correct=${U64.to_str(c.correct)}/6 lives=${U64.to_str(c.lives)} streak=${U64.to_str(c.streak)} level=${U64.to_str(c.level)} grade=${c.grade} hint_cost=${U64.to_str(chal_hint_cost(c.level))}"
+}
+
+chal_over_next : Bool -> Str
+chal_over_next = |won| {
+    if won { "banks the score into a harder run" } else { "retries this level (score forfeited)" }
+}
+
+chal_exit_phrase : Bool -> Str
+chal_exit_phrase = |won| {
+    if won { "banks the win" } else { "forfeits the score" }
 }
 
 chal_banner : ChalState -> Str
@@ -899,20 +1024,40 @@ chal_banner = |c| {
 
 # Declared button row + HUD/question text shared by the semantic view and
 # the stdio view while a challenge is active (empty when idle).
+# Declared verbatim button row, state-aware and matching the semantic
+# action deck exactly in every state (idle includes the viewer actions
+# and one follow button per actual link; playing/game-over list only
+# the challenge commands offered there). Labels are verbatim commands:
+# the same text works in the text box, the Quake terminal (any case,
+# optional leading `/`), and stdio.
+chal_buttons : Model -> Str
+chal_buttons = |model| {
+    c = model.chal
+    if c.active and !c.over {
+        "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [hint] [next] [help] [challenge off]"
+    } else if c.active {
+        "Buttons: [next] [challenge] [help] [challenge off]"
+    } else {
+        follows = Str.join_with(List.map(model.links, |lnk| "[follow ${U64.to_str(lnk.index)}]"), " ")
+        suffix = if follows == "" { "" } else { " ${follows}" }
+        "Buttons: [challenge] [help] [open ${default_capsule_url}] [back]${suffix}"
+    }
+}
+
 chal_lines : Model -> List(Str)
 chal_lines = |model| {
     c = model.chal
     if !c.active {
-        []
+        [chal_buttons(model), "type 'challenge' to play the Gemini protocol quiz"]
     } else if c.over {
         [
             chal_hud(c),
             chal_banner(c),
-            "GAME OVER - 'next' banks the score into a harder run, 'challenge' starts fresh, 'quit' or 'challenge off' returns to the viewer.",
-            "[Next] [Challenge] [Help]",
+            "GAME OVER - 'next' ${chal_over_next(c.won)}, 'challenge' restarts at the preserved level, 'quit' or 'challenge off' returns to the viewer.",
+            chal_buttons(model),
         ]
     } else {
-        q = chal_question(c.round)
+        q = chal_question(c)
         danger = if c.lives == 1 {
             ["DANGER: last life - one more wrong answer ends the run!"]
         } else {
@@ -926,7 +1071,7 @@ chal_lines = |model| {
                 "2) ${q.opt2}",
                 "3) ${q.opt3}",
                 "4) ${q.opt4}",
-                "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]",
+                chal_buttons(model),
             ],
         )
     }
@@ -952,12 +1097,19 @@ chal_with = |model, chal, msg| {
     history: model.history,
     steps: model.steps + 1,
     chal: chal,
+    seed: model.seed,
     last_msg: msg,
 }
 
 chal_exit : Model, Str -> Model
 chal_exit = |model, how| {
-    banked = model.chal.banked
+    c = model.chal
+    # Only a finished WIN banks; leaving mid-run or after a loss forfeits.
+    banked = chal_bank_add(c.banked, if c.over and c.won { c.score } else { 0 })
+    forfeited = if c.over and c.won { 0 } else { c.score }
+    # Preserve setup: a banked win keeps the next harder level, any
+    # other exit keeps the current level - never a drop to level 1.
+    keep_level = chal_clamp_level(if c.over and c.won { c.level + 1 } else { c.level })
     chal_with(
         model,
         {
@@ -967,20 +1119,21 @@ chal_exit = |model, how| {
             round: 1,
             score: 0,
             banked: banked,
-            lives: 3,
+            lives: chal_lives_for_level(keep_level),
             streak: 0,
             correct: 0,
-            level: 1,
+            level: keep_level,
             hint_used: Bool.False,
             grade: "-",
+            seed: c.seed,
         },
-        "CHALLENGE OFF (${how}) back to viewer banked=${U64.to_str(banked)}",
+        "CHALLENGE OFF (${how}) back to viewer banked=${U64.to_str(banked)} forfeited=${U64.to_str(forfeited)} level=${U64.to_str(keep_level)}",
     )
 }
 
 cmd_challenge : Model, Str -> Model
 cmd_challenge = |model, rest| {
-    sub = RocText.text_of(lowercase_bytes(Str.to_utf8(trim_str(Line.sanitize(rest)))))
+    sub = RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(trim_str(Line.sanitize(rest)))))
     c = model.chal
     if sub == "off" {
         if c.active {
@@ -992,11 +1145,13 @@ cmd_challenge = |model, rest| {
         if c.active and !c.over {
             with_msg(model, "CHALLENGE already active round=${U64.to_str(c.round)}/6 - answer 1-4, hint, next (skip, -1 life), quit to exit")
         } else {
-            banked = c.banked + (if c.over { c.score } else { 0 })
+            banked = chal_bank_add(c.banked, if c.over and c.won { c.score } else { 0 })
+            level = chal_clamp_level(if c.over and c.won { c.level + 1 } else { c.level })
+            seed = if c.seed != 0 { c.seed } else { model.seed }
             chal_with(
                 model,
-                chal_fresh(banked, 1),
-                "CHALLENGE START level=1 lives=3 goal=4/6 correct - answer 1-4 or 'answer <n>', hint costs 25 pts, next skips (-1 life)",
+                chal_fresh(banked, level, seed),
+                "CHALLENGE START level=${U64.to_str(level)} lives=${U64.to_str(chal_lives_for_level(level))} goal=4/6 correct - answer 1-4 (or one-four), hint costs ${U64.to_str(chal_hint_cost(level))} pts (never free), next skips (-1 life), only a win banks score",
             )
         }
     } else {
@@ -1004,19 +1159,25 @@ cmd_challenge = |model, rest| {
     }
 }
 
-cmd_quit : Model -> Model
-cmd_quit = |model| {
-    if model.chal.active {
+cmd_quit : Model, Str -> Model
+cmd_quit = |model, rest| {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR quit takes no arguments - type 'help'")
+    } else if model.chal.active {
         chal_exit(model, "quit")
     } else {
         with_msg(model, "BYE")
     }
 }
 
-cmd_help : Model -> Model
-cmd_help = |model| {
-    if model.chal.active {
-        with_msg(model, "HELP challenge: answer 1-4 (or bare 1-4), hint (-${U64.to_str(chal_hint_cost(model.chal.level))} pts, once per round), next (skip round, -1 life; after game over: harder run), challenge off / quit exits to viewer")
+cmd_help : Model, Str -> Model
+cmd_help = |model, rest| {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR help takes no arguments - type 'help'")
+    } else if model.chal.active and model.chal.over {
+        with_msg(model, "HELP challenge game over: next ${chal_over_next(model.chal.won)}, challenge (restart at preserved level), challenge off / quit exits to viewer (${chal_exit_phrase(model.chal.won)})")
+    } else if model.chal.active {
+        with_msg(model, "HELP challenge: answer 1-4 (or bare 1-4 / one-four), hint (-${U64.to_str(chal_hint_cost(model.chal.level))} pts, once per round, denied if you cannot pay), next (skip round, -1 life), challenge off / quit exits to viewer (forfeits run score)")
     } else {
         with_msg(model, "HELP viewer: open <url> [fp], follow <idx>, back, pin <host:port> <fp>, verify_tofu <host:port> <fp>, redirect <url>, status <code> [meta], input <text>, parse <gemtext>, challenge (arcade quiz), quit")
     }
@@ -1027,14 +1188,49 @@ cmd_answer = |model, rest| {
     if !model.chal.active {
         with_msg(model, "OK ev=answer")
     } else {
-        chal_answer(model, RocText.digits_u64_or(trim_str(Line.sanitize(rest)), 19, 0))
+        chal_answer(model, parse_answer_token(rest))
     }
 }
 
-cmd_bare_answer : Model, U64 -> Model
-cmd_bare_answer = |model, n| {
-    if !model.chal.active {
+# Exactly one token: 1-4, one-four, or a-d. Anything else ("2 extra",
+# "2junk", "22", "") is 0 and chal_answer rejects it loudly.
+parse_answer_token : Str -> U64
+parse_answer_token = |rest| {
+    tok = RocText.text_of(RocText.lowercase_bytes(Str.to_utf8(trim_str(Line.sanitize(rest)))))
+    match tok {
+        "1" => 1
+        "one" => 1
+        "a" => 1
+        "2" => 2
+        "two" => 2
+        "b" => 2
+        "3" => 3
+        "three" => 3
+        "c" => 3
+        "4" => 4
+        "four" => 4
+        "d" => 4
+        _ => 0
+    }
+}
+
+cmd_bare_answer : Model, U64, Str -> Model
+cmd_bare_answer = |model, n, rest| {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR bare answer takes no arguments - use 'answer ${U64.to_str(n)}'")
+    } else if !model.chal.active {
         with_msg(model, "OK ev=${U64.to_str(n)}")
+    } else {
+        chal_answer(model, n)
+    }
+}
+
+cmd_bare_word : Model, U64, Str, Str -> Model
+cmd_bare_word = |model, n, word, rest| {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR bare answer takes no arguments - use 'answer ${U64.to_str(n)}'")
+    } else if !model.chal.active {
+        with_msg(model, "OK ev=${word}")
     } else {
         chal_answer(model, n)
     }
@@ -1044,11 +1240,11 @@ chal_answer : Model, U64 -> Model
 chal_answer = |model, n| {
     c = model.chal
     if c.over {
-        with_msg(model, "CHALLENGE game over - 'next' for a harder run, 'challenge' to restart, 'quit' to exit")
+        with_msg(model, "CHALLENGE game over - 'next' ${chal_over_next(c.won)}, 'challenge' to restart, 'quit' to exit")
     } else if n < 1 or n > 4 {
-        with_msg(model, "ERR answer must be 1-4")
+        with_msg(model, "ERR answer must be exactly one of 1-4 (or one-four / a-d)")
     } else {
-        q = chal_question(c.round)
+        q = chal_question(c)
         if n == q.correct {
             gained = 100 + 25 * c.streak
             chal_advance(
@@ -1066,6 +1262,7 @@ chal_answer = |model, n| {
                     level: c.level,
                     hint_used: c.hint_used,
                     grade: c.grade,
+                    seed: c.seed,
                 },
                 "CORRECT +${U64.to_str(gained)} pts",
             )
@@ -1085,27 +1282,32 @@ chal_answer = |model, n| {
                     level: c.level,
                     hint_used: c.hint_used,
                     grade: c.grade,
+                    seed: c.seed,
                 },
-                "WRONG correct was ${U64.to_str(q.correct)}",
+                "WRONG -1 life (correct slot not revealed)",
             )
         }
     }
 }
 
-cmd_hint : Model -> Model
-cmd_hint = |model| {
+cmd_hint : Model, Str -> Model
+cmd_hint = |model, rest| {
     c = model.chal
-    if !c.active {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR hint takes no arguments - type 'help'")
+    } else if !c.active {
         with_msg(model, "OK ev=hint")
     } else if c.over {
-        with_msg(model, "CHALLENGE game over - 'next' for a harder run, 'challenge' to restart, 'quit' to exit")
+        with_msg(model, "CHALLENGE game over - 'next' ${chal_over_next(c.won)}, 'challenge' to restart, 'quit' to exit")
     } else {
-        q = chal_question(c.round)
+        q = chal_question(c)
+        cost = chal_hint_cost(c.level)
         if c.hint_used {
             with_msg(model, "HINT (already paid this round) ${q.hint_text}")
+        } else if c.score < cost {
+            with_msg(model, "ERR hint costs ${U64.to_str(cost)} pts but score=${U64.to_str(c.score)} - no free hints, earn points first")
         } else {
-            cost = chal_hint_cost(c.level)
-            new_score = if c.score > cost { c.score - cost } else { 0 }
+            new_score = c.score - cost
             chal_with(
                 model,
                 {
@@ -1121,6 +1323,7 @@ cmd_hint = |model| {
                     level: c.level,
                     hint_used: Bool.True,
                     grade: c.grade,
+                    seed: c.seed,
                 },
                 "HINT -${U64.to_str(cost)} pts score=${U64.to_str(new_score)}: ${q.hint_text}",
             )
@@ -1128,17 +1331,25 @@ cmd_hint = |model| {
     }
 }
 
-cmd_next : Model -> Model
-cmd_next = |model| {
+cmd_next : Model, Str -> Model
+cmd_next = |model, rest| {
     c = model.chal
-    if !c.active {
+    if trim_str(Line.sanitize(rest)) != "" {
+        with_msg(model, "ERR next takes no arguments - type 'help'")
+    } else if !c.active {
         with_msg(model, "OK ev=next")
-    } else if c.over {
-        next_level = c.level + 1
+    } else if c.over and c.won {
+        next_level = chal_clamp_level(c.level + 1)
         chal_with(
             model,
-            chal_fresh(c.banked + c.score, next_level),
-            "CHALLENGE NEXT level=${U64.to_str(next_level)} banked=${U64.to_str(c.banked + c.score)} lives=${U64.to_str(chal_lives_for_level(next_level))} hint costs ${U64.to_str(chal_hint_cost(next_level))} pts - harder run, goal=4/6 correct",
+            chal_fresh(chal_bank_add(c.banked, c.score), next_level, c.seed),
+            "CHALLENGE NEXT level=${U64.to_str(next_level)} banked=${U64.to_str(chal_bank_add(c.banked, c.score))} lives=${U64.to_str(chal_lives_for_level(next_level))} hint costs ${U64.to_str(chal_hint_cost(next_level))} pts - harder run, questions and options rotated, goal=4/6 correct",
+        )
+    } else if c.over {
+        chal_with(
+            model,
+            chal_fresh(c.banked, c.level, c.seed),
+            "CHALLENGE RETRY level=${U64.to_str(c.level)} banked=${U64.to_str(c.banked)} forfeited=${U64.to_str(c.score)} lives=${U64.to_str(chal_lives_for_level(c.level))} hint costs ${U64.to_str(chal_hint_cost(c.level))} pts - only a win banks score or escalates, goal=4/6 correct",
         )
     } else {
         # Mid-game `next` skips the round at the cost of 1 life.
@@ -1157,6 +1368,7 @@ cmd_next = |model| {
                 level: c.level,
                 hint_used: c.hint_used,
                 grade: c.grade,
+                seed: c.seed,
             },
             "SKIPPED round ${U64.to_str(c.round)} (-1 life)",
         )
@@ -1181,8 +1393,9 @@ chal_advance = |model, c, prefix| {
             level: c.level,
             hint_used: c.hint_used,
             grade: "-",
+            seed: c.seed,
         }
-        chal_with(model, final, "${prefix} lives=0 GAME OVER ${chal_banner(final)} - 'next' for a harder run or 'quit' to exit")
+        chal_with(model, final, "${prefix} lives=0 GAME OVER ${chal_banner(final)} - 'next' retries this level (score forfeited) or 'quit' to exit")
     } else if c.round >= 6 {
         won = c.correct >= 4
         final = {
@@ -1198,8 +1411,9 @@ chal_advance = |model, c, prefix| {
             level: c.level,
             hint_used: c.hint_used,
             grade: chal_grade_for(c.score, c.correct),
+            seed: c.seed,
         }
-        chal_with(model, final, "${prefix} GAME OVER ${chal_banner(final)} - 'next' banks the score into a harder run, 'quit' exits")
+        chal_with(model, final, "${prefix} GAME OVER ${chal_banner(final)} - 'next' ${chal_over_next(won)}, 'quit' exits")
     } else {
         next_c = {
             active: Bool.True,
@@ -1214,6 +1428,7 @@ chal_advance = |model, c, prefix| {
             level: c.level,
             hint_used: Bool.False,
             grade: c.grade,
+            seed: c.seed,
         }
         danger = if c.lives == 1 { " DANGER: last life!" } else { "" }
         chal_with(model, next_c, "${prefix} score=${U64.to_str(c.score)} lives=${U64.to_str(c.lives)} streak=${U64.to_str(c.streak)} round=${U64.to_str(next_c.round)}/6${danger}")
@@ -1467,10 +1682,40 @@ layout = |model, _width, _height| {
     }
 
     # Challenge HUD/question/button row while active; idle advertises it.
-    chal_nodes = if model.chal.active {
-        List.map(chal_lines(model), |ln| Ui.text(ln))
+    # Button labels are verbatim commands, identical in the text box,
+    # the Quake-style terminal (leading "/" and any case also work),
+    # the semantic action row below, and the stdio button row.
+    chal_nodes = List.map(chal_lines(model), |ln| Ui.text(ln))
+
+    actions = if model.chal.active and !model.chal.over {
+        [
+            Ui.action("answer_1", "answer 1", "answer 1"),
+            Ui.action("answer_2", "answer 2", "answer 2"),
+            Ui.action("answer_3", "answer 3", "answer 3"),
+            Ui.action("answer_4", "answer 4", "answer 4"),
+            Ui.action("hint", "hint", "hint"),
+            Ui.action("next", "next", "next"),
+            Ui.action("help", "help", "help"),
+            Ui.action("challenge_off", "challenge off", "challenge off"),
+        ]
+    } else if model.chal.active {
+        [
+            Ui.action("next", "next", "next"),
+            Ui.action("challenge", "challenge", "challenge"),
+            Ui.action("help", "help", "help"),
+            Ui.action("challenge_off", "challenge off", "challenge off"),
+        ]
     } else {
-        [Ui.note("[Challenge] [Help] type 'challenge' to play the Gemini protocol quiz")]
+        follow_action = List.map(model.links, |lnk| Ui.action("follow_${U64.to_str(lnk.index)}", "follow ${U64.to_str(lnk.index)}", "follow ${U64.to_str(lnk.index)}"))
+        List.concat(
+            [
+                Ui.action("challenge", "challenge", "challenge"),
+                Ui.action("help", "help", "help"),
+                Ui.action("open_home", "open ${default_capsule_url}", "open ${default_capsule_url}"),
+                Ui.action("back", "back", "back"),
+            ],
+            follow_action,
+        )
     }
 
     doc = Ui.doc(
@@ -1488,11 +1733,7 @@ layout = |model, _width, _height| {
                 List.concat(chal_nodes, List.concat(input_nodes, [Ui.note(model.last_msg)])),
             )),
         ]),
-        [
-            Ui.action("open_home", "open ${default_capsule_url}", "Home"),
-            Ui.action("follow_1", "follow 1", "Follow [1]"),
-            Ui.action("back", "back", "Back"),
-        ],
+        actions,
     )
     Ui.render_json(doc)
 }
@@ -1531,12 +1772,19 @@ stdio_view = |model| {
     Line.format_lines(List.concat(List.concat(header, body), chal_lines(model)))
 }
 
-# Challenge state as JSON; only emitted while a challenge is active
-# (including the game-over screen), so idle records/snapshots and legacy
-# snapshot restore stay byte-identical to the pre-challenge format.
+# Challenge state as JSON; emitted while a challenge is active (including
+# the game-over screen) or while banked score is held, so a win banked by
+# quitting is not dropped by snapshot/records. Idle with nothing banked
+# (and legacy snapshots) stay byte-identical to the pre-challenge format;
+# the seed key is likewise omitted at seed 0.
 chal_json : ChalState -> RocJson
 chal_json = |c| {
-    RocJson.Object([
+    seed_field = if c.seed == 0 {
+        []
+    } else {
+        [{ key: "seed", value: RocJson.Number(U64.to_str(c.seed)) }]
+    }
+    RocJson.Object(List.concat([
         { key: "active", value: RocJson.Bool(c.active) },
         { key: "over", value: RocJson.Bool(c.over) },
         { key: "won", value: RocJson.Bool(c.won) },
@@ -1549,7 +1797,7 @@ chal_json = |c| {
         { key: "level", value: RocJson.Number(U64.to_str(c.level)) },
         { key: "hint_used", value: RocJson.Bool(c.hint_used) },
         { key: "grade", value: RocJson.String(c.grade) },
-    ])
+    ], seed_field))
 }
 
 records : Model -> Str
@@ -1569,7 +1817,7 @@ records = |model| {
             { key: "fingerprint", value: RocJson.String(p.fingerprint) },
         ])
     })
-    chal_field = if model.chal.active {
+    chal_field = if model.chal.active or model.chal.banked != 0 or model.chal.level != 1 or (model.chal.seed != 0 and model.chal.seed != model.seed) {
         [{ key: "challenge", value: chal_json(model.chal) }]
     } else {
         []
@@ -1606,7 +1854,12 @@ snapshot = |model| {
         ])
     })
     hist_json = List.map(model.history, |h| RocJson.String(h))
-    chal_field = if model.chal.active {
+    seed_field = if model.seed == 0 {
+        []
+    } else {
+        [{ key: "seed", value: RocJson.Number(U64.to_str(model.seed)) }]
+    }
+    chal_field = if model.chal.active or model.chal.banked != 0 or model.chal.level != 1 or (model.chal.seed != 0 and model.chal.seed != model.seed) {
         [{ key: "challenge", value: chal_json(model.chal) }]
     } else {
         []
@@ -1631,7 +1884,7 @@ snapshot = |model| {
             { key: "history", value: RocJson.Array(hist_json) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_msg", value: RocJson.String(model.last_msg) },
-        ], chal_field)),
+        ], List.concat(seed_field, chal_field))),
     "{}")
 }
 
@@ -1667,6 +1920,7 @@ restore = |raw| {
                     history: json_str_list_or(obj, "history"),
                     steps: RocJson.get_digits_u64_or(obj, "steps", 19, 0),
                     chal: decode_chal(obj),
+                    seed: RocJson.get_digits_u64_or(obj, "seed", 19, 0) % 1000003,
                     last_msg: RocJson.get_string_or(obj, "last_msg", "READY"),
                 }
             }
@@ -1688,27 +1942,80 @@ decode_tofu_pins = |obj| match RocJson.get(obj, "tofu_pins") {
 }
 
 # Legacy snapshots have no "challenge" key and restore exactly as before.
+# A present-but-inactive challenge object carries banked score (and seed)
+# across snapshot/restore instead of dropping it (preserved level too).
+# All fields are clamped/derived to reachable states so a tampered
+# snapshot cannot mint lives, levels, streaks, score, a win, or a grade.
 decode_chal : RocJson -> ChalState
 decode_chal = |obj| match RocJson.get(obj, "challenge") {
     Ok(cobj) => {
+        banked_raw = RocJson.get_digits_u64_or(cobj, "banked", 19, 0)
+        banked = if banked_raw > 999999 { 999999 } else { banked_raw }
+        seed = RocJson.get_digits_u64_or(cobj, "seed", 19, 0) % 1000003
         if RocJson.get_bool_or(cobj, "active", Bool.False) {
             raw_round = RocJson.get_digits_u64_or(cobj, "round", 19, 1)
+            round = if raw_round < 1 { 1 } else if raw_round > 6 { 6 } else { raw_round }
+            level = chal_clamp_level(RocJson.get_digits_u64_or(cobj, "level", 19, 1))
+            raw_over = RocJson.get_bool_or(cobj, "over", Bool.False)
+            # Consistency clamps: a forged snapshot can only restore a
+            # reachable state. Correct cannot exceed rounds answered,
+            # streak cannot exceed correct, score cannot exceed the
+            # streak maximum for that many correct, lives cannot exceed
+            # the level maximum minus the wrong answers implied, and
+            # won/grade are derived, never trusted from the snapshot.
+            raw_won = RocJson.get_bool_or(cobj, "won", Bool.False)
+            completed = (raw_over or raw_won) and round >= 6
+            answered = if raw_over or completed { round } else { round - 1 }
+            raw_correct = RocJson.get_digits_u64_or(cobj, "correct", 19, 0)
+            correct = if raw_correct > answered { answered } else { raw_correct }
+            raw_streak = RocJson.get_digits_u64_or(cobj, "streak", 19, 0)
+            streak = if raw_streak > correct { correct } else { raw_streak }
+            raw_score = RocJson.get_digits_u64_or(cobj, "score", 19, 0)
+            max_score = chal_max_score(correct)
+            score = if raw_score > max_score { max_score } else { raw_score }
+            wrongs = answered - correct
+            max_lives = chal_lives_for_level(level)
+            lives_cap = if wrongs >= max_lives { 0 } else { max_lives - wrongs }
+            raw_lives = RocJson.get_digits_u64_or(cobj, "lives", 19, 3)
+            lives = if raw_lives > lives_cap { lives_cap } else { raw_lives }
+            over = lives == 0 or completed
+            won = over and lives > 0 and round >= 6 and correct >= 4
             {
                 active: Bool.True,
-                over: RocJson.get_bool_or(cobj, "over", Bool.False),
-                won: RocJson.get_bool_or(cobj, "won", Bool.False),
-                round: if raw_round < 1 { 1 } else if raw_round > 6 { 6 } else { raw_round },
-                score: RocJson.get_digits_u64_or(cobj, "score", 19, 0),
-                banked: RocJson.get_digits_u64_or(cobj, "banked", 19, 0),
-                lives: RocJson.get_digits_u64_or(cobj, "lives", 19, 3),
-                streak: RocJson.get_digits_u64_or(cobj, "streak", 19, 0),
-                correct: RocJson.get_digits_u64_or(cobj, "correct", 19, 0),
-                level: RocJson.get_digits_u64_or(cobj, "level", 19, 1),
+                over: over,
+                won: won,
+                round: round,
+                score: score,
+                banked: banked,
+                lives: lives,
+                streak: streak,
+                correct: correct,
+                level: level,
                 hint_used: RocJson.get_bool_or(cobj, "hint_used", Bool.False),
-                grade: RocJson.get_string_or(cobj, "grade", "-"),
+                grade: if won { chal_grade_for(score, correct) } else { "-" },
+                seed: seed,
             }
         } else {
-            chal_idle
+            level = chal_clamp_level(RocJson.get_digits_u64_or(cobj, "level", 19, 1))
+            if banked != 0 or seed != 0 or level != 1 {
+                {
+                    active: Bool.False,
+                    over: Bool.False,
+                    won: Bool.False,
+                    round: 1,
+                    score: 0,
+                    banked: banked,
+                    lives: chal_lives_for_level(level),
+                    streak: 0,
+                    correct: 0,
+                    level: level,
+                    hint_used: Bool.False,
+                    grade: "-",
+                    seed: seed,
+                }
+            } else {
+                chal_idle
+            }
         }
     }
     Err(_) => chal_idle
@@ -1738,7 +2045,7 @@ split_command_and_rest = |raw| {
             List.sublist(bytes, { start: rest_start, len: len - rest_start })
         }
         {
-            cmd: RocText.text_of(lowercase_bytes(cmd_clean)),
+            cmd: RocText.text_of(RocText.lowercase_bytes(cmd_clean)),
             rest: RocText.text_of(rest_bytes),
         }
     }
@@ -1867,9 +2174,6 @@ trim_end_idx = |bytes, end| {
         if b == 32 or b == 9 or b == 10 or b == 13 { trim_end_idx(bytes, end - 1) } else { end }
     }
 }
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
 
 utf8_char_count : List(U8) -> U64
 utf8_char_count = |bytes| List.count_if(bytes, |b| b < 128 or b >= 192)
@@ -2007,7 +2311,7 @@ expect {
     c6 = update(c5, 1, "answer 2")
     c0.chal.active
     and c0.chal.round == 1 and c0.chal.lives == 3
-    and Str.contains(view(c0), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Help]")
+    and Str.contains(view(c0), "[answer 1] [answer 2] [answer 3] [answer 4] [hint] [next] [help] [challenge off]")
     and Str.contains(view(c0), "CHALLENGE goal=answer at least 4/6 correct")
     and Str.contains(stdio_view(c0), "Q1:")
     and c1.chal.score == 100 and c1.chal.streak == 1 and c1.chal.round == 2
@@ -2015,7 +2319,7 @@ expect {
     and c6.chal.correct == 6 and c6.chal.lives == 3
     and c6.chal.score == 975 and c6.chal.grade == "S"
     and Str.contains(c6.last_msg, "CHALLENGE WIN grade=S")
-    and Str.contains(view(c6), "[Next] [Challenge] [Help]")
+    and Str.contains(view(c6), "[next] [challenge] [help] [challenge off]")
     and Str.contains(records(c6), "\"challenge\"")
 }
 
@@ -2035,7 +2339,8 @@ expect {
     and Str.contains(view(c3), "CHALLENGE LOSE")
 }
 
-# 9. Hint costs 25 pts once per round (score floored at 0, repeat is free)
+# 9. Hint costs 25 pts once per round; at score 0 it is DENIED (no free
+# hints, hint not consumed), re-reading a paid hint does not re-charge
 expect {
     c0 = update(init(0), 1, "challenge")
     h0 = update(c0, 1, "hint")
@@ -2043,15 +2348,18 @@ expect {
     h1 = update(c1, 1, "hint")
     h2 = update(h1, 1, "hint")
     c2 = update(h2, 1, "3")
-    h0.chal.score == 0 and h0.chal.hint_used
-    and Str.contains(h0.last_msg, "HINT -25 pts")
+    h0.chal.score == 0 and !h0.chal.hint_used and h0.chal.round == 1
+    and Str.contains(h0.last_msg, "ERR hint costs 25 pts")
+    and Str.contains(h0.last_msg, "no free hints")
     and c1.chal.score == 100
     and h1.chal.score == 75 and h1.chal.round == 2
     and h2.chal.score == 75
     and c2.chal.score == 200 and !c2.chal.hint_used
 }
 
-# 10. `next` after game over banks score into a harder run; mid-game skips (-1 life)
+# 10. `next` after a WIN banks score into a harder, rotated run (level 2
+# round 1 is base Q2 with options rotated, so `2` is correct); mid-game
+# `next` skips at the cost of 1 life
 expect {
     w = update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "2"), 1, "3"), 1, "1"), 1, "4"), 1, "2"), 1, "2")
     n1 = update(w, 1, "next")
@@ -2094,7 +2402,9 @@ expect {
     and !Str.contains(snapshot(m), "\"challenge\"")
     and !Str.contains(records(idle), "\"challenge\"")
     and !Str.contains(snapshot(idle), "\"challenge\"")
-    and Str.contains(view(idle), "[Challenge]")
+    and Str.contains(view(idle), "[challenge] [help]")
+    and Str.contains(stdio_view(idle), "[challenge] [help]")
+    and update(idle, 1, "two").last_msg == "OK ev=two"
     and update(idle, 1, "hint").last_msg == "OK ev=hint"
     and update(idle, 1, "next").last_msg == "OK ev=next"
     and update(idle, 1, "answer 2").last_msg == "OK ev=answer"
@@ -2113,4 +2423,182 @@ expect {
     and !Str.contains(records(off), "\"challenge\"")
     and again.chal.active and again.chal.round == 1 and again.chal.lives == 3
     and Str.contains(update(init(0), 1, "help").last_msg, "challenge (arcade quiz)")
+}
+
+# 14. LOSS banks nothing and does not escalate: score earned in a lost run
+# is forfeited by `next` (retry same level), by `challenge`, and by `quit`
+expect {
+    c0 = update(init(0), 1, "challenge")
+    c1 = update(c0, 1, "2")
+    c2 = update(c1, 1, "1")
+    c3 = update(c2, 1, "2")
+    lost = update(c3, 1, "1")
+    retry = update(lost, 1, "next")
+    fresh = update(lost, 1, "challenge")
+    quit_lost = update(lost, 1, "quit")
+    c1.chal.score == 100
+    and lost.chal.over and !lost.chal.won and lost.chal.lives == 0
+    and lost.chal.score == 100 and lost.chal.banked == 0
+    and Str.contains(lost.last_msg, "CHALLENGE LOSE")
+    and retry.chal.active and !retry.chal.over
+    and retry.chal.level == 1 and retry.chal.banked == 0 and retry.chal.score == 0
+    and retry.chal.lives == 3 and retry.chal.round == 1
+    and Str.contains(retry.last_msg, "CHALLENGE RETRY")
+    and fresh.chal.level == 1 and fresh.chal.banked == 0
+    and !quit_lost.chal.active and quit_lost.chal.banked == 0
+    and Str.contains(quit_lost.last_msg, "forfeited=100")
+}
+
+# 15. WIN quit/off banks the score (not wiped), and banked score plus seed
+# survive snapshot/restore and records while idle in the viewer
+expect {
+    w = update(update(update(update(update(update(update(init(7), 1, "challenge"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1"), 1, "answer 1")
+    # seed 7 rotates order/options; whatever the outcome, use a seed-0 win:
+    w0 = update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "2"), 1, "3"), 1, "1"), 1, "4"), 1, "2"), 1, "2")
+    quit_win = update(w0, 1, "quit")
+    rt = restore(snapshot(quit_win))
+    again = update(rt, 1, "challenge")
+    seeded = restore(snapshot(init(7)))
+    w.chal.seed == 7
+    and w0.chal.over and w0.chal.won and w0.chal.score == 975
+    and !quit_win.chal.active and quit_win.chal.banked == 975
+    and Str.contains(quit_win.last_msg, "banked=975")
+    and Str.contains(records(quit_win), "\"challenge\"")
+    and Str.contains(snapshot(quit_win), "\"banked\":975")
+    and rt.chal.banked == 975 and !rt.chal.active
+    and snapshot(rt) == snapshot(quit_win)
+    and records(rt) == records(quit_win)
+    and again.chal.active and again.chal.banked == 975 and again.chal.level == 2 and again.chal.lives == 2
+    and seeded.seed == 7
+    and snapshot(seeded) == snapshot(init(7))
+}
+
+# 16. Seed rotation: seed 1 starts on base Q2 with options rotated by one,
+# so the memorised seed-0 opener `2` is still the displayed correct slot
+# for a different question; the prompt proves the order really changed
+expect {
+    c0 = update(init(1), 1, "challenge")
+    c1 = update(c0, 1, "2")
+    c0.chal.seed == 1 and c0.chal.round == 1
+    and Str.contains(stdio_view(c0), "Which gemtext line type starts a link?")
+    and !Str.contains(stdio_view(c0), "what is the default port?")
+    and c1.chal.correct == 1 and c1.chal.score == 100 and c1.chal.round == 2
+    and Str.contains(snapshot(c0), "\"seed\":1")
+    and restore(snapshot(c0)).chal.seed == 1
+    and snapshot(restore(snapshot(c0))) == snapshot(c0)
+}
+
+# 17. Same commands everywhere: uppercase, Quake-style leading slash, word
+# answers; invalid input is a loud ERR that changes no game state
+expect {
+    c0 = update(init(0), 1, "/CHALLENGE")
+    bad1 = update(c0, 1, "answr 2")
+    bad2 = update(c0, 1, "")
+    bad3 = update(c0, 1, "answer 2 extra")
+    bad4 = update(c0, 1, "answer 22")
+    bad5 = update(c0, 1, "hint please")
+    bad6 = update(c0, 1, "next now")
+    c1 = update(c0, 1, "ANSWER TWO")
+    c2 = update(c1, 1, "three")
+    c3 = update(c2, 1, "answer a")
+    c0.chal.active and c0.chal.round == 1
+    and Str.contains(bad1.last_msg, "ERR unknown command 'answr'")
+    and Str.contains(bad2.last_msg, "ERR empty command")
+    and Str.contains(bad3.last_msg, "ERR answer must be")
+    and Str.contains(bad4.last_msg, "ERR answer must be")
+    and Str.contains(bad5.last_msg, "ERR hint takes no arguments")
+    and Str.contains(bad6.last_msg, "ERR next takes no arguments")
+    and bad1.chal.round == 1 and bad3.chal.round == 1 and bad3.chal.lives == 3
+    and bad5.chal.score == 0 and !bad5.chal.hint_used
+    and bad6.chal.round == 1 and bad6.chal.lives == 3
+    and c1.chal.correct == 1 and c1.chal.round == 2
+    and c2.chal.correct == 2 and c2.chal.round == 3
+    and c3.chal.correct == 3 and c3.chal.round == 4
+    and Str.contains(update(init(0), 1, "bogus").last_msg, "ERR unknown command 'bogus'")
+}
+
+# 18. Viewer tool use mid-challenge (open/back/parse) neither drops nor
+# resets the challenge, and verbatim action buttons are in the semantic view
+expect {
+    c0 = update(init(0), 1, "challenge")
+    c1 = update(c0, 1, "2")
+    opened = update(c1, 1, "open gemini://capsule.local:1965/about")
+    backed = update(opened, 1, "back")
+    parsed = update(backed, 1, "parse # Elsewhere")
+    c2 = update(parsed, 1, "3")
+    opened.current_url == "gemini://capsule.local:1965/about"
+    and opened.chal.active and opened.chal.round == 2 and opened.chal.score == 100
+    and backed.chal.active and backed.chal.round == 2
+    and parsed.chal.active and parsed.chal.round == 2 and parsed.chal.correct == 1
+    and c2.chal.correct == 2 and c2.chal.round == 3
+    and Str.contains(view(c1), "\"answer 1\"")
+    and Str.contains(view(c1), "\"challenge off\"")
+    and Str.contains(stdio_view(c1), "[answer 1] [answer 2] [answer 3] [answer 4] [hint] [next] [help] [challenge off]")
+}
+
+# 19. Tampered challenge snapshot is clamped/derived to a reachable state
+# (no minted lives/level/score/win/grade), dead run restores as game over
+expect {
+    tampered = "{\"v\":1,\"app\":\"gemini-viewer\",\"current_url\":\"gemini://capsule.local:1965/\",\"status_code\":20,\"status_category\":\"success\",\"status_meta\":\"text/gemini\",\"raw_body\":\"\",\"has_empty_body\":false,\"tofu_pins\":[],\"tofu_status\":\"first_use\",\"halted\":false,\"last_error\":\"\",\"redirect_hops\":0,\"input_masked\":false,\"display_echo\":\"\",\"history\":[],\"steps\":3,\"last_msg\":\"READY\",\"challenge\":{\"active\":true,\"over\":false,\"won\":true,\"round\":99,\"score\":99999999,\"banked\":99999999,\"lives\":99,\"streak\":99,\"correct\":99,\"level\":99,\"hint_used\":false,\"grade\":\"Z\",\"seed\":5}}"
+    m = restore(tampered)
+    dead = restore("{\"v\":1,\"app\":\"gemini-viewer\",\"current_url\":\"gemini://capsule.local:1965/\",\"raw_body\":\"\",\"has_empty_body\":false,\"challenge\":{\"active\":true,\"over\":false,\"won\":true,\"round\":2,\"score\":100,\"banked\":0,\"lives\":0,\"streak\":1,\"correct\":1,\"level\":1,\"hint_used\":false,\"grade\":\"-\"}}")
+    m.chal.active and m.chal.level == 20 and m.chal.lives == 1
+    and m.chal.round == 6 and m.chal.correct == 6 and m.chal.streak == 6
+    and m.chal.score == 975 and m.chal.banked == 999999
+    and m.chal.over and m.chal.won and m.chal.grade == "S" and m.chal.seed == 5
+    and dead.chal.over and !dead.chal.won and dead.chal.lives == 0
+}
+
+# 20. Button-only WIN to completion: every command is a verbatim label
+# from the declared state-aware Buttons row (idle row also declares the
+# viewer actions + one follow per link), then `next` escalates
+expect {
+    idle = init(0)
+    c0 = update(idle, 1, "challenge")
+    c1 = update(c0, 1, "answer 2")
+    c2 = update(c1, 1, "answer 3")
+    c3 = update(c2, 1, "answer 1")
+    c4 = update(c3, 1, "answer 4")
+    c5 = update(c4, 1, "answer 2")
+    c6 = update(c5, 1, "answer 2")
+    n1 = update(c6, 1, "next")
+    Str.contains(stdio_view(idle), "Buttons: [challenge] [help] [open gemini://capsule.local:1965/] [back] [follow 1] [follow 2] [follow 3] [follow 4] [follow 5]")
+    and Str.contains(view(idle), "Buttons: [challenge] [help]")
+    and Str.contains(view(idle), "\"follow 5\"")
+    and Str.contains(stdio_view(c0), "Buttons: [answer 1] [answer 2] [answer 3] [answer 4] [hint] [next] [help] [challenge off]")
+    and Str.contains(view(c0), "grade=-")
+    and c6.chal.over and c6.chal.won and c6.chal.grade == "S"
+    and Str.contains(stdio_view(c6), "Buttons: [next] [challenge] [help] [challenge off]")
+    and Str.contains(view(c6), "CHALLENGE WIN grade=S")
+    and n1.chal.level == 2 and n1.chal.banked == 975 and n1.chal.lives == 2
+    and Str.contains(stdio_view(n1), "Buttons: [answer 1]")
+}
+
+# 21. Button-only LOSE to completion + reset preserves setup (no level-1
+# farming), wrong answers leak no correct slot, bare-answer junk is ERR
+expect {
+    c0 = update(init(0), 1, "challenge")
+    c1 = update(c0, 1, "answer 1")
+    c2 = update(c1, 1, "answer 1")
+    c3 = update(c2, 1, "answer 2")
+    retry = update(c3, 1, "next")
+    off = update(retry, 1, "challenge off")
+    again = update(off, 1, "challenge")
+    w0 = update(update(update(update(update(update(update(init(0), 1, "challenge"), 1, "answer 2"), 1, "answer 3"), 1, "answer 1"), 1, "answer 4"), 1, "answer 2"), 1, "answer 2")
+    quit_win = update(w0, 1, "challenge off")
+    harder = update(quit_win, 1, "challenge")
+    rt = restore(snapshot(quit_win))
+    junk = update(c0, 1, "2 extra")
+    c3.chal.over and !c3.chal.won and c3.chal.lives == 0
+    and Str.contains(c3.last_msg, "CHALLENGE LOSE")
+    and !Str.contains(c1.last_msg, "correct was")
+    and retry.chal.level == 1 and retry.chal.banked == 0
+    and again.chal.level == 1 and again.chal.round == 1
+    and quit_win.chal.banked == 975 and quit_win.chal.level == 2
+    and harder.chal.level == 2 and harder.chal.lives == 2 and harder.chal.banked == 975
+    and rt.chal.level == 2 and rt.chal.banked == 975
+    and snapshot(rt) == snapshot(quit_win)
+    and Str.contains(junk.last_msg, "ERR bare answer takes no arguments")
+    and junk.chal.round == 1 and junk.chal.lives == 3
+    and Str.contains(update(init(0), 1, "open gemini://capsule.local:1965/ fp extra").last_msg, "ERR open takes")
 }

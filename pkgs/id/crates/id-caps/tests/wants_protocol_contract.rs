@@ -65,13 +65,13 @@ fn wants_protocol_doc_covers_all_codes_limits_and_catalog_entries() {
         );
     }
 
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 63);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len(), 90);
     let platform_modules = PRODUCTION_CATALOG_ENTRIES
         .iter()
         .filter(|e| e.kind == ProviderKind::PlatformModule)
         .count();
     assert_eq!(platform_modules, 13);
-    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len() - platform_modules, 50);
+    assert_eq!(PRODUCTION_CATALOG_ENTRIES.len() - platform_modules, 77);
 
     for entry in PRODUCTION_CATALOG_ENTRIES {
         let needle = format!("`{}`", entry.name);

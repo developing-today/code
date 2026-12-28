@@ -95,7 +95,7 @@ fn parse_markdown_catalog_table(section: &str) -> Result<Vec<DocCatalogRow<'_>>,
 fn section_4_1_and_4_2_tables_match_production_catalog_entries_row_for_row() {
     let runtime_section = section_slice(
         WANTS_PROTOCOL_MD,
-        "### 4.1 Runtime providers (50)",
+        "### 4.1 Runtime providers (77)",
         Some("### 4.2 Platform modules (13)"),
     );
     assert!(
@@ -105,7 +105,7 @@ fn section_4_1_and_4_2_tables_match_production_catalog_entries_row_for_row() {
     let platform_section = section_slice(
         WANTS_PROTOCOL_MD,
         "### 4.2 Platform modules (13)",
-        Some("### 4.3 Client-side catalog segment"),
+        Some("### 4.3 Client-Side and Feature-Gated Catalog Segments"),
     );
     assert!(
         platform_section.is_some(),
@@ -131,8 +131,8 @@ fn section_4_1_and_4_2_tables_match_production_catalog_entries_row_for_row() {
 
     assert_eq!(
         runtime_rows.len(),
-        50,
-        "Section 4.1 must list 50 runtime providers"
+        77,
+        "Section 4.1 must list 77 runtime providers"
     );
     assert_eq!(
         platform_rows.len(),
@@ -215,7 +215,7 @@ fn section_4_1_and_4_2_tables_match_production_catalog_entries_row_for_row() {
 fn section_4_3_client_segment_and_catalog_assembly_invariants() {
     let client_section = section_slice(
         WANTS_PROTOCOL_MD,
-        "### 4.3 Client-side catalog segment",
+        "### 4.3 Client-Side and Feature-Gated Catalog Segments",
         None,
     );
     assert!(

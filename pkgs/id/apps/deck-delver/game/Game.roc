@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Line
 import lib.RocApart
 import rpg.Health
@@ -37,7 +38,8 @@ Model : {
     energy : U64, max_energy : U64, combo : U64, best_combo : U64,
     strength : U64, focus : U64, thorns : U64, barricade : U64,
     player_burn : U64, player_vuln : U64, player_weak : U64,
-    attacks_this_turn : U64, cards_this_combat : U64,
+    attacks_this_turn : U64, cards_this_combat : U64, cards_this_turn : U64,
+    hints_used : U64, undos_used : U64, assist_debt : U64,
     deck : List(Card), draw : List(Card), hand : List(Card), discard : List(Card), exhaust : List(Card),
     relics : List(RelicId), map_nodes : List(MapNode), enemies : List(Enemy),
     reward_cards : List(Card), reward_gold : U64, reward_relic : RewardRelic,
@@ -76,6 +78,12 @@ player_acct : Str
 player_acct = "player"
 merchant_acct : Str
 merchant_acct = "merchant"
+max_hints : U64
+max_hints = 3
+max_undos : U64
+max_undos = 3
+max_cards_per_turn : U64
+max_cards_per_turn = 15
 
 # =============================================================================
 # Utility Helpers
@@ -83,9 +91,6 @@ merchant_acct = "merchant"
 
 sat_sub : U64, U64 -> U64
 sat_sub = |a, b| if b >= a { 0 } else { a - b }
-
-min_u64 : U64, U64 -> U64
-min_u64 = |a, b| if a < b { a } else { b }
 
 next_rng : U64 -> { rng : U64, word : U64 }
 next_rng = |s| {
@@ -233,7 +238,7 @@ card_summary = |c| {
         Riposte => if u { "10 dmg, 7 blk, +1 Combo" } else { "7 dmg, 5 blk, +1 Combo" }
         RaiseShield => if u { "11 blk" } else { "8 blk" }
         IronWall => if u { "20 blk, 2 Weak all" } else { "15 blk, 1 Weak all" }
-        Fortify => "2x Block (Exh)"
+        Fortify => "+Block = current, max 15 (Exh)"
         ShieldBash => if u { "Block+4 dmg" } else { "Block dmg" }
         Bulwark => if u { "9 blk, Retain 3t" } else { "6 blk, Retain 2t" }
         SpikedPlate => if u { "9 blk, +4 Thorns" } else { "6 blk, +3 Thorns" }
@@ -424,7 +429,7 @@ heal_player : Model, U64 -> Model
 heal_player = |m, amount| { ..m, health: (Health.heal(m.health, amount)).state }
 
 reset_shield : Health.State, U64 -> Health.State
-reset_shield = |h, keep_cap| { ..h, shield: min_u64(h.shield, keep_cap) }
+reset_shield = |h, keep_cap| { ..h, shield: RocNum.min_u64(h.shield, keep_cap) }
 
 # =============================================================================
 # Branching 8-Floor Spire Map
@@ -622,7 +627,7 @@ start_combat = |m, kind| {
         health: h1, energy: start_energy, max_energy: base_energy,
         combo: 0, strength: 0, focus: 0, thorns: 0, barricade: 0,
         player_burn: 0, player_vuln: 0, player_weak: 0,
-        attacks_this_turn: 0, cards_this_combat: 0,
+        attacks_this_turn: 0, cards_this_combat: 0, cards_this_turn: 0,
         draw: shuffled.items, hand: [], discard: [], exhaust: [], enemies: enc.enemies,
         reward_cards: [], reward_gold: 0, reward_relic: NoRelic,
         log_line: "Floor ${m.floor.to_str()}: ${node_kind_label(kind)} begins!",
@@ -633,7 +638,7 @@ start_combat = |m, kind| {
 combo_mult_pct : U64 -> U64
 # Combo multiplier caps at x2.00 (5 stacks): farming combo past 5 must not
 # turn Finisher into a one-shot boss kill.
-combo_mult_pct = |combo| 100 + min_u64(combo, 5) * 20
+combo_mult_pct = |combo| 100 + RocNum.min_u64(combo, 5) * 20
 
 format_mult : U64 -> Str
 format_mult = |combo| {
@@ -678,11 +683,11 @@ set_enemy_burn = |m, idx, new_burn| match List.get(m.enemies, idx) {
 deal_damage_to_enemy : Enemy, U64, Bool -> { enemy : Enemy, hp_lost : U64 }
 deal_damage_to_enemy = |enemy, amount, bypass_block| {
     if bypass_block {
-        lost = min_u64(enemy.hp, amount)
+        lost = RocNum.min_u64(enemy.hp, amount)
         { enemy: { ..enemy, hp: enemy.hp - lost }, hp_lost: lost }
     } else {
-        absorbed = min_u64(enemy.block, amount)
-        lost = min_u64(enemy.hp, amount - absorbed)
+        absorbed = RocNum.min_u64(enemy.block, amount)
+        lost = RocNum.min_u64(enemy.hp, amount - absorbed)
         { enemy: { ..enemy, block: enemy.block - absorbed, hp: enemy.hp - lost }, hp_lost: lost }
     }
 }
@@ -777,7 +782,7 @@ apply_momentum_card = |m, id, u, idx| match id {
     Flurry => add_combo(resolve_multi_hit(m, idx, if u { 4 } else { 3 }, 2), 1)
     TempoSurge => draw_cards(add_combo(m, 2), 1)
     Finisher => {
-        base = (if u { 9 } else { 6 }) + min_u64(m.combo, 5) * (if u { 6 } else { 4 })
+        base = (if u { 9 } else { 6 }) + RocNum.min_u64(m.combo, 5) * (if u { 6 } else { 4 })
         { ..resolve_multi_hit(m, idx, base, 1), combo: 0 }
     }
     TwinFang => add_enemy_vuln_weak(resolve_multi_hit(m, idx, if u { 6 } else { 5 }, 2), idx, if u { 2 } else { 1 }, 0)
@@ -795,10 +800,10 @@ apply_bastion_card = |m, id, u, idx| match id {
         wk = if u { 2 } else { 1 }
         { ..m1, enemies: List.map(m1.enemies, |e| { ..e, weak: e.weak + wk }) }
     }
-    Fortify => gain_block(m, min_u64(m.health.shield, 15))
+    Fortify => gain_block(m, RocNum.min_u64(m.health.shield, 15))
     # ShieldBash converts at most 20 block: stall-stacking block is defense,
     # not a nuke.
-    ShieldBash => resolve_multi_hit(m, idx, min_u64(m.health.shield, 20) + (if u { 4 } else { 0 }), 1)
+    ShieldBash => resolve_multi_hit(m, idx, RocNum.min_u64(m.health.shield, 20) + (if u { 4 } else { 0 }), 1)
     Bulwark => {
         m1 = gain_block(m, if u { 9 } else { 6 })
         { ..m1, barricade: m1.barricade + (if u { 3 } else { 2 }) }
@@ -837,7 +842,7 @@ apply_arcane_card = |m, id, u, idx| match id {
     _ => m
 }
 
-play_card : Model, U64, U64 -> Try(Model, [NotInCombat, BadIndex, NoEnergy])
+play_card : Model, U64, U64 -> Try(Model, [NotInCombat, BadIndex, NoEnergy, TurnCap])
 play_card = |m, hand_idx, target_idx| {
     if m.screen != Combat { Err(NotInCombat) }
     else {
@@ -845,12 +850,13 @@ play_card = |m, hand_idx, target_idx| {
             Err(_) => Err(BadIndex)
             Ok(card) => {
                 cost = card_cost(card)
-                if m.energy < cost { Err(NoEnergy) }
+                if m.cards_this_turn >= max_cards_per_turn { Err(TurnCap) }
+                else if m.energy < cost { Err(NoEnergy) }
                 else {
                     removed = list_remove_at(m.hand, hand_idx)
                     spent = {
                         ..m, energy: m.energy - cost, hand: removed.rest,
-                        cards_this_combat: m.cards_this_combat + 1,
+                        cards_this_combat: m.cards_this_combat + 1, cards_this_turn: m.cards_this_turn + 1,
                         cards_played_total: m.cards_played_total + 1, overlay: NoOverlay,
                     }
                     applied = apply_card_effect(spent, card, target_idx)
@@ -859,7 +865,15 @@ play_card = |m, hand_idx, target_idx| {
                     echoed = if has_relic(placed, TomeOfEchoes) and (placed.cards_this_combat % 4 == 0) and !List.is_empty(placed.enemies) {
                         draw_cards(add_combo(placed, 1), 1)
                     } else { placed }
-                    Ok(check_combat_clear({ ..echoed, log_line: "Played ${card_name(card)}." }))
+                    cleared = check_combat_clear(echoed)
+                    if cleared.screen != Combat { Ok(cleared) }
+                    else {
+                        dealt = sat_sub(cleared.damage_dealt, m.damage_dealt)
+                        new_kills = sat_sub(cleared.kills, m.kills)
+                        blk_gain = sat_sub(cleared.health.shield, m.health.shield)
+                        boss_shifted = List.any(cleared.enemies, |e| e.is_boss and e.phase >= 2) and !List.any(m.enemies, |e| e.is_boss and e.phase >= 2)
+                        Ok({ ..cleared, log_line: "Played ${card_name(card)}: ${dealt.to_str()} dmg${if new_kills > 0 { ", kill!" } else { "" }}${if blk_gain > 0 { ", +${blk_gain.to_str()} block" } else { "" }}${if boss_shifted { " Boss phase 2!" } else { "" }} Energy ${cleared.energy.to_str()} left." })
+                    }
                 }
             }
         }
@@ -1013,12 +1027,13 @@ end_turn = |m| {
                         nt = at.turn + 1
                         keep = if at.barricade > 0 { 25 } else if has_relic(at, ObsidianSigil) { 10 } else { 0 }
                         hg = if has_relic(at, Hourglass) and (nt % 3 == 0) { 1 } else { 0 }
+                        hp_lost_turn = sat_sub(m.health.hp, at.health.hp)
                         draw_cards({
-                            ..at, turn: nt, total_turns: at.total_turns + 1,
+                            ..at, turn: nt, total_turns: at.total_turns + 1, cards_this_turn: 0,
                             health: reset_shield(at.health, keep), barricade: sat_sub(at.barricade, 1),
                             player_vuln: sat_sub(at.player_vuln, 1), player_weak: sat_sub(at.player_weak, 1),
                             energy: at.max_energy + hg, attacks_this_turn: 0,
-                            log_line: "Turn ${nt.to_str()}: Energy ${(at.max_energy + hg).to_str()}.",
+                            log_line: "Turn ${nt.to_str()}: ${if hp_lost_turn > 0 { "took ${hp_lost_turn.to_str()} HP damage; " } else { "no HP lost; " }}energy ${(at.max_energy + hg).to_str()}.",
                         }, hand_draw_size)
                     }
                 }
@@ -1036,7 +1051,9 @@ advance_to_map = |m| {
     if m.floor >= max_floor {
         record_run_outcome({ ..m, screen: Won, overlay: NoOverlay, log_line: "Victory! Ascended the Spire!" }, Cleared, "")
     } else {
-        { ..m, screen: MapChoice, overlay: NoOverlay, log_line: "Choose path to Floor ${(m.floor + 1).to_str()}: go 1 or go 2." }
+        lanes = if m.floor + 1 >= max_floor { "go 1 (boss)" } else { "go 1 or go 2" }
+        prefix = if Str.is_empty(m.log_line) { "" } else { "${m.log_line} " }
+        { ..m, screen: MapChoice, overlay: NoOverlay, log_line: "${prefix}Choose path to Floor ${(m.floor + 1).to_str()}: ${lanes}." }
     }
 }
 
@@ -1130,11 +1147,35 @@ upgrade_first_card = |deck| (List.fold(deck, { done: Bool.False, items: [] }, |a
 
 base_score : Model -> U64
 base_score = |m| {
-    (if m.screen == Won { 250 } else { 0 }) + m.floor * 40 + m.kills * 25 + player_gold(m) + m.best_combo * 15 + List.len(m.relics) * 30 + m.health.hp * 2
+    gross = (if m.screen == Won { 250 } else { 0 }) + m.floor * 40 + m.kills * 25 + player_gold(m) + m.best_combo * 15 + List.len(m.relics) * 30 + m.health.hp * 2
+    sat_sub(gross, m.hints_used * 10 + m.undos_used * 15 + m.assist_debt)
 }
+
+score_breakdown : Model -> Str
+score_breakdown = |m|
+    "Score ${score(m).to_str()} = floor ${m.floor.to_str()}x40 + kills ${m.kills.to_str()}x25 + gold ${player_gold(m).to_str()} + best combo ${m.best_combo.to_str()}x15 + relics ${List.len(m.relics).to_str()}x30 + HP ${m.health.hp.to_str()}x2${if m.screen == Won { " + win 250" } else { "" }} - hints ${m.hints_used.to_str()}x10 - undos ${m.undos_used.to_str()}x15 - carried assist debt ${m.assist_debt.to_str()} (ascension multiplier applied)"
 
 score : Model -> U64
 score = |m| match Progression.apply_score_multiplier(base_score(m), m.ascension) { Ok(s) => s, Err(_) => base_score(m) }
+
+# S-F grade. B or better requires actually winning; a deep loss caps at C,
+# an early loss is an F. In-run grades are projections of the same scale.
+grade_letter : Model -> Str
+grade_letter = |m| {
+    s = score(m)
+    if m.screen == Won {
+        if s >= 1300 { "S" } else if s >= 1050 { "A" } else if s >= 800 { "B" }
+        else if s >= 550 { "C" } else { "D" }
+    } else if s >= 550 { "C" } else if s >= 300 { "D" } else { "F" }
+}
+
+max_assist_debt : U64
+max_assist_debt = 150
+
+# Hint/undo cost owed by finished/abandoned runs. Carried into the next run
+# (capped) so reset/rematch/next/quit cannot farm fresh free hints/undos.
+carried_debt : Model -> U64
+carried_debt = |m| RocNum.min_u64(max_assist_debt, m.assist_debt + m.hints_used * 10 + m.undos_used * 15)
 
 record_run_outcome : Model, RunHistory.Outcome, Str -> Model
 record_run_outcome = |m, outcome, cause| {
@@ -1171,7 +1212,8 @@ init_with_state = |raw_seed, ascension, history, profile| {
         energy: base_energy, max_energy: base_energy, combo: 0, best_combo: 0,
         strength: 0, focus: 0, thorns: 0, barricade: 0,
         player_burn: 0, player_vuln: 0, player_weak: 0,
-        attacks_this_turn: 0, cards_this_combat: 0,
+        attacks_this_turn: 0, cards_this_combat: 0, cards_this_turn: 0,
+        hints_used: 0, undos_used: 0, assist_debt: 0,
         deck: starter_deck, draw: [], hand: [], discard: [], exhaust: [],
         relics: [IronBuckle], map_nodes: map_res.nodes, enemies: [],
         reward_cards: [], reward_gold: 0, reward_relic: NoRelic,
@@ -1195,87 +1237,230 @@ apart = |m, step| RocApart.run(m.floor == 1, m, step)
 push_cmd : Model, Str -> Model
 push_cmd = |m, raw| { ..m, cmd_log: List.append(m.cmd_log, raw) }
 
-cmd_combat : Model, Str, Str, Try(Str, [NotFound]), Try(Str, [NotFound]) -> Model
-cmd_combat = |m, raw, cmd, arg1, arg2| {
-    if (cmd == "end" or cmd == "e") { push_cmd(apart(m, end_turn), raw) }
-    else if (cmd == "play" or cmd == "p" or List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], cmd)) {
-        match (if cmd == "play" or cmd == "p" { arg1 } else { Ok(cmd) }) {
-            Ok(s) => match parse_u64(s) {
-                Ok(n) => if n == 0 { m } else {
-                    t_idx = match arg2 {
-                        Ok(ts) => match parse_u64(ts) { Ok(tn) => if tn > 0 { tn - 1 } else { 0 }, Err(_) => 0 }
-                        Err(_) => 0
-                    }
-                    match play_card(m, n - 1, t_idx) {
-                        Ok(nm) => push_cmd(nm, if cmd == "play" or cmd == "p" { raw } else { "play ${cmd}" })
-                        Err(NoEnergy) => { ..m, log_line: "Not enough energy!" }
-                        Err(_) => m
-                    }
-                }
-                Err(_) => m
-            }
-            Err(_) => m
-        }
-    } else { m }
+# Every rejection is a loud ERROR and changes nothing but the log line.
+notice : Model, Str -> Model
+notice = |m, msg| { ..m, log_line: "ERROR: ${msg}" }
+
+lower_byte_dd : U8 -> U8
+lower_byte_dd = |b| if b >= 65 and b <= 90 { b + 32 } else if b == 9 { 32 } else { b }
+
+# Commands are case-insensitive, tolerate extra spaces/tabs, and accept the
+# old bracketed button spelling ("[play 1]") by dropping brackets. The
+# normalized form is what gets logged, so snapshots stay canonical.
+normalize_cmd : Str -> Str
+normalize_cmd = |raw| {
+    bytes = List.keep_if(List.map(Str.to_utf8(raw), lower_byte_dd), |b| b != 91 and b != 93)
+    lowered = match Str.from_utf8(bytes) { Ok(t) => t, Err(_) => Str.trim(raw) }
+    Str.join_with(List.keep_if(Str.split_on(lowered, " "), |w| !Str.is_empty(w)), " ")
 }
 
-cmd_node : Model, Str, Str, Try(Str, [NotFound]), Try(Str, [NotFound]) -> Model
-cmd_node = |m, raw, cmd, arg1, arg2| match m.screen {
-    Reward => if cmd == "skip" { push_cmd(advance_to_map({ ..m, reward_cards: [] }), raw) }
-        else if cmd == "pick" {
-            match arg1 {
+valid_commands : Model -> Str
+valid_commands = |m| match m.screen {
+    Combat => "play N [enemy], end, hint, undo, quit, deck, relics, map, help"
+    Reward => "pick N, skip, hint, undo, quit, deck, map, help"
+    MapChoice => if m.floor + 1 >= max_floor { "go 1, hint, undo, quit, map, help" } else { "go 1, go 2, hint, undo, quit, map, help" }
+    ShopView => "buy card N, buy relic N, remove N, leave, hint, undo, quit, deck, help"
+    CampfireView => "rest, smith N, leave, hint, undo, quit, deck, help"
+    EventView => "event 1, event 2, leave, hint, undo, quit, help"
+    Won | Lost => "next, rematch, reset, deck, map, help"
+}
+
+unknown_notice : Model, Str -> Model
+unknown_notice = |m, cmd| notice(m, "Unknown command '${cmd}' here. Try: ${valid_commands(m)}.")
+
+usage_notice : Model, Str -> Model
+usage_notice = |m, usage| notice(m, "Usage: ${usage}. Try: ${valid_commands(m)}.")
+
+cmd_combat : Model, Str, Str, Try(Str, [NotFound]), Try(Str, [NotFound]), Try(Str, [NotFound]) -> Model
+cmd_combat = |m, _raw, cmd, arg1, arg2, arg3| {
+    if cmd == "end" or cmd == "e" or cmd == "pass" or cmd == "done" {
+        match arg1 {
+            Ok(_) => usage_notice(m, "end")
+            Err(_) => push_cmd(apart(m, end_turn), "end")
+        }
+    } else if cmd == "play" or cmd == "p" or List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"], cmd) {
+        bare = cmd != "play" and cmd != "p"
+        hand_s = if bare { Ok(cmd) } else { arg1 }
+        target_s = if bare { arg1 } else { arg2 }
+        extra_s = if bare { arg2 } else { arg3 }
+        match extra_s {
+            Ok(_) => usage_notice(m, "play N [enemy]")
+            Err(_) => match hand_s {
+                Err(_) => usage_notice(m, "play N [enemy]")
                 Ok(s) => match parse_u64(s) {
-                    Ok(n) => if n == 0 { m } else {
-                        match List.get(m.reward_cards, n - 1) {
-                            Ok(card) => push_cmd(advance_to_map({ ..m, deck: List.append(m.deck, card), reward_cards: [] }), raw)
-                            Err(_) => m
+                    Err(_) => usage_notice(m, "play N [enemy] with N a hand number")
+                    Ok(n) => if n == 0 or n > List.len(m.hand) {
+                        notice(m, "No card ${n.to_str()} in hand (1-${List.len(m.hand).to_str()}). Nothing played.")
+                    } else {
+                        target_res : Try(U64, [BadTarget])
+                        target_res = match target_s {
+                            Err(_) => Ok(0)
+                            Ok(ts) => match parse_u64(ts) {
+                                Ok(tn) => if tn >= 1 and tn <= List.len(m.enemies) { Ok(tn - 1) } else { Err(BadTarget) }
+                                Err(_) => Err(BadTarget)
+                            }
+                        }
+                        match target_res {
+                            Err(_) => notice(m, "No such enemy target (1-${List.len(m.enemies).to_str()}). Card not played; try play ${n.to_str()} ${List.len(m.enemies).to_str()}.")
+                            Ok(t_idx) => match play_card(m, n - 1, t_idx) {
+                                Ok(nm) => push_cmd(nm, match target_s { Ok(_) => "play ${n.to_str()} ${(t_idx + 1).to_str()}", Err(_) => "play ${n.to_str()}" })
+                                Err(NoEnergy) => match List.get(m.hand, n - 1) {
+                                    Ok(card) => notice(m, "Not enough energy: ${card_name(card)} costs ${card_cost(card).to_str()}E, you have ${m.energy.to_str()}E. Play a cheaper card or end.")
+                                    Err(_) => notice(m, "Not enough energy for card ${n.to_str()} (${m.energy.to_str()}E left).")
+                                }
+                                Err(TurnCap) => notice(m, "Card cap reached (${max_cards_per_turn.to_str()} cards this turn) - end the turn.")
+                                Err(_) => notice(m, "Cannot play card ${n.to_str()} right now. Try: ${valid_commands(m)}.")
+                            }
                         }
                     }
-                    Err(_) => m
                 }
-                Err(_) => m
             }
-        } else { m }
-    MapChoice => {
-        lane_res = if cmd == "1" { Ok(1.U64) } else if cmd == "2" { Ok(2.U64) }
-            else if cmd == "go" { match arg1 { Ok(s) => parse_u64(s), Err(_) => Err(BadNum) } }
-            else { Err(BadNum) }
-        match lane_res {
-            Ok(l) => if l == 1 or l == 2 {
-                nm = apart(m, |x| enter_node(x, l))
-                if nm.floor != m.floor { push_cmd(nm, raw) } else { m }
-            } else { m }
-            Err(_) => m
         }
+    } else {
+        unknown_notice(m, cmd)
     }
-    ShopView => if cmd == "leave" { push_cmd(advance_to_map(m), raw) }
-        else if cmd == "remove" { match arg1 { Ok(s) => match parse_u64(s) { Ok(n) => apart(m, |x| remove_deck_card(x, n, raw)), Err(_) => m }, Err(_) => m } }
-        else if cmd == "buy" {
-            match (arg1, arg2) {
-                (Ok("card"), Ok(ns)) => match parse_u64(ns) { Ok(n) => apart(m, |x| buy_shop_card(x, n, raw)), Err(_) => m }
-                (Ok("relic"), Ok(ns)) => match parse_u64(ns) { Ok(n) => apart(m, |x| buy_shop_relic(x, n, raw)), Err(_) => m }
-                _ => m
-            }
-        } else { m }
-    CampfireView => if cmd == "leave" { push_cmd(advance_to_map(m), raw) }
-        else if cmd == "rest" {
-            hb = (m.health.max_hp * 30) / 100
-            ha = match Progression.heat_modifiers(m.ascension) { Ok(mods) => mul_bps(hb, mods.healing_bps), Err(_) => hb }
-            push_cmd(advance_to_map({ ..heal_player(m, ha), log_line: "Rested at campfire (+${ha.to_str()} HP)." }), raw)
-        } else if cmd == "smith" {
-            match arg1 { Ok(s) => match parse_u64(s) { Ok(n) => apart(m, |x| smith_deck_card(x, n, raw)), Err(_) => m }, Err(_) => m }
-        } else { m }
-    EventView => if cmd == "leave" { push_cmd(advance_to_map(m), raw) }
-        else if cmd == "event" {
+}
+
+cmd_node : Model, Str, Str, Try(Str, [NotFound]), Try(Str, [NotFound]), Try(Str, [NotFound]) -> Model
+cmd_node = |m, _raw, cmd, arg1, arg2, arg3| match m.screen {
+    Reward => if cmd == "skip" or cmd == "pass" {
             match arg1 {
-                Ok(s) => match parse_u64(s) {
-                    Ok(c) => if c == 1 or c == 2 { push_cmd(apart(m, |x| resolve_event(x, c)), raw) } else { m }
-                    Err(_) => m
-                }
-                Err(_) => m
+                Ok(_) => usage_notice(m, "skip")
+                Err(_) => push_cmd(advance_to_map({ ..m, reward_cards: [], log_line: "Skipped the draft." }), "skip")
             }
-        } else { m }
-    _ => m
+        } else if cmd == "pick" or cmd == "take" or cmd == "choose" or cmd == "draft" or List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9"], cmd) {
+            bare = List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9"], cmd)
+            num_s = if bare { Ok(cmd) } else { arg1 }
+            extra_s = if bare { arg1 } else { arg2 }
+            match extra_s {
+                Ok(_) => usage_notice(m, "pick N")
+                Err(_) => match num_s {
+                    Err(_) => usage_notice(m, "pick N")
+                    Ok(s) => match parse_u64(s) {
+                        Err(_) => usage_notice(m, "pick N with N a reward number")
+                        Ok(n) => if n == 0 or n > List.len(m.reward_cards) {
+                            notice(m, "No reward ${n.to_str()} (1-${List.len(m.reward_cards).to_str()}). Pick one or skip.")
+                        } else {
+                            match List.get(m.reward_cards, n - 1) {
+                                Ok(card) => push_cmd(advance_to_map({ ..m, deck: List.append(m.deck, card), reward_cards: [], log_line: "Drafted ${card_name(card)}." }), "pick ${n.to_str()}")
+                                Err(_) => notice(m, "No reward ${n.to_str()}. Pick one or skip.")
+                            }
+                        }
+                    }
+                }
+            }
+        } else { unknown_notice(m, cmd) }
+    MapChoice => if cmd == "go" or cmd == "move" or cmd == "path" or cmd == "choose" or List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9"], cmd) {
+            bare = List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9"], cmd)
+            num_s = if bare { Ok(cmd) } else { arg1 }
+            extra_s = if bare { arg1 } else { arg2 }
+            match extra_s {
+                Ok(_) => usage_notice(m, "go 1 or go 2")
+                Err(_) => match num_s {
+                    Err(_) => usage_notice(m, "go 1 or go 2")
+                    Ok(s) => match parse_u64(s) {
+                        Err(_) => usage_notice(m, "go 1 or go 2")
+                        Ok(l) => if l == 2 and m.floor + 1 >= max_floor {
+                            notice(m, "Floor ${max_floor.to_str()} is the boss in lane 1 only. Type go 1.")
+                        } else if l == 1 or l == 2 {
+                            nm = apart(m, |x| enter_node(x, l))
+                            if nm.floor != m.floor { push_cmd(nm, "go ${l.to_str()}") }
+                            else { notice(m, "Lane ${l.to_str()} is blocked here. Try: ${valid_commands(m)}.") }
+                        } else {
+                            notice(m, "No lane ${l.to_str()} to Floor ${(m.floor + 1).to_str()}. Try: ${valid_commands(m)}.")
+                        }
+                    }
+                }
+            }
+        } else { unknown_notice(m, cmd) }
+    ShopView => if cmd == "leave" or cmd == "exit" or cmd == "continue" {
+            match arg1 {
+                Ok(_) => usage_notice(m, "leave")
+                Err(_) => push_cmd(advance_to_map({ ..m, log_line: "Left the merchant." }), "leave")
+            }
+        } else if cmd == "remove" {
+            match arg2 {
+                Ok(_) => usage_notice(m, "remove N")
+                Err(_) => match arg1 {
+                    Err(_) => usage_notice(m, "remove N (deck number, see deck list below)")
+                    Ok(s) => match parse_u64(s) {
+                        Err(_) => usage_notice(m, "remove N with N a deck number")
+                        Ok(n) => apart(m, |x| remove_deck_card(x, n, "remove ${n.to_str()}"))
+                    }
+                }
+            }
+        } else if cmd == "buy" {
+            match arg3 {
+                Ok(_) => usage_notice(m, "buy card N or buy relic N")
+                Err(_) => match (arg1, arg2) {
+                    (Ok("card"), Ok(ns)) => match parse_u64(ns) {
+                        Ok(n) => apart(m, |x| buy_shop_card(x, n, "buy card ${n.to_str()}"))
+                        Err(_) => usage_notice(m, "buy card N with N a shop number")
+                    }
+                    (Ok("relic"), Ok(ns)) => match parse_u64(ns) {
+                        Ok(n) => apart(m, |x| buy_shop_relic(x, n, "buy relic ${n.to_str()}"))
+                        Err(_) => usage_notice(m, "buy relic N with N a shop number")
+                    }
+                    (Ok("card"), Err(_)) => usage_notice(m, "buy card N")
+                    (Ok("relic"), Err(_)) => usage_notice(m, "buy relic N")
+                    (Ok(other), _) => notice(m, "Cannot buy '${other}'. Try buy card N or buy relic N, or leave.")
+                    (Err(_), _) => usage_notice(m, "buy card N or buy relic N")
+                }
+            }
+        } else { unknown_notice(m, cmd) }
+    CampfireView => if cmd == "leave" or cmd == "exit" or cmd == "continue" {
+            match arg1 {
+                Ok(_) => usage_notice(m, "leave")
+                Err(_) => push_cmd(advance_to_map({ ..m, log_line: "Left the campfire." }), "leave")
+            }
+        } else if cmd == "rest" or cmd == "heal" {
+            match arg1 {
+                Ok(_) => usage_notice(m, "rest")
+                Err(_) => if m.health.hp >= m.health.max_hp {
+                    notice(m, "Already at full HP (${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) - smith N to upgrade, or leave.")
+                } else {
+                    hb = (m.health.max_hp * 30) / 100
+                    ha = match Progression.heat_modifiers(m.ascension) { Ok(mods) => mul_bps(hb, mods.healing_bps), Err(_) => hb }
+                    push_cmd(advance_to_map({ ..heal_player(m, ha), log_line: "Rested at campfire (+${ha.to_str()} HP)." }), "rest")
+                }
+            }
+        } else if cmd == "smith" or cmd == "upgrade" {
+            match arg2 {
+                Ok(_) => usage_notice(m, "smith N")
+                Err(_) => match arg1 {
+                    Err(_) => usage_notice(m, "smith N (deck number, see deck list below)")
+                    Ok(s) => match parse_u64(s) {
+                        Err(_) => usage_notice(m, "smith N with N a deck number")
+                        Ok(n) => apart(m, |x| smith_deck_card(x, n, "smith ${n.to_str()}"))
+                    }
+                }
+            }
+        } else { unknown_notice(m, cmd) }
+    EventView => if cmd == "leave" or cmd == "exit" or cmd == "continue" {
+            match arg1 {
+                Ok(_) => usage_notice(m, "leave")
+                Err(_) => push_cmd(advance_to_map({ ..m, log_line: "Left the event." }), "leave")
+            }
+        } else if cmd == "event" or cmd == "choose" or List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9"], cmd) {
+            bare = List.contains(["1", "2", "3", "4", "5", "6", "7", "8", "9"], cmd)
+            num_s = if bare { Ok(cmd) } else { arg1 }
+            extra_s = if bare { arg1 } else { arg2 }
+            match extra_s {
+                Ok(_) => usage_notice(m, "event 1 or event 2")
+                Err(_) => match num_s {
+                    Err(_) => usage_notice(m, "event 1 or event 2")
+                    Ok(s) => match parse_u64(s) {
+                        Err(_) => usage_notice(m, "event 1 or event 2")
+                        Ok(c) => if c == 1 or c == 2 {
+                            push_cmd(apart(m, |x| resolve_event(x, c)), "event ${c.to_str()}")
+                        } else {
+                            notice(m, "No event choice ${c.to_str()}. Choose event 1 (bold), event 2 (safe), or leave.")
+                        }
+                    }
+                }
+            }
+        } else { unknown_notice(m, cmd) }
+    _ => unknown_notice(m, cmd)
 }
 
 # Total telegraphed attack damage coming at end of turn.
@@ -1291,19 +1476,41 @@ incoming_damage = |m|
             }
         })
 
-danger_line : Model -> Str
-danger_line = |m| {
-    incoming = incoming_damage(m)
-    if m.screen != Combat or incoming == 0 {
-        ""
-    } else if incoming >= m.health.hp + m.health.shield {
-        "\nDANGER: ${incoming.to_str()} incoming kills you - block, kill, or undo!"
-    } else if incoming > m.health.shield {
-        "\nIncoming ${incoming.to_str()} vs block ${m.health.shield.to_str()}: ${ (incoming - m.health.shield).to_str() } HP at risk"
-    } else {
-        "\nIncoming ${incoming.to_str()} fully blocked"
+danger_text : Model -> Str
+danger_text = |m| match m.screen {
+    Combat => {
+        incoming = incoming_damage(m)
+        burn_note = if m.player_burn > 0 { " Your Burn ${m.player_burn.to_str()} also ticks at end of turn." } else { "" }
+        if incoming == 0 {
+            "DANGER: no attack telegraphed this turn.${burn_note}"
+        } else if incoming >= m.health.hp + m.health.shield {
+            "DANGER: ${incoming.to_str()} incoming kills you (HP+block ${(m.health.hp + m.health.shield).to_str()}) - gain block or kill an attacker before end.${burn_note}"
+        } else if incoming > m.health.shield {
+            "DANGER: incoming ${incoming.to_str()} vs block ${m.health.shield.to_str()}: ${(incoming - m.health.shield).to_str()} HP at risk.${burn_note}"
+        } else {
+            "DANGER: incoming ${incoming.to_str()} fully blocked by ${m.health.shield.to_str()} block.${burn_note}"
+        }
     }
+    EventView => "DANGER: event 1 costs are listed below and can kill at ${m.health.hp.to_str()} HP; event 2 and leave are safe."
+    Won => "DANGER: none - run won and recorded."
+    Lost => "DANGER: run over - recorded loss. next, rematch, or reset."
+    _ => "DANGER: no enemy acting now (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}); the next combat telegraphs its attacks before they land."
 }
+
+danger_line : Model -> Str
+danger_line = |m| if m.screen == Combat { "\n${danger_text(m)}" } else { "" }
+
+goal_line : Model -> Str
+goal_line = |m|
+    "GOAL: climb to Floor ${max_floor.to_str()} and defeat the boss. Floor ${m.floor.to_str()}/${max_floor.to_str()}, ascension ${m.ascension.to_str()}. quit forfeits as a recorded loss."
+
+score_line : Model -> Str
+score_line = |m|
+    "SCORE: ${score(m).to_str()} pts. Hints ${m.hints_used.to_str()}/${max_hints.to_str()} (-10 each), undos ${m.undos_used.to_str()}/${max_undos.to_str()} (-15 each), carried assist debt ${m.assist_debt.to_str()} pts (survives reset/quit/next/restore, capped ${max_assist_debt.to_str()})."
+
+grade_line : Model -> Str
+grade_line = |m|
+    "GRADE: ${grade_letter(m)}${if m.screen == Won or m.screen == Lost { " (final)" } else { " (projected; B/A/S require winning, a loss caps at C)" }}."
 
 # First affordable card in hand, as a 1-based index (0 = none).
 first_affordable : Model -> U64
@@ -1313,89 +1520,228 @@ first_affordable = |m| {
     found
 }
 
+first_unupgraded : Model -> U64
+first_unupgraded = |m|
+    List.fold_with_index(m.deck, 0, |acc, card, i|
+        if acc != 0 { acc } else if card.upgraded { 0 } else { i + 1 })
+
+next_node_label : Model, U64 -> Str
+next_node_label = |m, lane| match find_node(m.map_nodes, m.floor + 1, lane) {
+    Ok(n) => node_kind_label(n.kind)
+    Err(_) => "?"
+}
+
 hint_line : Model -> Str
 hint_line = |m| match m.screen {
     Combat => {
         pick = first_affordable(m)
-        if pick != 0 {
-            "Hint: play ${pick.to_str()} (affordable), or end. ${danger_line(m)}"
+        if m.cards_this_turn >= max_cards_per_turn {
+            "card cap reached - end the turn.${danger_line(m)}"
+        } else if pick != 0 {
+            card_txt = match List.get(m.hand, pick - 1) {
+                Ok(card) => " (${card_name(card)}, ${card_cost(card).to_str()}E)"
+                Err(_) => ""
+            }
+            target_txt = if List.len(m.enemies) > 1 { " Add an enemy number to target, e.g. play ${pick.to_str()} 2." } else { "" }
+            "play ${pick.to_str()}${card_txt} is affordable (${m.energy.to_str()}E left), or end.${target_txt}${danger_line(m)}"
         } else {
-            "Hint: nothing affordable - end the turn.${danger_line(m)}"
+            "nothing affordable with ${m.energy.to_str()}E - end the turn.${danger_line(m)}"
         }
     }
-    Reward => "Hint: pick 1-3 to draft, or skip for a leaner deck."
-    MapChoice => "Hint: go 1 or go 2 - check map for shop/campfire."
-    ShopView => "Hint: buy card/relic N, remove N, or leave."
-    CampfireView => "Hint: rest to heal, smith N to upgrade, or leave."
-    EventView => "Hint: event 1 is the gamble, event 2 the safe boon."
-    Won => "Hint: next starts a new run keeping history."
-    Lost => "Hint: undo rewinds the last command, next retries."
+    Reward => {
+        first_txt = match List.get(m.reward_cards, 0) {
+            Ok(card) => "pick 1 drafts ${card_name(card)}; "
+            Err(_) => ""
+        }
+        "${first_txt}pick 1-${List.len(m.reward_cards).to_str()} to draft, or skip for a leaner deck."
+    }
+    MapChoice => if m.floor + 1 >= max_floor {
+        "go 1 faces the Floor ${max_floor.to_str()} boss. Rest and smith before this if you can."
+    } else {
+        "go 1 is ${next_node_label(m, 1)}, go 2 is ${next_node_label(m, 2)} on Floor ${(m.floor + 1).to_str()}."
+    }
+    ShopView => "you have ${player_gold(m).to_str()}G; card removal costs ${remove_cost(m).to_str()}G. Buy card/relic N, remove N (deck listed below), or leave."
+    CampfireView => {
+        smith_idx = first_unupgraded(m)
+        if m.health.hp * 2 <= m.health.max_hp {
+            "rest heals about ${((m.health.max_hp * 30) / 100).to_str()} HP (you are at ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}); smith upgrades instead."
+        } else if smith_idx != 0 {
+            "smith ${smith_idx.to_str()} upgrades a card; rest heals if HP is low; leave moves on."
+        } else {
+            "deck is fully upgraded - rest if hurt, else leave."
+        }
+    }
+    EventView => "event 1 is the bold gamble, event 2 the safe boon, leave skips both. You have ${m.health.hp.to_str()} HP; check the listed costs first."
+    Won => "next climbs at ascension ${RocNum.min_u64(m.ascension + 1, Progression.max_ascension_level).to_str()} (harder, more score); rematch replays this seed."
+    Lost => "next starts a new seed at ascension ${m.ascension.to_str()}; rematch replays this exact seed."
 }
 
-# Undo replays the command log minus its last entry from this run's
-# seed/ascension, preserving history/profile.
+hint_command : Model -> Model
+hint_command = |m| {
+    if m.screen == Won or m.screen == Lost {
+        notice(m, "Run over - no free hints after a recorded result. Try: ${valid_commands(m)}.")
+    } else if m.hints_used >= max_hints {
+        notice(m, "No hints left (${max_hints.to_str()} per run). Try: ${valid_commands(m)}.")
+    } else {
+        push_cmd({ ..m, overlay: NoOverlay, hints_used: m.hints_used + 1, log_line: "Hint ${(m.hints_used + 1).to_str()}/${max_hints.to_str()} (-10 pts): ${hint_line(m)}" }, "hint")
+    }
+}
+
+# Undo replays the command log minus its last real command from this run's
+# seed/ascension, preserving history/profile. Each undo leaves an
+# "undo-used" marker in the log so the 3-per-run cap and score cost survive
+# snapshot/restore; replaying a marker only counts it.
+remove_last_real : List(Str) -> { kept : List(Str), found : Bool }
+remove_last_real = |cmds| {
+    last = List.fold_with_index(cmds, { idx: 0.U64, found: Bool.False }, |acc, c, i|
+        if c == "undo-used" { acc } else { { idx: i, found: Bool.True } })
+    if last.found { { kept: (list_remove_at(cmds, last.idx)).rest, found: Bool.True } }
+    else { { kept: cmds, found: Bool.False } }
+}
+
 undo_command : Model -> Model
 undo_command = |m| {
-    n = List.len(m.cmd_log)
-    if n == 0 {
-        { ..m, log_line: "Nothing to undo yet." }
+    if m.screen == Won or m.screen == Lost {
+        notice(m, "This run is recorded and final - undo cannot rewrite it. Try next, rematch, or reset.")
+    } else if m.undos_used >= max_undos {
+        notice(m, "No undos left (${max_undos.to_str()} per run). Try: ${valid_commands(m)}.")
     } else {
-        kept = List.take_first(m.cmd_log, n - 1)
-        start = init_with_state(m.seed, m.ascension, m.history, m.profile)
-        replayed = List.fold(kept, start, |acc, c| apply_command(acc, c))
-        { ..replayed, log_line: "Undid last command." }
+        res = remove_last_real(m.cmd_log)
+        if !res.found {
+            notice(m, "Nothing to undo yet.")
+        } else {
+            start = init_with_state(m.seed, m.ascension, m.history, m.profile)
+            replayed = List.fold(res.kept, start, |acc, c| apply_command(acc, c))
+            { ..replayed, assist_debt: m.assist_debt, cmd_log: List.append(res.kept, "undo-used"), undos_used: m.undos_used + 1, log_line: "Undid last command (${(m.undos_used + 1).to_str()}/${max_undos.to_str()} undos, -15 pts each)." }
+        }
+    }
+}
+
+run_progressed : Model -> Bool
+run_progressed = |m|
+    m.floor > 1 or m.total_turns > 0 or m.cards_played_total > 0 or m.kills > 0 or
+        (m.screen != Combat and m.screen != Won and m.screen != Lost)
+
+# Restart preserving setup (history/profile always; seed/ascension as given).
+# Abandoning a run in progress records it as a loss, so reset/next cannot
+# erase a doomed run from history.
+restart_run : Model, U64, U64, Str -> Model
+restart_run = |m, seed, asc, msg| {
+    base = if m.screen == Won or m.screen == Lost or !run_progressed(m) { m }
+        else { record_run_outcome(m, Failed, "Abandoned") }
+    fresh = init_with_state(seed, asc, base.history, base.profile)
+    debt = carried_debt(m)
+    { ..fresh, assist_debt: debt, log_line: if debt > 0 { "${msg} Carried assist debt ${debt.to_str()} pts." } else { msg } }
+}
+
+next_command : Model -> Model
+next_command = |m| {
+    ns = (Progression.next_word(m.seed + 1)) % 1000000
+    if m.screen == Won {
+        asc2 = RocNum.min_u64(m.ascension + 1, Progression.max_ascension_level)
+        restart_run(m, ns, asc2, "Victory banked! Next run at ascension ${asc2.to_str()} (harder enemies, higher score multiplier), new seed. History kept.")
+    } else if m.screen == Lost {
+        restart_run(m, ns, m.ascension, "New climb: new seed at ascension ${m.ascension.to_str()}. History kept; rematch would replay the old seed.")
+    } else if run_progressed(m) {
+        restart_run(m, ns, m.ascension, "Abandoned run recorded as a loss. New seed at ascension ${m.ascension.to_str()}; history kept.")
+    } else {
+        notice(m, "next unlocks when this run ends (or after progress, recorded as an abandon). Play a card, end, ascend N, or reset first.")
     }
 }
 
 apply_command : Model, Str -> Model
 apply_command = |m, raw_input| {
-    trimmed = Str.trim(raw_input)
-    if Str.is_empty(trimmed) { m }
-    else if trimmed == "reset" { init(m.seed) }
-    else if trimmed == "next" {
-        ns = (Progression.next_word(m.seed + 1)) % 1000000
-        # The new run is saved under its own seed: logging `next` as well would
-        # skip to yet another run when the save is replayed.
-        init_with_state(ns, m.ascension, m.history, m.profile)
-    } else if trimmed == "deck" { { ..m, overlay: if m.overlay == DeckView { NoOverlay } else { DeckView } } }
-    else if trimmed == "relics" { { ..m, overlay: if m.overlay == RelicView { NoOverlay } else { RelicView } } }
-    else if trimmed == "map" { { ..m, overlay: if m.overlay == MapView { NoOverlay } else { MapView } } }
-    else if trimmed == "help" { { ..m, overlay: if m.overlay == HelpView { NoOverlay } else { HelpView } } }
-    else if trimmed == "status" { { ..m, overlay: NoOverlay } }
-    else if trimmed == "hint" or trimmed == "?" { { ..m, overlay: NoOverlay, log_line: hint_line(m) } }
-    else if trimmed == "undo" or trimmed == "u" { undo_command(m) }
-    else if m.screen == Won or m.screen == Lost { m }
-    else {
+    trimmed = normalize_cmd(raw_input)
+    if Str.is_empty(trimmed) {
+        notice(m, "Type a command. Try: ${valid_commands(m)}.")
+    } else {
         tokens = Str.split_on(trimmed, " ")
         cmd = match nth_str(tokens, 0) { Ok(t) => t, Err(_) => "" }
         arg1 = nth_str(tokens, 1)
         arg2 = nth_str(tokens, 2)
-        if cmd == "ascend" and m.floor == 1 and m.total_turns == 0 and m.cards_this_combat == 0 {
-            match arg1 {
-                Ok(s) => match parse_u64(s) {
-                    Ok(lvl) => if lvl <= Progression.max_ascension_level {
-                        push_cmd(init_with_state(m.seed, lvl, m.history, m.profile), trimmed)
-                    } else { m }
-                    Err(_) => m
-                }
-                Err(_) => m
+        arg3 = nth_str(tokens, 3)
+        no_args = match arg1 { Err(_) => Bool.True, Ok(_) => Bool.False }
+        if cmd == "reset" or cmd == "rematch" or cmd == "retry" {
+            if !no_args { usage_notice(m, cmd) }
+            else if m.screen == Won or m.screen == Lost {
+                restart_run(m, m.seed, m.ascension, "Rematch: same seed and ascension ${m.ascension.to_str()}, history kept.")
+            } else if run_progressed(m) {
+                restart_run(m, m.seed, m.ascension, "Abandoned run recorded as a loss. Restarted same seed and ascension ${m.ascension.to_str()}; history kept.")
+            } else {
+                restart_run(m, m.seed, m.ascension, "Reset to the start: same seed and ascension ${m.ascension.to_str()}, history kept.")
             }
-        } else if m.screen == Combat { apart(m, |x| cmd_combat(x, trimmed, cmd, arg1, arg2)) }
-        else { apart(m, |x| cmd_node(x, trimmed, cmd, arg1, arg2)) }
+        } else if cmd == "next" {
+            if !no_args { usage_notice(m, "next") } else { next_command(m) }
+        } else if cmd == "quit" or cmd == "forfeit" {
+            if !no_args { usage_notice(m, "quit") }
+            else if m.screen == Won or m.screen == Lost {
+                notice(m, "Run already recorded. Try: ${valid_commands(m)}.")
+            } else {
+                record_run_outcome({ ..m, screen: Lost, overlay: NoOverlay, log_line: "Quit: run forfeited and recorded as a loss on Floor ${m.floor.to_str()}. Hint/undo debt carries into the next run; try next, rematch, or reset." }, Failed, "Quit")
+            }
+        } else if cmd == "deck" or cmd == "relics" or cmd == "map" or cmd == "help" or cmd == "status" {
+            if !no_args { usage_notice(m, cmd) }
+            else if cmd == "deck" { { ..m, overlay: if m.overlay == DeckView { NoOverlay } else { DeckView } } }
+            else if cmd == "relics" { { ..m, overlay: if m.overlay == RelicView { NoOverlay } else { RelicView } } }
+            else if cmd == "map" { { ..m, overlay: if m.overlay == MapView { NoOverlay } else { MapView } } }
+            else if cmd == "help" { { ..m, overlay: if m.overlay == HelpView { NoOverlay } else { HelpView } } }
+            else { { ..m, overlay: NoOverlay } }
+        } else if cmd == "hint" or cmd == "?" {
+            if !no_args { usage_notice(m, "hint") } else { hint_command(m) }
+        } else if cmd == "undo" or cmd == "u" {
+            if !no_args { usage_notice(m, "undo") } else { undo_command(m) }
+        } else if cmd == "undo-used" {
+            # Internal snapshot marker (see undo_command); typed by hand it
+            # only spends an undo, it never rewinds anything.
+            if !no_args { usage_notice(m, "undo") }
+            else {
+                push_cmd({ ..m, undos_used: m.undos_used + 1, log_line: "Undid last command (${(m.undos_used + 1).to_str()}/${max_undos.to_str()} undos, -15 pts each)." }, "undo-used")
+            }
+        } else if cmd == "records" {
+            notice(m, "records is emitted by the host shell, not typed in-game. Try: ${valid_commands(m)}.")
+        } else if cmd == "ascend" {
+            match arg2 {
+                Ok(_) => usage_notice(m, "ascend N")
+                Err(_) => if m.hints_used > 0 or m.undos_used > 0 {
+                    notice(m, "ascend cannot erase hint/undo debt already spent this run. Reset first (debt carries over), then ascend.")
+                } else if m.floor != 1 or run_progressed(m) {
+                    notice(m, "ascend only works before the first card/end on Floor 1 (now ascension ${m.ascension.to_str()}). Reset first to change it.")
+                } else {
+                    match arg1 {
+                        Err(_) => usage_notice(m, "ascend N")
+                        Ok(s) => match parse_u64(s) {
+                            Err(_) => usage_notice(m, "ascend N with N a number")
+                            Ok(lvl) => if lvl > Progression.max_ascension_level {
+                                notice(m, "Ascension ${lvl.to_str()} is too high (0-${Progression.max_ascension_level.to_str()}). Nothing changed.")
+                            } else {
+                                push_cmd({ ..init_with_state(m.seed, lvl, m.history, m.profile), log_line: "Ascension ${lvl.to_str()} set: harder enemies, higher score. Play a card or end." }, "ascend ${lvl.to_str()}")
+                            }
+                        }
+                    }
+                }
+            }
+        } else if m.screen == Won or m.screen == Lost {
+            notice(m, "Run over. Try: ${valid_commands(m)}.")
+        } else if m.screen == Combat {
+            apart(m, |x| cmd_combat(x, trimmed, cmd, arg1, arg2, arg3))
+        } else {
+            apart(m, |x| cmd_node(x, trimmed, cmd, arg1, arg2, arg3))
+        }
     }
 }
 
 buy_shop_card : Model, U64, Str -> Model
 buy_shop_card = |m, one_idx, raw| {
-    if one_idx == 0 { m }
-    else {
+    if one_idx == 0 or one_idx > List.len(m.shop_cards) {
+        notice(m, "No shop card ${one_idx.to_str()} (1-${List.len(m.shop_cards).to_str()}). Nothing bought.")
+    } else {
         idx = one_idx - 1
         match List.get(m.shop_cards, idx) {
-            Err(_) => m
-            Ok(item) => if item.sold { m }
+            Err(_) => notice(m, "No shop card ${one_idx.to_str()}. Nothing bought.")
+            Ok(item) => if item.sold { notice(m, "${card_name(item.card)} is already sold. Pick another card or leave.") }
                 else {
                     match pay_merchant(m, item.price, "buy ${card_name(item.card)}") {
-                        Err(_) => { ..m, log_line: "Not enough gold (${item.price.to_str()}G needed)." }
+                        Err(_) => notice(m, "Not enough gold (${item.price.to_str()}G needed). Nothing bought.")
                         Ok(paid) => push_cmd({ ..paid, shop_cards: list_replace_at(paid.shop_cards, idx, { ..item, sold: Bool.True }), deck: List.append(paid.deck, item.card), log_line: "Bought ${card_name(item.card)} for ${item.price.to_str()}G." }, raw)
                     }
                 }
@@ -1405,15 +1751,17 @@ buy_shop_card = |m, one_idx, raw| {
 
 buy_shop_relic : Model, U64, Str -> Model
 buy_shop_relic = |m, one_idx, raw| {
-    if one_idx == 0 { m }
-    else {
+    if one_idx == 0 or one_idx > List.len(m.shop_relics) {
+        notice(m, "No shop relic ${one_idx.to_str()} (1-${List.len(m.shop_relics).to_str()}). Nothing bought.")
+    } else {
         idx = one_idx - 1
         match List.get(m.shop_relics, idx) {
-            Err(_) => m
-            Ok(item) => if item.sold { m }
+            Err(_) => notice(m, "No shop relic ${one_idx.to_str()}. Nothing bought.")
+            Ok(item) => if item.sold { notice(m, "${relic_name(item.relic)} is already sold. Pick another relic or leave.") }
+                else if has_relic(m, item.relic) { notice(m, "You already own ${relic_name(item.relic)} - not charged.") }
                 else {
                     match pay_merchant(m, item.price, "buy ${relic_name(item.relic)}") {
-                        Err(_) => { ..m, log_line: "Not enough gold (${item.price.to_str()}G needed)." }
+                        Err(_) => notice(m, "Not enough gold (${item.price.to_str()}G needed). Nothing bought.")
                         Ok(paid) => push_cmd(add_relic({ ..paid, shop_relics: list_replace_at(paid.shop_relics, idx, { ..item, sold: Bool.True }), log_line: "Bought ${relic_name(item.relic)}!" }, item.relic), raw)
                     }
                 }
@@ -1423,14 +1771,17 @@ buy_shop_relic = |m, one_idx, raw| {
 
 remove_deck_card : Model, U64, Str -> Model
 remove_deck_card = |m, one_idx, raw| {
-    if one_idx == 0 or List.len(m.deck) <= 5 { m }
-    else {
+    if List.len(m.deck) <= 5 {
+        notice(m, "Deck is at the 5-card minimum - cannot remove. Buy something or leave.")
+    } else if one_idx == 0 or one_idx > List.len(m.deck) {
+        notice(m, "No deck card ${one_idx.to_str()} (1-${List.len(m.deck).to_str()}, see deck list below). Nothing removed.")
+    } else {
         cost = remove_cost(m)
         removed = list_remove_at(m.deck, one_idx - 1)
         match removed.item {
-            Err(_) => m
+            Err(_) => notice(m, "No deck card ${one_idx.to_str()}. Nothing removed.")
             Ok(card) => match burn_gold(m, cost, "remove ${card_name(card)}") {
-                Err(_) => { ..m, log_line: "Not enough gold (${cost.to_str()}G to remove)." }
+                Err(_) => notice(m, "Not enough gold (${cost.to_str()}G to remove). Nothing removed.")
                 Ok(paid) => push_cmd({ ..paid, deck: removed.rest, removals_used: paid.removals_used + 1, log_line: "Removed ${card_name(card)} for ${cost.to_str()}G." }, raw)
             }
         }
@@ -1439,12 +1790,13 @@ remove_deck_card = |m, one_idx, raw| {
 
 smith_deck_card : Model, U64, Str -> Model
 smith_deck_card = |m, one_idx, raw| {
-    if one_idx == 0 { m }
-    else {
+    if one_idx == 0 or one_idx > List.len(m.deck) {
+        notice(m, "No deck card ${one_idx.to_str()} (1-${List.len(m.deck).to_str()}, see deck list below). Nothing smithed.")
+    } else {
         idx = one_idx - 1
         match List.get(m.deck, idx) {
-            Err(_) => m
-            Ok(card) => if card.upgraded { { ..m, log_line: "${card_name(card)} is already upgraded." } }
+            Err(_) => notice(m, "No deck card ${one_idx.to_str()}. Nothing smithed.")
+            Ok(card) => if card.upgraded { notice(m, "${card_name(card)} is already upgraded - smith another card, rest, or leave.") }
                 else {
                     up = { ..card, upgraded: Bool.True }
                     push_cmd(advance_to_map({ ..m, deck: list_replace_at(m.deck, idx, up), log_line: "Smithed ${card_name(up)}!" }), raw)
@@ -1492,44 +1844,96 @@ render_enemies = |m| Str.join_with(List.map_with_index(m.enemies, |e, i| {
         if e.vulnerable > 0 { "VUL:${e.vulnerable.to_str()}" } else { "" },
         if e.weak > 0 { "WK:${e.weak.to_str()}" } else { "" },
     ], |s| !Str.is_empty(s)), " ")
-    "  [${(i + 1).to_str()}] ${e.name}${p_tag}  HP ${e.hp.to_str()}/${e.max_hp.to_str()}  Intent: ${intent_label(e.intent)}${if Str.is_empty(st) { "" } else { " | ${st}" }}"
+    "  ${(i + 1).to_str()}) ${e.name}${p_tag}  HP ${e.hp.to_str()}/${e.max_hp.to_str()}  Intent: ${intent_label(e.intent)}${if Str.is_empty(st) { "" } else { " | ${st}" }}"
 }), "\n")
 
 render_cards : List(Card), Str -> Str
 render_cards = |cards, sep| Str.join_with(List.map_with_index(cards, |c, i| {
-    "  [${(i + 1).to_str()}] (${card_cost(c).to_str()}E) ${card_name(c)} - ${card_summary(c)}"
+    "  ${(i + 1).to_str()}) (${card_cost(c).to_str()}E) ${card_name(c)} - ${card_summary(c)}"
 }), sep)
+
+# Declared button row for the default-controls deck. Every label is a
+# command exactly as typed in the text box / terminal, and only actions
+# that can actually be taken right now are declared (affordable cards,
+# unsold shop stock, lanes that exist, hints/undos still available).
+buttons_line : Model -> Str
+buttons_line = |m| {
+    hint_btn = if m.hints_used < max_hints and m.screen != Won and m.screen != Lost { ["hint"] } else { [] }
+    undo_btn = if m.undos_used < max_undos and m.screen != Won and m.screen != Lost and (remove_last_real(m.cmd_log)).found { ["undo"] } else { [] }
+    labels = match m.overlay {
+        NoOverlay => match m.screen {
+            Combat => {
+                plays = List.fold_with_index(m.hand, [], |acc, card, i|
+                    if card_cost(card) <= m.energy and m.cards_this_turn < max_cards_per_turn {
+                        if List.len(m.enemies) > 1 {
+                            List.concat(acc, List.map_with_index(m.enemies, |_e, t| "play ${(i + 1).to_str()} ${(t + 1).to_str()}"))
+                        } else {
+                            List.append(acc, "play ${(i + 1).to_str()}")
+                        }
+                    } else { acc })
+                List.concat(plays, List.concat(["end"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"]))))
+            }
+            Reward => List.concat(
+                List.map_with_index(m.reward_cards, |_c, i| "pick ${(i + 1).to_str()}"),
+                List.concat(["skip"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"]))),
+            )
+            MapChoice => {
+                lanes = if m.floor + 1 >= max_floor { ["go 1"] } else { ["go 1", "go 2"] }
+                List.concat(lanes, List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"])))
+            }
+            ShopView => {
+                card_btns = List.fold_with_index(m.shop_cards, [], |acc, item, i|
+                    if item.sold or player_gold(m) < item.price { acc } else { List.append(acc, "buy card ${(i + 1).to_str()}") })
+                relic_btns = List.fold_with_index(m.shop_relics, [], |acc, item, i|
+                    if item.sold or has_relic(m, item.relic) or player_gold(m) < item.price { acc } else { List.append(acc, "buy relic ${(i + 1).to_str()}") })
+                remove_btns = if List.len(m.deck) > 5 and player_gold(m) >= remove_cost(m) {
+                    List.map_with_index(m.deck, |_c, i| "remove ${(i + 1).to_str()}")
+                } else { [] }
+                List.concat(card_btns, List.concat(relic_btns, List.concat(remove_btns, List.concat(["leave"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"]))))))
+            }
+            CampfireView => {
+                rest_btn = if m.health.hp < m.health.max_hp { ["rest"] } else { [] }
+                smith_btns = List.fold_with_index(m.deck, [], |acc, card, i|
+                    if card.upgraded { acc } else { List.append(acc, "smith ${(i + 1).to_str()}") })
+                List.concat(rest_btn, List.concat(smith_btns, List.concat(["leave"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"])))))
+            }
+            EventView => List.concat(["event 1", "event 2", "leave"], List.concat(hint_btn, List.concat(undo_btn, ["quit", "help"])))
+            Won | Lost => ["next", "rematch", "reset", "help", "deck", "map"]
+        }
+        _ => if m.screen == Won or m.screen == Lost { ["status", "deck", "relics", "map", "help"] } else { ["status", "deck", "relics", "map", "quit", "help"] }
+    }
+    "Buttons: [${Str.join_with(labels, ", ")}]"
+}
 
 view_body : Model -> Str
 view_body = |m| match m.overlay {
-    DeckView => "=== DECK (${List.len(m.deck).to_str()} cards) ===\n${render_cards(m.deck, "\n")}\n(type 'deck' or 'status' to return)"
-    RelicView => "=== RELICS (${List.len(m.relics).to_str()}) ===\n${Str.join_with(List.map(m.relics, |r| "  * ${relic_name(r)}: ${relic_desc(r)}"), "\n")}\n(type 'relics' or 'status' to return)"
-    MapView => "${render_map(m)}\n(type 'map' or 'status' to return)"
-    HelpView => "Commands: play N [target] | end | pick N | skip | go 1|2 | buy card N | buy relic N | remove N | rest | smith N | event 1|2 | leave | deck | relics | map | hint | undo | next | reset | ascend N"
+    DeckView => "=== DECK (${List.len(m.deck).to_str()} cards; numbers are deck numbers for smith/remove) ===\n${render_cards(m.deck, "\n")}\n${buttons_line(m)}\n> status returns"
+    RelicView => "=== RELICS (${List.len(m.relics).to_str()}) ===\n${Str.join_with(List.map(m.relics, |r| "  * ${relic_name(r)}: ${relic_desc(r)}"), "\n")}\n${buttons_line(m)}\n> status returns"
+    MapView => "${render_map(m)}\n${buttons_line(m)}\n> status returns"
+    HelpView => "GOAL: climb 8 floors, defeat the Floor 8 boss. Commands are case-insensitive; buttons type the same commands.\nCombat: play N [enemy] (bare N also plays), end. Reward: pick N, skip. Map: go 1, go 2 (boss floor is go 1 only).\nShop: buy card N, buy relic N, remove N, leave. Campfire: rest, smith N, leave. Event: event 1, event 2, leave.\nAnywhere: deck, relics, map, help, status, hint (${max_hints.to_str()}/run, -10 pts), undo (${max_undos.to_str()}/run, -15 pts, not after a recorded win/loss), quit (forfeit, recorded loss). Hint/undo debt carries across reset/quit/next/restore (cap ${max_assist_debt.to_str()} pts). Grades: S/A/B need a win, a loss caps at C, early loss is F.\nSetup: ascend N before the first card/end. reset/rematch: same seed+ascension, history kept (abandoning mid-run records a loss). next: after a win, ascension +1; after a loss, new seed.\nMax ${max_cards_per_turn.to_str()} cards per turn. Combo damage caps at x2.00.\n${buttons_line(m)}\n> status returns"
     NoOverlay => match m.screen {
         Combat => {
-            ps = "Turn ${m.turn.to_str()}  Energy ${m.energy.to_str()}/${m.max_energy.to_str()}  Combo ${m.combo.to_str()} (${format_mult(m.combo)})  Draw ${List.len(m.draw).to_str()}  Disc ${List.len(m.discard).to_str()}  Exh ${List.len(m.exhaust).to_str()}"
-            hand_s = if List.is_empty(m.hand) { "  (empty hand)" } else { render_cards(m.hand, "\n") }
-            buttons = Str.join_with(List.map_with_index(m.hand, |_c, i| "[play ${(i + 1).to_str()}]"), " ")
-            "Enemies:\n${render_enemies(m)}${danger_line(m)}\n${ps}\nHand:\n${hand_s}\n${buttons} [end] [hint] [undo]\n> play <card#> [enemy#] | end | deck | relics | map"
+            ps = "Turn ${m.turn.to_str()}  Energy ${m.energy.to_str()}/${m.max_energy.to_str()}  Combo ${m.combo.to_str()} (${format_mult(m.combo)})  Cards ${m.cards_this_turn.to_str()}/${max_cards_per_turn.to_str()}  Draw ${List.len(m.draw).to_str()}  Disc ${List.len(m.discard).to_str()}  Exh ${List.len(m.exhaust).to_str()}"
+            hand_s = if List.is_empty(m.hand) { "  (empty hand - end the turn)" } else { render_cards(m.hand, "\n") }
+            "Enemies:\n${render_enemies(m)}\n${ps}\nHand:\n${hand_s}\n${buttons_line(m)}\n> play <card#> [enemy#] | end | hint | undo | deck | relics | map | help"
         }
-        Reward => "=== REWARD (+${m.reward_gold.to_str()}G) ===\n${render_cards(m.reward_cards, "\n")}\n[pick 1] [pick 2] [pick 3] [skip] [hint] [undo]\n> pick 1-3 | skip"
-        MapChoice => "${render_map(m)}\n[go 1] [go 2] [hint] [undo]\n> go 1 | go 2"
+        Reward => "=== REWARD (+${m.reward_gold.to_str()}G) ===\n${render_cards(m.reward_cards, "\n")}\n${buttons_line(m)}\n> pick 1-${List.len(m.reward_cards).to_str()} | skip"
+        MapChoice => "${render_map(m)}\n${buttons_line(m)}\n> ${if m.floor + 1 >= max_floor { "go 1 (boss)" } else { "go 1 | go 2" }}"
         ShopView => {
-            cs = Str.join_with(List.map_with_index(m.shop_cards, |sc, i| "  [${(i + 1).to_str()}] ${card_name(sc.card)} (${card_cost(sc.card).to_str()}E) - ${card_summary(sc.card)} [${if sc.sold { "SOLD" } else { "${sc.price.to_str()}G" }}]"), "\n")
-            rs = Str.join_with(List.map_with_index(m.shop_relics, |sr, i| "  [${(i + 1).to_str()}] ${relic_name(sr.relic)}: ${relic_desc(sr.relic)} [${if sr.sold { "SOLD" } else { "${sr.price.to_str()}G" }}]"), "\n")
-            "=== MERCHANT ===\nCards:\n${cs}\nRelics:\n${rs}\nCard Removal: ${remove_cost(m).to_str()}G (remove <deck#>)\n[leave] [hint] [undo]\n> buy card N | buy relic N | remove N | leave"
+            cs = Str.join_with(List.map_with_index(m.shop_cards, |sc, i| "  ${(i + 1).to_str()}) ${card_name(sc.card)} (${card_cost(sc.card).to_str()}E) - ${card_summary(sc.card)} [${if sc.sold { "SOLD" } else { "${sc.price.to_str()}G" }}]"), "\n")
+            rs = Str.join_with(List.map_with_index(m.shop_relics, |sr, i| "  ${(i + 1).to_str()}) ${relic_name(sr.relic)}: ${relic_desc(sr.relic)} [${if sr.sold { "SOLD" } else { "${sr.price.to_str()}G" }}]"), "\n")
+            "=== MERCHANT (you have ${player_gold(m).to_str()}G) ===\nCards:\n${cs}\nRelics:\n${rs}\nCard Removal: ${remove_cost(m).to_str()}G (remove <deck#>)\nYour deck:\n${render_cards(m.deck, "\n")}\n${buttons_line(m)}\n> buy card N | buy relic N | remove N | leave"
         }
-        CampfireView => "=== CAMPFIRE ===\n[rest] [leave] [hint] [undo]\n> rest (+30% HP) | smith <deck#> (upgrade card) | leave\nDeck:\n${render_cards(m.deck, "\n")}"
-        EventView => "=== EVENT: ${event_title(m.event_id)} ===\n${event_choices(m.event_id)}\n[event 1] [event 2] [leave] [hint] [undo]\n> event 1 | event 2 | leave"
-        Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Score ${score(m).to_str()}  Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n[next] [reset] [undo]\n> next (new run, keep history) | reset"
-        Lost => "=== DEFEAT ===\nReached Floor ${m.floor.to_str()}. Score ${score(m).to_str()}  Kills ${m.kills.to_str()}\n[next] [reset] [undo]\n> next (new run, keep history) | reset"
+        CampfireView => "=== CAMPFIRE (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) ===\n${buttons_line(m)}\n> rest (+30% HP) | smith <deck#> (upgrade card) | leave\nDeck:\n${render_cards(m.deck, "\n")}"
+        EventView => "=== EVENT: ${event_title(m.event_id)} (HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}) ===\n${event_choices(m.event_id)}\n${buttons_line(m)}\n> event 1 | event 2 | leave"
+        Won => "=== VICTORY ===\nFloor ${m.floor.to_str()} cleared! Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n${score_breakdown(m)}\n${buttons_line(m)}\n> next (ascension ${RocNum.min_u64(m.ascension + 1, Progression.max_ascension_level).to_str()}, new seed) | rematch (same seed) | reset"
+        Lost => "=== DEFEAT ===\nReached Floor ${m.floor.to_str()}/${max_floor.to_str()}. Kills ${m.kills.to_str()}  Best Combo ${m.best_combo.to_str()} (${format_mult(m.best_combo)})\n${score_breakdown(m)}\n${buttons_line(m)}\n> next (new seed, ascension ${m.ascension.to_str()}) | rematch (same seed) | reset"
     }
 }
 
 view : Model -> Str
 view = |m| {
-    raw = "DECK DELVER  Floor ${m.floor.to_str()}/${max_floor.to_str()}  Asc ${m.ascension.to_str()}  HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}  BLK ${m.health.shield.to_str()}  ${player_gold(m).to_str()}G  Pts ${score(m).to_str()}\n${m.log_line}\n${view_body(m)}"
+    raw = "DECK DELVER  Floor ${m.floor.to_str()}/${max_floor.to_str()}  Asc ${m.ascension.to_str()}  HP ${m.health.hp.to_str()}/${m.health.max_hp.to_str()}  BLK ${m.health.shield.to_str()}  ${player_gold(m).to_str()}G  Pts ${score(m).to_str()}\n${goal_line(m)}\n${danger_text(m)}\n${score_line(m)}\n${grade_line(m)}\n${m.log_line}\n${view_body(m)}"
     Str.join_with(List.map(Str.split_on(raw, "\n"), Line.sanitize), "\n")
 }
 
@@ -1537,7 +1941,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _w, _h| view(m)
 
 wants : Model -> Str
-wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+wants = |_m| "{}"
 
 outcome_str : Model -> Str
 outcome_str = |m| match m.screen { Won => "won", Lost => "lost", _ => "in_progress" }
@@ -1565,22 +1969,54 @@ records = |m| {
     ], ",")
 }
 
+# Additive debt field: with no carried debt the encoding is byte-identical
+# to legacy DD1. With debt, a 5th "<debt>.<check>" field is appended; the
+# check binds seed/ascension/debt/command-count so casual edits to the debt
+# are rejected instead of silently erasing it. (A legacy 4-field snapshot
+# still restores, with zero carried debt, exactly as before.)
+debt_check : U64, U64, U64, U64 -> U64
+debt_check = |seed, asc, debt, cmd_count| (seed * 31 + asc * 17 + debt * 131 + cmd_count * 7 + 977) % 9973
+
 snapshot : Model -> Str
-snapshot = |m| "DD1:${m.seed.to_str()}:${m.ascension.to_str()}:${Str.join_with(m.cmd_log, ";")}"
+snapshot = |m| {
+    base = "DD1:${m.seed.to_str()}:${m.ascension.to_str()}:${Str.join_with(m.cmd_log, ";")}"
+    if m.assist_debt == 0 { base }
+    else { "${base}:${m.assist_debt.to_str()}.${(debt_check(m.seed, m.ascension, m.assist_debt, List.len(m.cmd_log))).to_str()}" }
+}
 
 restore : Str -> Model
 restore = |raw| {
     parts = Str.split_on(raw, ":")
-    if List.len(parts) != 4 { init(0) }
+    if List.len(parts) != 4 and List.len(parts) != 5 { init(0) }
     else {
-        match (nth_str(parts, 0), nth_str(parts, 1), nth_str(parts, 2), nth_str(parts, 3)) {
-            (Ok("DD1"), Ok(seed_s), Ok(asc_s), Ok(cmds_s)) =>
+        debt_res : Try(U64, [BadDebt])
+        debt_res = match nth_str(parts, 4) {
+            Err(_) => Ok(0)
+            Ok(field) => {
+                bits = Str.split_on(field, ".")
+                match (nth_str(bits, 0), nth_str(bits, 1)) {
+                    (Ok(debt_s), Ok(check_s)) => match (parse_u64(debt_s), parse_u64(check_s), nth_str(parts, 1), nth_str(parts, 2), nth_str(parts, 3)) {
+                        (Ok(debt), Ok(check), Ok(seed_s), Ok(asc_s), Ok(cmds_s)) => match (parse_u64(seed_s), parse_u64(asc_s)) {
+                            (Ok(seed), Ok(asc)) => {
+                                cmd_count = if Str.is_empty(cmds_s) { 0 } else { List.len(Str.split_on(cmds_s, ";")) }
+                                if debt > 0 and debt <= max_assist_debt and check == debt_check(seed, asc, debt, cmd_count) { Ok(debt) } else { Err(BadDebt) }
+                            }
+                            _ => Err(BadDebt)
+                        }
+                        _ => Err(BadDebt)
+                    }
+                    _ => Err(BadDebt)
+                }
+            }
+        }
+        match (nth_str(parts, 0), nth_str(parts, 1), nth_str(parts, 2), nth_str(parts, 3), debt_res) {
+            (Ok("DD1"), Ok(seed_s), Ok(asc_s), Ok(cmds_s), Ok(debt)) =>
                 match (parse_u64(seed_s), parse_u64(asc_s)) {
                     (Ok(seed), Ok(asc)) => if asc > Progression.max_ascension_level { init(0) }
                         else {
                             start = init_with_state(seed, asc, RunHistory.empty, Progression.empty_profile)
                             cmds = if Str.is_empty(cmds_s) { [] } else { Str.split_on(cmds_s, ";") }
-                            replayed = List.fold(cmds, start, |acc, c| apply_command(acc, c))
+                            replayed = { ..List.fold(cmds, start, |acc, c| apply_command(acc, c)), assist_debt: debt }
                             if snapshot(replayed) == raw { replayed } else { init(0) }
                         }
                     _ => init(0)
@@ -1591,7 +2027,7 @@ restore = |raw| {
 }
 
 # =============================================================================
-# Tests (42 thorough expect oracles)
+# Tests (expect oracles)
 # =============================================================================
 
 run_cmds : Model, List(Str) -> Model
@@ -1625,8 +2061,13 @@ expect match play_card({ ..init(0), hand: [{ id: IronWall, upgraded: Bool.False 
     Err(NoEnergy) => Bool.True
     _ => Bool.False
 }
-# 8. Out-of-bounds hand indices leave state unchanged.
-expect update(init(0), 1, "play 99") == init(0) and update(init(0), 1, "play 0") == init(0)
+# 8. Out-of-bounds hand indices explain themselves and play nothing.
+expect {
+    bad99 = update(init(0), 1, "play 99")
+    bad0 = update(init(0), 1, "play 0")
+    Str.contains(bad99.log_line, "No card 99") and Str.contains(bad0.log_line, "No card 0") and
+        bad99.cmd_log == [] and List.len(bad99.hand) == 5 and bad99.energy == init(0).energy
+}
 # 9. Combo multiplier math (Balatro-style +20% per combo stack).
 expect {
     m0 = { ..init(0), relics: [], combo: 5, strength: 2 }
@@ -1796,7 +2237,7 @@ expect {
 expect {
     m = init(0)
     v = view(m)
-    layout(m, 80, 24) == v and Str.contains(v, "DECK DELVER") and Str.contains(wants(m), "\"v\":1")
+    layout(m, 80, 24) == v and Str.contains(v, "DECK DELVER") and Str.starts_with(wants(m), "{")
 }
 # 39. Thorns reflects damage back to attacking enemies.
 expect {
@@ -1848,19 +2289,299 @@ expect {
 expect {
     m0 = init(7)
     hinted = update(m0, 1, "hint")
-    Str.contains(hinted.log_line, "Hint:") and hinted.cmd_log == m0.cmd_log
+    Str.contains(hinted.log_line, "Hint 1/3") and hinted.cmd_log == ["hint"] and hinted.hints_used == 1
 }
 expect {
     m0 = init(7)
     played = update(m0, 1, "end")
     undone = update(played, 1, "undo")
-    List.len(played.cmd_log) == 1 and undone.cmd_log == [] and undone.turn == m0.turn
+    List.len(played.cmd_log) == 1 and undone.cmd_log == ["undo-used"] and undone.undos_used == 1 and undone.turn == m0.turn
 }
-expect update(init(7), 1, "undo").log_line == "Nothing to undo yet."
+expect Str.contains(update(init(7), 1, "undo").log_line, "ERROR: Nothing to undo yet.")
 expect {
     m0 = init(7)
-    Str.contains(view(m0), "[end]") and Str.contains(view(m0), "[hint]")
+    Str.contains(view(m0), "Buttons: [play ") and Str.contains(view(m0), ", end, hint, quit, help]")
 }
 expect incoming_damage(init(7)) >= 0
 
 expect update(init(0), 1, "1") == update(init(0), 1, "play 1")
+
+# --- Lane XA tranche FW oracles ---
+
+auto_step : Model -> Model
+auto_step = |m| match m.screen {
+    Combat => {
+        pick = first_affordable(m)
+        if pick == 0 { update(m, 1, "end") } else { update(m, 1, "play ${pick.to_str()}") }
+    }
+    Reward => update(m, 1, "skip")
+    MapChoice => update(m, 1, "go 1")
+    ShopView => update(m, 1, "leave")
+    CampfireView => if m.health.hp < m.health.max_hp { update(m, 1, "rest") } else { update(m, 1, "leave") }
+    EventView => update(m, 1, "event 2")
+    Won | Lost => m
+}
+
+auto_run : Model, U64 -> Model
+auto_run = |m, steps|
+    if steps == 0 or m.screen == Won or m.screen == Lost { m }
+    else { auto_run(auto_step(m), steps - 1) }
+
+# Win played to completion through every screen kind (buffed jab deck).
+expect {
+    jab_deck = List.repeat({ id: QuickJab, upgraded: Bool.True }, 12)
+    start = start_combat({ ..init(3), deck: jab_deck, relics: [IronBuckle, RubyRing, VampiricFang] }, Battle)
+    won_run = auto_run(start, 400)
+    won_run.screen == Won and won_run.floor == 8 and
+        RunHistory.compute_stats(won_run.history).wins == 1 and score(won_run) > 0 and
+        Str.contains(view(won_run), "Score ") and Str.contains(view(won_run), "Buttons: [next, rematch, reset")
+}
+
+# Lose played to completion: never playing a card is fatal, recorded once.
+expect {
+    lost_run = run_cmds(init(0), List.repeat("end", 80))
+    lost_run.screen == Lost and RunHistory.compute_stats(lost_run.history).losses == 1 and
+        Str.contains(view(lost_run), "Buttons: [next, rematch, reset")
+}
+
+# Case, brackets, extra spaces and aliases drive the same canonical command.
+expect update(init(0), 1, "  [PLAY   1] ") == update(init(0), 1, "play 1") and
+    update(init(0), 1, "Pass") == update(init(0), 1, "end") and
+    update(init(0), 1, "HINT").hints_used == 1
+
+# Silent invalid input is gone: every rejection explains and logs nothing.
+expect {
+    m0 = init(0)
+    Str.contains(update(m0, 1, "play x").log_line, "Usage: play") and
+        Str.contains(update(m0, 1, "play").log_line, "Usage: play") and
+        Str.contains(update(m0, 1, "frobnicate").log_line, "Unknown command") and
+        Str.contains(update(m0, 1, "").log_line, "Type a command") and
+        Str.contains(update(m0, 1, "end foo").log_line, "Usage: end") and
+        update(m0, 1, "frobnicate").cmd_log == [] and List.len(update(m0, 1, "play x").hand) == 5
+}
+
+# Invalid enemy targets no longer silently retarget enemy 1.
+expect {
+    foes = [make_enemy(1, "A", "slime", 50, Bool.False, Bool.False, 0), make_enemy(2, "B", "goblin", 50, Bool.False, Bool.False, 0)]
+    m0 = { ..init(0), relics: [], enemies: foes, hand: [{ id: Strike, upgraded: Bool.False }], energy: 3 }
+    bad_target = update(m0, 1, "play 1 99")
+    good_target = update(m0, 1, "play 1 2")
+    Str.contains(bad_target.log_line, "No such enemy") and List.len(bad_target.hand) == 1 and bad_target.cmd_log == [] and
+        (match (List.get(good_target.enemies, 0), List.get(good_target.enemies, 1)) {
+            (Ok(a), Ok(b)) => a.hp == 50 and b.hp < 50
+            _ => Bool.False
+        })
+}
+
+# Hint cap, score cost, and snapshot round-trip through the logged hint.
+expect {
+    three_hints = run_cmds(init(0), ["hint", "hint", "hint"])
+    fourth = update(three_hints, 1, "hint")
+    three_hints.hints_used == 3 and Str.contains(fourth.log_line, "No hints left") and
+        score(init(0)) - score(three_hints) == 30 and restore(snapshot(three_hints)) == three_hints
+}
+
+# Undo cap, score cost, and snapshot round-trip through the undo marker.
+expect {
+    undone_once = run_cmds(init(7), ["end", "undo"])
+    capped = run_cmds(init(7), ["end", "undo", "end", "undo", "end", "undo", "end", "undo"])
+    restore(snapshot(undone_once)) == undone_once and capped.undos_used == 3 and
+        Str.contains(capped.log_line, "No undos left")
+}
+
+# A recorded loss is final: undo blocked, reset/rematch keep seed+history,
+# next takes a new seed at the same ascension.
+expect {
+    killer = { ..make_enemy(1, "Ashen Brute", "elite_brute", 50, Bool.True, Bool.False, 0), intent: Attack(20) }
+    dead = end_turn({ ..init(0), relics: [], enemies: [killer], hand: [], health: (Health.apply_true_damage(init_health(72), 68)).state })
+    reset_dead = update(dead, 1, "reset")
+    next_dead = update(dead, 1, "next")
+    dead.screen == Lost and Str.contains(update(dead, 1, "undo").log_line, "recorded and final") and
+        reset_dead.seed == dead.seed and reset_dead.ascension == dead.ascension and
+        RunHistory.compute_stats(reset_dead.history).losses == 1 and
+        update(dead, 1, "rematch").seed == dead.seed and
+        next_dead.seed != dead.seed and next_dead.ascension == dead.ascension and
+        RunHistory.compute_stats(next_dead.history).losses == 1
+}
+
+# Next after a win escalates ascension; next at a fresh start is blocked;
+# next mid-run records the abandon instead of erasing it.
+expect {
+    boss_m0 = { ..init(0), floor: 8, lane: 1, enemies: [make_enemy(1, "Cinder Sovereign", "boss_cinder", 1, Bool.False, Bool.True, 0)], hand: [{ id: Strike, upgraded: Bool.False }] }
+    won_m = update(boss_m0, 1, "play 1")
+    escalated = update(won_m, 1, "next")
+    fresh_next = update(init(0), 1, "next")
+    abandoned = update(update(init(0), 1, "play 1"), 1, "next")
+    won_m.screen == Won and escalated.ascension == 1 and escalated.seed != won_m.seed and
+        RunHistory.compute_stats(escalated.history).wins == 1 and
+        fresh_next.seed == init(0).seed and Str.contains(fresh_next.log_line, "next unlocks") and
+        RunHistory.compute_stats(abandoned.history).losses == 1 and abandoned.screen == Combat
+}
+
+# Reset preserves ascension setup; bad/late ascend explains itself.
+expect {
+    ascended = update(init(0), 1, "ascend 5")
+    reset_asc = update(ascended, 1, "reset")
+    reset_asc.ascension == 5 and reset_asc.seed == ascended.seed and
+        Str.contains(update(init(0), 1, "ascend 99").log_line, "too high") and
+        update(init(0), 1, "ascend 99").ascension == 0 and
+        Str.contains(update(update(init(0), 1, "play 1"), 1, "ascend 5").log_line, "only works before")
+}
+
+# Button rows only declare actions that exist on that screen.
+expect {
+    map7 = { ..init(0), screen: MapChoice, floor: 7, log_line: "path" }
+    shop_m = open_shop(grant_gold(init(0), 500, "test"))
+    camp_m = { ..init(0), screen: CampfireView }
+    reward_m = { ..init(0), screen: Reward, reward_cards: [{ id: Focus, upgraded: Bool.False }] }
+    event_m = { ..init(0), screen: EventView, event_id: 0 }
+    Str.contains(view(map7), "Buttons: [go 1, hint, quit, help]") and
+        Str.contains(view(shop_m), "buy card 1") and Str.contains(view(shop_m), "remove 1") and
+        Str.contains(view(shop_m), "Your deck:") and
+        Str.contains(view(camp_m), "Buttons: [smith 1") and
+        Str.contains(view(reward_m), "Buttons: [pick 1, skip") and
+        Str.contains(view(event_m), "Buttons: [event 1, event 2, leave")
+}
+
+# GOAL line everywhere, DANGER line in combat including lethal telegraphs.
+expect {
+    lethal = { ..init(0), enemies: [{ ..make_enemy(1, "Brute", "elite_brute", 50, Bool.True, Bool.False, 0), intent: Attack(99) }] }
+    Str.contains(view(init(0)), "GOAL: climb to Floor 8") and
+        Str.contains(view(init(0)), "DANGER:") and
+        Str.contains(view(lethal), "kills you")
+}
+
+# Legacy DD1 snapshot format still restores exactly.
+expect restore("DD1:0:0:play 1;end") == run_cmds(init(0), ["play 1", "end"])
+
+# Zero-cost draw cycles are bounded by the per-turn card cap.
+expect {
+    tank = make_enemy(1, "Tank", "slime", 500, Bool.False, Bool.False, 0)
+    m0 = { ..init(0), relics: [], enemies: [tank], hand: List.repeat({ id: Feint, upgraded: Bool.False }, 16), draw: [], discard: [], energy: 3 }
+    capped_turn = run_cmds(m0, List.repeat("play 1", 16))
+    capped_turn.cards_this_turn == 15 and Str.contains(capped_turn.log_line, "Card cap")
+}
+
+# Full-HP rest, owned-relic purchase and out-of-range picks all explain.
+expect {
+    camp_full = update({ ..init(0), screen: CampfireView }, 1, "rest")
+    shop_owned = update({ ..open_shop(init(0)), shop_relics: [{ relic: IronBuckle, price: 10, sold: Bool.False }] }, 1, "buy relic 1")
+    Str.contains(camp_full.log_line, "full HP") and camp_full.screen == CampfireView and
+        Str.contains(shop_owned.log_line, "already own") and player_gold(shop_owned) == 85 and
+        Str.contains(update(open_shop(init(0)), 1, "buy card 99").log_line, "No shop card 99") and
+        Str.contains(update(open_shop(init(0)), 1, "remove 99").log_line, "No deck card 99") and
+        Str.contains(update({ ..init(0), screen: CampfireView }, 1, "smith 99").log_line, "No deck card 99") and
+        Str.contains(update({ ..init(0), screen: EventView, event_id: 1 }, 1, "event 3").log_line, "No event choice 3") and
+        Str.contains(update({ ..init(0), screen: MapChoice }, 1, "go 3").log_line, "No lane 3") and
+        Str.contains(update({ ..init(0), screen: Reward, reward_cards: [{ id: Focus, upgraded: Bool.False }] }, 1, "pick 9").log_line, "No reward 9")
+}
+
+# Action feedback survives the map prompt; plays report damage and energy.
+expect {
+    camp_hurt = { ..init(0), screen: CampfireView, health: (Health.apply_true_damage(init_health(72), 30)).state }
+    rested = update(camp_hurt, 1, "rest")
+    drafted = update({ ..init(0), screen: Reward, reward_cards: [{ id: Focus, upgraded: Bool.False }] }, 1, "pick 1")
+    played_one = update(init(0), 1, "play 1")
+    Str.contains(rested.log_line, "Rested") and Str.contains(rested.log_line, "Choose path") and
+        Str.contains(drafted.log_line, "Drafted Focus") and Str.contains(drafted.log_line, "Choose path") and
+        Str.contains(played_one.log_line, "dmg") and Str.contains(played_one.log_line, "Energy")
+}
+
+# Bare numbers work contextually on reward, event and map screens.
+expect {
+    reward_bare = update({ ..init(0), screen: Reward, reward_cards: [{ id: Focus, upgraded: Bool.False }, { id: Flurry, upgraded: Bool.False }] }, 1, "2")
+    event_bare = update({ ..init(0), screen: EventView, event_id: 1 }, 1, "2")
+    map_bare = update({ ..init(0), screen: MapChoice }, 1, "1")
+    List.len(reward_bare.deck) == 11 and player_gold(event_bare) == 115 and map_bare.floor == 2
+}
+
+# --- Lane ZY second pass oracles ---
+
+# GOAL/DANGER/SCORE/GRADE lines on every screen kind, not just combat.
+expect {
+    screens = [
+        init(0),
+        { ..init(0), screen: Reward, reward_cards: [{ id: Focus, upgraded: Bool.False }] },
+        { ..init(0), screen: MapChoice },
+        open_shop(init(0)),
+        { ..init(0), screen: CampfireView },
+        { ..init(0), screen: EventView, event_id: 0 },
+        { ..init(0), screen: Won },
+        { ..init(0), screen: Lost },
+    ]
+    List.all(screens, |m| {
+        v = view(m)
+        Str.contains(v, "GOAL:") and Str.contains(v, "DANGER:") and
+            Str.contains(v, "SCORE:") and Str.contains(v, "GRADE:")
+    })
+}
+
+# Junk is a loud ERROR and changes no game state (only the log line).
+expect {
+    m0 = init(0)
+    junk = run_cmds(m0, ["frobnicate", "play x", "play 99", "end foo", "buy card 1", ""])
+    Str.starts_with(update(m0, 1, "frobnicate").log_line, "ERROR:") and
+        Str.starts_with(junk.log_line, "ERROR:") and
+        junk.cmd_log == [] and junk.hand == m0.hand and junk.energy == m0.energy and
+        junk.health.hp == m0.health.hp and player_gold(junk) == player_gold(m0) and
+        junk.hints_used == 0 and junk.undos_used == 0 and junk.screen == Combat
+}
+
+# Win played to completion earns a B-or-better grade line; loss to
+# completion (never playing a card) is a recorded F.
+expect {
+    jab_deck = List.repeat({ id: QuickJab, upgraded: Bool.True }, 12)
+    won_run = auto_run(start_combat({ ..init(3), deck: jab_deck, relics: [IronBuckle, RubyRing, VampiricFang] }, Battle), 400)
+    lost_run = run_cmds(init(0), List.repeat("end", 80))
+    won_run.screen == Won and grade_letter(won_run) != "F" and grade_letter(won_run) != "D" and
+        Str.contains(view(won_run), "GRADE:") and Str.contains(view(won_run), "(final)") and
+        lost_run.screen == Lost and grade_letter(lost_run) == "F" and
+        Str.contains(view(lost_run), "GRADE: F (final)")
+}
+
+# Hint/undo debt survives reset, rematch, next and quit: fresh hints are
+# never free, and the carried debt is capped.
+expect {
+    hinted = update(init(0), 1, "hint")
+    reset_hinted = update(hinted, 1, "reset")
+    quit_hinted = update(hinted, 1, "quit")
+    next_after_quit = update(quit_hinted, 1, "next")
+    capped = update({ ..init(0), assist_debt: 150, hints_used: 3 }, 1, "reset")
+    reset_hinted.hints_used == 0 and reset_hinted.assist_debt == 10 and
+        score(reset_hinted) == score(init(0)) - 10 and
+        quit_hinted.screen == Lost and RunHistory.compute_stats(quit_hinted.history).losses == 1 and
+        next_after_quit.assist_debt == 10 and capped.assist_debt == 150
+}
+
+# Debt survives snapshot/restore via the additive field; the default
+# encoding stays byte-identical to legacy DD1 and tampered debt is rejected.
+expect {
+    indebted = update(update(init(0), 1, "hint"), 1, "reset")
+    snap = snapshot(indebted)
+    snapshot(init(0)) == "DD1:0:0:" and Str.contains(snap, ":10.") and
+        restore(snap).assist_debt == 10 and snapshot(restore(snap)) == snap and
+        restore("DD1:0:0::10.1") == init(0) and
+        restore("DD1:0:0:play 1;end") == run_cmds(init(0), ["play 1", "end"])
+}
+
+# Ascend cannot erase spent hint debt; quit is a declared button in-run
+# and a loud ERROR once the run is recorded.
+expect {
+    hinted = update(init(0), 1, "hint")
+    quit_run = update(init(0), 1, "quit")
+    Str.starts_with(update(hinted, 1, "ascend 5").log_line, "ERROR:") and
+        update(hinted, 1, "ascend 5").ascension == 0 and
+        Str.contains(view(init(0)), "quit, help]") and
+        quit_run.screen == Lost and
+        Str.starts_with(update(quit_run, 1, "quit").log_line, "ERROR:") and
+        Str.starts_with(update(quit_run, 1, "hint").log_line, "ERROR:")
+}
+
+# Shop buttons never declare stock the player cannot afford (dead buttons).
+expect {
+    broke_shop = open_shop({ ..init(0), bank: init_bank(5) })
+    rich_shop = open_shop(grant_gold(init(0), 500, "test"))
+    !Str.contains(view(broke_shop), "buy card 1") and !Str.contains(view(broke_shop), "buy relic 1") and
+        !Str.contains(view(broke_shop), "remove 1,") and Str.contains(view(broke_shop), "leave, hint, quit, help]") and
+        Str.contains(view(rich_shop), "buy card 1")
+}

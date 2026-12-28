@@ -19,7 +19,10 @@ for required_var in GITHUB_EVENT_NAME GITHUB_REF GITHUB_REPOSITORY GITHUB_OUTPUT
 done
 name=$(sed -n 's/^versionName=//p' release.properties | tr -d '\r')
 code=$(sed -n 's/^versionCode=//p' release.properties | tr -d '\r')
-[[ -f release.properties ]] || { echo '::error::Missing release.properties.' >&2; exit 1; }
+[[ -f release.properties ]] || {
+  echo '::error::Missing release.properties.' >&2
+  exit 1
+}
 : "${GITHUB_EVENT_NAME:?GITHUB_EVENT_NAME is required}"
 : "${GITHUB_REF:?GITHUB_REF is required}"
 : "${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
@@ -46,7 +49,10 @@ fi
 
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 for tool in curl jq; do
-  command -v "$tool" >/dev/null 2>&1 || { echo "::error::Missing required tool: $tool" >&2; exit 1; }
+  command -v "$tool" >/dev/null 2>&1 || {
+    echo "::error::Missing required tool: $tool" >&2
+    exit 1
+  }
 done
 
 # Check only our channel. The repository-wide latest release belongs to many products.

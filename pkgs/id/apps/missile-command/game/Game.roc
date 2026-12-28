@@ -9,8 +9,15 @@ import kit.Tape
 # Move the crosshair with W A S D (or the arrow keys / [Up] [Down] [Left]
 # [Right] buttons) and launch an interceptor from the left, middle or right
 # silo with J K L, or from the nearest silo with stock with F ([Fire]).
-# Capitals and words canonicalise to the same tape tokens, so snapshots and
-# replays are unchanged. [Restart] replays the seed; [Next] starts seed + 1.
+# The view's Buttons row is state-aware and every label in it is a command
+# the parser accepts verbatim in that state. Capitals and words canonicalise
+# to the same tape tokens, so snapshots and replays are unchanged.
+# [Restart] replays the seed; [Next] starts seed + 1 (help stays as set).
+# Unknown or unavailable commands change nothing on the tape, in the score
+# or on the board, but say so loudly on the notice line; that feedback is
+# transient and is not saved in a snapshot. G/[Track] is not a free oracle:
+# at most three tracks a wave, 10 points each, owed against future earnings
+# when the score cannot cover it.
 # An interceptor flies two cells a beat and bursts where the crosshair stood;
 # its cloud grows from radius 1 to 2 and back over four beats. Every warhead
 # caught in a cloud is destroyed for 25 points and bursts in a smaller cloud
@@ -36,6 +43,7 @@ Model : {
     seed : U64, rng : U64, beat : U64, wave : U64, wave_beat : U64, spawned : U64, score : U64,
     cx : I64, cy : I64, cities : List(Bool), silos : List(Bool), ammo : List(U64),
     warheads : List(Warhead), shots : List(Shot), blasts : List(Blast), kills : U64,
+    tracks : U64, owed : U64,
     phase : Str, path : Str, event : Str, paused : Bool, show_help : Bool,
 }
 
@@ -75,6 +83,12 @@ seed_count = 90
 
 stock : U64
 stock = 10
+
+tracks_per_wave : U64
+tracks_per_wave = 3
+
+track_cost : U64
+track_cost = 10
 
 silo_xs : List(I64)
 silo_xs = [2, 12, 22]
@@ -153,7 +167,8 @@ start = |seed| {
     {
         seed: s, rng: Rng.initialize(s + 1), beat: 0, wave: 1, wave_beat: 0, spawned: 0, score: 0,
         cx: 12, cy: 6, cities: List.repeat(Bool.True, 6), silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
-        warheads: [], shots: [], blasts: [], kills: 0, phase: "in_progress", path: "", event: "",
+        warheads: [], shots: [], blasts: [], kills: 0, tracks: tracks_per_wave, owed: 0,
+        phase: "in_progress", path: "", event: "",
         paused: Bool.False, show_help: Bool.False,
     }
 }
@@ -241,6 +256,13 @@ fall = |m|
         })
     }
 
+## Earnings pay any track debt first, so a track bought on credit is never free.
+earn : Model, U64 -> Model
+earn = |m, pts| {
+    paid = if m.owed < pts { m.owed } else { pts }
+    { ..m, score: m.score + pts - paid, owed: m.owed - paid }
+}
+
 burst : Model -> Model
 burst = |m| {
     out = List.fold(m.warheads, { alive: [], chain: [], score: m.score, kills: m.kills }, |acc, w| {
@@ -252,7 +274,7 @@ burst = |m| {
         }
     })
     aged = List.keep_if(List.map(m.blasts, |b| { ..b, age: b.age + 1 }), |b| b.age < lifetime(b.kind))
-    { ..m, warheads: out.alive, blasts: List.concat(aged, out.chain), score: out.score, kills: out.kills }
+    earn({ ..m, warheads: out.alive, blasts: List.concat(aged, out.chain), kills: out.kills }, out.score - m.score)
 }
 
 spawn : Model -> Model
@@ -274,15 +296,15 @@ wave_end = |m|
         m
     } else {
         bonus = 100 * count_true(m.cities) + 5 * total(m.ammo)
-        paid = { ..m, score: m.score + bonus }
+        paid = earn(m, bonus)
         if m.wave >= last_wave {
             { ..paid, phase: "won", event: "The cities held through every wave!" }
         } else {
             {
                 ..paid,
-                wave: m.wave + 1, wave_beat: 0, spawned: 0,
+                wave: m.wave + 1, wave_beat: 0, spawned: 0, tracks: tracks_per_wave,
                 silos: List.repeat(Bool.True, 3), ammo: List.repeat(stock, 3),
-                event: "Wave ${m.wave.to_str()} cleared: ${bonus.to_str()} bonus.",
+                event: "Wave ${m.wave.to_str()} cleared: ${bonus.to_str()} bonus. Tracks refilled to ${tracks_per_wave.to_str()}.",
             }
         }
     }
@@ -323,10 +345,56 @@ track = |m| {
     if lowest.x < 0 { m } else { { ..m, cx: lowest.x, cy: clamp(lowest.y + 1, 0, ground - 2) } }
 }
 
+## Loud feedback for a refused input: only the transient notice changes.
+## Tape, score, board, ammo and snapshot bytes are exactly as before.
+say : Model, Str -> Model
+say = |m, msg| { ..m, event: msg }
+
+move : Model, I64, I64, Str -> Model
+move = |m, dx, dy, key| {
+    aimed = aim({ ..m, show_help: Bool.False, event: "" }, dx, dy)
+    if aimed.cx == m.cx and aimed.cy == m.cy {
+        keyed(say(aimed, "Crosshair already at the edge — no move that way."), key)
+    } else {
+        keyed(aimed, key)
+    }
+}
+
 launch : Model, U64, Str -> Model
-launch = |m, i, key| {
-    fired = fire(m, i)
-    if fired == m { m } else { keyed(fired, key) }
+launch = |m, i, key|
+    if i >= 3 {
+        say(m, "No silo can fire — every silo is destroyed or empty. Nothing fired.")
+    } else if !(List.get(m.silos, i) ?? Bool.False) {
+        say(m, "That silo is destroyed — nothing fired, no ammo spent.")
+    } else if (List.get(m.ammo, i) ?? 0) == 0 {
+        say(m, "That silo is empty — nothing fired. Try another silo (J/K/L).")
+    } else {
+        keyed(fire({ ..m, show_help: Bool.False, event: "" }, i), key)
+    }
+
+## Track is capped and paid for; a refused track spends no charge and no points.
+do_track : Model -> Model
+do_track = |m| {
+    tracked = track(m)
+    if List.len(m.warheads) == 0 {
+        say(m, "Track: no warhead in the sky to track — no charge spent.")
+    } else if m.tracks == 0 {
+        say(m, "Track exhausted this wave (${tracks_per_wave.to_str()} max) — aim manually with WASD/QEZC.")
+    } else if tracked.cx == m.cx and tracked.cy == m.cy {
+        say(m, "Already on the lowest warhead's lead point — no charge spent. Fire!")
+    } else {
+        covered = if m.score >= track_cost { track_cost } else { m.score }
+        left = m.tracks - 1
+        keyed(
+            {
+                ..tracked,
+                show_help: Bool.False, tracks: left,
+                score: m.score - covered, owed: m.owed + track_cost - covered,
+                event: "Tracked the lowest warhead: ${track_cost.to_str()} pts, ${left.to_str()} track(s) left this wave.",
+            },
+            "g",
+        )
+    }
 }
 
 ## Word, arrow and capital aliases canonicalise to the existing tape tokens,
@@ -347,7 +415,7 @@ canon = |key|
     else if key == "L" or key == "fire-right" or key == "FireRight" { "l" }
     else if key == "F" or key == "fire" or key == "Fire" or key == "FIRE" or key == "shoot" or key == "Shoot" or key == "space" or key == "Space" or key == " " or key == "enter" or key == "Enter" { "f" }
     else if key == "G" or key == "track" or key == "Track" or key == "TRACK" { "g" }
-    else if key == "restart" or key == "Restart" or key == "RESTART" or key == "r" or key == "R" { "reset" }
+    else if key == "restart" or key == "Restart" or key == "RESTART" or key == "reset" or key == "Reset" or key == "RESET" or key == "r" or key == "R" { "reset" }
     else if key == "next" or key == "Next" or key == "NEXT" or key == "n" or key == "N" or key == "new" or key == "New" { "next" }
     else if key == "Tick" or key == "TICK" { "tick" }
     else if key == "P" { "p" }
@@ -359,29 +427,40 @@ canon = |key|
 update : Model, U64, Str -> Model
 update = |m, _pid, key| {
     k = canon(key)
-    if k == "reset" { init(m.seed) }
-    else if k == "next" { init(m.seed + 1) }
+    if k == "reset" { { ..init(m.seed), show_help: m.show_help } }
+    else if k == "next" { { ..init(m.seed + 1), show_help: m.show_help } }
     else if k == "help" { { ..m, show_help: !m.show_help } }
-    else if m.phase != "in_progress" { m }
-    else if k == "p" { { ..m, paused: !m.paused } }
-    else if k == "pause" { { ..m, paused: Bool.True } }
-    else if k == "resume" { { ..m, paused: Bool.False } }
-    else if m.paused { m }
-    else if RocCap.is_beat(k) { if m.path == "" { m } else { capped(tick(m)) } }
-    else if k == "w" { keyed(aim({ ..m, show_help: Bool.False }, 0, -1), k) }
-    else if k == "s" { keyed(aim({ ..m, show_help: Bool.False }, 0, 1), k) }
-    else if k == "a" { keyed(aim({ ..m, show_help: Bool.False }, -1, 0), k) }
-    else if k == "d" { keyed(aim({ ..m, show_help: Bool.False }, 1, 0), k) }
-    else if k == "j" { launch({ ..m, show_help: Bool.False }, 0, k) }
-    else if k == "k" { launch({ ..m, show_help: Bool.False }, 1, k) }
-    else if k == "l" { launch({ ..m, show_help: Bool.False }, 2, k) }
-    else if k == "f" { launch({ ..m, show_help: Bool.False }, nearest(m), k) }
-    else if k == "g" { if track(m) == m { m } else { keyed(track({ ..m, show_help: Bool.False }), k) } }
-    else if k == "q" { keyed(aim({ ..m, show_help: Bool.False }, -5, -5), k) }
-    else if k == "e" { keyed(aim({ ..m, show_help: Bool.False }, 5, -5), k) }
-    else if k == "z" { keyed(aim({ ..m, show_help: Bool.False }, -5, 5), k) }
-    else if k == "c" { keyed(aim({ ..m, show_help: Bool.False }, 5, 5), k) }
-    else { m }
+    else if m.phase != "in_progress" {
+        say(m, "Game over — that does nothing. [Restart] replays seed ${m.seed.to_str()}, [Next] starts a new seed.")
+    } else if k == "p" { { ..m, paused: !m.paused, event: if m.paused { "Resumed." } else { "Paused." } } }
+    else if k == "pause" {
+        if m.paused { say(m, "Already paused — [Resume] to keep playing.") } else { { ..m, paused: Bool.True, event: "Paused." } }
+    } else if k == "resume" {
+        if m.paused { { ..m, paused: Bool.False, event: "Resumed." } } else { say(m, "Not paused — the wave is already running.") }
+    } else if m.paused {
+        say(m, "Paused — that does nothing. [Resume] to keep playing, [Restart] or [Next] for a fresh sky.")
+    } else if RocCap.is_beat(k) {
+        if m.path == "" {
+            say(m, "Not started yet — aim or fire (WASD, [Fire]) to start the first wave.")
+        } else {
+            capped(tick(m))
+        }
+    } else if k == "w" { move(m, 0, -1, k) }
+    else if k == "s" { move(m, 0, 1, k) }
+    else if k == "a" { move(m, -1, 0, k) }
+    else if k == "d" { move(m, 1, 0, k) }
+    else if k == "j" { launch(m, 0, k) }
+    else if k == "k" { launch(m, 1, k) }
+    else if k == "l" { launch(m, 2, k) }
+    else if k == "f" { launch(m, nearest(m), k) }
+    else if k == "g" { do_track(m) }
+    else if k == "q" { move(m, -5, -5, k) }
+    else if k == "e" { move(m, 5, -5, k) }
+    else if k == "z" { move(m, -5, 5, k) }
+    else if k == "c" { move(m, 5, 5, k) }
+    else {
+        say(m, "Unknown command — nothing changed. ? or [Help] lists the controls; the Buttons row always works.")
+    }
 }
 
 wants : Model -> Str
@@ -421,23 +500,58 @@ notice = |m| {
     low = List.count_if(m.warheads, |w| warhead_at(w).y >= ground - 3)
     mirv = List.any(m.warheads, |w| w.mirv)
     bonus = 100 * count_true(m.cities) + 5 * total(m.ammo)
+    danger = "DANGER: ${low.to_str()} warhead(s) about to land — fire now (F) or track (G, ${track_cost.to_str()} pts)!"
     if m.phase != "in_progress" { "${m.event} [Next] for a new seed, [Restart] to replay this one." }
-    else if m.paused { "PAUSED  [Resume] P/resume  [Reset] restart  [Help] ?" }
+    else if m.paused { "PAUSED — [Resume] to keep playing, [Restart] to replay seed ${m.seed.to_str()}, [Next] for a new seed." }
+    else if low > 0 and m.event != "" { "${m.event} ${danger}" }
+    else if low > 0 { danger }
     else if m.event != "" { m.event }
-    else if low > 0 { "DANGER: ${low.to_str()} warhead(s) about to land — G tracks the lowest!" }
-    else if total(m.ammo) == 0 { "No interceptors left in the silos — ride out the wave!" }
-    else if mirv { "MIRV (V) in the sky — burst it before row 5 or it splits into three!" }
-    else if m.path == "" { "Press a key to start the first wave. Hint: lead each warhead — burst where it will be, and clouds chain." }
+    else if total(m.ammo) == 0 { "DANGER: No interceptors left in the silos — ride out the wave!" }
+    else if mirv { "DANGER: MIRV (V) in the sky — burst it before row 5 or it splits into three!" }
+    else if m.path == "" { "Aim or fire to start the first wave. Lead each warhead — burst where it will be, and clouds chain." }
     else { "Wave ${m.wave.to_str()}: ${(quota(m.wave) - m.spawned).to_str()} warheads still to launch. Bonus if the sky clears now: ${bonus.to_str()}." }
 }
+
+grade_of : U64 -> Str
+grade_of = |score|
+    if score >= 4500 { "S" }
+    else if score >= 3500 { "A" }
+    else if score >= 2500 { "B" }
+    else if score >= 1500 { "C" }
+    else if score >= 750 { "D" }
+    else { "F" }
+
+grade_line : Model -> Str
+grade_line = |m| {
+    bonus = 100 * count_true(m.cities) + 5 * total(m.ammo)
+    projected = earn(m, bonus).score
+    scale = "S 4500+  A 3500+  B 2500+  C 1500+  D 750+  F below"
+    if m.phase != "in_progress" {
+        "Final grade: ${grade_of(m.score)}  (score ${m.score.to_str()}; ${scale})"
+    } else {
+        "Grade: ${grade_of(projected)} if the sky clears now (projected ${projected.to_str()}; ${scale})"
+    }
+}
+
+## State-aware button row: every label is accepted verbatim in that state.
+buttons : Model -> Str
+buttons = |m|
+    if m.phase != "in_progress" { "Buttons: [Restart] [Next] [Help]" }
+    else if m.paused { "Buttons: [Resume] [Help] [Restart] [Next]" }
+    else if m.path == "" {
+        "Buttons: [Up] [Down] [Left] [Right] [UpLeft] [UpRight] [DownLeft] [DownRight] [FireLeft] [FireMiddle] [FireRight] [Fire] [Track] [Pause] [Help] [Restart] [Next]"
+    } else {
+        "Buttons: [Up] [Down] [Left] [Right] [UpLeft] [UpRight] [DownLeft] [DownRight] [FireLeft] [FireMiddle] [FireRight] [Fire] [Track] [Tick] [Pause] [Help] [Restart] [Next]"
+    }
 
 view : Model -> Str
 view = |m| {
     stocks = Str.join_with(List.map(m.ammo, |a| a.to_str()), " ")
     paused_note = if m.paused { "  PAUSED" } else { "" }
-    help_line = if m.show_help { "\nHelp: WASD/arrows aim, QEZC leap, G tracks lowest, JKL/F fire, P pause, ? help, R restart, N next seed." } else { "" }
-    head = "MISSILE COMMAND  Wave ${m.wave.to_str()} of 5  Beat ${m.beat.to_str()}  Cities ${count_true(m.cities).to_str()}  Silos ${stocks}  Kills ${m.kills.to_str()}  Score ${m.score.to_str()}${paused_note}"
-    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${notice(m)}${help_line}\nGoal: keep a city alive through wave 5 — 25 per warhead, 100 per city and 5 per spare interceptor each wave.\n[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]\nW A S D / arrows aim  Q E Z C leap  G track lowest  J K L fire silo  F fire nearest  P pause  ? help  R restart  N next seed"
+    owed_note = if m.owed > 0 { "  Track debt ${m.owed.to_str()}" } else { "" }
+    help_line = if m.show_help { "\nHelp: WASD/arrows aim, QEZC leap, G tracks lowest (${track_cost.to_str()} pts, ${tracks_per_wave.to_str()} per wave), JKL/F fire, P pause, ? help, R restart, N next seed." } else { "" }
+    head = "MISSILE COMMAND  Seed ${m.seed.to_str()}  Wave ${m.wave.to_str()} of 5  Beat ${m.beat.to_str()}  Cities ${count_true(m.cities).to_str()}  Silos ${stocks}  Tracks ${m.tracks.to_str()}  Kills ${m.kills.to_str()}  Score ${m.score.to_str()}${owed_note}${paused_note}"
+    "${head}\n${Str.join_with(board_rows(m), "\n")}\n${notice(m)}${help_line}\nGoal: keep a city alive through wave 5 — 25 per warhead, 100 per city and 5 per spare interceptor each wave; losing every city ends the run.\n${grade_line(m)}\n${buttons(m)}\nW A S D / arrows aim  Q E Z C leap  G track lowest (${track_cost.to_str()} pts, ${tracks_per_wave.to_str()}/wave)  J K L fire silo  F fire nearest  P pause  ? help  R restart  N next seed"
 }
 
 layout : Model, U64, U64 -> Str
@@ -456,7 +570,7 @@ records = |m| {
     result = "{\"app_id\":\"missile-command\",\"result_kind\":\"completion\",\"players\":[\"p1\"],\"score\":${pts},\"outcome\":\"${m.phase}\",\"summary\":\"Missile Command ${m.phase} in wave ${m.wave.to_str()} at beat ${m.beat.to_str()} with ${count_true(m.cities).to_str()} cities\"}"
     board = Str.join_with(List.map(board_rows(m), quoted), ",")
     ammo = Str.join_with(List.map(m.ammo, |a| a.to_str()), ",")
-    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"paused\":${paused_json},\"score\":${pts},\"p1\":${pts},\"wave\":${m.wave.to_str()},\"beat\":${m.beat.to_str()},\"cities\":[${flags(m.cities)}],\"silos\":[${flags(m.silos)}],\"ammo\":[${ammo}],\"warheads\":${List.len(m.warheads).to_str()},\"kills\":${m.kills.to_str()},\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
+    "{\"seat\":1,\"humans\":1,\"cpu\":false,\"paused\":${paused_json},\"score\":${pts},\"p1\":${pts},\"seed\":${m.seed.to_str()},\"wave\":${m.wave.to_str()},\"beat\":${m.beat.to_str()},\"cities\":[${flags(m.cities)}],\"silos\":[${flags(m.silos)}],\"ammo\":[${ammo}],\"warheads\":${List.len(m.warheads).to_str()},\"kills\":${m.kills.to_str()},\"tracks\":${m.tracks.to_str()},\"owed\":${m.owed.to_str()},\"grade\":\"${grade_of(m.score)}\",\"phase\":\"${m.phase}\",\"board\":[${board}],\"app_result\":${result}}"
 }
 
 ## ---- snapshot --------------------------------------------------------------------------
@@ -470,7 +584,16 @@ step_key : Model, Str -> Model
 step_key = |m, key| if key == "." { update(m, 1, "tick") } else { update(m, 1, key) }
 
 # The header holds the seed; the tape holds every accepted input, so restore
-# rebuilds the whole run. MC2 preserves paused state without altering path.
+# rebuilds the whole run, track charges and debt included (they are derived
+# from the g tokens on the tape). MC2 preserves paused state without
+# altering path: restore re-derives the paused flag and its "Paused."
+# notice from the header, so a paused game round-trips whole. Format is
+# unchanged from the legacy MC1/MC2 saves, so a legacy snapshot restores
+# to byte-identical snapshot text whenever its tape
+# is still legal play; refused inputs never reach the tape, so a forged tape
+# padded with extra fires, tracks or junk fails the replay check and falls
+# back to a fresh seed 0, as does any tape over the 8,000-input budget.
+# The transient notice (unknown-command and similar feedback) is not saved.
 snapshot : Model -> Str
 snapshot = |m| Tape.write_seed(if m.paused { "MC2" } else { "MC1" }, m.seed, m.path)
 
@@ -478,7 +601,7 @@ restore : Str -> Model
 restore = |text|
     if Str.starts_with(text, "MC2") {
         match Tape.replay_seed(text, "MC2", { seeds: seed_count, budget: max_path }, start, step_key, |m| Tape.write_seed("MC2", m.seed, m.path)) {
-            Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True } } else { init(0) }
+            Ok(m) => if m.phase == "in_progress" { { ..m, paused: Bool.True, event: "Paused." } } else { init(0) }
             Err(_) => init(0)
         }
     } else {
@@ -508,19 +631,27 @@ expect {
     and List.get(board_rows(out), 13) == Ok("==A==C=C=C==A==C=C=C==A==")
 }
 
-# Holding fire, the last city falls on beat 207 in the second wave.
+# Holding fire, the last city falls on beat 207 in the second wave. Beats
+# after the loss advance nothing; they only replace the transient notice
+# with the loud game-over feedback, which is not saved in a snapshot.
 expect {
-    idle = play(init(0), "s${dots(400)}")
-    idle.phase == "lost" and idle.beat == 207 and idle.wave == 2 and idle.score == 400
-    and idle.cities == List.repeat(Bool.False, 6) and idle.silos == [Bool.False, Bool.True, Bool.False]
-    and Str.contains(view(idle), "Every city has fallen.") and restore(snapshot(idle)) == idle
+    fallen = play(init(0), "s${dots(207)}")
+    idle = play(fallen, dots(193))
+    fallen.phase == "lost" and fallen.beat == 207 and fallen.wave == 2 and fallen.score == 400
+    and fallen.cities == List.repeat(Bool.False, 6) and fallen.silos == [Bool.False, Bool.True, Bool.False]
+    and Str.contains(view(fallen), "Every city has fallen.") and restore(snapshot(fallen)) == fallen
+    and idle.beat == 207 and idle.score == 400 and idle.path == fallen.path
+    and Str.contains(view(idle), "Game over") and restore(snapshot(idle)) == fallen
 }
 
 # A fresh game waits for a key; the first warhead launches on the seventh beat.
 expect {
     fresh = init(0)
     fresh.rng == 1 and fresh.cx == 12 and fresh.cy == 6 and fresh.ammo == [10, 10, 10]
-    and play(fresh, "....") == fresh and init(95) == init(5)
+    and play(fresh, "....").beat == 0 and play(fresh, "....").path == ""
+    and snapshot(play(fresh, "....")) == snapshot(fresh)
+    and Str.contains(play(fresh, "....").event, "Not started yet")
+    and init(95) == init(5)
     and List.get(board_rows(fresh), 13) == Ok("==A==C=C=C==A==C=C=C==A==")
 }
 expect {
@@ -537,7 +668,9 @@ expect {
     shot = update(init(0), 1, "f")
     dry = { ..init(0), ammo: [0, 0, 0] }
     shot.shots == [{ sx: 12, sy: 12, tx: 12, ty: 6, t: 0, n: 3 }] and shot.ammo == [10, 9, 10] and shot.path == "f"
-    and update(dry, 1, "f") == dry and update(dry, 1, "j") == dry
+    and Str.contains(update(dry, 1, "f").event, "No silo can fire")
+    and Str.contains(update(dry, 1, "j").event, "That silo is empty")
+    and snapshot(update(dry, 1, "f")) == snapshot(dry) and update(dry, 1, "j").ammo == dry.ammo
     and nearest({ ..init(0), cx: 3, silos: [Bool.False, Bool.True, Bool.True] }) == 1 and nearest(dry) == 3
 }
 expect {
@@ -583,12 +716,16 @@ expect {
     city = update({ ..base, warheads: [{ sx: 5, sy: 0, tx: 5, k: 12, n: 13, mirv: Bool.False }] }, 1, "tick")
     silo.silos == [Bool.True, Bool.False, Bool.True] and silo.ammo == [10, 0, 10] and silo.warheads == [] and silo.cities == all_up
     and city.cities == [Bool.False, Bool.True, Bool.True, Bool.True, Bool.True, Bool.True]
-    and update(silo, 1, "k") == silo and List.get(board_rows(silo), 13) == Ok("==A==C=C=C==x==C=C=C==A==")
+    and Str.contains(update(silo, 1, "k").event, "That silo is destroyed")
+    and snapshot(update(silo, 1, "k")) == snapshot(silo)
+    and List.get(board_rows(silo), 13) == Ok("==A==C=C=C==x==C=C=C==A==")
 }
 
 expect {
     out = play(init(5), route_five)
-    update(out, 1, "d") == out and update(out, 1, "tick") == out and update(out, 1, "reset") == init(5)
+    Str.contains(update(out, 1, "d").event, "Game over")
+    and Str.contains(update(out, 1, "tick").event, "Game over")
+    and snapshot(update(out, 1, "d")) == snapshot(out) and update(out, 1, "reset") == init(5)
 }
 expect restore(snapshot(play(init(7), "dd.s..f.jk."))) == play(init(7), "dd.s..f.jk.")
 expect restore("${snapshot(play(init(0), "s."))}W") == init(0)
@@ -610,7 +747,9 @@ expect {
 expect {
     m = { ..play(init(0), "s"), warheads: [falling(3, 4), falling(20, 9)] }
     tracked = update(m, 1, "g")
-    tracked.cx == 20 and tracked.cy == 10 and update(init(0), 1, "g") == init(0)
+    tracked.cx == 20 and tracked.cy == 10
+    and Str.contains(update(init(0), 1, "g").event, "no warhead in the sky")
+    and update(init(0), 1, "g").tracks == 3 and snapshot(update(init(0), 1, "g")) == snapshot(init(0))
     and play(init(0), "e").cx == 17 and play(init(0), "e").cy == 1
     and play(init(0), "z").cx == 7 and play(init(0), "z").cy == 11
     and Str.contains(view({ ..m, warheads: [falling(5, 11)] }), "DANGER")
@@ -645,10 +784,17 @@ expect {
     and Str.contains(view(play(init(0), "s")), "Bonus if the sky clears now: 750")
 }
 
-## The view states the goal and declares the on-screen button row.
+## The view states the goal, the grade scale and a state-aware Buttons row
+## whose labels are all commands the parser accepts verbatim in that state.
 expect {
     Str.contains(view(init(0)), "Goal: keep a city alive through wave 5")
-    and Str.contains(view(init(0)), "[Up] [Down] [Left] [Right] [Fire] [Track] [Restart] [Next]")
+    and Str.contains(view(init(0)), "Seed 0")
+    and Str.contains(view(init(0)), "Grade: D if the sky clears now (projected 750")
+    and Str.contains(view(init(0)), "Buttons: [Up] [Down] [Left] [Right] [UpLeft] [UpRight] [DownLeft] [DownRight] [FireLeft] [FireMiddle] [FireRight] [Fire] [Track] [Pause] [Help] [Restart] [Next]")
+    and Str.contains(view(play(init(0), "s")), "[Track] [Tick] [Pause]")
+    and Str.contains(view(update(play(init(0), "s"), 1, "Pause")), "Buttons: [Resume] [Help] [Restart] [Next]")
+    and Str.contains(view(play(init(5), route_five)), "Buttons: [Restart] [Next] [Help]")
+    and Str.contains(view(play(init(5), route_five)), "Final grade: S")
 }
 
 # Oracle: pause freezes ticks/aim/fire and drops time.tick without altering path,
@@ -668,10 +814,12 @@ expect {
         and !resumed.paused
         and toggled.paused
         and !untoggled.paused
-        and update(paused, 1, "tick") == paused
-        and update(paused, 1, "{\"cap\":\"time.tick\"}") == paused
-        and update(paused, 1, "f") == paused
-        and update(paused, 1, "a") == paused
+        and Str.contains(update(paused, 1, "tick").event, "Paused — that does nothing")
+        and Str.contains(update(paused, 1, "{\"cap\":\"time.tick\"}").event, "Paused — that does nothing")
+        and Str.contains(update(paused, 1, "f").event, "Paused — that does nothing")
+        and Str.contains(update(paused, 1, "a").event, "Paused — that does nothing")
+        and snapshot(update(paused, 1, "f")) == snapshot(paused)
+        and update(paused, 1, "f").beat == paused.beat
         and !Str.contains(wants(paused), "time.tick")
         and Str.contains(wants(running), "time.tick:200")
         and Str.contains(view(paused), "PAUSED")
@@ -686,5 +834,105 @@ expect {
         and restore("MC200Q") == init(0)
         and update(paused, 1, "reset") == init(0)
         and update(paused, 1, "next") == init(1)
-        and update(out, 1, "pause") == out
+        and Str.contains(update(out, 1, "pause").event, "Game over")
+        and snapshot(update(out, 1, "pause")) == snapshot(out)
+}
+
+## Button labels drive a whole losing game and the restart/next after it;
+## every label in the fresh Buttons row is accepted verbatim.
+expect {
+    lost = play(update(init(0), 1, "Down"), dots(400))
+    lost.phase == "lost" and lost.beat == 207 and lost.score == 400
+    and Str.contains(view(lost), "Buttons: [Restart] [Next] [Help]")
+    and Str.contains(view(lost), "Final grade: F")
+    and update(lost, 1, "Restart") == init(0) and update(lost, 1, "Next") == init(1)
+    and update(init(0), 1, "UpLeft").path == "q" and update(init(0), 1, "UpLeft").cx == 7
+    and update(init(0), 1, "DownRight").path == "c"
+    and update(init(0), 1, "FireLeft").ammo == [9, 10, 10]
+    and update(init(0), 1, "FireMiddle").ammo == [10, 9, 10]
+    and update(init(0), 1, "FireRight").ammo == [10, 10, 9]
+    and update(init(0), 1, "Pause").paused and update(init(0), 1, "Help").show_help
+    and update(play(init(0), "s"), 1, "Reset") == init(0)
+}
+
+## Junk is loud and changes no game state: tape, score, ammo, board and
+## snapshot bytes are all exactly as before, in every phase.
+expect {
+    m = play(init(3), "dd..f")
+    junk = update(m, 1, "jump")
+    Str.contains(junk.event, "Unknown command")
+    and Str.contains(update(m, 1, "5").event, "Unknown command")
+    and Str.contains(update(m, 1, "").event, "Unknown command")
+    and Str.contains(update(m, 1, "WASD").event, "Unknown command")
+    and Str.contains(update(m, 1, "fire-leftt").event, "Unknown command")
+    and junk.path == m.path and junk.score == m.score and junk.ammo == m.ammo
+    and junk.warheads == m.warheads and junk.beat == m.beat
+    and snapshot(junk) == snapshot(m) and board_rows(junk) == board_rows(m)
+    and Str.contains(update(update(m, 1, "pause"), 1, "jump").event, "Paused")
+}
+
+## Track is capped at three a wave and costs 10 points, on credit if needed;
+## earnings repay the debt before they score, and a cleared wave refills it.
+expect {
+    m = { ..play(init(0), "s"), warheads: [falling(3, 4), falling(20, 9)], score: 100 }
+    tracked = update(m, 1, "Track")
+    broke = update({ ..m, score: 4 }, 1, "g")
+    exhausted = update({ ..m, tracks: 0 }, 1, "g")
+    already = update({ ..m, cx: 20, cy: 10 }, 1, "g")
+    cleared = wave_end({ ..play(init(0), "s"), spawned: 8, tracks: 0 })
+    tracked.cx == 20 and tracked.cy == 10 and tracked.score == 90 and tracked.tracks == 2
+    and tracked.path == "sg" and Str.contains(tracked.event, "10 pts, 2 track(s) left")
+    and broke.score == 0 and broke.owed == 6
+    and earn(broke, 25).score == 19 and earn(broke, 25).owed == 0
+    and exhausted.cx == m.cx and exhausted.score == 100 and exhausted.tracks == 0
+    and Str.contains(exhausted.event, "Track exhausted") and snapshot(exhausted) == snapshot({ ..m, tracks: 0 })
+    and already.tracks == 3 and already.score == 100
+    and Str.contains(already.event, "Already on the lowest")
+    and cleared.wave == 2 and cleared.tracks == 3 and cleared.score == 750
+}
+
+## Grade thresholds, and the additive records fields.
+expect {
+    grade_of(4500) == "S" and grade_of(4499) == "A" and grade_of(3500) == "A"
+    and grade_of(2500) == "B" and grade_of(1500) == "C" and grade_of(750) == "D"
+    and grade_of(749) == "F" and grade_of(0) == "F"
+    and Str.contains(records(init(0)), "\"seed\":0")
+    and Str.contains(records(init(0)), "\"tracks\":3")
+    and Str.contains(records(init(0)), "\"owed\":0")
+    and Str.contains(records(init(0)), "\"grade\":\"F\"")
+}
+
+## Snapshot format is the legacy MC1/MC2 tape, byte for byte; forged tapes
+## padded with refused inputs or over the input budget fall back to seed 0.
+expect {
+    snapshot(play(init(7), "dd.s..f.jk.")) == Tape.write_seed("MC1", 7, "dd.s..f.jk.")
+    and snapshot(update(play(init(0), "s"), 1, "pause")) == Tape.write_seed("MC2", 0, "s")
+    and restore(Tape.write_seed("MC1", 0, "jjjjjjjjjjjj")) == init(0)
+    and restore(Tape.write_seed("MC1", 0, "gggg")) == init(0)
+    and restore(Tape.write_seed("MC1", 0, "jump")) == init(0)
+    and restore(Tape.write_seed("MC1", 0, dots(8001))) == init(0)
+}
+
+## Restart/next preserve the help setup; edge moves and redundant
+## pause/resume say so instead of failing silently.
+expect {
+    helped = update(init(5), 1, "Help")
+    edge = update(play(init(0), "wwwwww"), 1, "w")
+    running = play(init(0), "s")
+    paused = update(running, 1, "Pause")
+    update(helped, 1, "Restart").seed == 5 and update(helped, 1, "Restart").show_help
+    and update(helped, 1, "Next").seed == 6 and update(helped, 1, "Next").show_help
+    and edge.cy == 0 and edge.path == "wwwwwww"
+    and Str.contains(edge.event, "already at the edge")
+    and restore(snapshot(edge)) == edge
+    and Str.contains(update(running, 1, "Resume").event, "Not paused")
+    and snapshot(update(running, 1, "Resume")) == snapshot(running)
+    and Str.contains(update(paused, 1, "Pause").event, "Already paused")
+}
+
+## A city-fallen announcement does not hide a simultaneous DANGER warning.
+expect {
+    m = { ..play(init(0), "s"), event: "A city has fallen — 5 left!", warheads: [falling(5, 11)] }
+    Str.contains(view(m), "A city has fallen — 5 left!")
+    and Str.contains(view(m), "DANGER:")
 }

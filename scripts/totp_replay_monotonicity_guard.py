@@ -7,6 +7,7 @@ single-use time steps (accepted T strictly increasing, never <= the last
 accepted T), a bounded acceptance window, a per-account attempt bound
 that is actually enforced, and sane digit/period parameters.
 """
+
 import sys
 
 EXPECTED_MASK = 0x7FFFFFFF
@@ -36,8 +37,12 @@ def validate(record):
     if not limit or limit > MAX_ATTEMPTS_PER_WINDOW:
         findings.append("per-account rate limit missing or unbounded")
     attempts = record.get("attempts_in_window")
-    if limit and attempts is not None and attempts > limit \
-            and record.get("attempt_accepted"):
+    if (
+        limit
+        and attempts is not None
+        and attempts > limit
+        and record.get("attempt_accepted")
+    ):
         findings.append("attempt accepted past the per-account rate limit")
     if record.get("digits") not in (6, 8):
         findings.append("code digits not 6 or 8")

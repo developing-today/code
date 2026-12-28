@@ -137,7 +137,7 @@ mod world_dht_tests {
             // Non-public worlds must be refused without entering announced_worlds.
             prop_assert!(matches!(
                 announcer.register(&world_a, false),
-                Err(RegisterRefusal::NotPublic)
+                Err(RegisterRefusal::PrivateWorld(world)) if world == world_a
             ));
             prop_assert!(announcer.announced_infohashes().is_empty());
 

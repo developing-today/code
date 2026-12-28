@@ -8,6 +8,7 @@ revoked after cutover, and identity continuity (same enrolled
 identity, not a borrowed or fresh one) is preserved across rotation.
 Pure core; live enrollment stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -32,7 +33,11 @@ def validate(items) -> list:
         p = f"{r.identity}:"
         if r.days_to_expiry < 0 and not r.rotated:
             f.append(f"{p} credential expired without rotation")
-        if 0 <= r.days_to_expiry <= WARN_WINDOW_DAYS and not r.expiry_warned and not r.rotated:
+        if (
+            0 <= r.days_to_expiry <= WARN_WINDOW_DAYS
+            and not r.expiry_warned
+            and not r.rotated
+        ):
             f.append(f"{p} expiry within {WARN_WINDOW_DAYS}d must be warned")
         if r.rotated and not r.overlap_proven:
             f.append(f"{p} rotation requires overlap proof of the new credential")

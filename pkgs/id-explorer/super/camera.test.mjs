@@ -415,3 +415,9 @@ test('PBT oracle • random interior positions across all 7 rooms keep clamped c
   assert.ok(recStrict.y-recStrict.h/2>=2640,`Reception strict top clamp violated: ${recStrict.y-recStrict.h/2}`)
 })
 
+test('Backroom exterior wall clamp oracle • Arcade camera stops at x=-72 along the shrouded Backroom partition',()=>{
+  const openArcade=floor({catalog:[],read:(_k,d)=>d})
+  const c=cameraFrame(null,{x:-90,y:1800},openArcade,{dt:1/60,dpr:2,W:1024,H:720,insets:{top:0,bottom:0},zoom:1})
+  assert.ok(c.x+c.w/2<=-72,`Arcade camera bled past Backroom wall x=-72: ${c.x+c.w/2}`)
+})
+

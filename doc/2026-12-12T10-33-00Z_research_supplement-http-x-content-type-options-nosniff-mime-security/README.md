@@ -56,11 +56,11 @@ X-Content-Type-Options nosniff;` directives unless repeated via a shared
 3. **Serve Untrusted User Uploads From an Isolated Origin with
    `Content-Disposition: attachment`**: Combine origin isolation, explicit
    `Content-Type`, and `nosniff` for defense in depth.
-| Aspect | Behavior Under `X-Content-Type-Options: nosniff` | Operational Impact |
-| --- | --- | --- |
-| **Valid Directive** | Only `nosniff` is valid under WHATWG Fetch | Any typo or alternate token silently disables enforcement |
-| **`script` Destinations** | Blocks loading if `Content-Type` is not a valid JavaScript MIME type | Prevents `<script src="...">` from executing `text/plain` or JSON uploads |
-| **`style` Destinations** | Blocks loading if `Content-Type` is not `text/css` | Prevents `<link rel="stylesheet">` from parsing non-CSS endpoints |
-| **Browsing Contexts** | Prevents browsers from sniffing a missing or non-HTML `Content-Type` as `text/html` | Mitigates stored XSS on user-uploaded text/attachment endpoints |
-| **Image Destinations** | Intentionally excluded from strict `nosniff` blocking for legacy web compatibility | Do not rely on `nosniff` alone to validate untrusted image uploads |
-  X-Content-Type-Options nosniff;` directives unless repeated via a shared
+   | Aspect | Behavior Under `X-Content-Type-Options: nosniff` | Operational Impact |
+   | --- | --- | --- |
+   | **Valid Directive** | Only `nosniff` is valid under WHATWG Fetch | Any typo or alternate token silently disables enforcement |
+   | **`script` Destinations** | Blocks loading if `Content-Type` is not a valid JavaScript MIME type | Prevents `<script src="...">` from executing `text/plain` or JSON uploads |
+   | **`style` Destinations** | Blocks loading if `Content-Type` is not `text/css` | Prevents `<link rel="stylesheet">` from parsing non-CSS endpoints |
+   | **Browsing Contexts** | Prevents browsers from sniffing a missing or non-HTML `Content-Type` as `text/html` | Mitigates stored XSS on user-uploaded text/attachment endpoints |
+   | **Image Destinations** | Intentionally excluded from strict `nosniff` blocking for legacy web compatibility | Do not rely on `nosniff` alone to validate untrusted image uploads |
+   X-Content-Type-Options nosniff;` directives unless repeated via a shared

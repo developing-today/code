@@ -101,15 +101,22 @@ describe("Launchpad key material (#30921)", () => {
     expect(alice).toBe(await queryKey({ ...base, launchpadUser: ALICE }));
   });
 
-  it("leaves unscoped material byte-identical (schema 4)", () => {
+  it("leaves unscoped material byte-identical (schema 7)", () => {
     const material = keyMaterial({ q: "alpha", k: 10, ceiling: CEILING, context: CONTEXT, corpora: [] });
-    expect(JSON.parse(material).v).toBe(4);
+    expect(JSON.parse(material).v).toBe(7);
     expect(material).not.toContain("launchpad");
   });
 
   it("rejects a malformed user in key material", () => {
     expect(() =>
-      keyMaterial({ q: "alpha", k: 10, ceiling: "secret-bearing", context: CONTEXT, corpora: [], launchpadUser: "a/b" }),
+      keyMaterial({
+        q: "alpha",
+        k: 10,
+        ceiling: "secret-bearing",
+        context: CONTEXT,
+        corpora: [],
+        launchpadUser: "a/b",
+      }),
     ).toThrow();
   });
 });

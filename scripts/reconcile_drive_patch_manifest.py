@@ -115,9 +115,7 @@ def diagnose_manifest_schema(manifest: Any) -> list[str]:
         if "layout" not in manifest or layout is None:
             findings.append(f"layout missing (expected {EXPECTED_LAYOUT!r})")
         else:
-            findings.append(
-                f"layout should be {EXPECTED_LAYOUT!r}, got {layout!r}"
-            )
+            findings.append(f"layout should be {EXPECTED_LAYOUT!r}, got {layout!r}")
 
     return findings
 
@@ -132,9 +130,7 @@ def validate_manifest_state(
 
     status = manifest.get("status")
     if not isinstance(status, str) or status not in VALID_STATUSES:
-        errors.append(
-            f"status must be one of {sorted(VALID_STATUSES)}, got {status!r}"
-        )
+        errors.append(f"status must be one of {sorted(VALID_STATUSES)}, got {status!r}")
 
     immutable = manifest.get("immutable")
     if immutable is not True and not (allow_legacy_repair and immutable is None):
@@ -476,7 +472,9 @@ def plan_superseded_folders(raw_listing: Any) -> dict[str, Any]:
     }
 
 
-def format_superseded_plan_markdown(plan: dict[str, Any], *, sample_limit: int = 25) -> str:
+def format_superseded_plan_markdown(
+    plan: dict[str, Any], *, sample_limit: int = 25
+) -> str:
     """Render a deterministic Markdown summary of a `plan_superseded_folders` result."""
     s = plan["summary"]
     lines = [
@@ -511,9 +509,7 @@ def format_superseded_plan_markdown(plan: dict[str, Any], *, sample_limit: int =
             names = ", ".join(
                 f"`{f['name']}` (`{f['id']}`)" for f in item["max_version_folders"]
             )
-            lines.append(
-                f"- `{item['stem']}` (max `v{item['max_version']}`): {names}"
-            )
+            lines.append(f"- `{item['stem']}` (max `v{item['max_version']}`): {names}")
         lines.append("")
 
     sample = plan["candidates"][:sample_limit]
@@ -665,9 +661,7 @@ def main(argv: list[str] | None = None) -> int:
             or args.allow_legacy_repair
             or args.diagnose_schema
         ):
-            parser.error(
-                "--plan-superseded accepts only --plan-format and --out"
-            )
+            parser.error("--plan-superseded accepts only --plan-format and --out")
     elif args.mark_landed is not None:
         if not args.mark_landed.strip():
             parser.error("--mark-landed requires a non-empty manifest path")

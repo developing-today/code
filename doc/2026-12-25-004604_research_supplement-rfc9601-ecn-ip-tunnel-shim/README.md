@@ -1,7 +1,7 @@
 # Research Supplement: IETF RFC 9601 - Propagating Explicit Congestion Notification across IP Tunnel Headers Separated by a Shim
 
 - **Batch / Track**: `21513-b655` / Track I (`I865-I867`)
-- **Primary Source**: IETF RFC 9601, *Propagating Explicit Congestion Notification across IP Tunnel Headers Separated by a Shim* (Proposed Standard, B. Briscoe, August 2024; updates RFC 6040 and GRE RFC 2784 among other encapsulation specs; companion to BCP 89 / RFC 9599)
+- **Primary Source**: IETF RFC 9601, _Propagating Explicit Congestion Notification across IP Tunnel Headers Separated by a Shim_ (Proposed Standard, B. Briscoe, August 2024; updates RFC 6040 and GRE RFC 2784 among other encapsulation specs; companion to BCP 89 / RFC 9599)
 - **Canonical Reference**: `https://www.rfc-editor.org/info/rfc9601/`
 - **Programme References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 

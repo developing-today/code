@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Hosted five-leg freshness comparison for #15001 (slice of #14964).
+"""Hosted four-leg freshness comparison for #15001 (slice of #14964).
 
 The laptop-era freshness_probe.py judges copies against the HEAD of
 the laptop's local backup mirror. That reference point is exactly what
@@ -13,22 +13,21 @@ refs. Every leg is observed through a hosted surface only:
                      This leg defines truth; it is reported so a report
                      shows the exact heads every copy was judged against.
 - plain_mirror:      the `developing-today/<repo>-mirror` head, via gh api.
-- r2_bundles:        the newest content-addressed bundle object in R2
+- drive_bundles:        the newest content-addressed bundle object in Google Drive
                      (its name carries the head it captured; its ModTime
                      is the capture time), via rclone lsjson.
 - cloudflare_rehost: the HEAD in the rehost Worker's smart-HTTP
                      advertisement at git.security.cab.
-- d1_export:         the `_fleet_queue_backup_meta` row of the
-                     fleet-queue-backup D1 database (fleet-queue-backup's
-                     D1Client; credentials via environment only).
+
+Fleet queue Drive snapshots have a separate scheduled freshness workflow.
 
 Each leg carries an explicit SLO (SLO_HOURS). A per-repo leg result is
 one of:
 
 - fresh:   the copy provably matches the source head, or provably
            lags it by less than the leg's SLO (git legs); or its
-           timestamped proof is within the leg's SLO (r2_bundles,
-           d1_export; r2_bundles must also name the source head or a
+           timestamped proof is within the leg's SLO (drive_bundles,
+           which must also name the source head or a
            head that lags it by less than the SLO).
 
 Lag, not head equality, is the bar for a copy that is behind: a daily
@@ -57,7 +56,7 @@ read as fresh.
            bot-commit chain as first suspect (#18167), so divergence
            is never reported as mere staleness.
 - missing: no copy exists at all (no mirror repo, no bundle object,
-           no rehost advertisement, no export meta record).
+           no rehost advertisement).
 - failed:  the check itself could not run (transport/API error, an
            unusable proof record, a source head that could not be
            fetched). A failed check is never read as a fresh copy.
@@ -75,7 +74,7 @@ is fresh, 1 otherwise, 2 on usage error. Alerting (deduplicated
 GitHub issues) and missed-run watching are separate slices of #15001
 that consume this report; this module files nothing.
 
-Command line: [--bucket NAME] [--rehost-base URL] [--now ISO]
+Command line: [--drive-base PATH] [--rehost-base URL] [--now ISO]
 [--run-id ID]. Arguments are parsed strictly before any file or
 network access; anything unaccounted for is a usage error (exit 2,
 #3352). Credentials arrive via the environment only; this module
@@ -93,6 +92,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import bundle_drive_all
 import freshness_probe
 import freshness_readout
 from plain_mirror import FLEET_REPOS
@@ -100,21 +100,19 @@ from plain_mirror import FLEET_REPOS
 PROBE_ID = "hosted-freshness:v1"
 REPORT_VERSION = 1
 
-# Per-leg SLOs in hours. Daily publishers (mirror, R2, rehost, queue
-# export) on daily cadences: 26h absorbs schedule jitter and still
+# Per-leg SLOs in hours. Daily publishers (mirror, Drive, rehost)
+# on daily cadences: 26h absorbs schedule jitter and still
 # catches a fully missed day the same morning — the same reasoning as
 # the laptop probe's targets, restated per leg so each leg's tolerance
 # is explicit and independently tunable.
 SLO_HOURS = {
     "plain_mirror": 26,
-    "r2_bundles": 26,
+    "drive_bundles": 26,
     "cloudflare_rehost": 26,
-    "d1_export": 26,
 }
 
 GIT_LEGS = ("plain_mirror", "cloudflare_rehost")
-DEFAULT_R2_BUCKET = freshness_probe.DEFAULT_R2_BUCKET
-R2_PREFIX = freshness_probe.R2_PREFIX
+DEFAULT_DRIVE_BASE = bundle_drive_all.DEFAULT_BASE
 DEFAULT_REHOST_BASE = freshness_probe.DEFAULT_REHOST_BASE
 SUBPROCESS_TIMEOUT_SECONDS = 300
 REHOST_FETCH_TIMEOUT_SECONDS = 60
@@ -280,25 +278,6 @@ def judge_bundle_result(source_head, bundle, now, slo_hours, lag=None, lagged=Fa
     return result(FRESH, "newest bundle names the source head", **evidence)
 
 
-def judge_d1_meta(meta, now, slo_hours):
-    if meta is None:
-        return result(MISSING, "D1 copy has no export meta record")
-    raw = meta.get("exported_at")
-    when = freshness_readout.parse_time(raw, "D1 meta exported_at") if raw else None
-    if when is None:
-        return result(FAILED, f"D1 export meta has no usable exported_at: {raw!r}")
-    if when > now + timedelta(minutes=5):
-        return result(FAILED, f"D1 export meta exported_at is in the future: {raw}")
-    age = now - when
-    if age > timedelta(hours=slo_hours):
-        return result(
-            STALE,
-            f"last verified export at {raw} is {age} old, beyond the {slo_hours}h SLO",
-            exported_at=raw,
-        )
-    return result(FRESH, f"last verified export at {raw}", exported_at=raw)
-
-
 def rollup(statuses):
     """Leg status across the inventory; see the module docstring."""
     statuses = list(statuses)
@@ -360,7 +339,7 @@ def newest_bundle(entries):
     """(head, modtime) of the newest valid bundle in an rclone listing."""
     best = None
     for entry in entries:
-        if entry.get("IsDir"):
+        if entry.get("IsDir") or entry.get("Size") == 0:
             continue
         head = freshness_probe.parse_bundle_head(entry.get("Name", ""))
         if head is None:
@@ -373,9 +352,10 @@ def newest_bundle(entries):
     return best
 
 
-def fetch_bundle(repo, bucket):
+def fetch_bundle(repo, drive_base):
     owner, name = repo.split("/")
-    listing = _run(["rclone", "lsjson", f"r2bak:{bucket}/{R2_PREFIX}/{owner}/{name}/"])
+    remote = f"gdrive:{drive_base}/github-backup/cold-bundles/{owner}/{name}/"
+    listing = _run(["rclone", "lsjson", "--files-only", remote])
     return newest_bundle(json.loads(listing))
 
 
@@ -477,14 +457,13 @@ def fetch_lag(repo, copy_head, source_head):
     return {"relation": relation, "behind_by": behind_by, "moved_past_at": moved}
 
 
-def real_fetchers(bucket, rehost_base):
+def real_fetchers(drive_base, rehost_base):
     return {
         "lag": fetch_lag,
         "source_head": fetch_source_head,
         "mirror_head": fetch_mirror_head,
-        "bundle": lambda repo: fetch_bundle(repo, bucket),
+        "bundle": lambda repo: fetch_bundle(repo, drive_base),
         "rehost_head": lambda repo: fetch_rehost_head(repo, rehost_base),
-        "d1_meta": freshness_probe.fetch_d1_meta,
     }
 
 
@@ -512,7 +491,7 @@ def lag_lookup(repo, source_head, fetchers):
 def evaluate_repo(repo, fetchers, now=None):
     """Per-leg results for one repo; fetcher errors become FAILED.
 
-    Returns (source_head, legs). The r2_bundles entry is deferred as
+    Returns (source_head, legs). The drive_bundles entry is deferred as
     ("bundle", value, lag, lagged) because judging it needs `now` and
     the leg SLO; evaluate() resolves it. A source failure fails every copy leg for
     the repo: without the source head there is nothing to judge a
@@ -523,7 +502,9 @@ def evaluate_repo(repo, fetchers, now=None):
         source_head = fetchers["source_head"](repo)
     except Exception as exc:
         detail = f"source head unavailable: {exc}"
-        return None, {leg: result(FAILED, detail) for leg in (*GIT_LEGS, "r2_bundles")}
+        return None, {
+            leg: result(FAILED, detail) for leg in (*GIT_LEGS, "drive_bundles")
+        }
     legs = {}
     lag = lag_lookup(repo, source_head, fetchers) if now is not None else None
     for leg, key in (
@@ -544,11 +525,11 @@ def evaluate_repo(repo, fetchers, now=None):
     try:
         bundle = fetchers["bundle"](repo)
         if lag is not None and bundle is not None and bundle[0] != source_head:
-            legs["r2_bundles"] = ("bundle", bundle, lag(bundle[0]), True)
+            legs["drive_bundles"] = ("bundle", bundle, lag(bundle[0]), True)
         else:
-            legs["r2_bundles"] = ("bundle", bundle, None, False)
+            legs["drive_bundles"] = ("bundle", bundle, None, False)
     except Exception as exc:
-        legs["r2_bundles"] = result(FAILED, f"check could not run: {exc}")
+        legs["drive_bundles"] = result(FAILED, f"check could not run: {exc}")
     return source_head, legs
 
 
@@ -559,11 +540,11 @@ def evaluate(repos, fetchers, now):
     for repo in repos:
         source_head, legs = evaluate_repo(repo, fetchers, now)
         source_heads[repo] = source_head
-        bundle_entry = legs.get("r2_bundles")
+        bundle_entry = legs.get("drive_bundles")
         if isinstance(bundle_entry, tuple):
             _, bundle, bundle_lag, lagged = bundle_entry
-            legs["r2_bundles"] = judge_bundle_result(
-                source_head, bundle, now, SLO_HOURS["r2_bundles"], bundle_lag, lagged
+            legs["drive_bundles"] = judge_bundle_result(
+                source_head, bundle, now, SLO_HOURS["drive_bundles"], bundle_lag, lagged
             )
         per_repo[repo] = legs
 
@@ -580,24 +561,12 @@ def evaluate(repos, fetchers, now):
             },
         }
     }
-    for leg in (*GIT_LEGS, "r2_bundles"):
+    for leg in (*GIT_LEGS, "drive_bundles"):
         legs_report[leg] = {
             "slo_hours": SLO_HOURS[leg],
             "status": rollup(per_repo[repo][leg]["status"] for repo in repos),
             "repos": {repo: per_repo[repo][leg] for repo in repos},
         }
-    try:
-        d1 = judge_d1_meta(fetchers["d1_meta"](), now, SLO_HOURS["d1_export"])
-    except Exception as exc:
-        d1 = result(FAILED, f"check could not run: {exc}")
-    legs_report["d1_export"] = {
-        "slo_hours": SLO_HOURS["d1_export"],
-        "status": d1["status"],
-        "detail": d1["detail"],
-        "repos": {},
-    }
-    if "exported_at" in d1:
-        legs_report["d1_export"]["exported_at"] = d1["exported_at"]
     return legs_report
 
 
@@ -621,9 +590,9 @@ def build_report(repos, fetchers, now, run_id):
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="hosted_freshness.py",
-        description="Hosted five-leg backup freshness comparison (#15001).",
+        description="Hosted four-leg backup freshness comparison (#15001).",
     )
-    parser.add_argument("--bucket", default=DEFAULT_R2_BUCKET)
+    parser.add_argument("--drive-base", default=DEFAULT_DRIVE_BASE)
     parser.add_argument("--rehost-base", default=DEFAULT_REHOST_BASE)
     parser.add_argument("--now", default=None, help="ISO 8601 override (tests)")
     parser.add_argument(
@@ -644,7 +613,7 @@ def main(argv=None):
     else:
         now = datetime.now(timezone.utc)
     run_id = args.run_id or os.environ.get("GITHUB_RUN_ID") or "local"
-    fetchers = real_fetchers(args.bucket, args.rehost_base.rstrip("/"))
+    fetchers = real_fetchers(args.drive_base, args.rehost_base.rstrip("/"))
     report = build_report(FLEET_REPOS, fetchers, now, run_id)
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0 if report["verdict"] == FRESH else 1

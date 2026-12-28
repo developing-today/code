@@ -36,4 +36,4 @@ This supplement synthesizes [Dremel: Interactive Analysis of Web-Scale Datasets 
 
 - [Dremel: Interactive Analysis of Web-Scale Datasets (VLDB 2010 PDF)](https://research.google.com/pubs/archive/36632.pdf)
 - [Dremel: Interactive Analysis of Web-Scale Datasets (CACM Research Highlights PDF)](https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/37217.pdf)
-- **Selective projection via FSM**: To reconstruct records (or a projected subset of columns) from independent column stripes, Dremel compiles a **Finite-State Machine (FSM)** whose states are field readers and whose transitions `(f, l) -> n` are labeled by the *next* repetition level `l`.
+- **Selective projection via FSM**: To reconstruct records (or a projected subset of columns) from independent column stripes, Dremel compiles a **Finite-State Machine (FSM)** whose states are field readers and whose transitions `(f, l) -> n` are labeled by the _next_ repetition level `l`.

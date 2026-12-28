@@ -1,3 +1,9 @@
+//! ABI boundary note: pure Rust unit test for `id_core::migration_control`
+//! `MigrationRecord` serde round-trip, fencing tokens, and idempotency.
+//! Exports no FFI symbols or Roc host shims; host ABI contracts live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`.
+
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::migration_control::{

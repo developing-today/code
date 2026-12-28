@@ -41,9 +41,9 @@ When method lookup is ambiguous or autoderef targets the wrong layer (for exampl
 - **Inherent / Smart Pointer Disambiguation**: `Arc::clone(&ptr)` instead of `ptr.clone()` to avoid accidentally calling `T::clone`.
 - **Trait Disambiguation**: `<Type as Trait>::method(&value)` to select a specific trait implementation when multiple in-scope traits share a method name.
 - **Trait Object Inherent Shadowing**: Avoid defining inherent methods on `dyn Trait` with the same name as a method on `Trait`, because disambiguating syntax invokes the trait method rather than the inherent method.
-| Search Priority | Lookup Scope | Tie-Breaking / Error Rule |
-| --- | --- | --- |
-| 1. Inherent methods | Methods implemented directly on `C` (`impl C { ... }`) | Inherent methods always win over trait methods at the same candidate step. |
-| 2. Trait bounds (for type parameters) | If `C` is a generic type parameter, methods from its trait bounds are searched first | Prevents outer in-scope traits from shadowing explicit generic bounds. |
-| 3. Visible traits in scope | Any visible trait implemented for `C` | Multiple matching traits at the same candidate step produce an ambiguity compile error. |
-- Once the compiler picks the first matching candidate method, it *then* checks whether borrowing `&mut`, moving out of a shared reference, or calling an `unsafe` method is legal.
+  | Search Priority | Lookup Scope | Tie-Breaking / Error Rule |
+  | --- | --- | --- |
+  | 1. Inherent methods | Methods implemented directly on `C` (`impl C { ... }`) | Inherent methods always win over trait methods at the same candidate step. |
+  | 2. Trait bounds (for type parameters) | If `C` is a generic type parameter, methods from its trait bounds are searched first | Prevents outer in-scope traits from shadowing explicit generic bounds. |
+  | 3. Visible traits in scope | Any visible trait implemented for `C` | Multiple matching traits at the same candidate step produce an ambiguity compile error. |
+- Once the compiler picks the first matching candidate method, it _then_ checks whether borrowing `&mut`, moving out of a shared reference, or calling an `unsafe` method is legal.

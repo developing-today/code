@@ -38,8 +38,8 @@ This supplement synthesizes the Rust 2024 Edition soundness transition marking `
 
 - [Newly `unsafe` Functions -- The Rust 2024 Edition Guide](https://doc.rust-lang.org/edition-guide/rust-2024/newly-unsafe-functions.html)
 - [Rust Release Notes -- Rust Documentation](https://doc.rust-lang.org/releases.html)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Silent UB in parallel `cargo test` runs mutating env vars | Calling `unsafe { std::env::set_var(...) }` inside multi-threaded unit tests | Pass environment overrides to child processes via `Command::env()` / `Command::env_remove()` instead of mutating the test runner's process environment |
-| Blindly wrapping `set_var` in `unsafe {}` during 2024 migration | Treating the Edition 2024 compiler error as mechanical boilerplate without auditing thread state | Mutate process environment only at startup before spawning any threads (or thread pools/async runtimes), or eliminate global env mutation entirely |
-| Deadlock in forked child via `before_exec` / `pre_exec` | Allocating memory or logging inside a post-fork closure while another thread held a heap/stdio mutex | Restrict `pre_exec` closures strictly to async-signal-safe syscalls (e.g., `dup2`, `setsid`, `setrlimit`) |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Silent UB in parallel `cargo test` runs mutating env vars | Calling `unsafe { std::env::set_var(...) }` inside multi-threaded unit tests | Pass environment overrides to child processes via `Command::env()` / `Command::env_remove()` instead of mutating the test runner's process environment |
+  | Blindly wrapping `set_var` in `unsafe {}` during 2024 migration | Treating the Edition 2024 compiler error as mechanical boilerplate without auditing thread state | Mutate process environment only at startup before spawning any threads (or thread pools/async runtimes), or eliminate global env mutation entirely |
+  | Deadlock in forked child via `before_exec` / `pre_exec` | Allocating memory or logging inside a post-fork closure while another thread held a heap/stdio mutex | Restrict `pre_exec` closures strictly to async-signal-safe syscalls (e.g., `dup2`, `setsid`, `setrlimit`) |

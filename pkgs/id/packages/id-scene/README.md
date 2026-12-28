@@ -1,6 +1,6 @@
 # id-scene
 
-Portable integer geometry, tile addressing, simulation timing and sprite playback.
+Portable integer geometry, tile addressing, simulation timing, sprite playback and deterministic easing.
 All inputs are values. The host supplies elapsed time, surface dimensions and
 pointer positions. No renderer, clock or input device is required.
 
@@ -26,15 +26,19 @@ pick_tile = |pixel| match Viewport.fit({ width: 8, height: 6 }, { width: 640, he
 }
 ```
 
-| Module      | Contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Viewport`  | Fit a logical canvas into the surface using the largest whole-number scale (`fit`, `project`, `pick`, `bounds`, `contains_pixel`, `cell_rect`, `has_letterbox`, `clamp_pixel`) or fractional scaling (`contain`, `pick_contained`, `project_contained`, `contain_bounds`, `contains_contained_pixel`, `has_contain_letterbox`). Ignore margin clicks. Downscaling in `fit` returns `TooSmall`; `bounds` / `contain_bounds` return `Overflow` on `U64` overflow; `clamp_pixel` returns `EmptyCanvas` on a zero-sized canvas.            |
-| `Camera`    | Call `follow(extent, window, target)` on each axis. Intervals are half-open. Use `tiles` to bound draw loops, `clip` to intersect dirty regions, `pad` / `shift` / `union` to adjust or combine spans, `width` / `is_empty` / `center` / `contains` / `overlaps` / `clamp_point` (`EmptySpan`) for span checks, and `to_local` / `from_local` (returning `Invisible` outside the span) to rebase coordinates.                                                                                                                          |
-| `Grid`      | Coordinates start at the top left, increasing right and down. `cell_count`, `contains`, `is_on_edge`, `clamp` (`Empty`), `at`, and `index` validate and map row-major offsets; `opposite`, `turn_right`, and `turn_left` rotate cardinal directions. `neighbors`, `step`, `step_by`, `advance_axis`, `cardinal_distance`, `axis_distance`, `step_toward`, `toward_positive`, `obstacle_distance`, `obstacle_route`, and `obstacle_layer` cover movement, distance, and budgeted BFS pathing on `Stop` or `Wrap` edges.                 |
-| `StepClock` | Call `advance(period, budget, carry, elapsed)` or cursor-based `start_at` / `observe` for stateless steps (`has_dropped`, `due_ticks`), or `create(now, period, budget)` + `pause` / `resume` / `step_next_tick` / `advance_play` / `is_paused` / `is_playing` / `next_tick_assisted` / `last_mode_label` / `total_ticks` / `play_ticks` / `time_until_next_tick` / `elapsed_since` (`TimeWentBackwards`) / `with_period` (`ZeroPeriod`) / `with_budget` / `encode_json` / `decode_json` for pause-aware play vs single-step sessions. |
-| `Animation` | `sample(frames, duration, mode, elapsed)` and variable-duration `sample_timed(durations, mode, elapsed)` use total elapsed time from the start of the clip (`total_duration`, `timed_total`, `frame_remaining`, `timed_frame_remaining`, `is_finished`, `cycle_count`, `progress_thousandths`). Frames are zero-based. Ping-pong playback visits each endpoint once per reversal.                                                                                                                                                      |
+| Module       | Contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Viewport`   | Fit a logical canvas into the surface using the largest whole-number scale (`fit`, `project`, `pick`, `bounds`, `contains_pixel`, `cell_rect`, `has_letterbox`, `clamp_pixel`) or fractional scaling (`contain`, `pick_contained`, `project_contained`, `contain_bounds`, `contains_contained_pixel`, `has_contain_letterbox`). Ignore margin clicks. Downscaling in `fit` returns `TooSmall`; `bounds` / `contain_bounds` return `Overflow` on `U64` overflow; `clamp_pixel` returns `EmptyCanvas` on a zero-sized canvas.            |
+| `Camera`     | Call `follow(extent, window, target)` on each axis. Intervals are half-open. Use `tiles` to bound draw loops, `clip` to intersect dirty regions, `pad` / `shift` / `union` to adjust or combine spans, `width` / `is_empty` / `center` / `contains` / `overlaps` / `clamp_point` (`EmptySpan`) for span checks, and `to_local` / `from_local` (returning `Invisible` outside the span) to rebase coordinates.                                                                                                                          |
+| `Grid`       | Coordinates start at the top left, increasing right and down. `cell_count`, `contains`, `is_on_edge`, `clamp` (`Empty`), `at`, and `index` validate and map row-major offsets; `opposite`, `turn_right`, and `turn_left` rotate cardinal directions. `neighbors`, `step`, `step_by`, `advance_axis`, `cardinal_distance`, `axis_distance`, `step_toward`, `toward_positive`, `obstacle_distance`, `obstacle_route`, and `obstacle_layer` cover movement, distance, and budgeted BFS pathing on `Stop` or `Wrap` edges.                 |
+| `StepClock`  | Call `advance(period, budget, carry, elapsed)` or cursor-based `start_at` / `observe` for stateless steps (`has_dropped`, `due_ticks`), or `create(now, period, budget)` + `pause` / `resume` / `step_next_tick` / `advance_play` / `is_paused` / `is_playing` / `next_tick_assisted` / `last_mode_label` / `total_ticks` / `play_ticks` / `time_until_next_tick` / `elapsed_since` (`TimeWentBackwards`) / `with_period` (`ZeroPeriod`) / `with_budget` / `encode_json` / `decode_json` for pause-aware play vs single-step sessions. |
+| `Animation`  | `sample(frames, duration, mode, elapsed)` and variable-duration `sample_timed(durations, mode, elapsed)` use total elapsed time from the start of the clip (`total_duration`, `timed_total`, `frame_remaining`, `timed_frame_remaining`, `is_finished`, `cycle_count`, `progress_thousandths`). Frames are zero-based. Ping-pong playback visits each endpoint once per reversal.                                                                                                                                                      |
+| `SpringEase` | Deterministic fixed-point milli-unit (`0..1000`, `scale = 1000`) easing and linear stepping (`clamp_t`, `linear`, `ease_in_quad`, `ease_out_quad`, `ease_in_out_quad`, `smoothstep`, `lerp_i64`, `step_towards`, `is_settled`).                                                                                                                                                                                                                                                                                                        |
+| `SpringEase` | Fixed-point milli-unit easing (`linear`, quadratic in/out/in-out, `smoothstep`), signed interpolation (`lerp_i64`), bounded stepping (`step_towards`), and settled-distance checks (`is_settled`). Easing inputs clamp to `0..1000`; `1000` represents one.                                                                                                                                                                                                                                                                            |
 
-All quantities use U64. Durations and elapsed values must share a unit.
+Geometry, frame timing and easing progress use U64. `SpringEase.lerp_i64`
+and `SpringEase.step_towards` use signed I64 endpoints. Durations and elapsed
+values must share a unit.
 For deterministic replay, record the accepted simulation steps or drive playback
 from a shared tick sequence. Rendering frequency remains a host choice.
 
@@ -43,8 +47,9 @@ from a shared tick sequence. Rendering frequency remains a host choice.
 - **`Viewport`**: `Size`, `Point`, `Fit`, `Rect`, `Contain`.
 - **`Camera`**: `Span`.
 - **`Grid`**: `Board`, `Cell`, `Direction`, `Edges`, `Route`, `RouteVisit`.
-- **`StepClock`**: `Batch`, `StepMode`, `ClockState`, `Cursor`, `Observation`.
+- **`StepClock`**: `Batch`, `StepMode`, `ClockState`, `Cursor`, `Observation` (inspection helpers include `is_assisted` and `remaining_to_next_tick`).
 - **`Animation`**: `Mode`, `Sample`, `TimedMode`.
+- **`SpringEase`**: value-only fixed-point easing and signed integer interpolation module (`scale` and functions; no extra nominal types).
 
 Run `roc test packages/id-scene/tests/package.roc` from `pkgs/id` with the
 repository compiler on the remote runner.
@@ -56,3 +61,8 @@ TooSmall instead. Pointer picking excludes letterbox margins and maps to
 the first logical cell covered by each pixel, so some cells are not
 individually selectable when the display is smaller than the canvas.
 Each extent is bounded to U32 (larger values return `ExtentTooLarge`); use `Viewport.pick_contained` to map pixels on a `Contain` result. Existing whole-number scaling is unchanged.
+
+## Package export boundary and test entry list
+
+- **Exposed package modules (`package.roc`)**: `package [Viewport, Camera, Grid, StepClock, Animation, SpringEase] { foundation: "../id-foundation/package.roc" }` (`StepClock.roc` imports `foundation.Ascii`; all other five modules have zero imports).
+- [Consumer tests](tests/package.roc) include `CameraEase0110z`, `SceneClock2009z` and `ViewportParity0400z`.

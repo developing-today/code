@@ -489,7 +489,6 @@ pub fn rotate_root_set(
     create_root_set_at(&create, out_dir, Some(old.manifest.bundle_id.clone()))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,6 +6,7 @@ artifacts must be bound to the exact run and head, retained long
 enough to triage, and not expire untriaged. Expired or unbound
 artifacts turn a real failure into an anecdote.
 """
+
 from __future__ import annotations
 
 import re
@@ -14,9 +15,12 @@ import sys
 _HEX = re.compile(r"^[0-9a-f]{7,40}$")
 
 
-def validate_retention(run: dict, artifacts: list,
-                       min_retention_days: int = 7,
-                       max_retention_days: int = 90) -> list[str]:
+def validate_retention(
+    run: dict,
+    artifacts: list,
+    min_retention_days: int = 7,
+    max_retention_days: int = 90,
+) -> list[str]:
     errors: list[str] = []
     run_id = run.get("run_id")
     head = run.get("head_sha") or ""
@@ -45,39 +49,57 @@ def validate_retention(run: dict, artifacts: list,
         if not isinstance(days, int) or days < min_retention_days:
             errors.append(
                 f"artifact {name!r} retention {days!r} below "
-                f"{min_retention_days}d triage floor")
+                f"{min_retention_days}d triage floor"
+            )
         elif days > max_retention_days:
             errors.append(
-                f"artifact {name!r} retention {days}d over "
-                f"{max_retention_days}d bound")
+                f"artifact {name!r} retention {days}d over {max_retention_days}d bound"
+            )
         left = art.get("days_until_expiry")
         if isinstance(left, (int, float)) and left < 0:
             errors.append(f"artifact {name!r} already expired")
-        elif (failed and not run.get("triaged")
-              and isinstance(left, (int, float)) and left < 2):
-            errors.append(
-                f"artifact {name!r} expires in {left}d before triage")
+        elif (
+            failed
+            and not run.get("triaged")
+            and isinstance(left, (int, float))
+            and left < 2
+        ):
+            errors.append(f"artifact {name!r} expires in {left}d before triage")
     if failed and artifacts:
         if "log" not in kinds:
             errors.append("failed nightly retained no log artifact")
         if not kinds & {"trace", "screenshot"}:
-            errors.append(
-                "failed nightly retained no trace/screenshot artifact")
+            errors.append("failed nightly retained no trace/screenshot artifact")
     return errors
 
 
 def main() -> int:
-    run = {"run_id": 51609089593, "head_sha": "a" * 40,
-           "conclusion": "failure", "triaged": True}
-    arts = [{"name": "logs", "kind": "log", "run_id": 51609089593,
-             "head_sha": "a" * 40, "retention_days": 14,
-             "days_until_expiry": 13},
-            {"name": "trace", "kind": "trace", "run_id": 51609089593,
-             "head_sha": "a" * 40, "retention_days": 14,
-             "days_until_expiry": 13}]
+    run = {
+        "run_id": 51609089593,
+        "head_sha": "a" * 40,
+        "conclusion": "failure",
+        "triaged": True,
+    }
+    arts = [
+        {
+            "name": "logs",
+            "kind": "log",
+            "run_id": 51609089593,
+            "head_sha": "a" * 40,
+            "retention_days": 14,
+            "days_until_expiry": 13,
+        },
+        {
+            "name": "trace",
+            "kind": "trace",
+            "run_id": 51609089593,
+            "head_sha": "a" * 40,
+            "retention_days": 14,
+            "days_until_expiry": 13,
+        },
+    ]
     errs = validate_retention(run, arts)
-    print("id_e2e_nightly_artifact_retention_guard self-check:",
-          errs or "ok")
+    print("id_e2e_nightly_artifact_retention_guard self-check:", errs or "ok")
     return 1 if errs else 0
 
 

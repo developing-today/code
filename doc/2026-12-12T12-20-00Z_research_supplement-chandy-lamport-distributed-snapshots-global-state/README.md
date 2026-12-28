@@ -64,9 +64,9 @@ Primary references:
 3. **Require Strongly Connected Graph Coverage**: Verify every process is
    reachable along directed channels from the initiator so no partition stalls
    snapshot completion indefinitely.
-| Component / Rule | Protocol Behavior | Invariant Guaranteed |
-| --- | --- | --- |
-| **System Model** | Finite set of processes connected by directed, reliable, FIFO, finite-delay channels; no global clock | Ensures markers partition every channel's message stream into pre-snapshot and post-snapshot messages |
-| **Marker-Sending Rule** | Immediately after process `p` records its local state (before sending any further application messages), `p` sends one `marker` on every outgoing channel | Prevents any post-snapshot message from arriving before the marker on a FIFO channel |
-| **Marker-Receiving Rule (First Marker)** | If process `q` has not recorded its state upon receiving a marker on channel `c`, `q` records its local state, records channel `c`'s state as empty, and follows the marker-sending rule | Initiates local capture lazily and guarantees zero causal inversions across the cut |
-| **Marker-Receiving Rule (Subsequent Markers)** | If `q` already recorded its state, `q` records channel `c`'s state as the ordered sequence of messages received on `c` after `q` recorded its state and before the marker arrived | Captures all in-transit messages so conservation properties (e.g., total tokens/funds) hold |
+   | Component / Rule | Protocol Behavior | Invariant Guaranteed |
+   | --- | --- | --- |
+   | **System Model** | Finite set of processes connected by directed, reliable, FIFO, finite-delay channels; no global clock | Ensures markers partition every channel's message stream into pre-snapshot and post-snapshot messages |
+   | **Marker-Sending Rule** | Immediately after process `p` records its local state (before sending any further application messages), `p` sends one `marker` on every outgoing channel | Prevents any post-snapshot message from arriving before the marker on a FIFO channel |
+   | **Marker-Receiving Rule (First Marker)** | If process `q` has not recorded its state upon receiving a marker on channel `c`, `q` records its local state, records channel `c`'s state as empty, and follows the marker-sending rule | Initiates local capture lazily and guarantees zero causal inversions across the cut |
+   | **Marker-Receiving Rule (Subsequent Markers)** | If `q` already recorded its state, `q` records channel `c`'s state as the ordered sequence of messages received on `c` after `q` recorded its state and before the marker arrived | Captures all in-transit messages so conservation properties (e.g., total tokens/funds) hold |

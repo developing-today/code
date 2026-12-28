@@ -14,8 +14,8 @@ use id_sync::profile_negotiation::{
     ProfileSession, QosTier, SessionRole, SyncState, WireProfile, validate_room_id,
 };
 use id_sync::rich_profile::{
-    InterpolationCadence, MAX_EXTRAPOLATION_MS, MAX_JITTER_BUFFER_FRAMES, RICH_MAX_HZ,
-    RICH_MIN_HZ, RichReplicaEnvelope,
+    InterpolationCadence, MAX_EXTRAPOLATION_MS, MAX_JITTER_BUFFER_FRAMES, RICH_MAX_HZ, RICH_MIN_HZ,
+    RichReplicaEnvelope,
 };
 use id_sync::server_profile::{
     BackpressureCredit, ChunkReassembler, FlowController, GpuCommitLedger, ReassemblerLimits,

@@ -138,7 +138,7 @@ Build with `bash apps/loomdeep/realm/build.sh` in the same toolchain as the othe
 
 ## Classic game · first shift
 
-Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition. Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.
+Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition (mode/T before day 1 switches to the 48-day arena duel). Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.
 
 Try **Build**, **Keep** and **Raid** to change strategy. Send a whole 12-character program in the command field to replace your plan. For example, try `FMFMBJMGFMPJ`. Read it as two six-cell loops.
 
@@ -166,24 +166,26 @@ Both halls fetch instructions from the same pre-day memory. Each worker acts for
 | N    | Wait one day and advance normally                                                             |
 | .    | A damaged slot costs 2 HP to execute. Only live memory can contain it                         |
 
-**Works** uses `FMVMBJMGFMPJ`. One farm slot becomes a construction order for permanent projects. Each costs 10 food and 10 ore. At floor 6 a cellar doubles winter harvests. At floor 18 a mill raises ore per mine to 4. At floor 36 pillars absorb one point of every quake. A V that runs before the supplies or depth are available does nothing. Use a mining loop to stockpile ore if construction consumes it too quickly.
+**Works** is installed by the paid `hint` command (below). One farm slot becomes a construction order for permanent projects. Each costs 10 food and 10 ore. At floor 6 a cellar doubles winter harvests. At floor 18 a mill raises ore per mine to 4. At floor 36 pillars absorb one point of every quake. A V that runs before the supplies or depth are available does nothing. Use a mining loop to stockpile ore if construction consumes it too quickly.
 
 Food and ore cap at 48 each. The maximum health is 20. Every even day each worker eats one food. Missing meals cost 2 HP each. Each 12-day season ends with a quake for 2 HP, rising to 5 at winter's end. The two halls settle damage together. Simultaneous collapse is a draw.
 
-**Arena** ends at collapse or after 48 days. Each floor scores 10 points, each HP 2 and each food or ore 1. **Expedition** keeps your supplies and live code through successive years. In solo play new rivals replace fallen ones, cycling through three programs. In a duel the surviving hall wins. Expeditions have a safety limit of 10,000 years, then score like an arena. The simulation advances on explicit orders and subscribed ticks. It does not accrue time while the browser is closed.
+**Arena** ends at collapse or after 48 days. Each floor scores 10 points, each HP 2 and each food or ore 1. **Expedition** keeps your supplies and live code through successive years; in solo play new rivals replace fallen ones, and you win by downing three rivals or completing all three works. In a duel the surviving hall wins. Expeditions end at day 480 (ten years), then score like an arena. A finished match shows a grade (S/A/B/C/D, F for a loss); `next` after a win raises the level, so the next rival starts with more HP and stock, while a loss retries at the same level. Seeds 0-2 are the three original rivals; higher seeds rotate the rival program. The simulation advances on explicit orders and subscribed ticks. It does not accrue time while the browser is closed.
 
 ## Commands
 
-| Key           | Action                                                                            |
-| ------------- | --------------------------------------------------------------------------------- |
-| x / z         | Step one day / advance up to 12 days                                              |
-| r / c         | Run until spring / stop or retract a pending order                                |
-| t             | Switch arena and expedition before the first day and before a second player joins |
-| p             | Claim a seat before the first day                                                 |
-| a / d         | Move the editor left / right                                                      |
-| w / s         | Cycle the selected instruction forward / backward                                 |
-| b / f / h / g | Install Build / Keep / Raid / Works                                               |
-| reset         | Start over in solo play or after a duel                                           |
+| Key           | Action                                                                                                   |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| x / z         | Step one day / advance up to 12 days                                                                     |
+| r / c         | Run until spring / stop or retract a pending order                                                       |
+| t             | Switch arena and expedition before the first day and before a second player joins                        |
+| p             | Claim a seat before the first day                                                                        |
+| a / d         | Move the editor left / right                                                                             |
+| w / s         | Cycle the selected instruction forward / backward                                                        |
+| b / f / h / g | Install Build / Keep / Raid / Works                                                                      |
+| hint          | Solo only: install the Works plan, at most twice per campaign, -25 score each (debt survives reset/next) |
+| next          | Next rival seed (solo, or after a duel); harder after a win, same level after a loss                     |
+| reset         | Replay the same seed/mode/level in solo play or after a duel                                             |
 
 Hotseat play uses the browser's player selector. Choose the mode first. Select P1 and press **Join**, then select P2 and press **Join**. Each player edits their own plan and chooses Day, +12 or Run. The shorter request wins. The first order locks that player's editor until the other side commits or the first retracts. Either player can stop a running clock. Programs and pending orders are visible to both sides.
 
@@ -197,13 +199,24 @@ The line host accepts one command per line. Use x or z to advance manually and s
 
 For network play, host `apps/loomdeep/program/loomdeep.wasm` as an [ID World](../../book/reference/cli-worlds.md) with the players and time.tick capabilities. Give each participant a separate player invitation. Use the same invitation to reconnect to a reserved seat. Send game input through the world input channel. In the join CLI, `/input 70` is p and `/input 78` is x. The public Launchpad player is local. A shared world supplies the ordering and participant IDs for remote play.
 
-## Manifest & Platforms
+## Host ABI & Platform Contracts
 
-- **Manifest:** `pkgs/id/apps/loomdeep/app.toml` (`id = "loomdeep"`, `version = "0.1.0"`, `route = "/loomdeep"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/loomdeep-web.wasm"`)
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]` (`game/Game.roc` `wants` subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (19 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9)
+Declared in `pkgs/id/apps/loomdeep/app.toml` and verified against `game/Game.roc` and the host adapters (see the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "loomdeep"`, `name = "Loomdeep"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/loomdeep"`), `wasm_bundle = "web/loomdeep-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]`, matching `wants` at `game/Game.roc:533` (subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled; 26 inline `expect` tests in `game/Game.roc`, plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9) — 57 `expect` checks total).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }`.
+
+Build and test commands (from repository root):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/loomdeep/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/loomdeep/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/loomdeep/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/loomdeep/stdio/build.sh
+```
 
 ## Arcade controls (core game)
 
-Plain words, arrows and capitals canonicalise to the single-letter orders (`day`/`X`, `season`/`Z`, `run`/`R`, `stop`/`pause`, `left`/`right`/`up`/`down`, plan names `builder`/`keeper`/`raider`/`architect`, `hint` installs the architect plan). The view shows live Moss/Iris scores, the goal, DANGER warnings (low HP/food, quake tomorrow) and button rows `[< a] [> d] [^ w] [v s] [Day x] [Season z]` / `[Run r] [Stop c] [Mode t] [Hint hint] [Next next] [Reset reset]`. `next` starts the next rival seed (solo, or after a versus result).
+Commands are case- and bracket-insensitive (`[Day]`, `DAY` and `day` are the same; a 12-letter plan may be typed in either case), and extra words are refused with a `NOTICE` explaining why - nothing is silently ignored, and every refusal (locked mode/join/editor, hint cap, game over, malformed save) says so. The view shows a `GOAL` line, live Moss/Iris scores (Moss net of hint debt), DANGER warnings (low HP/food, quake tomorrow), the grade on completion, and a state-aware `Buttons:` row whose labels are exactly the commands that work when typed (for example `Buttons: day | season | run | left | right | up | down | builder | keeper | raider | hint | mode | join | next | reset` at the start of a solo game; only `next | reset` once the match is over). `reset` and `next` preserve mode, level and hint debt.

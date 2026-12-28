@@ -50,8 +50,8 @@ Shrinking `|Q2|` narrows the failure budget for **leader election**:
 
 - [Flexible Paxos: Quorum Intersection Revisited -- Howard, Malkhi, & Spiegelman (arXiv)](https://arxiv.org/pdf/1608.06696)
 - [Flexible Paxos: Quorum Intersection Revisited -- DNB Archive](https://d-nb.info/1365635422/34)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Leader failover stalls during maintenance window | Small `|Q2|` implies large `|Q1| = N - |Q2| + 1`; losing `|Q2|` nodes blocks Phase 1 | Budget rolling restarts strictly below `|Q2|` simultaneous unavailable acceptors |
-| Misconfigured dynamic quorum changes | Changing `Q1`/`Q2` without ensuring new `Q1` intersects all prior `Q2`s | Treat quorum reconfiguration as a replicated state transition ensuring intersection with prior `Q2` quorums |
-| Applying `FPaxos` blindly to unstable WAN links | Frequent leader elections make large `|Q1|` a liveness bottleneck | Use asymmetric `|Q2| < |Q1|` only when leaders are stable and Phase 2 dominates traffic |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Leader failover stalls during maintenance window | Small `|Q2|` implies large `|Q1| = N - |Q2| + 1`; losing `|Q2|` nodes blocks Phase 1 | Budget rolling restarts strictly below `|Q2|` simultaneous unavailable acceptors |
+  | Misconfigured dynamic quorum changes | Changing `Q1`/`Q2` without ensuring new `Q1` intersects all prior `Q2`s | Treat quorum reconfiguration as a replicated state transition ensuring intersection with prior `Q2` quorums |
+  | Applying `FPaxos` blindly to unstable WAN links | Frequent leader elections make large `|Q1|` a liveness bottleneck | Use asymmetric `|Q2| < |Q1|` only when leaders are stable and Phase 2 dominates traffic |

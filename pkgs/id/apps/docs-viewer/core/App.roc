@@ -1,3 +1,4 @@
+import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
@@ -125,7 +126,7 @@ update = |model, _pid, raw_ev| {
     if cmd == "" {
         model
     } else if cmd == "challenge" or cmd == "play" {
-        ch_challenge_cmd(model, RocText.text_of(lowercase_bytes(trim_ascii_ws(rest_bytes))))
+        ch_challenge_cmd(model, RocText.text_of(RocText.lowercase_bytes(trim_ascii_ws(rest_bytes))))
     } else if cmd == "help" {
         ch_help(model)
     } else if cmd == "hint" and model.game != "" {
@@ -191,7 +192,7 @@ update = |model, _pid, raw_ev| {
             game: model.game,
         }
     } else if cmd == "toc" {
-        show = RocText.text_of(lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
+        show = RocText.text_of(RocText.lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
         doc = parse_markdown(model.markdown)
         titles = List.map(doc.sections, |s| "${U64.to_str(s.page)}. ${s.title}")
         {
@@ -486,7 +487,7 @@ current_section = |doc, page| {
 
 search_document : ParsedDoc, Str -> List(SearchHit)
 search_document = |doc, query| {
-    q_bytes = lowercase_bytes(trim_ascii_ws(Str.to_utf8(query)))
+    q_bytes = RocText.lowercase_bytes(trim_ascii_ws(Str.to_utf8(query)))
     if List.is_empty(q_bytes) {
         []
     } else {
@@ -814,7 +815,7 @@ records = |model| {
             { key: "challenge_goal", value: RocJson.String(ch_goal) },
             { key: "challenge_prompt", value: RocJson.String(ch_prompt(st)) },
             { key: "challenge_buttons", value: RocJson.String(ch_buttons) },
-            { key: "challenge_round", value: RocJson.Number(U64.to_str(ch_min(st.rnd, 6))) },
+            { key: "challenge_round", value: RocJson.Number(U64.to_str(RocNum.min_u64(st.rnd, 6))) },
             { key: "challenge_score", value: RocJson.Number(U64.to_str(st.score)) },
             { key: "challenge_lives", value: RocJson.Number(U64.to_str(st.lives)) },
             { key: "challenge_streak", value: RocJson.Number(U64.to_str(st.streak)) },
@@ -898,7 +899,6 @@ restore = |raw| {
     }
 }
 
-
 # =========================================================================
 # Doc Hunt Arcade Challenge (additive; idle viewer behaviour unchanged)
 # State lives in Model.game: "" = idle, else "round,score,lives,streak,level,hinted"
@@ -935,9 +935,6 @@ ch_with = |model, game, msg| {
     last_msg: msg,
     game: game,
 }
-
-ch_min : U64, U64 -> U64
-ch_min = |a, b| if a < b { a } else { b }
 
 ch_at : List(U64), U64, U64 -> U64
 ch_at = |nums, idx, fallback| List.get(nums, idx) ?? fallback
@@ -1019,7 +1016,7 @@ ch_all_digits = |bytes, idx, len| {
 
 ch_hud : ChState -> Str
 ch_hud = |st| {
-    base = "DOC HUNT Lv${U64.to_str(st.lvl)} Round ${U64.to_str(ch_min(st.rnd, 6))}/6 Score ${U64.to_str(st.score)} Lives ${U64.to_str(st.lives)} Streak ${U64.to_str(st.streak)}"
+    base = "DOC HUNT Lv${U64.to_str(st.lvl)} Round ${U64.to_str(RocNum.min_u64(st.rnd, 6))}/6 Score ${U64.to_str(st.score)} Lives ${U64.to_str(st.lives)} Streak ${U64.to_str(st.streak)}"
     if st.lives == 1 and st.rnd <= 6 {
         "${base} DANGER: last life!"
     } else {
@@ -1213,7 +1210,7 @@ split_raw_command = |raw| {
         } else {
             cmd_raw
         }
-        cmd = RocText.text_of(lowercase_bytes(cmd_clean))
+        cmd = RocText.text_of(RocText.lowercase_bytes(cmd_clean))
         rest_start = if end_cmd < len and (byte_at(bytes, end_cmd) == 32 or byte_at(bytes, end_cmd) == 9) {
             end_cmd + 1
         } else {
@@ -1247,7 +1244,7 @@ unescape_nl_loop = |bytes, idx, len, acc| {
 
 contains_ci_bytes : Str, List(U8) -> Bool
 contains_ci_bytes = |hay_str, needle_lower| {
-    hay_lower = lowercase_bytes(Str.to_utf8(hay_str))
+    hay_lower = RocText.lowercase_bytes(Str.to_utf8(hay_str))
     match find_bytes_from(hay_lower, needle_lower, 0) {
         Ok(_) => Bool.True
         Err(_) => Bool.False
@@ -1363,10 +1360,6 @@ trim_end_ws = |bytes, end| {
         }
     }
 }
-
-lowercase_bytes : List(U8) -> List(U8)
-lowercase_bytes = |bytes| List.map(bytes, |b| if b >= 65 and b <= 90 { b + 32 } else { b })
-
 
 byte_at : List(U8), U64 -> U8
 byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8

@@ -43,8 +43,8 @@ Modern Kubernetes Pods receive time-bound, object-bound, audience-bound JWTs via
 - [Managing Service Accounts -- Kubernetes Documentation](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)
 - [Configure Service Accounts for Pods -- Kubernetes Documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/)
 - [Pod v1 Core API Reference (`ServiceAccountTokenProjection`) -- Kubernetes Documentation](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)
-| Hazard | Root Cause | Guardrail |
-| --- | --- | --- |
-| Workloads fail with `401 Unauthorized` after 1 hour | Application reads the projected token once at process startup and ignores kubelet file rotations | Reload the projected token from disk periodically or on `401` responses |
-| Third-party service replays workload token against `kube-apiserver` | Sharing the default API-server-audience token with external services | Project a separate `serviceAccountToken` volume with an explicit non-apiserver `audience` and short `expirationSeconds` |
-| Unnecessary API token exposure in non-cluster-admin Pods | Default `automountServiceAccountToken` mounts a token into every Pod | Set `automountServiceAccountToken: false` on the `ServiceAccount` or `Pod` spec whenever Kubernetes API access is not needed |
+  | Hazard | Root Cause | Guardrail |
+  | --- | --- | --- |
+  | Workloads fail with `401 Unauthorized` after 1 hour | Application reads the projected token once at process startup and ignores kubelet file rotations | Reload the projected token from disk periodically or on `401` responses |
+  | Third-party service replays workload token against `kube-apiserver` | Sharing the default API-server-audience token with external services | Project a separate `serviceAccountToken` volume with an explicit non-apiserver `audience` and short `expirationSeconds` |
+  | Unnecessary API token exposure in non-cluster-admin Pods | Default `automountServiceAccountToken` mounts a token into every Pod | Set `automountServiceAccountToken: false` on the `ServiceAccount` or `Pod` spec whenever Kubernetes API access is not needed |

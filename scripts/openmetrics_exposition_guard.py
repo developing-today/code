@@ -6,6 +6,7 @@ charset=utf-8 with LF-only line endings, a terminating # EOF, no
 colliding _total/_created suffixes across metric families, and exemplar
 values of at most 128 UTF-8 code points.
 """
+
 import sys
 
 EXPECTED_CONTENT_TYPE = "application/openmetrics-text; version=1.0.0; charset=utf-8"

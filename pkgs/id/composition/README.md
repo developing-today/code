@@ -101,3 +101,8 @@ blocked by the upstream `cargo check -p id-store` failure tracked in #14315.
   user-profile mechanism are its first acceptance inputs.
 - S10 implements `roc-composer` with `rust` as its compile
   prerequisite and the conventions boundary as a hard constraint.
+
+## Scheduled verification & fleet registry
+
+- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts covering `pkgs/id` workspace verification).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

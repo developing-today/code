@@ -9,6 +9,7 @@ precedes deletion, nothing outside the allowlist is deleted, and
 the age threshold is never shorter than a day. Live cleaner config
 stays with the umbrella.
 """
+
 from __future__ import annotations
 from dataclasses import dataclass
 
@@ -35,17 +36,25 @@ def validate(items) -> list:
         if r.live_roots < 0 or r.excluded_roots < 0:
             f.append(f"{p} root counts cannot be negative")
         if r.excluded_roots < r.live_roots:
-            f.append(f"{p} {r.live_roots - r.excluded_roots} live repo root(s) missing from cleaner exclusions")
+            f.append(
+                f"{p} {r.live_roots - r.excluded_roots} live repo root(s) missing from cleaner exclusions"
+            )
         if r.exclusion_age_hours < 0:
             f.append(f"{p} exclusion list age cannot be negative")
         if r.exclusion_age_hours > MAX_EXCLUSION_AGE_HOURS:
-            f.append(f"{p} exclusion list {r.exclusion_age_hours}h old exceeds {MAX_EXCLUSION_AGE_HOURS}h; new roots may be unprotected")
+            f.append(
+                f"{p} exclusion list {r.exclusion_age_hours}h old exceeds {MAX_EXCLUSION_AGE_HOURS}h; new roots may be unprotected"
+            )
         if not r.dry_run_manifest:
             f.append(f"{p} deletion ran without a dry-run manifest")
         if r.deletions_outside_allowlist > 0:
-            f.append(f"{p} {r.deletions_outside_allowlist} deletion(s) outside the allowlist")
+            f.append(
+                f"{p} {r.deletions_outside_allowlist} deletion(s) outside the allowlist"
+            )
         if r.age_threshold_hours < MIN_AGE_HOURS:
-            f.append(f"{p} age threshold {r.age_threshold_hours}h under {MIN_AGE_HOURS}h minimum; active work can be reaped")
+            f.append(
+                f"{p} age threshold {r.age_threshold_hours}h under {MIN_AGE_HOURS}h minimum; active work can be reaped"
+            )
         if r.deleted_inside_git > 0:
             f.append(f"{p} {r.deleted_inside_git} deletion(s) inside a .git directory")
     return f
@@ -53,8 +62,16 @@ def validate(items) -> list:
 
 def _self_check():
     assert validate([CleanerRun("tmp-clean")]) == []
-    assert validate([CleanerRun("tmp-clean", excluded_roots=1,
-                                dry_run_manifest=False, deleted_inside_git=2)])
+    assert validate(
+        [
+            CleanerRun(
+                "tmp-clean",
+                excluded_roots=1,
+                dry_run_manifest=False,
+                deleted_inside_git=2,
+            )
+        ]
+    )
     print("tmpdir_cleaner_exclusion_guard self-check OK")
 
 

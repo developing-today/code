@@ -3,7 +3,7 @@
 - **Batch**: `21513-b662` (`offset-producer-seat`)
 - **Track / Cells**: Track I (`I874-I876`)
 - **References**: `Refs #21513`, `Refs #18437`, `Refs #20785`
-- **Primary Source**: IETF RFC 9635, *Grant Negotiation and Authorization Protocol (GNAP)* (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9635/
+- **Primary Source**: IETF RFC 9635, _Grant Negotiation and Authorization Protocol (GNAP)_ (Standards Track, October 2024) -- https://www.rfc-editor.org/info/rfc9635/
 - **Status**: Producer-complete research supplement (`compiled_by_producer: false`); awaiting integrator review and source-link verification.
 
 ## 1. Scope and Specification Summary
@@ -13,7 +13,7 @@ RFC 9635 defines the Grant Negotiation and Authorization Protocol (GNAP), an IET
 Key architectural roles and protocol primitives specified in RFC 9635:
 
 - **Explicit role separation**: Distinguishes the **Resource Owner (RO)** (who holds authority to grant or deny operations, manually or via organizational rules), the **End User** (the natural person operating the client instance, who may or may not be the RO), the **Authorization Server (AS)**, the **Resource Server (RS)**, and the **Client Instance**.
-- **Privilege delegation and grants**: Formalizes a *grant* as permitting a client instance to receive attributes or exercise delegated rights to a protected resource at a specific time and duration, separating rights, privileges, and subject assertions.
+- **Privilege delegation and grants**: Formalizes a _grant_ as permitting a client instance to receive attributes or exercise delegated rights to a protected resource at a specific time and duration, separating rights, privileges, and subject assertions.
 - **Structured JSON grant requests**: Client instances initiate grants by posting a JSON object specifying `access_token` (required when requesting one or more access tokens with fine-grained rights), `subject` (required when requesting subject information directly from the AS), and `client` identity/key material.
 - **Flexible interaction modes**: Supports decoupled and constrained-device flows such as User Code Interaction (Section 1.6.3), where a client displays a short human-readable code for the user to enter at an AS URI without assuming browser redirects.
 

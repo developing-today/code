@@ -71,3 +71,14 @@ The registry cache now works for tenant scripts too, so turning WfP on no longer
 - What it buys: a known worst case per request. At $0.02 per million CPU ms past the included allowance, a 50 ms cap means one tenant's requests can cost at most $1 of CPU per million requests, whatever they do. Without it, one runaway tenant can spend up to the platform's own per-request ceiling on every call.
 - A tenant script that throws, including one stopped by its limit, is answered `503 tenant_worker_failed` with `retry-after: 5`, not a bare 500. The script's own error text goes to the logs, not the client.
 - Suggested starting value when Workers for Platforms is turned on: `{"cpuMs": 50, "subRequests": 50}`, then raise it from the per-script CPU numbers in the dashboard. It is not set in `wrangler.deploy.toml` today, since no tenant scripts are bound.
+
+## 2026-12-25T07-20-00Z Update: a daily readiness record
+
+The first signal under "When to turn it on" is now written by the hosted worker itself. When the daily meter pass (`src/meter-rollup.ts`, #23109) has rolled up every active binding, it writes one content-free row to TENANCY_DB's `meta` table under `wfp_readiness` (`src/wfp-readiness.ts`):
+
+- `tenants`: bindings the pass rolled up; `active_tenants`: those whose request count rose since their last rollup; `first_seen`: those with no earlier rollup to compare against.
+- `daily_requests` and `projected_monthly_requests`: the day's requests across active tenants, from each binding's change since its last rollup, spread over the days between them, times 30.
+- `projected_monthly_usd`: the base price plus request overage plus one script per active tenant past the included 1,000, at the Dec 24 prices above. CPU time is not metered per tenant yet, so it is left out; the per-request cap (#30975) bounds it.
+- `signal_met`: true at 25 or more active tenants. The record cannot tell who pays, so this is an upper bound on the first signal, and a check of paying accounts is still needed before turning it on.
+
+Read it with `SELECT value FROM meta WHERE name = 'wfp_readiness'` on the tenancy database. Nothing reads the row to change behaviour: it informs the decision and does not make it.

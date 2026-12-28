@@ -842,7 +842,7 @@ fn live_sub_cohort_fanout_profile() {
                 let SubEvent::Delta { batch, .. } = host.poll(*id).unwrap() else {
                     panic!("each visible change yields one delta per subscriber");
                 };
-                for op in batch.ops.iter() {
+                for op in &batch.ops {
                     let values = match op {
                         DeltaOp::Insert { key, .. }
                         | DeltaOp::Retract { key, .. }
@@ -916,7 +916,7 @@ fn store_commit_drives_registered_feeds() {
     assert_eq!(driver.feed(&vis).unwrap().rows(), Vec::new());
 
     let mut host = host();
-    let outcomes = driver.commit(&mut host, base(), Vec::new());
+    let outcomes = driver.commit(&mut host, base(), &[]);
     assert_eq!(outcomes.len(), 1);
     let seeded = outcomes[0].as_ref().unwrap();
     assert_eq!((seeded.asserted, seeded.withdrawn), (3, 0));
@@ -947,7 +947,7 @@ fn store_commit_drives_registered_feeds() {
     let outcomes = driver.commit(
         &mut host,
         vec![fact(1, 4, "carol", "likes", "z")],
-        vec![
+        &[
             fact(1, 2, "bob", "likes", "x"),
             fact(1, 3, "alice", "likes", "y"),
         ],
@@ -973,7 +973,7 @@ fn store_commit_drives_registered_feeds() {
 
     // Re-committing the identical batch changes nothing: the store
     // commit path is idempotent and no subscriber is woken.
-    let outcomes = driver.commit(&mut host, remaining, Vec::new());
+    let outcomes = driver.commit(&mut host, remaining, &[]);
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!(outcome.head, None);
     assert_eq!((outcome.asserted, outcome.withdrawn), (0, 0));
@@ -989,20 +989,12 @@ fn store_commit_replaces_and_removes_by_assertion_identity() {
         Profile::INITIAL,
     );
     let mut host = host();
-    driver.commit(
-        &mut host,
-        vec![fact(1, 1, "alice", "likes", "x")],
-        Vec::new(),
-    );
+    driver.commit(&mut host, vec![fact(1, 1, "alice", "likes", "x")], &[]);
     assert_eq!(driver.feed(&vis).unwrap().rows(), vec![(key(&["x"]), 1)]);
 
     // The same record slot (graph, record, index) committed with a new
     // triple replaces the stored assertion instead of adding a second.
-    let outcomes = driver.commit(
-        &mut host,
-        vec![fact(1, 1, "alice", "likes", "z")],
-        Vec::new(),
-    );
+    let outcomes = driver.commit(&mut host, vec![fact(1, 1, "alice", "likes", "z")], &[]);
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!((outcome.asserted, outcome.withdrawn), (1, 1));
     assert_eq!(driver.assertions().len(), 1);
@@ -1013,7 +1005,7 @@ fn store_commit_replaces_and_removes_by_assertion_identity() {
     let outcomes = driver.commit(
         &mut host,
         Vec::new(),
-        vec![fact(1, 1, "mallory", "likes", "w")],
+        &[fact(1, 1, "mallory", "likes", "w")],
     );
     let outcome = outcomes[0].as_ref().unwrap();
     assert_eq!((outcome.asserted, outcome.withdrawn), (0, 1));
@@ -1036,7 +1028,7 @@ fn store_commit_failure_neither_blocks_peers_nor_rolls_back() {
         Profile::INITIAL,
     );
     let mut host = host();
-    let outcomes = driver.commit(&mut host, base(), Vec::new());
+    let outcomes = driver.commit(&mut host, base(), &[]);
     assert_eq!(outcomes.len(), 2);
     assert!(matches!(
         outcomes[0],
@@ -1053,7 +1045,7 @@ fn store_commit_failure_neither_blocks_peers_nor_rolls_back() {
     let outcomes = driver.commit(
         &mut host,
         Vec::new(),
-        vec![
+        &[
             fact(1, 2, "bob", "likes", "x"),
             fact(1, 3, "alice", "likes", "y"),
         ],
@@ -1082,7 +1074,7 @@ proptest! {
             let next = liked_facts(mask);
             let added: Vec<_> = next.iter().filter(|f| !committed.contains(f)).cloned().collect();
             let removed: Vec<_> = committed.iter().filter(|f| !next.contains(f)).cloned().collect();
-            let outcomes = driver.commit(&mut host, added, removed);
+            let outcomes = driver.commit(&mut host, added, &removed);
             prop_assert_eq!(outcomes.len(), 1);
             prop_assert!(outcomes[0].is_ok());
             committed = next;

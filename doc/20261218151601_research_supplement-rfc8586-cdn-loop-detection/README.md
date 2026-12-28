@@ -36,4 +36,4 @@ RFC 8586 defines the dedicated **`CDN-Loop`** HTTP request header field:
   2. Verify an incoming request already containing the CDN's authenticated `cdn-id` terminates with an error (`508`/`502`) and triggers zero upstream requests.
   3. Verify `cdn-id` comparison handles case-insensitive `uri-host` values and multiple `CDN-Loop` header lines equivalently to a single comma-joined header.
   4. Verify `CDN-Loop` is never added to the `Connection` header and never stripped when forwarding to another CDN.
-- **Primary Source**: S. Ludin, M. Nottingham, and N. Sullivan, *Loop Detection in Content Delivery Networks (CDNs)*, RFC 8586, April 2019 -- https://www.rfc-editor.org/rfc/rfc8586
+- **Primary Source**: S. Ludin, M. Nottingham, and N. Sullivan, _Loop Detection in Content Delivery Networks (CDNs)_, RFC 8586, April 2019 -- https://www.rfc-editor.org/rfc/rfc8586

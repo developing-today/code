@@ -28,4 +28,4 @@ RFC 7553 defines the class-independent DNS `URI` resource record (IANA RRTYPE `2
   2. Verify presentation-format parser strips enclosing double quotes from `Target` when encoding to wire RDATA and escapes/quotes cleanly when formatting back to zone text.
   3. Verify target selector always prefers lower `Priority` values before higher ones and respects relative `Weight` ratios within a tied priority tier.
   4. Verify malformed or disallowed URI schemes returned in `URI` RDATA are rejected by the application's URI allowlist before initiating connections.
-- **Primary Source**: P. Faltstrom and O. Kolkman, *The Uniform Resource Identifier (URI) DNS Resource Record*, RFC 7553 (June 2015) -- https://www.rfc-editor.org/info/rfc7553/
+- **Primary Source**: P. Faltstrom and O. Kolkman, _The Uniform Resource Identifier (URI) DNS Resource Record_, RFC 7553 (June 2015) -- https://www.rfc-editor.org/info/rfc7553/

@@ -1,0 +1,35 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "nes/homebrew",
+    "systemId": "nes",
+    "profileId": "ntsc-nrom-homebrew",
+    "title": "Beacon NES",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-25",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "15e99f4765d4c7653c77dfc231ac5e8ecfa192aff5a6d308229fb498b9042bf7",
+    "sizeBytes": 24592,
+    "description": "Original clean-room NROM-128 NES homebrew fixture exercising 6502 CPU execution, VBlank NMI, PPU nametable arena, 16x16 metasprite OAM DMA, $4016 controller polling, and battery SRAM ($6000-$6004).",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/nes.json",
+    "quirks": {
+      "mapper": 0,
+      "mirroring": "vertical",
+      "batterySram": true,
+      "audio": "none"
+    },
+    "keyMap": {
+      "ArrowUp": "Move beacon up",
+      "ArrowDown": "Move beacon down",
+      "ArrowLeft": "Move beacon left",
+      "ArrowRight": "Move beacon right",
+      "z": "Button A (star sprite & SRAM counter)",
+      "x": "Button B",
+      "Shift": "Select",
+      "Enter": "Start (SRAM counter)"
+    },
+    "deepLink": "/try/system/nes/cart/homebrew/?sha256=15e99f4765d4"
+  }
+]

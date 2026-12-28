@@ -60,9 +60,9 @@ CockroachDB runs HLCs over commodity NTP-synced nodes without specialized TrueTi
 3. [Vector Clock Overview](https://en.wikipedia.org/wiki/Vector_clock)
 4. [Living Without Atomic Clocks (Cockroach Labs)](https://www.cockroachlabs.com/blog/living-without-atomic-clocks/)
 5. [CockroachDB Repository](https://github.com/cockroachdb/cockroach)
-Dotted Version Vectors (DVV) solve sibling explosion in replicated key-value stores by pairing a summary version vector (covering all causally dominated writes) with a single *dot* `(server_id, counter)` identifying the specific new update (see [Dotted Version Vectors: Logical Clocks for Optimistic Replication](https://arxiv.org/abs/1011.5808)).
-| Clock / Versioning Model | Metadata Size | Exact Concurrency Detection | Wall-Clock Alignment | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Hybrid Logical Clock (HLC) | Fixed (64-96 bits) | No (total order; one-way causality) | High (bounded by `max_offset`) | Journal entry ordering, time-range indexes, LWW tie-breaking |
-| Classic Vector Clock | O(number of writers) | Yes | None | Small fixed-membership replica sets |
-| Dotted Version Vector (DVV) | O(active nodes) + 1 dot | Yes (without sibling explosion) | None | Multi-client optimistic KV conflict resolution |
+   Dotted Version Vectors (DVV) solve sibling explosion in replicated key-value stores by pairing a summary version vector (covering all causally dominated writes) with a single _dot_ `(server_id, counter)` identifying the specific new update (see [Dotted Version Vectors: Logical Clocks for Optimistic Replication](https://arxiv.org/abs/1011.5808)).
+   | Clock / Versioning Model | Metadata Size | Exact Concurrency Detection | Wall-Clock Alignment | Best Fit in ID |
+   | --- | --- | --- | --- | --- |
+   | Hybrid Logical Clock (HLC) | Fixed (64-96 bits) | No (total order; one-way causality) | High (bounded by `max_offset`) | Journal entry ordering, time-range indexes, LWW tie-breaking |
+   | Classic Vector Clock | O(number of writers) | Yes | None | Small fixed-membership replica sets |
+   | Dotted Version Vector (DVV) | O(active nodes) + 1 dot | Yes (without sibling explosion) | None | Multi-client optimistic KV conflict resolution |

@@ -7,6 +7,12 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21535`, `#21537`, `#21484`, `#5541`, `#5964`, `#5996`) and `pkgs/id/crates/id-worlds/src/world_dev.rs:46`, `pkgs/id/crates/id-core/src/presentation_policy.rs:35`, `pkgs/id/crates/id-worlds/src/world_session/gesture.rs:27`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-27 at `785d29835c`)**: Major portions of Packets **W4-A**, **W4-B**, and **W4-C** have landed on `main` since the `d1e7f23763` triage snapshot:
+>
+> - **Packet W4-A (`IDEA-0260`, `IDEA-0277`, `IDEA-0456`)**: The `id world dev` local scratch-world harness is implemented in `pkgs/id/crates/id-worlds/src/world_dev.rs` (`DevSources`, `DevScratchWorld`, `FixtureGate`, `DevReport`, `run_dev_once`); `<3000ms` p95 save-to-active optimization (`#5541`) and interactive journal time-travel stepping (`IDEA-0456`) remain open.
+> - **Packet W4-B (`IDEA-0254`, `IDEA-0264`)**: Versioned dynamic function registration, tick-boundary hot-swap, budgeted execution, and tick driving are implemented in `pkgs/id/crates/id-worlds/src/world_functions.rs` (`FunctionRegistry`, `publish`, `tick_boundary`, `Swap`), `pkgs/id/crates/id-worlds/src/world_function_host.rs` (`FunctionHost`, `TickBudget`, `BudgetScope`, `FunctionInvocation`), and `pkgs/id/crates/id-worlds/src/world_function_tick.rs` (`FunctionTickDriver`, `BindingRecord`, `FunctionTickLog`).
+> - **Packet W4-C (`IDEA-0251`, `IDEA-0263`, `IDEA-0266`, `IDEA-0267`)**: World entity handoff coordination is implemented in `pkgs/id/crates/id-worlds/src/world/coordinator.rs` (`EntityOwner`, `HandoffStage`, `ActiveHandoff`, `HandoffCompletion`, `ReconcileOutcome`) and the presentation rung fallback resolver is implemented in `pkgs/id/crates/id-core/src/presentation_fallback.rs` (`RenderedArt`, `FallbackCandidate`, `FallbackPlan::resolve`, `ResolvedFallback`); `pkgs/id/crates/id-worlds/src/world_session/gesture.rs` still returns `multi_touch_deferred` (`IDEA-0263`), and Packet **W4-D** (`IDEA-0275`, 6-app 33-transition renderer-independent transcript suite) remains open.
+
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                      |
@@ -62,15 +68,3 @@
 - **Dedupe evidence**: `#21551`–`#21554` build starter conformance apps; the 33-transition renderer-independent transcript suite (`research-playbook.md`) is un-issued.
 - **Acceptance sketch**:
   1. Author the 6 scenarios (33 transitions) as declarative transcripts and run them in CI against reference guests.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0251` | 3 | **Clustered -> Packet W4-C** | Concurrent world sessions via a client-side coordinator managing multiple worlds/servers from one client. |
-| `IDEA-0254` | 3 | **Clustered -> Packet W4-B** | Dynamic user functions and v1 hot-swap inside worlds (`#5964` compile pipeline, `#5996` hot-swap decision). |
-| `IDEA-0260` | 3 | **Clustered -> Packet W4-A** | `id world dev` local authoring loop against real seams (`#558`). |
-| `IDEA-0263` | 3 | **Clustered -> Packet W4-C** | Multi-touch input in world session gesture subset (currently refused as `multi_touch_deferred` in `gesture.rs:27`). |
-| `IDEA-0264` | 3 | **Clustered -> Packet W4-B** | Per-user function mapping for bot battles, strategy hot-switching, and human+AI composition under fuel-budget fairness. |
-| `IDEA-0266` | 3 | **Clustered -> Packet W4-C** | Portable world surfaces under controlled execution profiles bounding surface actions. |
-| `IDEA-0267` | 3 | **Clustered -> Packet W4-C** | Presentation fallback resolver choosing between rungs (`presentation_policy.rs:35`). |
-| `IDEA-0275` | 3 | **Clustered -> Packet W4-D** | Six-app transcript suite (33 hand-authored transitions checked independently of guest or renderer). |
-| `IDEA-0277` | 3 | **Clustered -> Packet W4-A** | `id world dev` save-to-active latency optimization (`5366ms` measured vs `3000ms` p95 target in `world_dev.rs:46`, `#5541`). |
-| `IDEA-0456` | 3 | **Clustered -> Packet W4-A** | Time-travel debugging from journals (deterministic replay as a developer tool for world/app authors). |

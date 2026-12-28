@@ -64,16 +64,16 @@
 - **Acceptance sketch**:
   1. Implement bounded recurring schedule triggers with explicit cross-world grant verification and cancellation.
   2. Define signed friend/unfriend artifacts anchored on home servers with revocation propagation tests.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0245` | 3 | **Clustered -> Packet W3-A** | Wire executor admin role path so manifest `[role_config]` `SetRoles` applies (`world_manifest.rs:74`, `#13237`). |
-| `IDEA-0246` | 3 | **Clustered -> Packet W3-B** | Agent listing suspension semantics (3 independent records: service offer, per-registry suspension/delisting, world delegation at listing head). |
-| `IDEA-0247` | 3 | **Clustered -> Packet W3-B** | Agents as citizens (Gen 2 `#6301`): world-owned versioned roles, explicit revocable grants, persistent per-(agent,world) quota ledgers. |
-| `IDEA-0250` | 3 | **Clustered -> Packet W3-C** | Authenticated read-only world host view for operators without joining or holding write authority. |
-| `IDEA-0253` | 3 | **Clustered -> Packet W3-B** | Curator accountability in v2 registry search (world key, sequence, curator key/action, union inclusion basis, signed reason-category tombstones). |
-| `IDEA-0256` | 3 | **Clustered -> Packet W3-C** | Enable hosted guest-grant seam (`hosted_world_partition.rs:155`) once `#3397` guest-membership policy settles. |
-| `IDEA-0257` | 3 | **Clustered -> Packet W3-C** | Host serve-attach (network clients reaching started worlds) and `id host` CLI surface (`host.rs:26`). |
-| `IDEA-0262` | 3 | **Clustered -> Packet W3-A** | Manifest `[role_config]` `SetRoles` wire executor refusal removal (`#13237`, companion to `IDEA-0245`). |
-| `IDEA-0270` | 3 | **Clustered -> Packet W3-D** | Recurring and cross-world scheduled events under explicit bounded cross-world grant shapes. |
-| `IDEA-0272` | 3 | **Clustered -> Packet W3-B** | Shared agent worlds (Gen 3 `#6302`): coordination only as ordinary audited world actions, task-reference handoffs without inter-agent authority flow. |
-| `IDEA-0274` | 3 | **Clustered -> Packet W3-D** | Signed friendship/removal artifacts anchored on each account's home server for cross-world access. |
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0245` | 3 | **Clustered -> Packet W3-A** | Wire executor admin role path so manifest `[role_config]` `SetRoles` applies (`world_manifest.rs:74`, `#13237`). |
+     | `IDEA-0246` | 3 | **Clustered -> Packet W3-B** | Agent listing suspension semantics (3 independent records: service offer, per-registry suspension/delisting, world delegation at listing head). |
+     | `IDEA-0247` | 3 | **Clustered -> Packet W3-B** | Agents as citizens (Gen 2 `#6301`): world-owned versioned roles, explicit revocable grants, persistent per-(agent,world) quota ledgers. |
+     | `IDEA-0250` | 3 | **Clustered -> Packet W3-C** | Authenticated read-only world host view for operators without joining or holding write authority. |
+     | `IDEA-0253` | 3 | **Clustered -> Packet W3-B** | Curator accountability in v2 registry search (world key, sequence, curator key/action, union inclusion basis, signed reason-category tombstones). |
+     | `IDEA-0256` | 3 | **Clustered -> Packet W3-C** | Enable hosted guest-grant seam (`hosted_world_partition.rs:155`) once `#3397` guest-membership policy settles. |
+     | `IDEA-0257` | 3 | **Clustered -> Packet W3-C** | Host serve-attach (network clients reaching started worlds) and `id host` CLI surface (`host.rs:26`). |
+     | `IDEA-0262` | 3 | **Clustered -> Packet W3-A** | Manifest `[role_config]` `SetRoles` wire executor refusal removal (`#13237`, companion to `IDEA-0245`). |
+     | `IDEA-0270` | 3 | **Clustered -> Packet W3-D** | Recurring and cross-world scheduled events under explicit bounded cross-world grant shapes. |
+     | `IDEA-0272` | 3 | **Clustered -> Packet W3-B** | Shared agent worlds (Gen 3 `#6302`): coordination only as ordinary audited world actions, task-reference handoffs without inter-agent authority flow. |
+     | `IDEA-0274` | 3 | **Clustered -> Packet W3-D** | Signed friendship/removal artifacts anchored on each account's home server for cross-world access. |

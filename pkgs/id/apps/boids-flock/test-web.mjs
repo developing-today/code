@@ -101,7 +101,8 @@ function apply(m, cmd) {
   if (head === "sep") return { ...m, sep: Number(a) };
   if (head === "align") return { ...m, ali: Number(a) };
   if (head === "cohere") return { ...m, coh: Number(a) };
-  if (head === "boids") return { ...m, boids: flock(m.seed, Number(a)) };
+  // Flock size is setup only: once the flock has flown, boids N is refused.
+  if (head === "boids") return m.tick > 0 ? m : { ...m, boids: flock(m.seed, Number(a)) };
   if (head === "predator") return { ...m, pred: a === "on" };
   if (head === "obstacle") return { ...m, obs: [...m.obs, { x: Number(a), y: Number(b), r: Number(c) }] };
   if (head === "goal") return { ...m, goal: a === "off" ? null : { x: Number(a), y: Number(b) } };
@@ -120,9 +121,10 @@ function agree(app, ref, label) {
   for (const b of ref.boids) assert.ok(Math.abs(b.vx) <= MAXV && Math.abs(b.vy) <= MAXV);
 }
 
+// Flock size is setup-only, so `boids 30` comes before the first tick.
 const script = [
-  "step 20", "sep 8", "obstacle 24 12 4", "step 15", "predator on", "step 30", "goal 6 18",
-  "cohere 6", "step 25", "align 1", "boids 30", "step 10", "goal off", "obstacle 4 4 2", "run", "tick", "tick", "step 12",
+  "boids 30", "step 20", "sep 8", "obstacle 24 12 4", "step 15", "predator on", "step 30", "goal 6 18",
+  "cohere 6", "step 25", "align 1", "boids 20", "step 10", "goal off", "obstacle 4 4 2", "run", "tick", "tick", "step 12",
 ];
 let checked = 0;
 for (const seed of [0, 1, 7, 42]) {
@@ -149,14 +151,40 @@ for (const seed of [0, 1, 7, 42]) {
   assert.equal(resumed.records().hash, hash(apply(ref, "step 40")));
 }
 
-// Illegal input never changes state, and a goal can be set with a tap.
+// Illegal input changes nothing but the notice, and a goal can be set with a tap.
+const settled = snap => { const { notice, ...rest } = JSON.parse(snap); return JSON.stringify(rest); };
 const app = await WebWasmApp.instantiate(bytes, 5n);
 for (const bad of ["", "step 0", "step 10001", "sep 11", "boids 1", "boids 41", "obstacle 48 0 2", "obstacle 1 1 7", "goal 0 24", "tick", "pause", "predator off", "fly"]) {
-  const before = app.snapshot();
+  const before = settled(app.snapshot());
   app.update(1, bad);
-  assert.equal(app.snapshot(), before, `illegal command changed state: ${bad}`);
+  assert.equal(settled(app.snapshot()), before, `illegal command changed state: ${bad}`);
+  assert.match(app.records().notice, /^Rejected: /, `illegal command ${bad} should say why`);
 }
+app.update(1, "fly");
+assert.ok(app.view().includes("Notice: ERROR: unknown command"), "junk input is not a loud ERROR");
+for (const line of ["GOAL:", "DANGER:", "SCORE:", "Buttons: [run] [step] [step 10]"]) {
+  assert.ok(app.view().includes(line), `view is missing ${line}`);
+}
+assert.ok(!app.view().includes("[next]"), "button row offers next before a win");
 app.update(1, JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x: 30, y: 9 }));
 assert.deepEqual(app.records().goal, { x: 30, y: 9 });
 assert.ok(app.view().includes("Goal 30,9"));
+
+// Buttons-only win banks points and a grade; hint debt survives reset.
+const game = await WebWasmApp.instantiate(bytes, 0n);
+for (const cmd of ["[sep-]", "[sep-]", "[sep-]", "[cohere+]", "[cohere+]", "[cohere+]", "[cohere+]", "[cohere+]", "[goal 24 12]"]) game.update(1, cmd);
+for (let k = 0; k < 40; k++) game.update(1, "[step 10]");
+assert.equal(game.records().outcome, "won");
+assert.ok(game.records().banked > 0, "win banked nothing");
+assert.ok(["S", "A"].includes(game.records().grade), `unexpected grade ${game.records().grade}`);
+assert.equal(game.records().app_result.result_kind, "scored");
+const hinted = await WebWasmApp.instantiate(bytes, 0n);
+hinted.update(1, "[hint]");
+hinted.update(1, "[step 10]");
+hinted.update(1, "[reset]");
+assert.equal(hinted.records().debt, 36, "hint+reset debt did not survive reset");
+assert.equal(hinted.records().attempt, 1);
+const resumed = await WebWasmApp.instantiate(bytes, 9n);
+resumed.restore(hinted.snapshot());
+assert.equal(resumed.records().debt, 36, "debt did not survive restore");
 console.log(`Boids Flock web WASM matched the reference flock after ${checked} commands across 4 seeds`);

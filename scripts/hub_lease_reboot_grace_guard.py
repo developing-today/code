@@ -3,6 +3,7 @@
 reclamation in ID hubs. After a hub restart, existing clients get one
 bounded grace window (at most one lease interval) to reclaim active
 writer/world leases before new conflicting grants are issued."""
+
 from __future__ import annotations
 
 
@@ -34,8 +35,7 @@ def check_hub(state: dict) -> list[str]:
             continue
         in_grace = reboot_at <= at < reboot_at + grace
         if kind == "new_conflicting" and in_grace:
-            findings.append(
-                f"new conflicting grant {gid!r} issued during reboot grace")
+            findings.append(f"new conflicting grant {gid!r} issued during reboot grace")
         if kind == "reclaim" and not grant.get("prior_lease"):
             findings.append(f"reclaim {gid!r} without a prior lease")
         if kind == "reclaim" and at >= reboot_at + grace:
@@ -46,13 +46,17 @@ def check_hub(state: dict) -> list[str]:
 
 
 def _self_check() -> None:
-    good = {"lease_interval_s": 30, "grace_s": 30, "reboot_at": 1000,
-            "grants": [{"id": "a", "kind": "reclaim", "at": 1010,
-                        "prior_lease": True},
-                       {"id": "b", "kind": "new_conflicting", "at": 1040}]}
+    good = {
+        "lease_interval_s": 30,
+        "grace_s": 30,
+        "reboot_at": 1000,
+        "grants": [
+            {"id": "a", "kind": "reclaim", "at": 1010, "prior_lease": True},
+            {"id": "b", "kind": "new_conflicting", "at": 1040},
+        ],
+    }
     assert check_hub(good) == [], check_hub(good)
-    bad = dict(good, grants=[{"id": "c", "kind": "new_conflicting",
-                              "at": 1005}])
+    bad = dict(good, grants=[{"id": "c", "kind": "new_conflicting", "at": 1005}])
     assert check_hub(bad), "conflicting grant in grace must be flagged"
 
 

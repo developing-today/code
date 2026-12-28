@@ -30,16 +30,16 @@ Three tiers — `user` < `mod` < `super` — granted per scope:
 
 ## BusyBox-style conveniences
 
-| Command | Tier | Does |
-| --- | --- | --- |
-| `/help` | user | Lists only commands the caller may run here |
-| `/whoami` | user | Identity, tier and scope in this context |
-| `/alias list\|set\|unset` | user | Manage your aliases (below) |
-| `/set <key> <value>` / `/get <key>` | user | Your settings (e.g. `chat-position bottom`) |
-| `/set @<cabinet> <key> <value>` | mod | Cabinet settings, in a cabinet you moderate |
-| `/mute <user>` | mod | Forwards to the moderation hook for this scope |
-| `/block <message-id>` | mod | Forwards to the moderation hook for this scope |
-| `/grant`, `/revoke` | super | Manage grants |
+| Command                             | Tier  | Does                                           |
+| ----------------------------------- | ----- | ---------------------------------------------- |
+| `/help`                             | user  | Lists only commands the caller may run here    |
+| `/whoami`                           | user  | Identity, tier and scope in this context       |
+| `/alias list\|set\|unset`           | user  | Manage your aliases (below)                    |
+| `/set <key> <value>` / `/get <key>` | user  | Your settings (e.g. `chat-position bottom`)    |
+| `/set @<cabinet> <key> <value>`     | mod   | Cabinet settings, in a cabinet you moderate    |
+| `/mute <user>`                      | mod   | Forwards to the moderation hook for this scope |
+| `/block <message-id>`               | mod   | Forwards to the moderation hook for this scope |
+| `/grant`, `/revoke`                 | super | Manage grants                                  |
 
 `/mute` and `/block` only gate and forward; the moderation effects and
 chat-log sync are Lane QN's hooks, injected as `moderation: { mute, block }`.
@@ -54,13 +54,23 @@ Both `/name` and `@name` trigger a command.
 the super world. Aliases are keyed by user, not cabinet, in an injected
 `{ get, set }` storage (localStorage on the client, the account record on
 the server), so they persist across sessions and travel with the user.
-Chains expand (`dark` → `theme dark` → `set theme dark`), extra typed args
-append, and cycles terminate as unknown commands instead of looping.
-Aliases never grant permission: an alias to `/mute` still needs mod tier.
+Chains expand (`dark` → `theme dark` → `set theme dark`) with a depth guard
+(`depth > 8`), extra typed args append, and cycles terminate as unknown
+commands instead of looping. Alias names match `/^[a-z][a-z0-9_-]{0,31}$/`
+and are stored under `super:aliases:${user}`. Aliases never grant
+permission: an alias to `/mute` still needs mod tier.
+
+## Exported API (`commands.mjs`)
+
+- `TIERS` (`['user', 'mod', 'super']`) and `SCOPES` (`['game', 'super', 'graph']`)
+- `createTierStore(grants = [])` — `tierOf(user, scope, target)`, `grant(grant)`, `revoke(user, scope, target)`, `list()`
+- `createAliasStore(storage)` — per-user `list(user)`, `set(user, name, expansion)`, `unset(user, name)` backed by `super:aliases:${user}`
+- `parseCommand(line)` and `expandAlias(parsed, aliases, depth = 0)`
+- `createCommandBus({ tiers, aliases, settings, moderation, superUsers = [] } = {})`
 
 ## Verification
 
-From `pkgs/id-explorer`: `node --test super/commands.test.mjs` — trigger
+From `pkgs/id-explorer`: `node --test super/commands.test.mjs` (9 tests) — trigger
 parsing, permission denial, game-mod scope confinement, super-user graph
 commands from inside a game, alias persistence across cabinets and fresh
 buses, alias chains/cycles, settings gating, help filtering, malformed

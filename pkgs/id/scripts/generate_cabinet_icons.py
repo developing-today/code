@@ -101,6 +101,7 @@ GENRE_TO_MOTIF = {
     "strategy": "strategy",
     "tactics": "strategy",
     "platform": "platform",
+    "platformer": "platform",
     "precision-platformer": "platform",
     "utility": "utility",
     "everyday-tool": "utility",
@@ -179,6 +180,16 @@ HANDCRAFTED_BUILTIN_IDS = frozenset({
     "skyline-roll",
     "summit-circuit",
     "windward",
+})
+
+# Bespoke game SVGs that live in app-metadata.json / pkgs/id/apps/ and must be
+# preserved (validated for existence, XML validity, and aria-label) instead of
+# overwritten by render_svg(). Kept separate from HANDCRAFTED_BUILTIN_IDS.
+BESPOKE_GAME_ICON_IDS = frozenset({
+    "bubble-keep",
+    "ember-quest",
+    "girder-climb",
+    "star-swarm",
 })
 
 BUILTIN_PLATFORMS = (
@@ -364,7 +375,11 @@ def main(argv: list[str] | None = None) -> int:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     GENRES_DIR.mkdir(parents=True, exist_ok=True)
     missing_or_stale = []
+    generated_count = 0
     for app_id, row in sorted(app_rows.items()):
+        if app_id in BESPOKE_GAME_ICON_IDS:
+            continue
+        generated_count += 1
         svg = render_svg(row)
         target = OUT_DIR / f"{app_id}.svg"
         if args.check:
@@ -372,7 +387,7 @@ def main(argv: list[str] | None = None) -> int:
                 missing_or_stale.append(app_id)
         else:
             target.write_text(svg, encoding="utf-8")
-    for app_id in sorted(HANDCRAFTED_BUILTIN_IDS):
+    for app_id in sorted(HANDCRAFTED_BUILTIN_IDS | BESPOKE_GAME_ICON_IDS):
         target = OUT_DIR / f"{app_id}.svg"
         err = validate_handcrafted_svg(target, app_id)
         if err:
@@ -390,8 +405,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"generate_cabinet_icons: missing/stale {len(missing_or_stale)} icons: {', '.join(missing_or_stale[:10])}", file=sys.stderr)
             return 1
         print(
-            f"cabinet icons ok: {len(app_rows)} generated app SVGs "
+            f"cabinet icons ok: {generated_count} generated app SVGs "
             f"({len(BUILTIN_APPS)} built-ins + {len(BUILTIN_PLATFORMS)} platforms) "
+            f"+ {len(BESPOKE_GAME_ICON_IDS)} bespoke game SVGs "
             f"+ {len(HANDCRAFTED_BUILTIN_IDS)} handcrafted SVGs + {len(genres)} genre SVGs"
         )
         return 0
@@ -399,9 +415,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"generate_cabinet_icons: handcrafted SVG validation failed: {', '.join(missing_or_stale)}", file=sys.stderr)
         return 1
     print(
-        f"wrote {len(app_rows)} app SVGs "
+        f"wrote {generated_count} app SVGs "
         f"({len(BUILTIN_APPS)} built-ins + {len(BUILTIN_PLATFORMS)} platforms), "
-        f"verified {len(HANDCRAFTED_BUILTIN_IDS)} handcrafted SVGs, "
+        f"verified {len(BESPOKE_GAME_ICON_IDS)} bespoke game SVGs "
+        f"and {len(HANDCRAFTED_BUILTIN_IDS)} handcrafted SVGs, "
         f"and wrote {len(genres)} genre fallback SVGs to {OUT_DIR}"
     )
     return 0

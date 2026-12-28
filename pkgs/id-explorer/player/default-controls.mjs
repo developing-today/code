@@ -18,8 +18,9 @@
 // terminal position are remembered in localStorage.
 
 import { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, installHold, setHoldMode } from "./hold.mjs";
+import { getPadStyle, PAD_STYLE_KEY, setPadStyle } from "./virtual-stick.mjs";
 
-export { DEFAULT_NAV_KEYS, getHoldMode, HOLD_MODE_KEY, HOLD_MODES, setHoldMode };
+export { DEFAULT_NAV_KEYS, getHoldMode, getPadStyle, HOLD_MODE_KEY, HOLD_MODES, PAD_STYLE_KEY, setHoldMode, setPadStyle };
 
 export const DECK_POSITION_KEY = "id-player-deck-position";
 export const TERMINAL_POSITION_KEY = "id-player-terminal-position";
@@ -74,7 +75,138 @@ export function defaultDeck({ adapted = false, kind = "text", utility = false, t
     ...CORE.map(([key, label, name]) => ({ key, label, name, group: "core", repeat: false })),
     ...declared.map(([key, label]) => ({ key, label, name: label, group: "declared", repeat: false })),
   ];
-  return { keys, declared: declared.map(([key]) => key), textBox: true, terminal: true, holdModeKey: HOLD_MODE_KEY };
+  return {
+    keys,
+    declared: declared.map(([key]) => key),
+    textBox: true,
+    terminal: true,
+    holdModeKey: HOLD_MODE_KEY,
+    padStyleKey: PAD_STYLE_KEY,
+    stickMode: "4way",
+  };
+}
+
+const DIRECTIONAL_DECK_EXCLUSIONS = new Set([
+  "abyss-ledger",
+  "pacifism",
+  "asteroids",
+  "bricks",
+  "paddle-ball",
+  "space-invaders",
+  "trio-drop",
+  "light-trails",
+  "loomdeep",
+  "chip8",
+  "basalt-borough",
+  "rhythm-lanes",
+  "dockyard-dash",
+  "lantern-karts",
+  "crank-castle",
+  "slipstream-sleds",
+]);
+
+/**
+ * Classify a set of button entries `[{ key, label }]` into a directional
+ * joystick/D-pad specification (`4way` or `2way-x`), or `null` when the
+ * pad should keep its flat/split layout.
+ */
+export function classifyDirectionalDeck(
+  entries,
+  { id = "", holdCapable = false, isDefaultDeck = false } = {},
+) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  if (id && DIRECTIONAL_DECK_EXCLUSIONS.has(id)) return null;
+
+  const byKey = new Map();
+  for (const entry of entries) {
+    const key = typeof entry?.key === "string" ? entry.key : "";
+    if (!key || byKey.has(key)) continue;
+    byKey.set(key, String(entry?.label ?? "").trim());
+  }
+
+  if (
+    byKey.has("ArrowUp") &&
+    byKey.has("ArrowLeft") &&
+    byKey.has("ArrowDown") &&
+    byKey.has("ArrowRight")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "ArrowUp", w: "ArrowLeft", s: "ArrowDown", e: "ArrowRight" },
+      dirKeys: ["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"],
+    };
+  }
+
+  if (
+    byKey.has("w") &&
+    byKey.has("a") &&
+    byKey.has("s") &&
+    byKey.has("d") &&
+    /^(↑|up|north|tilt up)$/i.test(byKey.get("w")) &&
+    /^(↓|down|south|tilt down)$/i.test(byKey.get("s"))
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "w", w: "a", s: "s", e: "d" },
+      dirKeys: ["w", "a", "s", "d"],
+    };
+  }
+
+  if (
+    byKey.has("u") &&
+    byKey.has("l") &&
+    byKey.has("d") &&
+    byKey.has("r") &&
+    id === "sokoban"
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "u", w: "l", s: "d", e: "r" },
+      dirKeys: ["u", "l", "d", "r"],
+    };
+  }
+
+  if (
+    byKey.has("h") &&
+    byKey.has("j") &&
+    byKey.has("k") &&
+    byKey.has("l")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "k", w: "h", s: "j", e: "l" },
+      dirKeys: ["k", "h", "j", "l"],
+    };
+  }
+
+  if (
+    byKey.has("walk-n") &&
+    byKey.has("walk-w") &&
+    byKey.has("walk-s") &&
+    byKey.has("walk-e")
+  ) {
+    return {
+      mode: "4way",
+      map: { n: "w", w: "a", s: "s", e: "d" },
+      dirKeys: ["walk-n", "walk-w", "walk-s", "walk-e"],
+    };
+  }
+
+  if (
+    (holdCapable || isDefaultDeck) &&
+    byKey.has("a") &&
+    byKey.has("d") &&
+    /^(←|left|west|tilt left|lane left|previous)$/i.test(byKey.get("a")) &&
+    /^(→|right|east|tilt right|lane right|next)$/i.test(byKey.get("d"))
+  ) {
+    return {
+      mode: "2way-x",
+      map: { w: "a", e: "d" },
+      dirKeys: ["a", "d"],
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -88,6 +220,25 @@ export function installDefaultHold(pad, send, active = () => true, options = {})
     directSend: options.directSend ?? true,
     keys: options.keys ?? DEFAULT_NAV_KEYS,
   });
+}
+
+/**
+ * Compose a lifecycle cancellation callback for a default-deck pad so game-over,
+ * pause, modal, seat-change, and rebuild paths cancel both `installDefaultHold`
+ * repeats and any paired virtual stick or arcade controls.
+ */
+export function composeDeckCancelHold(cancelDeckHold, virtualStick = null, arcadeControls = null) {
+  const cancel = () => {
+    try { arcadeControls?.cancel?.(); } catch {}
+    try { cancelDeckHold?.(); } catch {}
+    try { virtualStick?.reset?.(); } catch {}
+  };
+  cancel.destroy = () => {
+    try { arcadeControls?.destroy?.(); } catch {}
+    try { cancelDeckHold?.destroy?.(); } catch {}
+    try { virtualStick?.destroy?.(); } catch {}
+  };
+  return cancel;
 }
 
 function buildKeyLabelMap(availableKeys) {
@@ -261,11 +412,12 @@ export function declaredDeckUpdate(current, text, taken = []) {
  * Consecutive identical views collapse; trims are named in the text.
  */
 export function createTranscript(limit = 1000) {
+  const cap = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : 1000;
   const entries = [];
   let trimmed = 0;
   const push = entry => {
     entries.push(entry);
-    while (entries.length > limit) { entries.shift(); trimmed++; }
+    while (entries.length > cap) { entries.shift(); trimmed++; }
   };
   return {
     command(text) {
@@ -408,24 +560,56 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
   place(lastPos);
 
   let drag = null;
-  bar.addEventListener("pointerdown", event => {
-    if (event.target.closest?.("button") || event.button > 0) return;
-    const rect = panel.getBoundingClientRect();
-    drag = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
-    bar.setPointerCapture?.(event.pointerId);
-  });
-  bar.addEventListener("pointermove", event => {
-    if (drag) place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
-  });
-  const drop = () => {
+  const onDragMove = event => {
     if (!drag) return;
-    drag = null;
-    const rect = panel.getBoundingClientRect();
-    const at = place({ x: rect.left, y: rect.top });
-    store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    const pid = event.pointerId ?? 0;
+    if (pid !== drag.id) return;
+    place({ x: event.clientX - drag.dx, y: event.clientY - drag.dy });
   };
-  bar.addEventListener("pointerup", drop);
-  bar.addEventListener("pointercancel", drop);
+  const detachDragListeners = () => {
+    win?.removeEventListener?.("pointermove", onDragMove);
+    win?.removeEventListener?.("pointerup", onDragEnd);
+    win?.removeEventListener?.("pointercancel", onDragEnd);
+    win?.removeEventListener?.("blur", onDragCancel);
+    win?.removeEventListener?.("pagehide", onDragCancel);
+    doc?.removeEventListener?.("visibilitychange", onDragVisibility);
+  };
+  const drop = (persist = true) => {
+    if (!drag) return;
+    const pid = drag.id;
+    drag = null;
+    detachDragListeners();
+    try { bar.releasePointerCapture?.(pid); } catch {}
+    if (persist) {
+      const rect = panel.getBoundingClientRect();
+      const at = place({ x: rect.left, y: rect.top });
+      store.set(TERMINAL_POSITION_KEY, JSON.stringify(at));
+    }
+  };
+  const onDragEnd = event => {
+    if (!drag) return;
+    if (event && event.pointerId !== undefined && event.pointerId !== drag.id) return;
+    drop(true);
+  };
+  const onDragCancel = () => drop(true);
+  const onDragVisibility = () => { if (doc?.hidden) drop(true); };
+  bar.addEventListener("pointerdown", event => {
+    if (drag || event.target.closest?.("button") || event.button > 0) return;
+    const rect = panel.getBoundingClientRect();
+    const pid = event.pointerId ?? 0;
+    drag = { id: pid, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+    win?.addEventListener?.("pointermove", onDragMove);
+    win?.addEventListener?.("pointerup", onDragEnd);
+    win?.addEventListener?.("pointercancel", onDragEnd);
+    win?.addEventListener?.("blur", onDragCancel);
+    win?.addEventListener?.("pagehide", onDragCancel);
+    doc?.addEventListener?.("visibilitychange", onDragVisibility);
+    try { bar.setPointerCapture?.(pid); } catch {}
+  });
+  bar.addEventListener("pointermove", onDragMove);
+  bar.addEventListener("pointerup", onDragEnd);
+  bar.addEventListener("pointercancel", onDragEnd);
+  bar.addEventListener("lostpointercapture", onDragEnd);
 
   // Full transcript, not a view tail: commands, whole responses, and
   // every distinct painted view (via note()), copyable and capped.
@@ -499,7 +683,7 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
       place(parseTerminalPosition(store.get(TERMINAL_POSITION_KEY)) ?? lastPos);
       input.focus?.({ preventScroll: true });
     } else {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       if (wasOpen) {
         const target = opener && opener.isConnected ? opener : lastOpener;
@@ -519,9 +703,233 @@ export function createTerminal({ send, view = () => "", title = "Terminal", open
     panel,
     get open() { return !panel.hidden; },
     destroy() {
-      drag = null;
+      drop(false);
       detachOpenListeners();
       panel.remove();
     },
   };
+}
+
+// Keep background shortcuts and controller polling out of menus. Focus mode
+// temporarily restores the pad without changing the selected session filter.
+export function playControlsHidden(body) {
+  const { cabinet, sessionTab } = body.dataset;
+  return body.dataset.editDeck === "true" || cabinet === "tools" || (!body.hasAttribute("data-focus") &&
+    (sessionTab === "saves" || sessionTab === "share"));
+}
+
+// These filters show overlapping groups of controls. Use a single radio
+// group with one Tab stop and arrow-key selection.
+export function bindSessionFilters(body, buttons, cancelHold) {
+  function select(button) {
+    const mode = button.dataset.sessionTab;
+    if (mode === "all") delete body.dataset.sessionTab;
+    else body.dataset.sessionTab = mode;
+    if (playControlsHidden(body)) cancelHold();
+    for (const other of buttons) {
+      other.setAttribute("aria-checked", String(other === button));
+      other.tabIndex = other === button ? 0 : -1;
+    }
+  }
+  buttons.forEach((button, i) => {
+    button.onclick = () => select(button);
+    button.onkeydown = event => {
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.altKey || event.ctrlKey) return;
+      let next;
+      switch (event.key) {
+        case "ArrowRight": case "ArrowDown": next = (i + 1) % buttons.length; break;
+        case "ArrowLeft": case "ArrowUp": next = (i + buttons.length - 1) % buttons.length; break;
+        case "Home": next = 0; break;
+        case "End": next = buttons.length - 1; break;
+        default: return;
+      }
+      event.preventDefault();
+      select(buttons[next]);
+      buttons[next].focus();
+    };
+  });
+}
+
+// A control remains in its native deck until the player moves or sizes it.
+// Store fractions of available travel so a rotation cannot strand it.
+export function deckBox(value, width, height, stick = false) {
+  const unit = n => Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.5;
+  const min = stick ? 76 : 44;
+  const requested = Number.isFinite(value?.size) ? value.size : stick ? 112 : 64;
+  const top = Math.min(128, Math.floor(height * .44));
+  const size = Math.max(44, Math.min(Math.max(min, requested), 192, width - 16, height - top - 64));
+  const dx = Math.max(0, width - size - 16), dy = Math.max(0, height - size - top - 64);
+  return { size, dx, dy, left: 8 + unit(value?.x) * dx, top: top + unit(value?.y) * dy };
+}
+
+// Only the generic deck switches between a stick and directional buttons.
+// Arcade inputs have independent lifetimes and may include two players.
+export function deckControl(el) {
+  const has = name => el.classList.contains(name);
+  if (has("virtual-stick") || has("thumbstick")) {
+    const player = has("arcade-stick-p1") ? 1 : has("arcade-stick-p2") ? 2 : 0;
+    return {
+      el, stick: true,
+      key: player ? "stick:p" + player : "stick",
+      label: player ? "Player " + player + " joystick" : "Joystick",
+    };
+  }
+  return {
+    el, stick: false, key: "key:" + el.dataset.key,
+    label: el.getAttribute("aria-label") || el.textContent || el.dataset.key,
+  };
+}
+
+export function installDeckLayout(id, release) {
+  const get = key => document.getElementById(key);
+  const keys = get("keys"), open = get("layout-open"), editor = get("deck-editor");
+  if (!open || !editor) return;
+  const item = get("deck-item"), size = get("deck-size"), hide = get("deck-hide");
+  const bar = get("deck-bar"), hints = get("deck-hints"), preview = get("deck-preview");
+  const save = get("deck-save"), storageKey = "id.deck.v1." + id;
+  let saved = {}, draft, entries, selected;
+  try { saved = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
+  const controls = () => [...keys.querySelectorAll(".virtual-stick, .thumbstick, button[data-key]")]
+    .map(el => deckControl(el));
+  function position(el, value, stick) {
+    const box = deckBox(value, innerWidth, innerHeight, stick);
+    for (const prop of ["left", "top", "size"]) el.style.setProperty("--deck-" + prop, box[prop] + "px");
+    return box;
+  }
+  function apply() {
+    const list = controls();
+    document.body.classList.toggle("bar-bottom", saved.bottom === true);
+    document.body.classList.toggle("no-deck-hints", saved.noHints === true);
+    for (const { el, stick, key } of list) {
+      const v = saved.items?.[key];
+      const pinned = [v?.x, v?.y, v?.size].every(Number.isFinite);
+      el.classList.toggle("deck-floating", pinned);
+      el.classList.toggle("deck-hidden", v?.hidden === true);
+      if (pinned) position(el, v, stick);
+    }
+  }
+  open.hidden = false;
+  // Restores replace buttons, and games can publish new actions mid-session.
+  new MutationObserver(events => {
+    if (events.some(e => [...e.addedNodes].some(n => n.nodeType === 1))) apply();
+  }).observe(keys, { childList: true, subtree: true });
+  apply();
+  function update() {
+    const boxes = [];
+    for (const entry of entries) {
+      const { dot, key, stick } = entry;
+      const v = draft[key];
+      dot.hidden = v?.hidden === true || (!v?.size && entry !== selected);
+      dot.setAttribute("aria-pressed", String(entry === selected));
+      if (dot.hidden) continue;
+      const b = position(dot, v, stick);
+      if (v?.size) boxes.push(b);
+      if (entry === selected) {
+        size.min = stick ? 76 : 44;
+        size.value = b.size;
+      }
+    }
+    const hidden = draft[selected?.key]?.hidden === true;
+    hide.textContent = hidden ? "Show" : "Hide";
+    item.disabled = hide.disabled = !selected;
+    size.disabled = !selected || hidden;
+    save.disabled = boxes.some((a, i) => boxes.slice(i + 1).some(b =>
+      a.left < b.left + b.size && b.left < a.left + a.size &&
+      a.top < b.top + b.size && b.top < a.top + a.size));
+    get("deck-info").textContent = save.disabled ? "Separate overlapping controls." :
+      !selected ? "Customize the toolbar and hints." : hidden ? "Hidden on this device." :
+      "Drag or use arrow keys · " + size.value + " px";
+  }
+  function move(entry, dx, dy, pixels) {
+    const v = draft[entry.key];
+    const b = deckBox(v, innerWidth, innerHeight, entry.stick);
+    const unit = n => Math.min(1, Math.max(0, n));
+    draft[entry.key] = {
+      size: pixels ?? b.size,
+      x: unit(((b.left - 8) + dx) / (b.dx || 1)),
+      y: unit(((v?.y ?? .5) * b.dy + dy) / (b.dy || 1)),
+    };
+    update();
+  }
+  function select(entry) {
+    selected = entry;
+    item.value = entry.key;
+    update();
+  }
+  function mount(entry) {
+    const dot = entry.dot = document.createElement("button");
+    dot.type = "button";
+    dot.textContent = entry.label;
+    dot.className = "deck-floating";
+    preview.append(dot);
+    item.add(new Option(entry.label, entry.key));
+    dot.onclick = () => select(entry);
+    dot.onkeydown = e => {
+      const step = { ArrowLeft: [-4,0], ArrowRight: [4,0], ArrowUp: [0,-4], ArrowDown: [0,4] }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      select(entry);
+      move(entry, ...step);
+    };
+    dot.onpointerdown = e => {
+      if (e.isPrimary === false || e.button !== 0) return;
+      select(entry);
+      try { dot.setPointerCapture(e.pointerId); } catch { return; }
+      let x = e.clientX, y = e.clientY;
+      dot.onpointermove = p => {
+        if (p.pointerId !== e.pointerId || !dot.hasPointerCapture(p.pointerId)) return;
+        move(entry, p.clientX - x, p.clientY - y);
+        x = p.clientX; y = p.clientY;
+      };
+      dot.onlostpointercapture = () => { dot.onpointermove = null; };
+    };
+  }
+  open.onclick = () => {
+    release();
+    document.body.dataset.editDeck = "true";
+    draft = { ...saved.items };
+    const unique = new Set();
+    entries = controls().filter(({ el, key }) => {
+      if (keys.dataset.padStyle === "dpad" && el.closest(".virtual-stick-slot")) return false;
+      if (el.dataset.dir && keys.dataset.padStyle === "stick") return false;
+      if (unique.has(key)) return false;
+      unique.add(key);
+      return true;
+    });
+    selected = entries[0];
+    preview.replaceChildren();
+    item.replaceChildren();
+    entries.forEach(mount);
+    bar.value = saved.bottom ? "bottom" : "top";
+    hints.checked = !saved.noHints;
+    editor.showModal();
+    update();
+  };
+  editor.onclose = () => { delete document.body.dataset.editDeck; };
+  item.onchange = () => select(entries[item.selectedIndex]);
+  size.oninput = () => move(selected, 0, 0, Number(size.value));
+  hide.onclick = () => {
+    const v = draft[selected.key];
+    draft[selected.key] = { ...v, hidden: !v?.hidden };
+    update();
+  };
+  get("deck-reset").onclick = () => {
+    draft = {};
+    hints.checked = true;
+    bar.value = "top";
+    update();
+  };
+  get("deck-cancel").onclick = () => editor.close();
+  save.onclick = () => {
+    const next = { items: draft, bottom: bar.value === "bottom", noHints: !hints.checked };
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); }
+    catch {
+      get("deck-info").textContent = "Could not save. Check device storage or cancel.";
+      return;
+    }
+    saved = next;
+    apply();
+    editor.close();
+  };
+  window.addEventListener("resize", () => { apply(); if (editor.open) update(); });
 }

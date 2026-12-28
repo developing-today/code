@@ -1,6 +1,6 @@
 # fleet search
 
-`fleet search` is the atlas-search client surface over the live Atlas service contract: **hybrid FTS+vector search over the Atlas corpus**, with classification filters. Search "joins unchanged" after the service cutover; the service role itself is `fleet serve search` (see [fleet serve](serve.md)). Three verbs: `search` (the default), `get-chunk`, and `backup` (the atlas-backup routine, #14129 — not part of the atlas-search client surface). `init` and `fetch-model` are usage errors naming the standalone artifact — they stay on the standalone atlas-search artifact.
+`fleet search` is the atlas-search client surface over the live Atlas service contract: **hybrid FTS+vector search over the Atlas corpus**, with classification filters. Search "joins unchanged" after the service cutover; the service role itself is `fleet serve search` (see [fleet serve](serve.md)). Four registered subcommands: `search` (the default), `get-chunk`, `serve` (routed to `fleet serve search` under the `search-serve` capability, supporting the `atlas-search serve` argv0 spelling), and `backup` (the atlas-backup routine, #14129 — not part of the atlas-search client surface). `init` and `fetch-model` are usage errors naming the standalone artifact — they stay on the standalone atlas-search artifact.
 
 See also [Search: the Atlas corpus](../concepts/search.md).
 
@@ -10,6 +10,7 @@ Invocation shapes:
 fleet search <query> [options]
 fleet search search <query> [options]   (atlas-search's own shape — the leading `search` token is stripped)
 fleet search get-chunk <chunk-id> [options]
+fleet search serve [options]            (routed to `fleet serve search`; requires `search-serve`)
 ```
 
 ## Routing (both verbs)
@@ -127,3 +128,29 @@ Prints exactly one verdict line — `ATLAS-BACKUP <DATE> OK …`, `UNCHANGED …
 - `0` — ok, unchanged, or skipped (another run holds the lock).
 - `1` — a leg failed, or an early failure (validation, tools, credentials, snapshot).
 - `2` — usage error.
+
+## Environment variables
+
+All environment variables read by `pkgs/fleet/crates/fleet-search`:
+
+| Variable                      | Default                                                                                            | Scope / Meaning                                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `ATLAS_SEARCH_VIA`            | seat default                                                                                       | Routing override (`service` or `standalone`); stripped from the standalone child's environment (`client.rs`).         |
+| `ATLAS_SEARCH_URL`            | `http://127.0.0.1:18760`                                                                           | Service base URL; overridden by `--service-url`, overrides `fleet.toml` `[search] url` (`client.rs`).                 |
+| `ATLAS_SEARCH_TOKEN`          | — (falls back to client config)                                                                    | Per-seat bearer token for the via-service route (`client.rs`).                                                        |
+| `ATLAS_SEARCH_SERVICE_CONFIG` | `~/.local/state/atlas-search/service.json`                                                         | Overrides the serving-host marker file path used for laptop-vs-sandbox seat detection (`client.rs`).                  |
+| `ATLAS_SEARCH_CLIENT_CONFIG`  | `~/.config/atlas-search/client.json`                                                               | Overrides the mode-`0600` JSON client token file path when `ATLAS_SEARCH_TOKEN` is unset (`client.rs`).               |
+| `HOME`                        | required (non-empty)                                                                               | Required to resolve state, config, and token paths; unset or empty `HOME` panics (`#5640`, `client.rs` / `serve.rs`). |
+| `ATLAS_MODEL_DIR`             | `~/.local/state/atlas-search/model/<MODEL_REV>` (or HF cache)                                      | Overrides the local Snowflake embedder model snapshot directory (`serve.rs`).                                         |
+| `ATLAS_ORT_LIB`               | `~/.local/state/atlas-search/ort/libonnxruntime.so` (or build-time `ATLAS_SEARCH_ORT_LIB_DEFAULT`) | Overrides the `libonnxruntime.so` shared library path (`serve.rs`).                                                   |
+| `ATLAS_SEARCH_QVEC_FILE`      | —                                                                                                  | Test hook pointing to a JSON float vector file to bypass live query embedding (`serve.rs`).                           |
+| `ATLAS_BACKUP_DB`             | `~/atlas/turso-atlas/data/atlas.db`                                                                | Canonical SQLite database path snapshotted by `fleet search backup` (`backup.rs`).                                    |
+| `ATLAS_BACKUP_EXTRACTS`       | `~/atlas/extracts`                                                                                 | Atlas extracts CAS store directory (`cas/` and `manifests/`) (`backup.rs`).                                           |
+| `ATLAS_BACKUP_ROOT`           | `~/backups/atlas`                                                                                  | Local backup root directory (`<DATE>/` archives and `backup-log.md`) (`backup.rs`).                                   |
+| `ATLAS_BACKUP_R2_BUCKET`      | `supabase-backups`                                                                                 | Cloudflare R2 destination bucket (`backup.rs`).                                                                       |
+| `ATLAS_BACKUP_R2_PREFIX`      | `atlas`                                                                                            | Cloudflare R2 key prefix (`backup.rs`).                                                                               |
+| `ATLAS_BACKUP_DRIVE_DIR`      | `Cloud/cold-store/db-backups/local-atlas`                                                          | rclone Google Drive destination directory (`backup.rs`).                                                              |
+| `ATLAS_BACKUP_SQLITE3`        | resolved from `PATH`                                                                               | Override path to the `sqlite3` binary (`backup.rs`).                                                                  |
+| `ATLAS_BACKUP_RCLONE`         | resolved from `PATH`                                                                               | Override path to the `rclone` binary (`backup.rs`).                                                                   |
+| `ATLAS_BACKUP_BWS`            | resolved from `PATH`                                                                               | Override path to the Bitwarden Secrets Manager (`bws`) binary (`backup.rs`).                                          |
+| `BWS_ACCESS_TOKEN`            | `~/.config/bws/access-token`                                                                       | Bitwarden Secrets Manager access token used to fetch R2 credentials (`backup.rs`).                                    |

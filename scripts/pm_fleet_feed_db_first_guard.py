@@ -11,6 +11,7 @@ removing the transported JSON files must not change the dashboard.
 This guard names each violation of that contract.
 """
 
+
 def evaluate(snap):
     f = []
     if snap.get("snapshot_landing") != "db-rows-first":
@@ -34,18 +35,26 @@ def evaluate(snap):
         f.append("dashboard-depends-on-transported-files")
     return f
 
+
 def _self_check():
-    ok = {"snapshot_landing": "db-rows-first",
-          "served_json_source": "derived-from-db",
-          "served_shape_changed": False, "flipped": True,
-          "p0_backup_legs_verified": True, "p1_schema_vetted": True,
-          "db_path_verified": True, "flip_reversible": True,
-          "file_pipeline_retired": True,
-          "dashboard_changed_without_files": False}
+    ok = {
+        "snapshot_landing": "db-rows-first",
+        "served_json_source": "derived-from-db",
+        "served_shape_changed": False,
+        "flipped": True,
+        "p0_backup_legs_verified": True,
+        "p1_schema_vetted": True,
+        "db_path_verified": True,
+        "flip_reversible": True,
+        "file_pipeline_retired": True,
+        "dashboard_changed_without_files": False,
+    }
     assert evaluate(ok) == []
     assert "flip-without-p0-backup-legs" in evaluate(
-        dict(ok, p0_backup_legs_verified=False))
+        dict(ok, p0_backup_legs_verified=False)
+    )
     print("pm_fleet_feed_db_first_guard self-check OK")
+
 
 if __name__ == "__main__":
     _self_check()

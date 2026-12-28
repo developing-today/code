@@ -29,4 +29,4 @@ Rather than forcing one coherence mechanism on every shared variable, Munin lets
   2. Verify writes buffered in the DUQ are flushed and acknowledged before a lock `release` becomes visible to the next `acquire` holder.
   3. Verify a migratory object transfers both data and exclusive ownership in one round-trip and invalidates the prior holder's local mapping.
   4. Verify a write fault to a `Read-Only` annotated page traps deterministically without mutating peer replicas.
-- **Primary Source**: J. B. Carter, J. K. Bennett, and W. Zwaenepoel, *Implementation and Performance of Munin*, Proceedings of the 13th ACM SOSP, Operating Systems Review 25(5):152-164 (October 1991) -- https://dblp.org/rec/conf/sosp/CarterBZ91
+- **Primary Source**: J. B. Carter, J. K. Bennett, and W. Zwaenepoel, _Implementation and Performance of Munin_, Proceedings of the 13th ACM SOSP, Operating Systems Review 25(5):152-164 (October 1991) -- https://dblp.org/rec/conf/sosp/CarterBZ91

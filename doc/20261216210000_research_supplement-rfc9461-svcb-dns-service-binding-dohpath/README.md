@@ -37,4 +37,4 @@ Under RFC 9461, `SVCB` query names (QNAMEs) are constructed using Port Prefix Na
 
 - [RFC 9461: Service Binding Mapping for DNS Servers](https://www.rfc-editor.org/info/rfc9461/)
 - [IETF ADD Working Group Draft: draft-ietf-add-svcb-dns](https://datatracker.ietf.org/doc/html/draft-ietf-add-svcb-dns-02)
-RFC 9461 (*Service Binding Mapping for DNS Servers*, Standards Track, November 2023) defines the `SVCB` resource record (RFC 9460) mapping for the `"dns"` service scheme. It allows named DNS servers -- whether recursive resolvers or authoritative servers -- to advertise alternative endpoints and encrypted transport protocols including DNS over TLS (DoT, RFC 7858), DNS over HTTPS (DoH, RFC 8484), and DNS over QUIC (DoQ, RFC 9250).
+  RFC 9461 (_Service Binding Mapping for DNS Servers_, Standards Track, November 2023) defines the `SVCB` resource record (RFC 9460) mapping for the `"dns"` service scheme. It allows named DNS servers -- whether recursive resolvers or authoritative servers -- to advertise alternative endpoints and encrypted transport protocols including DNS over TLS (DoT, RFC 7858), DNS over HTTPS (DoH, RFC 8484), and DNS over QUIC (DoQ, RFC 9250).

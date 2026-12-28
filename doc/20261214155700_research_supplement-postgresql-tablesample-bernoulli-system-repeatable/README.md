@@ -35,4 +35,4 @@ This supplement synthesizes [PostgreSQL Documentation: `SELECT` (`TABLESAMPLE` C
 - [PostgreSQL Documentation: `SELECT` (`TABLESAMPLE` Clause)](https://www.postgresql.org/docs/current/sql-select.html)
 - [PostgreSQL Documentation: Chapter 59 -- Writing a Table Sampling Method](https://www.postgresql.org/docs/current/tablesample-method.html)
 - [PostgreSQL Documentation: `postgres_fdw`](https://www.postgresql.org/docs/current/postgres-fdw.html)
-- **Sampling precedes `WHERE`**: PostgreSQL explicitly evaluates `TABLESAMPLE` *before* applying `WHERE` filters or downstream `GROUP BY` / `HAVING` clauses. Consequently, `SELECT ... FROM t TABLESAMPLE SYSTEM (1) WHERE active = true` samples 1% of the table first and then filters out inactive rows, rather than returning 1% of active rows.
+- **Sampling precedes `WHERE`**: PostgreSQL explicitly evaluates `TABLESAMPLE` _before_ applying `WHERE` filters or downstream `GROUP BY` / `HAVING` clauses. Consequently, `SELECT ... FROM t TABLESAMPLE SYSTEM (1) WHERE active = true` samples 1% of the table first and then filters out inactive rows, rather than returning 1% of active rows.

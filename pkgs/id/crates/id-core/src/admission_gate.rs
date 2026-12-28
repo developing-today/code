@@ -1,3 +1,5 @@
+//! Universal signed-and-validated admission gate for both cores.
+//!
 //! Universal signed-and-validated admission gate for both cores
 //! (slice A9120-signature-gate, issue #10275; design part A,
 //! cross-cutting invariants 1, 6 and 7 — statements S1.12–S1.20,
@@ -62,7 +64,9 @@ pub const MAX_CONTEXT_BYTES: usize = 255;
 
 /// The authenticated tenant/scope context an admission is judged
 /// against (the #9083 contract shape, mirroring A9116's
-/// `MutationContext` field for field). Authentication itself
+/// `MutationContext` field for field).
+///
+/// Authentication itself
 /// happens outside the gate; the gate consumes its result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdmissionContext {
@@ -132,7 +136,9 @@ impl AdmissionContext {
 }
 
 /// Gate policy: which signing domains are admitted and how large a
-/// payload may be. Mechanism, not behaviour — a deployment narrows
+/// payload may be.
+///
+/// Mechanism, not behaviour — a deployment narrows
 /// it, never widens it past the hard budget compiled into the
 /// profile dispatch.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,8 +148,7 @@ pub struct GatePolicy {
 }
 
 impl Default for GatePolicy {
-    /// Admits every domain; payload budget is the profile
-    /// dispatch's default content budget.
+    /// Admits every valid signing domain with the profile's default payload budget.
     fn default() -> Self {
         Self {
             admitted_domains: BTreeSet::new(),
@@ -153,8 +158,8 @@ impl Default for GatePolicy {
 }
 
 impl GatePolicy {
-    /// A policy admitting only `domains` (an empty set admits
-    /// every domain) with the default payload budget.
+    /// Restrict valid signing domains to exact members of `domains`.
+    /// An empty set admits every valid domain. Uses the default payload budget.
     #[must_use]
     pub fn admitting(domains: impl IntoIterator<Item = String>) -> Self {
         Self {
@@ -178,8 +183,9 @@ impl GatePolicy {
         self
     }
 
-    /// Whether `domain` is admitted (every domain is, when the
-    /// admitted set is empty).
+    /// A signing domain must be nonempty and contain only graphic ASCII bytes
+    /// (0x21 through 0x7e), even if explicitly listed. An empty set admits all
+    /// valid domains. Otherwise membership is exact.
     #[must_use]
     pub fn admits_domain(&self, domain: &str) -> bool {
         !domain.is_empty()
@@ -246,6 +252,8 @@ pub trait AdmissionAuthorizer: Send + Sync {
     fn authorize(&self, context: &AdmissionContext, body: &Body) -> Result<(), AdmissionRejection>;
 }
 
+/// The shipped authorizer: requested scope must equal the authenticated tenant scope.
+///
 /// The shipped authorizer: the body's context (its requested
 /// namespace/tenant scope) must equal the authenticated tenant
 /// scope exactly (invariant 6 — requested tenant/scope must match
@@ -386,7 +394,9 @@ fn map_verify_error(error: EnvelopeError, signer_id: &str) -> AdmissionRejection
     }
 }
 
-/// Proof of admission. Minted only by [`AdmissionGate::admit`],
+/// Proof of admission.
+///
+/// Minted only by [`AdmissionGate::admit`],
 /// [`AdmissionGate::admit_canonical`], or the explicit
 /// [`AdmissionGate::admit_transport_verified`] adapter after its
 /// external transport proof and every shared check passed; the fields

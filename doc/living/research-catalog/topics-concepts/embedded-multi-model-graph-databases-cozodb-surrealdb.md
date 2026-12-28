@@ -15,12 +15,12 @@ Modern Rust-based local-first apps, knowledge graphs, and AI-agent memory layers
 
 ## Architecture & Maintenance Comparison
 
-| Dimension | CozoDB | SurrealDB |
-| --- | --- | --- |
-| **Core Model & Query Language** | Relational + Graph + Vector queried via **embedded Datalog** (recursive rules, built-in graph algorithms like PageRank, HNSW vector search, MinHash-LSH dedup, FTS, time travel). | Multi-model (Document, Graph via record links/edges, Relational, Vector, KV/Time-series) queried via **SurrealQL** with live queries and row-level permissions. |
-| **Deployment Modes** | Strictly embeddable / single-node across languages (Rust, Python, JS/WASM, mobile) with snapshot isolation. | Embedded library, single-node server, serverless edge (Cloudflare), or distributed compute decoupled from storage (e.g., **TiKV**). |
-| **License** | **MPL-2.0** (FOSS). | **BUSL-1.1** (source-available). |
-| **Maintenance Health (Verified 2026)** | **Inactive**: Main repository has had no commits since December 2024; latest release remains `v0.7.6` (December 2023). | **Active**: Ongoing releases (SurrealDB 4 era, active cloud/edge/agent-memory roadmap). |
+| Dimension                              | CozoDB                                                                                                                                                                            | SurrealDB                                                                                                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Core Model & Query Language**        | Relational + Graph + Vector queried via **embedded Datalog** (recursive rules, built-in graph algorithms like PageRank, HNSW vector search, MinHash-LSH dedup, FTS, time travel). | Multi-model (Document, Graph via record links/edges, Relational, Vector, KV/Time-series) queried via **SurrealQL** with live queries and row-level permissions. |
+| **Deployment Modes**                   | Strictly embeddable / single-node across languages (Rust, Python, JS/WASM, mobile) with snapshot isolation.                                                                       | Embedded library, single-node server, serverless edge (Cloudflare), or distributed compute decoupled from storage (e.g., **TiKV**).                             |
+| **License**                            | **MPL-2.0** (FOSS).                                                                                                                                                               | **BUSL-1.1** (source-available).                                                                                                                                |
+| **Maintenance Health (Verified 2026)** | **Inactive**: Main repository has had no commits since December 2024; latest release remains `v0.7.6` (December 2023).                                                            | **Active**: Ongoing releases (SurrealDB 4 era, active cloud/edge/agent-memory roadmap).                                                                         |
 
 ## Design Trade-Offs & Failure Modes
 

@@ -106,7 +106,17 @@
       "statuses": "write",
       "workflows": "write"
     },
-    "events": ["issues", "issue_comment", "pull_request", "push", "repository"],
+    "events": [
+      "issues",
+      "issue_comment",
+      "pull_request",
+      "push",
+      "repository",
+      "create",
+      "delete",
+      "installation",
+      "installation_repositories"
+    ],
     "bitwarden_secret_names": {
       "app_id": "github-app.backup-app-id",
       "client_id": "github-app.backup-client-id",

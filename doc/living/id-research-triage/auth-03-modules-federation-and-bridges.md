@@ -7,6 +7,13 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#7938`, `#8546`, `#10665`, `#6303`, `#1069`, `#9141`) and `pkgs/id/crates/id-worlds/src/attachment_dispatch.rs:13`, `pkgs/id/crates/id-worlds/src/world/replica.rs:13`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (2026-12-27, verified at `aa630258c4`)**: Several compile, bridge, federation, and replica slices have landed since the `2026-12-09` snapshot (`84deec1545`):
+>
+> - **Packet `A3-A` (`IDEA-0092`, compile service)**: Admin-only on-the-fly Roc compilation landed in `pkgs/id/crates/id-worlds/src/world_compile.rs` (3,746 lines: `CompileSpec`, `Compiler`, `MAX_COMPILE_FILES = 8`, `MAX_COMPILE_FILE_BYTES = 128 * 1024`, `MAX_COMPILE_TOTAL_BYTES = 256 * 1024`, `COMPILE_TIMEOUT = 120s`, `ADMIN_CACHE_AUTHOR`), alongside `pkgs/id/crates/id-worlds/src/compile_credits.rs` (330 lines); source-only dual provenance and admin trust-list signature checks (`IDEA-0105`, `IDEA-0114`) remain open.
+> - **Packet `A3-C` (`IDEA-0089`, hosted/native bridge)**: The native Rust `/id-range-sync/1` bridge dialer (`TAG_CHALLENGE`, `TAG_AUTH`, `TAG_HELLO`, `TAG_RANGE`, `TAG_WANT`, `TAG_BATCH`, `TAG_DONE`, `TAG_RESUME`) landed in `pkgs/id/crates/id-sync/src/bridge.rs` (1,873 lines, `#3818`), alongside `pkgs/id/crates/id-sync/src/bridge_http.rs` (3,818 lines) and `pkgs/id/crates/id-sync/src/bridge_export.rs` (524 lines).
+> - **Packet `A3-D` (`IDEA-0107`, `IDEA-0111`, peer classes & replica phase 5)**: Directional peer-class policy matrix landed in `pkgs/id/crates/id-sync/src/federation/slices/b31_peer_classes.rs` (410 lines, `#10186`: `PeerClass`, `Direction`, `Operation`, `GateEvidence`, `PeerPolicy`, `Decision`, `DenyReason`, `decide`). In `pkgs/id/crates/id-worlds/src/world/replica.rs` (2,262 lines), phase 5 task 15853 landed signed Directory/Module sidecar frames installed by `pkgs/id/crates/id-worlds/src/world/replication_receiver.rs` (1,855 lines), while operator fetch CLI/config and resilience exercises remain open.
+> - **Still open**: `pkgs/id/crates/id-worlds/src/attachment_dispatch.rs` (523 lines, `#12640`: `AttachmentDispatch`, `InvocationRefusal`) still defers live verb dispatch, declared-migration execution, and registry persistence (`IDEA-0088`), and the seccomp-confined native Roc tier (`IDEA-0106`) and peer-class inventory greeting scoping (`IDEA-0112`) remain open.
+
 ## 1. Entry Accounting Table (13 Entries)
 
 | Entry ID    | Tier | Disposition                            | Target Packet / Existing Issue / Reason                                                                                                   |
@@ -66,18 +73,3 @@
 - **Acceptance sketch**:
   1. Gate replication inventory greetings by signed peer trust class so unauthorized peers cannot learn object IDs/digests.
   2. Add the replica phase 5 operator fetch CLI/config and automated resilience exercises.
-| Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-| --- | --- | --- | --- |
-| `IDEA-0087` | 3 | **Deduped -> open `#7938`** | Android physical-device parity acceptance criteria belong under `#7938` (native Android client v1). |
-| `IDEA-0088` | 3 | **Clustered -> Packet A3-B** | Attachment dispatch later slices: live verb dispatch, declared-migration execution, registry persistence (`attachment_dispatch.rs:13`). |
-| `IDEA-0089` | 3 | **Clustered -> Packet A3-C** | Bridge semantics between hosted (HTTPS/WS) edition and native iroh nodes (ordering, conflict, replay/journal interop, trust). |
-| `IDEA-0090` | 3 | **Clustered -> Packet A3-C** | Cloudflare Workers rendezvous/relay component under verified platform limits with abuse/auth invariants and self-host parity. |
-| `IDEA-0092` | 3 | **Clustered -> Packet A3-A** | Dedicated compile service turning Roc source into installable world modules so clients never compile untrusted paths. |
-| `IDEA-0099` | 3 | **Deduped -> open `#10665` / `#6303`** | Hosted agent services, listing registry (`#10662`), hire/attach (`#10663`), presence/wake (`#10664`), and host trust boundary (`#10665`). |
-| `IDEA-0105` | 3 | **Clustered -> Packet A3-A** | Module trust: admin trust list and install-time signature check (`#1069` follow-ups). |
-| `IDEA-0106` | 3 | **Clustered -> Packet A3-B** | Native Roc tier outside Wasm confined by a seccomp allowlist (no `open`, sockets, `clone`, or `exec` after startup). |
-| `IDEA-0107` | 3 | **Clustered -> Packet A3-D** | Peer trust classes for federation with signed-data acceptance rules per class (`#9141`, cluster `#9129–#9148`). |
-| `IDEA-0111` | 3 | **Clustered -> Packet A3-D** | Replica phase 5 remainder: operator fetch CLI/config for replication stream + admission lease and resilience exercises (`replica.rs:13`). |
-| `IDEA-0112` | 3 | **Clustered -> Packet A3-D** | Replication metadata entitlement per peer class (prevent native implicit-trust greeting leaking full inventory before scoping offers). |
-| `IDEA-0114` | 3 | **Clustered -> Packet A3-A** | Source-only world installs with dual provenance (observed runtime provenance + build provenance) + admin trust-list signature check. |
-| `IDEA-0115` | 3 | **Deduped -> open `#8546`** | Transactional app upgrade and post-commit downgrade flow into worlds is tracked by `#8546`. |

@@ -23,13 +23,17 @@ use proptest::prelude::*;
 fn arb_ok_meta_response() -> impl Strategy<Value = MetaResponse> {
     prop_oneof![
         any::<bool>().prop_map(|success| MetaResponse::Put { success }),
-        prop::option::of(prop::collection::vec(any::<u8>(), 0..32))
-            .prop_map(|opt| MetaResponse::Get { hash: opt.map(|b| Hash::new(&b)) }),
+        prop::option::of(prop::collection::vec(any::<u8>(), 0..32)).prop_map(|opt| {
+            MetaResponse::Get {
+                hash: opt.map(|b| Hash::new(&b)),
+            }
+        }),
         any::<bool>().prop_map(|success| MetaResponse::Delete { success }),
         any::<bool>().prop_map(|success| MetaResponse::Rename { success }),
         any::<bool>().prop_map(|success| MetaResponse::Copy { success }),
         any::<bool>().prop_map(|success| MetaResponse::SetTag { success }),
-        (any::<bool>(), 0u32..=8).prop_map(|(success, deleted)| MetaResponse::DelTag { success, deleted }),
+        (any::<bool>(), 0u32..=8)
+            .prop_map(|(success, deleted)| MetaResponse::DelTag { success, deleted }),
     ]
 }
 

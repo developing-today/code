@@ -384,7 +384,8 @@ impl Model {
     fn append(&mut self, record: &ChunkRecord) -> String {
         let record_id = record.record_id().unwrap();
         if record.sequence < self.seq {
-            return if self.chain.get(record.sequence as usize) == Some(&record_id) {
+            return if self.chain.get(usize::try_from(record.sequence).unwrap()) == Some(&record_id)
+            {
                 "duplicate".to_owned()
             } else {
                 "sequence_conflict".to_owned()
@@ -503,7 +504,7 @@ proptest! {
                     let prev = if sequence == 0 {
                         None
                     } else {
-                        Some(model.chain[(sequence - 1) as usize])
+                        Some(model.chain[usize::try_from(sequence - 1).unwrap()])
                     };
                     let payload_id = PayloadId::of(
                         HashProfile::RawBlake3_256,

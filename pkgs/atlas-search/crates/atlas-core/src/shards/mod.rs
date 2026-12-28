@@ -45,7 +45,7 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 use crate::filters::Sensitivity;
 use crate::turso::{HttpTransport, PipelineTransport};
-use crate::types::Stmt;
+use crate::types::{Stmt, Value};
 
 pub use catalog::{CATALOG_FORMAT, CommittedCatalog, CommittedShard};
 pub use content::{
@@ -510,6 +510,16 @@ pub struct ShardInfo {
     pub source_unit: Option<String>,
     /// `count(*)` of `chunks` at discovery time.
     pub chunks: u64,
+    /// Whether discovery verified a usable DiskANN index over the
+    /// set's vector table on this shard (#32979): the index and its
+    /// shadow table are both registered and the shadow's row count
+    /// equals the vector table's row count. Index-mode fan-out
+    /// queries use the index only on shards where this holds; every
+    /// other shard is scanned exactly. (The current tursodb shard
+    /// engine cannot create vector indexes at all, so this is false
+    /// on every shard until the engine gains index support or a
+    /// shard is rebuilt on the libsql engine.)
+    pub vec_index: bool,
     pub endpoint: ShardEndpoint,
 }
 
@@ -611,11 +621,12 @@ impl ShardSet {
             .iter()
             .map(|s| {
                 format!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}",
                     s.name,
                     s.tier,
                     s.chunks,
-                    s.source_unit.as_deref().unwrap_or("")
+                    s.source_unit.as_deref().unwrap_or(""),
+                    s.vec_index as u8
                 )
             })
             .collect();
@@ -705,6 +716,7 @@ fn probe(
     expected_embedding_model: &str,
     committed: Option<&CommittedShard>,
     allow_mixed_models: bool,
+    vec_table: &str,
 ) -> Result<(ShardInfo, Arc<dyn ShardTransport>)> {
     let t = connector.connect(&c.endpoint, c.tier)?;
     let m = Manifest::read(t.as_ref())
@@ -785,6 +797,7 @@ fn probe(
         .ok_or_else(|| {
             Error::backend(format!("shard {}: chunk count unreadable", c.endpoint.name))
         })?;
+    let vec_index = vec_index_verified(t.as_ref(), vec_table);
     Ok((
         ShardInfo {
             name: c.endpoint.name.clone(),
@@ -795,10 +808,51 @@ fn probe(
             embedding_model: m.embedding_model.clone().unwrap_or_default(),
             source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
+            vec_index,
             endpoint: c.endpoint.clone(),
         },
         t,
     ))
+}
+
+/// Whether the shard carries a *verified* DiskANN index over
+/// `vec_table` (#32979): the index (`{vec_table}_idx`) and its
+/// shadow table are both registered, and the shadow holds exactly
+/// the vector table's row count. Anything else — no index, a
+/// half-built shadow (an interrupted build leaves the index
+/// registered with an empty shadow, which is how the December
+/// monolith build false-succeeded), or any probe error — reads as
+/// no index, and the fan-out scans the shard exactly. Discovery
+/// never fails over this probe: an unverifiable index is simply
+/// not used.
+fn vec_index_verified(t: &dyn ShardTransport, vec_table: &str) -> bool {
+    let idx = format!("{vec_table}_idx");
+    let shadow = format!("{idx}_shadow");
+    let probe = (|| -> Option<bool> {
+        let rows = t
+            .pipeline(&[Stmt::new(
+                "SELECT name FROM sqlite_master WHERE name IN (?, ?)",
+                vec![Value::text(idx.as_str()), Value::text(shadow.as_str())],
+            )])
+            .ok()?
+            .into_iter()
+            .next()?;
+        let present: Vec<&str> = rows.iter().filter_map(|r| r.get_text("name")).collect();
+        if !present.contains(&idx.as_str()) || !present.contains(&shadow.as_str()) {
+            return Some(false);
+        }
+        let counts = t
+            .pipeline(&[
+                Stmt::new(format!("SELECT COUNT(*) AS n FROM {vec_table}"), vec![]),
+                Stmt::new(format!("SELECT COUNT(*) AS n FROM {shadow}"), vec![]),
+            ])
+            .ok()?;
+        let mut it = counts.into_iter();
+        let vtab = it.next()?.into_iter().next()?.get_i64("n")?;
+        let sh = it.next()?.into_iter().next()?.get_i64("n")?;
+        Some(vtab > 0 && vtab == sh)
+    })();
+    probe.unwrap_or(false)
 }
 
 /// Resolve the shard set: list candidates, drop everything that is
@@ -931,6 +985,7 @@ pub fn discover(
                         &opts.embedding_model,
                         entry,
                         opts.allow_mixed_models,
+                        &opts.vec_table,
                     )
                 })
             })

@@ -81,8 +81,8 @@ assert(
 );
 const view0 = JSON.parse(readOut(ex.plaza_view(model)));
 assert(
-  view0.kind === "screen" && view0.width === 40 && view0.height === 22,
-  "opening view is not the 40x22 screen document",
+  view0.kind === "screen" && view0.width === 40 && view0.height === 25,
+  "opening view is not the 40x25 screen document (HUD, 20 field rows, ground, status and two button rows)",
 );
 assert(view0.rows[0].startsWith("SCORE 0"), `opening HUD unexpected: ${view0.rows[0]}`);
 

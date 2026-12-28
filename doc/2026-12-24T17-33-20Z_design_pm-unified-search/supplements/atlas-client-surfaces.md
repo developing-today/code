@@ -38,7 +38,7 @@ ID_ATLAS_TOKEN=<gate token> id atlas search --limit 5 --json atlas ingest
 - Output: text groups results by the session each chunk came from
   under an `atlas search "<query>" results=<N> ceiling=<CEILING>`
   header; `--json` prints one `{query, effective_ceiling,
-  effective_corpora, groups}` object with full chunk texts.
+effective_corpora, groups}` object with full chunk texts.
 - Bookkeeping that travels with a new verb, landed in the same PR:
   the README CLI Commands table and the id book's command-family
   map list `atlas`; the five count-bearing book files state the
@@ -107,7 +107,7 @@ identity) now has a real screen:
   — success. The driver reached the surface through the app's own
   Atlas nav action, and the screen rendered the expected CI state
   on open and after a search attempt (`isn't enabled in this
-  build` — the not-configured state, since no door token is
+build` — the not-configured state, since no door token is
   installed in CI): `ATLAS SURFACE RENDERED`. The check's first
   main run ([51720065753](https://github.com/developing-today/code/actions/runs/51720065753))
   failed in the check tooling itself — it started the

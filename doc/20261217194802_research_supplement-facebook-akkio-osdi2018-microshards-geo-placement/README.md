@@ -36,4 +36,4 @@ Akkio maps each u-shard onto an underlying datastore replica set matching its re
 
 - Keep migration units application-aligned (KB--MB scale) rather than coupling placement decisions to GB-scale storage shards.
 - Always gate automated geo-migrations on datacenter capacity/hotness filters and per-unit locks so diurnal traffic spikes do not induce migration thrashing.
-- **Citation**: Muthukaruppan Annamalai, Kaushik Ravichandran, Harish Srinivas, Igor Zinkovsky, Luning Pan, Tony Savor, David Nagle, and Michael Stumm, *Sharding the Shards: Managing Datastore Locality at Scale with Akkio*, 13th USENIX Symposium on Operating Systems Design and Implementation (OSDI '18).
+- **Citation**: Muthukaruppan Annamalai, Kaushik Ravichandran, Harish Srinivas, Igor Zinkovsky, Luning Pan, Tony Savor, David Nagle, and Michael Stumm, _Sharding the Shards: Managing Datastore Locality at Scale with Akkio_, 13th USENIX Symposium on Operating Systems Design and Implementation (OSDI '18).

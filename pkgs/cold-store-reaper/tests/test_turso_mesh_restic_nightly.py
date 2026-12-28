@@ -118,6 +118,8 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                         "parser.add_argument('--dump', required=True)\n"
                         "parser.add_argument('--sqlite', required=True)\n"
                         "args = parser.parse_args()\n"
+                        "if os.environ.get('EXPORT_STDOUT'):\n"
+                        "    print(os.environ['EXPORT_STDOUT'])\n"
                         "if args.mesh_class != 'b':\n"
                         "    raise SystemExit(3)\n"
                         "if args.db == os.environ.get('FAIL_EXPORT_DB'):\n"
@@ -136,6 +138,7 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
                         self.bin / "restic",
                         "#!/usr/bin/env bash\n"
                         "set -euo pipefail\n"
+                        "if [[ -n ${RESTIC_STDOUT:-} ]]; then printf '%s\\n' \"$RESTIC_STDOUT\"; fi\n"
                         'printf \'%s\\n\' "$*" >> "$RESTIC_LOG"\n',
                     )
                 ),
@@ -222,6 +225,20 @@ class TursoMeshResticNightlyTests(unittest.TestCase):
         self.assertIn(failed_db, record["outcomes"])
         self.assertIn("failed:", record["outcomes"][failed_db])
         self.assertTrue(all(record["outcomes"][db] == "ok" for db in self.due[1:]))
+
+    def test_exporter_and_restic_progress_cannot_corrupt_run_record(self):
+        # Oracle: the runner's stdout is exactly one JSON record even when
+        # exporters and Restic emit human progress; progress stays on stderr.
+        self.env["EXPORT_STDOUT"] = "fake exporter progress"
+        self.env["RESTIC_STDOUT"] = "fake restic progress"
+
+        result = self.run_script("--date", DAY)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = json.loads(result.stdout)
+        self.assertTrue(record["ok"], record)
+        self.assertIn("fake exporter progress", result.stderr)
+        self.assertIn("fake restic progress", result.stderr)
 
     def test_success_history_accumulates_across_daily_cohorts(self):
         # Oracle: successful due-cohort outcomes advance only those database

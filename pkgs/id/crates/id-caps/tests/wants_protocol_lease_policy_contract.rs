@@ -30,8 +30,8 @@ use id_caps::lease_policy::{
 };
 use id_caps::world_scopes::WorldScopes;
 use id_core::jini_lease::{
-    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken,
-    MAX_LEASE_TTL_MS, MAX_RENEWAL_DELEGATION_DEPTH,
+    LEASE_WIRE_VERSION, LeaseDomain, LeaseFence, LeaseGrant, LeaseId, LeaseToken, MAX_LEASE_TTL_MS,
+    MAX_RENEWAL_DELEGATION_DEPTH,
 };
 use proptest::prelude::*;
 
@@ -266,17 +266,30 @@ fn local_ownership_scopes_fail_closed_first_even_with_invalid_table() -> Result<
     for scope in [OwnershipScope::LocalOwner, OwnershipScope::LocalPetname] {
         let expected = Err(LeasePolicyError::LocalOwnershipCannotExpire { scope });
         assert_eq!(broken.policy_for_scope(scope), expected);
-        assert_eq!(broken.validate_batch_size(scope, 0).err(), Some(LeasePolicyError::LocalOwnershipCannotExpire { scope }));
-        assert_eq!(broken.negotiate_for_scope(scope, Some(0), true).err(), Some(LeasePolicyError::LocalOwnershipCannotExpire { scope }));
         assert_eq!(
-            broken.negotiate_for_scope(scope, Some(u64::MAX), false).err(),
+            broken.validate_batch_size(scope, 0).err(),
             Some(LeasePolicyError::LocalOwnershipCannotExpire { scope })
         );
         assert_eq!(
-            broken.validate_renewal_request_for_scope(scope, &token, Some(60_000)).err(),
+            broken.negotiate_for_scope(scope, Some(0), true).err(),
             Some(LeasePolicyError::LocalOwnershipCannotExpire { scope })
         );
-        assert_eq!(broken.verify_token_for_scope(scope, &token, &ctx).err(), Some(LeasePolicyError::LocalOwnershipCannotExpire { scope }));
+        assert_eq!(
+            broken
+                .negotiate_for_scope(scope, Some(u64::MAX), false)
+                .err(),
+            Some(LeasePolicyError::LocalOwnershipCannotExpire { scope })
+        );
+        assert_eq!(
+            broken
+                .validate_renewal_request_for_scope(scope, &token, Some(60_000))
+                .err(),
+            Some(LeasePolicyError::LocalOwnershipCannotExpire { scope })
+        );
+        assert_eq!(
+            broken.verify_token_for_scope(scope, &token, &ctx).err(),
+            Some(LeasePolicyError::LocalOwnershipCannotExpire { scope })
+        );
         assert_eq!(
             LeasePolicyError::LocalOwnershipCannotExpire { scope }.code(),
             "local_ownership_cannot_expire"
@@ -391,7 +404,10 @@ fn domain_policy_validate_rejects_every_violation_and_set_domain_policy_is_atomi
             violation: expected_violation,
         };
         assert_eq!(bad_policy.validate(domain), Err(expected_err.clone()));
-        assert_eq!(table.set_domain_policy(domain, bad_policy), Err(expected_err));
+        assert_eq!(
+            table.set_domain_policy(domain, bad_policy),
+            Err(expected_err)
+        );
         assert_eq!(table.capability, base);
     }
 }
@@ -515,27 +531,16 @@ fn agent_delegation_and_session_agreement_bridges_verify_and_fail_closed() -> Re
         expected_scope_digest: Some(session_digest),
     };
 
-    let bound = verify_leased_session_agreement(
-        &table,
-        &agreement,
-        Some(7),
-        &session_token,
-        &session_ctx,
-    )
-    .map_err(|err| format!("verify_leased_session_agreement failed: {err}"))?;
+    let bound =
+        verify_leased_session_agreement(&table, &agreement, Some(7), &session_token, &session_ctx)
+            .map_err(|err| format!("verify_leased_session_agreement failed: {err}"))?;
     assert_eq!(bound.lease.scope, OwnershipScope::WorldSession);
     assert_eq!(bound.lease.domain, LeaseDomain::WorldSession);
     assert_eq!(bound.lease.remaining_ms, 4_000);
     assert!(bound.lease.renewal_due);
 
     assert_eq!(
-        verify_leased_session_agreement(
-            &table,
-            &agreement,
-            Some(8),
-            &session_token,
-            &session_ctx,
-        ),
+        verify_leased_session_agreement(&table, &agreement, Some(8), &session_token, &session_ctx,),
         Err(LeasePolicyError::StaleSessionAgreementSeq {
             agreed_at_seq: 7,
             min_agreed_at_seq: 8,
