@@ -62,7 +62,7 @@ proptest! {
         let mut coordinator = Coordinator::new(region_map_epoch);
         coordinator
             .register_owner("entity-1", "region-a", owner_epoch)
-            .expect("register initial owner");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let mut ops = HandoffOperations::new(coordinator);
 
         // Gate defaults to disabled and refuses new handoffs without mutating coordinator state.
@@ -92,7 +92,7 @@ proptest! {
             "entity-payload/v1",
             requested_at,
         )
-        .expect("begin handoff when enabled");
+        .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
         let source_route = ClientRoute {
             region: "region-a".to_owned(),
@@ -100,7 +100,7 @@ proptest! {
         };
         prop_assert_eq!(
             ops.route_operation("entity-1", Some(&source_route), OperationKind::Write, requested_at)
-                .expect("serve during Started"),
+                .map_err(|error| TestCaseError::fail(error.to_string()))?,
             RouteDecision::Serve {
                 region: "region-a".to_owned(),
                 owner_epoch,
@@ -118,7 +118,7 @@ proptest! {
                 OperationKind::Read,
                 requested_at,
             )
-            .expect("stale route decision")
+            .map_err(|error| TestCaseError::fail(error.to_string()))?
         {
             RouteDecision::StaleRoute(stale) => {
                 prop_assert!(stale.retryable);
@@ -132,7 +132,7 @@ proptest! {
         // Dispatch and observe export -> entity enters in-transit and fails closed for reads & writes.
         let _permit = ops
             .mark_export_dispatched("h-0001")
-            .expect("mark export dispatched");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let export_at = requested_at.saturating_add(export_delta);
         let export_receipt = ExportReceipt {
             destination_jurisdiction: None,
@@ -147,7 +147,7 @@ proptest! {
         };
         ops.coordinator_mut()
             .observe_export(&export_receipt, export_at)
-            .expect("observe export");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
         // Disabling the gate mid-flight must never strand routing/status observability.
         ops.set_enabled(false);
@@ -155,7 +155,7 @@ proptest! {
         for kind in [OperationKind::Read, OperationKind::Write] {
             let decision = ops
                 .route_operation("entity-1", Some(&source_route), kind, now_ms)
-                .expect("in-transit decision");
+                .map_err(|error| TestCaseError::fail(error.to_string()))?;
             prop_assert!(matches!(decision, RouteDecision::InTransit(_)));
         }
 
@@ -193,14 +193,14 @@ proptest! {
         };
         ops.coordinator_mut()
             .observe_import(&import_receipt, now_ms)
-            .expect("observe import");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         ops.coordinator_mut()
             .complete("h-0001")
-            .expect("complete handoff");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
         match ops
             .route_operation("entity-1", Some(&source_route), OperationKind::Write, now_ms)
-            .expect("stale source after completion")
+            .map_err(|error| TestCaseError::fail(error.to_string()))?
         {
             RouteDecision::StaleRoute(stale) => {
                 prop_assert!(stale.retryable);
@@ -216,7 +216,7 @@ proptest! {
         };
         prop_assert_eq!(
             ops.route_operation("entity-1", Some(&target_route), OperationKind::Write, now_ms)
-                .expect("serve at destination"),
+                .map_err(|error| TestCaseError::fail(error.to_string()))?,
             RouteDecision::Serve {
                 region: "region-b".to_owned(),
                 owner_epoch: new_epoch,
@@ -246,7 +246,7 @@ proptest! {
                 Some(now_ms + lease_ttl_ms),
                 grant_pos,
             )
-            .expect("handoff epoch 1");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         lease
             .apply_renew(
                 "spill-a",
@@ -254,7 +254,7 @@ proptest! {
                 now_ms + lease_ttl_ms + 5_000,
                 grant_pos + renew_delta,
             )
-            .expect("renew epoch 1");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
         let verifier = StaticVerifier {
             valid_sig: true,
@@ -337,10 +337,10 @@ proptest! {
         // host takes it by handoff, as in the single-writer test above.
         lease
             .apply_handoff(DO_WRITE_LEASE_HOLDER, "spill-eu", 1, Some(now_ms + 30_000), 10)
-            .expect("handoff epoch 1");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         lease
             .apply_handoff("spill-eu", "spill-eu-2", 2, Some(now_ms + 60_000), 20)
-            .expect("handoff to epoch 2");
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
 
         let expired_ev = make_evidence(
             "spill-eu",
@@ -387,6 +387,6 @@ proptest! {
         let sent = Cell::new(false);
         let res = dispatch_spill(&decision, b"never-crosses", |_| sent.set(true));
         prop_assert!(!sent.get());
-        prop_assert_eq!(res.expect_err("must refuse"), decision.denial_reasons().to_vec());
+        prop_assert_eq!(res, Err(decision.denial_reasons().to_vec()));
     }
 }
