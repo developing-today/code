@@ -151,7 +151,15 @@ export function runMeterStore({ storage, scope, tags: input, allowed, allowContr
       if (activeSites === undefined) return finish(sites);
       check(sites === undefined && typeof activeSites === "function");
       const roster = activeSites(scope, tags, window.through);
-      return roster instanceof Promise ? roster.then(finish) : finish(roster);
+      if (!(roster instanceof Promise)) return finish(roster);
+      return roster.then(sites => {
+        // An alarm or another request can advance the actor while an
+        // authority responds. Do not publish expired or rolled-back data.
+        const at = now(), config = settings();
+        check(integer(at) && config.policy === policy && at >= config.last_at && at >= window.through &&
+          (!spans.length || spans[0].at > at - retentionMs));
+        return finish(sites);
+      });
     },
     read: windowMs => snapshot("receipts", windowMs),
     report: windowMs => runReport(snapshot("aggregate", windowMs)),

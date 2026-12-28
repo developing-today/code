@@ -63,25 +63,25 @@ test("private roster binds a fresh reply to the assignment and snapshot, with no
 });
 
 test("roster authorization, timeout and cancellation stop every pending binding", async () => {
-  let calls = 0, aborted = 0;
+  const pendingRequests = [];
   const never = req => {
-    ++calls;
-    req.signal.addEventListener("abort", () => { ++aborted; });
+    pendingRequests.push(req);
     return new Promise(() => {});
   };
   const controller = new AbortController();
-  const read = reader(never, { signal: controller.signal });
+  const read = reader(never, { signal: controller.signal,
+    sources: [id, tag(88)].map(id => ({ id, count: 1, binding: { fetch: never } })) });
   await assert.rejects(read(tag(89), tags, through));
   await assert.rejects(read(scope, { ...tags, variantHash: tag(99) }, through));
   await assert.rejects(reader(never, { allowed: () => false })(scope, tags, through));
-  assert.equal(calls, 0);
+  assert.equal(pendingRequests.length, 0);
   const pending = read(scope, tags, through);
   controller.abort();
   await assert.rejects(pending);
   await assert.rejects(read(scope, tags, through));
   await assert.rejects(reader(never, { timeoutMs: 15 })(scope, tags, through));
-  assert.equal(calls, 2);
-  assert.equal(aborted, 2);
+  assert.equal(pendingRequests.length, 3);
+  for (const request of pendingRequests) assert.equal(request.signal.aborted, true);
   let checks = 0;
   await assert.rejects(reader(receiver(), { allowed: () => ++checks < 2 })(scope, tags, through));
 });
@@ -89,12 +89,12 @@ test("roster authorization, timeout and cancellation stop every pending binding"
 test("the collector freezes spans before private reads and rechecks aggregate permission on completion", async t => {
   const storage = catalogDb();
   t.after(() => storage.close());
-  let release, granted = true, requests = 0;
+  let release, granted = true, requests = 0, now = through;
   const read = reader(request => {
     ++requests;
     return new Promise(resolve => { release = () => resolve(receiver()(request)); });
   });
-  const meter = runMeterStore({ storage, tags, scope, now: () => through, activeSites: read,
+  const meter = runMeterStore({ storage, tags, scope, now: () => now, activeSites: read, retentionMs: 100,
     allowed: action => action !== "aggregate" || granted });
   const push = ms => meter.writer(site)({ stage: "turn", elapsedMs: ms, outcome: "complete", trace: newRunSpan() });
   assert.equal(push(3), true);
@@ -113,6 +113,11 @@ test("the collector freezes spans before private reads and rechecks aggregate pe
   await assert.rejects(last);
   assert.throws(() => meter.views());
   assert.equal(requests, 3);
+  granted = true;
+  const expiring = meter.views();
+  now += 100;
+  release();
+  await assert.rejects(expiring);
 });
 
 test("workerd synchronizes two private backend authorities with a separate SQLite collector", async t => {
