@@ -54,8 +54,8 @@ try {
       const surface = page.locator('body[data-state="ready"] #surface');
       const action = name => surface.getByRole("button", { name, exact: true });
       await action("Challenge").waitFor();
-      const submit = page.getByRole("button", { name: "Encode or decode", exact: true });
-      const form = submit.locator("xpath=ancestor::form[1]");
+      const form = page.locator('.tool-form[data-tool-id="url-codec"] form');
+      const submit = form.getByRole("button", { name: "Encode or decode", exact: true });
       await form.getByLabel("Text", { exact: true }).fill("Tavi QA & test?");
       await submit.click();
       await surface.getByText(/Tavi%20QA%20%26%20test%3F/).first().waitFor();
