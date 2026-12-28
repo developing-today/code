@@ -548,7 +548,7 @@ proptest! {
         if obs_ups >= req_ups {
             prop_assert!(budget.meets_budget());
             prop_assert_eq!(
-                budget,
+                budget.clone(),
                 PerformanceBudgetStatus::MeetsBudget {
                     required_updates_per_second: req_ups,
                     observed_updates_per_second: obs_ups,
@@ -557,7 +557,7 @@ proptest! {
         } else {
             prop_assert!(!budget.meets_budget());
             prop_assert_eq!(
-                budget,
+                budget.clone(),
                 PerformanceBudgetStatus::BelowBudget {
                     required_updates_per_second: req_ups,
                     observed_updates_per_second: obs_ups,
