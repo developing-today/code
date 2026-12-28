@@ -70,7 +70,7 @@ proptest! {
         prop_assert!(!norm.starts_with(' '));
         prop_assert!(!norm.ends_with(' '));
         prop_assert!(!norm.contains("  "));
-        prop_assert_eq!(norm, norm.to_ascii_lowercase());
+        prop_assert_eq!(&norm, &norm.to_ascii_lowercase());
     }
 
     #[test]
