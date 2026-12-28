@@ -87,7 +87,9 @@ export async function scenario(reopen, exclusive) {
     pin.cache.state==="pinned","cold transfer");
   expect(keys.size===2,"expected inventory and one complete file");
   const body = [...keys].find(key=>!key.endsWith(":inventory"));
-  const sealed = await disk.get(body);
+  // Out-of-band inspection and simulated media loss use the host lock too.
+  const inspectDisk = run => exclusive ? exclusive(body.slice(0,body.lastIndexOf(":")+1), run) : run();
+  const sealed = await inspectDisk(() => disk.get(body));
   expect(sealed.length===32 && !body.includes(owner) && !body.includes(scope),"plaintext at rest");
   for (const name of keys) expect(!name.includes(first.id),"leaked plan identifier");
   disk = await reopen();
@@ -159,7 +161,7 @@ export async function scenario(reopen, exclusive) {
   await refused(open(first),"unavailable");
   current = "current";
   await open(first,"install");
-  await disk.delete(body);
+  await inspectDisk(() => disk.delete(body));
   const broken = await inspect(first);
   expect(broken.pinned && broken.state==="incomplete","missing data looked ready");
   await refused(open(first,"open",{offline:true}),"missing");
