@@ -16,7 +16,21 @@ const batchBudget = { effects: maxFiles, maxObjectBytes: 4096, outputBytes: maxF
 // statement fences each transition, including two drains racing after a crash.
 export function reconnectCheckpoints(sql) {
   sql.exec("CREATE TABLE IF NOT EXISTS graph_reconnect (key TEXT PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL)");
+  // The same atomic checkpoint update advances this partial index.
+  // Previously queued work participates without a second outbox write.
+  const waiting = `json_extract(body, '$.blocked') IS NOT 1 AND
+    (json_array_length(body,'$.heads') < json_array_length(body,'$.outgoing')
+    OR json_extract(body,'$.received') < json_array_length(body,'$.incoming'))`;
+  sql.exec(`CREATE INDEX IF NOT EXISTS graph_reconnect_pending
+    ON graph_reconnect (json_extract(body,'$.owner'),json_extract(body,'$.policy')) WHERE ${waiting}`);
   return {
+    pending(owner, policy, after) {
+      check(token(owner) && token(policy) && natural(after), "scope");
+      return sql.exec(`SELECT rowid AS sequence, json_extract(body,'$.job') AS job
+        FROM graph_reconnect WHERE ${waiting}
+        AND json_extract(body,'$.owner')=? AND json_extract(body,'$.policy')=? AND rowid>?
+        ORDER BY rowid LIMIT 16`, owner, policy, after).toArray();
+    },
     read(key) {
       const row = sql.exec("SELECT body FROM graph_reconnect WHERE key=?", key).toArray()[0];
       return row && JSON.parse(row.body);
