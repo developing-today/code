@@ -7,6 +7,7 @@
 
 use super::*;
 
+#[path = "lifecycle_budget.rs"]
 mod lifecycle_budget;
 pub(crate) use lifecycle_budget::{
     budget_skip_sql, budget_skip_summary, no_claim_counts, no_claim_counts_sql,
