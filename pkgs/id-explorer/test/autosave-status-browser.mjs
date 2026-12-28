@@ -49,12 +49,11 @@ try {
   await page.waitForFunction(()=>document.querySelector("#auto-note").textContent==="Cached locally");
   assert.equal(await page.locator("#auto-resume").isDisabled(),true);
   assert.equal(await page.evaluate(()=>{window.progressTest.changed();return document.querySelector("#auto-note").textContent;}),"Saving on device…");
-  await page.waitForFunction(async()=>{
-    if (document.querySelector("#auto-note").textContent!=="Cached locally" ||
-      document.querySelector("#auto-resume").disabled) return false;
-    const payload=await window.readCheckpoint();
-    return !!payload && JSON.parse(JSON.parse(payload).state).frame===0;
-  });
+  await page.waitForFunction(()=>
+    document.querySelector("#auto-note").textContent==="Cached locally" &&
+    !document.querySelector("#auto-resume").disabled);
+  const firstPayload=await page.evaluate(()=>window.readCheckpoint());
+  assert.equal(JSON.parse(JSON.parse(firstPayload).state).frame,0,"first checkpoint is durable");
   await page.evaluate(()=>{
     window.statusChanges=[];
     const note=document.querySelector("#auto-note");
