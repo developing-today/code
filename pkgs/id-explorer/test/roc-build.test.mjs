@@ -7,6 +7,7 @@ import { Worker } from "node:worker_threads";
 import { descriptor, digest, unpack } from "../graph/pack.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { admitRocBuild, buildStatement, prepareRocBuild } from "../src/roc-build.mjs";
+import { compilerInputs, fixtureArchive, installRebuild, receipt } from "./roc-supervisor-reproduction.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 const encode = text => new TextEncoder().encode(text);
@@ -274,4 +275,52 @@ test("a catalog UUID preserves the exact signed source graph and cannot borrow a
   assert.equal(JSON.parse(accepted.record).app, service.app);
   service.app = crypto.randomUUID();
   await assert.rejects(admitRocBuild(source, service), /isolated-build-required/);
+});
+
+test("oracle: independent receipts must reproduce every compiler input without sharing cache authority", async () => {
+  async function job(publisher) {
+    const { service, source, attest, cache } = await fixture();
+    Object.assign(service, { publisher, app: crypto.randomUUID(), sourceRoot: "checklist",
+      scope: digest(encode(publisher)) });
+    const proof = await attest();
+    const hit = await admitRocBuild(source, service, proof);
+    return { service, source, proof, item: receipt({ proof, cache, hit }) };
+  }
+  const sender = await job("sender");
+  const { service, source, proof, item: fresh } = await job("receiver");
+  const makeService = (authority, cache) => ({ ...sender.service, ...authority,
+    admissionKey: service.admissionKey, archive: fixtureArchive(cache) });
+  const restore = change => installRebuild({
+    source, makeService, fresh, proof, previous: { ...sender.item, ...change },
+  });
+  const installed = await restore({});
+  assert.equal(installed.build, sender.item.build);
+  assert.notEqual(installed.build, fresh.build);
+  assert.deepEqual(installed.bytes, proof.bytes);
+  for (const [change, refusal] of [
+    [{ host: sha("other host") }, /different platform host/],
+    [{ inputs: sha("other input") }, /different isolated compiler inputs/],
+    [{ result: { ...fresh.result, sha256: sha("other result") } }, /non-reproducible/],
+    [{ key: fresh.key }, /expected separate authorized recipes/],
+    [{ key: sha("other key") }, /original authorized recipe/],
+    [{ statement: sha("other statement") }, /original builder statement/],
+    [{ signature: fresh.signature }, /builder-proof/],
+    [{ archive: sha("other archive") }, /original graph pack/],
+  ]) await assert.rejects(restore(change), refusal);
+
+  const { recipe } = JSON.parse(proof.record);
+  assert.equal(compilerInputs(recipe), sender.item.inputs);
+  for (const edit of [
+    item => item.options.splice(1, 1),
+    item => item.compiler = sha("other compiler"),
+    item => item.host = item.platform,
+    item => item.inputs[0].dependencies.push(source),
+    item => item.inputs[0].evidence = digest(encode("new authority")),
+    item => item.isolation.isolate = sha("other supervisor"),
+    item => ++item.isolation.budget.work,
+  ]) {
+    const changed = structuredClone(recipe);
+    edit(changed);
+    assert.notEqual(compilerInputs(changed), sender.item.inputs);
+  }
 });

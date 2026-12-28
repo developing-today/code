@@ -309,3 +309,41 @@ version. It compares the records and snapshot with the local run and
 withdraws the SQL publication while a new worker is running. Use the
 same disposable runner, verified toolchain and supervisor restrictions
 described above. Never supply a production credential.
+
+### Compare isolated Checklist jobs
+
+Use two fresh dedicated Fleet workers at the same tested revision. Prepare
+the exact platform host, supervisor and pinned static compiler independently
+on each worker. From `pkgs/id-explorer`, run the first command on the sender
+and the second on the receiver. Each job invokes the isolated compiler once.
+
+```sh
+node test/roc-supervisor-smoke.mjs "$ROC" --save-receipt /tmp/checklist.json
+node test/roc-supervisor-smoke.mjs "$ROC" --check-receipt /tmp/checklist.json "$EXPECTED_SHA256"
+```
+
+Transfer only this owned test receipt over the private test channel. Pin
+`EXPECTED_SHA256` on the receiver from the trusted sender log separately.
+Never derive it from the file under test. The receipt contains the
+disposable public identities, a builder signature, signed counters, digests
+and the authored public demo. Keep private graph packs, source, signing
+keys, credentials and catalog sessions on their original workers.
+
+The [comparison](../test/roc-supervisor-reproduction.mjs) distinguishes
+changed inputs from a changed result. The diagnostic input digest covers
+the complete ordered graph, including the exact host, authorization
+evidence for each file, compiler, ABI, supervisor, options and budgets.
+Only the fixture app, publisher, scope and builder identities vary between
+jobs. The compiler uses `--no-cache` and `--jobs=1` inside fresh isolation.
+The private service archive still uses the **full** authorized recipe key.
+Neither matching Wasm nor matching diagnostic digests permit a cache hit.
+
+The receiver uses freshly approved files and its own compiled Wasm to
+reconstruct the sender's signed statement and complete graph pack. It
+checks their exact SHA-256 values, verifies the original builder signature,
+reopens the archive read-only, and tests denial after lost authorization
+or revocation. Under a fresh local admission it reconstructs the original
+manifest and replays the pinned demo, including save and restore. This
+owned test grants no catalog lease or permission to republish a name.
+The service result is raw Wasm. Public release optimization and size
+checks remain separate.
