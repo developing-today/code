@@ -268,7 +268,7 @@ export function appendReview(sql, trust, id, signed, review, receipt) {
   const now = receipt.event.timestamp;
   const row = reviewSource(sql, trust, signed.event);
   let { sent, delayed, dispute, requested, effect } = row;
-  let reconsidered = null;
+  let restoredTarget = null, reconsidered = null;
   if (action === "send") {
     sent = id;
     deposit(sql, row, now);
@@ -295,15 +295,18 @@ export function appendReview(sql, trust, id, signed, review, receipt) {
       if (result.outcome) {
         logOutcome(sql, id, decision, now, result);
         effect = result.outcome[0] === "restore" ? "clear" : "suspended";
-        if (effect === "clear") {
-          const target = JSON.parse(row.ruling).target;
-          // The host re-evaluates available records inside the same catalog
-          // transaction. No new score can be published by this operation.
-          reconsidered = trust.reconsider(target, decision, id);
-          check(reconsidered === null || graph(reconsidered));
-        }
+        if (effect === "clear") restoredTarget = JSON.parse(row.ruling).target;
       }
     }
+  }
+  // A synchronous policy read from the reconsideration hook must see
+  // the restored scope, including any other suspensions still in effect.
+  // The enclosing transaction rolls the projection back on any failure.
+  sql(`UPDATE takedown_notices SET sent=?,delayed=?,prior=?,dispute=?,requested=?,effect=?,updated=? WHERE decision=?`,
+    sent, delayed, id, dispute, requested, effect, now, decision);
+  if (restoredTarget) {
+    reconsidered = trust.reconsider(restoredTarget, decision, id);
+    check(reconsidered === null || graph(reconsidered));
   }
   sql(`INSERT INTO takedown_review_events(id,decision,actor,nonce,signed,review,receipt,dispute,effect,reconsidered)
     VALUES(?,?,?,?,?,?,?,?,?,?)`, id, decision, actor, nonce, JSON.stringify(signed),
@@ -315,6 +318,4 @@ export function appendReview(sql, trust, id, signed, review, receipt) {
   }
   if (ownerUpdates.includes(action))
     record(sql, id, updateKind, row.classification, now, null, null, null, row.owner);
-  sql(`UPDATE takedown_notices SET sent=?,delayed=?,prior=?,dispute=?,requested=?,effect=?,updated=? WHERE decision=?`,
-    sent, delayed, id, dispute, requested, effect, now, decision);
 }

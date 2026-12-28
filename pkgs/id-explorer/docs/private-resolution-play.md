@@ -79,7 +79,17 @@ Run `node --test test/namespace-play.test.mjs test/namespace-play-browser.mjs`
 with Chromium available. The isolated browser drives an ABI fixture and the
 private run and league handlers. On a combined checkout with the #32530
 account modules installed, run `node --test test/namespace-play-intake.mjs`
-to exercise a device-authenticated report, signed local suspension and lift.
+to exercise a device-authenticated report, signed local suspension,
+operator send, owner counter and restoration after the evidence window.
+
+The host's synchronous `reconsider(target, decision, outcome)` hook sees
+the restored projection inside the catalog transaction. It can consult
+the existing local policy and return a graph proof ID or null. An invalid
+result aborts the outcome, including the projection and notification.
+An independent suspension still applies. Keep this hook local and free
+of external effects. The private score host independently checks each
+stored receipt on the next standings read. It can admit a restored result
+without issuing another receipt or accepting a replacement recording.
 
 ## Compiled Trio Drop verification
 
