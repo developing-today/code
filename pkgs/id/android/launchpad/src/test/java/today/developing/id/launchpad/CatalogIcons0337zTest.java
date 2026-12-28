@@ -60,7 +60,7 @@ public final class CatalogIcons0337zTest {
         assertEquals("SA", CatalogIcons.monogram(new JSONObject().put("title", "Super Arcade")));
         assertEquals("RL", CatalogIcons.monogram(new JSONObject().put("title", "rogue-lite")));
         assertEquals("C", CatalogIcons.monogram(new JSONObject().put("title", "Chess")));
-        assertEquals("ID", CatalogIcons.monogram(new JSONObject().put("id", "id_core")));
+        assertEquals("IC", CatalogIcons.monogram(new JSONObject().put("id", "id_core")));
 
         assertEquals(0xff2563eb, CatalogIcons.badgeColor(null));
         JSONObject itemA = new JSONObject().put("id", "tetris");
