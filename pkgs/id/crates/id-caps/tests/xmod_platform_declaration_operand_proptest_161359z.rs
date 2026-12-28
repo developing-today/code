@@ -70,7 +70,7 @@ proptest! {
         };
 
         let res = evaluate_on_platform(
-            CompositionMode::Embedded,
+            CompositionMode::Embed,
             &parent,
             &child,
             &[spec],

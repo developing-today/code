@@ -14,7 +14,7 @@ use id_caps::account_quota::{AccountQuotas, FUEL_RATE_WINDOW, FuelRateBudget};
 use id_caps::agent_delegation::{
     AgentId, Delegation, MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role, RoleBinding,
 };
-use id_caps::lease_policy::bridges::agent_delegation_scope_digest;
+use id_caps::lease_policy::agent_delegation_scope_digest;
 use id_caps::world_scopes::WorldScopes;
 use proptest::prelude::*;
 
