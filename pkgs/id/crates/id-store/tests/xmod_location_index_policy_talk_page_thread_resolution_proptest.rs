@@ -16,6 +16,19 @@
 //! - End-to-end cross-module bridge from signed `TalkPost` -> indexed
 //!   `LocationIndex` + `ScopeAuthorization` -> `ChatResolution` thread
 //!   projection -> signed delete `LocationTombstoneV1` external coalescing.
+//!
+//! ABI drift-audit boundary (`Refs #20792`, `Refs #20785`): this Rust
+//! cross-module property-test suite exercises in-process `id-store` modules
+//! (`pkgs/id/crates/id-store/src/location_index.rs`,
+//! `pkgs/id/crates/id-store/src/location_policy.rs`,
+//! `pkgs/id/crates/id-store/src/talk_page.rs`, and
+//! `pkgs/id/crates/id-store/src/thread_resolution.rs`) with zero
+//! `extern "C"`, `#[no_mangle]`, or `roc_fx_*` FFI exports; Roc host ABI
+//! contracts remain governed by `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use ed25519_dalek::SigningKey;
 use id_core::id_shape::{ContentId, HashProfile};
