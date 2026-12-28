@@ -165,10 +165,17 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     const file = JSON.parse(stored.file);
     check(file.kind === "file" && file.label !== "id.chunked/v1" && descriptor(file) === object && file.size <= MAX_PACK);
     const { generation } = stored;
+    let reservedAt;
+    // A pending reservation leaves the rolling allowance at its exclusive
+    // cutoff. Neither an async retry nor a new request can extend it.
+    const inWindow = () => {
+      const at = now();
+      return Number.isSafeInteger(at) && at >= reservedAt && at - reservedAt < usage.windowMs;
+    };
     const permit = () => {
       signal?.throwIfAborted();
       current(session, scope);
-      check(holding(namespace, object)?.generation === generation);
+      check(inWindow() && holding(namespace, object)?.generation === generation);
       return scope.classification === "public" ? "public" : "scoped";
     };
     const { policy, expectedVersion, authority: policyAuthority, inputs, bandwidthBytes, onBytes } =
@@ -176,6 +183,7 @@ export function storageHost(storage, { authority, operator, access, actor, autho
     check(Number.isSafeInteger(bandwidthBytes) && bandwidthBytes > 0 && bandwidthBytes <= MAX_PACK + (1 << 20));
     const id = newId(), observer = sink(namespace, scope.account);
     const handle = usage.meter({ id, namespace, bytes: bandwidthBytes, meter: observer }, event => {
+      reservedAt = event.at;
       permit();
       check(event.account === scope.account);
       return allowances.admit(event);
@@ -185,7 +193,7 @@ export function storageHost(storage, { authority, operator, access, actor, autho
       const cache = new Map();
       const { decision, observed } = await deliverTransfer({
         items: [{ object, file, ratio: 1 }], store: cache, meter: handle, budget: handle.budget,
-        policy, expectedVersion, authority: policyAuthority, inputs, signal, authorize: permit,
+        policy, expectedVersion, authority: policyAuthority, inputs, signal, authorize: permit, authorizeBytes: inWindow,
         source() { permit(); return source(generation, file); },
         onBytes(n) { actual += n; onBytes?.(n); },
       });

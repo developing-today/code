@@ -40,17 +40,22 @@ fn negotiate_server_session(nonce: [u8; 16]) -> Result<NegotiatedSession, TestCa
         Ok(b) => b,
         Err(err) => return Err(TestCaseError::fail(format!("hello encode failed: {err}"))),
     };
-    let (srv_session, accept) = match server.accept_hello_bytes(&hello_bytes, [2u8; 32], Some([1u8; 32]), 1_001) {
-        Ok(pair) => pair,
-        Err(err) => return Err(TestCaseError::fail(format!("accept_hello failed: {err}"))),
-    };
+    let (srv_session, accept) =
+        match server.accept_hello_bytes(&hello_bytes, [2u8; 32], Some([1u8; 32]), 1_001) {
+            Ok(pair) => pair,
+            Err(err) => return Err(TestCaseError::fail(format!("accept_hello failed: {err}"))),
+        };
     let accept_bytes = match accept.encode() {
         Ok(b) => b,
         Err(err) => return Err(TestCaseError::fail(format!("accept encode failed: {err}"))),
     };
     let cli_session = match client.handle_response_bytes(&accept_bytes) {
         Ok(s) => s,
-        Err(err) => return Err(TestCaseError::fail(format!("handle_response failed: {err}"))),
+        Err(err) => {
+            return Err(TestCaseError::fail(format!(
+                "handle_response failed: {err}"
+            )));
+        }
     };
     prop_assert_eq!(cli_session.profile(), srv_session.profile());
     Ok(cli_session)

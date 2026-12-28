@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { publishReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
 import { stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
 import { builtInPublications } from "../src/builtin-publications.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
-import { file, sha } from "./release-fixture.mjs";
+import { browserSources } from "../scripts/browser-sources.mjs";
+import { sha } from "./release-fixture.mjs";
 
 const revision = "1".repeat(40);
 function approved(f, release, previous = null, id = "arcade", version = release.version) {
@@ -104,30 +105,13 @@ test("a withdrawal during independent readback prevents the append", async t => 
 // Same source roots as the isolated Checklist build. The platform has
 // a separate edge to the compiled wasm32 host.
 async function checklistInputs(f) {
-  const inputs = [];
-  async function add(path, dependencies = []) {
-    const item = file(path, new Uint8Array(await readFile("../id/" + path)),
-      path.endsWith(".roc") ? "text" : "bytes");
-    await f.add(item, ["dependency"], dependencies);
-    inputs.push({ id: item.id, dependencies: dependencies.map(row => row.id) });
-    return item;
-  }
-  async function modules(dir, entry, dependencies = []) {
-    const names = (await readdir("../id/" + dir)).filter(name => /^[A-Z][a-zA-Z0-9_]*\.roc$/.test(name)).sort();
-    const items = [];
-    for (const name of names) items.push(await add(dir + "/" + name));
-    return add(dir + "/" + entry, [...dependencies, ...items]);
-  }
-  const host = await add("examples/roc-web-wasm/targets/wasm32/host.wasm");
-  const core = await modules("apps/checklist/core", "main.roc", [
-    await modules("examples/roc-world", "package.roc"),
-    await modules("packages/id-calendar-recurrence", "package.roc"),
-    await modules("packages/id-sync", "package.roc"),
-  ]);
-  for (const [item, deps] of [[f.platform, [host]], [f.source, [core, f.platform]]]) {
-    const dependencies = deps.map(row => row.id);
-    f.rows.get(item.id).dependencies = [...dependencies];
-    inputs.push({ id: item.id, dependencies });
+  const inventory = await browserSources("../id");
+  const { source, platform, files, inputs } = await inventory("checklist", f.app);
+  assert.equal(source, f.source.id);
+  assert.equal(platform, f.platform.id);
+  for (const { id, bytes, file, dependencies } of files) {
+    if (id === source || id === platform) f.rows.get(id).dependencies = [...dependencies];
+    else await f.add({ id, bytes, file }, ["dependency"], dependencies.map(id => ({ id })));
   }
   return inputs;
 }

@@ -8,8 +8,8 @@ use id_caps::factory_discreetness::{
     DiscreetnessRefusal, SenseKeyRefusal, sense_key_projection, verify_factory_discreetness,
 };
 use id_caps::storage_needs::{
-    LOCATION_FIELDS, MAX_NEED_NAME_BYTES, NeedKind, NeedSpec, STORAGE_NEEDS_SCHEMA,
-    StorageNeedsError, JournalOrdering, storage_needs_from_app_toml,
+    JournalOrdering, LOCATION_FIELDS, MAX_NEED_NAME_BYTES, NeedKind, NeedSpec,
+    STORAGE_NEEDS_SCHEMA, StorageNeedsError, storage_needs_from_app_toml,
 };
 use id_caps::used_caps::{PurityPartition, UsedCaps};
 use id_caps::world_caps::{ImpurityKind, PurityLevel};

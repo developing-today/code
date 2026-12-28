@@ -29,7 +29,10 @@ fn validate_ws_url_and_allowlist_enforce_exact_2048_byte_ceiling_and_reject_user
 -> Result<(), String> {
     let exact_url = ws_url_of_len("wss://example.com/", MAX_HTTP_FETCH_URL_BYTES)?;
     assert_eq!(exact_url.len(), MAX_HTTP_FETCH_URL_BYTES);
-    assert_eq!(validate_ws_url(&exact_url), Some(String::from("example.com")));
+    assert_eq!(
+        validate_ws_url(&exact_url),
+        Some(String::from("example.com"))
+    );
     // Entry admission matches the URL as its https twin (ws_connect.rs
     // ws_entry_admits), and the twin's scheme is two bytes longer, so the
     // largest wss URL an entry admits is MAX_HTTP_FETCH_URL_BYTES - 2.
@@ -65,7 +68,10 @@ fn validate_ws_url_and_allowlist_enforce_exact_2048_byte_ceiling_and_reject_user
 
     // Bracketed IPv6 hosts normalize to lowercase and match explicit-port allowlist entries.
     let ipv6_url = "wss://[2001:DB8::1]:8443/live";
-    assert_eq!(validate_ws_url(ipv6_url), Some(String::from("[2001:db8::1]")));
+    assert_eq!(
+        validate_ws_url(ipv6_url),
+        Some(String::from("[2001:db8::1]"))
+    );
     assert!(ws_entry_admits("[2001:DB8::1]:8443", ipv6_url));
     assert!(!ws_entry_admits("[2001:DB8::1]", ipv6_url));
 
@@ -247,7 +253,13 @@ fn validate_net_connect_diagnostic_precedence_and_port_ipv6_boundaries() -> Resu
     assert!(!net_entry_admits("", &bare_v6));
 
     // Malformed hosts (empty, embedded port, non-IPv6 colon, whitespace, wildcard) fail host_invalid.
-    for bad_host in ["", "example.com:443", "not:an:ipv6", "bad host", "*.example.com"] {
+    for bad_host in [
+        "",
+        "example.com:443",
+        "not:an:ipv6",
+        "bad host",
+        "*.example.com",
+    ] {
         assert_eq!(
             validate_net_connect(&json!({ "host": bad_host, "port": 443 })),
             Err(CapError::bad_args_with("host_invalid")),
@@ -276,8 +288,10 @@ fn validate_ws_send_net_send_and_net_close_exact_ceilings_and_precedence() -> Re
 
     // ws.send exact text ceiling: ws_cap passes, ws_cap + 1 fails.
     let exact_text = "x".repeat(ws_cap);
-    let sent_text = validate_ws_send(&json!({ "socket": 9, "text": exact_text }))
-        .map_err(|err| format!("expected exact MAX_WS_CLIENT_MESSAGE_BYTES text to pass: {err:?}"))?;
+    let sent_text =
+        validate_ws_send(&json!({ "socket": 9, "text": exact_text })).map_err(|err| {
+            format!("expected exact MAX_WS_CLIENT_MESSAGE_BYTES text to pass: {err:?}")
+        })?;
     assert_eq!(sent_text.socket, 9);
     assert!(matches!(sent_text.payload, WsPayload::Text(ref s) if s.len() == ws_cap));
 
@@ -321,7 +335,10 @@ fn validate_ws_send_net_send_and_net_close_exact_ceilings_and_precedence() -> Re
 
     // net.close boundaries and malformed_args rejection.
     assert_eq!(validate_net_close(&json!({ "socket": 0 })), Ok(0));
-    assert_eq!(validate_net_close(&json!({ "socket": u64::MAX })), Ok(u64::MAX));
+    assert_eq!(
+        validate_net_close(&json!({ "socket": u64::MAX })),
+        Ok(u64::MAX)
+    );
     assert_eq!(
         validate_net_close(&json!({})),
         Err(CapError::bad_args_with("malformed_args"))

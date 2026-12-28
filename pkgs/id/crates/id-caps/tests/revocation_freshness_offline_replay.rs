@@ -65,7 +65,8 @@ fn required_frontier_precedes_stale_and_future_clock_checks() {
 }
 
 #[test]
-fn clock_skew_confirmed_in_future_fails_closed_under_max_age_but_serves_honestly_under_serve_and_name() {
+fn clock_skew_confirmed_in_future_fails_closed_under_max_age_but_serves_honestly_under_serve_and_name()
+ {
     let view = frontier(vec![rel("revocations", 5)]);
     let future_pos = PolicyPosition::confirmed(view, 1_001);
 
