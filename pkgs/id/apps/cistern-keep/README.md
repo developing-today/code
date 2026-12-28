@@ -40,7 +40,7 @@ A legacy C1 save contains the festival offset, cursor, two decimal digits per ni
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/cistern-keep"`):
+Declared in `app.toml` (`id = "cistern-keep"`, `version = "0.1.0"`, `primary_genre = "strategy"`, `genres = ["strategy", "puzzle"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/cistern-keep"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, `wasm_bundle = "web/cistern-keep-web.wasm"`), `roc-stdio` (`stdio/main.roc`), plus gateway targets `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface, execution & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`; in `game/Game.roc`, `wants` returns `{}` and 46 inline `expect` checks verify rules and replay
@@ -64,4 +64,4 @@ This app implements the canonical host ABI contracts documented in
 
 - **Entrypoint bindings:** `program/main.roc` wires `Game.program` for `roc-world`, `web/main.roc` wires `Game.program` for `roc-web-wasm` (`web/cistern-keep-web.wasm`), and `stdio/main.roc` wires `Inspect.stdio(Game.program)` for `roc-stdio`.
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |_m| "{}"` (lines 510–511), requesting no host capabilities and matching the pure manifest declaration.
+- **Capability subscription (`wants`):** `game/Game.roc` defines `wants = |_m| "{}"` (lines 510–511), requesting no host capabilities under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration.
