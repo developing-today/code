@@ -91,7 +91,7 @@ proptest! {
         prop_assert_eq!(restored.list_instances().unwrap(), store.list_instances().unwrap());
         prop_assert_eq!(restored.list_autosaves("inst-1").unwrap(), retained);
         prop_assert_eq!(
-            restored.get_blob_verified(&latest.0.payload_blake3).unwrap(),
+            restored.get_blob_verified(&latest.0.payload_blob_id).unwrap(),
             Some(payloads.last().unwrap().clone())
         );
     }
