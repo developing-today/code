@@ -129,11 +129,11 @@ proptest! {
         );
 
         let err = verify_listing(&ann, None, ListingSource::Registry, NOW).unwrap_err();
-        prop_assert_eq!(err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(&err, &ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(err.code(), "listing.unlisted_in_registry");
 
         let direct = verify_listing(&ann, None, ListingSource::Direct, NOW).unwrap();
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&direct.facts, &ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
     }
 
@@ -164,13 +164,13 @@ proptest! {
             3_600,
         );
         let missing = verify_listing(&bound_world, None, ListingSource::Registry, NOW).unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(&missing, &ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
 
         // Mismatched facts digest.
         let mismatch = verify_listing(&bound_world, Some(&facts_b), ListingSource::Registry, NOW)
             .unwrap_err();
-        prop_assert_eq!(mismatch, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(&mismatch, &ListingRefusal::FactsMismatch);
         prop_assert_eq!(mismatch.code(), "listing.facts_mismatch");
 
         // Unbound announcement given facts.
@@ -191,7 +191,7 @@ proptest! {
         forged.signature = SignedWorldFacts::sign(forged.facts.clone(), &other_op_key).signature;
         let bad_sig = verify_listing(&bound_world, Some(&forged), ListingSource::Registry, NOW)
             .unwrap_err();
-        prop_assert_eq!(bad_sig, ListingRefusal::FactsSignature);
+        prop_assert_eq!(&bad_sig, &ListingRefusal::FactsSignature);
         prop_assert_eq!(bad_sig.code(), "listing.facts_signature");
 
         // App listing without facts succeeds; with facts_hash is refused with FactsOnApp.
@@ -217,7 +217,7 @@ proptest! {
         );
         let on_app = verify_listing(&bound_app, Some(&facts_a), ListingSource::Registry, NOW)
             .unwrap_err();
-        prop_assert_eq!(on_app, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(&on_app, &ListingRefusal::FactsOnApp);
         prop_assert_eq!(on_app.code(), "listing.facts_on_app");
     }
 }
