@@ -70,7 +70,8 @@ final class PermissionSheet {
         Currency(String key, JSONObject scope) throws JSONException {
             String op = text(scope, "op", 32), unit = text(scope, "currency", 128);
             boolean charge = "currency.charge".equals(op);
-            require((charge || "currency.balance.read".equals(op)) && scope.length() == (charge ? 9 : 6));
+            int fields = charge ? (scope.has("purpose") ? 10 : 9) : 6;
+            require((charge || "currency.balance.read".equals(op)) && scope.length() == fields);
             require(unit.matches("[a-zA-Z0-9_.:-]+") && key.equals(op + "/" + unit));
             String app = text(scope, "app", 128), world = text(scope, "world", 128);
             for (String value : new String[]{app, world}) require(value.matches("content/raw-blake3-256\\.[a-f0-9]{64}"));
@@ -98,6 +99,11 @@ final class PermissionSheet {
                     permission = "Confirm above " + approval;
                 }
                 permission = "Minor units · " + per + " per charge · " + total + " in total · " + permission;
+                if (scope.has("purpose")) {
+                    String purpose = text(scope, "purpose", 128);
+                    require(purpose.matches("[a-zA-Z0-9_.:-]+"));
+                    permission += " · Only for " + purpose;
+                }
             } else {
                 per = total = null;
                 permission = "Balance only. Cannot spend.";
