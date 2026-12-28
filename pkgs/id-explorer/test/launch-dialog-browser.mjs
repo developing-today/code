@@ -90,6 +90,29 @@ try {
   await page.evaluate(() => window.controller.abort());
   assert.equal(await answer(), null);
   await restored();
+  for (const blocked of [true, false]) {
+    await page.evaluate(async ({ blocked, retained }) => {
+      const { launchDialog } = await import("./launch-dialog.mjs");
+      window.answer = launchDialog(document.querySelector("main"))({
+        app: "list", publisher: "peer", buildSha256: "d".repeat(64), reason: "changed",
+        windowMs: 30 * 86_400_000, added: [], removed: [], retained: ["time.tick"],
+        noAdditional: blocked, laterCount: blocked ? 0 : 1, libraries: [],
+        laterChanges: { added: [retained], removed: [retained], restrictionChanged: true },
+        previousLimits: { [retained]: "At most 2 uses per run" },
+        limits: { [retained]: "At most 3 uses per run" },
+      }, new AbortController().signal);
+    }, { blocked, retained });
+    const text = await dialog.innerText();
+    assert.match(text, /These changes do not grant access/);
+    assert.match(text, blocked ? /can no longer ask/ : /can now ask/);
+    assert.ok(text.includes("No longer declared for later · Read public graph object " + retained + " · At most 2 uses"));
+    assert.ok(text.includes("Newly declared for later · Read public graph object " + retained + " · At most 3 uses"));
+    assert.equal(await toggles.count(), 1);
+    assert.equal(await dialog.locator("input").count(), 1);
+    await dialog.getByRole("button", { name: "Open with selected access" }).tap();
+    assert.deepEqual(await answer(), { selected: ["time.tick"], duration: "default" });
+    await restored();
+  }
   await page.evaluate(async () => {
     const { launchDialog } = await import("./launch-dialog.mjs");
     const charge = "currency.charge/platform", read = "currency.balance.read/platform";
