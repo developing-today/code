@@ -17,36 +17,46 @@ use id_caps::constitution_workflow::{
 use proptest::prelude::*;
 
 fn valid_charter_strategy() -> impl Strategy<Value = Charter> {
+    // Nested tuples: the pinned proptest implements Strategy for tuples
+    // of up to 12 elements, so the 13 inputs are split 7 + 6.
     (
-        1u8..=100,
-        1u8..=100,
-        0u8..=100,
-        0u8..=100,
-        1u64..=MAX_PERIOD_MS,
-        1u64..=MAX_PERIOD_MS,
-        1u8..=MAX_APPEAL_LEVELS,
-        1u64..=MAX_PERIOD_MS,
-        1u64..=MAX_PERIOD_MS,
-        1u8..=100,
-        1u8..=100,
-        any::<bool>(),
-        1u8..=MAX_PRE_APPROVAL_REVIEWERS,
+        (
+            1u8..=100,
+            1u8..=100,
+            0u8..=100,
+            0u8..=100,
+            1u64..=MAX_PERIOD_MS,
+            1u64..=MAX_PERIOD_MS,
+            1u8..=MAX_APPEAL_LEVELS,
+        ),
+        (
+            1u64..=MAX_PERIOD_MS,
+            1u64..=MAX_PERIOD_MS,
+            1u8..=100,
+            1u8..=100,
+            any::<bool>(),
+            1u8..=MAX_PRE_APPROVAL_REVIEWERS,
+        ),
     )
         .prop_map(
             |(
-                ord_q,
-                ord_a,
-                delta_q,
-                delta_a,
-                notice_ms,
-                amendment_delay_ms,
-                appeal_levels,
-                appeal_window_ms,
-                moderator_term_ms,
-                rec_q,
-                rec_a,
-                pre_approval,
-                pre_approval_reviewers,
+                (
+                    ord_q,
+                    ord_a,
+                    delta_q,
+                    delta_a,
+                    notice_ms,
+                    amendment_delay_ms,
+                    appeal_levels,
+                ),
+                (
+                    appeal_window_ms,
+                    moderator_term_ms,
+                    rec_q,
+                    rec_a,
+                    pre_approval,
+                    pre_approval_reviewers,
+                ),
             )| {
                 let ordinary = Threshold {
                     quorum_percent: ord_q,
