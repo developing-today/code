@@ -118,7 +118,10 @@ EOF
 
 Verification (phase 2): `systemctl stop mcpx` → re-run hook →
 `systemctl is-active mcpx` must be active. Recycle check: init.sh runs on boot
-via the sandbox-boot-init cron.
+via the `sandbox-boot-init` cron (timed Surface 1/2 schedules are inventoried
+in [`../fleet-schedule-registry.md`](../fleet-schedule-registry.md); the
+always-on `mcpx` daemon itself is intentionally excluded from that schedule
+registry).
 
 ## opencode install plan (phase 2 — AFTER B/C/D lands; profile is being merged)
 

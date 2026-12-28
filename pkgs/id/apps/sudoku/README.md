@@ -60,7 +60,7 @@ never included.
 
 ## Manifest contract (`app.toml`)
 
-- **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`
+- **App:** `id = "sudoku"`, `name = "Sudoku"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program:** `kind = "roc-world"`, `source = "program/"`
 - **Web interface:** `mode = "adapter"`, `route = "/sudoku"`
 - **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
@@ -94,10 +94,10 @@ and a three-mistake loss to completion.
 
 - **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/sudoku`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program` (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:795-796`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Runtime `wants` (`game/Game.roc:795-796`)**: `wants = |_model| "{}"` emits an empty capability request object on every state under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

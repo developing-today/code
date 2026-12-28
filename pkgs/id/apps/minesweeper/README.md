@@ -52,3 +52,10 @@ Arcade-quarter second pass: verbatim state-aware `Buttons: [...]` row with label
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:387-388`, `wants = |_m| "{}"`), with zero runtime capability requests and 39 inline `expect` checks in `game/Game.roc`.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

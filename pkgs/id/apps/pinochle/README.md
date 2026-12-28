@@ -56,20 +56,20 @@ Cards are written rank then suit, in either case: `AS`, `10H` or `TH`, `QS`, `9C
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test apps/pinochle/core/main.roc
-bash apps/pinochle/program/build.sh
-bash apps/pinochle/web/build.sh
-bash apps/pinochle/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pinochle/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pinochle/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pinochle/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pinochle/stdio/build.sh
 ```
 
 ## Manifest & Platforms
 
 - **Manifest:** `pkgs/id/apps/pinochle/app.toml` (`id = "pinochle"`, `name = "Pinochle"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/pinochle"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pinochle-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:162` `wants = |_model| "{}"`; see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (24 `expect` checks via `roc test pkgs/id/apps/pinochle/core/main.roc`)
 
 ## Host ABI & Platform Contracts
@@ -88,3 +88,7 @@ bash apps/pinochle/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:162`)**: `wants = |_model| "{}"` declares
+  zero subscriptions or host capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  matching `purity = "pure"` and `permissions = []` in `app.toml`.

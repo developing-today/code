@@ -166,7 +166,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability envelope protocol).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza ABI v1), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md) (line-oriented `roc-stdio` host), and [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (`wants` capability envelope protocol).
 - **Platform bindings**:
   - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
   - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).

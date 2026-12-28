@@ -111,4 +111,4 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capability protocol (`wants`)**: `game/Game.roc:1461` defines `wants = |_m| "{}"` (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Capability protocol (`wants`)**: `game/Game.roc:1460-1461` unconditionally returns `wants = |_m| "{}"` (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)); note the manifest-vs-code discrepancy that `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]` even though all `id.ember-engine-idle/v1:` triples are emitted inline in `records` without runtime host requests (53 inline `expect` checks in `game/Game.roc`).
