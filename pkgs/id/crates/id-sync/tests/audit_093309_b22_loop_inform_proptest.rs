@@ -66,13 +66,13 @@ proptest! {
 
         // Direct arrival not addressed to this peer is refused without a notice.
         let refused = informer.arrive(&query, &[], false, now);
-        prop_assert_eq!(refused, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(refused.clone(), Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(!refused.should_run());
         prop_assert!(refused.notice().is_none());
 
         // First valid direct arrival runs locally.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(first.clone(), Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
