@@ -117,23 +117,24 @@ proptest! {
         let GateDecision::Forward(forwarded) = decision else {
             unreachable!();
         };
+        let relay_id = gate.relay_id();
         prop_assert_eq!(forwarded.message_id().unwrap(), msg_id);
-        prop_assert_eq!(forwarded.envelope, inbound.envelope);
+        prop_assert_eq!(forwarded.envelope.clone(), inbound.envelope.clone());
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
-        prop_assert_eq!(forwarded.hops[0].previous_hop, None);
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), relay_id.as_str());
+        prop_assert_eq!(forwarded.hops[0].previous_hop.clone(), None);
         prop_assert_eq!(gate.forwarded(), 1);
         prop_assert_eq!(gate.dedupe_len(), 1);
 
         // Exact redelivery without our hop dedupes cleanly.
         let dup = gate.decide(&inbound, received_at.saturating_add(1));
         prop_assert!(!dup.is_forward());
-        prop_assert_eq!(dup, GateDecision::Refuse(GateRefusal::Duplicate));
+        prop_assert_eq!(dup.clone(), GateDecision::Refuse(GateRefusal::Duplicate));
         prop_assert_eq!(dup.refusal().unwrap().code(), "duplicate");
 
         // Echo carrying our own hop reports AlreadyInChain before Duplicate.
         let echo = gate.decide(&forwarded, received_at.saturating_add(2));
-        prop_assert_eq!(echo, GateDecision::Refuse(GateRefusal::AlreadyInChain));
+        prop_assert_eq!(echo.clone(), GateDecision::Refuse(GateRefusal::AlreadyInChain));
         prop_assert_eq!(echo.refusal().unwrap().code(), "already_in_chain");
     }
 
@@ -151,7 +152,7 @@ proptest! {
         forged.content = ChainedContent::Inline {
             bytes: vec![0xFF, 0x00, 0xAA],
         };
-        if forged.content != ChainedContent::Inline { bytes: payload.clone() } {
+        if forged.content != (ChainedContent::Inline { bytes: payload.clone() }) {
             let d = gate.decide(&RelayedMessage::new(forged), 1_000);
             prop_assert!(matches!(d, GateDecision::Refuse(GateRefusal::InvalidEnvelope(_))));
             prop_assert_eq!(d.refusal().unwrap().code(), "invalid_envelope");
@@ -235,7 +236,7 @@ proptest! {
         };
 
         let d = gate.decide(&at_cap, 2_001);
-        prop_assert_eq!(d, GateDecision::Refuse(GateRefusal::CapReached));
+        prop_assert_eq!(d.clone(), GateDecision::Refuse(GateRefusal::CapReached));
         prop_assert_eq!(d.refusal().unwrap().code(), "cap_reached");
         prop_assert_eq!(GateRefusal::from(RelayRefusal::CapReached), GateRefusal::CapReached);
         prop_assert_eq!(
