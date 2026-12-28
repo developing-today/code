@@ -202,7 +202,7 @@ proptest! {
         );
         let unknown_raw = sign_envelope_cbor(&key, unknown_entries);
         let err = SuiteRegistry::v1().verify(&unknown_raw, &pk).unwrap_err();
-        prop_assert_eq!(err, SuiteError::UnknownSuite(unknown_suite));
+        prop_assert_eq!(err.clone(), SuiteError::UnknownSuite(unknown_suite));
         prop_assert!(err.is_policy_rejection());
         prop_assert_eq!(err.label(), "unknown_suite");
 
@@ -222,7 +222,7 @@ proptest! {
         let v1_raw = sign_envelope_cbor(&key, v1_entries);
         let empty_reg = SuiteRegistry::with_allowlist(&[]);
         let disallowed = empty_reg.verify(&v1_raw, &pk).unwrap_err();
-        prop_assert_eq!(disallowed, SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
+        prop_assert_eq!(disallowed.clone(), SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1));
         prop_assert!(disallowed.is_policy_rejection());
         prop_assert_eq!(disallowed.label(), "disallowed_suite");
     }
