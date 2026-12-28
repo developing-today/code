@@ -87,6 +87,12 @@ test("signed session required for plans and every pack, including after an async
   const pack = { ...check,id:boot.id,members:boot.plan.rows.map(row=>row.object) };
   assert.equal((await query("pack",{ ...pack,members:[source.id] },cookie)).status,400);
   assert.equal((await query("pack",pack,cookie)).status,200);
+  const initial = state.access;
+  state.access = null;
+  assert.equal((await query("status",check,cookie)).status,410);
+  state.access = { ...initial,policy:{ host:{ label:"changed",settings:{ allowStale:false } } } };
+  assert.equal((await query("status",check,cookie)).status,410);
+  state.access = initial;
   state.blocked = record.late[0];
   assert.equal((await query("status",check,cookie)).status,410);
   assert.equal((await query("pack",pack,cookie)).status,410);
@@ -193,7 +199,7 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
       context.setDefaultTimeout(10000);
       await context.routeWebSocket("**/*",socket=>socket.close());
       const page = context.pages()[0]??await context.newPage();
-      page.on("pageerror",error=>errors.push(error.message.slice(0,120)));
+      page.on("pageerror",error=>errors.push(error.name));
       return page;
     }
     t.after(async()=>{
@@ -271,5 +277,5 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
     await cold.getByText(/Cannot unlock/).waitFor();
     assert.doesNotMatch(await cold.locator("body").innerText(),/Checklist|Milk/);
     assert.deepEqual(errors,[]);
-    t.diagnostic("Store passkey sign-in, consent, two authenticated packs, cold command, live hide and cross-tab sign-out.");
+    t.diagnostic("Store passkey sign-in, consent, two authenticated packs, Super, cold command, persistent hide and cross-tab sign-out.");
   });
