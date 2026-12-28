@@ -9,7 +9,7 @@ import { offlinePlan, offlineInstallation } from "../src/offline-install.mjs";
 import { accountKey } from "./graph-boot-cache-fixture.mjs";
 import { key, encode, file, setup } from "./release-fixture.mjs";
 
-export async function fixture(t,owned) {
+export async function fixture(t,owned, storage) {
   const f = await setup(t,"reviewed",true,owned);
   const { graph, host, status, wasm, publish, payload, query } = f;
   const keys = await key();
@@ -36,8 +36,9 @@ export async function fixture(t,owned) {
   function cache(deviceBytes=1<<20,allowPin=()=>true,settings={}) {
     const selected = Object.keys(settings).length ? resolveCachePolicy({ user:{ label:"choice",
       settings:{ pin:true,allowStale:true,retainMs:60_000,...settings } } }) : policy;
-    return createBootCache({ owner:"user", upstream:"catalog", key:secret, objects, deviceBytes,
-      account:()=>state.account, status:(id,signal)=>typeof state.status==="function" ? state.status(id,signal) : state.status, exclusive:(_,run)=>run(),
+    const disk = storage?.() ?? { objects, exclusive:(_,run)=>run() };
+    return createBootCache({ owner:"user", upstream:"catalog", key:secret, objects:disk.objects, deviceBytes,
+      account:()=>state.account, status:(id,signal)=>typeof state.status==="function" ? state.status(id,signal) : state.status, exclusive:disk.exclusive,
       policy:selected, expectedVersion:()=>selected.version, allowPin });
   }
   const pack = id => {
