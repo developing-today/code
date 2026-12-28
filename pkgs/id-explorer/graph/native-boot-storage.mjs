@@ -19,14 +19,12 @@ export function nativeBootStorage(path, { waitMs = 5000 } = {}) {
   const db = new DatabaseSync(path);
   const context = new AsyncLocalStorage();
   let read, write, remove;
-  try {
+  function prepare() {
+    if (remove) return;
     db.exec("CREATE TABLE IF NOT EXISTS objects (key TEXT PRIMARY KEY, value BLOB NOT NULL)");
     read = db.prepare("SELECT value FROM objects WHERE key = ?");
     write = db.prepare("INSERT OR REPLACE INTO objects VALUES (?,?)");
     remove = db.prepare("DELETE FROM objects WHERE key = ?");
-  } catch (error) {
-    db.close();
-    throw error;
   }
   let active, closed = false, queued = 0;
   function check(key) {
@@ -54,7 +52,7 @@ export function nativeBootStorage(path, { waitMs = 5000 } = {}) {
     for (;;) {
       if (!active) {
         try {
-          db.exec("BEGIN IMMEDIATE");
+          db.exec("BEGIN EXCLUSIVE");
           active = { prefix };
           return;
         } catch (error) {
@@ -73,10 +71,15 @@ export function nativeBootStorage(path, { waitMs = 5000 } = {}) {
     try {
       await begin(prefix);
       try {
+        // Schema creation and statement preparation need the same bounded
+        // wait as an ordinary write. A concurrent writer may still be
+        // committing when another process first opens this file.
+        prepare();
         const result = await context.run(active, operation);
         db.exec("COMMIT");
         return result;
       } catch (error) {
+        read = write = remove = undefined;
         if (db.isTransaction) db.exec("ROLLBACK");
         throw error;
       } finally {
