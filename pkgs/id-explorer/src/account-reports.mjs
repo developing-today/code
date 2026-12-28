@@ -54,7 +54,7 @@ export function accountReportRows(sql, trust, session, id) {
 // Do not let a graph case, a cursor or an unrelated report grant
 // personal review rights. Consult the same ordered, filtered list from
 // either side of a mixed case. A hidden report leaves no count or offset.
-export function* visibleCaseAccounts(sql, trust, session, caseId, seq = 0, except = "") {
+export function* visibleAccountReportIds(sql, trust, session, caseId, seq = 0, except = "") {
   const actor = session.id;
   if (session.root !== actor || trust.operator(actor) !== true ||
       !canReadNamespace("private", trust.ceiling(actor))) return;
@@ -87,7 +87,7 @@ export function relatedAccountReports(sql, trust, session, report, after) {
     seq = anchor.seq;
   }
   const items = [];
-  for (const id of visibleCaseAccounts(sql, trust, session, caseId, seq, report.id)) {
+  for (const id of visibleAccountReportIds(sql, trust, session, caseId, seq, report.id)) {
     if (items.length === 8) return { caseId, items, next: items.at(-1)[0].id };
     items.push(accountReportRows(sql, trust, session, id));
   }

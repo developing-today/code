@@ -11,7 +11,7 @@ export function caseReview(caseId, ui) {
     const heading = element("h3", "Case decision log");
     heading.tabIndex = -1;
     section.append(heading, element("p", "Case · " + caseId, "hash"),
-      element("p", row.filings + (row.filings === 1 ? " report" : " reports") + " in this case."));
+      element("p", row.filings + (row.filings === 1 ? " graph report" : " graph reports") + " in this case."));
     const preview = element("section");
     preview.setAttribute("aria-label", "Public log preview");
     if (!row.entries.length) preview.append(element("p", "No public decisions to show."));

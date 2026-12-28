@@ -2,7 +2,7 @@
 // catalog supplies session, trust projections and signing authority.
 // Neither a report nor a notice can suspend a target or freeze control.
 import { accountReportRows, appendAccountReport, assessAccountReport, relatedAccountReports,
-  validateAccountReport, visibleCaseAccounts } from "./account-reports.mjs";
+  validateAccountReport, visibleAccountReportIds } from "./account-reports.mjs";
 import { validateTakedownRequest } from "./takedown-request.mjs";
 import { deliverPeerNotice, receivePeerDelivery } from "./takedown-delivery.mjs";
 import { initializePeerNotices, issuePeerNotice, peerNotices, retainPeerNotice } from "./takedown-peers.mjs";
@@ -467,7 +467,7 @@ export class TakedownIntake {
       // Only the live operator page may opt into a private navigation
       // reference. Keep it outside signed filings and public projections.
       if (includeAccounts && filings.length) {
-        const link = visibleCaseAccounts(sql, this.#trust, session, caseId).next().value;
+        const link = visibleAccountReportIds(sql, this.#trust, session, caseId).next().value;
         if (link) for (const filing of filings)
           if (this.#trust.canReadReview(session.id, filing.id) === true) filing.accountReview = link;
       }

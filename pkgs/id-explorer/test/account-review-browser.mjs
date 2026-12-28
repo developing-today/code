@@ -1387,7 +1387,12 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(id, "Open graph report").tap();
     await id.getByRole("heading", { name: "Content report" }).waitFor();
     await id.getByRole("list", { name: "Evidence checklist" }).waitFor();
+    await button(id, "Review case log").tap();
+    await id.getByText("1 graph report in this case.", { exact: true }).waitFor();
+    const preview = id.getByRole("region", { name: "Public log preview" });
     assert.ok(!(await id.locator("main").innerText()).includes("Earlier statement"));
+    for (const hidden of [first.id, second.id, a.actor, b.actor])
+      assert.ok(!(await preview.innerText()).includes(hidden));
     await button(id, "View account reports in this case").tap();
     await id.getByText("Earlier statement", { exact: true }).waitFor();
     assert.equal(await related.count(), 0);
