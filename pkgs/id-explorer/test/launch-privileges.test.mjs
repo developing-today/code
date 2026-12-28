@@ -62,11 +62,11 @@ function device(t) {
   t.after(db.close);
   let at = Date.now();
   function open({ user = "u1", keys = wallet, provider = "home", duration = "default",
-    active = (_, __, id) => !withdrawn.has(id), append, select = [tick.op], launchBlocks, windowMs } = {}) {
+    active = (_, __, id) => !withdrawn.has(id), append, select = [tick.op], uses, launchBlocks, windowMs } = {}) {
     const session = new AbortController();
     t.after(() => session.abort());
     const journal = standingJournal({ storage: db, user, keys, provider, active, signal: session.signal });
-    const test = setup(() => ({ selected: select, duration }), { user, keys, journal, launchBlocks, windowMs,
+    const test = setup(() => ({ selected: select, duration, uses }), { user, keys, journal, launchBlocks, windowMs,
       ...(append ? { append } : {}), now: () => at });
     return { ...test, close: () => session.abort() };
   }
@@ -530,4 +530,28 @@ test("the final reply cannot deliver or cache bytes after an exact launch grant 
     assert.equal(result.reason, "capability");
     assert.equal(result.results, undefined);
   }
+});
+
+test("a narrowed use limit remains signed and effective after opening a new wallet session", async t => {
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({ subscribe: ["time.tick:50"] }) });
+  const input = await signed(zones([{ ...tick, maxUses: 3 }]), {}, bytes);
+  const action = { op: "tick", interval: 50, now: 100 };
+  for (const uses of [{ [tick.op]: 4 }, { [tick.op]: 0 }, { [tick.op]: 0.5 }, { [read.ref]: 1 }, []]) {
+    const bad = setup(() => ({ selected: [tick.op], uses }));
+    await assert.rejects(bad.open(input), /outside-request/);
+    assert.deepEqual(bad.runs, []);
+  }
+  const d = device(t), first = d.open({ uses: { [tick.op]: 1 } });
+  assert.ok((await first.open({ ...input, actions: [action] })).ok);
+  const event = JSON.parse(first.journal[0].record);
+  assert.equal(event.decision, "narrow");
+  assert.deepEqual(event.limited, { [tick.op]: 1 });
+  assert.equal(event.declared.bounds[tick.op].maxUses, 3);
+  first.close();
+  const second = d.open();
+  assert.ok((await second.open({ ...input, actions: [action] })).ok);
+  assert.match(second.policy.list()[0].limits[tick.op], /At most 1 use per run/);
+  const blocked = await second.open({ ...input, actions: [action, action] });
+  assert.equal(blocked.reason, "capability");
+  assert.deepEqual(second.prompts, []);
 });

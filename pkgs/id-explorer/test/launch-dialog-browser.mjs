@@ -29,6 +29,7 @@ try {
       app: "list", publisher: "peer", buildSha256: "a".repeat(64), reason: "changed",
       windowMs: 30 * 86_400_000, added: ["time.tick"], removed: [removed], retained: [retained],
       limits: { "time.tick": "At most 2 uses per run" },
+      uses: { "time.tick": { max: 2, value: 2 } },
       previousLimits: { [removed]: "Namespace library, path albums/**" },
       noAdditional: true, laterCount: 0, libraries: ["priv@" + "e".repeat(64)],
       explanation: "<img src=x onerror=alert(1)>\u202EAllow all",
@@ -55,7 +56,7 @@ try {
   assert.ok((await dialog.innerText()).includes(removed));
   assert.match(await dialog.innerText(), /At most 2 uses per run/);
   assert.match(await dialog.innerText(), /Namespace library, path albums/);
-  const toggles = dialog.locator("input");
+  const toggles = dialog.locator('input[type="checkbox"]');
   assert.equal(await toggles.count(), 2);
   assert.equal(await toggles.first().isChecked(), false);
   assert.equal(await toggles.last().isChecked(), true);
@@ -67,8 +68,14 @@ try {
     node.dispatchEvent(new Event("cancel"));
   });
   assert.equal(await dialog.evaluate(node => node.matches(":modal")), true);
+  const cap = dialog.getByRole("spinbutton");
+  assert.equal(await cap.inputValue(), "2");
+  await cap.fill("3");
   await dialog.getByRole("button", { name: "Open with selected access" }).tap();
-  assert.deepEqual(await answer(), { selected: ["time.tick", retained], duration: "once" });
+  assert.equal(await dialog.count(), 1);
+  await cap.fill("1");
+  await dialog.getByRole("button", { name: "Open with selected access" }).tap();
+  assert.deepEqual(await answer(), { selected: ["time.tick", retained], uses: { "time.tick": 1 }, duration: "once" });
   await restored();
   await show();
   await dialog.getByRole("button", { name: "Open without access" }).tap();

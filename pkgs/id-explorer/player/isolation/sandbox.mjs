@@ -63,7 +63,12 @@ export async function admit({ record, signature }, host, signal) {
     const key = keyOf(scope);
     if (grants?.has(key) !== true || !activeScope(scope, claim, host)) continue;
     allowed.push(key);
-    if (ceiling(scope)) bounded.push(scope);
+    if (ceiling(scope)) {
+      const limit = grants.maxUses?.(key);
+      check(limit === undefined || (Number.isSafeInteger(limit) && limit > 0 && limit <= scope.maxUses),
+        "capability");
+      bounded.push(limit === undefined ? scope : { ...scope, maxUses: limit });
+    }
   }
   return { app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256,
     expires: claim.expires, allowed, bounded };

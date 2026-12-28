@@ -91,9 +91,9 @@ function declaration(claim, host, blocked) {
   };
 }
 
-function labels(declared) {
+function labels(declared, limited) {
   return Object.freeze(Object.fromEntries(Object.entries(declared?.bounds ?? {})
-    .map(([key, scope]) => [key, scopeText(scope)])));
+    .map(([key, scope]) => [key, scopeText(limited?.[key] ? { ...scope, maxUses: limited[key] } : scope)])));
 }
 
 function model(claim, declared, prior, reason, windowMs, explanation) {
@@ -101,7 +101,10 @@ function model(claim, declared, prior, reason, windowMs, explanation) {
   const { eligible, libraries } = declared;
   const differs = key => JSON.stringify(declared.bounds?.[key]) !== JSON.stringify(prior?.declared.bounds?.[key]);
   return Object.freeze({
-    limits: labels(declared), previousLimits: labels(prior?.declared),
+    limits: labels(declared), previousLimits: labels(prior?.declared, prior?.limited),
+    uses: Object.freeze(Object.fromEntries(eligible.filter(key => declared.bounds?.[key]?.maxUses)
+      .map(key => [key, Object.freeze({ max: declared.bounds[key].maxUses,
+        value: (!differs(key) && prior?.limited?.[key]) || declared.bounds[key].maxUses })]))),
     app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256, reason, windowMs,
     added: Object.freeze(eligible.filter(key => !previous.includes(key) || differs(key))),
     removed: Object.freeze(previous.filter(key => !eligible.includes(key) || differs(key))),
@@ -117,10 +120,19 @@ function selection(answer, declared, at, windowMs) {
   check(Array.isArray(selected) && selected.length <= declared.eligible.length &&
     new Set(selected).size === selected.length && selected.every(key => declared.eligible.includes(key)),
   "outside-request");
+  const limited = {};
+  const uses = answer?.uses;
+  check(uses === undefined || (uses && Object.getPrototypeOf(uses) === Object.prototype), "outside-request");
+  for (const [key, value] of Object.entries(uses ?? {})) {
+    const maximum = declared.bounds?.[key]?.maxUses;
+    check(selected.includes(key) && validTime(value) && validTime(maximum) && value <= maximum, "outside-request");
+    if (value < maximum) limited[key] = value;
+  }
   const period = duration === "default" || duration === "once" ? windowMs : duration;
   const expires = period === "until-revoked" ? null : at + period;
   check(period === "until-revoked" || (validTime(period) && validTime(expires)), "grant-expiry");
-  return { selected: [...selected].sort(), expires, once: duration === "once" };
+  return { selected: [...selected].sort(), expires, once: duration === "once",
+    ...(Object.keys(limited).length && { limited: Object.freeze(limited) }) };
 }
 
 /**
@@ -164,7 +176,8 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
     const { app, publisher, buildSha256, admission, declared, selected, once, expires } = grant;
     const receipt = await signDecision(keys, {
       schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256, admission,
-      declared, selected, once, expires, decision, at, previous: grant.id ?? null,
+      declared, selected, once, expires, ...(grant.limited && { limited: grant.limited }),
+      decision, at, previous: grant.id ?? null,
     });
     const id = await sha(utf8.encode(receipt.record));
     if (journal && decision !== "revoke")
@@ -245,7 +258,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         grant = { app, publisher, buildSha256, declared, ...choice, lastUsed: null, uses: 0,
           admission: await sha(utf8.encode(snapshot.record)), id: previous };
         const decision = !grant.selected.length ? "deny" :
-          grant.selected.length < declared.asked.length ? "narrow" : "grant";
+          grant.limited || grant.selected.length < declared.asked.length ? "narrow" : "grant";
         grant.id = await record(grant, decision, at);
         check(unchanged(await refusals()), "capability");
         check(!signal.aborted && live(grant, now()), "revoked");
@@ -269,7 +282,8 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         if (remaining <= 60_000) timer = setTimeout(() => lease.abort(), remaining);
       }
       const grants = { has: key => !signal.aborted && authority() && grant?.selected.includes(key) === true &&
-        live(grant, now()) && host.grants?.has(key) === true };
+        live(grant, now()) && host.grants?.has(key) === true,
+        maxUses: key => grant?.limited?.[key] };
       const authorized = () => !signal.aborted && authority() && (!grant || live(grant, now())) &&
         unchanged(blocked) &&
         claim.libraries.every(({ id, sha256 }) => host.pins?.get(id) === sha256);
@@ -331,9 +345,9 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
     const at = now();
     return [...standing.values()].filter(grant => !grant.once && grant.selected.length && live(grant, at) &&
       (!grant.source || grant.source.authorized(grant.id)))
-      .map(({ publisher, app, declared, selected, expires, uses, lastUsed, id }) =>
+      .map(({ publisher, app, declared, limited, selected, expires, uses, lastUsed, id }) =>
         ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id,
-          ...(declared.bounds && { limits: labels(declared) }),
+          ...(declared.bounds && { limits: labels(declared, limited) }),
           noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at }));
   }
   const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user });

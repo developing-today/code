@@ -57,7 +57,9 @@ const priv = {
 
 The two lists are disjoint by exact graph reference or tick operation.
 An optional positive `maxUses` caps attempted deliveries in one isolated
-launch, including replay. For a later ask it bounds the requested use
+launch, including replay. At open, the user can lower the maximum for
+each selected operation. The signed decision and its restored standing
+grant preserve that narrower count. For a later ask it bounds the requested use
 count on each grant. A new isolated launch has a new counter. The optional
 `expires` value is an absolute Unix time in milliseconds. A request for
 a declared operation that exceeds its bounds is denied. A different,
