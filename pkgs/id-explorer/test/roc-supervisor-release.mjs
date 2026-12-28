@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { Worker } from "node:worker_threads";
 import { unpack } from "../graph/pack.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
-import { captureDemo, demoMeterScope } from "../player/isolation/release-demo.mjs";
+import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { Catalog } from "../src/catalog.mjs";
 import { isNamedRelease, releaseManifest, releaseNames, resolveRelease } from "../src/named-release.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
@@ -18,6 +18,42 @@ import { catalogDb } from "./catalog-db.mjs";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const hex = bytes => Buffer.from(bytes).toString("hex");
+
+function checklistWorker(progress) {
+  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
+  const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
+  thread.on("message", data => {
+    if (data.progress) progress?.();
+    adapter.onmessage({ data });
+  });
+  thread.on("error", err => adapter.onerror(err));
+  return adapter;
+}
+
+// A second job verifies only the pinned builder archive and owned demo.
+// It receives neither a catalog lease nor authority to republish a name.
+export async function replayRebuild({ hit, source, authority, previous }) {
+  const manifest = releaseManifest({ record: hit.record, artifact: hit.artifact, source,
+    demos: [previous.demo.id] });
+  assert.equal(manifest.id, previous.manifest);
+  const { app } = previous.authority;
+  const buildSha256 = previous.result.sha256;
+  let active = true;
+  const host = {
+    authority, pins: new Map(), createWorker: () => checklistWorker(),
+    budget: { source: "owned-rebuild", timeMs: 15_000 },
+    status: (id, hash, signal, record) => active && id === app && hash === buildSha256 &&
+      !signal.aborted && record === hit.record ? "active" : "revoked",
+  };
+  const verify = () => verifyDemo(hit, host, previous.demo.id, Buffer.from(previous.demo.script, "base64"));
+  const checked = await verify();
+  assert.deepEqual(checked.summary, { buildSha256, demo: previous.demo.id, steps: 2, touchCommands: 1,
+    started: true, restored: true, replayed: true });
+  assert.ok(checked.metering.every(row => row.fuel > 0 && row.bandwidthBytes === 0));
+  active = false;
+  await assert.rejects(verify(), /revoked/);
+  console.log("Reinstalled signed build", hit.build, previous.archive, manifest.id, checked.summary);
+}
 
 // Allocate the stable listing UUID with the source package. The compiler
 // receives the real UUID and the original owned paths, never a made-up slug.
@@ -117,19 +153,13 @@ export async function checklistPublication(sourceBytes) {
       },
       createWorker() {
         ++workers;
-        const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
-        const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
-        thread.on("message", data => {
-          if (withdraw && data.progress) {
-            withdraw = false;
-            ++withdrawals;
-            db.transactionSync(() => catalog.write({ id: publisher, admin: true },
-              { op: "hide", id: app, hidden: true }));
-          }
-          adapter.onmessage({ data });
+        return checklistWorker(() => {
+          if (!withdraw) return;
+          withdraw = false;
+          ++withdrawals;
+          db.transactionSync(() => catalog.write({ id: publisher, admin: true },
+            { op: "hide", id: app, hidden: true }));
         });
-        thread.on("error", err => adapter.onerror(err));
-        return adapter;
       },
     };
     try {
@@ -231,6 +261,7 @@ export async function checklistPublication(sourceBytes) {
       });
       assert.equal(workers, 11);
       assert.equal(catalog.published(app, publisher, buildSha256), false);
+      return { demo, manifest: manifest.id };
     } finally {
       live.abort("disconnected");
     }

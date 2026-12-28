@@ -1,16 +1,26 @@
 // Explicit Fleet integration target. Requires the pinned static Linux compiler
 // and the trusted, prebuilt wasm32 platform host. Never scans an upload.
+// ROC [--save-receipt FILE | --check-receipt FILE SHA256], absolute paths only.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 import { readFile, readdir } from "node:fs/promises";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
-import { checklistPublication } from "./roc-supervisor-release.mjs";
+import { fixtureArchive, installRebuild, loadReceipt, receipt, saveReceipt } from "./roc-supervisor-reproduction.mjs";
+import { checklistPublication, replayRebuild } from "./roc-supervisor-release.mjs";
 import { compileAuthorized } from "../scripts/roc-builder.mjs";
 import { admitRocBuild } from "../src/roc-build.mjs";
 
-const compiler = process.argv[2];
-assert.ok(compiler && process.argv.length === 3, "supply the pinned static Roc executable");
+const [compiler, mode, file, pin] = process.argv.slice(2);
+const absolute = path => typeof path === "string" && isAbsolute(path);
+if (!absolute(compiler) || !(process.argv.length === 3 ||
+    (mode === "--save-receipt" && absolute(file) && process.argv.length === 5) ||
+    (mode === "--check-receipt" && absolute(file) && /^[a-f0-9]{64}$/.test(pin) && process.argv.length === 6))) {
+  console.error("Usage: node test/roc-supervisor-smoke.mjs ROC [--save-receipt FILE | --check-receipt FILE SHA256]");
+  process.exit(2);
+}
+const previous = mode === "--check-receipt" ? await loadReceipt(file, pin) : null;
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const pair = () => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
 const builder = await pair(), admission = await pair();
@@ -40,6 +50,10 @@ const core = await modules("apps/checklist/core", "main.roc", [
   await modules("packages/id-sync", "package.roc"),
 ]);
 const source = await add("apps/checklist/web/main.roc", [core, platform]);
+const pins = {
+  compiler: sha(await readFile(compiler)),
+  isolate: sha(await readFile(new URL("../scripts/roc-supervisor.py", import.meta.url))),
+};
 const publication = await checklistPublication(inputs.get(source).bytes);
 try {
   await compileAndReplay();
@@ -47,12 +61,10 @@ try {
   publication.close();
 }
 
-async function compileAndReplay() {
-  const cache = new Map();
-  const { app, publisher } = publication;
+function makeService({ app, publisher, builder }, cache) {
   const scope = digest(new TextEncoder().encode(JSON.stringify([app, publisher, source])));
   const inScope = request => request.app === app && request.publisher === publisher && request.scope === scope;
-  const service = {
+  return {
     app, publisher, scope, sourceRoot: "checklist",
     // Declarations must survive compilation, the archive and named lookup.
     // No grant is supplied to the offline demo or the connected probe.
@@ -60,23 +72,18 @@ async function compileAndReplay() {
       canAskFor: [{ op: "graph.get", ref: digest(new TextEncoder().encode("public fixture")),
         namespace: "examples", path: "checklist/**", maxUses: 2 }], noAdditional: false },
     host, platform, worldModules, admissionKey: admission.privateKey,
-    compiler: sha(await readFile(compiler)),
-    builder: Buffer.from(await crypto.subtle.exportKey("raw", builder.publicKey)).toString("hex"),
-    isolate: sha(await readFile(new URL("../scripts/roc-supervisor.py", import.meta.url))),
+    ...pins, builder,
     budget: { timeMs: 60000, memoryBytes: 8 * 2 ** 30, work: 50000, outputBytes: 8 << 20 },
     authorizedFile: request => inScope(request) ? inputs.get(request.id) : null,
     status: request => inScope(request) ? "active" : "revoked",
-    archive: {
-      get(key) {
-        const bytes = cache.get(key);
-        return bytes && { size: bytes.length, arrayBuffer: () => bytes.slice().buffer };
-      },
-      put(key, bytes, options) {
-        assert.equal(options.onlyIf.etagDoesNotMatch, "*");
-        if (!cache.has(key)) cache.set(key, bytes.slice());
-      },
-    },
+    archive: fixtureArchive(cache),
   };
+}
+
+async function compileAndReplay() {
+  const cache = new Map();
+  const service = makeService({ app: publication.app, publisher: publication.publisher,
+    builder: Buffer.from(await crypto.subtle.exportKey("raw", builder.publicKey)).toString("hex") }, cache);
   const runner = { compiler, signingKey: builder.privateKey };
   console.log("Owned build inputs", inputs.size, service.compiler, service.isolate);
   const proof = await compileAuthorized(source, service, runner);
@@ -89,7 +96,15 @@ async function compileAndReplay() {
   assert.deepEqual(JSON.parse(hit.record).priv, service.priv);
   assert.deepEqual(hit.bytes, proof.bytes);
   assert.equal(cache.size, 1);
-  await publication.verify({ source, hit, proof, archive: cache.values().next().value,
+  const { demo, manifest } = await publication.verify({ source, hit, proof, archive: cache.values().next().value,
     authority: admission.publicKey, openArchive: access => rocReleaseArchive(source, service, access) });
-  assert.equal(cache.size, 1);
+  const fresh = receipt({ proof, cache, hit });
+  console.log("Checklist compiler inputs", fresh.inputs, fresh.host, fresh.count);
+  console.log("Checklist authorized build", fresh.key, fresh.archive, fresh.result);
+  if (mode === "--save-receipt") await saveReceipt(file, { ...fresh, manifest,
+    demo: { id: demo.id, script: Buffer.from(demo.bytes).toString("base64") } });
+  if (previous) {
+    const installed = await installRebuild({ source, makeService, fresh, proof, previous });
+    await replayRebuild({ hit: installed, source, authority: admission.publicKey, previous });
+  }
 }
