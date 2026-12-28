@@ -141,7 +141,7 @@ proptest! {
 
     #[test]
     fn non_graph_get_or_extra_fields_are_rejected_without_source_pull(
-        bad_cap in "[a-z]{1,12}\.[a-z]{1,12}".prop_filter("not graph.get", |s| s != "graph.get"),
+        bad_cap in "[a-z]{1,12}\\.[a-z]{1,12}".prop_filter("not graph.get", |s| s != "graph.get"),
         req_id in valid_token(),
         mode in 0_u8..3_u8,
     ) {

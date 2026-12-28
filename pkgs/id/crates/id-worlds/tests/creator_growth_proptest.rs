@@ -157,12 +157,12 @@ proptest! {
         prop_assert!(matches!(
             builder.add_world(&w1, Cursor::new(wrong_header.as_bytes())),
             Err(GrowthError::WrongWorld { .. })
-        ));
+        ), "expected variant match");
 
         let no_header = issued_line(1, Some(DAY_ZERO));
         prop_assert!(matches!(
             builder.add_world(&w1, Cursor::new(no_header.as_bytes())),
             Err(GrowthError::MissingHeader { .. })
-        ));
+        ), "expected variant match");
     }
 }

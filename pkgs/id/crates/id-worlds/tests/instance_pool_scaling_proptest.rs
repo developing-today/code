@@ -293,6 +293,6 @@ proptest! {
             d,
             ScaleDecision::SpillToPeer { app_id, target_host, .. }
             if app_id == "raid" && target_host == "peer-spill"
-        )));
+        )), "expected variant match");
     }
 }

@@ -153,7 +153,7 @@ proptest! {
         prop_assert!(matches!(
             downgrade,
             Err(MultiNodeSessionError::Transport(TransportError::CarrierDowngrade { .. }))
-        ));
+        ), "expected variant match");
         let Ok(()) = router.update_link_carrier(&participant, &world_b, CarrierKind::IrohQuic) else {
             return Err(TestCaseError::fail("upgrade world_b to QUIC failed"));
         };
@@ -311,7 +311,7 @@ proptest! {
         prop_assert!(matches!(
             replay,
             Err(MultiNodeSessionError::Trust(CrossHostTrustError::NonceReplay { .. }))
-        ));
+        ), "expected variant match");
 
         let nonce2 = nonce1.saturating_add(nonce_step);
         let Ok(frame2) = CrossWorldFrame::sign(

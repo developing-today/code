@@ -94,13 +94,13 @@ proptest! {
             prop_assert!(matches!(
                 store.verify_attestation(&att, expired_now),
                 Err(CrossHostTrustError::Expired { .. })
-            ));
+            ), "expected variant match");
 
             let too_early = issued_at_ms.saturating_sub(DEFAULT_MAX_CLOCK_SKEW_MS + 1);
             prop_assert!(matches!(
                 store.verify_attestation(&att, too_early),
                 Err(CrossHostTrustError::IssuedInFuture { .. })
-            ));
+            ), "expected variant match");
 
             // Tampering with signature fails verification.
             let mut tampered = att;
@@ -138,7 +138,7 @@ proptest! {
             prop_assert!(matches!(
                 store.verify_attestation(&low_att, issued_at_ms),
                 Err(CrossHostTrustError::EpochRegression { .. })
-            ));
+            ), "expected variant match");
         }
     }
 
@@ -192,7 +192,7 @@ proptest! {
                 prop_assert!(matches!(
                     store.verify_cross_world_frame(&same_frame, true, CarrierKind::Https, &route, now_ms),
                     Err(CrossHostTrustError::SameWorldCrossFrame { .. })
-                ));
+                ), "expected variant match");
             }
         }
     }
@@ -207,10 +207,10 @@ proptest! {
         prop_assert!(matches!(
             HostAttestation::sign(&key, spaces, 1, [0u8; 32], false, issued_at_ms, 1_000),
             Err(CrossHostTrustError::EmptyField { field: "world_id" })
-        ));
+        ), "expected variant match");
         prop_assert!(matches!(
             HostAttestation::sign(&key, "world-1", 1, [0u8; 32], false, issued_at_ms, 0),
             Err(CrossHostTrustError::InvalidTtl { ttl_ms: 0, .. })
-        ));
+        ), "expected variant match");
     }
 }

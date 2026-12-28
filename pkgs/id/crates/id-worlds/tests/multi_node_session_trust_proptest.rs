@@ -267,7 +267,7 @@ proptest! {
             Err(CrossHostTrustError::RoutePolicyViolation(
                 TransportError::CarrierDowngrade { .. }
             ))
-        ));
+        ), "expected variant match");
         prop_assert_eq!(&store, &before);
 
         // 2. Target world forbidding cross-world writes leaves store unchanged.
