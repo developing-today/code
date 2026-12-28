@@ -182,6 +182,59 @@ test("Actions grants: deploy workflows read their granted names, nothing else", 
   assert.equal(((await mixed.json()) as { error: string }).error, "secret_name_denied");
 });
 
+test("Actions grants: vendor-sync.yml reads github-cli.hosts-yml on workflow_dispatch and schedule only", async () => {
+  const harness = await makeHarness();
+  const store = new FixtureSecretsStore();
+  await store.put("github-cli.hosts-yml", "github.com:\n  oauth_token: test-gh-token\n");
+  await store.put("cloudflare.api-token-account-wide", "cf-value");
+  const deps: AuthDeps = { ...harness.deps, secretsStore: store };
+  const now = Math.floor(Date.now() / 1000);
+  const asVendorSync = (event_name: string) =>
+    harness.sign({
+      iss: "https://token.actions.githubusercontent.com",
+      aud: "fleet-secrets-turso-admin",
+      sub: `repo:developing-today/code:${event_name}`,
+      iat: now,
+      exp: now + 300,
+      repository: "developing-today/code",
+      ref: "refs/heads/main",
+      event_name,
+      workflow_ref: "developing-today/code/.github/workflows/vendor-sync.yml@refs/heads/main",
+    });
+  const lookup = (token: string, query: string) =>
+    dispatch(
+      new Request(`https://fleet-hosted.test/v1/secrets/actions/lookup?${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      deps,
+    );
+
+  const dispatchToken = await asVendorSync("workflow_dispatch");
+  const okDispatch = await lookup(dispatchToken, "name=github-cli.hosts-yml");
+  assert.equal(okDispatch.status, 200);
+  assert.equal(okDispatch.headers.get("cache-control"), "no-store");
+  assert.equal(
+    ((await okDispatch.json()) as { value: string }).value,
+    "github.com:\n  oauth_token: test-gh-token\n",
+  );
+
+  const scheduleToken = await asVendorSync("schedule");
+  const okSchedule = await lookup(scheduleToken, "name=github-cli.hosts-yml");
+  assert.equal(okSchedule.status, 200);
+  assert.equal(
+    ((await okSchedule.json()) as { value: string }).value,
+    "github.com:\n  oauth_token: test-gh-token\n",
+  );
+
+  const pushDenied = await lookup(await asVendorSync("push"), "name=github-cli.hosts-yml");
+  assert.equal(pushDenied.status, 403);
+  assert.equal(((await pushDenied.json()) as { error: string }).error, "actions_identity_denied");
+
+  const wrongName = await lookup(dispatchToken, "name=cloudflare.api-token-account-wide");
+  assert.equal(wrongName.status, 403);
+  assert.equal(((await wrongName.json()) as { error: string }).error, "secret_name_denied");
+});
+
 function syncReq(token: string, body: unknown): Request {
   return bearerReq("/v1/secrets/sync", token, {
     method: "POST",

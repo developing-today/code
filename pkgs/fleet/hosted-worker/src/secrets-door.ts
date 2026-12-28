@@ -212,6 +212,7 @@ const ACTIONS_REPOSITORY = "developing-today/code";
 const CF_DEPLOY_TOKEN = "cloudflare.api-token-account-wide";
 const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
 const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
+const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
 
 /** One Actions grant: a workflow in this repository, running on
  * refs/heads/main under one of the listed events, may read the
@@ -281,6 +282,11 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     workflow: "fleet-two-secret-proof.yml",
     events: ["workflow_dispatch"],
     names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
+    workflow: "vendor-sync.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [GH_CLI_HOSTS_YML_NAME],
   },
 ];
 

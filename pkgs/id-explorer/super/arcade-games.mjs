@@ -6,6 +6,7 @@ const adapted=new Set([
   'peg-solitaire','mahjong-solitaire','hashi-bridges','set-daily','mirror-lasers',
   'traffic-jam','hex-minesweeper','mastermind','pair-paths','prism-match','word-search',
   ...raceIds,'rally','lanterns','driftline','aurora-reach','sky-courier','copper-current',
+  'echo-bats','sundial-sprint','canopy-courier',
   'lights-out','eight-queens','knight-tour','fifteen-puzzle','nonogram-picross',
   'sudoku','akari-lightup','hitori','shogi',
   'tunnel-digger','chomper-maze','abyss-ledger','sokoban','rhythm-lanes','freecell',

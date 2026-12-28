@@ -1,0 +1,15 @@
+{
+  "schema": "id.license-notice/v1",
+  "systemId": "snes",
+  "component": "clean-room-snes-65816-wasm-core-and-fixtures",
+  "spdx": "MIT",
+  "upstreamUrl": "https://github.com/angelo-wf/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a",
+  "revision": "9db90b86e46a377609305e298dd92d71cd1d4c8a",
+  "vendorUrl": "https://github.com/developing-today-vendored/LakeSnes/tree/9db90b86e46a377609305e298dd92d71cd1d4c8a",
+  "vendorRevision": "9db90b86e46a377609305e298dd92d71cd1d4c8a",
+  "attribution": "Copyright developing.today LLC & contributors to the project.",
+  "evidence": "Clean-room MIT Zig 0.16.0 wasm32-freestanding WDC 65816 + LoROM + 256x224 PPU + Joypad1 implementation matching repo NOTICE with zero proprietary Nintendo BIOS/SPC700/ROM bytes; documents commercial-safe permissive reference audit of angelo-wf/LakeSnes @ 9db90b86e46a377609305e298dd92d71cd1d4c8a (MIT). Because this adapter and WASM core are clean-room MIT with zero third-party code linked or vendored, spdx is \"MIT\" and copyleftFamily is \"none\".",
+  "commercialUse": true,
+  "copyleftFamily": "none",
+  "licenseFile": "NOTICE"
+}
