@@ -76,7 +76,7 @@ test("cold private startup with Chromium restarted and the origin stopped",
     const { host,boot,extra,record,binding,status,trust } = f;
     const decoder = await readFile("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
     const pin = sha256(decoder);
-    const { files } = await buildOfflineShell({ adapter,decoder,decoderPin:pin });
+    const { files,generation } = await buildOfflineShell({ adapter,decoder,decoderPin:pin });
     const setup = (await build({ entryPoints:[adapter],write:false,bundle:true,format:"esm",
       platform:"browser",external:["node:zlib"] })).outputFiles[0].contents;
     const data = { record,binding,pin,signed:status.packet.record,signature:[...status.packet.signature],
@@ -102,10 +102,14 @@ test("cold private startup with Chromium restarted and the origin stopped",
         if (req.url.startsWith(path)) {
           const file = req.url.slice(path.length)||"./";
           const asset = files.get(file);
+          if (phase==="broken-update" && file==="sw.mjs") {
+            const next = new TextDecoder().decode(asset.bytes).replace(generation,sha256("broken update"));
+            return reply(200,asset.headers,next);
+          }
           if (file==="decoder.wasm") {
             if (phase==="withdrawn") return reply(410,privatePage,"removed");
             if (phase==="private") return reply(200,{ ...asset.headers,vary:"Cookie" },asset.bytes);
-            if (phase==="damaged") return reply(200,asset.headers,Uint8Array.of(1,2,3));
+            if (phase==="damaged" || phase==="broken-update") return reply(200,asset.headers,Uint8Array.of(1,2,3));
           }
           if (asset) return reply(200,asset.headers,asset.bytes);
         }
@@ -163,6 +167,19 @@ test("cold private startup with Chromium restarted and the origin stopped",
     phase = "withdrawn";
     assert.equal(await fetchStatus(first,"./decoder.wasm"),410);
     for (phase of ["private","damaged"]) assert.equal(await fetchStatus(first,"./decoder.wasm"),0);
+    phase = "broken-update";
+    assert.equal(await first.evaluate(async()=>{
+      const registration = await navigator.serviceWorker.ready;
+      const result = new Promise(resolve=>registration.addEventListener("updatefound",()=>{
+        const candidate = registration.installing;
+        candidate.addEventListener("statechange",()=>{
+          if (["redundant","installed"].includes(candidate.state)) resolve(candidate.state);
+        });
+      },{ once:true }));
+      await registration.update();
+      return Promise.race([result,new Promise(resolve=>setTimeout(()=>resolve("no update"),10000))]);
+    }),"redundant");
+    assert.deepEqual(await first.evaluate(()=>caches.keys()),["id.offline-shell/v1:"+path+":"+generation]);
     await first.context().close();
     context = null;
     await stop();

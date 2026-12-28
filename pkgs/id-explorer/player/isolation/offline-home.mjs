@@ -61,9 +61,19 @@ export function startOfflineHome(unlock,decoderPin) {
   async function register() {
     const worker = navigator.serviceWorker;
     const existing = await worker.getRegistration("./");
-    if (!existing?.active || existing.scope!==location.href) {
-      await worker.register("./sw.mjs",{ type:"module",scope:"./",updateViaCache:"none" });
-      await worker.ready;
+    if (!existing?.active || existing.scope!==location.href ||
+        existing.active.scriptURL!==new URL("./sw.mjs",location.href).href) {
+      const registration = await worker.register("./sw.mjs",{ type:"module",scope:"./",updateViaCache:"none" });
+      const pending = registration.installing;
+      if (pending) await new Promise((resolve,reject)=>{
+        const changed = ()=>{
+          if (pending.state==="activated") resolve();
+          if (pending.state==="redundant") reject(Error("Shell install failed"));
+        };
+        pending.addEventListener("statechange",changed);
+        changed();
+      });
+      if (!registration.active) throw Error("Shell install failed");
     }
     shell.textContent = "Offline shell installed. Each app requires its own verified copy.";
   }
