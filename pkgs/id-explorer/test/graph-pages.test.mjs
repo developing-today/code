@@ -96,7 +96,7 @@ test("oracle: replay still needs the same policy, grant, result order and visibi
 });
 
 test("oracle: output, transfer, page and concurrent request ceilings apply before delivery", async () => {
-  for (const cap of ["maxOpen", "effects", "bandwidthBytes", "outputBytes", "inFlightBytes"]) {
+  for (const cap of ["maxOpen", "maxObjectBytes", "effects", "bandwidthBytes", "outputBytes", "inFlightBytes"]) {
     const run = launch({ budget: { ...budget, [cap]: 0 } });
     await assert.rejects(run.next(), bad(cap));
     assert.deepEqual(JSON.parse(run.guest.snapshot()).items, []);

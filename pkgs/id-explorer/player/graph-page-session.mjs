@@ -13,7 +13,8 @@ export function createPageSession({ admission, policy, budget, active, visible, 
   const allowed = new Set(admission.allowed);
   const expires = admission.expires;
   const granted = ref => Date.now() < expires && allowed.has(ref) && active(ref) === true;
-  const readers = pageReaders({ resolve, maxPageSize,
+  const maxOpen = budget.maxOpen;
+  const readers = pageReaders({ resolve, maxPageSize, maxObjectBytes: budget.maxObjectBytes,
     visible: (binding, id, signal) => granted(binding.snapshot) && visible(binding, id, signal) });
   const host = createGraphStreamHost({ ...readers, budget,
     policy: workerPolicy(admission, policy), replay });
@@ -24,6 +25,7 @@ export function createPageSession({ admission, policy, budget, active, visible, 
     try {
       const calls = run.issueEffects(r => r.cap === "graph.get" && Object.keys(r).length === 3 &&
         pageArgs(r.args) && granted(r.args.ref));
+      requireRead(calls.length <= maxOpen, "maxOpen");
       for (const call of calls) {
         const { id, args: { ref: snapshot, query, limit, cursor } } = call.request;
         requireRead(call.waiting() && granted(snapshot), "forbidden");

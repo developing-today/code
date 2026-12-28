@@ -28,8 +28,8 @@ export function graphPageSnapshot(query, items, maxRows) {
     items.length <= maxRows && items.every(graphId), "bad_page");
   const ids = Object.freeze([...items]);
   requireRead(ids.every(graphId) && new Set(ids).size === ids.length, "bad_page");
-  const ref = digest(encode(["id.graph.results/v1", query, ids]));
-  const snapshot = Object.freeze({ query, ref, items: ids });
+  const bytes = encode(["id.graph.results/v1", query, ids]);
+  const snapshot = Object.freeze({ query, ref: digest(bytes), items: ids, size: bytes.length });
   snapshots.add(snapshot);
   return snapshot;
 }
@@ -69,8 +69,9 @@ export async function projectGraphPages(query, { rows, maxRows, authorize, visib
 // The host's visible() must check the current grant, classification and
 // membership for this viewer, including dependencies of a link or property.
 // resolve() is strictly local. It supplies retained authority on replay too.
-export function pageReaders({ resolve, visible, maxPageSize }) {
-  requireRead(typeof resolve === "function" && typeof visible === "function" && limitOk(maxPageSize), "budget");
+export function pageReaders({ resolve, visible, maxPageSize, maxObjectBytes = Number.MAX_SAFE_INTEGER }) {
+  requireRead(typeof resolve === "function" && typeof visible === "function" && limitOk(maxPageSize) &&
+    natural(maxObjectBytes), "budget");
   async function authorize(binding, signal) {
     signal?.throwIfAborted();
     return binding.schema === "id.graph.page/v1" && graphId(binding.snapshot) && validQuery(binding.query) &&
@@ -82,6 +83,7 @@ export function pageReaders({ resolve, visible, maxPageSize }) {
     const snapshot = await resolve(binding, signal);
     requireRead(snapshots.has(snapshot) && snapshot.ref === binding.snapshot &&
       snapshot.query === binding.query, "bad_page");
+    requireRead(snapshot.size <= maxObjectBytes, "maxObjectBytes");
     const { position: token, limit } = binding;
     const start = token === null ? 0 : Number(token);
     requireRead(token === null || (position(token) && start % limit === 0 && start < snapshot.items.length), "cursor");
