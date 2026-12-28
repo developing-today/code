@@ -35,7 +35,13 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     }
     return event.action === "complete" && event.evidence === tx.tx_id && order.funding === tx.tx_id;
   }
-  const orders = new MarketOrders(storage, { operator, now, active, authorize, fees(unit) {
+  // The reference actor calls canFund both on admission and in the
+  // same synchronous turn as settlement. A logout while signing must
+  // withdraw only this wallet's still-unposted order.
+  const sessions = new Map();
+  const available = order => active(order) === true &&
+    (!sessions.has(order.id) || sessions.get(order.id)() === true);
+  const orders = new MarketOrders(storage, { operator, now, active: available, authorize, fees(unit) {
     const policy = registeredPolicy(env, unit, true);
     check(policy.operator === operator && policy.currency_id);
     return policy.fees;
@@ -68,7 +74,7 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     const signature = await sign("market-order", record);
     return orders.commit({ record, signature });
   }
-  async function settle(id, proof) {
+  async function settle(id, proof, current) {
     let order = orders.head(id);
     check(env.MARKET_ORDERS === orders && order?.fulfilment === "instant-digital");
     const ledger = cloudflareLedger(env, order.unit);
@@ -76,9 +82,12 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
       check(orders.canFund(order));
       const { nonce, signature } = proof ?? {};
       const intent = marketIntent(order, nonce);
-      check(await verifies(order.buyer, signature, "intent", intent));
-      const tx = await ledger.submit({ intent, signatures: [{ signer: order.buyer, signature }] });
-      check(tx.status === "settled" && receipt(order)?.tx_id === tx.tx_id);
+      check(await verifies(order.buyer, signature, "intent", intent) && current() === true);
+      sessions.set(id, current);
+      try {
+        const tx = await ledger.submit({ intent, signatures: [{ signer: order.buyer, signature }] });
+        check(tx.status === "settled" && receipt(order)?.tx_id === tx.tx_id);
+      } finally { sessions.delete(id); }
     }
     const tx = receipt(order);
     check(tx && !tx.reversed_by);
@@ -92,9 +101,9 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     check(order.state === "completed" && order.settlement === tx.tx_id);
     return order;
   }
-  async function checkout(id, proof) {
+  async function checkout(id, proof, current = () => true) {
     const copy = proof && structuredClone(proof);
-    const run = () => settle(id, copy);
+    const run = () => settle(id, copy, current);
     const result = (pending.get(id) ?? Promise.resolve()).then(run, run);
     pending.set(id, result);
     try { return await result; }
