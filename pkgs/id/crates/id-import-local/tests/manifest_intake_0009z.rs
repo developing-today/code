@@ -71,7 +71,10 @@ fn manifest_rejects_traversal_absolute_drive_prefixed_empty_and_duplicate_paths(
         },
     ])
     .unwrap_err();
-    assert_eq!(dup_err, ManifestError::DuplicatePath("dir/file.txt".to_owned()));
+    assert_eq!(
+        dup_err,
+        ManifestError::DuplicatePath("dir/file.txt".to_owned())
+    );
     assert_eq!(dup_err.code(), "duplicate_path");
     assert_eq!(dup_err.path(), "dir/file.txt");
 }

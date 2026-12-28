@@ -23,9 +23,7 @@ use id_sync::wire_frame::FrameV1;
 use id_sync::wire_frame::carrier;
 use proptest::prelude::*;
 
-const CARRIERS: [&str; 7] = [
-    "quic", "tor", "wss", "mqtt", "rest", "email", "idbundle",
-];
+const CARRIERS: [&str; 7] = ["quic", "tor", "wss", "mqtt", "rest", "email", "idbundle"];
 const NOT_BEFORE_MS: u64 = 1_000_000;
 const EXPIRES_AT_MS: u64 = 1_700_000;
 const VALID_NOW_MS: u64 = 1_200_000;
@@ -98,7 +96,11 @@ fn sample_frame() -> FrameV1 {
     }
 }
 
-fn build_action_envelope(envelope_id: [u8; 16], nonce: u64, payload: Vec<u8>) -> CanonicalEnvelopeV1 {
+fn build_action_envelope(
+    envelope_id: [u8; 16],
+    nonce: u64,
+    payload: Vec<u8>,
+) -> CanonicalEnvelopeV1 {
     let route = sample_route();
     let fields = EnvelopeFieldsV1 {
         env_version: ENV_VERSION,

@@ -10,7 +10,10 @@ use anyhow::{Context as _, Result, ensure};
 use id_events::groups::Key;
 use id_store::collab_graph::{Batch, Descriptor, DocumentConflict, Session};
 use p2panda_core::Hash;
-use redb::{Database, ReadableDatabase as _, ReadableTable as _, ReadableTableMetadata as _, TableDefinition};
+use redb::{
+    Database, ReadableDatabase as _, ReadableTable as _, ReadableTableMetadata as _,
+    TableDefinition,
+};
 
 use super::super::signed::{Live, SignedGroup};
 use super::audit::{Admission, Evidence};
@@ -48,7 +51,10 @@ impl OpaqueRelay {
     /// Create or reopen a dedicated private database at a trusted host path.
     /// Reusing a path for a different descriptor fails closed.
     pub fn open(path: impl AsRef<Path>, descriptor: &Descriptor, limit: u64) -> Result<Self> {
-        ensure!(descriptor.owner.kind == "group" && limit > 0, "invalid relay configuration");
+        ensure!(
+            descriptor.owner.kind == "group" && limit > 0,
+            "invalid relay configuration"
+        );
         let doc = descriptor.id()?;
         let db = Database::create(path)?;
         let tx = db.begin_write()?;
@@ -66,7 +72,13 @@ impl OpaqueRelay {
         Ok(Self { db, doc, limit })
     }
 
-    fn retain(&mut self, opening: &Session, position: Position<'_>, packet: &Packet, wire: &[u8]) -> Result<()> {
+    fn retain(
+        &mut self,
+        opening: &Session,
+        position: Position<'_>,
+        packet: &Packet,
+        wire: &[u8],
+    ) -> Result<()> {
         ensure!(opening.doc == self.doc, "wrong document");
         let batch = &packet.batch;
         let tx = self.db.begin_write()?;
@@ -74,17 +86,29 @@ impl OpaqueRelay {
             let mut rows = tx.open_table(RECORDS)?;
             let key = slot(opening, batch.sequence);
             let author_key = format!("operation/{}/{}", batch.author, batch.author_sequence);
-            let used = u64::from_le_bytes(rows.get("used")?.context("missing relay charge")?.value().try_into()?);
+            let used = u64::from_le_bytes(
+                rows.get("used")?
+                    .context("missing relay charge")?
+                    .value()
+                    .try_into()?,
+            );
             let charge = |size: usize| -> Result<u64> {
-                let total = used.checked_add(u64::try_from(size)?).context("relay capacity")?;
+                let total = used
+                    .checked_add(u64::try_from(size)?)
+                    .context("relay capacity")?;
                 ensure!(total <= self.limit, "relay capacity");
                 Ok(total)
             };
             let occupied = rows.get(key.as_str())?.map(|item| item.value().to_vec());
             if occupied.as_deref() == Some(wire) {
                 // An exact retry must retain the same author position.
-                let recorded = rows.get(author_key.as_str())?.context("missing author position")?;
-                ensure!(recorded.value() == batch.operation.as_bytes(), "wrong author position");
+                let recorded = rows
+                    .get(author_key.as_str())?
+                    .context("missing author position")?;
+                ensure!(
+                    recorded.value() == batch.operation.as_bytes(),
+                    "wrong author position"
+                );
                 return Ok(());
             }
             if occupied.is_some() || rows.get(author_key.as_str())?.is_some() {
@@ -108,7 +132,10 @@ impl OpaqueRelay {
             ] {
                 let wanted = prior.map(rmp_serde::to_vec_named).transpose()?;
                 let found = rows.get(key.as_str())?;
-                ensure!(found.as_ref().map(|v| v.value()) == wanted.as_deref(), "stale relay tip");
+                ensure!(
+                    found.as_ref().map(|v| v.value()) == wanted.as_deref(),
+                    "stale relay tip"
+                );
                 drop(found);
                 rows.insert(key.as_str(), rmp_serde::to_vec_named(batch)?.as_slice())?;
             }
@@ -116,7 +143,10 @@ impl OpaqueRelay {
                 let prior = slot(opening, last.sequence);
                 let stored = rows.get(prior.as_str())?.context("missing predecessor")?;
                 let packet = Packet::decode(stored.value(), true)?;
-                ensure!(packet.opening == *opening && packet.batch == *last, "opening changed");
+                ensure!(
+                    packet.opening == *opening && packet.batch == *last,
+                    "opening changed"
+                );
             }
             let total = charge(wire.len())?;
             rows.insert(key.as_str(), wire)?;
@@ -142,14 +172,21 @@ impl OpaqueRelay {
     /// never the body. The caller pins historical authority and position;
     /// the database cannot select either to justify its own contents.
     pub fn audit(
-        &self, evidence: Evidence<'_>, admission: Admission<'_>, cleared: impl Fn(&Key, &str) -> bool,
+        &self,
+        evidence: Evidence<'_>,
+        admission: Admission<'_>,
+        cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<Batch> {
         let packet = self.packet(admission.opening, admission.position)?;
         Ok(packet.audit_history(evidence, admission, cleared)?.clone())
     }
 }
 
-fn checked<'a>(delivery: &Delivery<'_>, live: Live<'_>, packet: &'a Packet) -> Result<(&'a Batch, Key)> {
+fn checked<'a>(
+    delivery: &Delivery<'_>,
+    live: Live<'_>,
+    packet: &'a Packet,
+) -> Result<(&'a Batch, Key)> {
     ensure!(delivery.encrypted(), "unavailable");
     let (opening, batch) = packet.audit_at(true, live.position)?;
     Ok((batch, delivery.writer(opening, batch)?))
@@ -159,7 +196,11 @@ impl SignedGroup<'_> {
     /// Admit a ciphertext from the authenticated writer only. The relay
     /// needs no device, signing key, plaintext, or group membership.
     pub fn retain_packet(
-        &self, live: Live<'_>, relay: &mut OpaqueRelay, wire: &[u8], cleared: impl Fn(&Key, &str) -> bool,
+        &self,
+        live: Live<'_>,
+        relay: &mut OpaqueRelay,
+        wire: &[u8],
+        cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<Batch> {
         self.authorized(live, cleared, |delivery, _| {
             let packet = Packet::decode(wire, true)?;
@@ -173,10 +214,16 @@ impl SignedGroup<'_> {
     /// Read the next encrypted packet only at the authorized live cursor.
     /// The endpoint rechecks membership and keys before exposing a frame.
     pub fn relay_packet(
-        &self, live: Live<'_>, relay: &OpaqueRelay, cleared: impl Fn(&Key, &str) -> bool,
+        &self,
+        live: Live<'_>,
+        relay: &OpaqueRelay,
+        cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<Packet> {
         self.authorized(live, cleared, |delivery, _| {
-            ensure!(delivery.encrypted() && delivery.audience().members.contains_key(&live.actor), "unavailable");
+            ensure!(
+                delivery.encrypted() && delivery.audience().members.contains_key(&live.actor),
+                "unavailable"
+            );
             let packet = relay.packet(live.opening, live.position)?;
             checked(&delivery, live, &packet)?;
             Ok(packet)

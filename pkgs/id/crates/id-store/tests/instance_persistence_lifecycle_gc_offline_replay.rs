@@ -60,7 +60,14 @@ fn register_and_renew_enforce_liveness_vs_durability_separation() {
     let mut coord = make_coordinator(dir.path(), 5_000, vec![]);
 
     coord
-        .register_instance("eph-1", "pong", "w1", ephemeral_policy(10_000, 5_000), 1, 1_000)
+        .register_instance(
+            "eph-1",
+            "pong",
+            "w1",
+            ephemeral_policy(10_000, 5_000),
+            1,
+            1_000,
+        )
         .unwrap();
     coord
         .register_instance("auto-1", "chess", "w1", autosaved_policy(), 1, 1_000)
@@ -93,14 +100,31 @@ fn ephemeral_expiration_refuses_active_lease_unless_force_closed_and_refuses_dur
     let mut coord = make_coordinator(dir.path(), 5_000, vec![]);
 
     coord
-        .register_instance("eph-1", "pong", "w1", ephemeral_policy(10_000, 5_000), 1, 1_000)
+        .register_instance(
+            "eph-1",
+            "pong",
+            "w1",
+            ephemeral_policy(10_000, 5_000),
+            1,
+            1_000,
+        )
         .unwrap();
     coord
         .register_instance("perm-1", "go", "w1", permanent_policy(), 1, 1_000)
         .unwrap();
 
     coord
-        .record_autosave("eph-1", 10, 1, 1, b"ephemeral-state-v1", false, 2_000, None, 1)
+        .record_autosave(
+            "eph-1",
+            10,
+            1,
+            1,
+            b"ephemeral-state-v1",
+            false,
+            2_000,
+            None,
+            1,
+        )
         .unwrap();
 
     // Durable policies can never be expired, even with force_close = true.
@@ -155,14 +179,28 @@ fn pinned_permanent_instance_is_immune_to_gc_sweep_after_grace_and_peer_ack() {
         .register_instance("perm-1", "go", "w1", permanent_policy(), 1, 1_000)
         .unwrap();
     coord
-        .record_autosave("perm-1", 1, 1, 1, b"permanent-checkpoint", true, 2_000, None, 1)
+        .record_autosave(
+            "perm-1",
+            1,
+            1,
+            1,
+            b"permanent-checkpoint",
+            true,
+            2_000,
+            None,
+            1,
+        )
         .unwrap();
 
     coord.record_peer_frontier_ack(&peer, 10).unwrap();
     let report = coord.run_gc_sweep(100_000).unwrap();
     assert!(report.collected_blobs.is_empty());
     assert_eq!(coord.tracked_blobs("perm-1").len(), 1);
-    assert!(coord.tracked_blobs("perm-1")[0].explicit_pin_label.is_some());
+    assert!(
+        coord.tracked_blobs("perm-1")[0]
+            .explicit_pin_label
+            .is_some()
+    );
     assert!(coord.tracked_blobs("perm-1")[0].storage_pin_label.is_some());
 }
 
@@ -173,7 +211,14 @@ fn promote_to_permanent_attaches_pins_and_survives_gc_sweep() {
     let mut coord = make_coordinator(dir.path(), 1_000, vec![peer.clone()]);
 
     coord
-        .register_instance("eph-2", "tetris", "w1", ephemeral_policy(5_000, 1_000), 1, 1_000)
+        .register_instance(
+            "eph-2",
+            "tetris",
+            "w1",
+            ephemeral_policy(5_000, 1_000),
+            1,
+            1_000,
+        )
         .unwrap();
     coord
         .record_autosave("eph-2", 5, 1, 1, b"high-score-save", false, 2_000, None, 1)
@@ -209,14 +254,23 @@ fn demote_policy_to_ephemeral_unpins_and_allows_post_expiry_gc_collection() {
 
     let next_eph = ephemeral_policy(2_000, 1_000);
     let (updated, _record) = coord
-        .demote_policy("perm-2", &next_eph, "operator-cleanup", [0xaa; 32], 3_000, 2)
+        .demote_policy(
+            "perm-2",
+            &next_eph,
+            "operator-cleanup",
+            [0xaa; 32],
+            3_000,
+            2,
+        )
         .unwrap();
     assert!(matches!(
         updated.policy,
         InstancePersistencePolicy::Ephemeral { .. }
     ));
     assert_eq!(
-        coord.tracked_blobs("perm-2")[0].explicit_pin_label.as_deref(),
+        coord.tracked_blobs("perm-2")[0]
+            .explicit_pin_label
+            .as_deref(),
         Some("inst-ephemeral:perm-2:lease")
     );
     assert!(coord.tracked_blobs("perm-2")[0].storage_pin_label.is_none());
@@ -228,7 +282,9 @@ fn demote_policy_to_ephemeral_unpins_and_allows_post_expiry_gc_collection() {
     assert_eq!(released, 1);
 
     let barrier_epoch = coord.barrier().barrier_epoch();
-    coord.record_peer_frontier_ack(&peer, barrier_epoch).unwrap();
+    coord
+        .record_peer_frontier_ack(&peer, barrier_epoch)
+        .unwrap();
     let report = coord.run_gc_sweep(20_000).unwrap();
     assert_eq!(report.collected_blobs.len(), 1);
     assert!(coord.tracked_blobs("perm-2").is_empty());

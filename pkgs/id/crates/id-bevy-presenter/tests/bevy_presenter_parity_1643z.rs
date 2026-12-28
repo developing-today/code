@@ -25,10 +25,16 @@ fn companion_projection_enforces_approval_ttl_and_clears_on_disconnect() {
         proj.approval_deadline(),
         Some(t0 + CompanionProjection::APPROVAL_TTL)
     );
-    assert!(proj.remaining_approval_at(t0 + Duration::from_secs(10)).is_some());
+    assert!(
+        proj.remaining_approval_at(t0 + Duration::from_secs(10))
+            .is_some()
+    );
     assert!(proj.action_at(t0 + Duration::from_secs(10)));
     assert_eq!(proj.accepted_actions(), 1);
-    assert!(proj.shared_projection_at(t0 + Duration::from_secs(10)).is_some());
+    assert!(
+        proj.shared_projection_at(t0 + Duration::from_secs(10))
+            .is_some()
+    );
 
     // After TTL expires, actions are denied. The fixed shared projection
     // stays visible past expiry on current main (focus.rs docs): only a

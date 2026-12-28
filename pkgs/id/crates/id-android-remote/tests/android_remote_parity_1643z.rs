@@ -12,7 +12,10 @@ use id_android_remote::text_input::{
 
 #[test]
 fn grid_for_surface_clamps_to_contract_bounds_and_rejects_invalid_geometry() {
-    assert_eq!(grid_for_surface(1080.0, 2400.0, 10.0, 20.0), Some((108, 120)));
+    assert_eq!(
+        grid_for_surface(1080.0, 2400.0, 10.0, 20.0),
+        Some((108, 120))
+    );
     assert_eq!(
         grid_for_surface(1_000_000.0, 1_000_000.0, 1.0, 1.0),
         Some((MAX_GRID_COLUMNS, MAX_GRID_ROWS))

@@ -78,7 +78,11 @@ impl MockExportStore {
         })
     }
 
-    fn make_object(author: u8, seq: u64, blob_refs: Vec<String>) -> (String, u64, ExportObjectWire) {
+    fn make_object(
+        author: u8,
+        seq: u64,
+        blob_refs: Vec<String>,
+    ) -> (String, u64, ExportObjectWire) {
         let bytes = format!("envelope-{author:02x}-{seq}").into_bytes();
         let author_hex = hex_encode(&[author; 32]);
         (
@@ -363,8 +367,8 @@ fn export_page_limit_handles_extreme_usize_boundaries() -> Result<()> {
 }
 
 #[tokio::test]
-async fn pre_request_validation_rejects_invalid_limits_cursors_and_hashes_without_http() -> Result<()>
-{
+async fn pre_request_validation_rejects_invalid_limits_cursors_and_hashes_without_http()
+-> Result<()> {
     let client = test_client();
     let mut http = CountingRejectHttp { calls: 0 };
 

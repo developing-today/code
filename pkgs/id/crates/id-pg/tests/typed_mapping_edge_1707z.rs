@@ -179,7 +179,10 @@ fn type_mismatch_names_column_and_declared_type_without_leaking_value_and_undecl
     assert_eq!(decoder.decode(extra_col), Err(DecodeError::MalformedRow));
 
     // Non-JSON body returns NotJson.
-    assert_eq!(decoder.decode(b"<html>502</html>"), Err(DecodeError::NotJson));
+    assert_eq!(
+        decoder.decode(b"<html>502</html>"),
+        Err(DecodeError::NotJson)
+    );
 }
 
 #[test]
@@ -209,7 +212,10 @@ fn typed_decoder_constructor_rejects_missing_extra_or_invalid_type_declarations(
 #[test]
 fn mode_choices_and_read_error_failure_bridge_enforce_explicit_mode_and_grantee_collapse() {
     let mut modes = ModeChoices::new();
-    assert_eq!(modes.mode_for("ledger_entries"), Err(ReadError::ModeNotChosen));
+    assert_eq!(
+        modes.mode_for("ledger_entries"),
+        Err(ReadError::ModeNotChosen)
+    );
 
     modes.choose("ledger_entries", ReadMode::Live);
     assert_eq!(modes.mode_for("ledger_entries"), Ok(ReadMode::Live));

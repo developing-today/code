@@ -163,7 +163,10 @@ fn sampled_partial_report_never_elevates_to_audit_resolved() {
     let fx = DisputedFixture::new();
     let intervals = vec![
         CheckpointInterval { first: 0, last: 4 },
-        CheckpointInterval { first: 10, last: 15 },
+        CheckpointInterval {
+            first: 10,
+            last: 15,
+        },
     ];
     let audits = vec![mk_signed(
         "audit-partial",

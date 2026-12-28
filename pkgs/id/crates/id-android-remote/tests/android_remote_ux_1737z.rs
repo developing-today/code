@@ -5,8 +5,7 @@ use id_android_remote::share::{
     shared_capability,
 };
 use id_android_remote::text_input::{
-    MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, key_frame, resize_frame,
-    text_frame,
+    MAX_GRID_COLUMNS, MAX_GRID_ROWS, MAX_TEXT_BYTES, RemoteKey, key_frame, resize_frame, text_frame,
 };
 use serde_json::json;
 
@@ -24,7 +23,8 @@ fn share_kind_codes_and_scopes_match_contract() {
 }
 
 #[test]
-fn share_frame_enforces_name_lifetime_and_overflow_bounds() -> Result<(), Box<dyn std::error::Error>> {
+fn share_frame_enforces_name_lifetime_and_overflow_bounds() -> Result<(), Box<dyn std::error::Error>>
+{
     let min_frame = share_frame(ShareKind::Watch, "  Ada  ", 1, 5_000)?;
     assert_eq!(min_frame["type"], "attenuate");
     assert_eq!(min_frame["name"], "Ada");
@@ -37,9 +37,25 @@ fn share_frame_enforces_name_lifetime_and_overflow_bounds() -> Result<(), Box<dy
     assert_eq!(max_frame["expires_at"], MAX_SHARE_HOURS * 3_600_000);
 
     assert!(share_frame(ShareKind::Watch, "   ", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, "line1
-line2", 1, 0).is_err());
-    assert!(share_frame(ShareKind::Watch, &"x".repeat(MAX_FRIEND_NAME_CHARS + 1), 1, 0).is_err());
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            "line1
+line2",
+            1,
+            0
+        )
+        .is_err()
+    );
+    assert!(
+        share_frame(
+            ShareKind::Watch,
+            &"x".repeat(MAX_FRIEND_NAME_CHARS + 1),
+            1,
+            0
+        )
+        .is_err()
+    );
     assert!(share_frame(ShareKind::Play, "Ada", 0, 0).is_err());
     assert!(share_frame(ShareKind::Play, "Ada", MAX_SHARE_HOURS + 1, 0).is_err());
     assert!(share_frame(ShareKind::Play, "Ada", 1, u64::MAX).is_err());
@@ -47,7 +63,8 @@ line2", 1, 0).is_err());
 }
 
 #[test]
-fn shared_capability_reads_valid_invite_and_rejects_malformed_frames() -> Result<(), Box<dyn std::error::Error>> {
+fn shared_capability_reads_valid_invite_and_rejects_malformed_frames()
+-> Result<(), Box<dyn std::error::Error>> {
     let valid = json!({
         "type": "invite",
         "capability": "cap-secret-token",
@@ -61,14 +78,21 @@ fn shared_capability_reads_valid_invite_and_rejects_malformed_frames() -> Result
         }
     );
 
-    assert!(shared_capability(&json!({"type": "view", "capability": "c", "display_name": "G"})).is_err());
-    assert!(shared_capability(&json!({"type": "invite", "capability": "", "display_name": "G"})).is_err());
+    assert!(
+        shared_capability(&json!({"type": "view", "capability": "c", "display_name": "G"}))
+            .is_err()
+    );
+    assert!(
+        shared_capability(&json!({"type": "invite", "capability": "", "display_name": "G"}))
+            .is_err()
+    );
     assert!(shared_capability(&json!({"type": "invite", "capability": "c"})).is_err());
     Ok(())
 }
 
 #[test]
-fn remote_key_text_and_resize_frames_enforce_contract_bounds() -> Result<(), Box<dyn std::error::Error>> {
+fn remote_key_text_and_resize_frames_enforce_contract_bounds()
+-> Result<(), Box<dyn std::error::Error>> {
     let expected_keys = [
         (0, RemoteKey::Enter, b"\r".as_slice(), "0d"),
         (1, RemoteKey::Backspace, &[0x7f][..], "7f"),
@@ -95,7 +119,10 @@ fn remote_key_text_and_resize_frames_enforce_contract_bounds() -> Result<(), Box
     assert!(text_frame(&"z".repeat(MAX_TEXT_BYTES + 1)).is_err());
 
     assert_eq!(resize_frame(1, 1)?["width"], 1);
-    assert_eq!(resize_frame(MAX_GRID_COLUMNS, MAX_GRID_ROWS)?["height"], MAX_GRID_ROWS);
+    assert_eq!(
+        resize_frame(MAX_GRID_COLUMNS, MAX_GRID_ROWS)?["height"],
+        MAX_GRID_ROWS
+    );
     assert!(resize_frame(0, 10).is_err());
     assert!(resize_frame(10, 0).is_err());
     assert!(resize_frame(MAX_GRID_COLUMNS + 1, 10).is_err());

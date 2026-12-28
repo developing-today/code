@@ -67,7 +67,10 @@ fn hw_error_is_exclusion_and_display_messages_match_contract() {
         HwError::HostRefused("busy".to_string()),
         HwError::OutOfContract("unexpected frame".to_string()),
     ] {
-        assert!(!non_excl.is_exclusion(), "unexpected exclusion flag for {non_excl:?}");
+        assert!(
+            !non_excl.is_exclusion(),
+            "unexpected exclusion flag for {non_excl:?}"
+        );
         assert!(!non_excl.to_string().is_empty());
     }
 }

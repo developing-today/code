@@ -47,7 +47,6 @@ fn arb_membership_entry() -> impl Strategy<Value = JournalEntry> {
         })
 }
 
-
 // Current production contract (world_store::journal_io::open_impl): opening a
 // fresh journal appends a `Created` header entry and returns it as the initial
 // entries; the header counts as one unsynced append in the relaxed ack modes.

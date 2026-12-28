@@ -259,8 +259,7 @@ fn leading_plus_and_wrong_length_origins_fail_closed() -> Result<()> {
     let create = GroupAction::Create {
         initial_members: vec![(individual(&admin), Access::manage())],
     };
-    let (create_event, create_body) =
-        sign_group_op(&admin, 0, None, Vec::new(), None, &create)?;
+    let (create_event, create_body) = sign_group_op(&admin, 0, None, Vec::new(), None, &create)?;
     let group_text = create_event.id.to_string();
     shared.ingest(&create_event.bytes, Some(&create_body), 0)?;
 
@@ -284,8 +283,7 @@ fn uppercase_origin_hex_matches_resolved_member() -> Result<()> {
     let create = GroupAction::Create {
         initial_members: vec![(individual(&admin), Access::manage())],
     };
-    let (create_event, create_body) =
-        sign_group_op(&admin, 0, None, Vec::new(), None, &create)?;
+    let (create_event, create_body) = sign_group_op(&admin, 0, None, Vec::new(), None, &create)?;
     let group_text = create_event.id.to_string();
     shared.ingest(&create_event.bytes, Some(&create_body), 0)?;
 
