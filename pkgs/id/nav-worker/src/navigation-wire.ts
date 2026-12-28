@@ -20,7 +20,7 @@
 import {
   base64UrlToBytes,
   bytesToBase64Url,
-} from "../../hosted-primitives/src/encoding.ts";
+} from "../../../hosted-primitives/src/encoding.ts";
 import {
   DEFAULT_BOUNDS,
   EDGE_KINDS,

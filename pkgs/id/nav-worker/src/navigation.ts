@@ -19,12 +19,12 @@
 //   Array.prototype.sort. dedup keeps the first of each equal-key run,
 //   exactly like Vec::dedup_by after a stable sort.
 
-import { blake3 } from "../../hosted-primitives/src/blake3.ts";
+import { blake3 } from "../../../hosted-primitives/src/blake3.ts";
 import {
   decodeCanonical,
   encodeCanonical,
   type CborValue,
-} from "../../hosted-primitives/src/canonical-cbor.ts";
+} from "../../../hosted-primitives/src/canonical-cbor.ts";
 
 /** Domain separator for request digests bound into cursors. */
 const REQUEST_DOMAIN = new TextEncoder().encode("id.graph.navigation.request.v1");
