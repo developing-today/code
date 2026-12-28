@@ -77,7 +77,7 @@ proptest! {
         let c_rev = fold_rotation_chain(&root_id, &currency, None, &reversed_with_dups);
 
         prop_assert_eq!(&c_fwd, &c_rev);
-        prop_assert_eq!(c_fwd.status, ChainStatus::Settled);
+        prop_assert_eq!(&c_fwd.status, &ChainStatus::Settled);
         prop_assert_eq!(c_fwd.active_generation(), u64::try_from(steps).unwrap());
         prop_assert_eq!(c_fwd.keys.len(), steps + 1);
         prop_assert_eq!(c_fwd.active_key(), &issuer_id(&keys[steps]));
@@ -142,7 +142,7 @@ proptest! {
                 (root_id, ev_b, rot_b),
             ],
         );
-        prop_assert_eq!(resolved.status, ChainStatus::Settled);
+        prop_assert_eq!(&resolved.status, &ChainStatus::Settled);
         prop_assert_eq!(resolved.active_generation(), 1);
         prop_assert_eq!(resolved.active_key(), &issuer_id(&clean_succ));
         prop_assert_eq!(resolved.recoveries.len(), 1);

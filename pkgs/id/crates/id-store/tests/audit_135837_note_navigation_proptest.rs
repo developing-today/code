@@ -195,7 +195,7 @@ proptest! {
         )
         .unwrap();
         prop_assert_eq!(threads.items.len(), 1);
-        prop_assert_eq!(threads.items[0].node.id.clone(), talk_node_id(&post_id));
+        prop_assert_eq!(threads.items[0].id.clone(), talk_node_id(&post_id));
     }
 
     #[test]
@@ -237,6 +237,6 @@ proptest! {
         )
         .unwrap();
         prop_assert_eq!(threads.items.len(), 1);
-        prop_assert_eq!(threads.items[0].node.id.clone(), talk_node_id(&post_id));
+        prop_assert_eq!(threads.items[0].id.clone(), talk_node_id(&post_id));
     }
 }
