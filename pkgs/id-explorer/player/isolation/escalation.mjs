@@ -84,10 +84,7 @@ export async function createEscalation(input, host) {
   const limits = Object.freeze(Object.fromEntries([...declared].map(([key, scope]) => [key, scopeText(scope, "request")])));
   function permitted(ask) {
     const scope = declared.get(ask.key);
-    return host.grants?.has(ask.key) === true && (!scope ||
-      (activeScope(scope, admission, host, now()) &&
-        (scope.maxUses === undefined || ask.maxUses <= scope.maxUses) &&
-        (scope.expires === undefined || ask.expires <= scope.expires)));
+    return host.grants?.has(ask.key) === true && (!scope || activeScope(scope, admission, host, now()));
   }
   const appId = JSON.stringify([actor, publisher, app]);
   const entries = [], lifetime = new AbortController();
@@ -194,9 +191,14 @@ export async function createEscalation(input, host) {
   function prepare(effect, at, charge) {
     const ask = parse(effect, at);
     if (!ask || signal.aborted || at >= admission.expires) return denied;
-    const starting = initial.has(ask.key);
-    // The signed no-additional marker precedes even the user's own policy.
-    if (priv.noAdditional && !starting) return denied;
+    const scopeLimit = declared.get(ask.key);
+    const beyond = !scopeLimit ||
+      (scopeLimit.maxUses !== undefined && ask.maxUses > scopeLimit.maxUses) ||
+      (scopeLimit.expires !== undefined && ask.expires > scopeLimit.expires);
+    // A larger request also exceeds the starting set. No-additional wins
+    // before metadata lookup. Otherwise S6 requires an explicit warning.
+    // A missing or invalid host binding remains a hard refusal.
+    if (priv.noAdditional && (beyond || !initial.has(ask.key))) return denied;
     if (!permitted(ask)) return denied;
     const pair = JSON.stringify([appId, ask.key]), blocked = state.denials.get(pair);
     if (blocked === "never" || at < blocked) return denied;
@@ -213,7 +215,7 @@ export async function createEscalation(input, host) {
     const policy = host.classify ? host.classify(query, admission) : user ?? "separate";
     if (policy !== "share" && policy !== "separate") return denied;
     return { pair, share: policy === "share" && user !== "separate",
-      ask: Object.freeze({ ...ask, warning: declared.has(ask.key) ? null : warning }) };
+      ask: Object.freeze({ ...ask, warning: beyond ? warning : null }) };
   }
 
   function recent(at) {
