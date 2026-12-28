@@ -68,12 +68,12 @@ proptest! {
         let with_slash = format!("{base}/");
         prop_assert!(RelaySinks::new([base.as_str(), with_slash.as_str()]).is_err());
 
-        prop_assert!(RelaySinks::new([format!("ftp://{host}")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{scheme}")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{scheme}/path-without-host")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{base}?q=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{base}#frag")]).is_err());
-        prop_assert!(RelaySinks::new([format!("{base} extra")]).is_err());
+        prop_assert!(RelaySinks::new([format!("ftp://{}", host)]).is_err());
+        prop_assert!(RelaySinks::new([format!("{}", scheme)]).is_err());
+        prop_assert!(RelaySinks::new([format!("{}/path-without-host", scheme)]).is_err());
+        prop_assert!(RelaySinks::new([format!("{}?q=1", base)]).is_err());
+        prop_assert!(RelaySinks::new([format!("{}#frag", base)]).is_err());
+        prop_assert!(RelaySinks::new([format!("{} extra", base)]).is_err());
     }
 
     #[test]
