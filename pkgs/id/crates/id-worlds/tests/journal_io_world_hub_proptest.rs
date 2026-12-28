@@ -81,10 +81,13 @@ proptest! {
             // A fresh journal is created with exactly its `Created` header
             // entry (current production contract); no user entries exist yet.
             prop_assert_eq!(initial.len(), 1);
-            prop_assert!(matches!(
-                &initial[0],
-                JournalEntry::Created { world_id, .. } if world_id == "world-prop"
-            ));
+            prop_assert!(
+                matches!(
+                    &initial[0],
+                    JournalEntry::Created { world_id, .. } if world_id == "world-prop"
+                ),
+                "expected Created header"
+            );
             prop_assert_eq!(journal.ack_mode(), mode);
             prop_assert_eq!(journal.unsynced_appends(), 0);
 
@@ -112,7 +115,7 @@ proptest! {
         let (_reopened, entries) = FileJournal::open(&path, "world-prop").unwrap();
         // Reopen returns the `Created` header followed by the appended entries.
         prop_assert_eq!(entries.len(), appended.len() + 1);
-        prop_assert!(matches!(&entries[0], JournalEntry::Created { .. }));
+        prop_assert!(matches!(&entries[0], JournalEntry::Created { .. }), "expected Created header");
         prop_assert_eq!(&entries[1..], appended.as_slice());
     }
 
@@ -139,7 +142,7 @@ proptest! {
                 .unwrap();
         // Fresh partitioned journal likewise holds only its `Created` header.
         prop_assert_eq!(entries.len(), 1);
-        prop_assert!(matches!(&entries[0], JournalEntry::Created { .. }));
+        prop_assert!(matches!(&entries[0], JournalEntry::Created { .. }), "expected Created header");
         drop(journal);
 
         prop_assert!(world_bound_to_partition(dir.path(), "world-p", &jurisdiction));
@@ -165,7 +168,7 @@ proptest! {
             FileJournal::open_in_partition(&path, "world-p", &jurisdiction, JournalAckMode::Sync)
                 .unwrap();
         prop_assert_eq!(entries_after.len(), 1);
-        prop_assert!(matches!(&entries_after[0], JournalEntry::Created { .. }));
+        prop_assert!(matches!(&entries_after[0], JournalEntry::Created { .. }), "expected Created header");
     }
 }
 
