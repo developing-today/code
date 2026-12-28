@@ -24,15 +24,15 @@ gives one row per region with its sales summed:
 
 ## Commands
 
-| Command                                        | What it does                                                                                                                                       |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `row <cells>`                                  | Add a row. A line with a tab is TSV, one starting with `\|` is a Markdown row, anything else is CSV with `"` quoting. The first row is the header. |
-| `transpose`                                    | Swap rows and columns, header included.                                                                                                            |
-| `pivot <group> <value> [sum\|count\|min\|max]` | One row per distinct group value, in first-seen order. Columns go by header name (any case) or by number from 1.                                   |
-| `sort <column> [asc\|desc]`                    | Sort the data rows. A column of numbers sorts as numbers, anything else as text ignoring case. Empty cells go last and ties keep their order.      |
-| `as markdown\|csv\|tsv`                        | Choose how the table is shown.                                                                                                                     |
-| `undo`, `clear`                                | Undo the last change (again to redo it), or empty the table.                                                                                       |
-| `example`, `help`, `reset`                     | The worked example, the help line, and clearing the table (challenge score is kept; both pause mid-round; `undo` afterwards brings your table back).                                          |
+| Command                                        | What it does                                                                                                                                         |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `row <cells>`                                  | Add a row. A line with a tab is TSV, one starting with `\|` is a Markdown row, anything else is CSV with `"` quoting. The first row is the header.   |
+| `transpose`                                    | Swap rows and columns, header included.                                                                                                              |
+| `pivot <group> <value> [sum\|count\|min\|max]` | One row per distinct group value, in first-seen order. Columns go by header name (any case) or by number from 1.                                     |
+| `sort <column> [asc\|desc]`                    | Sort the data rows. A column of numbers sorts as numbers, anything else as text ignoring case. Empty cells go last and ties keep their order.        |
+| `as markdown\|csv\|tsv`                        | Choose how the table is shown.                                                                                                                       |
+| `undo`, `clear`                                | Undo the last change (again to redo it), or empty the table.                                                                                         |
+| `example`, `help`, `reset`                     | The worked example, the help line, and clearing the table (challenge score is kept; both pause mid-round; `undo` afterwards brings your table back). |
 
 Numbers are exact decimals such as `12`, `-3.5` or `0.25`, with up to 10
 digits before the point and 6 after; sums keep the most decimal places any
@@ -121,6 +121,7 @@ live in that state (the hint button disappears once used), and the
 declared panel actions match it, so the default-controls deck, auto
 text box, or Quake terminal all drive the same parser. Challenge
 state persists in snapshots; legacy snapshots restore idle.
+
 ## Related CI Schedules & Registry
 
 Nightly validation for `pkgs/id` (including the authored ID app transcript oracles

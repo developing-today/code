@@ -1,8 +1,5 @@
 //! Fleet fixture. The JSON lines control local tests only.
 //! The original binary MessagePack frames traverse two live QUIC links.
-use std::io::{self, BufRead as _, Read as _, Write as _};
-use std::net::Ipv4Addr;
-use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use ed25519_dalek::SigningKey;
 use id_core::frames::MAX_FRAME_BYTES;
@@ -12,6 +9,9 @@ use id_web::graph::directory::{Access, Carrier, Directory, Lookup, SignedHint, T
 use iroh::endpoint::{Endpoint, RelayMode, presets};
 use iroh::{EndpointAddr, TransportAddr};
 use serde::Deserialize;
+use std::io::{self, BufRead as _, Read as _, Write as _};
+use std::net::Ipv4Addr;
+use std::time::Duration;
 use tokio::time::timeout;
 
 #[derive(Deserialize)]
@@ -49,9 +49,14 @@ fn address(node: &Endpoint) -> EndpointAddr {
 
 async fn accept(node: &Endpoint, route: &Target, expected: [u8; 32]) -> Result<LiveCarrier> {
     let incoming = node.accept().await.context("listener stopped")?;
-    LiveCarrier::accept(incoming.await?, route, *node.id().as_bytes(), expected, move |peer| {
-        peer == expected
-    }).await
+    LiveCarrier::accept(
+        incoming.await?,
+        route,
+        *node.id().as_bytes(),
+        expected,
+        move |peer| peer == expected,
+    )
+    .await
 }
 
 fn target(request: &Request, pin: [u8; 32]) -> Result<Target> {
@@ -70,7 +75,12 @@ fn target(request: &Request, pin: [u8; 32]) -> Result<Target> {
     directory.ingest(&request.doc, pin, &hint.wire()?, 110)?;
     let observed = Some((opening.session.as_str(), opening.initial_head.as_str()));
     let Lookup::Found(found) = directory.lookup(
-        &request.doc, pin, observed, 110, Access::Member, Carrier::Iroh,
+        &request.doc,
+        pin,
+        observed,
+        110,
+        Access::Member,
+        Carrier::Iroh,
     ) else {
         anyhow::bail!("signed session did not resolve");
     };
@@ -101,7 +111,11 @@ async fn forward(links: &mut [Link; 2], req: &Request) -> Result<Vec<u8>> {
 
 fn request(input: &mut impl io::BufRead) -> Result<Option<Request>> {
     let mut line = Vec::new();
-    if input.take(4 * MAX_FRAME_BYTES as u64 + 16_384).read_until(b'\n', &mut line)? == 0 {
+    if input
+        .take(4 * MAX_FRAME_BYTES as u64 + 16_384)
+        .read_until(b'\n', &mut line)?
+        == 0
+    {
         return Ok(None);
     }
     ensure!(line.last() == Some(&b'\n'), "incomplete fixture input");
@@ -127,12 +141,17 @@ async fn main() -> Result<()> {
         ensure!(req.doc == slot.doc && req.session == slot.session && req.head == slot.head);
         let delivered = timeout(limit, forward(&mut links, &req)).await??;
         seen[req.sender] += 1;
-        serde_json::to_writer(&mut output, &serde_json::json!({
-            "sender": req.sender, "frame": delivered,
-        }))?;
+        serde_json::to_writer(
+            &mut output,
+            &serde_json::json!({
+                "sender": req.sender, "frame": delivered,
+            }),
+        )?;
         writeln!(output)?;
         output.flush()?;
-        let Some(next) = request(&mut input)? else { break };
+        let Some(next) = request(&mut input)? else {
+            break;
+        };
         req = next;
     }
     ensure!(seen.iter().all(|n| *n > 0), "both browsers must edit");

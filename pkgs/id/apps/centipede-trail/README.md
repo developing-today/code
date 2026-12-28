@@ -52,6 +52,7 @@ Run the 38 inline `expect` tests in `game/Game.roc` with:
 ```sh
 roc test game/main.roc
 ```
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

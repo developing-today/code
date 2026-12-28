@@ -9,13 +9,13 @@ whether the probe has run within its cadence and raises a distinct
 probe-missed alert when it has not.
 
 The evidence lives outside the probe's failure domain. Every probe
-run publishes its report as a heartbeat object in R2 (Cloudflare's
-domain, not GitHub's) at HEARTBEAT_KEY in the probe bucket. The
+run publishes its report as a heartbeat object in Drive (Google's
+domain, not GitHub's) at the fixed private backup path. The
 watchdog reads only that heartbeat — never the probe workflow's job
 status — so a probe whose schedule was dropped, whose workflow was
 disabled, or whose runs die before the report step is detected from
 missing evidence, and the evidence itself remains readable by any
-checker that can reach R2 even while GitHub is down. The watchdog
+checker that can reach Drive even while GitHub is down. The watchdog
 judgement is one of:
 
 - ok:     the newest heartbeat is within PROBE_SLO_HOURS of now.
@@ -24,7 +24,7 @@ judgement is one of:
           distinct from every leg-stale signal slice 2 files.
 - failed: the watchdog's own read could not run (transport/API error,
           an unusable heartbeat record, a heartbeat timestamped in
-          the future). A failed read is never read as a miss: R2
+          the future). A failed read is never read as a miss: Drive
           being unreachable says nothing about the probe.
 
 Alerting reuses slice 2's deduplication scheme (the machine-readable
@@ -73,6 +73,7 @@ PROBE_SLO_HOURS = 26
 # workflow to this key in the probe bucket after every run. The
 # workflow file names the same key; keep the two in step.
 HEARTBEAT_KEY = "github-backup/hosted-freshness/heartbeat.json"
+DRIVE_REMOTE = "gdrive:R2 Migration (2026-12-21)/supabase-backups/github-backup/hosted-freshness-heartbeat.json"
 
 OK = "ok"
 MISSED = "missed"
@@ -92,7 +93,7 @@ def judge_heartbeat(heartbeat, now, slo_hours=PROBE_SLO_HOURS):
     if heartbeat is None:
         return {
             "status": MISSED,
-            "detail": "no probe heartbeat object is present in R2 at read "
+            "detail": "no probe heartbeat object is present at read "
             "time; either the probe has not published one, or the published "
             "heartbeat is no longer present",
             "last_run_id": None,
@@ -169,7 +170,7 @@ def alert_body(judgement, watchdog_run_id, checked_at):
         ha.marker(PROBE_LEG, ha.GLOBAL_REPO),
         "",
         "The hosted freshness probe itself has **missed** its cadence: "
-        "no run record within the probe SLO was found in R2. This is "
+        "no run record within the probe SLO was found in backup storage. This is "
         "the probe-missed signal — distinct from a leg-stale alert: "
         "the copies may be fine, but nothing is checking them.",
         "",
@@ -278,10 +279,10 @@ def _run(argv, timeout=SUBPROCESS_TIMEOUT_SECONDS):
     return completed.stdout.strip()
 
 
-def fetch_heartbeat(bucket):
-    """Newest probe heartbeat from R2, or None when no object exists."""
+def _fetch_remote(remote):
+    """Read one heartbeat, or None only when the object is missing."""
     try:
-        out = _run(["rclone", "cat", f"r2bak:{bucket}/{HEARTBEAT_KEY}"])
+        out = _run(["rclone", "cat", remote])
     except RuntimeError as exc:
         # rclone emits a benign startup NOTICE that its optional config
         # file is "not found" when the remote is configured from env vars
@@ -305,8 +306,27 @@ def fetch_heartbeat(bucket):
     return json.loads(out)
 
 
-def real_fetcher(bucket):
-    return lambda: fetch_heartbeat(bucket)
+def fetch_heartbeat(bucket):
+    """Legacy R2 source retained temporarily for read-only bootstrap fallback."""
+    return _fetch_remote(f"r2bak:{bucket}/{HEARTBEAT_KEY}")
+
+
+def real_fetcher(bucket, *, r2_fallback=False):
+    def fetch():
+        heartbeat = _fetch_remote(DRIVE_REMOTE)
+        if heartbeat is None and r2_fallback:
+            print(
+                "Drive heartbeat absent; checking read-only legacy R2 fallback.",
+                file=sys.stderr,
+            )
+            return fetch_heartbeat(bucket)
+        if heartbeat is not None:
+            print(
+                "Read hosted freshness heartbeat from private Drive.", file=sys.stderr
+            )
+        return heartbeat
+
+    return fetch
 
 
 # ------------------------------------------------------------ CLI
@@ -316,6 +336,16 @@ def parse_args(argv):
         description="Missed-run watchdog for the hosted freshness probe (#15001).",
     )
     parser.add_argument("--bucket", default=hf.DEFAULT_R2_BUCKET)
+    parser.add_argument(
+        "--r2-fallback",
+        action="store_true",
+        help="check legacy R2 only when no Drive heartbeat exists",
+    )
+    parser.add_argument(
+        "--print-drive-remote",
+        action="store_true",
+        help="print the fixed Drive path without network access",
+    )
     parser.add_argument("--now", default=None, help="ISO 8601 override (tests)")
     parser.add_argument(
         "--run-id",
@@ -379,6 +409,9 @@ def run(now, watchdog_run_id, fetch_heartbeat_fn, issues, apply, repo):
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.print_drive_remote:
+        print(DRIVE_REMOTE)
+        return 0
     if args.now:
         now = freshness_readout.parse_time(args.now, "--now")
         if now is None:
@@ -404,7 +437,7 @@ def main(argv=None):
     readout, exit_code = run(
         now,
         watchdog_run_id,
-        real_fetcher(args.bucket),
+        real_fetcher(args.bucket, r2_fallback=args.r2_fallback),
         issues,
         args.apply,
         args.repo,

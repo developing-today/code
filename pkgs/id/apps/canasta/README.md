@@ -70,7 +70,7 @@ joker. Commands are not case sensitive. `stdio/main.roc` exposes
 Declared in `app.toml`:
 
 - **App ID / Route**: `canasta` (`name = "Canasta"`, `version = "0.1.0"`,
-  `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+  `primary_genre = "card"`, `genres = ["card", "tabletop"]`,
   `[program] kind = "roc-world"`, `source = "program/"`,
   `[interfaces.web] mode = "adapter"`, `route = "/canasta"`,
   `wasm_bundle = "web/canasta-web.wasm"`).

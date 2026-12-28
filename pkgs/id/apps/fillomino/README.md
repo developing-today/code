@@ -27,9 +27,9 @@ case-insensitive.
 | ----------- | ------------------------------------------------------------------------------------------------------------------------ |
 | stdio, text | `set <row> <col> <1-9>`, `clear <row> <col>`                                                                             |
 | stdio, text | `row <row> <pattern>`: set a whole row with digits and `.` for empty; clue cells must show their clue or `.`             |
-| stdio, text | `hint`: a board-derived hint for 25 points (see below); `undo` takes back the last entry, including a hint (refunded)     |
+| stdio, text | `hint`: a board-derived hint for 25 points (see below); `undo` takes back the last entry, including a hint (refunded)    |
 | stdio, text | `give up` (or `giveup`) ends the game; `next` then — or after a win — deals the following seed one size larger (5→6→7→7) |
-| stdio, text | `reset`/`restart` repeats the deal (no-op when history is empty); `new <seed> [0\|5\|6\|7]` deals again (`0` = any size)  |
+| stdio, text | `reset`/`restart` repeats the deal (no-op when history is empty); `new <seed> [0\|5\|6\|7]` deals again (`0` = any size) |
 | web, world  | Primary click counts a cell up (empty, 1 to 9, empty); secondary counts down. Pointer `x` is the column and `y` the row. |
 
 The view opens with the goal and the score — 500 to start, +10 per settled

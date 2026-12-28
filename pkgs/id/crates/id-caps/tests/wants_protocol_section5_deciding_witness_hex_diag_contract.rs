@@ -183,7 +183,14 @@ fn section5_decode_key_hex_and_admission_facts_key_and_scope_matching() {
         ..AdmissionFacts::default()
     };
 
-    assert!(evaluate(&LockExpr::Key(String::from(upper_hex)), &facts_no_scopes, &NoLocks).admitted);
+    assert!(
+        evaluate(
+            &LockExpr::Key(String::from(upper_hex)),
+            &facts_no_scopes,
+            &NoLocks
+        )
+        .admitted
+    );
     assert!(evaluate(&LockExpr::Key(secondary_upper), &facts_no_scopes, &NoLocks).admitted);
 
     // Scope atom evaluates false when facts.scopes is None, and true when present.

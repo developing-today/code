@@ -77,7 +77,8 @@ test("parseB02SnapshotWire canonicalizes sorted records and rejects oversized or
   const oversized = new Uint8Array(B02_SNAPSHOT_MAX_BYTES + 1);
   assert.throws(
     () => parseB02SnapshotWire(oversized),
-    (err: unknown) => err instanceof FailClosed && err.status === 413 && err.code === "bridge_revocation_snapshot_too_large",
+    (err: unknown) =>
+      err instanceof FailClosed && err.status === 413 && err.code === "bridge_revocation_snapshot_too_large",
   );
 
   const dupWire = new TextEncoder().encode(
@@ -124,7 +125,8 @@ test("parseB02SnapshotWire canonicalizes sorted records and rejects oversized or
   );
   assert.throws(
     () => parseB02SnapshotWire(ttlExceeded),
-    (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation_snapshot",
+    (err: unknown) =>
+      err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation_snapshot",
   );
 });
 
@@ -135,7 +137,8 @@ test("BridgeRevocationRegistry enforces monotonicity, anti-drop, and foreign/clo
 
   assert.throws(
     () => registry.check("peer-1", [], now, "tenant-a"),
-    (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "bridge_revocation_state_unavailable",
+    (err: unknown) =>
+      err instanceof FailClosed && err.status === 503 && err.code === "bridge_revocation_state_unavailable",
   );
 
   const snap1: B02Snapshot = {
@@ -153,7 +156,8 @@ test("BridgeRevocationRegistry enforces monotonicity, anti-drop, and foreign/clo
   // Foreign tenant binding refused.
   assert.throws(
     () => registry.install(snap1, "tenant-b", now),
-    (err: unknown) => err instanceof FailClosed && err.status === 403 && err.code === "bridge_revocation_snapshot_foreign",
+    (err: unknown) =>
+      err instanceof FailClosed && err.status === 403 && err.code === "bridge_revocation_snapshot_foreign",
   );
 
   // Future skew past B02_SNAPSHOT_MAX_SKEW_MS refused.
@@ -169,7 +173,8 @@ test("BridgeRevocationRegistry enforces monotonicity, anti-drop, and foreign/clo
         "tenant-a",
         now,
       ),
-    (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation_snapshot",
+    (err: unknown) =>
+      err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation_snapshot",
   );
 
   // Dropping an existing revocation in a newer sequence refused.

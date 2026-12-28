@@ -44,6 +44,14 @@ let
     "--world-module"
     "/etc/id-e2e/roc-screen.wasm"
   ];
+  # `id serve` defaults --bind to 127.0.0.1 (loopback-only), so cross-VM
+  # clients (chromium_client / firefox_client) cannot reach the server VMs
+  # unless each instance explicitly binds 0.0.0.0.
+  serverExtraArgs = [
+    "--bind"
+    "0.0.0.0"
+  ]
+  ++ worldExtraArgs;
 in
 {
   name = "id-playwright-e2e";
@@ -73,7 +81,7 @@ in
           noGossip = true;
           noMdns = true;
           openFirewall = true;
-          extraArgs = worldExtraArgs;
+          extraArgs = serverExtraArgs;
         };
         instances.secondary = {
           enable = true;
@@ -84,7 +92,7 @@ in
           noGossip = true;
           noMdns = true;
           openFirewall = true;
-          extraArgs = worldExtraArgs;
+          extraArgs = serverExtraArgs;
         };
       };
     };
@@ -113,7 +121,7 @@ in
           noGossip = true;
           noMdns = true;
           openFirewall = true;
-          extraArgs = worldExtraArgs;
+          extraArgs = serverExtraArgs;
         };
         instances.secondary = {
           enable = true;
@@ -124,7 +132,7 @@ in
           noGossip = true;
           noMdns = true;
           openFirewall = true;
-          extraArgs = worldExtraArgs;
+          extraArgs = serverExtraArgs;
         };
       };
     };
@@ -270,8 +278,10 @@ in
             scripts = re.findall("<script[^>]+src=\"([^\"]+\\.js)\"", html)
             assert scripts, f"{unit} served no manifest-referenced JS asset"
             asset = scripts[0]
-            assert not asset.startswith("/"), f"unexpected non-relative asset path: {asset}"
-            client.succeed(f"curl -fsS http://{host}:{port}/{asset}")
+            assert asset.startswith("/assets/") and ".." not in asset.split("/"), (
+                f"unexpected asset path: {asset}"
+            )
+            client.succeed(f"curl -fsS http://{host}:{port}{asset}")
             # Oracle: the normal Host middleware rejects an unlisted host.
             status = client.succeed(
                 f"curl -s -o /dev/null -w '%{{http_code}}' "

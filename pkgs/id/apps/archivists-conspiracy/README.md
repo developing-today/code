@@ -28,27 +28,27 @@ Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design sup
 
 ## Controls
 
-| Command                                         | Effect                                                                              |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `case 1\|2\|3` (`folio`, `bell`, `seal`)        | Switch active case (all 3 notebooks persist in memory)                              |
-| `cases` / `progress`                            | Spoiler-free archive overview (`open` / `review` / `solved`)                        |
-| `clues` / `evidence`                            | Witness dossier for the active case (seed-rotated order)                            |
-| `read <id>` / `clue <id>`                       | Read a specific witness entry and mark it inspected                                 |
-| `inspect <target>` / `witness <p>` / `room <r>` | Inspect clue, witness, or room/watch and cite related clues                         |
-| `rooms` / `watches`                             | Room/watch occupancy board                                                          |
-| `timeline` / `chronology`                       | Case 2 watch-order chronology via `Bell.chronology`                                 |
-| `options` / `cast` / `roster`                   | Valid people, rooms/watches, and objects for the active case                        |
-| `set <person> <room\|watch> <object>`           | Record or revise a unique hypothesis row                                            |
-| `clear <person>`                                | Remove a person's hypothesis row                                                    |
-| `undo`                                          | Revert last edit (`set`, `clear`, `restart`, or `load`) in active case              |
-| `hint`                                          | Non-spoiling contradiction hint (flags conflicting placed rows or next unread clue) |
+| Command                                         | Effect                                                                                                              |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `case 1\|2\|3` (`folio`, `bell`, `seal`)        | Switch active case (all 3 notebooks persist in memory)                                                              |
+| `cases` / `progress`                            | Spoiler-free archive overview (`open` / `review` / `solved`)                                                        |
+| `clues` / `evidence`                            | Witness dossier for the active case (seed-rotated order)                                                            |
+| `read <id>` / `clue <id>`                       | Read a specific witness entry and mark it inspected                                                                 |
+| `inspect <target>` / `witness <p>` / `room <r>` | Inspect clue, witness, or room/watch and cite related clues                                                         |
+| `rooms` / `watches`                             | Room/watch occupancy board                                                                                          |
+| `timeline` / `chronology`                       | Case 2 watch-order chronology via `Bell.chronology`                                                                 |
+| `options` / `cast` / `roster`                   | Valid people, rooms/watches, and objects for the active case                                                        |
+| `set <person> <room\|watch> <object>`           | Record or revise a unique hypothesis row                                                                            |
+| `clear <person>`                                | Remove a person's hypothesis row                                                                                    |
+| `undo`                                          | Revert last edit (`set`, `clear`, `restart`, or `load`) in active case                                              |
+| `hint`                                          | Non-spoiling contradiction hint (flags conflicting placed rows or next unread clue)                                 |
 | `submit` / `check` / `accuse`                   | Verify complete grid; incomplete grids name the missing people, contradictions name the first contradicting clue ID |
-| `next`                                          | Advance to the next unsolved case; after all 3 are solved, open a fresh archive at seed + 1 (wrapping) |
-| `save` / `load <AC1:case:...:flag>`             | Pure per-case engine AC1 notebook checkpoint                                        |
-| `graph` / `records`                             | Toggle `id.archivists-conspiracy/v1:...` triples or raw JSON export                 |
-| `seed <0..999999>`                              | Re-open archive with a deterministic dossier seed                                   |
-| `restart` / `reset`                             | Clear active case notebook (undoable) / reset entire archive                        |
-| `help` / `?` / `board` / `status`               | Toggle help or return to active deduction desk                                      |
+| `next`                                          | Advance to the next unsolved case; after all 3 are solved, open a fresh archive at seed + 1 (wrapping)              |
+| `save` / `load <AC1:case:...:flag>`             | Pure per-case engine AC1 notebook checkpoint                                                                        |
+| `graph` / `records`                             | Toggle `id.archivists-conspiracy/v1:...` triples or raw JSON export                                                 |
+| `seed <0..999999>`                              | Re-open archive with a deterministic dossier seed                                                                   |
+| `restart` / `reset`                             | Clear active case notebook (undoable) / reset entire archive                                                        |
+| `help` / `?` / `board` / `status`               | Toggle help or return to active deduction desk                                                                      |
 
 Short object aliases accepted: `clapper` (`BellClapper`), `stamp` (`SealStamp`).
 
@@ -87,6 +87,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
 
 - `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
 - `roc test pkgs/id/apps/archivists-conspiracy/game/main.roc` runs the 40 inline `expect` checks in `game/Game.roc`.
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

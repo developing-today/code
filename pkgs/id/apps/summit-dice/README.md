@@ -24,10 +24,10 @@ Every input gets feedback: an `Event:` line for what just happened, an `ERROR:` 
 
 ## Forked Alpine Routes
 
-| Key | Route         | Stamina        | Progress                    | Slip Risk (Clear / Gusty / Blizzard) | Special                                                               |
-| --- | ------------- | -------------- | --------------------------- | ------------------------------------ | --------------------------------------------------------------------- |
-| `1` | **Sheltered** | 1              | +1 step (+2 doubles)        | 0% / 0% / 0%                         | Safe lower traverse; immune to slips and avalanches                   |
-| `2` | **Glacier**   | 1 (+1 on slip) | +1 step (+2 doubles)        | 0% / 20% / 40%                       | Every 2nd safe pitch that gains a step finds a gear cache (+1 rope, +2 pts) |
+| Key | Route         | Stamina        | Progress                    | Slip Risk (Clear / Gusty / Blizzard) | Special                                                                                 |
+| --- | ------------- | -------------- | --------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------- |
+| `1` | **Sheltered** | 1              | +1 step (+2 doubles)        | 0% / 0% / 0%                         | Safe lower traverse; immune to slips and avalanches                                     |
+| `2` | **Glacier**   | 1 (+1 on slip) | +1 step (+2 doubles)        | 0% / 20% / 40%                       | Every 2nd safe pitch that gains a step finds a gear cache (+1 rope, +2 pts)             |
 | `3` | **Ridge**     | 2              | +2 steps (+1 spill on rope) | 10% / 40% / 70%                      | +2 exposure pts per safe pitch that gains a step; Blizzard without rope risks avalanche |
 
 Route bonuses and gear caches only pay out when the pitch actually gains a step — re-climbing an already-peaked trail spends the pitch for no progress and no bonus, so score cannot be farmed in place.

@@ -212,6 +212,7 @@ const ACTIONS_REPOSITORY = "developing-today/code";
 const CF_DEPLOY_TOKEN = "cloudflare.api-token-account-wide";
 const BWS_ACCESS_TOKEN_NAME = "bitwarden-secrets-manager-access-token.bws";
 const OP_ACCESS_TOKEN_NAME = "onepassword.service-account-token";
+const GH_CLI_HOSTS_YML_NAME = "github-cli.hosts-yml";
 
 /** One Actions grant: a workflow in this repository, running on
  * refs/heads/main under one of the listed events, may read the
@@ -281,6 +282,11 @@ const ACTIONS_GRANTS: ActionsGrant[] = [
     workflow: "fleet-two-secret-proof.yml",
     events: ["workflow_dispatch"],
     names: [BWS_ACCESS_TOKEN_NAME, OP_ACCESS_TOKEN_NAME],
+  },
+  {
+    workflow: "vendor-sync.yml",
+    events: ["workflow_dispatch", "schedule"],
+    names: [GH_CLI_HOSTS_YML_NAME],
   },
 ];
 
@@ -419,4 +425,77 @@ export async function handleSecretsSync(req: Request, _ctx: CallerContext, deps:
     if (await store.delete(name)) deleted.push(name);
   }
   return json({ route: SECRETS_ROUTE_NAME, written, deleted });
+}
+
+/** Explicit write grants for POST /v1/secrets/actions/sync.
+ * Separate from read-only ACTIONS_GRANTS; pinned to refs/heads/main.
+ * Deletions are refused through this route. */
+const ACTIONS_WRITE_GRANTS: ActionsGrant[] = [
+  {
+    workflow: "pm-service-deploy.yml",
+    events: ["push", "workflow_dispatch"],
+    names: [
+      "pm-service.access-aud",
+      "pm-service.access-owner-emails",
+      "pm-service.mcpx-management",
+      "pm-service.mcpx-owner-account",
+      "pm-service.mcpx-owner-binding",
+      "pm-service.mcpx-owner-sub",
+    ],
+  },
+];
+
+/** POST /v1/secrets/actions/sync — a GitHub Actions job on
+ * refs/heads/main matching ACTIONS_WRITE_GRANTS may write only its
+ * granted secret names. Returns names only, never values. */
+export async function handleActionsSecretsSync(req: Request, deps: AuthDeps): Promise<Response> {
+  const token = req.headers.get("authorization")?.match(/^Bearer ([^\s]+)$/i)?.[1];
+  if (!token) throw new FailClosed(401, "missing_token", "a GitHub Actions OIDC bearer token is required");
+  const claims = await validateRpToken(
+    token,
+    {
+      issuer: ACTIONS_OIDC_ISSUER,
+      audience: ACTIONS_OIDC_AUDIENCE,
+      jwksUri: "https://token.actions.githubusercontent.com/.well-known/jwks",
+    },
+    deps.jwksFetcher ?? fetchJwksDefault,
+    deps.now?.(),
+  );
+  const p = claims.raw;
+  const grant = ACTIONS_WRITE_GRANTS.find(
+    (g) =>
+      p.repository === ACTIONS_REPOSITORY &&
+      p.workflow_ref === `${ACTIONS_REPOSITORY}/.github/workflows/${g.workflow}@refs/heads/main` &&
+      p.ref === "refs/heads/main" &&
+      typeof p.event_name === "string" &&
+      g.events.includes(p.event_name),
+  );
+  if (!grant) {
+    throw new FailClosed(
+      403,
+      "actions_identity_denied",
+      "the GitHub Actions job is outside the secrets door write policy",
+    );
+  }
+  const request = parseSyncRequest(await readJsonBody(req));
+  if (request.deletes.length > 0) {
+    throw new FailClosed(403, "secret_delete_denied", "GitHub Actions OIDC may not delete secrets");
+  }
+  if (request.entries.some((e) => !grant.names.includes(e.name))) {
+    throw new FailClosed(
+      403,
+      "secret_name_denied",
+      "this GitHub Actions identity may write only its granted secret names",
+    );
+  }
+  const store = requireStore(deps);
+  const written: string[] = [];
+  for (const entry of request.entries) {
+    await store.put(entry.name, entry.value);
+    written.push(entry.name);
+  }
+  return new Response(JSON.stringify({ route: SECRETS_ROUTE_NAME, written, deleted: [] }), {
+    status: 200,
+    headers: { "content-type": "application/json", "cache-control": "no-store", pragma: "no-cache" },
+  });
 }

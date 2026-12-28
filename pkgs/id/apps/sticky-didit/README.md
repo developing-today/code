@@ -14,7 +14,7 @@ Multi-platform Roc sticky notes + Did-It habit/expectation tracker (`roc-world`,
   score with an S-F run grade (from wins/losses/hints/debt), a
   danger/warning line (moves left, untrusted Did-Its), a hint line, and
   a state-aware declared button row (e.g. `Buttons: [Expect] [Hint]
-  [Restart] [Status]` before setup, `[Done] [Note] ...` while playing,
+[Restart] [Status]` before setup, `[Done] [Note] ...` while playing,
   `[Next] [Status]` after a win, `[Restart] [Status]` after a loss) —
   every label is an exact command the parser accepts, and the buttons
   alone can play a round to a win.

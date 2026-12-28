@@ -77,10 +77,11 @@ keep their old byte-identical form. Score, level, combo and debt are
 capped in play so the fixed widths always hold; help, the bought hint
 itself and the notice line are transient and not snapshotted. Legacy
 102-digit snapshots from before levels and combos still restore as level
+
 1. One that play could not leave (a non-digit field, a paddle off the
-court, a clear wall without a win, forged flags, score/level/lives beyond
-what the tick count and level could have earned, hint debt beside a
-positive score, or a field that would overflow) restores a new game.
+   court, a clear wall without a win, forged flags, score/level/lives beyond
+   what the tick count and level could have earned, hint debt beside a
+   positive score, or a field that would overflow) restores a new game.
 
 ## Platforms, build, and test
 

@@ -27,14 +27,14 @@ Dear ImGui separates core layout/widget state from platform/renderer backends:
 
 ## 3. Release Timeline & Ecosystem Milestones (2025–2026)
 
-| Component / Release | Date | Verified Highlights & Breaking Changes |
-| --- | --- | --- |
-| **Dear ImGui `1.92.0`** | Jun 25, 2025 | Largest breaking release since 2015: dynamic font atlas, `ImGuiBackendFlags_RendererHasTextures`, `ImTextureData`/`ImTextureRef`, `PushFontSize()`, no mandatory pre-built glyph ranges. |
-| **Dear ImGui `1.92.8` & `1.92.9b`** | 2026 | Signature changes to trailing optional parameters in `ImDrawList::AddRect()`, `AddPolyline()`, `PathStroke()` (compile-time error in C++, **runtime hazard in untyped/FFI bindings**); `1.92.9b` hotfix. |
-| **Dear ImGui `1.93.0`** | 2026 | Major `ImDrawList` vector rendering rework + pixel-perfect anti-aliased rendering spec; `ImGuiTableFlags_NoHostExtendX/Y` clipping fixes; Metal4 backend in `CHANGELOG.txt`. |
-| **ImPlot `v1.0`** | 2026 | Breaking `1.0` milestone: all `Plot*` functions take `ImPlotSpec` instead of trailing `(flags, offset, stride)`; removes `SetNext*Style`; adds `PlotPolygon`, `PlotBubbles`, per-index styling. |
-| **`dear-imgui-rs` `0.22.0`** | Oct 31, 2026 | Modern Rust binding ecosystem (`Latias94/dear-imgui-rs`, MIT/Apache-2.0, MSRV Rust `1.95`) targeting Dear ImGui `1.92+` docking, modern textures, WGPU/GL, ImGuizmo, ImNodes, and ImPlot. |
-| **`imgui-java` `v1.92.0`** | 2026 | Synced to `1.92.7-docking`, ImPlot `1.0`, C++17 native builds, Gradle `9.4.1`, and new `ImGuiImplSdl3` / `ImGuiImplSdlGpu3` backend (single-viewport; multi-viewport pending). |
+| Component / Release                 | Date         | Verified Highlights & Breaking Changes                                                                                                                                                                   |
+| ----------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Dear ImGui `1.92.0`**             | Jun 25, 2025 | Largest breaking release since 2015: dynamic font atlas, `ImGuiBackendFlags_RendererHasTextures`, `ImTextureData`/`ImTextureRef`, `PushFontSize()`, no mandatory pre-built glyph ranges.                 |
+| **Dear ImGui `1.92.8` & `1.92.9b`** | 2026         | Signature changes to trailing optional parameters in `ImDrawList::AddRect()`, `AddPolyline()`, `PathStroke()` (compile-time error in C++, **runtime hazard in untyped/FFI bindings**); `1.92.9b` hotfix. |
+| **Dear ImGui `1.93.0`**             | 2026         | Major `ImDrawList` vector rendering rework + pixel-perfect anti-aliased rendering spec; `ImGuiTableFlags_NoHostExtendX/Y` clipping fixes; Metal4 backend in `CHANGELOG.txt`.                             |
+| **ImPlot `v1.0`**                   | 2026         | Breaking `1.0` milestone: all `Plot*` functions take `ImPlotSpec` instead of trailing `(flags, offset, stride)`; removes `SetNext*Style`; adds `PlotPolygon`, `PlotBubbles`, per-index styling.          |
+| **`dear-imgui-rs` `0.22.0`**        | Oct 31, 2026 | Modern Rust binding ecosystem (`Latias94/dear-imgui-rs`, MIT/Apache-2.0, MSRV Rust `1.95`) targeting Dear ImGui `1.92+` docking, modern textures, WGPU/GL, ImGuizmo, ImNodes, and ImPlot.                |
+| **`imgui-java` `v1.92.0`**          | 2026         | Synced to `1.92.7-docking`, ImPlot `1.0`, C++17 native builds, Gradle `9.4.1`, and new `ImGuiImplSdl3` / `ImGuiImplSdlGpu3` backend (single-viewport; multi-viewport pending).                           |
 
 ## 4. Design Trade-offs & Failure Modes
 
@@ -45,15 +45,15 @@ Dear ImGui separates core layout/widget state from platform/renderer backends:
 
 ## 5. Comparative Matrix: Dear ImGui 1.93 / `dear-imgui-rs` vs. `egui 0.38` for ROC Arcade
 
-| Dimension | Dear ImGui `1.92`–`1.93` + `dear-imgui-rs 0.22` | `egui 0.38.1` (Pure Rust) |
-| --- | --- | --- |
-| **Language / Build** | C++ core + Rust FFI (`cc`/bindgen; MSRV 1.95) | 100% pure Rust (zero C++ toolchain) |
-| **Dynamic Fonts / Textures** | First-class in `1.92+` (`ImTextureData` / `PushFontSize`) | Built-in dynamic glyph atlas (`skrifa`/ab_glyph) |
-| **Backends** | Vulkan, DX12, Metal/Metal4, SDL3 `SDL_GPU`, WGPU | `wgpu`, `glow`, `egui-sdl3` / `winit` |
-| **Wasm Portability** | Requires C++ -> Wasm bridge (Emscripten/clang) | Native `wasm32-unknown-unknown` |
-| **Accessibility & Testing** | Commercial `imgui_test_engine`; limited a11y | Built-in **AccessKit** + open-source **`egui-mcp`** |
-| **Developer Ecosystem** | Unmatched (`ImPlot 1.0`, `ImGuizmo`, `ImNodes`) | Growing (`egui_plot`, `egui_dock`) |
-| **Best Fit in ROC Arcade** | Desktop-only native C++/Rust profiler if ImPlot needed | **Primary choice** for ROC Arcade launcher & Wasm/Android debug HUD |
+| Dimension                    | Dear ImGui `1.92`–`1.93` + `dear-imgui-rs 0.22`           | `egui 0.38.1` (Pure Rust)                                           |
+| ---------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------- |
+| **Language / Build**         | C++ core + Rust FFI (`cc`/bindgen; MSRV 1.95)             | 100% pure Rust (zero C++ toolchain)                                 |
+| **Dynamic Fonts / Textures** | First-class in `1.92+` (`ImTextureData` / `PushFontSize`) | Built-in dynamic glyph atlas (`skrifa`/ab_glyph)                    |
+| **Backends**                 | Vulkan, DX12, Metal/Metal4, SDL3 `SDL_GPU`, WGPU          | `wgpu`, `glow`, `egui-sdl3` / `winit`                               |
+| **Wasm Portability**         | Requires C++ -> Wasm bridge (Emscripten/clang)            | Native `wasm32-unknown-unknown`                                     |
+| **Accessibility & Testing**  | Commercial `imgui_test_engine`; limited a11y              | Built-in **AccessKit** + open-source **`egui-mcp`**                 |
+| **Developer Ecosystem**      | Unmatched (`ImPlot 1.0`, `ImGuizmo`, `ImNodes`)           | Growing (`egui_plot`, `egui_dock`)                                  |
+| **Best Fit in ROC Arcade**   | Desktop-only native C++/Rust profiler if ImPlot needed    | **Primary choice** for ROC Arcade launcher & Wasm/Android debug HUD |
 
 ## 6. Concrete Relevance to `developing-today/code` & Actionable Ideas
 

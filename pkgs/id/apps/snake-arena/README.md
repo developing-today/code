@@ -49,6 +49,7 @@ node test-web.mjs
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick`, 400 ms in round 1 tightening to 280 ms; 26 `expect` tests in `game/Game.roc`, including scripted match win and match loss played to completion)
 
 Host tick advances both snakes while a round is live; buttons / WASD / arrows steer+step. Text input stays; ~ pops out the terminal.
+
 ## Host ABI & Platform Contracts
 
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:

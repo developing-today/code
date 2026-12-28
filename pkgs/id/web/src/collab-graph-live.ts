@@ -47,15 +47,16 @@ export interface LiveHost extends Omit<GraphHost, "prepare" | "verify"> {
 }
 
 const MiB = 1 << 20;
-const sequence = (through: Through) => through ? through.sequence + 1 : 0;
+const sequence = (through: Through) => (through ? through.sequence + 1 : 0);
 // Native JSON object order can differ from the browser's. Arrays (including
 // parent lists) remain ordered and any missing or extra field still fails.
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
-  if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
-      Array.isArray(a) !== Array.isArray(b)) return false;
-  return Object.keys(a).length === Object.keys(b).length &&
-    Object.keys(a).every(k => Object.hasOwn(b, k) && same(Reflect.get(a, k), Reflect.get(b, k)));
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+  return (
+    Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every((k) => Object.hasOwn(b, k) && same(Reflect.get(a, k), Reflect.get(b, k)))
+  );
 }
 type Lease = {
   controller: AbortController;
@@ -78,30 +79,43 @@ function during<T>(lease: Lease, pending: Promise<T>): Promise<T> {
     const stop = () => reject(Error("Graph document disconnected"));
     if (signal.aborted) stop();
     else signal.addEventListener("abort", stop, { once: true });
-    pending.then(value => {
-      signal.removeEventListener("abort", stop);
-      resolve(value);
-    }, error => {
-      signal.removeEventListener("abort", stop);
-      reject(error);
-    });
+    pending.then(
+      (value) => {
+        signal.removeEventListener("abort", stop);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", stop);
+        reject(error);
+      },
+    );
   });
 }
 
 // One PM instance survives transport loss, including its unconfirmed edits.
 // connect() is explicit. No automatic redial of a stale hint or host failover.
-export async function openGraphLive(editor: EditorInstance, saved: SavedDocument,
-  opening: Opening, host: LiveHost, transport: GraphTransport, container: HTMLElement,
-  onChange: () => void = () => {}) {
+export async function openGraphLive(
+  editor: EditorInstance,
+  saved: SavedDocument,
+  opening: Opening,
+  host: LiveHost,
+  transport: GraphTransport,
+  container: HTMLElement,
+  onChange: () => void = () => {},
+) {
   const initial = structuredClone(opening);
-  const author = host.author, build = host.build;
+  const author = host.author,
+    build = host.build;
   let snapshot = structuredClone(saved.snapshot);
   let lease: Lease | undefined, proof: { lease: Lease; packet: GraphUpdate } | undefined;
   let closed = false;
   let tail = Promise.resolve();
   function serialize<T>(fn: () => Promise<T>) {
     const work = tail.then(fn);
-    tail = work.then(() => {}, () => {});
+    tail = work.then(
+      () => {},
+      () => {},
+    );
     return work;
   }
   function detach(l: Lease | undefined) {
@@ -113,21 +127,41 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     onChange();
   }
   function live(l = lease) {
-    requireGraph(l && lease === l && !closed && host.enabled && host.author === author &&
-      host.build === build && l.target && l.link && !l.link.signal.aborted &&
-      host.current(l.target) === true, "stale session");
+    requireGraph(
+      l &&
+        lease === l &&
+        !closed &&
+        host.enabled &&
+        host.author === author &&
+        host.build === build &&
+        l.target &&
+        l.link &&
+        !l.link.signal.aborted &&
+        host.current(l.target) === true,
+      "stale session",
+    );
     return l.link;
   }
   const graph = await openGraphEditor(editor, saved, initial, {
     get enabled() {
-      return !closed && host.enabled && (!proof || (proof.lease === lease &&
-        !proof.lease.controller.signal.aborted && host.current(proof.lease.target!) === true));
+      return (
+        !closed &&
+        host.enabled &&
+        (!proof ||
+          (proof.lease === lease &&
+            !proof.lease.controller.signal.aborted &&
+            host.current(proof.lease.target!) === true))
+      );
     },
-    get author() { return host.author; },
-    get build() { return host.build; },
-    digest: bytes => host.digest(bytes),
-    descriptor: file => host.descriptor(file),
-    create: input => host.create(input),
+    get author() {
+      return host.author;
+    },
+    get build() {
+      return host.build;
+    },
+    digest: (bytes) => host.digest(bytes),
+    descriptor: (file) => host.descriptor(file),
+    create: (input) => host.create(input),
     verifySnapshot(value, bytes) {
       const l = lease;
       const verified = host.verifySnapshot(value, bytes);
@@ -148,26 +182,40 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
       live(l);
       size(header);
       const operation = host.digest(header).split(".")[1];
-      return { operation, author, async submit() {
-        // Re-use the exact signature after a disconnect. Only a verified
-        // echo or competing remote batch can clear the editor's prefix.
-        const active = lease!;
-        const link = live(active);
-        if (active.sent !== operation) {
-          await during(active, link.send({ header: header.slice(), frame: frame.slice() }));
-          live(active);
-          active.sent = operation;
-        }
-        return null;
-      } };
+      return {
+        operation,
+        author,
+        async submit() {
+          // Re-use the exact signature after a disconnect. Only a verified
+          // echo or competing remote batch can clear the editor's prefix.
+          const active = lease!;
+          const link = live(active);
+          if (active.sent !== operation) {
+            await during(active, link.send({ header: header.slice(), frame: frame.slice() }));
+            live(active);
+            active.sent = operation;
+          }
+          return null;
+        },
+      };
     },
     async verify(batch, frame) {
       const l = lease!;
       live(l);
-      requireGraph(proof && proof.lease === l && proof.packet.batch.operation === batch.operation, "missing signed evidence");
-      const ok = await during(l, host.verifySigned({
-        batch, signed: { header: proof.packet.signed.header.slice(), frame },
-      }, l.controller.signal));
+      requireGraph(
+        proof && proof.lease === l && proof.packet.batch.operation === batch.operation,
+        "missing signed evidence",
+      );
+      const ok = await during(
+        l,
+        host.verifySigned(
+          {
+            batch,
+            signed: { header: proof.packet.signed.header.slice(), frame },
+          },
+          l.controller.signal,
+        ),
+      );
       live(l);
       return ok === true;
     },
@@ -221,31 +269,58 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
         requireGraph(lease === l, "disconnected");
         const resume = { snapshot, through: graph.read().through };
         const joining = transport.join(structuredClone(initial), structuredClone(resume), l.controller.signal);
-        const link = await during(l, joining.then(channel => {
-          if (lease !== l) { channel.close(); throw Error("Graph document disconnected"); }
-          return channel;
-        }));
-        if (lease !== l) { link.close(); throw Error("Graph document disconnected"); }
+        const link = await during(
+          l,
+          joining.then((channel) => {
+            if (lease !== l) {
+              channel.close();
+              throw Error("Graph document disconnected");
+            }
+            return channel;
+          }),
+        );
+        if (lease !== l) {
+          link.close();
+          throw Error("Graph document disconnected");
+        }
         const target = Object.freeze(structuredClone(link.target));
         const start = structuredClone(link.start);
         l.link = link;
         l.target = target;
         link.signal.addEventListener("abort", () => detach(l), { once: true });
         const first = sequence(resume.through);
-        requireGraph(!link.signal.aborted && index(first) && target.doc === graph.doc && target.host === initial.host &&
-          target.session === initial.session && /^[0-9a-f]{64}$/.test(target.head) &&
-          same(start.snapshot, resume.snapshot) && same(start.through, resume.through) &&
-          start.start === first && index(start.end) && start.end >= first &&
-          (first !== start.end || target.head === (resume.through?.operation ?? initial.initialHead)) &&
-          await during(l, host.verifyJoin(target, structuredClone(start), l.controller.signal)) === true, "stale directory");
-        let next = first, pages = 0;
+        requireGraph(
+          !link.signal.aborted &&
+            index(first) &&
+            target.doc === graph.doc &&
+            target.host === initial.host &&
+            target.session === initial.session &&
+            /^[0-9a-f]{64}$/.test(target.head) &&
+            same(start.snapshot, resume.snapshot) &&
+            same(start.through, resume.through) &&
+            start.start === first &&
+            index(start.end) &&
+            start.end >= first &&
+            (first !== start.end || target.head === (resume.through?.operation ?? initial.initialHead)) &&
+            (await during(l, host.verifyJoin(target, structuredClone(start), l.controller.signal))) === true,
+          "stale directory",
+        );
+        let next = first,
+          pages = 0;
         for (;;) {
           const page = await during(l, live(l).page());
           live(l);
           if (page === null) break;
-          requireGraph(++pages <= 1024 && page.start === next && index(page.end) && Array.isArray(page.batches) &&
-            page.batches.length > 0 && page.batches.length <= 32 &&
-            page.end === next + page.batches.length, "catch-up range");
+          requireGraph(
+            ++pages <= 1024 &&
+              page.start === next &&
+              index(page.end) &&
+              Array.isArray(page.batches) &&
+              page.batches.length > 0 &&
+              page.batches.length <= 32 &&
+              page.end === next + page.batches.length,
+            "catch-up range",
+          );
           let remaining = 4 * MiB;
           for (const { signed } of page.batches) {
             remaining -= size(signed.header) + size(signed.frame);
@@ -272,16 +347,24 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
   function sendCursor(head: number, anchor: number) {
     const l = lease;
     if (!l?.ready || !l.link?.presence) return;
-    try { live(l).presence?.send(editor.clientID, head, anchor); }
-    catch { detach(l); }
+    try {
+      live(l).presence?.send(editor.clientID, head, anchor);
+    } catch {
+      detach(l);
+    }
   }
   function attachCursors(l: Lease) {
     const { view } = editor;
     const channel = live(l).presence;
     if (!channel || !cursorPluginKey.getState(view.state)) return;
-    channel.listen(cursor => {
+    channel.listen((cursor) => {
       if (l !== lease || !l.ready || view.isDestroyed) return;
-      try { live(l); } catch { detach(l); return; }
+      try {
+        live(l);
+      } catch {
+        detach(l);
+        return;
+      }
       const cursors = cursorPluginKey.getState(view.state)?.cursors;
       if (!cursors) return;
       if (cursor.tag === 6) {
@@ -304,27 +387,31 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
   requireGraph(container.contains(editor.view.dom), "wrong editor container");
   container.addEventListener("editor:change", send);
   return {
-    connect, sendCursor,
+    connect,
+    sendCursor,
     disconnect: () => detach(lease),
     close() {
       closed = true;
       container.removeEventListener("editor:change", send);
       detach(lease);
     },
-    get status() { return closed ? "closed" : lease?.ready ? "live" : lease ? "joining" : "offline"; },
+    get status() {
+      return closed ? "closed" : lease?.ready ? "live" : lease ? "joining" : "offline";
+    },
     read: () => graph.read(),
     flush() {
       const current = lease;
       requireGraph(current?.ready, "offline");
       return serialize(() => flush(current));
     },
-    checkpoint: () => serialize(async () => {
-      const l = lease;
-      live(l);
-      const saved = await graph.checkpoint();
-      live(l);
-      snapshot = structuredClone(saved.snapshot);
-      return saved;
-    }),
+    checkpoint: () =>
+      serialize(async () => {
+        const l = lease;
+        live(l);
+        const saved = await graph.checkpoint();
+        live(l);
+        snapshot = structuredClone(saved.snapshot);
+        return saved;
+      }),
   };
 }

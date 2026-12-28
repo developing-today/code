@@ -47,7 +47,9 @@ fn tui_frame_builders_reject_out_of_contract_bounds_and_bad_hashes() -> Result<(
     assert!(matches!(join(&over_cap, None, None), Err(err) if err.is_out_of_contract()));
 
     let over_tok = "t".repeat(MAX_RESUME_TOKEN_BYTES + 1);
-    assert!(matches!(join("cap-ok", Some(1), Some(&over_tok)), Err(err) if err.is_out_of_contract()));
+    assert!(
+        matches!(join("cap-ok", Some(1), Some(&over_tok)), Err(err) if err.is_out_of_contract())
+    );
 
     let over_paste = "p".repeat(MAX_PASTE_BYTES + 1);
     assert!(matches!(paste(&over_paste, None), Err(err) if err.is_out_of_contract()));

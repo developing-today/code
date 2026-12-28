@@ -10,9 +10,7 @@ use std::collections::VecDeque;
 use anyhow::{Result, anyhow};
 use futures_lite::future::block_on;
 use id_sync::announcement_pkarr::{PkarrItem, z32_encode};
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use id_sync::bridge_http::{BridgeHttp, HttpRequest, HttpResponse};
 use proptest::prelude::*;
 
@@ -87,16 +85,18 @@ fn arb_sink_outcome() -> impl Strategy<Value = SinkOutcome> {
     prop_oneof![
         Just(SinkOutcome::Accepted),
         Just(SinkOutcome::Stale),
-        (100_u16..=599_u16, "[a-z0-9 ]{0,16}").prop_map(|(status, message)| {
-            SinkOutcome::Refused { status, message }
-        }),
+        (100_u16..=599_u16, "[a-z0-9 ]{0,16}")
+            .prop_map(|(status, message)| { SinkOutcome::Refused { status, message } }),
         "[a-z0-9 ]{0,16}".prop_map(|error| SinkOutcome::Unreachable { error }),
     ]
 }
 
 fn arb_scripted_response() -> impl Strategy<Value = ScriptedResponse> {
     prop_oneof![
-        (100_u16..=599_u16, prop::collection::vec(any::<u8>(), 0..=32))
+        (
+            100_u16..=599_u16,
+            prop::collection::vec(any::<u8>(), 0..=32)
+        )
             .prop_map(|(status, body)| ScriptedResponse::Http { status, body }),
         "[a-z0-9_-]{1,16}".prop_map(ScriptedResponse::Error),
     ]

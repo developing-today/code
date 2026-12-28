@@ -1380,3 +1380,24 @@ of [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
   (`#18121`) in `working-directory: pm-stack/aggregator`.
 
 Update the registry whenever any interval, timer cadence, or gating condition changes.
+
+### AInventory workbook lookup maintenance
+
+Fleet-platform D1 uses a raw workbook table behind the existing batch-scoped
+collector queries. In a six-hour D1 Insights sample on 2026-12-27, numeric
+validation alone scanned 16.85 million rows across 99 queries. The live
+table had no secondary indexes, and the selected-batch predicate did not
+prevent a full-table scan.
+
+[`scripts/ainventory-sheet-rows-d1-index.sql`](scripts/ainventory-sheet-rows-d1-index.sql)
+restores a single lookup by import batch, sheet and row. This is an explicit
+operator migration, not application startup logic. It does not change
+writes to workbook values, readiness, validation or retention. Before
+applying to fleet-platform D1, check for an equivalent index, confirm
+the current raw staging write rate and approximate backfill size, and
+schedule an appropriate low-traffic window. Each indexed row adds one
+index entry to maintain, so compare the measured write cost with the
+expected query savings. Verify with `EXPLAIN QUERY PLAN` and same-window D1
+read/write metrics; if needed, roll back with
+`DROP INDEX IF EXISTS ainventory_sheet_rows_batch_sheet_row_idx`.
+The raw workbook data remains unchanged throughout.

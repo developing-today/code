@@ -101,26 +101,26 @@ node-targeted arm for that family. The table does not inventory subcommands,
 arguments, shell and input preprocessing, authorizations, or live reachability.
 
 | Untargeted command | Untargeted aliases | Explicit node-targeted spellings |
-| --- | --- | --- |
-| `list` | `ls` | `list`, `ls` |
-| `put` | `in` | `put` |
-| `get` | — | `get` |
-| `cat` | `output`, `out` | `cat` |
-| `gethash` | — | — |
-| `delete` | `rm` | `delete`, `rm` |
-| `rename` | — | — |
-| `send` | — | — |
-| `copy` | `cp` | — |
-| `peers` | — | `peers` |
-| `find` | — | — |
-| `search` | — | — |
-| `tag` | `label`, `link` | — |
-| `tags` | `labels`, `links` | — |
-| `migrate-tags` | `migrate` | — |
-| `show` | `view` | — |
-| `peek` | — | — |
-| `help` | `?` | — |
-| `quit` | `exit`, `q` | — |
+| ------------------ | ------------------ | -------------------------------- |
+| `list`             | `ls`               | `list`, `ls`                     |
+| `put`              | `in`               | `put`                            |
+| `get`              | —                  | `get`                            |
+| `cat`              | `output`, `out`    | `cat`                            |
+| `gethash`          | —                  | —                                |
+| `delete`           | `rm`               | `delete`, `rm`                   |
+| `rename`           | —                  | —                                |
+| `send`             | —                  | —                                |
+| `copy`             | `cp`               | —                                |
+| `peers`            | —                  | `peers`                          |
+| `find`             | —                  | —                                |
+| `search`           | —                  | —                                |
+| `tag`              | `label`, `link`    | —                                |
+| `tags`             | `labels`, `links`  | —                                |
+| `migrate-tags`     | `migrate`          | —                                |
+| `show`             | `view`             | —                                |
+| `peek`             | —                  | —                                |
+| `help`             | `?`                | —                                |
+| `quit`             | `exit`, `q`        | —                                |
 
 Six families have an explicit node-targeted arm. These are source declarations,
 not test or deployment results. Web routes, Rust types, CLI flags and the
@@ -130,14 +130,14 @@ physical-device matrix remain separate inventory gaps.
 
 The [root Clap parser](https://github.com/developing-today/code/blob/a80ec5b35d32267a5f06b41c5989be8921f163ba/pkgs/id/crates/id-cli/src/cli/mod.rs#L204-L283) declares six explicit global flags. This covers the root struct, not generated help or version flags, subcommand options, or environment combinations.
 
-| Global flag | Argument | Source contract |
-| --- | --- | --- |
-| `--debug` | none | Debug logging takes precedence over explicit log level and environment. |
-| `--log-level` | `LEVEL` | Overrides environment logging settings unless debug is set. |
-| `--data-dir`, `-d` | `DIR` | Selects the instance data directory; conflicts with `--new`. |
-| `--new` | optional `NAME` | Selects a new instance under `.iroh/`; generates a name if omitted. Conflicts with `--data-dir`. |
-| `--groups-log` | `FILE` | Overrides `groups.jsonl`; relative paths resolve within the data directory. |
-| `--event-store` | `DIR` | Overrides `events`; relative paths resolve within the data directory. |
+| Global flag        | Argument        | Source contract                                                                                  |
+| ------------------ | --------------- | ------------------------------------------------------------------------------------------------ |
+| `--debug`          | none            | Debug logging takes precedence over explicit log level and environment.                          |
+| `--log-level`      | `LEVEL`         | Overrides environment logging settings unless debug is set.                                      |
+| `--data-dir`, `-d` | `DIR`           | Selects the instance data directory; conflicts with `--new`.                                     |
+| `--new`            | optional `NAME` | Selects a new instance under `.iroh/`; generates a name if omitted. Conflicts with `--data-dir`. |
+| `--groups-log`     | `FILE`          | Overrides `groups.jsonl`; relative paths resolve within the data directory.                      |
+| `--event-store`    | `DIR`           | Overrides `events`; relative paths resolve within the data directory.                            |
 
 These declarations are not runtime access evidence. The complete subcommand and device inventories remain open under [#22200](https://github.com/developing-today/code/issues/22200).
 
@@ -145,14 +145,14 @@ These declarations are not runtime access evidence. The complete subcommand and 
 
 The [native id-web router](https://github.com/developing-today/code/blob/92934b61f69ce14cd62a2309f52f36cf1e00a77c/pkgs/id/crates/id-web/src/routes.rs#L554-L608) is separate from the hosted Worker inventory above. These are route registrations, not a statement that a deployed listener exposes them anonymously.
 
-| Native shell route (GET) | Role |
-| --- | --- |
-| `/` | Full shell landing page. |
-| `/files` | Files page. |
-| Configured world path | World page, using the host's configured `web_route` rather than a fixed URL. |
-| `/settings`, `/peers`, `/blocks`, `/groups` | Individual shell pages for settings, peers, blocks and groups. |
-| `/edit/{*name}`, `/view/{*name}` | Named file edit and view entrypoints. |
-| `/hash/{hash}` | Redirect entrypoint for a hash, not the raw blob route. |
+| Native shell route (GET)                    | Role                                                                         |
+| ------------------------------------------- | ---------------------------------------------------------------------------- |
+| `/`                                         | Full shell landing page.                                                     |
+| `/files`                                    | Files page.                                                                  |
+| Configured world path                       | World page, using the host's configured `web_route` rather than a fixed URL. |
+| `/settings`, `/peers`, `/blocks`, `/groups` | Individual shell pages for settings, peers, blocks and groups.               |
+| `/edit/{*name}`, `/view/{*name}`            | Named file edit and view entrypoints.                                        |
+| `/hash/{hash}`                              | Redirect entrypoint for a hash, not the raw blob route.                      |
 
 The program-only router registers a bound-world page at `/`, its service worker at `/sw.js`, and `/assets/{*path}`. It also mounts the world bridge with the configured socket path (default `/ws/world`); that is not an additional shell page. This ledger excludes raw blobs, machine discovery, API calls, dynamic mounts and live reachability. These categories remain separate under [#22200](https://github.com/developing-today/code/issues/22200).
 
