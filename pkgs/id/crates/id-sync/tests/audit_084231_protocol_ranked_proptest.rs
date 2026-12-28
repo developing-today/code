@@ -9,10 +9,17 @@
 //!
 //! Refs #4406, #25105.
 
+use id_sync::protocol::FindMatch;
 use id_sync::protocol::ranked::{FindWindow, MAX_FIND_ROWS, RankedFind};
 use iroh_blobs::api::tags::TagInfo;
 use iroh_blobs::{BlobFormat, Hash};
 use proptest::prelude::*;
+
+fn row_keys(rows: &[FindMatch]) -> Vec<(String, Hash)> {
+    // FindMatch has no PartialEq in the current production API; the ranked
+    // rows are identified by (name, hash) in order.
+    rows.iter().map(|r| (r.name.clone(), r.hash)).collect()
+}
 
 fn make_tag(name: &str, byte: u8) -> TagInfo {
     TagInfo {
@@ -81,12 +88,11 @@ proptest! {
                 .unwrap();
 
         for (name, byte) in &entries {
-            let t = make_tag(name, *byte);
-            unbounded.push(t.clone()).unwrap();
-            unbounded_upper.push(t.clone()).unwrap();
-            count_only.push(t.clone()).unwrap();
-            first_win.push(t.clone()).unwrap();
-            last_win.push(t).unwrap();
+            unbounded.push(make_tag(name, *byte)).unwrap();
+            unbounded_upper.push(make_tag(name, *byte)).unwrap();
+            count_only.push(make_tag(name, *byte)).unwrap();
+            first_win.push(make_tag(name, *byte)).unwrap();
+            last_win.push(make_tag(name, *byte)).unwrap();
         }
 
         let (tot_all, rows_all) = unbounded.finish();
@@ -101,15 +107,15 @@ proptest! {
         prop_assert_eq!(tot_count, tot_all);
         prop_assert_eq!(tot_first, tot_all);
         prop_assert_eq!(tot_last, tot_all);
-        prop_assert_eq!(rows_upper, rows_all);
+        prop_assert_eq!(row_keys(&rows_upper), row_keys(&rows_all));
 
         // Window slicing matches exact prefix/suffix of unbounded ranked output.
         prop_assert!(rows_count.is_empty());
         let lim = limit as usize;
-        prop_assert_eq!(rows_first.as_slice(), &rows_all[..rows_all.len().min(lim)]);
+        prop_assert_eq!(row_keys(&rows_first), row_keys(&rows_all[..rows_all.len().min(lim)]));
         prop_assert_eq!(
-            rows_last.as_slice(),
-            &rows_all[rows_all.len().saturating_sub(lim)..]
+            row_keys(&rows_last),
+            row_keys(&rows_all[rows_all.len().saturating_sub(lim)..])
         );
 
         // Exclusions remove matching names and hashes (case-insensitively).
