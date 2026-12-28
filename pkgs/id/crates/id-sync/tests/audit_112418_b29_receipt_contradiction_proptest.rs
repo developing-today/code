@@ -196,7 +196,7 @@ proptest! {
         prop_assert!(matches!(
             finding_statement(&oversized),
             Err(CommitmentError::StatementTooLarge { .. })
-        ));
+        ), "expected StatementTooLarge");
     }
 
     #[test]
