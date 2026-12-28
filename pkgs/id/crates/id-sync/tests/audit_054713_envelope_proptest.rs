@@ -26,7 +26,10 @@ fn account_id(key: &SigningKey) -> String {
 }
 
 fn arb_kind() -> impl Strategy<Value = EnvelopeKind> {
-    prop_oneof![Just(EnvelopeKind::FriendRequest), Just(EnvelopeKind::FriendAccept)]
+    prop_oneof![
+        Just(EnvelopeKind::FriendRequest),
+        Just(EnvelopeKind::FriendAccept)
+    ]
 }
 
 proptest! {

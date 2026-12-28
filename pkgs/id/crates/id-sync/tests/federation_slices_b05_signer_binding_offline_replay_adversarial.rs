@@ -26,17 +26,14 @@ fn empty_registry_and_unbound_key_fail_closed_before_signature_parsing() {
 
     // Signature presence alone passes for an unbound key (by design), proving
     // presence is not identity.
-    assert_eq!(verify_signature_presence(&rogue_pub, preimage, &valid_sig), Ok(()));
+    assert_eq!(
+        verify_signature_presence(&rogue_pub, preimage, &valid_sig),
+        Ok(())
+    );
 
     // Empty registry fails closed with UnboundKey even for a valid signature.
     let empty_registry = BindingRegistry::new();
-    let err = verify_bound_signature(
-        &empty_registry,
-        "alice",
-        &rogue_pub,
-        preimage,
-        &valid_sig,
-    );
+    let err = verify_bound_signature(&empty_registry, "alice", &rogue_pub, preimage, &valid_sig);
     assert_eq!(
         err,
         Err(BindingError::UnboundKey {
@@ -91,13 +88,7 @@ fn impersonation_and_cross_identity_key_rebinding_are_refused() {
     // never BadSignature.
     let preimage = b"claimed-by-alice-signed-by-bob";
     let bob_sig = bob_key.sign(preimage).to_bytes();
-    let impersonation = verify_bound_signature(
-        &registry,
-        "alice",
-        &bob_pub,
-        preimage,
-        &bob_sig,
-    );
+    let impersonation = verify_bound_signature(&registry, "alice", &bob_pub, preimage, &bob_sig);
     assert_eq!(
         impersonation,
         Err(BindingError::IdentityMismatch {

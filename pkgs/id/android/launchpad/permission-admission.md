@@ -18,6 +18,12 @@ and return an unsubscribe action. Close the returned session on reader
 teardown. Cancellation takes effect before UI cleanup. A new session
 requires fresh admission after pause, navigation or withdrawal.
 
+A valid request that expires in transit receives a denial for its own ID.
+Other requests can still use that admission. A shared sheet closes at its
+earliest deadline. Late callbacks cannot decide a replacement sheet.
+The numeric keyboard leaves pasted limits available for validation.
+Correct incomplete limits before approval, or deny without editing them.
+
 Ordinary offline loads do not open a channel. The player hashes the actual
 Wasm response as the WebView consumes it. A missing, partial, mismatched
 or ambiguous response cannot authorize a dialog. This code adds no public

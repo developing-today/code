@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fixture, proof } from "./takedown-fixture.mjs";
+import { graphRecord } from "../src/namespace-registry.mjs";
 
 const denied = { refused: true };
 const post = (circle, text, replyTo = null) => ({ op: "post", circle, text, replyTo, nonce: crypto.randomUUID() });
@@ -103,6 +104,47 @@ test("workerd: follow topics match only their author, room or direct discussion"
   await send(operator, "unfollowable", room);
   assert.deepEqual(await inbox(a), []);
   assert.deepEqual((await topics(a)).map(x => x.kind), ["thread", "user"]);
+});
+
+test("workerd: Circle choices page only readable post references in the selected membership", async t => {
+  const { a, b, operator, send, circle, id, root, topics, inbox, follow } = await setup(t);
+  const options = (input = {}) => send(a, "circle-choices", { owner: a.actor, ...input });
+  const page = before => options({ circle: id, before });
+  const revoke = post => send(operator, "revoke", graphRecord({ schema: "id.circle.activity/v1", circle: id, post }).id);
+  const other = await circle(b, { op: "create", name: "Restricted room" });
+  assert.deepEqual(await options(), { rooms: [{ id, name: "Private practice group" }] });
+  assert.deepEqual(await options({ owner: operator.actor }), denied);
+  assert.deepEqual(await options({ circle: other.id }), denied);
+  assert.deepEqual(await page(0), denied);
+  assert.deepEqual(await send(a, "circle-choices", { owner: a.actor }, null, "https://other.test"), denied);
+  const [room, thread] = await topics(a);
+  await send(operator, "unfollowable", room.subject);
+  assert.deepEqual(await options(), { rooms: [] });
+  assert.deepEqual(await page(), denied);
+  await send(operator, "unfollowable", null);
+  await follow(a, "thread");
+  const ids = [root];
+  for (let i = 0; i < 18; i++) ids.unshift((await circle(b, post(id, "Hidden body " + i))).id);
+  await revoke(ids[1]);
+  const first = await page(), second = await page(first.next);
+  const visible = ids.filter(ref => ref !== ids[1]);
+  assert.deepEqual(first.posts.map(row => row.id), visible.slice(0, 16));
+  assert.deepEqual(second.posts.map(row => row.id), visible.slice(16));
+  assert.equal(second.next, null);
+  assert.equal(first.next, visible[15]);
+  for (const row of first.posts) assert.deepEqual(Object.keys(row).sort(), ["created", "id"]);
+  assert.deepEqual(await page(ids[1]), denied);
+  assert.deepEqual(await topics(a, ids[1]), denied);
+  await revoke(root);
+  assert.deepEqual(await topics(a), denied);
+  assert.deepEqual(await inbox(a, "follow-state", { topics: [{ kind: "thread", subject: thread.subject }] }), [null]);
+  assert.deepEqual(await inbox(a, "follow", { kind: "thread", subject: thread.subject, enabled: true }), denied);
+  await send(operator, "restrict", true);
+  assert.deepEqual(await options(), denied);
+  await send(operator, "restrict", false);
+  await circle(b, { op: "remove", circle: id, member: a.actor });
+  assert.deepEqual(await page(), denied);
+  assert.deepEqual(await options(), { rooms: [] });
 });
 
 test("workerd: one transaction commits the new post and activity or neither", async t => {

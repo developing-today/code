@@ -40,7 +40,9 @@ fn gemini_response_wire_format_enforces_meta_cap_and_strips_control_chars()
         body: String::new(),
     };
     let capped_wire = String::from_utf8(capped.to_wire_bytes())?;
-    let Some(meta_line) = capped_wire.strip_prefix("10 ").and_then(|s| s.strip_suffix("\r\n"))
+    let Some(meta_line) = capped_wire
+        .strip_prefix("10 ")
+        .and_then(|s| s.strip_suffix("\r\n"))
     else {
         return Err("missing expected 10 <meta>\r\n framing".into());
     };

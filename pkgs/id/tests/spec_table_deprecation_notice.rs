@@ -46,7 +46,12 @@ fn spec_table_phase_display_and_as_str() {
 
 #[test]
 fn spec_table_project_http_exact_subject_and_wire_formats() {
-    let cases: [(&str, VersionNotice<'_>, &str, Result<Option<NoticeHeaders>, NoticeError>); 9] = [
+    let cases: [(
+        &str,
+        VersionNotice<'_>,
+        &str,
+        Result<Option<NoticeHeaders>, NoticeError>,
+    ); 9] = [
         (
             "exact_match_with_sunset",
             VersionNotice {
@@ -174,13 +179,55 @@ fn spec_table_phase_at_exact_boundaries() {
         sunsets_at: None,
     };
 
-    let cases: [(&str, VersionNotice<'_>, &str, i64, Result<Option<NoticePhase>, NoticeError>); 12] = [
-        ("before_deprecation", with_sunset, "svc:v1", 999, Ok(Some(NoticePhase::Scheduled))),
-        ("at_deprecation", with_sunset, "svc:v1", 1_000, Ok(Some(NoticePhase::Deprecated))),
-        ("before_sunset", with_sunset, "svc:v1", 1_999, Ok(Some(NoticePhase::Deprecated))),
-        ("at_sunset", with_sunset, "svc:v1", 2_000, Ok(Some(NoticePhase::AnnouncedSunsetReached))),
-        ("after_sunset", with_sunset, "svc:v1", 2_001, Ok(Some(NoticePhase::AnnouncedSunsetReached))),
-        ("same_instant_before", same_instant, "svc:instant", 999, Ok(Some(NoticePhase::Scheduled))),
+    let cases: [(
+        &str,
+        VersionNotice<'_>,
+        &str,
+        i64,
+        Result<Option<NoticePhase>, NoticeError>,
+    ); 12] = [
+        (
+            "before_deprecation",
+            with_sunset,
+            "svc:v1",
+            999,
+            Ok(Some(NoticePhase::Scheduled)),
+        ),
+        (
+            "at_deprecation",
+            with_sunset,
+            "svc:v1",
+            1_000,
+            Ok(Some(NoticePhase::Deprecated)),
+        ),
+        (
+            "before_sunset",
+            with_sunset,
+            "svc:v1",
+            1_999,
+            Ok(Some(NoticePhase::Deprecated)),
+        ),
+        (
+            "at_sunset",
+            with_sunset,
+            "svc:v1",
+            2_000,
+            Ok(Some(NoticePhase::AnnouncedSunsetReached)),
+        ),
+        (
+            "after_sunset",
+            with_sunset,
+            "svc:v1",
+            2_001,
+            Ok(Some(NoticePhase::AnnouncedSunsetReached)),
+        ),
+        (
+            "same_instant_before",
+            same_instant,
+            "svc:instant",
+            999,
+            Ok(Some(NoticePhase::Scheduled)),
+        ),
         (
             "same_instant_at_boundary",
             same_instant,
@@ -188,7 +235,13 @@ fn spec_table_phase_at_exact_boundaries() {
             1_000,
             Ok(Some(NoticePhase::AnnouncedSunsetReached)),
         ),
-        ("no_sunset_before", no_sunset, "svc:open", 0, Ok(Some(NoticePhase::Scheduled))),
+        (
+            "no_sunset_before",
+            no_sunset,
+            "svc:open",
+            0,
+            Ok(Some(NoticePhase::Scheduled)),
+        ),
         (
             "no_sunset_max_time",
             no_sunset,
@@ -196,8 +249,20 @@ fn spec_table_phase_at_exact_boundaries() {
             MAX_VALID_UTC,
             Ok(Some(NoticePhase::Deprecated)),
         ),
-        ("non_matching_subject_skips_now_check", with_sunset, "svc:other", -1, Ok(None)),
-        ("matching_subject_negative_now", with_sunset, "svc:v1", -1, Err(NoticeError::DateOutOfRange)),
+        (
+            "non_matching_subject_skips_now_check",
+            with_sunset,
+            "svc:other",
+            -1,
+            Ok(None),
+        ),
+        (
+            "matching_subject_negative_now",
+            with_sunset,
+            "svc:v1",
+            -1,
+            Err(NoticeError::DateOutOfRange),
+        ),
         (
             "matching_subject_overflow_now",
             with_sunset,
@@ -246,7 +311,12 @@ fn spec_table_review_exact_and_notice_index_parity() -> Result<(), NoticeIndexTo
     let ordered: Vec<&str> = index.subjects().collect();
     assert_eq!(ordered, vec!["bad:v1", "dup:v1", "good:v1"]);
 
-    let queries: [(&str, &str, i64, Result<Option<NoticeReview>, NoticeReviewError>); 5] = [
+    let queries: [(
+        &str,
+        &str,
+        i64,
+        Result<Option<NoticeReview>, NoticeReviewError>,
+    ); 5] = [
         ("missing_subject", "absent:v1", 10, Ok(None)),
         (
             "duplicate_subject_ambiguous",
@@ -293,7 +363,10 @@ fn spec_table_review_exact_and_notice_index_parity() -> Result<(), NoticeIndexTo
         assert_eq!(index.review(resource, now), expected, "index.review {name}");
     }
 
-    assert_eq!(NoticeIndex::new(&records, 3).err(), Some(NoticeIndexTooLarge));
+    assert_eq!(
+        NoticeIndex::new(&records, 3).err(),
+        Some(NoticeIndexTooLarge)
+    );
     let empty = NoticeIndex::new(&[], 0)?;
     assert!(empty.is_empty());
     assert_eq!(empty.len(), 0);

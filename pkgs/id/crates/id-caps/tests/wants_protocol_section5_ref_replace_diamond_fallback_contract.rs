@@ -159,10 +159,8 @@ fn section_5_2_validate_references_replacement_and_any_of_hop_overflow_recovery(
     resolver.insert(h5.clone(), LockExpr::Const(true));
 
     // Replacing `at` with a 1-hop diamond (both branches reach `h5`) succeeds.
-    let diamond_leaf = LockExpr::AllOf(vec![
-        LockExpr::Lock(h4.clone()),
-        LockExpr::Lock(h5.clone()),
-    ]);
+    let diamond_leaf =
+        LockExpr::AllOf(vec![LockExpr::Lock(h4.clone()), LockExpr::Lock(h5.clone())]);
     assert_eq!(validate_references(&at, &diamond_leaf, &resolver), Ok(()));
     assert_eq!(
         diamond_leaf.references().into_iter().collect::<Vec<_>>(),

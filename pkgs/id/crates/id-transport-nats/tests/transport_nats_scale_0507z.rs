@@ -39,7 +39,10 @@ fn retention_limits_dedup_window_and_consumer_ack_floor_hold_under_load()
     // Oversized payload is refused before mutating stream state.
     let too_big = vec![b'x'; 257];
     let oversized_err = stream.append(&make_envelope("op-oversized", None), &too_big);
-    assert!(matches!(oversized_err, Err(PortError::LimitExceeded { .. })));
+    assert!(matches!(
+        oversized_err,
+        Err(PortError::LimitExceeded { .. })
+    ));
     assert!(stream.is_empty());
 
     // Append 120 distinct messages; retention caps retained count at 50.

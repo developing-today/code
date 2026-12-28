@@ -57,10 +57,7 @@ fn section_4_production_catalog_90_entries_exact_kind_and_ceiling_partition() {
         ]
     );
     assert_eq!(events, vec!["form.result"]);
-    assert_eq!(
-        request_count + subscriptions.len() + events.len(),
-        77
-    );
+    assert_eq!(request_count + subscriptions.len() + events.len(), 77);
     assert_eq!(platform_indices, (28..=40).collect::<Vec<_>>());
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[27].name, "speech.synthesize");
     assert_eq!(PRODUCTION_CATALOG_ENTRIES[41].name, "layout.self");
