@@ -224,6 +224,11 @@ try {
   const player = detail.getByRole("region", { name: "Isolated app" });
   const start = player.getByRole("button", { name: "Start app" });
   const prompt = page.getByRole("dialog", { name: "App permissions" });
+  const permissions = detail.getByRole("region", { name: "Standing app permissions" });
+  const end = async () => {
+    await player.getByRole("button", { name: "End session" }).tap();
+    await player.waitFor({ state: "detached" });
+  };
   const ready = () => player.getByText("Ready", { exact: true }).waitFor();
   const choose = id => page.locator('#cards [data-id="' + id + '"]').click();
   const unavailable = () => detail.getByText("Release unavailable.", { exact: true }).waitFor();
@@ -311,10 +316,11 @@ try {
   assert.equal((await state()).closed, 1);
   assert.doesNotMatch(await detail.innerText(), /Private measurement panel|Milk/);
   assert.ok(await page.evaluate(() => window.prior.every(el => el.textContent === "")));
+  assert.equal(await permissions.count(), 0, "withdrawal discards the old wallet view");
   f.hide(false);
   assert.equal(await player.count(), 0, "restoring identical bytes does not reopen a withdrawn session");
 
-  // A fresh binding has its own wallet. Host replacement dismisses an
+  // A restored publication needs a fresh decision. Host replacement dismisses an
   // outstanding permission request without signing or starting a worker.
   const before = workers;
   await open.tap();
@@ -407,9 +413,70 @@ try {
   await choose(copy);
   assert.equal(await player.count(), 0);
   assert.equal(await open.count(), 0);
+  // A fresh port and an unchanged authenticated reader should not turn
+  // each launch into a new grant. Always start with a clean app snapshot.
+  await choose(f.app);
+  await install("no-metrics");
+  await open.tap();
+  await start.tap();
+  const allowClock = async () => {
+    await prompt.getByRole("checkbox", { name: "Receive clock ticks" }).check();
+    await prompt.getByRole("button", { name: "Open with selected access" }).tap();
+    await ready();
+  };
+  await allowClock();
+  await input.fill("add original First session");
+  await input.press("Enter");
+  await ready();
+  assert.match(await view.innerText(), /First session/);
+  await end();
+  const priorPorts = pairs.length;
+  const reopen = async () => {
+    await open.tap();
+    await start.tap();
+    await ready();
+    assert.equal(await prompt.count(), 0);
+    assert.doesNotMatch(await view.innerText(), /First session/);
+  };
+  await reopen();
+  assert.equal(pairs.length, priorPorts + 1);
+  await end();
+  await choose(copy);
+  assert.equal(await permissions.count(), 0);
+  await choose(f.app);
+  await reopen();
+  assert.equal((await state()).decisions.length, 4);
+  const grant = permissions.getByRole("article");
+  assert.match(await grant.innerText(), /Receive clock ticks/);
+  assert.equal(await grant.locator("dd").nth(1).innerText(), "4");
+  await grant.getByRole("button", { name: /Revoke access for/ }).tap();
+  await permissions.getByText("Grant revoked.", { exact: true }).waitFor();
+  await end();
+  await open.tap();
+  await start.tap();
+  await prompt.getByRole("combobox").selectOption("once");
+  await allowClock();
+  assert.equal(await grant.count(), 0);
+  await end();
+  await open.tap();
+  await start.tap();
+  await prompt.getByText("Allowed for one run (1)", { exact: true }).waitFor();
+  assert.equal(await prompt.getByRole("checkbox", { name: "Receive clock ticks" }).isChecked(), false);
+  await allowClock();
+  assert.deepEqual((await state()).decisions.slice(3), [
+    ["grant", ["time.tick"]], ["revoke", ["time.tick"]], ["grant", ["time.tick"]], ["grant", ["time.tick"]],
+  ]);
+  await end();
+  await install("no-metrics");
+  await open.tap();
+  await start.tap();
+  await prompt.waitFor();
+  await install("no-metrics");
+  await prompt.waitFor({ state: "detached" });
+  assert.equal((await state()).decisions.length, 7);
   assert.deepEqual(errors, []);
   console.log("PASS private Store", admissionRoute, JSON.stringify({ build: sha(bytes), bytes: bytes.length,
-    gzipBytes, workers, signedChoices: 3, measured: samples.length, frames: frames.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
+    gzipBytes, workers, signedChoices: (await state()).decisions.length, silentReopens: 2, measured: samples.length, frames: frames.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
 } finally {
   await browser.close();
   for (const close of clean.reverse()) close();

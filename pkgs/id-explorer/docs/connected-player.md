@@ -75,7 +75,14 @@ effects. A normal Checklist build requests no clock input. A signed
 profile that asks for clock input gets a host permission prompt before
 the worker starts. Supply the authenticated wallet's signing pair and
 an `append` which returns true only after accepting a signed decision.
-Choices last for this connection. See [host launch decisions](launch-privileges.md).
+The authenticated Store installation keeps fresh standing choices in
+memory across player closes and changes of selection. The permission
+panel shows successful launches and lets the reader revoke a grant.
+Each open still establishes a new port and checks the signed release.
+One-run access never carries over. Replacing the installation or receiving
+a live expiry or withdrawal notice discards these choices.
+This private view has no durable wallet journal. See
+[host launch decisions](launch-privileges.md).
 
 A trusted click calls `connect(signal)` for a fresh private MessagePort.
 The peer runs [serveRelease](../src/release-service.mjs) with the original

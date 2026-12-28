@@ -1,6 +1,7 @@
 // Private host entry only. The public Store build neither ships nor imports
 // this module. No string in a catalog row can opt the page into execution.
 import { createLaunchPolicy } from "../player/isolation/launch.mjs";
+import { showLaunchGrants } from "../player/isolation/grant-view.mjs";
 import { launchDialog } from "../player/isolation/launch-dialog.mjs";
 import { showConnectedRelease } from "../player/isolation/release-client.mjs";
 import { releaseQuery } from "../src/named-release.mjs";
@@ -62,6 +63,12 @@ function install({ signal, reader, publisher, app, query: input, home,
   const { append } = wallet;
   const budget = Object.freeze({ ...limits });
 
+  // A new port proves that the release is still available. It does not
+  // create another wallet. Keep only this reader's decisions in memory,
+  // never the release, its bytes, the worker, or its session snapshot.
+  const appSurface = document.createElement("div");
+  let policy;
+
   function matches(row) {
     return row.id === app && row.namespace === publisher && row.name === profile.name &&
       row.version === query.version && row.sha256 === profile.buildSha256 && !row.launch;
@@ -78,7 +85,10 @@ function install({ signal, reader, publisher, app, query: input, home,
     state.textContent = "Only this approved build runs here. A disconnected session will close.";
     const surface = document.createElement("div");
     const dashboard = document.createElement("div");
-    region.append(button, state, surface, dashboard);
+    const permissions = document.createElement("div");
+    appSurface.replaceChildren(surface);
+    region.append(button, state, appSurface, dashboard, permissions);
+    let view;
 
     button.addEventListener("click", async event => {
       if (!event.isTrusted || button.disabled || lifetime.aborted || !region.isConnected) return;
@@ -98,7 +108,8 @@ function install({ signal, reader, publisher, app, query: input, home,
         if (!lifetime.aborted) state.textContent = accepted ? "Private session closed." : "Release unavailable.";
       }, { once: true });
       try {
-        const launchPolicy = createLaunchPolicy({ user: reader, keys, prompt: launchDialog(surface), append });
+        policy ??= createLaunchPolicy({ user: reader, keys, prompt: launchDialog(appSurface), append });
+        const launchPolicy = policy;
         port = await connect(live);
         clearTimeout(timeout);
         if (live.aborted || !region.isConnected) { port.close(); return finish(); }
@@ -114,7 +125,16 @@ function install({ signal, reader, publisher, app, query: input, home,
                 release.binding !== query.pin.binding || release.manifest !== query.pin.target ||
                 release.buildSha256 !== profile.buildSha256 || !profile.accepts(record)) return false;
             accepted = record;
-            release.signal.addEventListener("abort", finish, { once: true, signal: live });
+            release.signal.addEventListener("abort", () => {
+              if (release.signal.reason !== "disconnected" && policy === launchPolicy) {
+                // A withdrawn or expired binding cannot carry its grant
+                // into a restored publication, even for identical bytes.
+                policy = undefined;
+                view?.close();
+                view = undefined;
+              }
+              finish();
+            }, { once: true, signal: live });
             return true;
           },
           interactive: {
@@ -123,6 +143,7 @@ function install({ signal, reader, publisher, app, query: input, home,
           },
         });
         if (!accepted || live.aborted || !surface.isConnected) { close(); return finish(); }
+        view ??= showLaunchGrants(permissions, launchPolicy, lifetime);
         state.textContent = "Connected to the approved " + profile.title + " build.";
         if (mountMetrics) {
           try {

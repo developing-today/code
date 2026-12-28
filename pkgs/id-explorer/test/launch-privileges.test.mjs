@@ -322,6 +322,7 @@ test("oracle: recency slides on successful use, explicit expiration does not, an
   assert.equal(h.prompts[1].reason, "stale");
   assert.deepEqual(h.prompts[1].retained, [tick.op]);
   await h.open(input);
+  assert.equal(h.prompts[2].previousOnce, true);
   assert.equal(h.policy.list()[0].expires, h.clock.now + day);
   h.clock.now += day;
   assert.deepEqual(h.policy.list(), []);

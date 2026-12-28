@@ -24,7 +24,8 @@ decision. The signature covers the literal UTF-8 domain
 permissions, eligible subset or pinned libraries prompts again. A new build
 with unchanged declarations can carry the prior narrowed selection. The
 default validity and recent-use window share one setting of 30 days. Only a
-successful run refreshes recency. An explicit open-ended grant still needs
+successful run refreshes recency. At the next prompt the browser leaves
+previous one-run choices visible and unchecked. An open-ended grant still needs
 review after inactivity. `policy.list()` returns copies of live standing
 selections and use counts. `policy.revoke(publisher, app)` withdraws
 the selection and interrupts an active run or prompt before logging.
