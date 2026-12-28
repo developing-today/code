@@ -69,7 +69,10 @@ fn records_page_sorts_sanitizes_and_bounds_rows() -> Result<()> {
 #[test]
 fn documents_frame_and_page_enforce_limits_and_filter_controls() -> Result<()> {
     let list_all = documents_frame("cap-doc", Some(" "), None)?;
-    assert_eq!(list_all, json!({"type": "documents", "capability": "cap-doc"}));
+    assert_eq!(
+        list_all,
+        json!({"type": "documents", "capability": "cap-doc"})
+    );
 
     let list_scoped = documents_frame("cap-doc", Some(" docs/ "), Some("docs/a.md"))?;
     assert_eq!(list_scoped["prefix"], "docs/");
@@ -91,7 +94,10 @@ fn documents_frame_and_page_enforce_limits_and_filter_controls() -> Result<()> {
         "next_after": "beta.md",
     });
     let page = documents_page(&page_frame, Some("  "))?;
-    assert_eq!(page.names, vec!["alpha.md".to_owned(), "beta.md".to_owned()]);
+    assert_eq!(
+        page.names,
+        vec!["alpha.md".to_owned(), "beta.md".to_owned()]
+    );
     assert_eq!(page.hidden, 1);
     assert_eq!(page.prefix, None);
     assert_eq!(page.next_after.as_deref(), Some("beta.md"));

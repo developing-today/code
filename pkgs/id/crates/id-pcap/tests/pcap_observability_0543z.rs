@@ -19,8 +19,14 @@ fn pcap_spec_constants_and_redaction_modes_are_stable() {
     assert_eq!(MAX_RECORD_BYTES, 16 << 20);
     assert_eq!(MAX_RECEIPTS_BYTES, 16 << 20);
 
-    assert_eq!(RedactionMode::PublicReplayable.as_str(), "public_replayable");
-    assert_eq!(RedactionMode::ScopedReplayable.as_str(), "scoped_replayable");
+    assert_eq!(
+        RedactionMode::PublicReplayable.as_str(),
+        "public_replayable"
+    );
+    assert_eq!(
+        RedactionMode::ScopedReplayable.as_str(),
+        "scoped_replayable"
+    );
 }
 
 #[test]

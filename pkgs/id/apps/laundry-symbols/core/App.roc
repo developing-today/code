@@ -348,16 +348,22 @@ snapshot = |model| if model.game_campaign == 0 {
 
 restore : Str -> Model
 restore = |text| if Str.starts_with(text, "game1;") or Str.starts_with(text, "game2;") {
-    parts = Str.split_on(text, ";")
+    # Feedback and messages can both contain semicolons. Split at the
+    # game2 separator first, keeping the old layout for legacy saves.
+    is_new = Str.starts_with(text, "game2;")
+    sections = if is_new { Str.split_on(text, ";-;") } else { [text] }
+    parts = Str.split_on(List.get(sections, 0) ?? "", ";")
+    separated = List.len(sections) > 1
+    encoded = if separated { Str.join_with(List.drop_first(parts, 4), ";") } else { List.get(parts, 4) ?? "" }
     words_part = List.get(parts, 1) ?? ""
     base = if Str.starts_with(words_part, "decode ") { update(init(0), 1, words_part) } else { init(0) }
-    with_game = game_decode_into(base, List.get(parts, 4) ?? "", Str.starts_with(text, "game2;"))
+    with_game = game_decode_into(base, encoded, is_new)
     {
         ..with_game,
         mode: game_mode_of(List.get(parts, 2) ?? "calc"),
         ok: (List.get(parts, 3) ?? "1") == "1",
         game_undo: "",
-        message: Str.join_with(List.drop_first(parts, 6), ";"),
+        message: if separated { Str.join_with(List.drop_first(sections, 1), ";-;") } else { Str.join_with(List.drop_first(parts, 6), ";") },
     }
 } else if Str.starts_with(text, "decode ") {
     update(init(0), 1, text)
@@ -433,7 +439,8 @@ game_decode_into = |model, text, is_new| {
     field = |i| List.get(parts, i) ?? ""
     campaign = game_clamp(game_parse(field(3)), 20)
     feedback = Str.join_with(List.drop_first(parts, if is_new { 15 } else { 11 }), "|")
-    seed = if is_new { game_parse(field(11)) } else { 0 }
+    # A host seed spans the full U64 range. Only quiz counters use the bounded parser.
+    seed = if is_new { U64.from_str(field(11)) ?? 0 } else { 0 }
     if campaign == 0 {
         { ..model, game_on: Bool.False, game_over: Bool.False, game_won: Bool.False, game_campaign: 0, game_round: 0, game_score: 0, game_streak: 0, game_best: 0, game_lives: 0, game_correct: 0, game_hint_used: Bool.False, game_seed: seed, game_bank: 0, game_hints: 0, game_debt: 0, game_feedback: feedback, game_undo: "" }
     } else {
@@ -451,8 +458,10 @@ game_decode_into = |model, text, is_new| {
         on = on_raw and lives > 0 and answered < rounds and !won
         over = !on and ((over_raw and (won or lives == 0)) or (on_raw and lives == 0))
         round = if on or (!over and !won and lives > 0) { answered + 1 } else { answered }
-        hint_used = on and field(10) == "1"
         hints0 = game_clamp(if is_new { game_parse(field(13)) } else if field(10) == "1" { 1 } else { 0 }, 3)
+        # Only advancing a round clears a hint. Quit and the final
+        # answer keep it, with at least one hint spent.
+        hint_used = field(10) == "1" and (on or hints0 > 0)
         hints = if hint_used and hints0 == 0 { 1 } else { hints0 }
         debt = game_clamp(if is_new { game_parse(field(14)) } else { 0 }, 30 * hints)
         bank0 = game_clamp(if is_new { game_parse(field(12)) } else { game_parse(field(5)) }, game_cumulative_max(campaign - 1))
@@ -467,7 +476,9 @@ game_decode_into = |model, text, is_new| {
         score = game_clamp(game_parse(field(5)), bank0 + max_gain)
         bank = if bank0 > score + 30 * hints { score + 30 * hints } else { bank0 }
         streak = game_clamp(game_parse(field(6)), correct)
-        best0 = game_clamp(game_parse(field(7)), if campaign <= 1 { correct } else { 8 })
+        # A game2 restart resets correct answers but retains the best
+        # streak. No earlier campaign or attempt had more rounds.
+        best0 = game_clamp(game_parse(field(7)), if !is_new and campaign == 1 { correct } else { rounds })
         best = if best0 < streak { streak } else { best0 }
         {
             ..model,
@@ -982,6 +993,74 @@ expect {
     Str.starts_with(snapshot(m3), "game2;") and
         restore(snapshot(m3)) == m3 and
         Str.contains(records(m3), "game:laundry-quiz campaign=1")
+}
+
+## Catalog replay: preserve the exact clock seed, save bytes and next question.
+expect {
+    saved = "game2;;compare;1;1|0|0|1|2|0|0|0|2|0|0|1766560007919|0|0|0|Wrong. Correct was 1. ironlow is at most 110 degrees C.;-;Wrong. Correct was 1. ironlow is at most 110 degrees C."
+    resumed = restore(saved)
+    played = update(update(init(1766560007919), 1, "play"), 1, "d")
+    snapshot(resumed) == saved and
+        resumed.game_seed == played.game_seed and
+        game_question(resumed) == game_question(played)
+}
+
+## Seed bounds are independent of score and campaign bounds.
+expect {
+    largest = update(init(18446744073709551615), 1, "play")
+    overflow = restore("game2;;calc;1;1|0|0|1|1|0|0|0|3|0|0|18446744073709551616|0|0|0|start;-;start")
+    restore(snapshot(largest)) == largest and overflow.game_seed == 0
+}
+
+## The cotton-sheet answer contains a semicolon in both feedback and message.
+expect {
+    answered = update(game_start(init(8), 3, 0, 0), 1, "2")
+    Str.contains(answered.game_feedback, "; split the load.") and
+        restore(snapshot(answered)) == answered
+}
+
+## The first campaign can restart with a better streak than this attempt.
+expect {
+    first = update(update(init(1766560007919), 1, "play"), 1, "1")
+    again = update(first, 1, "restart")
+    blocked = update(update(again, 1, "d"), 1, "undo")
+    again.game_best == 1 and again.game_correct == 0 and
+        restore(snapshot(again)) == again and
+        !blocked.ok and blocked.game_best == 1 and blocked.game_streak == 0 and
+        restore(snapshot(blocked)) == blocked
+}
+
+## Hints and debt survive quitting, a refused restart and a resumed attempt.
+expect {
+    first = update(update(init(1766560007919), 1, "play"), 1, "1")
+    h1 = update(update(first, 1, "restart"), 1, "hint")
+    h2 = update(update(h1, 1, "restart"), 1, "hint")
+    closed = update(update(h2, 1, "quit"), 1, "restart")
+    resumed = update(restore(snapshot(closed)), 1, "play")
+    !closed.ok and closed.game_hint_used and closed.game_best == 1 and
+        closed.game_hints == 2 and closed.game_debt == 60 and
+        restore(snapshot(closed)) == closed and
+        !resumed.game_hint_used and resumed.game_hints == 2 and
+        update(resumed, 1, "1").game_score == 40
+}
+
+## Finishing on a hinted question retains the flag even after quit.
+expect {
+    start = update(init(0), 1, "play")
+    last = List.fold(["2", "3", "1", "3", "2", "hint"], start, |m, cmd| update(m, 1, cmd))
+    won = update(last, 1, "1")
+    lost = List.fold(["1", "1", "hint", "2"], start, |m, cmd| update(m, 1, cmd))
+    won.game_won and won.game_score == 870 and won.game_hint_used and
+        lost.game_over and lost.game_lives == 0 and lost.game_debt == 30 and lost.game_hint_used and
+        List.all([won, lost, update(won, 1, "quit"), update(lost, 1, "quit")], |m| restore(snapshot(m)) == m)
+}
+
+## Historical best is bounded by the actual campaign. Inactive hints need a spend.
+expect {
+    capped = restore("game2;;calc;1;0|0|0|1|1|0|9|99|3|0|1|0|0|0|90|closed;-;closed")
+    legacy = restore("game1;;calc;1;1|0|0|1|2|100|1|99|3|1|0|ok;-;ok")
+    capped.game_best == 6 and capped.game_streak == 0 and !capped.game_hint_used and
+        capped.game_debt == 0 and legacy.game_best == 1
 }
 
 ## Quiz oracle: legacy snapshots restore with the game off.

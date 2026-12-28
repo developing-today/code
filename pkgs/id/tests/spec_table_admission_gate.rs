@@ -26,11 +26,35 @@ fn admission_context_validation_table() {
 
     let bad_cases: [(&str, &str, &str, &str, &str); 6] = [
         ("empty principal", "", "tenant", "write", "principal"),
-        ("space in principal", "alice bob", "tenant", "write", "principal"),
-        ("overlength principal", &too_long, "tenant", "write", "principal"),
+        (
+            "space in principal",
+            "alice bob",
+            "tenant",
+            "write",
+            "principal",
+        ),
+        (
+            "overlength principal",
+            &too_long,
+            "tenant",
+            "write",
+            "principal",
+        ),
         ("empty tenant_scope", "alice", "", "write", "tenant_scope"),
-        ("control char in tenant_scope", "alice", "ten\nant", "write", "tenant_scope"),
-        ("non-ascii in authorization_scope", "alice", "tenant", "wr\u{00e9}te", "authorization_scope"),
+        (
+            "control char in tenant_scope",
+            "alice",
+            "ten\nant",
+            "write",
+            "tenant_scope",
+        ),
+        (
+            "non-ascii in authorization_scope",
+            "alice",
+            "tenant",
+            "wr\u{00e9}te",
+            "authorization_scope",
+        ),
     ];
 
     for (label, principal, tenant, authz, expected_field) in bad_cases {
@@ -48,7 +72,10 @@ fn admission_context_validation_table() {
 #[test]
 fn gate_policy_domain_and_payload_clamping_matrix() {
     let default_policy = GatePolicy::default();
-    assert_eq!(default_policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
+    assert_eq!(
+        default_policy.max_payload_bytes(),
+        DEFAULT_MAX_CONTENT_BYTES
+    );
     assert!(default_policy.admits_domain("app.events"));
     assert!(!default_policy.admits_domain(""));
     assert!(!default_policy.admits_domain("has space"));

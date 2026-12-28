@@ -39,3 +39,10 @@ All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
 - **Browser WebAssembly (`web/main.roc` -> `Game.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
 - **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the `roc-stdio` interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
 - **Host subscriptions & capability requests**: `game/Game.roc:373-374` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `mirror-market` Roc Plaza puzzle app (`pkgs/id/apps/mirror-market`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

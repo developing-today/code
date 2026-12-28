@@ -99,16 +99,22 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  (`Game.program` at `game/Game.roc:65`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program` at `game/Game.roc:65`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`Game.stdio_program` at `game/Game.roc:72`) targeting the native `x64musl` 3-callback stdio platform
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capability protocol (`wants`)**: `game/Game.roc:1460-1461` unconditionally returns `wants = |_m| "{}"` (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)); note the manifest-vs-code discrepancy that `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]` even though all `id.ember-engine-idle/v1:` triples are emitted inline in `records` without runtime host requests (53 inline `expect` checks in `game/Game.roc`).
+- **Capability protocol (`wants`)**: [`game/Game.roc`](game/Game.roc) lines 1460–1461
+  unconditionally return `wants = |_m| "{}"` (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
+  note the manifest-vs-code discrepancy that [`app.toml`](app.toml) lines 22–23 declare
+  `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`
+  even though all `id.ember-engine-idle/v1:` triples are emitted passively inside
+  `records` JSON (`game/Game.roc:1780`, checked at `game/Game.roc:2223`) without
+  runtime host requests (53 inline `expect` checks in `game/Game.roc`).

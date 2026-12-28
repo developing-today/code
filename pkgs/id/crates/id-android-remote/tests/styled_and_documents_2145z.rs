@@ -42,7 +42,10 @@ fn styled_rows_coalesces_adjacent_cells_and_rejects_malformed_surfaces() {
     let rows = match styled_rows(&surface) {
         Some(r) => r,
         None => {
-            assert!(styled_rows(&surface).is_some(), "expected valid styled rows");
+            assert!(
+                styled_rows(&surface).is_some(),
+                "expected valid styled rows"
+            );
             return;
         }
     };
@@ -74,8 +77,14 @@ fn styled_rows_coalesces_adjacent_cells_and_rejects_malformed_surfaces() {
         }]
     );
 
-    assert_eq!(styled_rows(&json!({"kind": "scene", "width": 1, "height": 1, "cells": []})), None);
-    assert_eq!(styled_rows(&json!({"kind": "screen", "width": 0, "height": 1, "cells": []})), None);
+    assert_eq!(
+        styled_rows(&json!({"kind": "scene", "width": 1, "height": 1, "cells": []})),
+        None
+    );
+    assert_eq!(
+        styled_rows(&json!({"kind": "screen", "width": 0, "height": 1, "cells": []})),
+        None
+    );
     assert_eq!(
         styled_rows(&json!({"kind": "screen", "width": 2, "height": 2, "cells": []})),
         None
@@ -113,7 +122,12 @@ fn documents_frame_and_page_enforce_bounds_and_filter_unsendable_names() -> Resu
         json!({"type": "document", "capability": "cap-1", "name": "guide.md"})
     );
 
-    let mut names = vec![json!("a.md"), json!("   "), json!("bad\nname"), json!(oversized)];
+    let mut names = vec![
+        json!("a.md"),
+        json!("   "),
+        json!("bad\nname"),
+        json!(oversized),
+    ];
     for i in 0..MAX_DOCUMENT_NAMES {
         names.push(json!(format!("doc-{i:03}.md")));
     }

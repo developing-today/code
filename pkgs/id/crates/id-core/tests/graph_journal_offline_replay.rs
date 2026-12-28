@@ -10,9 +10,9 @@ use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, encode_canonical};
 use id_core::graph::journal::{
     CheckpointTrustPolicy, JournalCheckpointPolicy, JournalEntry, JournalError, JournalGenesis,
-    JournalHighWater, JournalMode, JournalPayload, JournalScope, JournalStatus,
-    OpenedJournalEntry, OpenedJournalGenesis, VerificationMode, WriterSetSpec, advance_chain_acc,
-    fold_strict_chain, genesis_chain_acc,
+    JournalHighWater, JournalMode, JournalPayload, JournalScope, JournalStatus, OpenedJournalEntry,
+    OpenedJournalGenesis, VerificationMode, WriterSetSpec, advance_chain_acc, fold_strict_chain,
+    genesis_chain_acc,
 };
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
@@ -25,7 +25,9 @@ fn key_from_seed(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&bytes)
 }
 
-fn make_genesis(writers_list: &[&SigningKey]) -> Result<OpenedJournalGenesis, Box<dyn std::error::Error>> {
+fn make_genesis(
+    writers_list: &[&SigningKey],
+) -> Result<OpenedJournalGenesis, Box<dyn std::error::Error>> {
     let writers: BTreeSet<[u8; 32]> = writers_list
         .iter()
         .map(|k| k.verifying_key().to_bytes())
@@ -68,7 +70,12 @@ fn sign_entry(
         writer_set_epoch: 0,
         payload: JournalPayload::InlineCbor(payload_bytes),
     };
-    Ok(entry.sign(LogicalGraphId::new([0x02; 32]), "test/entry", "writer", writer)?)
+    Ok(entry.sign(
+        LogicalGraphId::new([0x02; 32]),
+        "test/entry",
+        "writer",
+        writer,
+    )?)
 }
 
 #[test]
@@ -193,6 +200,9 @@ fn strict_chain_rejects_rollback_below_local_high_water_and_round_trips_cbor()
         Some(&decoded_hw),
         CheckpointTrustPolicy::FullChainOnly,
     );
-    assert!(matches!(rollback, Err(JournalError::RollbackDetected { .. })));
+    assert!(matches!(
+        rollback,
+        Err(JournalError::RollbackDetected { .. })
+    ));
     Ok(())
 }

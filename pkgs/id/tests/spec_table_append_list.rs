@@ -68,8 +68,14 @@ fn create_open_close_and_authorization_matrix() {
 
     // Unknown or non-append-list attribute refusals.
     server.declare_other_attribute("other/attr").unwrap();
-    assert_eq!(server.is_opened("missing/attr"), Err(Refusal::NoSuchAttribute));
-    assert_eq!(server.is_opened("other/attr"), Err(Refusal::NotAnAppendList));
+    assert_eq!(
+        server.is_opened("missing/attr"),
+        Err(Refusal::NoSuchAttribute)
+    );
+    assert_eq!(
+        server.is_opened("other/attr"),
+        Err(Refusal::NotAnAppendList)
+    );
 }
 
 #[test]
@@ -98,12 +104,24 @@ fn submit_validation_order_and_idempotency_table() {
 
     // 1. HashMismatch checked before signature/attribute/opened.
     assert_eq!(
-        server.submit("missing", payload, &wrong_hash, &member.verifying_key(), &wrong_sig),
+        server.submit(
+            "missing",
+            payload,
+            &wrong_hash,
+            &member.verifying_key(),
+            &wrong_sig
+        ),
         Err(Refusal::HashMismatch)
     );
     // 2. BadSignature checked before attribute/opened.
     assert_eq!(
-        server.submit("missing", payload, &hash, &member.verifying_key(), &wrong_sig),
+        server.submit(
+            "missing",
+            payload,
+            &hash,
+            &member.verifying_key(),
+            &wrong_sig
+        ),
         Err(Refusal::BadSignature)
     );
     // 3. NoSuchAttribute and NotAnAppendList checked before opened.
