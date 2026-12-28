@@ -227,12 +227,13 @@ export function parseWireGraph(value: unknown): WireGraph {
 
 /** Parses the snapshot envelope from its JSON text. `created_at`
  * digits are captured as strings before JSON.parse can round them:
- * the pattern anchors on serde_json's compact `"created_at":<digits>`
- * form, which is the only form the exporter writes (node ids in this
- * system are hashes and cannot contain the pattern). */
+ * the pattern anchors on the `"created_at":` key (the exporter
+ * writes serde_json's compact form; whitespace is tolerated so
+ * pretty-printed snapshots parse too). Node ids in this system are
+ * hashes and cannot contain the pattern. */
 export function parseSnapshotEnvelope(text: string): NavSnapshotEnvelope {
   const captured = text.replace(
-    /"created_at":([0-9]+)/g,
+    /"created_at":\s*([0-9]+)/g,
     '"created_at":"$1"',
   );
   let value: unknown;

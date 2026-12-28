@@ -28,7 +28,7 @@ const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
  * digit — while object key order (a serializer presentation detail;
  * the Rust side compares serde_json Values too) stays out of it. */
 function parseFixture(text: string): unknown {
-  return JSON.parse(text.replace(/"created_at":([0-9]+)/g, '"created_at":"$1"'));
+  return JSON.parse(text.replace(/"created_at":\s*([0-9]+)/g, '"created_at":"$1"'));
 }
 
 interface FixtureCase {
