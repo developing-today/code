@@ -25,6 +25,7 @@ export class AdministrationFixture {
       },
       ceiling: () => this.ceiling ?? "private",
       authorize: (actor, area) => actor === operator && (!this.role || this.role === area),
+      runBudget: () => ({ source: "fixture-base" }),
       loginSubjects: () => [
         { kind: "ip", id: proof(201), label: "Example connection" },
         ...sql("SELECT id FROM fixture_people").map(({ id }) => ({ kind: "user", id, label: "Example account" })),
@@ -68,6 +69,10 @@ export class AdministrationFixture {
         rationale: "misattribution", previous: null, sha256: value.sha256 };
       return this.catalog.applyPackageDecision(this.decision.id);
     });
+    if (op === "admin:run") {
+      const run = this.admin.executionPolicy.bind(value.id, value.budget);
+      return { enabled: run.current(), budget: run.budget };
+    }
     if (op === "admin:read") return this.catalog.read(actor).listings;
     if (op === "admin:counts") return {
       curations: sql("SELECT count(*) AS n FROM account_curations")[0].n,
