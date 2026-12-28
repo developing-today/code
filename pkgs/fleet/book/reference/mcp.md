@@ -114,3 +114,11 @@ told.
 **Not yet.** The `socket`, `url` and `off` registration targets
 (`mcp.register`, #10393 D1), registering fleet on an attached upstream,
 and a loopback HTTP transport.
+## Operational schedules
+
+`fleet mcp serve` runs on demand and refreshes upstream tool lists on
+`notifications/tools/list_changed`, `fleet_mcp_refresh`, or `SIGHUP` rather
+than on a background timer. Fleet-wide recurring schedules across Muse cron,
+OpenCode and laptop systemd timers, GitHub Actions workflows, and Cloudflare
+Workers are cataloged in the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).
