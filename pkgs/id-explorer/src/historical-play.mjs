@@ -7,6 +7,8 @@ import {
 import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
+import { pageArgs } from "../player/graph-pages.mjs";
+import { replayPageAnswers } from "../player/graph-page-session.mjs";
 
 const encode = text => new TextEncoder().encode(text);
 const clone = data => JSON.parse(canonicalRunJson(data));
@@ -18,12 +20,12 @@ const check = (ok, reason) => {
 const fields = (obj, keys) => obj && Object.keys(obj).length === keys.length &&
   keys.every(key => Object.hasOwn(obj, key));
 
-function graphRequest(request) {
+function graphRequest(request, pages = false) {
   check(fields(request, ["cap", "args", "id"]) && request.cap === "graph.get" &&
-    validGraphRequest(request.args), "unsupported-effect");
+    (validGraphRequest(request.args) || (pages && pageArgs(request.args))), "unsupported-effect");
 }
 
-// graph.get always returns a byte hash, even when asked for the graph
+// A scalar graph.get returns a byte hash, even when asked for the graph
 // ID of a file. Prove that extra edge against held descriptors only.
 function graphAnswer(args, value, files) {
   const keys = ["ref", "encoding", "data", "size"];
@@ -61,12 +63,12 @@ function select(archive, header) {
 
 // Index by issue order, not completion order or request ID. A guest may
 // reuse IDs or issue the same read twice and receive different answers.
-function indexReads(frames, files) {
+function indexReads(frames, files, pages) {
   const reads = [], pending = new Map();
   for (const { kind, payload, seq } of frames) {
     const mark = payload.effect;
     if (kind === "checkpoint" && mark?.op === "issue") {
-      graphRequest(mark.request);
+      graphRequest(mark.request, pages);
       check(!pending.has(mark.id) && reads.length < 128, "effect-budget");
       const row = { request: mark.request, issue: seq };
       pending.set(mark.id, row);
@@ -76,7 +78,10 @@ function indexReads(frames, files) {
       check(row && payload.event?.cap === "result", "missing-issue");
       pending.delete(mark.id);
       row.completion = seq;
-      if (mark.op === "resolve") {
+      if (pageArgs(row.request.args)) {
+        check(mark.op === "resolve", "missing-answer");
+        row.answer = payload.event.value;
+      } else if (mark.op === "resolve") {
         graphAnswer(row.request.args, payload.event.value, files);
         row.answer = payload.event.value;
       } else {
@@ -88,6 +93,22 @@ function indexReads(frames, files) {
   }
   check(!pending.size, "missing-answer");
   return reads;
+}
+
+// Never trust a supplied list of IDs or a cursor as evidence. The host
+// selects the private journal by the original release and export digest.
+// Check even when every page effect has disappeared from the transcript.
+async function verifyPages(retainedPages, context, reads) {
+  const rows = reads.filter(row => pageArgs(row.request.args)).sort((a, b) => a.completion - b.completion);
+  const held = retainedPages(clone(context));
+  if (!held && rows.length === 0) return;
+  check(Array.isArray(held?.replay) && held.replayRef, "missing-page-journal");
+  check(held.admission?.app === context.release.appId &&
+    held.admission.buildSha256 === context.release.buildSha256, "changed-release");
+  const answers = await replayPageAnswers(held, rows.map(row => row.request))
+    .catch(() => check(false, "invalid-page-journal"));
+  for (const [i, row] of rows.entries())
+    check(canonicalRunJson(row.answer) === canonicalRunJson(answers[i]), "changed-page");
 }
 
 function bindingFor(args, binding) {
@@ -147,33 +168,38 @@ const replay = (bundle, module) => verifyRunTranscript(bundle, {
 // local is a synchronous, fail-closed check of held evidence, including
 // eligibility, local safety and the original name-to-content association.
 // Only the new session can reach an adapter or a current graph reader.
-export function historicalPlayer({ archive, local, allow, adapter, current, descriptors = [], beforeRead, maxBytes }) {
+export function historicalPlayer({ archive, local, allow, adapter, current, descriptors = [],
+  beforeRead, maxBytes, retainedPages }) {
   const files = new Map();
   for (const file of descriptors) {
     check(file.kind === "file", "invalid-descriptor");
     files.set(descriptor(file), { hash: file.hash, size: file.size });
   }
   const inventory = archive.map(({ evidence, module }) => ({ evidence: clone(evidence), module }));
-  async function inspect(text) {
+  async function inspect(text, pages) {
     check(typeof text === "string" && text.length <= RUN_MAX_BYTES &&
       encode(text).length <= RUN_MAX_BYTES, "size-limit");
     const { bundle, sha256, format } = reimportRunBundle(text);
     check(format === RUN_EXPORT_FORMAT && bundle.frames.at(-1)?.kind === "end", "incomplete-run");
     const { release, module } = select(inventory, bundle.header);
     const context = { release, source: { runId: bundle.header.runId, sha256 } };
-    const reads = indexReads(bundle.frames, files);
+    const reads = indexReads(bundle.frames, files, !!pages && bundle.header.modeRoot !== "historical");
     const priorRetraction = provenance(bundle, release, reads);
     const safety = () => guard(local, context, reads);
-    safety();
+    let retracted = safety() || priorRetraction;
+    if (pages) {
+      await verifyPages(pages, context, reads);
+      retracted = safety() || retracted;
+    }
     const proof = await replay(bundle, module);
     check(proof.verified && proof.ended, proof.status);
     return { header: bundle.header, context, reads, safety, module,
-      status: { status: "exact", finalStateHash: proof.finalStateHash, retracted: safety() || priorRetraction, publishable: false } };
+      status: { status: "exact", finalStateHash: proof.finalStateHash, retracted: safety() || retracted, publishable: false } };
   }
 
   async function exact(text) {
     try {
-      return (await inspect(text)).status;
+      return (await inspect(text, retainedPages)).status;
     } catch (error) {
       const reason = error?.reason ?? "invalid-transcript";
       if (reason === "retracted") return { status: "inspection-only", reason, retracted: true, publishable: false };
