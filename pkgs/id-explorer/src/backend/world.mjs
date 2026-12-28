@@ -2,6 +2,7 @@
 // backend/shard. Neither admission, the authority adapter nor the executor
 // comes from a player. Checkpoints are opaque to the scheduler.
 import { digest } from "../../graph/pack.mjs";
+import { acceptsCommand, commandProfile } from "./commands.mjs";
 
 const key = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const name = value => typeof value === "string" && /^[a-z][a-z0-9_-]{0,47}$/.test(value);
@@ -47,6 +48,11 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       Array.isArray(m.effects) && m.effects.length <= 32 && m.effects.every(name) &&
       ["pure", "freeze"].includes(m.idle) && positive(m.stepMs) && m.stepMs <= 86400000 &&
       positive(m.maxSteps) && m.maxSteps <= 256 && positive(m.maxStateBytes) && m.maxStateBytes <= 65536);
+    if (m.protocol !== undefined) {
+      check(m.service === "isolated" && m.codec === "roc_command_snapshot" && m.origin?.route === "service-roc" &&
+        !m.callers.length && m.schedule === null);
+      commandProfile(m.protocol, { route: "roc", effects: m.effects, idle: m.idle });
+    }
     if (m.schedule !== null) check(positive(m.schedule?.intervalMs) && m.schedule.intervalMs >= 1000 &&
       m.schedule.intervalMs <= 86400000 && key(m.schedule.review) &&
       authority.interval(m) === true);
@@ -177,7 +183,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
   async function turn(action, input = {}) {
     input = structuredClone(input);
     const { text, state, at } = load();
-    check(["join", "leave", "call", "wake"].includes(action));
+    check(["join", "leave", "call", "view", "wake"].includes(action));
     if (action === "wake" && (state.due === null || state.due > at || state.due !== input.due ||
         state.generation !== input.generation || state.version !== input.version)) return { status: "stale" };
     check(state.status === "ready");
@@ -202,10 +208,14 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       storage.transactionSync(() => save(text, state, at));
       return { status: "left" };
     }
-    let payload;
+    if (action === "view")
+      check(m.protocol && online && actor.kind === "app" && input && typeof input === "object" &&
+        !Array.isArray(input) && Object.keys(input).length === 0);
+    let payload, view;
     if (action === "call") {
       check((actor.kind === "backend" || online) && positive(input.sequence) &&
         typeof input.payload === "string" && input.payload.length <= 1024 && bytes(input.payload) <= 1024);
+      if (m.protocol) check(acceptsCommand(m.protocol, input.payload));
       const client = sql("SELECT * FROM backend_world_callers WHERE backend=? AND shard=? AND actor=?",
         backend, shard, who)[0];
       payload = digest(new TextEncoder().encode(input.payload));
@@ -224,13 +234,13 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       check(state.waiting.sequence === input.sequence && state.waiting.payload === payload);
     }
     const target = state.waiting?.target ?? at;
-    const frozen = m.idle === "freeze" && !state.clients.length && !state.waiting;
+    const frozen = !!m.protocol || (m.idle === "freeze" && !state.clients.length && !state.waiting);
     const backlog = frozen ? 0 : Math.floor((target - state.through) / m.stepMs);
     const steps = Math.min(backlog, m.maxSteps);
     const through = frozen ? target : state.through + steps * m.stepMs;
     const catching = backlog > steps;
     const event = catching || action === "join" ? null : action === "wake" ?
-      { op: "interval", due: state.due } : { op: "input", payload: input.payload };
+      { op: "interval", due: state.due } : action === "view" ? { op: "view" } : { op: "input", payload: input.payload };
     if (steps || event) {
       const fence = pool.reservation(instance);
       if (fence.pending) return { status: "backpressure" };
@@ -241,6 +251,11 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       try {
         const result = await executor.run(m, { checkpoint: state.checkpoint, steps, through, event });
         check(result.receipt?.outcome === "complete" && result.receipt.partial === false);
+        if (action === "view") {
+          check(result.checkpoint === state.checkpoint && typeof result.view === "string" &&
+            result.view.length <= 32768 && bytes(result.view) <= 32768 && result.receipt.bandwidthBytes >= bytes(result.view));
+          view = result.view;
+        }
         state.checkpoint = checkpoint(result.checkpoint, m.maxStateBytes);
         pool.settle(instance, sequence, result.receipt);
         settled = true;
@@ -272,7 +287,8 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         VALUES(?,?,?,?,?,?)`, backend, shard, who, input.sequence, payload, state.turns);
       append(state, operation, at, actor?.artifact ?? m.schedule.review, actor?.link);
       save(text, state, at);
-      return { status: operation, turn: state.turns, remaining: backlog - steps, timer: timer(state) };
+      return { status: operation, turn: state.turns, remaining: backlog - steps, timer: timer(state),
+        ...(action === "view" && { view }) };
     });
     if (actor?.kind === "app" && !catching) {
       // A failed telemetry write must not cause a committed input to replay.

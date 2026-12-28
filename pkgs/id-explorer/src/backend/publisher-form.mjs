@@ -69,7 +69,9 @@ const line = (title, text) => {
   p.append(element("strong", title + " "), element("bdi", text));
   return p;
 };
-function privileges(area, { effects, pins, callers, interval }) {
+function privileges(area, { effects, pins, callers, interval, protocol }) {
+  if (protocol) area.append(line("Command protocol", protocol.name), line("Allowed commands", protocol.commands.join(", ")),
+    element("p", "Joined clients share one model and can read its view. Only commands advance the model."));
   area.append(element("h2", "Server access"), line("Requested access", effects.join(", ") || "None"));
   if (interval !== null) area.append(line("Unattended interval", interval + " ms"));
   for (const row of pins) area.append(line("Dependency " + row.id, row.sha256));
@@ -78,8 +80,9 @@ function privileges(area, { effects, pins, callers, interval }) {
 
 export function mountBackendSubmission(root, { host, project, signal }) {
   const { content, call, run, button } = panel(root, host, signal, "Submit a shared backend");
-  const { backend, route, artifact, clients, callers, stepMs, maxSteps, idle, intervalMs } = structuredClone(project);
-  const scope = { backend, route, abi: "id.backend/v1", artifact, clients, callers, stepMs, maxSteps, idle, intervalMs };
+  const { backend, route, artifact, clients, callers, stepMs, maxSteps, idle, intervalMs, protocol } = structuredClone(project);
+  const scope = { backend, route, abi: "id.backend/v1", artifact, clients, callers, stepMs, maxSteps, idle, intervalMs,
+    ...(protocol !== undefined && { protocol }) };
   return run(async () => {
     const disclosure = await call("describe", scope);
     content.append(line("Backend", backend), line("Server ABI", scope.abi), line("Artifact", artifact),
@@ -153,7 +156,7 @@ export function mountBackendDecision(root, { host, version, signal }) {
     for (const id of m.clients) content.append(line("Client", id));
     for (const [metric, amount] of Object.entries(m.budget)) content.append(line(metric, amount));
     privileges(content, { effects: m.effects, pins: m.origin.libraries, callers: m.callers,
-      interval: m.schedule?.intervalMs ?? null });
+      interval: m.schedule?.intervalMs ?? null, protocol: m.protocol });
     content.append(element("h2", "Source and rights"));
     for (const [key, label] of Object.entries({ source: "Source", sourceLicense: "Source license",
       license: "Build license", ownership: "Rights", whyWasm: "Direct Wasm", whyLicense: "License rationale",
