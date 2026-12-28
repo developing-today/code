@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRequire } from "node:module";
+import { worker } from "./launchpad-fixture.mjs";
 import { digest } from "../graph/pack.mjs";
 import { checkedGraphFile, observationStore, observeGraphFile, reviewObservations } from "../src/graph-provenance.mjs";
 import { releaseBindingEvidence } from "../src/named-release.mjs";
@@ -54,19 +54,15 @@ async function fixture(bucket = memory()) {
 }
 
 test("workerd R2 retains one upload, parallel pulls and a converging receipt across reader restart", async t => {
-  const require = createRequire(import.meta.url);
-  const { Miniflare } = createRequire(require.resolve("wrangler"))("miniflare");
-  const mf = new Miniflare({ modules: true, script: "export default { fetch() { return new Response(null); } };",
-    r2Buckets: ["PRIVATE"] });
-  t.after(() => mf.dispose());
-  const bucket = await mf.getR2Bucket("PRIVATE");
+  const mf = await worker(t);
+  const bucket = await mf.getR2Bucket("GRAPH_BLOBS");
   const { audit, write, subject, uploader, left, right } = await fixture(bucket);
   const upload = await write(uploader, "upload");
   const a = await write(left, "pull", [upload]);
   const b = await write(right, "pull", [upload]);
   const held = await write(left, "hold", [b, a]);
   const served = await write(right, "serve", [held]);
-  const reopened = observationStore(await mf.getR2Bucket("PRIVATE"), subject.scope);
+  const reopened = observationStore(await mf.getR2Bucket("GRAPH_BLOBS"), subject.scope);
   const result = await audit([served], reopened);
   assert.equal(result.status, "verified");
   assert.equal(result.observations.length, 5);
@@ -76,7 +72,7 @@ test("workerd R2 retains one upload, parallel pulls and a converging receipt acr
   assert.ok(result.observations.every(o => o.at > 0 && o.object === subject.object && o.hash === subject.hash));
   assert.equal(JSON.stringify(result).includes("private/source"), false);
   assert.equal(Object.hasOwn(result, "available"), false);
-  assert.equal((await bucket.list()).objects.length, 5);
+  assert.equal((await bucket.list({ prefix: "id-private/observations/" })).objects.length, 5);
   assert.equal(await observationStore(bucket, id("other")).load(upload), null);
 });
 
