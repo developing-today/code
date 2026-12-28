@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { digest } from "../graph/pack.mjs";
 import { signControl, verifyControl } from "../src/namespace-control-signatures.mjs";
-import { verifyActionReceipt } from "../src/namespace-registry.mjs";
+import { graphRecord, verifyActionReceipt } from "../src/namespace-registry.mjs";
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -74,6 +74,17 @@ async function fixture(t) {
             return Response.json({ freezes: authority.sql("SELECT COUNT(*) AS n FROM namespace_freeze")[0].n,
               count: authority.sql("SELECT COUNT(*) AS n FROM takedown_filings")[0].n });
           }
+          if (op === "immutable") {
+            const blocked = [];
+            for (const sql of ["UPDATE takedown_filings SET actor='other'", "DELETE FROM takedown_filings"]) {
+              try { authority.sql(sql); }
+              catch (error) {
+                if (!error.message.includes("immutable filing")) throw error;
+                blocked.push(sql.split(" ")[0]);
+              }
+            }
+            return Response.json(blocked);
+          }
           // Fault injection is confined to this test worker.
           const original = authority.attestAction;
           const change = () => {
@@ -97,8 +108,10 @@ async function fixture(t) {
             else if (op === "reports") return Response.json(await this.intake.reports(request, value.id, value.page));
             else if (op === "file") return Response.json(await this.intake.file(request, value));
             return Response.json({});
-          } catch { return Response.json({ refused: true }); }
-          finally { authority.attestAction = original; }
+          } catch (error) {
+            if (error.message !== "takedown-intake-refused") throw error;
+            return Response.json({ refused: true });
+          } finally { authority.attestAction = original; }
         }
       }
       export default {
@@ -160,6 +173,7 @@ test("workerd: four report types, one merged matter, immutable signatures, priva
     assert.deepEqual(await send(actor, "file", signed), saved);
     expected.set(saved.id, { actor, tier, signed });
   }
+  assert.deepEqual(await send(operator, "immutable"), ["UPDATE", "DELETE"]);
   await restart();
   assert.deepEqual(await send(a, "queue"), { refused: true });
   const queue = await send(operator, "queue");
@@ -181,6 +195,8 @@ test("workerd: four report types, one merged matter, immutable signatures, priva
     assert.deepEqual(row.signed, signed);
     assert.ok(await verifyControl(actor.keys.publicKey, row.signed));
     assert.ok(await verifyActionReceipt(row.receipt, actor.home));
+    assert.equal(row.receipt.event.action, graphRecord({ schema: "id.takedown.request/v1", signed }).id);
+    assert.equal(row.receipt.event.chain, graphRecord({ schema: "id.takedown.assessment/v1", review: row.review }).id);
     expected.delete(row.id);
   }
   assert.equal(expected.size, 0);
@@ -205,6 +221,7 @@ test("workerd: standing, exact typed targets, reasons, account keys and private 
   assert.deepEqual(await send(b, "file", signed), refused);
   assert.deepEqual(await send(a, "file", signed, null, "https://other.test"), refused);
   assert.deepEqual(await send(a, "file", { ...signed, signature: "00".repeat(64) }), refused);
+  assert.deepEqual(await send(a, "file", await submit({ ...a, keys: b.keys }, note(a, "T4"))), refused);
   const malformed = [
     note(a, "T0"), note(a, "T2", [object], { evidence: [] }),
     note(a, "T2", [object], { evidence: [{ kind: "first-publish", id: proof(77) }] }),
