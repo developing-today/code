@@ -2,10 +2,12 @@
 // entry file for one app. The host chooses every service pin,
 // dependency edge and privilege. Neither an HTTP route nor a deploy hook.
 import { descriptor, digest } from "../graph/pack.mjs";
+import { validPersonID } from "../src/linked-ids.mjs";
 import { readBoundedText } from "../src/bounded-body.mjs";
 import { admitRocBuild } from "../src/roc-build.mjs";
 import { firstListing, publishFirstRoc } from "./roc-first-publication.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
+import { inviteViewer, promotion, publisherScope } from "./roc-group.mjs";
 import { bindRocArchive } from "./roc-archive.mjs";
 import { buildOrReuseAuthorized } from "./roc-builder.mjs";
 
@@ -19,6 +21,7 @@ function requireUpload(ok, reason = "submission-denied") {
 function eligible(ctx, sha, revision, token) {
   const { catalog, listing, actor, profile: { app, publisher } } = ctx;
   try {
+    if (ctx.eligibility) ctx.eligibility.current();
     if (ctx.draft) catalog.checkDraft(actor, ctx.draft, token);
     else {
       if (!catalog.published(app, publisher, sha, revision)) return false;
@@ -122,16 +125,24 @@ function publishedArchive({ profile, storage, catalog, archives }, actor, file, 
 // executable listing. No request field can name a publisher, app, source
 // path, compiler, cache, signing key, capability or publication policy.
 export function submitRocEntry(request, host, runner) {
-  return intake(request, host, runner, false);
+  return intake(request, host, runner, "submission");
 }
 
 // Private host entry. No admission ticket, archive or publication handle
 // travels with the author preview. Keep the returned adapter server-side.
 export function previewRocEntry(request, host, runner) {
-  return intake(request, host, runner, true);
+  return intake(request, host, runner, "author");
 }
 
-async function intake(request, { origin, accounts, catalog, storage, profile, draft, bucket, archives }, runner, preview) {
+// Explicit sharing decision on the authenticated publisher host. Only
+// this mode can invite a viewer and it cannot return a promotion handle.
+export function shareRocEntry(request, host, runner, viewer) {
+  return intake(request, host, runner, "group", viewer);
+}
+
+async function intake(request, {
+  origin, accounts, catalog, storage, profile, draft, bucket, archives, group,
+}, runner, mode, viewer) {
   const url = new URL(request.url);
   const size = request.headers.get("content-length");
   requireUpload(url.protocol === "https:" && url.origin === origin &&
@@ -147,13 +158,16 @@ async function intake(request, { origin, accounts, catalog, storage, profile, dr
   requireUpload(session && session.id === session.root && /^[a-f0-9]{64}$/.test(session.sessionHash) &&
     session.expires > Date.now() && !request.signal.aborted);
   const actor = { id: session.id };
-  if (preview) requireUpload(draft && publisher === actor.id);
+  if (mode === "author") requireUpload(draft && publisher === actor.id);
+  if (mode === "group") requireUpload(draft && publisher !== actor.id && validPersonID(viewer) && viewer !== actor.id);
   if (draft !== undefined) catalog.checkDraft(actor, draft);
   const release = draft ?? catalog.one("SELECT name,sha256 FROM releases WHERE id=? AND namespace=?", app, publisher);
   requireUpload(release);
   const listing = draft ? firstListing(draft, app, publisher) : { namespace: publisher, name: release.name, shards: 1 };
   const revision = catalog.publicationRevision(app);
-  const identity = { catalog, listing, profile, actor, draft };
+  const eligibility = draft && publisher !== actor.id ?
+    await publisherScope(group, accounts, actor.id, listing.name) : null;
+  const identity = { catalog, listing, profile, actor, draft, eligibility };
   const current = token => !request.signal.aborted && eligible(identity, release.sha256, revision, token);
   async function check(token) {
     const live = await accounts.sessionInfo(request);
@@ -176,13 +190,27 @@ async function intake(request, { origin, accounts, catalog, storage, profile, dr
   const source = descriptor(file);
   const scope = scopeFor(profile, actor.id, source);
   profile.archive = bindRocArchive(archives, storage, { actor: actor.id, app, publisher, scope, source });
+  if (eligibility) {
+    const { namespace, account, era } = profile.archive.owner;
+    requireUpload(namespace === eligibility.namespace && account === eligibility.owner && era === eligibility.era);
+  }
   const ctx = { ...identity, bytes, file, source, scope };
   const result = await buildOrReuseAuthorized(source, scopedService(ctx, check, { deadline: session.expires }), runner);
   await check();
-  if (preview) {
+  if (mode !== "submission") {
     const { build, artifact, record } = result.packet;
     const { expires } = JSON.parse(record);
     const service = scopedService(ctx, check, { published: { build, artifact }, deadline: expires });
+    async function reopen() {
+      const { bytes, signature, ...fresh } = await admitRocBuild(source, service);
+      await check();
+      requireUpload(Date.now() < expires && fresh.record === record &&
+        fresh.build === build && fresh.artifact === artifact);
+      return { bytes, signature, record };
+    }
+    if (mode === "group") return inviteViewer({
+      origin, accounts, session, viewer, eligibility, packet: result.packet, reopen, checkPublisher: check,
+    });
     // Every read and status check needs the same live session as the
     // upload. The browser cannot select a build or renew the deadline.
     async function active(next) {
@@ -191,18 +219,13 @@ async function intake(request, { origin, accounts, catalog, storage, profile, dr
       const live = await accounts.sessionInfo(next);
       requireUpload(live && live.id === actor.id && live.root === actor.id &&
         live.sessionHash === session.sessionHash && live.expires === session.expires);
-      const packet = await admitRocBuild(source, service);
-      await check();
-      requireUpload(!next.signal.aborted && Date.now() < expires && packet.record === record &&
-        packet.build === build && packet.artifact === artifact);
+      const packet = await reopen();
+      requireUpload(!next.signal.aborted);
       return packet;
     }
     return Object.freeze({
       app, author: actor.id, build, expires,
-      async read(next) {
-        const { bytes, signature } = await active(next);
-        return { bytes, signature, record };
-      },
+      read: active,
       async current(next) {
         try { await active(next); return true; } catch { return false; }
       },
@@ -221,7 +244,8 @@ async function intake(request, { origin, accounts, catalog, storage, profile, dr
       requireUpload(JSON.parse(packet.record).expires > Date.now(), "publication-unavailable");
       return packet;
     };
-    candidate.publishFirst = () => publishFirstRoc(ctx, { origin, storage, bucket, recheck });
+    const beforeCommit = eligibility ? promotion(ctx, result.packet) : undefined;
+    candidate.publishFirst = () => publishFirstRoc(ctx, { origin, storage, bucket, recheck, beforeCommit });
   }
   return candidate;
 }

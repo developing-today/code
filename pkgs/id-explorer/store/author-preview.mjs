@@ -9,11 +9,17 @@ function check(ok) {
   if (!ok) throw Error("preview-unavailable");
 }
 
-export async function mountAuthorPreview(parent, {
+export function mountAuthorPreview(parent, options) {
+  return mountDraft(parent, options);
+}
+
+async function mountDraft(parent, {
   signal, reader, authority, pins, budget, observe, preview,
-}) {
+}, group) {
   const { app, author, build, expires, read, current } = preview;
-  check(!signal.aborted && parent.isConnected && reader === author && /^u-[0-9a-f]{64}$/.test(author) &&
+  const publisher = group ? group.publisher : author;
+  check(!signal.aborted && parent.isConnected && reader === (group ? group.viewer : author) &&
+    /^u-[0-9a-f]{64}$/.test(reader) &&
     Number.isSafeInteger(expires) && expires > Date.now() && expires <= Date.now() + 60_000);
   const session = new AbortController();
   const lifetime = AbortSignal.any([signal, session.signal]);
@@ -49,7 +55,8 @@ export async function mountAuthorPreview(parent, {
     };
     const admission = await admit({ record, signature }, host, lifetime);
     const claim = JSON.parse(record);
-    check(admission.publisher === author && admission.app === app && admission.expires === expires &&
+    check(admission.publisher === publisher && admission.app === app && admission.expires === expires &&
+      (!group || group.buildSha256 === admission.buildSha256) &&
       claim.route === "service-roc" && "content/raw-blake3-256." + claim.build === build &&
       await digest(bytes) === admission.buildSha256 && live());
 
@@ -73,8 +80,8 @@ export async function mountAuthorPreview(parent, {
       return element;
     };
     add("h2", "Private draft");
-    add("p", "Only you can preview this build. It is unpublished and scores do not count. " +
-      "No app permissions or hosted services are enabled.");
+    add("p", (group ? "You trusted this group for one build. " : "Only you can preview this build. ") +
+      "It is unpublished and scores do not count. No app permissions or hosted services are enabled.");
     add("p", "Preview ends at " + new Date(expires).toLocaleTimeString());
     add("p", "Build " + build).style.overflowWrap = "anywhere";
     add("p", "Wasm SHA-256 " + admission.buildSha256).style.overflowWrap = "anywhere";
@@ -84,4 +91,79 @@ export async function mountAuthorPreview(parent, {
     stop();
     throw Error("preview-unavailable");
   }
+}
+
+// Mount only on the intended viewer's private page. The adapter binds
+// authenticated requests to the invitation. Describing it releases no
+// executable bytes. Only a deliberate activation can request trust.
+export async function mountGroupPreview(parent, options) {
+  const { signal, reader, invitation } = options;
+  const row = Object.freeze({ ...await invitation.describe(signal) });
+  check(!signal.aborted && parent.isConnected && row.viewer === reader &&
+    /^g-[a-z0-9][a-z0-9-]{0,62}$/.test(row.publisher) && typeof row.group === "string" &&
+    row.group.startsWith("group:") && typeof row.id === "string" && row.id.length > 0 &&
+    Number.isSafeInteger(row.expires) && row.expires > Date.now() && row.expires <= Date.now() + 60_000);
+  const doc = parent.ownerDocument;
+  const panel = doc.createElement("section");
+  panel.setAttribute("aria-label", "Group invitation");
+  parent.append(panel);
+  const add = (tag, text) => {
+    const el = doc.createElement(tag);
+    el.textContent = text;
+    el.style.overflowWrap = "anywhere";
+    panel.append(el);
+    return el;
+  };
+  add("h2", "Preview from " + row.publisher);
+  add("p", "Group identity " + row.group);
+  add("p", row.namespace + "/" + row.path);
+  add("p", "Build " + row.build);
+  add("p", "Trust lasts until " + new Date(row.expires).toLocaleTimeString() +
+    ". It grants no app permissions, group membership, hosting or release approval.");
+  const accept = add("button", row.trusted ? "Open trusted draft" : "Trust this group for this draft");
+  const revoke = add("button", "Revoke preview trust");
+  accept.type = revoke.type = "button";
+  const status = add("p", row.trusted ? "Trusted for this draft." : "Awaiting your decision.");
+  status.setAttribute("role", "status");
+  const slot = add("div", "");
+  const session = new AbortController();
+  const lifetime = AbortSignal.any([signal, session.signal]);
+  const close = () => session.abort();
+  const timer = setTimeout(close, row.expires - Date.now());
+  lifetime.addEventListener("abort", () => {
+    clearTimeout(timer);
+    panel.remove();
+  }, { once: true });
+  doc.defaultView.addEventListener("pagehide", close, { once: true, signal: lifetime });
+  let stopped = false;
+  let stop;
+  revoke.addEventListener("click", async event => {
+    if (!event.isTrusted || revoke.disabled || !panel.isConnected) return;
+    stopped = accept.disabled = revoke.disabled = true;
+    stop?.();
+    slot.replaceChildren();
+    try {
+      await invitation.revoke(row.id, lifetime);
+      status.textContent = "Trust revoked.";
+    } catch {
+      revoke.disabled = false;
+      status.textContent = "Draft closed. Retry to confirm revocation.";
+    }
+  }, { signal: lifetime });
+  accept.addEventListener("click", async event => {
+    if (!event.isTrusted || stopped || accept.disabled || !panel.isConnected) return;
+    accept.disabled = true;
+    try {
+      if (!row.trusted) await invitation.trust(row.id, lifetime);
+      if (stopped || lifetime.aborted) return;
+      status.textContent = "Trusted for this draft.";
+      stop = await mountDraft(slot, { ...options, signal: lifetime, preview: {
+        ...row, read: invitation.read, current: invitation.current,
+      } }, row);
+      if (stopped) stop();
+    } catch {
+      if (!stopped) status.textContent = "This draft is unavailable.";
+    }
+  }, { signal: lifetime });
+  return close;
 }
