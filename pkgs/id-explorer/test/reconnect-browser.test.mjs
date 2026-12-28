@@ -59,6 +59,7 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     const staged = await page.evaluate(async ()=>{
       await client.stage("edit-1","private-progress");
       const pending = await client.pending();
+      const registrationRequested = !!client.state.registration && await client.state.registration.then(()=>true);
       const other = await device(different,"observer");
       const wrongKey = await other.pending().then(()=>false,()=>true);
       other.close();
@@ -78,7 +79,7 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
       return { count:pending.length, wrongKey, switched, encrypted:rows.length>=3 &&
         rows.every(row=>row.data instanceof ArrayBuffer && row.iv.length===12) &&
         !/private-progress|browser-private-user|edit-1/.test(JSON.stringify(rows)),
-        tag:client.state.client.tag, registrationRequested:client.state.tags.length>0 };
+        tag:client.state.client.tag, registrationRequested };
     });
     const { tag,...checks } = staged;
     assert.deepEqual(checks,{ count:1,wrongKey:true,switched:true,encrypted:true,registrationRequested:true });

@@ -43,7 +43,6 @@ function session(host) {
       let after = 0;
       for (;;) {
         if (paused()) return finish("paused");
-        if (online()!==true) return finish("offline");
         const rows = await checkpoints.pending(owner,policy,after);
         if (paused()) return finish("paused");
         check(Array.isArray(rows) && rows.length<=16,"checkpoint");
@@ -82,10 +81,13 @@ export function startReconnect(host, target=globalThis) {
   const { tag, context, drain, allowed } = session(host);
   const closed = new AbortController();
   const lifetime = AbortSignal.any([closed.signal,host.signal].filter(Boolean));
-  let retry, running, attempt, requested = false, delay = 500;
+  let retry, running, attempt, registration, requested = false, delay = 500;
   function background() {
-    if (!allowed() || lifetime.aborted) return;
-    try { Promise.resolve(host.background?.register(tag)).catch(()=>{}); } catch {}
+    if (!allowed() || lifetime.aborted || !host.background || registration) return;
+    try {
+      registration = Promise.resolve(host.background.register(tag)).catch(()=>{})
+        .finally(()=>{ registration = undefined; });
+    } catch {}
   }
   function pause() {
     requested = false;

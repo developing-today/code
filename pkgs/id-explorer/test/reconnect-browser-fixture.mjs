@@ -10,7 +10,7 @@ const owner = "browser-private-user", policy = "account-history";
 export const newKey = ()=>crypto.subtle.generateKey({ name:"AES-GCM",length:256 },false,["encrypt","decrypt"]);
 
 export async function device(key,actor) {
-  const state = { account:owner, events:[], tags:[] };
+  const state = { account:owner, events:[] };
   const access = { owner, policy, key, account:()=>state.account,
     authorize:()=>state.account===owner, report:()=>{ throw Error("unexpected quarantine"); } };
   const { store,checkpoints,close } = await browserReconnect(access);
@@ -23,7 +23,10 @@ export async function device(key,actor) {
         for (const client of windows) client.postMessage({ type:"drained",status:state.events.at(-1) });
       }
     },
-    background:{ register:tag=>state.tags.push(tag) },
+    background:actor==="foreground" ? { register(tag) {
+      state.registration = window.registration.sync.register(tag);
+      return state.registration;
+    } } : undefined,
     observe:status=>{
       state.events.push(status);
       // Simulate the foreground disappearing after the server committed

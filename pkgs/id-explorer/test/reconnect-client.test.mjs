@@ -86,7 +86,8 @@ test("the initial pass and online wake need no extra opt-in, a disabled session 
   state.online = false;
   const client = startReconnect(host,target);
   t.after(client.close);
-  assert.equal((await client.started).state,"offline");
+  assert.equal((await client.started).state,"idle");
+  assert.deepEqual(tags,[]);
   await client.queue("offline",await intent("one"));
   assert.equal(pending().length,1);
   assert.ok(tags.length && tags.every(tag=>tag===client.tag && !tag.includes(host.owner)));

@@ -33,7 +33,11 @@ export async function browserReconnect({ owner, policy, account, signal, key }, 
     request.onerror = ()=>reject(request.error);
     request.onsuccess = ()=>resolve(request.result);
   });
-  function close() { closed = true; db.close(); }
+  function close() {
+    signal?.removeEventListener("abort",close);
+    closed = true;
+    db.close();
+  }
   db.onversionchange = close;
   try { active(); } catch (error) { close(); throw error; }
   signal?.addEventListener("abort",close,{ once:true });
