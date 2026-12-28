@@ -5,6 +5,10 @@ import { observationStore, observeGraphFile } from "../src/graph-provenance.mjs"
 import { closureArchive, stageClosure, verifyClosure } from "../src/public-closure.mjs";
 import { encode, file, key, setup, owner, sha } from "./release-fixture.mjs";
 import { prepareBootRelease } from "../src/release-boot.mjs";
+import { publishedAppSearch } from "../src/release-search.mjs";
+import { NamespaceAuthority } from "../src/namespace-registry.mjs";
+import { NamespaceSignals } from "../src/namespace-signals.mjs";
+import { RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { worker } from "./launchpad-fixture.mjs";
 
 const hash = name => digest(encode(name));
@@ -209,4 +213,54 @@ test("the pinned boot plan, exact wire bytes and all members survive a verified 
   assert.equal(await f.host.verifier.read(f.source.id), null);
   f.rows.get(spec.id).dependencies = [wire.id, f.wasm.id];
   await assert.rejects(verifyClosure(release, evidence.id, f.host), /closure-boot/);
+});
+
+async function publicationIndex(t) {
+  const f = await scenario(t);
+  f.plan.purpose = "publish";
+  const { id } = await f.stage();
+  const authority = new NamespaceAuthority(f.db);
+  const { namespace, name } = f.query;
+  const scope = { current: true, online: true };
+  const trust = {
+    index: () => [{ namespace, path: name, binding: f.pin.binding }],
+    policy: () => hash("ranking"),
+    weights: () => ({ version: hash("v1"), values: Object.fromEntries(RANK_SIGNALS.map(k => [k, 1])) }),
+    exists: target => f.graph.has(target), ceiling: () => "public",
+    normalize: raw => ({ raw, normalized: raw, skeleton: raw }),
+    eligible: ns => ns === namespace,
+    social: () => { scope.onScore?.(); return {}; },
+    evidence: () => assert.fail("executable lookup may not fall back"),
+  };
+  trust.signals = new NamespaceSignals(authority, trust);
+  const search = publishedAppSearch(authority, trust, () => scope.online && {
+    release: f.release, host: f.host, id, permitted: (base, actor) => scope.current && actor === owner &&
+      base.policy === hash("ranking") && base.binding === f.pin.binding,
+  });
+  const resolve = (actor = owner, query = {}, options) => search.resolve({ name, kind: "app", ...query }, actor, options);
+  return { ...f, scope, resolve };
+}
+
+test("typed search ranks a verified executable without exposing the scoped receipts", async t => {
+  const f = await publicationIndex(t);
+  f.host.obtain = () => assert.fail("unavailable peer");
+  const answer = await f.resolve();
+  assert.equal(answer.winner.target, f.manifest.id);
+  assert.equal(answer.winner.binding, f.pin.binding);
+  assert.equal(JSON.stringify(answer).includes(f.rows.get(f.wasm.id).upload), false);
+  assert.equal((await f.resolve(owner, { namespace: f.query.namespace }, { pin: f.pin })).winner.target, f.manifest.id);
+  assert.equal((await f.resolve(owner, { kind: "text" })).winner, null);
+  assert.equal((await f.resolve("u-" + "a".repeat(64))).winner, null);
+  f.scope.online = false;
+  assert.equal((await f.resolve()).winner, null);
+});
+
+test("retraction and access changes invalidate app ranking, including while social signals are scored", async t => {
+  const f = await publicationIndex(t);
+  f.rows.get(f.shared.id).state = "retracted";
+  await assert.rejects(f.resolve(), /closure-retracted/);
+  f.rows.get(f.shared.id).state = "active";
+  f.scope.onScore = () => { f.scope.current = false; };
+  await assert.rejects(f.resolve(), { code: "stale" });
+  assert.equal((await f.resolve()).winner, null);
 });
