@@ -573,7 +573,23 @@ snapshot_base = |m| if m.days == 0 { "" } else {
 }
 
 restore_base : Str -> Model
-restore_base = |text| if Str.starts_with(text, "power ") { update(init(0), 1, text) } else { init(0) }
+restore_base = |text| {
+    initial = init(0)
+    if !Str.starts_with(text, "power ") {
+        initial
+    } else {
+        # A persisted base is one calculation, not an interactive command.
+        # Use the same bounded parser and errors, then only the calculator.
+        # Keeping game and workspace dispatch out of this second entry point
+        # lets the pinned Wasm optimizer avoid cloning that entire path.
+        match Commands.read(text, 160) {
+            Submit(words) => apply_calc(initial, words)
+            TooLong => Commands.fail(initial, "Use at most 160 UTF-8 bytes. Enter help for an example.")
+            Multiline => Commands.fail(initial, Commands.multiline_message)
+            _ => initial
+        }
+    }
+}
 
 
 ## --- Challenge campaign (lane UA tranche CX; lane ZI tranche IE) -----
@@ -1140,6 +1156,9 @@ restore = |text| {
 ## Oracles: round the whole period once, including half-cent and tiny loads.
 expect lines(example(init(0))) == ["Cost: $29.70", "Energy: 180.000 kWh", "Daily use: 6.000 kWh"]
 expect lines(restore("power 500 1 1 1")) == ["Cost: $0.01", "Energy: 0.500 kWh", "Daily use: 0.500 kWh"]
+expect restore_base("power bad") == update(init(0), 1, "power bad")
+expect restore_base("power 1 2 3 4\nchallenge") == update(init(0), 1, "power 1 2 3 4\nchallenge")
+expect restore_base("challenge") == init(0)
 expect lines(restore("power 500 1 2 1")) == ["Cost: $0.01", "Energy: 1.000 kWh", "Daily use: 0.500 kWh"]
 expect lines(restore("power 0.1 0.01 1 0")) == ["Cost: $0.00", "Energy: under 0.001 kWh", "Daily use: under 0.001 kWh"]
 expect lines(restore("power 100 0 366 12")) == ["Cost: $0.00", "Energy: 0.000 kWh", "Daily use: 0.000 kWh"]
