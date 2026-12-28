@@ -194,7 +194,7 @@ proptest! {
             prop_assert!(false, "open for append failed");
             return Ok(());
         };
-        prop_assert!(f.write_all(b"{\"op\":\"queued\",\"target\":\"partial").is_ok());
+        prop_assert!(f.write_all(b"{\"op\":\"queued\",\"target\":\"partial").is_ok(), "partial write should succeed");
         drop(f);
 
         let Ok(reopened) = Outbox::open(&path) else {
