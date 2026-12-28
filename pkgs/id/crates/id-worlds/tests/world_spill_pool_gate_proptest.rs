@@ -253,7 +253,7 @@ proptest! {
         prop_assert_eq!(exec.entries().len(), 2);
         prop_assert_eq!(exec.successor(), "peer-exact-healthy-high");
         prop_assert_eq!(exec.grant_epoch(), 4);
-        prop_assert_eq!(exec.intermediate_lease().holder, None);
+        prop_assert_eq!(exec.intermediate_lease().holder.clone(), None);
         prop_assert_eq!(
             exec.resulting_lease().holder.as_deref(),
             Some("peer-exact-healthy-high")
@@ -319,7 +319,7 @@ proptest! {
             prop_assert!(decision.denial_reasons().is_empty());
             prop_assert!(dispatch_res.is_ok());
             prop_assert_eq!(sent_count.get(), 1);
-            prop_assert_eq!(captured, payload);
+            prop_assert_eq!(captured, payload.clone());
         } else {
             prop_assert!(decision.is_deny());
             prop_assert!(decision.has_replay_pending());
@@ -330,8 +330,8 @@ proptest! {
             let reasons = dispatch_res.unwrap_err();
             prop_assert_eq!(reasons.len(), 1);
             prop_assert_eq!(
-                reasons[0],
-                SpillDeny::ReplayPending {
+                &reasons[0],
+                &SpillDeny::ReplayPending {
                     replayed_position: replayed_pos,
                     required_position: grant_pos,
                 }
