@@ -135,7 +135,7 @@ proptest! {
             prop_assert_eq!(&rec.signed_bytes, bytes);
             prop_assert_eq!(rec.admission_evidence.policy_version, 7);
             if !*is_key_a || until1.is_some_and(|u| *admitted_at >= u) {
-                prop_assert_eq!(rec.status, RecordStatus::Accepted);
+                prop_assert_eq!(&rec.status, &RecordStatus::Accepted);
                 prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Valid);
             } else if *admitted_at >= from1 {
                 prop_assert!(matches!(rec.status, RecordStatus::Quarantined { .. }), "expected RecordStatus::Quarantined");
