@@ -26,7 +26,7 @@ export const submit = (actor, data, overrides) => signControl(actor.keys.private
   at: Date.now(), nonce: crypto.randomUUID(), operation: "request-takedown", data, ...overrides,
 });
 
-export async function fixture(t, { circles = false } = {}) {
+export async function fixture(t, { circles = false, outlet, channel } = {}) {
   const admin = await pair();
   const operator = "u-" + Buffer.from(await crypto.subtle.exportKey("raw", admin.publicKey)).toString("hex");
   const { outputFiles } = await build({
@@ -46,7 +46,7 @@ export async function fixture(t, { circles = false } = {}) {
       let offset = 0;
       Date.now = () => wall() + offset;
       export class CatalogFixture {
-        constructor(state) {
+        constructor(state, env) {
           this.accounts = new PublisherAccounts(state.storage);
           this.storage = state.storage;
           const activity = {
@@ -81,6 +81,12 @@ export async function fixture(t, { circles = false } = {}) {
             canReadReview: (actor, ref) => ref !== this.revoked,
             goodStanding: () => !this.badStanding,
             takedownPeer: home => home === this.peer,
+            peerChannel: (home, actor) => env.OUTBOX && home === this.peer && actor === "${operator}" && {
+              origin: "https://delivery.test", current: () => home === this.peer && !this.demoted,
+              dispatch: request => env.OUTBOX.fetch(request),
+            },
+            peerSession: request => env.CHANNEL && request.headers.get("x-fixture-channel") === env.CHANNEL &&
+              { home: this.peer, current: () => !!this.peer },
             membership: (group, actor, operation, ref, era) =>
               operation === "counter-takedown" && ref === era && this.represent?.actor === actor &&
               this.represent.group === group && this.represent.ref === ref ? proof(60) : null,
@@ -114,6 +120,7 @@ export async function fixture(t, { circles = false } = {}) {
         }
         async fetch(request) {
           const path = new URL(request.url).pathname;
+          if (path === "/private/takedowns/notices") return this.intake.receivePeerDelivery(request);
           if (path === "/try/store/auth") return this.accounts.handle(request);
           if (path === "/fixture/circles" && this.circles) {
             const index = this.circles.indexPost(this.intake.notifications);
@@ -231,6 +238,7 @@ export async function fixture(t, { circles = false } = {}) {
             else if (op === "moderate") return Response.json(await this.intake.moderate(request, value));
             else if (op === "logReview") return Response.json(await this.intake.logReview(request, value));
             else if (op === "peer") this.peer = value;
+            else if (op === "deliverPeerNotice") return Response.json(await this.intake.deliverPeerNotice(request, value));
             else if (op === "peerNotice") return Response.json(await this.intake.peerNotice(request, value));
             else if (op === "receivePeerNotice") return Response.json(await this.intake.receivePeerNotice(value));
             else if (op === "peerNotices") return Response.json(await this.intake.peerNotices(request, value));
@@ -295,8 +303,10 @@ export async function fixture(t, { circles = false } = {}) {
   });
   async function restart() {
     await runtime?.dispose();
-    const options = { cf: {}, resourcePersistencePath: path, isolatedResourcePersistencePath: path,
+    const options = { cf: {}, ...(channel && { https: true, host: "127.0.0.1" }), resourcePersistencePath: path, isolatedResourcePersistencePath: path,
       durableObjectsPersist: path, workers: [{
+        ...(channel && { bindings: { CHANNEL: channel } }),
+        ...(outlet && { serviceBindings: { OUTBOX: outlet } }),
         name: "intake-fixture", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
         modules: [{ type: "ESModule", path: "catalog.mjs", contents: outputFiles[0].text }],
         durableObjects: { STORE: { className: "CatalogFixture", useSQLite: true } },
@@ -373,5 +383,5 @@ export async function fixture(t, { circles = false } = {}) {
     return response.json();
   }
   await restart();
-  return { send, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
+  return { endpoint: async () => (await runtime.ready).origin, send, restart, login, signInFrom, pairFrom, people, form, circle, operator: await login(admin), a: await login(await pair()), b: await login(await pair()) };
 }

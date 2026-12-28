@@ -4,6 +4,7 @@
 import { accountReportRows, appendAccountReport, assessAccountReport, relatedAccountReports,
   validateAccountReport } from "./account-reports.mjs";
 import { validateTakedownRequest } from "./takedown-request.mjs";
+import { deliverPeerNotice, receivePeerDelivery } from "./takedown-delivery.mjs";
 import { initializePeerNotices, issuePeerNotice, peerNotices, retainPeerNotice } from "./takedown-peers.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
@@ -343,6 +344,21 @@ export class TakedownIntake {
   async peerNotice(request, provenance) {
     const session = await this.#authenticated(request);
     return issuePeerNotice(this.#authority, this.#trust, provenance, () => this.#operator(session));
+  }
+
+  async deliverPeerNotice(request, input) {
+    const { home, provenance } = input;
+    check(Object.keys(input).sort().join() === "home,provenance" && hex(home) && graph(provenance));
+    const session = await this.#authenticated(request);
+    return deliverPeerNotice(this.#authority, this.#trust, home, provenance, request.signal, () => {
+      this.#operator(session);
+      check(session.id === session.root);
+      return session.id;
+    });
+  }
+
+  receivePeerDelivery(request) {
+    return receivePeerDelivery(this.#authority, this.#trust, request);
   }
 
   // The private host supplies a bounded packet from an independent home.
