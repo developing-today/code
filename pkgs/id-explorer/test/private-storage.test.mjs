@@ -1,3 +1,4 @@
+import { chunkFixture } from "./chunk-storage-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
@@ -158,4 +159,41 @@ test("oracle: group owners share one allowance, signing a transfer changes attri
   await b.call("account", group, 403);
   await b.call("namespace", namespace, 403);
   assert.throws(() => b.data.drop(namespace, item(50).object));
+});
+
+test("private chunks stop on cookie withdrawal and settle an aborted transport without a second pull", async t => {
+  const f = await storageFixture(t), alice = await session(f), other = await session(f);
+  const { id, file, parts } = await chunkFixture(290000);
+  const { namespace, data, call, request } = alice;
+  const writer = new AbortController();
+  const upload = await f.host.bind(request(null, {}, writer.signal));
+  const arrived = Promise.withResolvers(), resume = Promise.withResolvers();
+  const stalled = upload.storeChunks(namespace, id, file, (async function* () {
+    yield* parts();
+    arrived.resolve();
+    await resume.promise;
+  })());
+  await arrived.promise;
+  try {
+    writer.abort();
+    await data.storeChunks(namespace, id, file, parts());
+  } finally { resume.resolve(); }
+  await assert.rejects(stalled);
+  await assert.rejects(other.data.readChunks(namespace, id).next());
+  const controller = new AbortController();
+  const connection = await f.open().bind(request(null, {}, controller.signal));
+  const download = connection.readChunks(namespace, id);
+  const delivered = (await download.next()).value.length;
+  controller.abort();
+  const report = await call("namespace", namespace);
+  assert.equal(report.usage.storedBytes, file.size);
+  assert.equal(report.usage.egressBytes, delivered);
+  assert.equal(report.rate.uploads, 2);
+  await assert.rejects(download.next());
+  const remaining = data.readChunks(namespace, id);
+  const extra = (await remaining.next()).value.length;
+  alice.remove();
+  await assert.rejects(remaining.next());
+  const history = f.meter(namespace, alice.id).report().series.storage;
+  assert.equal(history.reduce((sum, entry) => sum + entry.egressBytes, 0), delivered + extra);
 });
