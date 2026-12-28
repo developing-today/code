@@ -155,12 +155,17 @@ async function exercise() {
         { id, command },
       );
     } catch (error) {
-      const entries = await page.evaluate(() => Object.entries(localStorage)
-        .filter(([key]) => key.startsWith("id-activity/v1/"))
-        .map(([key, text]) => ({ key, text: text.slice(0, 2000) })));
-      console.log("TOOL_ACTIVITY_DEBUG", JSON.stringify(entries));
-      console.log("TOOL_RECORD_DEBUG", JSON.stringify(await records()));
-      throw error;
+      // Inspect the actual restored form without dumping local storage.
+      if (published && id === "subnet-cidr" && command === "cidr 192.0.2.129/26") {
+        await page.reload();
+        await page.waitForSelector('body[data-state="ready"]');
+        await checkedRevision();
+        const field = await page.getByLabel("Address and prefix").inputValue();
+        const sameNetwork = (await records()).lines.includes("Network: 192.0.2.128/26");
+        assert.deepEqual({ field, sameNetwork }, { field: "192.0.2.129/26", sameNetwork: true },
+          "Published subnet form and restored result disagree on " + published);
+      }
+      throw new Error(id + " did not save its submitted tool command", { cause: error });
     }
   };
 
@@ -272,9 +277,9 @@ async function exercise() {
     if (published) {
       assert.deepEqual(seen, new Set(pins.keys()));
       await checkedRevision();
-      console.log("Verified player, forms and all three published modules on", published);
     }
     assert.deepEqual(errors, []);
+    if (published) console.log("Verified player, forms and all three published modules on", published);
     console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code/ohms-led-divider · inputs, modes, results, reset and invalid input");
   } finally {
     await page.close();
