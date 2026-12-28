@@ -121,11 +121,14 @@ test("history rejects another reader, an unpinned name, a substitute archive or 
   await assert.rejects(replay(), unavailable);
   files.get(dep).allowed = true;
   const readDemo = history.readDemo;
-  history.readDemo = id => {
-    trusted.profile.status = () => "revoked";
-    return readDemo(id);
-  };
+  let active = true;
+  trusted.profile.status = () => active ? "active" : "revoked";
+  history.readDemo = id => { active = false; return readDemo(id); };
   await assert.rejects(replay(), unavailable);
+  active = true;
+  history.readDemo = id => { trusted.profile.status = () => "active"; return readDemo(id); };
+  await assert.rejects(replay(), unavailable);
+  history.readDemo = readDemo;
   await logout();
   await assert.rejects(replay(), unavailable);
   assert.equal(workers, 0);

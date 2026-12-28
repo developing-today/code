@@ -6,7 +6,8 @@ import { TakedownPolicy } from "../src/takedown-policy.mjs";
 import { authenticate, requireReview, rowFor } from "./roc-review-ledger.mjs";
 
 export async function watchRocHistory(request, host, { id, demo }) {
-  const { accounts, catalog, history, runtime } = host;
+  const { accounts, catalog, history, runtime, profile } = host;
+  const { status, authorizeEntry, authorizedFile } = profile;
   const session = await authenticate(host, request);
   const row = rowFor(host, id);
   const record = JSON.parse(row.record);
@@ -39,7 +40,9 @@ export async function watchRocHistory(request, host, { id, demo }) {
   function live() {
     const old = decision();
     requireReview(!signal.aborted && host.runtime === runtime && host.history === history &&
-      host.catalog === catalog && host.accounts === accounts && !old?.suspended && old?.decision === baseline &&
+      host.profile === profile && profile.status === status && profile.authorizeEntry === authorizeEntry &&
+      profile.authorizedFile === authorizedFile && host.catalog === catalog && host.accounts === accounts &&
+      !old?.suspended && old?.decision === baseline &&
       catalog.published(app, publisher, current, revision) && rowFor(host, id).state === "superseded" &&
       names.current({ ...query, binding, target: manifest }) && delivery.current() &&
       record.libraries.every(pin => runtime.pins?.get(pin.id) === pin.sha256));
