@@ -34,8 +34,11 @@ warns that the next gate is already behind you. Refused commands — invalid,
 wrong-phase or while paused — set a `NOTICE:` line and leave the flight
 untouched instead of failing silently.
 
-Score: 100 per gate plus up to 49 progress points toward the next gate,
-plus 100 and 50 per unused pulse when you clear the last gate. The best
+Each cleared gate earns 100 points, plus up to 49 toward the next gate.
+While a gate remains, progress is 49 times the probe’s current horizontal
+position divided by the next gate’s horizontal position, rounded down and
+clamped to 0–49. A crash or loss keeps that progress. Clearing the last
+gate replaces progress with 100 points plus 50 per unused pulse. The best
 possible score is 650 at level 1 (600 at level 2, 550 from level 3).
 Terminal flights are graded S-F: S is a perfect score inside par
 (60/80/85/100 ticks by course), each 50 below the maximum drops a band
