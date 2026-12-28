@@ -1,3 +1,10 @@
+//! ABI drift-audit note: pure-Rust integration test exercising
+//! `pkgs/id/crates/id-core/src/tuple.rs` with zero FFI exports or host shims.
+//! The authoritative Roc/WASM host ABI contracts live in
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc` (Refs #20792, Refs #20785).
+//!
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::tuple::{TupleEncoder, TupleValue, decode};
