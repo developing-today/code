@@ -52,6 +52,8 @@ done
 mkdir -p "$TMP/pkgs/id/crates/id-android-remote"
 cp -r "$REPO/pkgs/id/android" "$TMP/pkgs/id/android"
 cp -r "$REPO/pkgs/id/crates/id-android-remote/src" "$TMP/pkgs/id/crates/id-android-remote/src"
+mkdir -p "$TMP/pkgs/id/contract"
+cp "$REPO/pkgs/id/contract/iroh-relay-ping-hosts.v1.json" "$TMP/pkgs/id/contract/"
 rm -rf "$TMP/pkgs/id/android/evidence"
 SHELL_CHECK="$TMP/pkgs/id/android/check-android-shell.sh"
 MANIFEST="$TMP/pkgs/id/android/app/src/main/AndroidManifest.xml"
