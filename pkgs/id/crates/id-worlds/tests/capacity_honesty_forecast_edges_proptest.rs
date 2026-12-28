@@ -340,7 +340,7 @@ proptest! {
         prop_assert_eq!(m.remaining, 0);
         prop_assert_eq!(m.level, CapacityLevel::AtCap);
         prop_assert_eq!(m.eta_secs, Some(0));
-        prop_assert_eq!(m.reasons, vec![LevelReason::AtCap]);
+        prop_assert_eq!(m.reasons.clone(), vec![LevelReason::AtCap]);
     }
 }
 
