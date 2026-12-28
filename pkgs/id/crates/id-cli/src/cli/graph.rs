@@ -326,6 +326,9 @@ pub struct FetchArgs {
     /// Expected Iroh ID of the sender.
     #[arg(long)]
     pub from: String,
+    /// Require an independently selected reference inventory before connecting.
+    #[arg(long)]
+    pub expect_pin: Option<String>,
     /// Cap requested source bytes (default 64 MiB).
     #[arg(long, default_value_t = 67108864)]
     pub max_bytes: u64,
