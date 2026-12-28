@@ -302,7 +302,7 @@ export async function manageBoot(options, plan, load) {
       await checkBundleSet(plan.rows,config);
       current();
       notify(summary.state);
-      inspections.set(summary,{ ctx, entry, verified });
+      inspections.set(summary,{ ctx, entry, verified, pin, id:options.id });
       return Object.freeze(summary);
     }
     if (status === "stale" || options.offline === true) check(!missing,"missing");
@@ -356,29 +356,52 @@ export async function manageBoot(options, plan, load) {
 
 // The opaque inspected values bind the exact scopes, sizes and verified
 // holdings. Simulate all pins together before transferring the first body.
+// Each release remains bounded to its own minimum closure. The host
+// separately bounds how many exact releases its selection can contain.
 export async function previewBootPins(cache, summaries) {
+  return previewBootSet(cache,[summaries]);
+}
+
+export async function previewBootSet(cache, groups) {
   const ctx = contexts.get(cache);
-  check(ctx && Array.isArray(summaries) && summaries.length && summaries.length <= 64,"cache-scope");
-  const entries = [], held = new Set();
+  check(ctx && Array.isArray(groups) && groups.length,"cache-scope");
+  ctx.active();
+  const entries = [], held = new Set(), sizes = new Map();
   const { settings, version } = ctx.policy();
-  for (const summary of summaries) {
-    const proof = inspections.get(summary);
-    check(proof?.ctx === ctx && proof.entry.version === version,"cache-scope");
-    entries.push({ ...proof.entry, pinned:true });
-    for (const key of proof.verified) held.add(key);
+  let pinConflict = false;
+  for (const summaries of groups) {
+    check(Array.isArray(summaries) && summaries.length && summaries.length<=64,"cache-scope");
+    for (const summary of summaries) {
+      const proof = inspections.get(summary);
+      check(proof?.ctx===ctx && proof.entry.version===version,"cache-scope");
+      entries.push(proof);
+      for (const [key,size] of proof.entry.items) {
+        check(!sizes.has(key) || sizes.get(key)===size,"cache-scope");
+        sizes.set(key,size);
+      }
+      for (const key of proof.verified) held.add(key);
+      if (summary.pinConflict || ((!summary.attached || summary.missing) &&
+          (!settings.pin || ctx.host.allowPin?.(proof.id)!==true))) pinConflict = true;
+    }
   }
   return ctx.run(async () => {
     let rows = await ctx.inventory(), quotaConflict = false;
     try {
-      for (const entry of entries) rows = reserve(rows,entry,settings,ctx.deviceBytes);
+      for (const { entry,pin } of entries) {
+        const prior = rows.find(row=>row.id===entry.id);
+        const pins = [...new Set([...attachments(prior),pin])];
+        rows = reserve(rows,{ ...entry,pinned:true,pins },settings,ctx.deviceBytes);
+      }
     } catch (error) {
-      if (error.code !== "cache-quota") throw error;
+      if (error.code!=="cache-quota") throw error;
       quotaConflict = true;
     }
     let missingBytes = 0;
-    for (const [key,size] of files(entries)) if (!held.has(key)) missingBytes+=size;
+    for (const [key,size] of sizes) if (!held.has(key)) missingBytes+=size;
     ctx.active();
-    return { requiredBytes:total(entries), missingBytes, quotaConflict, policyVersion:version };
+    check(ctx.policy().version===version,"version");
+    return { requiredBytes:total(entries.map(proof=>proof.entry)), missingBytes,
+      quotaConflict, policyVersion:version, pinConflict, metadataConflict:encode(rows).length>indexBudget };
   });
 }
 

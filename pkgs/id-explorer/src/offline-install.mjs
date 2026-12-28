@@ -2,7 +2,7 @@
 // The host independently certifies the complete minimum dependency list.
 // Observing the first boot is never evidence that this list is complete.
 import { loadBootPack } from "../graph/boot.mjs";
-import { assertBootCacheAccess, forgetBootInstall, lastBootInstall, previewBootPins } from "../graph/boot-cache.mjs";
+import { assertBootCacheAccess, forgetBootInstall, lastBootInstall, previewBootPins, previewBootSet } from "../graph/boot-cache.mjs";
 import { digest } from "../graph/pack.mjs";
 import { graphId, requireRead as check } from "../graph/read-pull.mjs";
 import { releaseQuery, resolveRelease } from "./named-release.mjs";
@@ -36,11 +36,15 @@ export function removeInstallation(cache, record) {
   return forgetBootInstall(cache,slot(plan.query),plan.id);
 }
 
+const inspected = new WeakMap();
+
 export async function offlineInstallation(id, { cache, lookup, authorized, pack, host, signal }) {
   assertBootCacheAccess(cache);
   signal?.throwIfAborted();
   check(graphId(id),"offline-plan");
-  const plan = offlinePlan(await lookup(id,signal));
+  const input = await lookup(id,signal);
+  const plan = offlinePlan(input);
+  const title = typeof input.title==="string" ? input.title.slice(0,160) : plan.variant.appId;
   check(plan.id===id,"offline-plan");
   const required = [plan.boot,...plan.late];
   function active() {
@@ -81,11 +85,12 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
     const next = incomplete.indexOf(true);
     const state = costs.quotaConflict ? "storage-pressure" : next===0 ? "missing-boot" :
       next>0 ? "missing-late" : "pinned";
-    return Object.freeze({ ...costs, state, next, required:required.length,
+    const result = Object.freeze({ ...costs, state, next, required:required.length,
       completed:incomplete.filter(value=>!value).length, missingLate:Object.freeze(missingLate),
       lost:summaries.some(row=>row.attached && row.missing>0),
-      stale:summaries.some(row=>row.revalidation==="stale"),
-      pinConflict:summaries.some(row=>row.pinConflict) });
+      stale:summaries.some(row=>row.revalidation==="stale") });
+    inspected.set(result,{ summaries,plan,title });
+    return result;
   }
 
   // One durable signed plan per step. Pause by not calling again, or
@@ -151,4 +156,91 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
   }
 
   return Object.freeze({ inspect, advance, open });
+}
+
+const reviews = new WeakMap();
+const kinds = new Set(["recommended","popular","complete"]);
+
+// A set comes from an authenticated catalog snapshot, never from visible
+// cards, a search window or a guest. Refuse an incomplete or oversized
+// scope rather than silently truncating a selection that says "complete".
+export async function previewOfflineSet(kind, runtime) {
+  const { cache, signal, selection, setLimit, authorized } = runtime;
+  assertBootCacheAccess(cache);
+  signal?.throwIfAborted();
+  check(kinds.has(kind) && typeof selection==="function" && Number.isSafeInteger(setLimit) && setLimit>0,
+    "offline-set");
+  const selected = await selection(kind,signal);
+  signal?.throwIfAborted();
+  check(selected && selected.kind===kind && typeof selected.scope==="string" &&
+    selected.scope.trim() && selected.scope.length<=160 && Array.isArray(selected.ids) &&
+    selected.ids.length===selected.count && selected.count>0,"offline-set");
+  check(selected.count<=setLimit,"offline-set-limit");
+  const { scope } = selected;
+  const ids = [...selected.ids];
+  check(ids.every(graphId) && new Set(ids).size===ids.length,"offline-set");
+  const groups = [], members = [], records = [];
+  let required = 0, completed = 0, separateBytes = 0;
+  for (const id of ids) {
+    signal?.throwIfAborted();
+    const install = await offlineInstallation(id,runtime);
+    const row = await install.inspect();
+    const { summaries, plan, title } = inspected.get(row);
+    groups.push(summaries);
+    records.push(plan);
+    members.push(Object.freeze({ title,app:plan.variant.appId,version:plan.query.version,
+      build:plan.variant.buildSha256,requiredBytes:row.requiredBytes,missingBytes:row.missingBytes,
+      required:row.required,completed:row.completed }));
+    separateBytes += row.requiredBytes;
+    required += row.required;
+    completed += row.completed;
+    check(Number.isSafeInteger(separateBytes),"cache-quota");
+  }
+  const costs = await previewBootSet(cache,groups);
+  signal?.throwIfAborted();
+  assertBootCacheAccess(cache);
+  check(records.every(plan=>authorized(plan)===true),"offline-denied");
+  const review = Object.freeze({ ...costs, kind, scope, count:ids.length,
+    sharedBytes:separateBytes-costs.requiredBytes, required, completed, members:Object.freeze(members) });
+  reviews.set(review,{ cache, ids });
+  return review;
+}
+
+// Re-review immediately before acquiring anything. An opaque review is
+// bound to the active cache and exact membership. It grants no permission.
+// Every step still verifies the release, policy and plan before transfer.
+export async function acquireOfflineSet(review, runtime, progress) {
+  const prior = reviews.get(review);
+  check(prior && prior.cache===runtime.cache,"offline-set");
+  async function confirm() {
+    const current = await previewOfflineSet(review.kind,runtime);
+    const { ids } = reviews.get(current);
+    check(current.scope===review.scope && current.policyVersion===review.policyVersion &&
+      current.count===review.count && ids.every((id,i)=>id===prior.ids[i]) &&
+      current.requiredBytes===review.requiredBytes && current.missingBytes<=review.missingBytes,"offline-set-changed");
+    check(!current.quotaConflict,"cache-quota");
+    check(!current.metadataConflict,"cache-metadata");
+    check(!current.pinConflict,"pin-refused");
+    return current;
+  }
+  const initial = await confirm();
+  let completed = initial.completed;
+  for (const [i,id] of prior.ids.entries()) {
+    const install = await offlineInstallation(id,runtime);
+    let row = await install.inspect();
+    check(row.completed>=initial.members[i].completed && row.missingBytes<=initial.members[i].missingBytes,
+      "offline-set-changed");
+    completed += row.completed-initial.members[i].completed;
+    while (row.completed<row.required) {
+      runtime.signal?.throwIfAborted();
+      const next = await install.advance();
+      check(next.completed>row.completed,"offline-incomplete");
+      completed += next.completed-row.completed;
+      row = next;
+      progress?.({ completed,required:review.required });
+    }
+  }
+  const final = await confirm();
+  check(final.completed===final.required,"offline-incomplete");
+  return final;
 }
