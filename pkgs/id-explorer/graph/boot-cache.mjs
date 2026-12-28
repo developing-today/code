@@ -259,6 +259,8 @@ export async function manageBoot(options, plan, load) {
     }
     if (!inspect && before?.pinned) check(policy.ceilings.pin?.value !== false,"pin-refused");
     const pins = [...attachments(before)];
+    if (!inspect && options.offline===true && options.installation!==undefined)
+      check(pins.includes(pin),"offline-incomplete");
     if (intent === "install" && !pins.includes(pin)) pins.push(pin);
     const entry = { id, app, items, pins, pinned:pins.length>0,
       at:now, retainMs:settings.retainMs, checkedAt:status === "current" ? now : before.checkedAt,

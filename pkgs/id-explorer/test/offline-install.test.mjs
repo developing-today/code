@@ -163,6 +163,8 @@ test("removing a retracted installation clears its bookmark and preserves an ind
   assert.equal(await lastInstallation(cache(),query),null);
   state.status = "current";
   assert.ok((await loadBootPack({ ...manual,cacheIntent:"inspect" })).pinned);
+  await assert.rejects(loadBootPack({ ...manual,cacheIntent:"open",store:new Map(),
+    installation:record.id,offline:true }),{ code:"offline-incomplete" });
   assert.ok(await removeBootCache(cache(),{ id:boot.id }));
   assert.equal(requests.length,2);
 });

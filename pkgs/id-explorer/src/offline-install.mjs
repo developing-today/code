@@ -17,7 +17,7 @@ const slot = ({ namespace,name }) => hash(["id.offline-slot/v1",namespace,name])
 export function offlinePlan({ query, variant, boot, late }) {
   const exact = releaseQuery(query);
   check(exact.pin && exact.version !== null && graphId(boot) && Array.isArray(late) &&
-    late.length < 64 && [...late].every(graphId) && new Set([boot,...late]).size===late.length,"offline-plan");
+    late.length < 64 && [...late].every(graphId) && new Set([boot,...late]).size===late.length+1,"offline-plan");
   const { appId, buildSha256, variantHash } = variant;
   check(typeof appId === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(appId) &&
     hex(buildSha256) && hex(variantHash),"offline-plan");
