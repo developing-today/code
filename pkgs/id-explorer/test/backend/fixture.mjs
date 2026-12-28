@@ -28,13 +28,13 @@ export function policy() {
 export const receipt = ({ fuel, timeMs, memoryBytes, bandwidthBytes }) =>
   ({ source: "backend", elapsedMs: timeMs, outcome: "complete", partial: false, fuel, memoryBytes, bandwidthBytes });
 
-export async function fixture(t, config = policy(), extra = "", dispatch = "", methods = "") {
+export async function fixture(t, config = policy(), extra = "", dispatch = "", methods = "", serviceBindings = {}) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../../", import.meta.url)), contents: `
       import { backendCapacity } from "./src/backend/capacity.mjs";
       ${extra}
       export class Operator {
-        constructor(ctx) { this.ctx = ctx; }
+        constructor(ctx, env) { this.ctx = ctx; this.env = env; }
         ${methods}
         async fetch(request) {
           const { action, args, at, policy, deny, interrupt, fault } = await request.json();
@@ -65,7 +65,7 @@ export async function fixture(t, config = policy(), extra = "", dispatch = "", m
     await runtime?.dispose();
     const options = { cf: {}, resourcePersistencePath: path, isolatedResourcePersistencePath: path,
       durableObjectsPersist: path, workers: [{
-        name: "backend-fixture", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+        name: "backend-fixture", serviceBindings, compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
         modules: [{ type: "ESModule", path: "backend.mjs", contents: outputFiles[0].text }],
         durableObjects: { POOL: { className: "Operator", useSQLite: true } },
       }] };

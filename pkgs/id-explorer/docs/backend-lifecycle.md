@@ -121,3 +121,45 @@ from indefinitely delaying other users, the private host defaults to a
 30-second retry lease, configurable up to five minutes. A retry never
 extends it. Expiry releases the position without executing the abandoned
 input. Its caller can submit the still-unused sequence as a new request.
+
+## Private execution placement
+
+Use `placedExecutor` as the world's executor for an operator-backed slot.
+The pool supplies `edge` or `operator`, the instance, shard and unique
+reservation sequence. Edge execution stays local. Operator execution
+sends one bounded transition to the configured private Fetcher. A failed
+remote call cannot fall back to local execution. The host resolves an
+authenticated binding and stable, opaque placement grant for each exact
+version and target. Keep the grant and its sequence store stable across
+restarts. Replacing a binding requires draining its outstanding work first.
+
+The receiver uses `backendOperator` behind an authenticated channel.
+Supply the sender from the trusted service binding or authenticated tunnel
+gateway, independently of request parameters. The receiver authorizes
+the exact scope and resolves its own current manifest and executable.
+Both sides bind a turn to the grant, instance, shard, installation generation,
+version, capacity sequence, manifest digest and exact transition digest.
+Digests correlate messages. The channel authenticates its endpoints.
+Never expose this receiver as a public origin or provide a Fetcher to
+the guest. The private transport carries the checkpoint and current event,
+so keep request bodies out of logs and only use authorized operator hosts.
+
+The controller retains player and backend call authority, SQL checkpoints,
+replay order and pooled limits. The remote endpoint keeps one high-water
+mark per admitted slot. It retains neither input text nor the new state.
+A completed transition charges at least the serialized round trip. A
+missing, late, oversized or mismatched response leaves the full reservation
+pending across restart and accounting windows. Other slots share that
+charge. Invoke `drain(instance)` through an independently authorized
+operator action. A drain arriving before a delayed request fences that
+sequence permanently. A busy executor stays fenced until it finishes.
+If the operator process died, supply `stopped(ticket)` only with independent
+proof that this exact execution was terminated. Losing a connection or
+waiting for the deadline is insufficient. A successful drain retains the
+full cost without advancing the world or the caller's sequence.
+
+The private workerd tests cross a Miniflare service binding into a separate
+host with its own SQLite receipts. The [Checklist backend proof](backend-admission.md)
+also sends the real isolated model across that boundary and compares its
+recovered checkpoint and user-visible view against continuous execution.
+No production route, tunnel configuration or credential is installed.
