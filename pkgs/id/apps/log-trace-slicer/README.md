@@ -74,6 +74,7 @@ bounds for the rounds cleared and final streak, streak/lives
 contradictions, non-numeric fields, out-of-range tier/variant)
 restore idle, and legacy snapshots without a game field (or with
 the old 8-field game state) restore as before.
+
 ## Host ABI & Platform Contracts
 
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `core/App.roc`:

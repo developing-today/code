@@ -42,6 +42,7 @@ guests to fill every plot with 64 requests in flight, then schedules all
 run must preserve every seed and grant one harvest. The measured latencies
 include the harness and its connection pool. They do not predict network
 latency or production concurrency.
+
 ## Related CI Schedules & Registry
 
 Nightly Roc WebAssembly game checks and `pkgs/id` flake validation run via

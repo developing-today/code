@@ -91,7 +91,10 @@ fn make_program_entry(
     active: bool,
 ) -> ProgramEntry {
     let name = format!("prog-{idx}");
-    let content_hash = format!("{:064x}", (idx as u64).wrapping_mul(997).wrapping_add(version));
+    let content_hash = format!(
+        "{:064x}",
+        (idx as u64).wrapping_mul(997).wrapping_add(version)
+    );
     ProgramEntry {
         world_id,
         program: ProgramIdentity {

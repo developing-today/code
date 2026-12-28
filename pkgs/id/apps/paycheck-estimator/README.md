@@ -76,6 +76,7 @@ pre-lineage challenge snapshots restore unchanged, and only states
 reachable in play validate (no forged instant wins, unearned scores,
 unreachable streak/lives/hint combinations or unpaid debt after a
 natural finish; `challenge-state` is not a typed command).
+
 ## Host ABI & Platform Contracts
 
 - **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:60`), matching `app.toml` (`purity = "pure"`, `permissions = []`).

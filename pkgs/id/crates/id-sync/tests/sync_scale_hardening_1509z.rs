@@ -33,12 +33,28 @@ fn multi_owner_serving_gate_isolates_aggregate_and_concurrency_budgets() -> Resu
 
     // Owner A exhausts its byte window (350 + 100 > 400) and its concurrency slot.
     let first_a = gate
-        .serve_fetch("owner-a", "share-a", "reader-1", &[200, 150], 0, &share_limits, 1_000)
+        .serve_fetch(
+            "owner-a",
+            "share-a",
+            "reader-1",
+            &[200, 150],
+            0,
+            &share_limits,
+            1_000,
+        )
         .map_err(|err| format!("owner-a first fetch failed: {err:?}"))?;
     assert_eq!(first_a.objects, 2);
     assert_eq!(first_a.bytes, 350);
 
-    let refused_a = gate.serve_fetch("owner-a", "share-a", "reader-1", &[100], 0, &share_limits, 1_500);
+    let refused_a = gate.serve_fetch(
+        "owner-a",
+        "share-a",
+        "reader-1",
+        &[100],
+        0,
+        &share_limits,
+        1_500,
+    );
     assert_eq!(refused_a, Err(ServingRefusal::OwnerAggregateExceeded));
 
     gate.begin_owner_fetch("owner-a")
@@ -52,7 +68,15 @@ fn multi_owner_serving_gate_isolates_aggregate_and_concurrency_budgets() -> Resu
     gate.begin_owner_fetch("owner-b")
         .map_err(|err| format!("owner-b slot should be isolated: {err:?}"))?;
     let first_b = gate
-        .serve_fetch("owner-b", "share-b", "reader-2", &[120, 120], 0, &share_limits, 1_600)
+        .serve_fetch(
+            "owner-b",
+            "share-b",
+            "reader-2",
+            &[120, 120],
+            0,
+            &share_limits,
+            1_600,
+        )
         .map_err(|err| format!("owner-b fetch should succeed: {err:?}"))?;
     assert_eq!(first_b.objects, 2);
     assert_eq!(first_b.bytes, 240);

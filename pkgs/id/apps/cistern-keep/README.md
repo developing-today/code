@@ -4,16 +4,16 @@ Feed four districts for twelve nights. The aqueduct runs dry after night eight. 
 
 ## Play
 
-| Key     | Action                                    |
-| ------- | ----------------------------------------- |
-| w a s d | Select a gate on the two-by-two map       |
-| x       | Toggle the selected gate                  |
-| z       | Commit the settings and advance one night |
-| hint    | Contextual advice for 5 debt (resting gate, danger, drought math; mid-season only, cap 20 hints) |
-| quit    | Forfeit the season, recorded as a loss (grade F) |
-| ? / help | Toggle the help line (never hides warnings or the verdict) |
-| reset   | Retry this level on a rotated schedule (send twice mid-season; once at night 0 or after the end; a pristine night-0 reset is the identity) |
-| next    | After the season ends: a win raises the level, a loss/forfeit eases it, always on a rotated schedule |
+| Key      | Action                                                                                                                                     |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| w a s d  | Select a gate on the two-by-two map                                                                                                        |
+| x        | Toggle the selected gate                                                                                                                   |
+| z        | Commit the settings and advance one night                                                                                                  |
+| hint     | Contextual advice for 5 debt (resting gate, danger, drought math; mid-season only, cap 20 hints)                                           |
+| quit     | Forfeit the season, recorded as a loss (grade F)                                                                                           |
+| ? / help | Toggle the help line (never hides warnings or the verdict)                                                                                 |
+| reset    | Retry this level on a rotated schedule (send twice mid-season; once at night 0 or after the end; a pristine night-0 reset is the identity) |
+| next     | After the season ends: a win raises the level, a loss/forfeit eases it, always on a rotated schedule                                       |
 
 The view ends with a verbatim, state-aware button row for the host default-controls deck, text box and Quake terminal — for example `Buttons: [s] [d] [x] [z] [hint] [quit] [help] [reset]` at the top-left district (edge-blocked directions are omitted, as is `[hint]` at the hint cap), and `Buttons: [next] [reset] [help]` once the season ends. Each bracketed token is the exact command that fires right now; typing a bracketed token itself (`[x]`, `[Gate]`) is junk. Typed word commands (`up left down right gate night commit hint quit help reset restart retry next`), standard key names (`arrowup arrowdown arrowleft arrowright space return enter`), phrases (`toggle gate`, `end turn`, `commit night`, `new game`, `play again`), the legacy labels `x gate` / `z next night`, and keys in either case alias the same actions. Junk, empty, bracketed, blocked or inapplicable input (including `undo`, mistimed `next`/`hint`/`quit`, and gate/night presses after the end) is a loud `ERROR:` with zero puzzle-state change — the snapshot is byte-identical and help/an armed reset survive it; only host JSON payloads stay silent. Feedback notes never echo typed input, so a typed bracket label cannot forge a second button row. One stray `reset` cannot wipe a run in progress — the first mid-season reset only arms it and names the night, score and hint debt at stake, any other valid command disarms it, and a second consecutive `reset` restarts this level on a rotated schedule (festival offset, rotation pattern and short/up districts all move, so a restart never replays the identical board once anything is at stake).
 

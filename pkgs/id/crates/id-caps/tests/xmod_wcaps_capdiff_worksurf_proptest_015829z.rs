@@ -6,9 +6,7 @@ use std::collections::BTreeSet;
 use id_caps::cap_class::CAP_CLASSES;
 use id_caps::cap_diff::{compare, covered_by, maximal_classes, subsumes, uncomputable_diff};
 use id_caps::role_config::RoleRegistry;
-use id_caps::work_surfaces::{
-    BoardDefinition, SurfaceActor, WorkSurfaces,
-};
+use id_caps::work_surfaces::{BoardDefinition, SurfaceActor, WorkSurfaces};
 use id_caps::world_caps::{
     MIN_LOC_WATCH_INTERVAL_MS, catalog_names, default_ceiling_names, is_known,
     parse_loc_watch_interval_ms, validate_blob_hash, validate_kv_key, validate_schedule_id,

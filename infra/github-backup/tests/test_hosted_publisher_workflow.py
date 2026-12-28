@@ -25,7 +25,7 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
         # which the bucket-scoped R2 token cannot perform (#15511).
         workflow = WORKFLOW.read_text()
         steps = re.split(r"(?m)^      - name: ", workflow)
-        for name in ("Upload verified R2 bundles", "Publish verified rehost packs"):
+        for name in ("Publish verified rehost packs",):
             with self.subTest(step=name):
                 step = next(step for step in steps if step.startswith(name + "\n"))
                 self.assertRegex(
@@ -39,9 +39,6 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
     def test_rehost_uses_its_own_bucket_scoped_credentials(self):
         workflow = WORKFLOW.read_text()
         steps = re.split(r"(?m)^      - name: ", workflow)
-        bundles = next(
-            step for step in steps if step.startswith("Upload verified R2 bundles\n")
-        )
         rehost = next(
             step for step in steps if step.startswith("Publish verified rehost packs\n")
         )
@@ -50,8 +47,8 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
 
         # Oracle: each writer's credentials are scoped to its destination;
         # the bundle uploader cannot write the separate rehost bucket.
-        self.assertIn("secrets.R2_ACCESS_KEY_ID", bundles)
-        self.assertIn("secrets.R2_SECRET_ACCESS_KEY", bundles)
+        self.assertNotIn("secrets.R2_ACCESS_KEY_ID", workflow)
+        self.assertNotIn("secrets.R2_SECRET_ACCESS_KEY", workflow)
         self.assertIn("secrets.R2_REHOST_ACCESS_KEY_ID", rehost)
         self.assertIn("secrets.R2_REHOST_SECRET_ACCESS_KEY", rehost)
         self.assertNotIn("secrets.R2_ACCESS_KEY_ID", rehost)
@@ -65,21 +62,8 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         registry = REGISTRY.read_text()
 
-        self.assertRegex(
-            workflow,
-            r"(?m)^on:\n  workflow_dispatch:\n    inputs:\n      bundle_target:$",
-        )
-        self.assertRegex(
-            workflow,
-            r"(?ms)^      bundle_target:\n(?:(?!^  schedule:).)*?^        default: drive$",
-        )
-        bundle_target = re.search(
-            r"(?ms)^      bundle_target:\n(.*?)(?=^  schedule:)", workflow
-        )
-        self.assertIsNotNone(bundle_target)
-        for option in ("r2", "drive", "both"):
-            self.assertRegex(bundle_target.group(1), rf"(?m)^          - {option}$")
-        self.assertRegex(bundle_target.group(1), r"(?m)^        required: true$")
+        self.assertRegex(workflow, r"(?m)^on:\n  workflow_dispatch:$")
+        self.assertNotIn("bundle_target", workflow)
         self.assertRegex(
             workflow,
             r'(?m)^  schedule:\n    - cron: "17 4 \* \* \*"$',
@@ -126,25 +110,14 @@ class HostedPublisherWorkflowTests(unittest.TestCase):
         self.assertIn("python3 infra/github-backup/bin/hosted_seed_fleet.py", workflow)
         self.assertIn("python3 infra/github-backup/bin/plain_mirror_all.py", workflow)
         self.assertNotIn("python3 -I infra/github-backup/bin/", workflow)
-        self.assertIn(
-            "RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}",
-            workflow,
-        )
-        self.assertIn(
-            "RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}",
-            workflow,
-        )
-        self.assertIn("Install rclone for R2 bundles", workflow)
-        self.assertIn(
-            "python3 infra/github-backup/bin/bundle_r2_all.py --bucket supabase-backups --root",
-            workflow,
-        )
+        self.assertIn("Install rclone for Drive bundles", workflow)
+        self.assertNotIn("bundle_r2_all.py", workflow)
         self.assertLess(
             workflow.index("plain_mirror_all.py --root"),
-            workflow.index("bundle_r2_all.py --bucket supabase-backups"),
+            workflow.index("bundle_drive_all.py --root"),
         )
         self.assertLess(
-            workflow.index("bundle_r2_all.py --bucket supabase-backups"),
+            workflow.index("bundle_drive_all.py --root"),
             workflow.index("rehost_publish_all.py --bucket fleet-git-rehost"),
         )
         self.assertLess(

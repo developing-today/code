@@ -41,8 +41,11 @@ fn section_2_2_schedule_validators_and_horizon_recurrence_bounds() {
     assert!(validate_schedule_recurrence(Some(1000), None).is_err());
     assert!(validate_schedule_recurrence(Some(1), Some(2)).is_ok());
     assert!(
-        validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))
-            .is_ok()
+        validate_schedule_recurrence(
+            Some(MAX_SCHEDULE_HORIZON_MS),
+            Some(MAX_SCHEDULE_RECURRENCES)
+        )
+        .is_ok()
     );
     assert!(validate_schedule_recurrence(Some(0), Some(2)).is_err());
     assert!(validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS + 1), Some(2)).is_err());

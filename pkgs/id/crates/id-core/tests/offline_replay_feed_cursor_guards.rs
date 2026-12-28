@@ -8,9 +8,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use id_core::graph::feed_cursor::{
-    FeedCursorError, FeedLedger, FrontierPin, LedgerError,
-};
+use id_core::graph::feed_cursor::{FeedCursorError, FeedLedger, FrontierPin, LedgerError};
 
 fn key(seed: u8) -> [u8; 32] {
     [seed; 32]

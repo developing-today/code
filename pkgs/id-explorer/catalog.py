@@ -1,12 +1,34 @@
 """Usage: catalog.py --write | --check. Derive the catalog from packaged ID manifests."""
 
 import argparse
+import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+REPO_BASE_URL = "https://github.com/developing-today/code"
+REPO_DEFAULT_LICENSE = "MIT OR Apache-2.0"
+REPO_DEFAULT_LICENSE_SOURCE = "repo-default"
+REPO_DEFAULT_AUTHOR = "developing.today LLC & contributors"
+REPO_DEFAULT_COPYRIGHT = "Copyright developing.today LLC & contributors to the project."
+SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+_FORBIDDEN_URL_CHARS_RE = re.compile(r"""[\s\x00-\x1f\x7f\\"'<>]""")
+_GITHUB_PATH_RE = re.compile(
+    r"^/[^/]+/[^/]+/(?:tree|blob|commit)/([0-9a-f]{40})(?:/.*)?$"
+)
+_RAW_GITHUB_PATH_RE = re.compile(
+    r"^/[^/]+/[^/]+/([0-9a-f]{40})/.+$"
+)
+_FORBIDDEN_REF_RE = re.compile(
+    r"/(?:tree|blob)/(?:main|master)(?:/|$)|/refs/(?:heads|tags)/",
+    re.IGNORECASE,
+)
+_CHECK_NORMALIZED_SHA = "0" * 40
 
 GENRE_SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MAX_SLUG_LEN = 32
@@ -71,6 +93,270 @@ def _is_valid_slug(slug: object) -> bool:
         and bool(GENRE_SLUG_RE.fullmatch(slug))
         and slug.lower() not in RESERVED_PROTO_SLUGS
     )
+
+
+def _clean_opt_str(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped if stripped else None
+
+
+_PARSE_SPDX_FN = None
+
+
+def _validate_spdx_license(value: object, label: str) -> str:
+    global _PARSE_SPDX_FN
+    if _PARSE_SPDX_FN is None:
+        check_licenses_path = (
+            Path(__file__).resolve().parent.parent / "id" / "scripts" / "check_licenses.py"
+        )
+        spec = importlib.util.spec_from_file_location("_id_check_licenses", check_licenses_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Failed to load check_licenses.py from {check_licenses_path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _PARSE_SPDX_FN = mod.parse_spdx_expression
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must be a non-empty SPDX expression, got {value!r}")
+    cleaned = value.strip()
+    try:
+        _PARSE_SPDX_FN(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"{label}: {exc}") from exc
+    return cleaned
+
+
+def resolve_source_commit(repo_root: Path) -> str:
+    env_sha = _clean_opt_str(os.environ.get("GITHUB_SHA"))
+    if env_sha and SHA40_RE.fullmatch(env_sha):
+        return env_sha
+    out = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(repo_root),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not SHA40_RE.fullmatch(out):
+        raise ValueError(f"git rev-parse HEAD did not return a 40-char lowercase hex SHA: {out!r}")
+    return out
+
+
+def validate_commit_pinned_url(url: str, expected_sha: str, label: str) -> None:
+    if not isinstance(expected_sha, str) or not SHA40_RE.fullmatch(expected_sha):
+        raise ValueError(f"{label} requires a 40-char lowercase hex commit SHA, got {expected_sha!r}")
+    if not isinstance(url, str) or not url:
+        raise ValueError(f"{label} must be an https:// URL, got {url!r}")
+    if _FORBIDDEN_URL_CHARS_RE.search(url):
+        raise ValueError(f"{label} contains forbidden characters: {url!r}")
+    parsed = urlsplit(url)
+    if parsed.scheme.lower() != "https" or not parsed.hostname:
+        raise ValueError(f"{label} must be an https:// URL with a valid host, got {url!r}")
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError(f"{label} must not contain userinfo: {url!r}")
+    _ = parsed.port  # raises ValueError on malformed ports
+    host = parsed.hostname.lower()
+    if host.endswith("."):
+        raise ValueError(f"{label} hostname must not end with a trailing dot: {url!r}")
+    path = parsed.path
+    for seg in path.split("/"):
+        decoded = unquote(seg)
+        decoded_twice = unquote(decoded)
+        for candidate in (seg, decoded, decoded_twice):
+            if (
+                candidate in (".", "..")
+                or "/" in candidate
+                or "\\" in candidate
+                or any(ord(c) < 0x20 or ord(c) == 0x7F for c in candidate)
+            ):
+                raise ValueError(
+                    f"{label} must not contain dot or encoded separator path segments: {url!r}"
+                )
+    if _FORBIDDEN_REF_RE.search(path):
+        raise ValueError(f"{label} must be pinned to a commit SHA, not a branch or tag: {url!r}")
+    if host in ("github.com", "www.github.com"):
+        gh_match = _GITHUB_PATH_RE.fullmatch(path)
+        if not gh_match or gh_match.group(1) != expected_sha:
+            raise ValueError(
+                f"{label} GitHub ref must match 40-char lowercase hex commit SHA {expected_sha}: {url!r}"
+            )
+    elif host == "raw.githubusercontent.com":
+        raw_match = _RAW_GITHUB_PATH_RE.fullmatch(path)
+        if not raw_match or raw_match.group(1) != expected_sha:
+            raise ValueError(
+                f"{label} raw GitHub ref must match 40-char lowercase hex commit SHA {expected_sha}: {url!r}"
+            )
+    else:
+        if expected_sha not in path.split("/"):
+            raise ValueError(f"{label} must include commit SHA {expected_sha} as a path segment: {url!r}")
+
+
+def resolve_license_and_provenance(
+    manifest: dict, app_dir: Path, repo_root: Path, source_commit: str
+) -> dict:
+    if not isinstance(source_commit, str) or not SHA40_RE.fullmatch(source_commit):
+        raise ValueError(f"invalid source_commit {source_commit!r}")
+    app_tbl = manifest.get("app") if isinstance(manifest.get("app"), dict) else {}
+    lic_tbl = manifest.get("license") if isinstance(manifest.get("license"), dict) else {}
+    src_tbl = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
+    ven_tbl = manifest.get("vendor") if isinstance(manifest.get("vendor"), dict) else {}
+
+    explicit_license = (
+        _clean_opt_str(lic_tbl.get("spdx"))
+        or _clean_opt_str(lic_tbl.get("license"))
+        or _clean_opt_str(app_tbl.get("license"))
+        or _clean_opt_str(app_tbl.get("spdx"))
+    )
+    if explicit_license:
+        license_val = _validate_spdx_license(explicit_license, f"{app_dir.name}.license")
+        license_source = "app-toml"
+    else:
+        license_val = _validate_spdx_license(REPO_DEFAULT_LICENSE, f"{app_dir.name}.license")
+        license_source = REPO_DEFAULT_LICENSE_SOURCE
+
+    author_val = (
+        _clean_opt_str(lic_tbl.get("author"))
+        or _clean_opt_str(app_tbl.get("author"))
+        or REPO_DEFAULT_AUTHOR
+    )
+    copyright_val = (
+        _clean_opt_str(lic_tbl.get("copyright"))
+        or _clean_opt_str(app_tbl.get("copyright"))
+        or REPO_DEFAULT_COPYRIGHT
+    )
+
+    source_path = app_dir.resolve().relative_to(repo_root.resolve()).as_posix()
+    source_url = f"{REPO_BASE_URL}/tree/{source_commit}/{source_path}"
+    validate_commit_pinned_url(source_url, source_commit, f"{app_dir.name}.sourceUrl")
+
+    upstream_url = (
+        _clean_opt_str(src_tbl.get("upstream_source_url"))
+        or _clean_opt_str(src_tbl.get("upstream_url"))
+        or _clean_opt_str(app_tbl.get("upstream_source_url"))
+    )
+    upstream_rev = (
+        _clean_opt_str(src_tbl.get("upstream_revision"))
+        or _clean_opt_str(app_tbl.get("upstream_revision"))
+    )
+    vendor_url = (
+        _clean_opt_str(ven_tbl.get("vendor_url"))
+        or _clean_opt_str(ven_tbl.get("url"))
+        or _clean_opt_str(src_tbl.get("vendor_url"))
+        or _clean_opt_str(app_tbl.get("vendor_url"))
+    )
+    vendor_rev = (
+        _clean_opt_str(ven_tbl.get("vendor_revision"))
+        or _clean_opt_str(ven_tbl.get("revision"))
+        or _clean_opt_str(src_tbl.get("vendor_revision"))
+        or _clean_opt_str(app_tbl.get("vendor_revision"))
+    )
+
+    cart_manifest_path = app_dir / "cartridges" / "manifest.json"
+    if cart_manifest_path.is_file():
+        cm = json.loads(cart_manifest_path.read_text(encoding="utf-8"))
+        if isinstance(cm, dict):
+            if not upstream_rev:
+                upstream_rev = _clean_opt_str(cm.get("upstreamRevision"))
+            if not upstream_url:
+                upstream_url = _clean_opt_str(cm.get("upstreamSourceUrl"))
+                if not upstream_url:
+                    source_repo = _clean_opt_str(cm.get("sourceRepo"))
+                    if source_repo and upstream_rev:
+                        upstream_url = f"{source_repo.rstrip('/')}/tree/{upstream_rev}"
+            if not vendor_rev:
+                vendor_rev = _clean_opt_str(cm.get("vendorRevision"))
+            if not vendor_url:
+                vendor_url = _clean_opt_str(cm.get("vendorUrl"))
+
+    info: dict[str, object] = {
+        "license": license_val,
+        "licenseSource": license_source,
+        "author": author_val,
+        "copyright": copyright_val,
+        "sourcePath": source_path,
+        "sourceCommit": source_commit,
+        "sourceUrl": source_url,
+    }
+    if upstream_url or upstream_rev:
+        if not upstream_url or not upstream_rev:
+            raise ValueError(
+                f"{app_dir.name} must provide both upstreamSourceUrl and upstreamRevision"
+            )
+        validate_commit_pinned_url(
+            upstream_url, upstream_rev, f"{app_dir.name}.upstreamSourceUrl"
+        )
+        info["upstreamSourceUrl"] = upstream_url
+        info["upstreamRevision"] = upstream_rev
+    if vendor_url or vendor_rev:
+        if not vendor_url or not vendor_rev:
+            raise ValueError(
+                f"{app_dir.name} must provide both vendorUrl and vendorRevision"
+            )
+        validate_commit_pinned_url(
+            vendor_url, vendor_rev, f"{app_dir.name}.vendorUrl"
+        )
+        info["vendorUrl"] = vendor_url
+        info["vendorRevision"] = vendor_rev
+    return info
+
+
+def validate_packaged_source_fields(existing: object) -> None:
+    if not isinstance(existing, list) or not existing:
+        raise ValueError("packaged.json must be a non-empty JSON array")
+    seen_commit: str | None = None
+    for idx, row in enumerate(existing):
+        if not isinstance(row, dict):
+            raise ValueError(f"packaged.json[{idx}] must be an object")
+        app_id = row.get("id", f"index-{idx}")
+        if "license" in row:
+            _validate_spdx_license(row.get("license"), f"packaged.json:{app_id}.license")
+        commit = row.get("sourceCommit")
+        if not isinstance(commit, str) or not SHA40_RE.fullmatch(commit):
+            raise ValueError(f"packaged.json {app_id} has invalid sourceCommit: {commit!r}")
+        if seen_commit is None:
+            seen_commit = commit
+        elif commit != seen_commit:
+            raise ValueError(
+                f"packaged.json {app_id} sourceCommit {commit} != {seen_commit}"
+            )
+        source_path = row.get("sourcePath")
+        if not isinstance(source_path, str) or not source_path:
+            raise ValueError(f"packaged.json {app_id} missing sourcePath")
+        expected_url = f"{REPO_BASE_URL}/tree/{commit}/{source_path}"
+        source_url = row.get("sourceUrl")
+        if source_url != expected_url:
+            raise ValueError(
+                f"packaged.json {app_id} sourceUrl {source_url!r} != {expected_url!r}"
+            )
+        validate_commit_pinned_url(source_url, commit, f"packaged.json:{app_id}.sourceUrl")
+        if "upstreamSourceUrl" in row or "upstreamRevision" in row:
+            u_url = row.get("upstreamSourceUrl")
+            u_rev = row.get("upstreamRevision")
+            if not isinstance(u_url, str) or not isinstance(u_rev, str):
+                raise ValueError(f"packaged.json {app_id} invalid upstream source fields")
+            validate_commit_pinned_url(
+                u_url, u_rev, f"packaged.json:{app_id}.upstreamSourceUrl"
+            )
+        if "vendorUrl" in row or "vendorRevision" in row:
+            v_url = row.get("vendorUrl")
+            v_rev = row.get("vendorRevision")
+            if not isinstance(v_url, str) or not isinstance(v_rev, str):
+                raise ValueError(f"packaged.json {app_id} invalid vendor source fields")
+            validate_commit_pinned_url(
+                v_url, v_rev, f"packaged.json:{app_id}.vendorUrl"
+            )
+
+
+def normalize_for_check(rows: list[dict]) -> list[dict]:
+    normalized = []
+    for row in rows:
+        copy = dict(row)
+        source_path = copy.get("sourcePath", "")
+        copy["sourceCommit"] = _CHECK_NORMALIZED_SHA
+        copy["sourceUrl"] = f"{REPO_BASE_URL}/tree/{_CHECK_NORMALIZED_SHA}/{source_path}"
+        normalized.append(copy)
+    return normalized
 
 
 def validate_store_asset_path(
@@ -215,6 +501,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
 
+    repo_root = root.parent.parent
+    source_commit = resolve_source_commit(repo_root)
     rows = []
     skipped = []
     manifests = list((root.parent / "id/apps").glob("*/app.toml"))
@@ -253,6 +541,9 @@ def main(argv: list[str] | None = None) -> int:
             skipped.append(key)
             continue
         p = manifest.get("platforms", {})
+        provenance = resolve_license_and_provenance(
+            manifest, path.parent, repo_root, source_commit
+        )
         rows.append(
             dict(
                 id=key,
@@ -263,6 +554,7 @@ def main(argv: list[str] | None = None) -> int:
                 permissions=p.get("permissions", []),
                 platforms=["Web", *p.get("supported", [])],
                 surface=p.get("default_surface", "html"),
+                **provenance,
             )
         )
     metadata_path = root / "src/app-metadata.json"
@@ -284,15 +576,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.write:
         out.write_text(result)
         support_out.write_text(json.dumps(support, indent=2) + "\n")
-    elif json.loads(out.read_text(encoding="utf-8")) != rows:
-        raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
-    elif json.loads(support_out.read_text(encoding="utf-8")) != support:
-        # Every build and release runs --write first, so this copy never ships stale.
-        print(
-            "note: run-support.json is behind the app sources; refresh it with "
-            "python3 catalog.py --write",
-            file=sys.stderr,
-        )
+    else:
+        existing = json.loads(out.read_text(encoding="utf-8"))
+        try:
+            validate_packaged_source_fields(existing)
+        except ValueError as exc:
+            raise SystemExit(f"Invalid packaged.json source metadata: {exc}") from exc
+        if normalize_for_check(existing) != normalize_for_check(rows):
+            raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
+        if json.loads(support_out.read_text(encoding="utf-8")) != support:
+            # Every build and release runs --write first, so this copy never ships stale.
+            print(
+                "note: run-support.json is behind the app sources; refresh it with "
+                "python3 catalog.py --write",
+                file=sys.stderr,
+            )
     print(
         f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)"
     )

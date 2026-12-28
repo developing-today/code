@@ -1,6 +1,6 @@
 # Bubble Keep
 
-Five-stage *Bubble Bobble*-inspired single-screen arcade platformer written in pure Roc (`roc-world`, `roc-web-wasm`, `roc-stdio`).
+Five-stage _Bubble Bobble_-inspired single-screen arcade platformer written in pure Roc (`roc-world`, `roc-web-wasm`, `roc-stdio`).
 
 ## Controls
 
@@ -17,17 +17,17 @@ row in the view (`[Left][Right][Jump][Bubble][P][?]`, plus `[Down]`,
 word typed in a text box / terminal (`Left`, `Jump`, `Bubble`, `Restart`,
 `Space`, `Esc`, …) — all spellings canonicalise to the same command.
 
-| Key | Action |
-|-----|--------|
-| `a` / `d` or `←` / `→` | Move left / right (2 tiles/step with Speed Candy) |
-| `w` / `↑` / `Space` / `k` | Jump (passes UP through one-way platforms; bounce on empty bubbles!) |
-| `s` / `↓` | Fast-fall (cancels a rise) |
-| `f` / `z` / `x` / `j` / `Enter` | Blow bubble (traps enemies; hits King Slime on Stage 5) |
-| `p` / `pause` / `resume` | Pause / resume (stops `time.tick` subscription) |
-| `?` / `h` / `help` | Toggle filled help overlay (`Esc` closes) |
-| `hint` | Show goal / current DANGER |
-| `n` / `next` / `Enter` | Skip stage-clear pause; after winning, start next loop |
-| `r` / `reset` / `restart` | Restart run (preserves `best_score`) |
+| Key                             | Action                                                               |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `a` / `d` or `←` / `→`          | Move left / right (2 tiles/step with Speed Candy)                    |
+| `w` / `↑` / `Space` / `k`       | Jump (passes UP through one-way platforms; bounce on empty bubbles!) |
+| `s` / `↓`                       | Fast-fall (cancels a rise)                                           |
+| `f` / `z` / `x` / `j` / `Enter` | Blow bubble (traps enemies; hits King Slime on Stage 5)              |
+| `p` / `pause` / `resume`        | Pause / resume (stops `time.tick` subscription)                      |
+| `?` / `h` / `help`              | Toggle filled help overlay (`Esc` closes)                            |
+| `hint`                          | Show goal / current DANGER                                           |
+| `n` / `next` / `Enter`          | Skip stage-clear pause; after winning, start next loop               |
+| `r` / `reset` / `restart`       | Restart run (preserves `best_score`)                                 |
 
 ## Stages & Enemy AI
 

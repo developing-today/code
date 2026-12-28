@@ -145,7 +145,8 @@ python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
 
 ## Manifest contract (`app.toml`)
-- **ID / Version / Genres**: `core-arena` (`0.1.0`) — *Core Arena* (`primary_genre = "programming"`, `genres = ["programming", "bot-wars", "cybersecurity"]`)
+
+- **ID / Version / Genres**: `core-arena` (`0.1.0`) — _Core Arena_ (`primary_genre = "programming"`, `genres = ["programming", "bot-wars", "cybersecurity"]`)
 - **Program entrypoint**: `kind = "roc-world"`, `source = "program/"`
 - **Web interface**: `mode = "adapter"`, `route = "/core-arena"`, `wasm_bundle = "web/core-arena-web.wasm"`
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`

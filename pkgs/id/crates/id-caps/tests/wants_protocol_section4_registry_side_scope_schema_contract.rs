@@ -29,8 +29,8 @@ use id_caps::cap_class::{CLASS_NONE, CLASS_UNKNOWN};
 use id_caps::world_caps::{
     ArgumentSchema, CATALOG, CATALOG_ENTRIES, CLIENT_CATALOG_ENTRIES, CLIENT_FILE_READ_NAME,
     CLIENT_NOTIFY_NAME, CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, MAX_ARGS_BYTES,
-    MAX_CLIENT_FILE_READ_BYTES, MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PROVIDER_REGISTRY,
-    PRODUCTION_CATALOG_ENTRIES, ProviderBound, ProviderKind, ProviderManifest, ProviderRegistry,
+    MAX_CLIENT_FILE_READ_BYTES, MAX_CLIENT_NOTIFY_RESPONSE_BYTES, PRODUCTION_CATALOG_ENTRIES,
+    PROVIDER_REGISTRY, ProviderBound, ProviderKind, ProviderManifest, ProviderRegistry,
     ProviderSide, RequiredScope, default_ceiling_from,
 };
 
@@ -354,7 +354,11 @@ fn section_4_provider_registry_ordering_lookup_and_default_ceiling_parity() -> R
         &prod_defaults,
         "registry vs production defaults",
     )?;
-    check_eq(&custom_view, &prod_defaults, "custom registry view defaults")?;
+    check_eq(
+        &custom_view,
+        &prod_defaults,
+        "custom registry view defaults",
+    )?;
     check_eq(&registry_defaults.len(), &36, "default ceiling total count")?;
     check_true(
         !registry_defaults.contains("AudioOut"),

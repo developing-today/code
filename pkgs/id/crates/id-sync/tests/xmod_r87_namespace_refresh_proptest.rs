@@ -30,7 +30,11 @@ fn snapshot_strategy() -> impl Strategy<Value = NamespaceSnapshot> {
     (
         "[a-z0-9_-]{1,16}",
         any::<u64>(),
-        prop::collection::btree_map("[a-z0-9_.-]{1,16}", prop::collection::vec(any::<u8>(), 0..32), 0..8),
+        prop::collection::btree_map(
+            "[a-z0-9_.-]{1,16}",
+            prop::collection::vec(any::<u8>(), 0..32),
+            0..8,
+        ),
     )
         .prop_map(|(registry, generation, bindings)| NamespaceSnapshot {
             registry,

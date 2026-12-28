@@ -1,0 +1,30 @@
+# Private publication allowances
+
+In private Explorer, open **Groups** and load a personal or group namespace.
+Administrators can change the maximum listings, package bytes and uploads per
+minute, or restore defaults. A publisher sees usage and limits for the chosen
+namespace in **Publish**. The server checks membership again when a group
+upload finishes. Guests and publisher tokens cannot configure allowances.
+
+The defaults for a namespace are 64 listings, 128 MiB of current package data
+and 60 upload starts per rolling minute. A listing is one normalized name in
+its namespace. Group members share that group's allowance. Hidden releases
+still count. A smaller allowance never removes existing publications.
+
+- Inline publication consumes one start in the same transaction as the write.
+- An R2 reservation consumes one start, including when a later transfer fails.
+  Completion rechecks count and storage without consuming a second start.
+- A pending new name reserves one slot. Replacement reserves only positive
+  growth so pending shrinkage cannot fund another upload prematurely.
+- Rollback rechecks the restored package size. It transfers no new upload.
+- The byte figure measures current logical packages and outstanding reservations.
+  It excludes archived versions and transient deletion records. Existing R2
+  limits on concurrent transfers, per-actor usage, object size and physical
+  storage still apply, as do all manifest limits.
+
+The same-origin JSON commands `allowance` and `set_allowance` use an explicit
+`namespace`. The latter requires an administrator and a complete `limits`
+object with nonnegative whole numbers in `apps`, `storageBytes` and
+`uploadsPerMinute`. Set `limits` to `null` to restore defaults.
+The private server returns `defaults`, `limits`, `usage`, `overridden`
+and the UTC observation time. Public Launchpad does not enable these commands.

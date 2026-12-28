@@ -39,6 +39,7 @@ node test-web.mjs
 
 - `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`, producing `program/missile-command.wasm` (`roc-world`, `--target=wasm32 --wasm-memory=8454144`), `web/missile-command-web.wasm` (`roc-web-wasm`, `--target=wasm32 --wasm-memory=8454144`), and `stdio/missile-command-stdio` (`roc-stdio`, `--target=x64musl`).
 - `node test-web.mjs` (run after `bash web/build.sh`) instantiates `web/missile-command-web.wasm` via `pkgs/id/examples/roc-web-wasm/web/runtime.mjs` and replays the seed-5 route from `game/Game.roc`, verifying snapshot round-trips, refused-input handling, the state-aware `Buttons:` row, grade line, and `14x25` sky.
+
 ## Host ABI & Platform Contracts
 
 `missile-command` targets three Roc platform hosts declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/missile-command"`, `wasm_bundle = "web/missile-command-web.wasm"`):

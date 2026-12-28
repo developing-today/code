@@ -35,7 +35,7 @@ Plain legacy snapshots (for example `plan 500.00 125.00 8`) remain accepted by `
 
 ## Manifest metadata
 
-`app.toml` declares `id = "savings-goal"`, `name = "Savings Goal"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/savings-goal` (`mode = "adapter"`), and all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` (`core/App.roc:36`), `wasm_bundle = "web/savings-goal-web.wasm"`, and 45 inline `expect` checks in `core/App.roc`.
+`app.toml` declares `id = "savings-goal"`, `name = "Savings Goal"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/savings-goal` (`mode = "adapter"`), and all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` (`core/App.roc:35-36`; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)), `wasm_bundle = "web/savings-goal-web.wasm"`, and 45 inline `expect` checks in `core/App.roc`.
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/savings-goal/core/main.roc
@@ -43,3 +43,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/savings-goal/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/savings-goal/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/savings-goal/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+See [ABI.md](../../examples/roc-world/ABI.md) and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) for the shared host ABI and capability-request contracts. All three standalone `build.sh` scripts reject arguments with exit `2`.
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program` (`Panel.keep_status` over `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). Built by standalone `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`) to `program/savings-goal.wasm`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`. Built by standalone `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`, and `wasm_size_budget`) to `web/savings-goal-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:23-32`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/savings-goal-stdio`.
+- **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.

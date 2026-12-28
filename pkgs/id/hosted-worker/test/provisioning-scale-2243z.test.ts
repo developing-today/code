@@ -24,8 +24,7 @@ const FLEET_EVIDENCE: AccountEvidence = {
 };
 
 function validConfig(jurisdiction: "us" | "eu" | "fedramp"): EnablementConfig {
-  const binding =
-    jurisdiction === "us" ? "BLOBS_US" : jurisdiction === "eu" ? "BLOBS_EU" : "BLOBS_FEDRAMP";
+  const binding = jurisdiction === "us" ? "BLOBS_US" : jurisdiction === "eu" ? "BLOBS_EU" : "BLOBS_FEDRAMP";
   return {
     jurisdiction,
     restrictedNamespace: true,

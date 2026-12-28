@@ -26,10 +26,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ed25519_dalek::SigningKey;
 use id_caps::admission_lock::{
-    AdmissionFacts, DomainLocks, LockError, LockExpr, LockRef, MAX_INDIRECT_HOPS,
-    MAX_LOCK_DEPTH, MAX_LOCK_DOC_BYTES, MAX_LOCK_NODES, MAX_NAME_BYTES, NoLocks, Verb,
-    decode_key_hex, evaluate, parse_lock_doc, scope_by_name, validate_lock, validate_references,
-    validate_stored_lock,
+    AdmissionFacts, DomainLocks, LockError, LockExpr, LockRef, MAX_INDIRECT_HOPS, MAX_LOCK_DEPTH,
+    MAX_LOCK_DOC_BYTES, MAX_LOCK_NODES, MAX_NAME_BYTES, NoLocks, Verb, decode_key_hex, evaluate,
+    parse_lock_doc, scope_by_name, validate_lock, validate_references, validate_stored_lock,
 };
 use id_caps::agent_quota_ledger::QuotaLedgerStore;
 use id_caps::cap_baseline::{BaselineHistoryKind, BaselineStore, CapBaseline};
@@ -133,9 +132,7 @@ fn arb_valid_name() -> impl Strategy<Value = String> {
 }
 
 fn arb_world_scopes() -> impl Strategy<Value = WorldScopes> {
-    (0u8..128u8).prop_map(|mask| {
-        WorldScopes::from_bits(mask).unwrap_or(WorldScopes::EMPTY)
-    })
+    (0u8..128u8).prop_map(|mask| WorldScopes::from_bits(mask).unwrap_or(WorldScopes::EMPTY))
 }
 
 fn arb_simple_lock_atom() -> impl Strategy<Value = LockExpr> {

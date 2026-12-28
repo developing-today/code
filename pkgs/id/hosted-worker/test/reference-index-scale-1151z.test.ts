@@ -41,8 +41,7 @@ test("parseLocator fails closed on unknown tags, empty suffixes, spaces, and con
   for (const raw of invalid) {
     assert.throws(
       () => parseLocator(raw),
-      (err: unknown) =>
-        err instanceof FailClosed && err.status === 400 && err.code === "invalid_locator",
+      (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "invalid_locator",
       `expected FailClosed invalid_locator for ${JSON.stringify(raw)}`,
     );
   }
