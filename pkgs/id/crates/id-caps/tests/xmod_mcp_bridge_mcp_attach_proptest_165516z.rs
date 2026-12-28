@@ -119,10 +119,13 @@ proptest! {
             }
 
             let drift_err = session.verify_definitions(&drifted);
-            prop_assert!(matches!(
-                drift_err,
-                Err(BridgeError::DefinitionChanged { .. })
-            ));
+            prop_assert!(
+                matches!(
+                    drift_err,
+                    Err(BridgeError::DefinitionChanged { .. })
+                ),
+                "expected DefinitionChanged"
+            );
             prop_assert!(session.is_terminated());
 
             let post_term = session.tool_action(
