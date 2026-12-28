@@ -153,13 +153,17 @@ fn evaluator_frame_byte_oversize_and_refill_matrix() {
     assert!(eval.check_frame(peer, false, 2_000).is_ok());
 
     // Atomic frame+bytes: if bytes exceed burst, frame bucket is not charged.
-    let atomic_oversize = eval.check_frame_and_bytes(peer, true, 251, 2_000).unwrap_err();
+    let atomic_oversize = eval
+        .check_frame_and_bytes(peer, true, 251, 2_000)
+        .unwrap_err();
     assert_eq!(atomic_oversize, Refusal::request_too_large());
     // All 3 authorized burst frames remain available.
     assert!(eval.check_frame_and_bytes(peer, true, 50, 2_000).is_ok());
     assert!(eval.check_frame_and_bytes(peer, true, 50, 2_000).is_ok());
     assert!(eval.check_frame_and_bytes(peer, true, 50, 2_000).is_ok());
-    let fourth = eval.check_frame_and_bytes(peer, true, 50, 2_000).unwrap_err();
+    let fourth = eval
+        .check_frame_and_bytes(peer, true, 50, 2_000)
+        .unwrap_err();
     assert_eq!(fourth.reason, RefusalReason::RateLimited);
 
     // Once buckets fully refill with 0 open connections, pruning evicts the peer.

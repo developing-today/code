@@ -37,7 +37,11 @@ fn tui_frame_bounds_and_error_classifiers_match_f13_1_contract() {
     let contract_err = FrameError::Contract("missing".to_owned());
     assert!(contract_err.is_contract_unavailable());
     assert!(!contract_err.is_out_of_contract());
-    assert!(contract_err.to_string().contains("shell contract unavailable"));
+    assert!(
+        contract_err
+            .to_string()
+            .contains("shell contract unavailable")
+    );
 
     let out_err = FrameError::OutOfContract("bad field".to_owned());
     assert!(!out_err.is_contract_unavailable());

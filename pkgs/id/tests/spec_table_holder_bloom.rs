@@ -127,5 +127,8 @@ fn spec_table_holder_bloom_prioritize_preserves_all_and_relative_order() {
     }
     let pos_h2 = ordered.iter().position(|h| *h == &h2).unwrap();
     let pos_h4 = ordered.iter().position(|h| *h == &h4).unwrap();
-    assert!(pos_h2 < pos_h4, "relative order among likely hits preserved");
+    assert!(
+        pos_h2 < pos_h4,
+        "relative order among likely hits preserved"
+    );
 }

@@ -71,7 +71,9 @@ fn hlc_clock_and_quarantine_admit_hold_refuse_and_release_in_order() -> Result<(
     assert!(quarantine.is_empty());
 
     let accepted = admit(&mut clock, &mut quarantine, within, "near", 1_000);
-    assert!(matches!(accepted, Admitted::Accepted(ts, "near") if ts.physical_ms == 1_400 && ts.logical == 4));
+    assert!(
+        matches!(accepted, Admitted::Accepted(ts, "near") if ts.physical_ms == 1_400 && ts.logical == 4)
+    );
 
     let far_b = Hlc {
         physical_ms: 2_600,
@@ -123,7 +125,8 @@ fn valid_record() -> BTreeMap<String, String> {
 }
 
 #[test]
-fn diagnostic_envelope_filters_allowlist_buckets_time_and_rejects_tokens() -> Result<(), EnvelopeError> {
+fn diagnostic_envelope_filters_allowlist_buckets_time_and_rejects_tokens()
+-> Result<(), EnvelopeError> {
     assert_eq!(
         ALLOWLIST,
         [
@@ -193,7 +196,8 @@ fn diagnostic_envelope_filters_allowlist_buckets_time_and_rejects_tokens() -> Re
 
 #[test]
 fn diagnostic_aggregate_suppresses_cells_below_small_cell_floor() -> Result<(), EnvelopeError> {
-    let base = DiagnosticEnvelope::from_record(&valid_record(), DiagnosticCounts::default())?.envelope;
+    let base =
+        DiagnosticEnvelope::from_record(&valid_record(), DiagnosticCounts::default())?.envelope;
     let mut err_rec = valid_record();
     err_rec.insert("outcome".to_owned(), "timeout".to_owned());
     let timeout_env =

@@ -125,7 +125,8 @@ fn spec_table_input_and_frontier_partial_order() {
 }
 
 #[test]
-fn spec_table_token_encode_decode_and_strict_rejections() -> Result<(), Box<dyn std::error::Error>> {
+fn spec_table_token_encode_decode_and_strict_rejections() -> Result<(), Box<dyn std::error::Error>>
+{
     assert_eq!(TOKEN_SIGNING_DOMAIN, b"id/freshness-token/v1\0");
 
     let sk = server_key();
@@ -196,10 +197,7 @@ fn spec_table_token_encode_decode_and_strict_rejections() -> Result<(), Box<dyn 
                         Value::Text("list".to_owned()),
                     ),
                     (Value::Text("head_seq".to_owned()), Value::UInt(1)),
-                    (
-                        Value::Text("tombstone_revision".to_owned()),
-                        Value::UInt(0),
-                    ),
+                    (Value::Text("tombstone_revision".to_owned()), Value::UInt(0)),
                     (Value::Text("checkpoint".to_owned()), Value::UInt(9)),
                 ]),
             )]),
@@ -233,15 +231,11 @@ fn spec_table_check_freshness_verdicts() -> Result<(), Box<dyn std::error::Error
     let current = make_frontier((12, 1), (20, 2), 5);
 
     let tok_current = FreshnessToken::issue(view, current.clone(), 0, &sk)?;
-    let tok_behind =
-        FreshnessToken::issue(view, make_frontier((10, 1), (20, 2), 3), 1_000, &sk)?;
+    let tok_behind = FreshnessToken::issue(view, make_frontier((10, 1), (20, 2), 3), 1_000, &sk)?;
     let tok_at_floor = FreshnessToken::issue(view, floor.clone(), 1_000, &sk)?;
-    let tok_aged_out =
-        FreshnessToken::issue(view, make_frontier((4, 0), (10, 0), 2), 1_000, &sk)?;
-    let tok_ahead =
-        FreshnessToken::issue(view, make_frontier((13, 1), (20, 2), 5), 1_000, &sk)?;
-    let tok_diverged =
-        FreshnessToken::issue(view, make_frontier((12, 0), (21, 2), 5), 1_000, &sk)?;
+    let tok_aged_out = FreshnessToken::issue(view, make_frontier((4, 0), (10, 0), 2), 1_000, &sk)?;
+    let tok_ahead = FreshnessToken::issue(view, make_frontier((13, 1), (20, 2), 5), 1_000, &sk)?;
+    let tok_diverged = FreshnessToken::issue(view, make_frontier((12, 0), (21, 2), 5), 1_000, &sk)?;
     let tok_diff_inputs = FreshnessToken::issue(
         view,
         Frontier::from_inputs([(InputId::new("members"), InputFrontier::relation(5))]),
@@ -255,9 +249,21 @@ fn spec_table_check_freshness_verdicts() -> Result<(), Box<dyn std::error::Error
 
     let cases: [(&str, Option<&FreshnessToken>, FreshnessVerdict); 11] = [
         ("none_presented", None, FreshnessVerdict::NoToken),
-        ("wrong_view_id", Some(&tok_wrong_view), FreshnessVerdict::NoToken),
-        ("wrong_server", Some(&tok_wrong_server), FreshnessVerdict::NoToken),
-        ("tampered_signature", Some(&tok_bad_sig), FreshnessVerdict::NoToken),
+        (
+            "wrong_view_id",
+            Some(&tok_wrong_view),
+            FreshnessVerdict::NoToken,
+        ),
+        (
+            "wrong_server",
+            Some(&tok_wrong_server),
+            FreshnessVerdict::NoToken,
+        ),
+        (
+            "tampered_signature",
+            Some(&tok_bad_sig),
+            FreshnessVerdict::NoToken,
+        ),
         (
             "unchanged_even_with_zero_issued_at",
             Some(&tok_current),
@@ -299,10 +305,26 @@ fn spec_table_check_freshness_verdicts() -> Result<(), Box<dyn std::error::Error
                 ],
             },
         ),
-        ("aged_out_below_floor", Some(&tok_aged_out), FreshnessVerdict::Resync),
-        ("ahead_of_current_rewrite", Some(&tok_ahead), FreshnessVerdict::Resync),
-        ("diverged_from_current", Some(&tok_diverged), FreshnessVerdict::Resync),
-        ("different_input_set", Some(&tok_diff_inputs), FreshnessVerdict::Resync),
+        (
+            "aged_out_below_floor",
+            Some(&tok_aged_out),
+            FreshnessVerdict::Resync,
+        ),
+        (
+            "ahead_of_current_rewrite",
+            Some(&tok_ahead),
+            FreshnessVerdict::Resync,
+        ),
+        (
+            "diverged_from_current",
+            Some(&tok_diverged),
+            FreshnessVerdict::Resync,
+        ),
+        (
+            "different_input_set",
+            Some(&tok_diff_inputs),
+            FreshnessVerdict::Resync,
+        ),
     ];
 
     for (name, presented, expected) in cases {

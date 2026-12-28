@@ -96,7 +96,8 @@ fn stale_view_unknown_branch_and_terminal_decision_immutability() -> Result<(), 
 }
 
 #[test]
-fn deadline_boundary_expires_to_removal_and_isolates_late_branches() -> Result<(), QuarantineError> {
+fn deadline_boundary_expires_to_removal_and_isolates_late_branches() -> Result<(), QuarantineError>
+{
     let mut q = Quarantine::open(9, [branch(1), branch(2)], 1_000)?;
 
     // One millisecond before deadline is still Pending.

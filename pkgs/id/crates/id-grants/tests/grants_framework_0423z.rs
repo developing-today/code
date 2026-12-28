@@ -87,8 +87,8 @@ fn public_grant_permits_anonymous_read_and_refuses_write_or_delegation()
 }
 
 #[test]
-fn expiry_snapshot_once_and_revocation_enforce_boundaries()
--> Result<(), Box<dyn std::error::Error>> {
+fn expiry_snapshot_once_and_revocation_enforce_boundaries() -> Result<(), Box<dyn std::error::Error>>
+{
     let mut set = GrantSet::new();
     let alice = Requester {
         identity: "alice".to_owned(),

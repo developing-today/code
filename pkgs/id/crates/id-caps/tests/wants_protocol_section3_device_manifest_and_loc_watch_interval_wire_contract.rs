@@ -26,7 +26,11 @@ fn device_manifest_round_trip_and_bad_args_wire_results() -> Result<()> {
     assert_eq!(wire["manifest"]["v"], 1);
     let parsed = match DeviceManifest::from_json(&wire) {
         Ok(m) => m,
-        Err(err) => bail!("expected valid manifest, got {}: {:?}", err.code(), err.reason()),
+        Err(err) => bail!(
+            "expected valid manifest, got {}: {:?}",
+            err.code(),
+            err.reason()
+        ),
     };
     assert_eq!(parsed, manifest);
 

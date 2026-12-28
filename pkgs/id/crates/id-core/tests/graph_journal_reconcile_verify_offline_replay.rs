@@ -265,7 +265,8 @@ fn offline_replay_writer_fence_blocks_post_fence_and_losing_branch_entries() {
     );
 
     // Post-fence entry by the revoked writer strictly after fenced_after_seq is rejected.
-    let post_fence = sign_inline_entry(&fx.genesis, &fx.writer, 5, vec![fx.branch_a[1].id], "rogue");
+    let post_fence =
+        sign_inline_entry(&fx.genesis, &fx.writer, 5, vec![fx.branch_a[1].id], "rogue");
     assert_eq!(
         evaluate_fenced_entry(&fence, &committed_ids, 2, &post_fence).unwrap(),
         FencedEntryDecision::RejectedFenced
@@ -324,7 +325,8 @@ fn offline_replay_rejects_tampered_surviving_chain_accumulator_hash() {
 fn offline_replay_rejects_cross_journal_fenced_entry_evaluation() {
     let fx = build_fixture("journal-a");
     let other_genesis = make_genesis(&[&fx.writer], "journal-b");
-    let foreign_entry = sign_inline_entry(&other_genesis, &fx.writer, 1, vec![other_genesis.id], "x");
+    let foreign_entry =
+        sign_inline_entry(&other_genesis, &fx.writer, 1, vec![other_genesis.id], "x");
 
     let fence = WriterKeyFence {
         journal_id: fx.genesis.id,

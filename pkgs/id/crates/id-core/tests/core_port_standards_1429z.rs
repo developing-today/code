@@ -2,9 +2,7 @@
 //! progression, and duplicate-key JSON gate tests for `id-core`
 //! (Refs #3447, Refs #9110).
 
-use id_core::json_unique::{
-    from_slice_without_duplicate_keys, parse_json_without_duplicate_keys,
-};
+use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 use id_core::port::{
     CapabilityId, DataClassification, OperationRequest, PORT_CONTRACT_VERSION, PortDescriptor,
     PortError, PortKind, PortLimits, SemanticGuarantees, StreamOffset, negotiate,
@@ -81,8 +79,10 @@ fn port_negotiation_grants_advertised_capabilities_and_rejects_mismatches() -> R
         protocol_version: PORT_CONTRACT_VERSION + 1,
     };
     match negotiate(&desc, &bad_ver) {
-        Err(PortError::VersionMismatch { declared, requested })
-            if declared == PORT_CONTRACT_VERSION && requested == PORT_CONTRACT_VERSION + 1 => {}
+        Err(PortError::VersionMismatch {
+            declared,
+            requested,
+        }) if declared == PORT_CONTRACT_VERSION && requested == PORT_CONTRACT_VERSION + 1 => {}
         other => return Err(format!("expected VersionMismatch, got {other:?}")),
     }
 
