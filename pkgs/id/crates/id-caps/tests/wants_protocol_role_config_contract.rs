@@ -105,13 +105,19 @@ fn role_definition_validation_and_lifetime_bounds_are_fail_closed() -> Result<()
         lifetime_min_secs: MIN_LIFETIME_SECS - 1,
         ..base.clone()
     };
-    assert_eq!(below_min.validate(), Err(RoleConfigError::BadLifetimeBounds));
+    assert_eq!(
+        below_min.validate(),
+        Err(RoleConfigError::BadLifetimeBounds)
+    );
 
     let above_max = RoleDefinition {
         lifetime_max_secs: MAX_LIFETIME_SECS + 1,
         ..base.clone()
     };
-    assert_eq!(above_max.validate(), Err(RoleConfigError::BadLifetimeBounds));
+    assert_eq!(
+        above_max.validate(),
+        Err(RoleConfigError::BadLifetimeBounds)
+    );
 
     let inverted = RoleDefinition {
         lifetime_min_secs: MIN_LIFETIME_SECS + 100,
@@ -223,7 +229,10 @@ fn grants_revocations_and_refusals_emit_lossless_ordered_audit_events() {
         ..valid_definition("builder")
     };
     let refused_edit = registry.upsert(bad_edit, OWNER, NOW + 1);
-    assert_eq!(refused_edit.decision, Err(RoleConfigError::BadLifetimeBounds));
+    assert_eq!(
+        refused_edit.decision,
+        Err(RoleConfigError::BadLifetimeBounds)
+    );
     assert_eq!(refused_edit.event.kind, EVENT_ROLE_EDIT);
     assert_eq!(refused_edit.event.outcome, "refused:bad_lifetime_bounds");
     assert_eq!(registry.record("builder").map(|r| r.version), Some(1));
@@ -235,7 +244,10 @@ fn grants_revocations_and_refusals_emit_lossless_ordered_audit_events() {
     assert_eq!(unknown_grant.decision, Err(RoleConfigError::UnknownRole));
     assert_eq!(unknown_grant.event.kind, EVENT_ROLE_GRANT);
     assert_eq!(unknown_grant.event.outcome, "refused:unknown_role");
-    assert_eq!(unknown_grant.event.agent.as_deref(), Some(a1.to_hex().as_str()));
+    assert_eq!(
+        unknown_grant.event.agent.as_deref(),
+        Some(a1.to_hex().as_str())
+    );
 
     // Valid grants and duplicate grant refusal.
     let g2 = registry.grant("builder", a2, OWNER, NOW + 3);

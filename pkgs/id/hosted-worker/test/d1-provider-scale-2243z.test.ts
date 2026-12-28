@@ -36,8 +36,10 @@ test("CloudflareD1Provider constructor and env builder fail closed on invalid co
     null,
   );
   assert.ok(
-    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT_ID, D1_PROVISIONING_API_TOKEN: "valid-tok" }) instanceof
-      CloudflareD1Provider,
+    cloudflareD1ProviderFromEnv({
+      D1_PROVISIONING_ACCOUNT_ID: ACCOUNT_ID,
+      D1_PROVISIONING_API_TOKEN: "valid-tok",
+    }) instanceof CloudflareD1Provider,
   );
   assert.equal(CLOUDFLARE_API_BASE, "https://api.cloudflare.com/client/v4");
 });

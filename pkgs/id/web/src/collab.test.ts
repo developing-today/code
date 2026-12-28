@@ -139,8 +139,12 @@ describe("initCollab protocol handling (#1463, #2824)", () => {
       const { conn, socket } = openCollab();
       const privateText = "private-32942";
       socket.deliver([MSG_INIT, 0, { type: "doc", content: [{ type: privateText }] }, "raw"]);
-      socket.deliver([MSG_INIT, 0, { type: "doc",
-        content: [{ type: "code_block", content: [{ type: "text", text: privateText }] }] }, "raw"]);
+      socket.deliver([
+        MSG_INIT,
+        0,
+        { type: "doc", content: [{ type: "code_block", content: [{ type: "text", text: privateText }] }] },
+        "raw",
+      ]);
       const view = conn.editor!.view;
       view.dispatch(view.state.tr.insertText(privateText, 1));
       expect(socket.sent.length).toBeGreaterThan(0);

@@ -61,11 +61,11 @@ at the start, `[undo]` and `[restart]` joining once they apply, and
 `Buttons: [next] [restart]` when the drill is over. The same row works on
 the default controls, in the text box and in the Quake terminal.
 
-| Surface     | Action                                                                                               |
-| ----------- | ---------------------------------------------------------------------------------------------------- |
-| stdio, text | Buttons verbatim: `nd`, `dt`, `dp`, `hint`, `undo`, `restart`, `quit`, `next` (case-insensitive)    |
-| stdio, text | Also `1`/`2`/`3`, `no double`, `double, take`, `double, pass`, `z` for undo, `reset`, `new <seed>`  |
-| web, world  | A primary click on row `y` 0 presses the Buttons row left to right (`x` 0 is the first button)       |
+| Surface     | Action                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| stdio, text | Buttons verbatim: `nd`, `dt`, `dp`, `hint`, `undo`, `restart`, `quit`, `next` (case-insensitive)   |
+| stdio, text | Also `1`/`2`/`3`, `no double`, `double, take`, `double, pass`, `z` for undo, `reset`, `new <seed>` |
+| web, world  | A primary click on row `y` 0 presses the Buttons row left to right (`x` 0 is the first button)     |
 
 Button clicks alone can win, lose, quit, and move on to the next drill.
 The board lists points 6 to 1 from left to right with the number of

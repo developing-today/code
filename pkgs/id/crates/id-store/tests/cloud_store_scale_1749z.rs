@@ -68,5 +68,8 @@ fn host_use_enforcer_unlimited_saturates_and_set_policy_preserves_monotonic_used
     enforcer.set_policy(LocalUsePolicy::limited(10));
     assert!(enforcer.is_exhausted());
     assert_eq!(enforcer.remaining(), Some(0));
-    assert_eq!(enforcer.record_use(), UseDecision::DeniedLocalLimit { limit: 10 });
+    assert_eq!(
+        enforcer.record_use(),
+        UseDecision::DeniedLocalLimit { limit: 10 }
+    );
 }

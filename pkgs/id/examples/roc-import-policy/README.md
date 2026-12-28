@@ -58,6 +58,7 @@ can reach the gate naming no current catalog entry.
 - **Capability-certification policy** — `uncertified-empty-used-set`
   pins `uncertified_used_set`: an uncertified empty `discovered_used`
   set is not treated as certified empty and is refused.
+
 ## Host ABI & Platform Contract
 
 - Enforces package-import capability admission upstream of guest instantiation

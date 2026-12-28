@@ -30,16 +30,16 @@ replayed for free, and choosing a seed cannot dodge the lineage: `tier`
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                                                           |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| stdio, text | `fill <row> <col>` (`f`), `mark <row> <col>` (`m`/`x`), `clear <row> <col>` (`c`/`erase`)                                        |
-| stdio, text | `row <row> <pattern>` (`setrow`): set a whole row, `#` filled, `x` marked, `.` unknown                                           |
-| stdio, text | `reset`/`restart`/`retry` re-deals a salted attempt (always live, charges debt); `new`/`deal <seed> [5\|10\|15]` deals a chosen seed at the next attempt |
-| stdio, text | `undo` (`u`/`back`) takes back a move, even the fatal strike — capped at 6 per puzzle, escalating debt fee; `hint` (`h`) fills one picture cell — capped (2/3/4 by size, one fewer at tier 2+), escalating debt fee |
-| stdio, text | `next` (`n`/`skip`) is always live: a win escalates size 5→10→15 and tier and halves debt; a loss eases size and tier (+10 debt); a mid-game skip is a forfeit charged by strikes |
-| stdio, text | `help` (`?`/`commands`) toggles the how-to-play block under the grid                                                             |
+| Surface     | Action                                                                                                                                                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `fill <row> <col>` (`f`), `mark <row> <col>` (`m`/`x`), `clear <row> <col>` (`c`/`erase`)                                                                                                                                        |
+| stdio, text | `row <row> <pattern>` (`setrow`): set a whole row, `#` filled, `x` marked, `.` unknown                                                                                                                                           |
+| stdio, text | `reset`/`restart`/`retry` re-deals a salted attempt (always live, charges debt); `new`/`deal <seed> [5\|10\|15]` deals a chosen seed at the next attempt                                                                         |
+| stdio, text | `undo` (`u`/`back`) takes back a move, even the fatal strike — capped at 6 per puzzle, escalating debt fee; `hint` (`h`) fills one picture cell — capped (2/3/4 by size, one fewer at tier 2+), escalating debt fee              |
+| stdio, text | `next` (`n`/`skip`) is always live: a win escalates size 5→10→15 and tier and halves debt; a loss eases size and tier (+10 debt); a mid-game skip is a forfeit charged by strikes                                                |
+| stdio, text | `help` (`?`/`commands`) toggles the how-to-play block under the grid                                                                                                                                                             |
 | web, world  | Verbatim state-aware `Buttons:` row under the grid (e.g. `Buttons: hint \| next \| reset \| help \| new 2 5 \| new 2 10 \| new 2 15`); every label is an exact accepted command in that state, and a tap runs the label under it |
-| web, world  | Tap a cell (primary) to fill or clear it; secondary click marks or clears it. Pointer `x` is the column and `y` the row, from 0. |
+| web, world  | Tap a cell (primary) to fill or clear it; secondary click marks or clears it. Pointer `x` is the column and `y` the row, from 0.                                                                                                 |
 
 The view prints the column clues above the grid and the row clues to its
 left, with `ok` beside every line whose filled cells already match its clue.

@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use id_caps::world_caps::{
-    CapError, CapUsage, CapsReport, LocationReading, LocationSource, MAX_EVENT_BYTES,
-    result_event, subscription_refused_event,
+    CapError, CapUsage, CapsReport, LocationReading, LocationSource, MAX_EVENT_BYTES, result_event,
+    subscription_refused_event,
 };
 use serde_json::Value;
 
@@ -20,10 +20,26 @@ fn parse_json(raw: &str, label: &str) -> Result<Value, String> {
 #[test]
 fn parameterized_cap_error_constructors_and_empty_reason_wire_encoding() -> Result<(), String> {
     let cases = [
-        (CapError::denied_with("custom_denied"), "cap_denied", "custom_denied"),
-        (CapError::unknown_with("custom_unknown"), "unknown_cap", "custom_unknown"),
-        (CapError::bad_args_with("custom_bad_args"), "bad_args", "custom_bad_args"),
-        (CapError::failed_with("custom_failed"), "failed", "custom_failed"),
+        (
+            CapError::denied_with("custom_denied"),
+            "cap_denied",
+            "custom_denied",
+        ),
+        (
+            CapError::unknown_with("custom_unknown"),
+            "unknown_cap",
+            "custom_unknown",
+        ),
+        (
+            CapError::bad_args_with("custom_bad_args"),
+            "bad_args",
+            "custom_bad_args",
+        ),
+        (
+            CapError::failed_with("custom_failed"),
+            "failed",
+            "custom_failed",
+        ),
         (
             CapError::actor_denied_with("custom_actor_denied"),
             "actor_denied",
@@ -60,7 +76,10 @@ fn parameterized_cap_error_constructors_and_empty_reason_wire_encoding() -> Resu
     // Empty-string advisory reason is preserved on the wire (`Some("")` emits `"reason":""`).
     let empty_reason = CapError::bad_args_with("");
     assert_eq!(empty_reason.reason().map(String::as_str), Some(""));
-    let empty_res = parse_json(&result_event("req-empty", Err(empty_reason.clone())), "empty_res")?;
+    let empty_res = parse_json(
+        &result_event("req-empty", Err(empty_reason.clone())),
+        "empty_res",
+    )?;
     assert_eq!(empty_res["reason"], "");
     let empty_sub = parse_json(
         &subscription_refused_event("players", &empty_reason),
@@ -187,7 +206,13 @@ fn location_source_and_reading_validation_boundaries() -> Result<(), String> {
 
 #[test]
 fn caps_report_and_usage_serde_backwards_compatibility() -> Result<(), String> {
-    assert_eq!(CapUsage::default(), CapUsage { allowed: 0, denied: 0 });
+    assert_eq!(
+        CapUsage::default(),
+        CapUsage {
+            allowed: 0,
+            denied: 0
+        }
+    );
 
     // Pre-ceiling reports omitting `ceiling`, `effective`, and `view_failures`
     // must deserialize cleanly via `#[serde(default)]`.
@@ -239,10 +264,10 @@ fn caps_report_and_usage_serde_backwards_compatibility() -> Result<(), String> {
         effective: vec![String::from("time.now")],
         view_failures: 4,
     };
-    let encoded = serde_json::to_string(&full)
-        .map_err(|err| format!("serialize CapsReport ({err})"))?;
-    let roundtrip: CapsReport = serde_json::from_str(&encoded)
-        .map_err(|err| format!("deserialize CapsReport ({err})"))?;
+    let encoded =
+        serde_json::to_string(&full).map_err(|err| format!("serialize CapsReport ({err})"))?;
+    let roundtrip: CapsReport =
+        serde_json::from_str(&encoded).map_err(|err| format!("deserialize CapsReport ({err})"))?;
     assert_eq!(roundtrip, full);
 
     Ok(())

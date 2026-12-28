@@ -757,13 +757,7 @@ describe("upload completing after the document shrank (#1379)", () => {
         clipboardData: { files: [new File(["x"], "shrunk.png", { type: "image/png" })] },
         preventDefault: vi.fn(),
       };
-      const claimed = handlePaste!.call(
-        plugin,
-        view,
-        event as unknown as ClipboardEvent,
-        Slice.empty,
-        false,
-      );
+      const claimed = handlePaste!.call(plugin, view, event as unknown as ClipboardEvent, Slice.empty, false);
       expect(claimed).toBe(true);
 
       // The document is replaced with a single character while the

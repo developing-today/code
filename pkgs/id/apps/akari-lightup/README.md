@@ -37,7 +37,7 @@ notice). Coordinates use row letters `A`–`G` and column digits `1`–`7`:
   level harder (cap 9); after running out of moves, the same puzzle retried
   one level easier (floor 1); mid-game, a skip to a fresh puzzle at the same
   level costing 100 score and a grade penalty (recorded as `skip`).
-- `reset` (or `restart`) restarts the *current* puzzle at the *current*
+- `reset` (or `restart`) restarts the _current_ puzzle at the _current_
   level, clearing marks and moves — but not hint debt, and each reset counts
   against the win grade.
 - `help`/`rules` and `status`/`score`/`goal`/`par` explain the goal and the

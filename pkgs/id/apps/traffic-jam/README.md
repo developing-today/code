@@ -93,6 +93,7 @@ node pkgs/id/apps/traffic-jam/test-web.mjs
 ```
 
 All game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
 ## Host ABI & Platform Contracts
 
 `traffic-jam` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/traffic-jam"`, `wasm_bundle = "web/traffic-jam-web.wasm"`):

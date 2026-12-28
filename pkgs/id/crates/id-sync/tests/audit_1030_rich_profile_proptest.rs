@@ -10,9 +10,9 @@ use id_sync::profile_negotiation::{
 };
 use id_sync::rich_profile::{
     AssetDescriptor, InterpolationCadence, MAX_ASSET_BYTES, MAX_EXTRAPOLATION_MS,
-    MAX_JITTER_BUFFER_FRAMES, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS, PrefetchHint,
-    RICH_MAX_HZ, RICH_MIN_HZ, RichMessage, RichProfileError, RichReplicaEnvelope,
-    decode_rich_frame, encode_rich_frame,
+    MAX_JITTER_BUFFER_FRAMES, MAX_PREFETCH_CABINETS, MAX_PREFETCH_ROOMS, PrefetchHint, RICH_MAX_HZ,
+    RICH_MIN_HZ, RichMessage, RichProfileError, RichReplicaEnvelope, decode_rich_frame,
+    encode_rich_frame,
 };
 use proptest::prelude::*;
 

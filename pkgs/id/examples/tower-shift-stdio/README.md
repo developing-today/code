@@ -64,6 +64,7 @@ missing and compiles `main.roc` with `--target=x64musl --output=tower-shift`.
 (`ID_TOWER_SHIFT_NATIVE_OK`), `moves` (`ID_TOWER_SHIFT_MOVES_OK`),
 `checkpoint`/`load` (`ID_TOWER_SHIFT_CHECKPOINT_OK`), `undo`
 (`ID_TOWER_SHIFT_UNDO_OK`), and `hint` (`ID_TOWER_SHIFT_HINT_OK`).
+
 ### Host ABI & Platform Contract
 
 - Targets the native `x64musl` 3-callback stdio platform in

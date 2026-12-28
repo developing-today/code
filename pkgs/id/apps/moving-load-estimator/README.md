@@ -51,6 +51,7 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
 ## Host ABI & Platform Contract
 
 `moving-load-estimator` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/moving-load-estimator` (`wasm_bundle = "web/moving-load-estimator-web.wasm"`).

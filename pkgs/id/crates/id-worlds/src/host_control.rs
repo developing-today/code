@@ -47,7 +47,12 @@ pub fn socket_path(root: &Path) -> PathBuf {
 
 /// One operator act, sent as one JSON line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields, remote = "Self")]
+#[serde(
+    tag = "op",
+    rename_all = "snake_case",
+    deny_unknown_fields,
+    remote = "Self"
+)]
 pub enum ControlRequest {
     /// The per-state census.
     List,

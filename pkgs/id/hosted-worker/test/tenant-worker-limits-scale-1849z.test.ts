@@ -11,8 +11,7 @@ import {
 function assertFailClosedInvalid(raw: string): void {
   assert.throws(
     () => parseTenantWorkerLimits(raw),
-    (err: unknown) =>
-      err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
+    (err: unknown) => err instanceof FailClosed && err.status === 503 && err.code === "tenant_worker_limits_invalid",
   );
 }
 

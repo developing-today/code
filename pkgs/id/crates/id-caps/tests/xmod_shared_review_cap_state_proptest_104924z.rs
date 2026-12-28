@@ -16,9 +16,7 @@ use id_caps::cap_expr::{
     CapExpr, CapOfferSet, CapRequirementsDoc, EvalContext, OptionalClause, ShortfallReason,
     evaluate_requirements,
 };
-use id_caps::cap_state::{
-    CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent,
-};
+use id_caps::cap_state::{CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent};
 use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{
     DecideError, OfferRefusal, SharedDecision, SharedEditQueue, SharedOp, surface_refusal_digests,

@@ -45,7 +45,11 @@ fn seg_spec_strategy() -> impl Strategy<Value = SegSpec> {
     )
 }
 
-fn build_chain(header: &SessionHeader, owner: VerifyingKey, specs: &[SegSpec]) -> Vec<CheckpointEvent> {
+fn build_chain(
+    header: &SessionHeader,
+    owner: VerifyingKey,
+    specs: &[SegSpec],
+) -> Vec<CheckpointEvent> {
     let mut chain = Vec::with_capacity(specs.len());
     let mut prev_id: Option<Hash> = None;
     let mut cursor_ms: u64 = header.started_ms;
