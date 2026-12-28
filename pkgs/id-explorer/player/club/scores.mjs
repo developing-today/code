@@ -581,7 +581,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
         banner.setAttribute("role","status");
         standings.append(banner);
       } else if (Number.isSafeInteger(totalPlayers) && totalPlayers>0) {
-        standings.append(node("p",totalPlayers.toLocaleString()+" ranked players on Cloudflare."));
+        const label=data.pageProof ? (totalPlayers===1?" ranked player":" ranked players")+" on this board." :
+          " ranked players on Cloudflare.";
+        standings.append(node("p",totalPlayers.toLocaleString()+label));
       }
       if (viewer) {
         controls.append(button(friends?"Everyone":"Following",()=>loadVerified(!friends,undefined,0,emptyAcc())));

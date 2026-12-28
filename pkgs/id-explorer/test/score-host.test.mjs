@@ -462,6 +462,8 @@ if (process.env.ID_BOARD_BROWSER === "1")
     await h.submit(alice, "offline-run", { offline: true });
     const altered = await h.submit(bob, "touch-rank");
     const transport = pageTransport(h);
+    const { PublisherAccounts } = await import("../src/identity.mjs");
+    const accounts = new PublisherAccounts(h.catalog);
     const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -473,7 +475,13 @@ if (process.env.ID_BOARD_BROWSER === "1")
       if (url.origin !== issuer) { external.push(url.origin); return route.abort(); }
       if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
         body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="status"></div><details id="book"></details>' });
-      const result = await transport(url.pathname + url.search, { headers: await req.allHeaders() });
+      const headers = await req.allHeaders();
+      if (url.pathname === "/try/player/profile") {
+        const actor = await accounts.actor(new Request(req.url(), { headers }));
+        assert.equal(actor.guest, true);
+        return route.fulfill({ json: { id: null } });
+      }
+      const result = await transport(url.pathname + url.search, { headers });
       return route.fulfill({ body: await result.text(), status: result.status, headers: Object.fromEntries(result.headers) });
     });
     await page.goto(issuer);
