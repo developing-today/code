@@ -143,8 +143,9 @@ function report(error) {
 const community = new URL(location.href).searchParams.get("community") === "1";
 let accounts = false, hasCommunity = false;
 async function api(command, signal, query = windowQuery) {
-  const url = community ? "./api?community=1" :
-    !command && data?.window && Object.keys(query).length ? "./api?" + new URLSearchParams(query) : "./api";
+  const params = new URLSearchParams(!command && data?.window ? query : {});
+  if (community) params.set("community", "1");
+  const url = params.size ? "./api?" + params : "./api";
   const res = await fetch(url, command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave" || command.op === "open",
@@ -160,6 +161,9 @@ async function api(command, signal, query = windowQuery) {
   const response = await res.json();
   if (!command && res.headers.get("x-private-publication-allowances") === "1") {
     response.privateAllowances = true;
+  }
+  if (!command && res.headers.get("x-launchpad-publication-allowances") === "1") {
+    response.publicAllowances = true;
   }
   return response;
 }
@@ -3947,8 +3951,8 @@ function show() {
 }
 
 let updates, refreshing = 0;
-// The private host returns an indexed window. Public and community
-// sessions continue to use their existing API and browser controls.
+// The selected host supplies the window. Keep community curation on its
+// own binding throughout paging, refreshing and publication.
 let windowQuery = {}, windowBack = [], windowStatus;
 function installCatalogWindow() {
   if (!data.window) return;
@@ -3987,7 +3991,8 @@ function installCatalogWindow() {
     words.value = genre.value = category.value = "";
     return visitWindow({});
   });
-  controls.append(back,next,reset,button("My bookmarks",()=>visitWindow({mode:"saved"})),
+  controls.append(back,next,reset);
+  if (!data.actor.guest) controls.append(button("My bookmarks",()=>visitWindow({mode:"saved"})),
     button("My publications",()=>visitWindow({mode:"publisher",publisher:data.actor.id})));
   if (data.actor.admin) controls.append(button("Moderate releases",()=>visitWindow({mode:"moderate"})));
   controls.onsubmit = event => {
@@ -4067,7 +4072,10 @@ async function refresh(id = app.snapshot(), query = windowQuery, onApply) {
 }
 async function curate(command) {
   await api(command);
-  await refresh();
+  if (data.window && command.op === "hide") {
+    const query = command.hidden ? { mode:"moderate", id:command.id } : { id:command.id };
+    await refresh(command.id,query,()=>{ windowBack = []; });
+  } else await refresh();
 }
 // A feature change or catalog refresh may redraw this listing while
 // the administrator is typing. Keep only the alias for this release.
@@ -4158,7 +4166,7 @@ function groups(page = data) {
   box.replaceChildren(el("h2","Group publishers"),
     el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
     a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
-  if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
+  if ((data.privateAllowances || data.publicAllowances) && data.actor.admin) box.append(allowanceEditor());
   if (page !== data) box.append(button("First grants",()=>groups()));
   if (page.grantCursor) box.append(button("Next grants",async ()=>{
     const result = await api({op:"publisher_grants",cursor:page.grantCursor});
