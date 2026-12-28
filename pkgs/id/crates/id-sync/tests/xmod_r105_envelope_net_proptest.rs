@@ -7,14 +7,14 @@
 //!
 //! Refs #4406, #20785
 
-use id_sync::canonical_envelope::TransportIngress;
+use id_sync::canonical_envelope::{Admitted, CanonicalEnvelopeV1, TransportIngress};
 use id_sync::envelope_net::{ENVELOPE_ALPN, Reply, reply_for_id_env_ingress};
 use proptest::prelude::*;
 
 fn arb_reply() -> impl Strategy<Value = Reply> {
     prop_oneof![
-        Just(Reply::Applied),
-        Just(Reply::Duplicate),
+        Just(()).prop_map(|()| Reply::Applied),
+        Just(()).prop_map(|()| Reply::Duplicate),
         "\\PC{0,160}".prop_map(|message| Reply::Refused { message }),
         "\\PC{0,160}".prop_map(|message| Reply::Retry { message }),
     ]
@@ -97,7 +97,7 @@ proptest! {
             "quic",
             min_security_tier,
             max_waiting,
-            |_envelope, _admitted| {
+            |_envelope: &CanonicalEnvelopeV1, _admitted: Admitted| {
                 consumed = consumed.saturating_add(1);
             },
         );
