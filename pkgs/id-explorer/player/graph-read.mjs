@@ -19,6 +19,10 @@ const API = "/try/graph/api";
 
 const refusal = (error, reason) => Object.assign(new Error(reason), { code: error });
 
+function scalarSize(size) {
+  if (size > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
+}
+
 export function validGraphRequest(args) {
   if (!args || typeof args !== "object" || Array.isArray(args)) return false;
   const keys = Object.keys(args);
@@ -134,10 +138,16 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
   async function local(ref) {
     const found = await kept(ref);
     if (found === undefined) return null;
+    if (found instanceof Uint8Array) scalarSize(found.length);
     if (found instanceof Uint8Array && digest(found) === ref) return { ref, bytes: found };
     if (describes(found?.file, ref)) {
+      scalarSize(found.file.size);
       const bytes = await kept(found.file.hash);
-      if (bytes instanceof Uint8Array && digest(bytes) === found.file.hash) return { ref: found.file.hash, bytes };
+      if (bytes instanceof Uint8Array) {
+        scalarSize(bytes.length);
+        if (bytes.length === found.file.size && digest(bytes) === found.file.hash)
+          return { ref: found.file.hash, bytes };
+      }
       return null;
     }
     await Promise.resolve(objects.delete(ref)).catch(() => {});
@@ -152,12 +162,12 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
       try {
         const bytes = await upstream.object(ref, MAX_ANSWER);
         if (!bytes) continue;
-        if (bytes.length > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
+        scalarSize(bytes.length);
         const hash = digest(bytes);
         if (hash !== ref) {
           // An object ID covers the file's description, which names the bytes' hash.
           const file = await upstream.describe(ref);
-          if (!describes(file, ref) || file.hash !== hash)
+          if (!describes(file, ref) || file.hash !== hash || file.size !== bytes.length)
             throw refusal("bad_content", "The bytes do not match the requested hash.");
           await keep(ref, { file });
         }

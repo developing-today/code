@@ -99,7 +99,10 @@ export function orderedReads({
           // No name or authority can be inferred from these bytes.
           const objects = { get: async id => {
             if (!permitted({ ...item, args: { ref: id } })) return undefined;
-            return structuredClone(await store.get(id));
+            const value = await store.get(id);
+            // The scalar reader rejects oversized bytes before hashing or
+            // encoding. Do not clone a stream-sized object just to refuse it.
+            return value instanceof Uint8Array && value.length > MAX_ANSWER ? value : structuredClone(value);
           }, delete() {} };
           const value = await createGraphReader({ digest, descriptor, objects, upstreams: [] })(args);
           if (!permitted(item) || !permitted({ ...item, args: { ref: value.ref } })) return stop(denied);
@@ -114,7 +117,11 @@ export function orderedReads({
         const [row] = result.items;
         if (row.status !== "ok") return null;
         return deliver(row, "local", entry.journal, Boolean(args.name));
-      } catch { signal.throwIfAborted(); return null; }
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error?.code === "result_too_large") return stop("result_too_large");
+        return null;
+      }
     }
     if (args.ref) {
       // A retained media object stays under its boot lease. Never revive

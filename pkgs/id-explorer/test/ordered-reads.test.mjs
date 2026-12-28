@@ -215,3 +215,18 @@ test("a memory hit never reopens disk or grants a later scope access", async () 
   assert.equal((await read(ref)).status, "denied-by-classification");
   assert.equal((await reader([], { cache })(ref)).status, "not-held");
 });
+
+test("an oversized extracted pack member stays available for streaming without a scalar fetch", async () => {
+  const { MAX_ANSWER } = await import("../player/graph-read.mjs");
+  const cache = new Map(), shared = orderedCache(cache, "profile-1", policy);
+  const content = new Uint8Array(MAX_ANSWER + 1);
+  const large = { ...file, size: content.length, hash: digest(content) };
+  const id = descriptor(large);
+  await shared.set(large.hash, content);
+  await shared.set(id, { file: large });
+  const peer = endpoint("home", "ok");
+  const read = reader([peer], { cache });
+  for (const key of [large.hash, id]) assert.deepEqual(await read({ ref: key }), { status: "result_too_large" });
+  assert.equal(peer.calls(), 0);
+  assert.deepEqual(await shared.get(large.hash), content);
+});

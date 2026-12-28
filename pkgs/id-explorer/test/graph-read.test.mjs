@@ -156,3 +156,34 @@ test("the player answers graph.get only for apps that declare it", () => {
   const player = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
   assert.match(player, /permissions\?\.includes\("graph\.get"\)\) readGraph\(\)/);
 });
+
+test("kept hash, descriptor and offline alias use the same scalar limit without evicting large files", async () => {
+  const objects = memory(), online = upstream();
+  const small = new Uint8Array(MAX_ANSWER).fill(127), large = new Uint8Array(MAX_ANSWER + 1).fill(128);
+  const big = { ...file, hash: digest(large), size: large.length };
+  const id = descriptor(big);
+  objects.map.set(digest(small), small);
+  objects.map.set(big.hash, large);
+  objects.map.set(id, { file: big });
+  objects.map.set("name:" + name + "@", { binding: { target: id, version: "1.0" } });
+  const get = reader([online], objects);
+  await assert.rejects(get({ ref: big.hash }), refused("result_too_large"));
+  await assert.rejects(get({ ref: id }), refused("result_too_large"));
+  await assert.rejects(reader([], objects)({ name }), refused("result_too_large"));
+  const wrong = { ...big, size: 4 };
+  objects.map.set(descriptor(wrong), { file: wrong });
+  await assert.rejects(get({ ref: descriptor(wrong) }), refused("result_too_large"));
+  assert.equal((await get({ ref: digest(small) })).size, MAX_ANSWER);
+  assert.equal(objects.map.get(big.hash), large);
+  assert.deepEqual(online.calls, []);
+});
+
+test("a descriptor with the right digest and incorrect length cannot become a scalar hit", async () => {
+  const bad = { ...file, size: bytes.length - 1 };
+  const key = descriptor(bad), objects = memory();
+  objects.map.set(key, { file: bad });
+  objects.map.set(ref, bytes);
+  await assert.rejects(reader([], objects)({ ref: key }), refused("not_found"));
+  const peer = upstream({ object: () => bytes, describe: () => bad });
+  await assert.rejects(reader([peer], objects)({ ref: key }), refused("bad_content"));
+});
