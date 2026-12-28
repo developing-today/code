@@ -58,24 +58,27 @@ export function startOfflineHome(unlock,decoderPin) {
   };
   // An already active worker can serve a disconnected startup. Never wait
   // for a new registration or an online update before offering unlock.
-  async function register() {
-    const worker = navigator.serviceWorker;
-    const existing = await worker.getRegistration("./");
-    if (!existing?.active || existing.scope!==location.href ||
-        existing.active.scriptURL!==new URL("./sw.mjs",location.href).href) {
-      const registration = await worker.register("./sw.mjs",{ type:"module",scope:"./",updateViaCache:"none" });
-      const pending = registration.installing;
-      if (pending) await new Promise((resolve,reject)=>{
-        const changed = ()=>{
-          if (pending.state==="activated") resolve();
-          if (pending.state==="redundant") reject(Error("Shell install failed"));
-        };
-        pending.addEventListener("statechange",changed);
-        changed();
-      });
-      if (!registration.active) throw Error("Shell install failed");
-    }
+  prepareOfflineShell(location.href).then(()=>{
     shell.textContent = "Offline shell installed. Each app requires its own verified copy.";
-  }
-  register().catch(()=>{ shell.textContent = "Shell unavailable. Reconnect to prepare this page for offline use."; });
+  }).catch(()=>{ shell.textContent = "Shell unavailable. Reconnect to prepare this page for offline use."; });
+}
+
+// Store prepares the shell before offering installation, so a user need
+// not visit the offline page while online to bootstrap its service worker.
+export async function prepareOfflineShell(scope) {
+  const worker = navigator.serviceWorker;
+  const existing = await worker.getRegistration(scope);
+  const script = new URL("./sw.mjs",scope).href;
+  if (existing?.active && existing.scope===scope && existing.active.scriptURL===script) return;
+  const registration = await worker.register(script,{ type:"module",scope,updateViaCache:"none" });
+  const pending = registration.installing;
+  if (pending) await new Promise((resolve,reject)=>{
+    const changed = ()=>{
+      if (pending.state==="activated") resolve();
+      if (pending.state==="redundant") reject(Error("Shell install failed"));
+    };
+    pending.addEventListener("statechange",changed);
+    changed();
+  });
+  if (registration.scope!==scope || registration.active?.scriptURL!==script) throw Error("Shell install failed");
 }
