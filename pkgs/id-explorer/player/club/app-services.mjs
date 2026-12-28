@@ -92,6 +92,25 @@ export function soloFinished(id, record) {
     (rule.terminal ? rule.terminal(record) : record.phase === rule.phase));
 }
 
+// Asteroids carries its own assistance counters in id.run/v1. It does
+// not emit the RunEnvelope fields used by Trio Drop. Keep its legacy
+// records separate and reject hybrid records with conflicting flags.
+function asteroidContract(id, record) {
+  return id === "asteroids" && ["goal_wave","tier","debt","hints"].some(field => field in record);
+}
+
+function asteroidLoss(record) {
+  const result = record.app_result;
+  const envelope = ["app_id","ranked","cohort","adjusted","offline","settings","settings_rev","last_step_mode"];
+  return record.run_schema === "id.run/v1" && !envelope.some(field => field in record) &&
+    !["excluded_reason","provenance","metric","cohort"].some(field => field in result) &&
+    result.leaderboard_eligible === true && result.score === record.score && record.score % 10 === 0 &&
+    record.lives === 0 && record.paused === false && record.next_tick_assisted === false &&
+    record.tier === 0 && record.debt === 0 && record.hints === 0 && record.steps === 0 &&
+    record.goal_wave === 5 && Number.isInteger(record.wave) && record.wave >= 1 && record.wave <= 5 &&
+    Number.isSafeInteger(record.ticks) && record.ticks > 0;
+}
+
 // Legacy Trio Drop emits only the top-level score. Never downgrade a
 // versioned record to the legacy path if a field is missing or invalid.
 export function soloPoints(id, record) {
@@ -100,6 +119,7 @@ export function soloPoints(id, record) {
   if (r.result_kind !== "score" || !Array.isArray(r.players) || r.players.length !== 1 ||
       r.players[0] !== solo.get(id).player || !validPoints(id, score, id === "bricks" ? bricksPolicy(record) : undefined)) return null;
   if ("run_schema" in record) {
+    if (asteroidContract(id, record)) return asteroidLoss(record) ? score : null;
     if (record.run_schema !== "id.run/v1" || record.app_id !== id || record.ranked !== true ||
         record.next_tick_assisted !== false || record.offline !== false || record.adjusted !== false ||
         record.settings_rev !== 0 || record.paused !== false || record.last_step_mode !== "play" ||
@@ -108,7 +128,8 @@ export function soloPoints(id, record) {
         record.cohort !== "default" || r.cohort !== record.cohort || r.metric !== "points" ||
         r.provenance !== "self_reported" || r.leaderboard_eligible !== true ||
         r.score !== score) return null;
-  } else if ("ranked" in record || "cohort" in record || "adjusted" in record || "offline" in record ||
+  } else if (asteroidContract(id, record) || "ranked" in record || "cohort" in record ||
+             "adjusted" in record || "offline" in record ||
              "next_tick_assisted" in record || "cohort" in r || "leaderboard_eligible" in r ||
              "provenance" in r || "metric" in r ||
              (id !== "trio-drop" || "score" in r) && r.score !== score) return null;
