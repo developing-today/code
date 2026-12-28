@@ -1814,6 +1814,15 @@ impl RawQueryEmbedder for CountingEmbedder {
     }
 }
 
+/// The shared handle delegates, so the test can hand the
+/// embedder to a [`CachingEmbedder`] and still read the counter
+/// (the `CountingRef` pattern from `embed_cache`'s own tests).
+impl RawQueryEmbedder for Arc<CountingEmbedder> {
+    fn embed_raw(&self, text: &str) -> Result<Vec<f32>> {
+        (**self).embed_raw(text)
+    }
+}
+
 /// #34352 tier (a) proof: an embedding computed once is served to
 /// a SECOND, independent cache instance (fresh memory tier) from
 /// the shard files themselves — the embedder runs exactly once —

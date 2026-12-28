@@ -90,10 +90,8 @@ impl ShardEmbeddingStore {
         let ok = t
             .pipeline(&[Stmt::new(TABLE_DDL, vec![])])
             .is_ok();
-        if ok {
-            if let Ok(mut g) = self.table_ready.lock() {
-                g.insert(shard.to_string());
-            }
+        if ok && let Ok(mut g) = self.table_ready.lock() {
+            g.insert(shard.to_string());
         }
         ok
     }
@@ -119,10 +117,10 @@ impl SharedEmbeddingStore for ShardEmbeddingStore {
             else {
                 continue;
             };
-            if let Some(Value::Blob(raw)) = row.get("vector") {
-                if let Some(v) = blob_to_vector(raw) {
-                    return Some(v);
-                }
+            if let Some(Value::Blob(raw)) = row.get("vector")
+                && let Some(v) = blob_to_vector(raw)
+            {
+                return Some(v);
             }
         }
         None

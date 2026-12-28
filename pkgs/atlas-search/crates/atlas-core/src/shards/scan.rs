@@ -691,7 +691,7 @@ fn fanout_scan_inner(
             }
         }
     }
-    let shard_refs: Vec<&ShardInfo> = shards.iter().copied().collect();
+    let shard_refs: Vec<&ShardInfo> = shards.to_vec();
     let (hits, proof) = if backend == VectorBackend::Scan {
         scan_group_threshold(
             set,
@@ -1404,7 +1404,7 @@ fn vector_pool_inner(
                 },
                 q.vector_backend,
                 cancel,
-                on_page.as_deref_mut(),
+                on_page,
             )?,
             None,
         )
