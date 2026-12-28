@@ -5,7 +5,7 @@ import {
   reimportRunBundle, verifyRunTranscript,
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
-import { digest } from "../graph/pack.mjs";
+import { descriptor, digest } from "../graph/pack.mjs";
 import { MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
 
 const encode = text => new TextEncoder().encode(text);
@@ -23,9 +23,9 @@ function graphRequest(request) {
     validGraphRequest(request.args), "unsupported-effect");
 }
 
-// Only raw content refs and names are supported. Descriptor IDs require
-// separate authenticated evidence and cannot be treated as byte hashes.
-function graphAnswer(args, value) {
+// graph.get always returns a byte hash, even when asked for the graph
+// ID of a file. Prove that extra edge against held descriptors only.
+function graphAnswer(args, value, files) {
   const keys = ["ref", "encoding", "data", "size"];
   if (args.name) keys.push("name", "version", "via");
   check(fields(value, keys) && typeof value.data === "string" && value.data.length <= 65536 &&
@@ -35,8 +35,12 @@ function graphAnswer(args, value) {
     Uint8Array.from(atob(value.data), char => char.charCodeAt(0));
   check(bytes.length <= MAX_ANSWER && bytes.length === value.size && digest(bytes) === value.ref,
     "invalid-answer");
-  if (args.ref) check(args.ref === value.ref, "changed-content");
-  else check(value.name === args.name && (value.version === null ||
+  if (args.ref) {
+    const file = files.get(args.ref);
+    check(file ? file.hash === value.ref && file.size === value.size : args.ref === value.ref, "changed-content");
+    return;
+  }
+  check(value.name === args.name && (value.version === null ||
     (typeof value.version === "string" && validGraphRequest({ name: args.name, version: value.version }))) &&
     (args.version === undefined || value.version === args.version) &&
     [args.version === undefined ? "newest" : "version", "kept"].includes(value.via), "changed-name");
@@ -57,7 +61,7 @@ function select(archive, header) {
 
 // Index by issue order, not completion order or request ID. A guest may
 // reuse IDs or issue the same read twice and receive different answers.
-function indexReads(frames) {
+function indexReads(frames, files) {
   const reads = [], pending = new Map();
   for (const { kind, payload, seq } of frames) {
     const mark = payload.effect;
@@ -73,7 +77,7 @@ function indexReads(frames) {
       pending.delete(mark.id);
       row.completion = seq;
       if (mark.op === "resolve") {
-        graphAnswer(row.request.args, payload.event.value);
+        graphAnswer(row.request.args, payload.event.value, files);
         row.answer = payload.event.value;
       } else {
         check(mark.op === "reject" && ["not_found", "unavailable"].includes(payload.event.value?.error),
@@ -86,8 +90,8 @@ function indexReads(frames) {
   return reads;
 }
 
-function bindingFor(args, answer, binding) {
-  return args.name ? typeof binding === "string" && validGraphRequest({ ref: binding }) : binding === answer.ref;
+function bindingFor(args, binding) {
+  return args.name ? typeof binding === "string" && validGraphRequest({ ref: binding }) : binding === args.ref;
 }
 
 function provenance(bundle, release, reads) {
@@ -113,7 +117,7 @@ function provenance(bundle, release, reads) {
         (current ? ["unavailable", "not-configured"].includes(decision.compatible) &&
           row.answer.via !== "kept" : decision.source === "compatible") && token(decision.reader) &&
         ["unavailable", "not_found", "new-request"].includes(decision.reason) &&
-        bindingFor(row.request.args, row.answer, decision.binding), "missing-provenance");
+        bindingFor(row.request.args, decision.binding), "missing-provenance");
     }
     row.decision = decision;
   }
@@ -142,7 +146,12 @@ const replay = (bundle, module) => verifyRunTranscript(bundle, {
 // local is a synchronous, fail-closed check of held evidence, including
 // eligibility, local safety and the original name-to-content association.
 // Only the new session can reach an adapter or a current graph reader.
-export function historicalPlayer({ archive, local, allow, adapter, current }) {
+export function historicalPlayer({ archive, local, allow, adapter, current, descriptors = [] }) {
+  const files = new Map();
+  for (const file of descriptors) {
+    check(file.kind === "file", "invalid-descriptor");
+    files.set(descriptor(file), { hash: file.hash, size: file.size });
+  }
   const inventory = archive.map(({ evidence, module }) => ({ evidence: clone(evidence), module }));
   async function inspect(text) {
     check(typeof text === "string" && text.length <= RUN_MAX_BYTES &&
@@ -151,7 +160,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
     check(format === RUN_EXPORT_FORMAT && bundle.frames.at(-1)?.kind === "end", "incomplete-run");
     const { release, module } = select(inventory, bundle.header);
     const context = { release, source: { runId: bundle.header.runId, sha256 } };
-    const reads = indexReads(bundle.frames);
+    const reads = indexReads(bundle.frames, files);
     const priorRetraction = provenance(bundle, release, reads);
     const safety = () => guard(local, context, reads);
     safety();
@@ -216,8 +225,8 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
         check(result, "missing-answer");
         check(fields(result, ["answer", "binding"]), "invalid-answer");
         const { answer, binding } = clone(result);
-        graphAnswer(request.args, answer);
-        check(bindingFor(request.args, answer, binding), "missing-binding");
+        graphAnswer(request.args, answer, files);
+        check(bindingFor(request.args, binding), "missing-binding");
         check(source !== "current" || answer.via !== "kept", "stale-answer");
         return { answer, decision: { source, reader: id, binding, reason,
           ...(source === "current" ? { compatible: adapter ? "unavailable" : "not-configured" } : {}) } };

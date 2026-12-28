@@ -5,7 +5,8 @@ import {
   RunSession, exportRunJson, reimportRunBundle, verifyRunTranscript,
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { parseTickIntervals, WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
-import { digest } from "../graph/pack.mjs";
+import { descriptor, digest } from "../graph/pack.mjs";
+import { createGraphReader } from "../player/graph-read.mjs";
 import { historicalPlayer } from "../src/historical-play.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
@@ -218,4 +219,51 @@ test("for every eligible tier, the first available answer wins and denial never 
       assert.equal((await historicalPlayer(host).exact(transcript)).status, "exact");
     }
   }
+});
+
+test("file-object replies require the held descriptor, exact bytes and size, and separate local permission", async () => {
+  const bytes = encode("blue hat");
+  const file = { kind: "file", format: "text", size: bytes.length, label: "hat", hash: digest(bytes), sources: [] };
+  const ref = descriptor(file);
+  const request = { ...ask, args: { ref } };
+  const objects = new Map([[ref, { file }], [file.hash, bytes]]);
+  const read = createGraphReader({ digest, descriptor, objects, upstreams: [] });
+  const answer = await read(request.args);
+  assert.equal(answer.ref, file.hash);
+  assert.notEqual(answer.ref, ref);
+  const { host, text } = await recorded({ request, answer });
+  const pinned = historicalPlayer({ ...host, descriptors: [file], local: ({ read }) =>
+    (!read || (read.request.args.ref === ref && read.answer.ref === file.hash)) && "active" });
+  assert.equal((await pinned.exact(text)).status, "exact");
+  const play = await pinned.play(text);
+  const { transcript, decisions } = await play.end();
+  assert.equal((await pinned.exact(transcript)).status, "exact");
+  assert.equal(decisions[0].ref, file.hash);
+  assert.equal((await historicalPlayer(host).exact(text)).reason, "changed-content");
+  const withheld = historicalPlayer({ ...host, descriptors: [file],
+    local: ({ read }) => read?.request.args.ref === ref ? "quarantined" : "active" });
+  assert.equal((await withheld.exact(text)).status, "inspection-only");
+  for (const changed of [{ ...file, hash: digest(encode("forged")) }, { ...file, size: file.size + 1 }]) {
+    const bad = await recorded({ request: { ...ask, args: { ref: descriptor(changed) } }, answer });
+    const player = historicalPlayer({ ...bad.host, descriptors: [changed] });
+    assert.equal((await player.exact(bad.text)).reason, "changed-content");
+    await assert.rejects(player.play(bad.text), /changed-content/);
+  }
+
+  const description = JSON.stringify({ format: "text", hash: file.hash, kind: "file", label: "hat",
+    size: file.size, sources: [] });
+  assert.equal(digest(encode(description)), ref);
+  const echoed = await recorded({ request,
+    answer: { ref, data: description, encoding: "utf8", size: encode(description).length } });
+  assert.equal((await pinned.exact(echoed.text)).reason, "changed-content");
+
+  const missing = await recorded({ request, missing: "not_found" });
+  const adapt = binding => historicalPlayer({ ...missing.host, descriptors: [file],
+    adapter: { id: "stored/v1", read: () => ({ answer, binding }) } });
+  await assert.rejects(adapt(file.hash).play(missing.text), /missing-binding/);
+  const run = await adapt(ref).play(missing.text);
+  const result = await run.end();
+  assert.equal(result.decisions[0].binding, ref);
+  assert.equal(result.decisions[0].ref, file.hash);
+  assert.equal((await pinned.exact(result.transcript)).status, "exact");
 });
