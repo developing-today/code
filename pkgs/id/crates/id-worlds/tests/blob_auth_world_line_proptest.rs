@@ -73,7 +73,7 @@ fn spawn_fixture(
         creates: AtomicUsize::new(0),
     });
     let hub = WorldHub::new(
-        Arc::clone(&opener),
+        Arc::clone(&opener) as Arc<dyn WorldOpener>,
         Some("admin".to_owned()),
         alias,
         HubLimits::default(),
