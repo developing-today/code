@@ -137,10 +137,13 @@ proptest! {
 
         prop_assert!(violations.contains(&CeilingViolation::UnknownTarget(unknown_target)));
         if extra_cap != "chat.read" {
-            prop_assert!(violations.contains(&CeilingViolation::AboveCeiling {
-                target: known_target,
-                capability: extra_cap,
-            }));
+            prop_assert!(
+                violations.contains(&CeilingViolation::AboveCeiling {
+                    target: known_target,
+                    capability: extra_cap,
+                }),
+                "expected AboveCeiling violation"
+            );
         }
     }
 
