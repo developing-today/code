@@ -33,6 +33,7 @@ done
 EOF
 cat >"$tmp/bin/wasm-opt" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$@" >"$WASM_OPT_LOG"
 prev=""
 for arg in "$@"; do
   [[ $prev == -o ]] && touch "$arg"
@@ -41,6 +42,7 @@ done
 EOF
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/wasm-tools"
 chmod +x "$tmp/bin/roc" "$tmp/bin/wasm-opt" "$tmp/bin/wasm-tools"
+export WASM_OPT_LOG="$tmp/opt.log"
 export ROC="$tmp/bin/roc" WASM_OPT="$tmp/bin/wasm-opt" WASM_TOOLS="$tmp/bin/wasm-tools"
 
 check_fail() { # label, path
@@ -53,6 +55,24 @@ check_fail() { # label, path
 bash "$script" "$tmp/tree/apps/demo/web"
 grep -qx sourced "$tmp/sourced.log"
 [[ -f $tmp/tree/apps/demo/web/demo-web.wasm ]]
+# Only the affected web guests use the restricted size profile (#34959).
+grep -Fxq -- '-Os' "$WASM_OPT_LOG"
+grep -Fxq -- '--all-features' "$WASM_OPT_LOG"
+for app in boids-flock brass-lantern-if core-arena dragon-inn-door drive-time \
+  fifteen-puzzle file-explorer fillomino lounge pet-feeding-calc power-cost \
+  race-pace-splits whiteboard; do
+  mkdir -p "$tmp/tree/apps/$app/web"
+  touch "$tmp/tree/apps/$app/web/main.roc"
+  bash "$script" "$tmp/tree/apps/$app/web"
+  printf '%s\n' -Oz --enable-simd --enable-bulk-memory --enable-sign-ext \
+    --enable-nontrapping-float-to-int --enable-multivalue --enable-mutable-globals \
+    "$app-web.wasm" -o "$app-web.wasm.opt" | diff -u - "$WASM_OPT_LOG"
+done
+mkdir -p "$tmp/tree/apps/core-arena/program" "$tmp/tree/examples/roc-world/targets/wasm32"
+touch "$tmp/tree/apps/core-arena/program/main.roc" "$tmp/tree/examples/roc-world/targets/wasm32/host.wasm"
+bash "$script" "$tmp/tree/apps/core-arena/program"
+grep -Fxq -- '-Os' "$WASM_OPT_LOG"
+grep -Fxq -- '--all-features' "$WASM_OPT_LOG"
 # Foreign absolute apps/ path: refused, evil toolchain never sourced.
 check_fail "foreign absolute path" "$tmp/evil/apps/demo/web"
 # Traversal spellings of a foreign tree.

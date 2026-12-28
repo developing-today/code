@@ -87,12 +87,23 @@ if [[ ($target == web || $target == program) && $id == ghost-armada ]]; then mem
 if [[ $id == abyss-ledger ]]; then memory=9437184; fi
 compiler=()
 passes=(-Os)
+features=(--all-features)
 # Bloodline Ascent also needs the dev backend. The pinned LLVM build segfaults.
 # Their world programs stall LLVM too (#32247).
 case "$target/$id" in
 web/abyss-ledger | web/bloodline-ascent | web/deck-delver | web/star-sector-bbs | web/chomper-maze | program/abyss-ledger | program/bloodline-ascent | program/star-sector-bbs)
   compiler=(--opt=dev)
   passes=(--remove-unused-module-elements --simplify-locals --vacuum --reorder-locals)
+  ;;
+# Fit these browser guests under their original size limits (#34959).
+# As in connect-four, restrict -Oz to the metered player's numeric and
+# memory features. Enabling every proposal can introduce GC or tail calls.
+web/boids-flock | web/brass-lantern-if | web/core-arena | web/dragon-inn-door | \
+  web/drive-time | web/fifteen-puzzle | web/file-explorer | web/fillomino | \
+  web/lounge | web/pet-feeding-calc | web/power-cost | web/race-pace-splits | web/whiteboard)
+  passes=(-Oz)
+  features=(--enable-simd --enable-bulk-memory --enable-sign-ext
+    --enable-nontrapping-float-to-int --enable-multivalue --enable-mutable-globals)
   ;;
 esac
 # Reduce the large dev module without the full -Os pipeline.
@@ -101,7 +112,7 @@ if [[ ($target == web || $target == program) && ($id == abyss-ledger || $id == b
 fi
 "$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory="$memory" "${compiler[@]}" --output="$out"
 echo "Optimizing $out ($(wc -c <"$out") bytes) with ${passes[*]}"
-"${WASM_OPT:-wasm-opt}" "${passes[@]}" --all-features "$out" -o "$out.opt"
+"${WASM_OPT:-wasm-opt}" "${passes[@]}" "${features[@]}" "$out" -o "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm -f "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" validate "$out"
