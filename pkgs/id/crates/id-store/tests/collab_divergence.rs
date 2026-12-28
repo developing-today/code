@@ -636,7 +636,10 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
     );
     let lineage = cold.verified_history(&f.doc, f.owner, "private", &build, |_| true)?;
     assert_eq!(lineage.heads.iter().collect::<Vec<_>>(), [&next.head]);
-    assert_eq!(lineage.revisions[&saved.head].merge, Some((review.receipt.clone(), chain[1].checkpoint()?)));
+    assert_eq!(
+        lineage.revisions[&saved.head].merge,
+        Some((review.receipt.clone(), chain[1].checkpoint()?))
+    );
     let result = cold.verified_merge(&f.doc, &saved.head, &auth, |_| true, replay)?;
     assert_eq!(result, review);
     assert!(
@@ -694,7 +697,11 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
     drop(db);
     let damaged = DocumentLog::open_existing(&path)?;
     assert!(damaged.document_changelog(&f.doc, "private").is_err());
-    assert!(damaged.verified_history(&f.doc, f.owner, "private", &build, |_| true).is_err());
+    assert!(
+        damaged
+            .verified_history(&f.doc, f.owner, "private", &build, |_| true)
+            .is_err()
+    );
     assert!(
         damaged
             .verified_merge(&f.doc, &saved.head, &auth, |_| true, replay)
@@ -718,7 +725,9 @@ fn third_head_invalidates_a_review_before_admission() -> Result<()> {
     let review = expected(&f.d.origin);
     let w = NoteWitness::merge(&f.key, &f.d, &parents, &review)?;
     let third = f.seal(&[f.d.origin.clone()], None, "a third edit")?;
-    let lineage = f.log.verified_history(&f.doc, f.owner, "private", &graph("e"), |_| true)?;
+    let lineage = f
+        .log
+        .verified_history(&f.doc, f.owner, "private", &graph("e"), |_| true)?;
     assert_eq!(lineage.heads.len(), 3);
     assert!(lineage.heads.contains(&third.head));
     let build = graph("e");
@@ -1042,6 +1051,7 @@ fn native_document_owner_confirmation() -> Result<()> {
     let session = f.session("disconnected", &f.d.origin);
     let through = f.log.batches(&session, "private")?[0].0.through();
     let account = f.owner;
+    let genesis = f.genesis.clone();
     drop(f);
 
     let run = |editor_pin: &str, grant: &str, input: &str, options: &[&str]| -> Result<_> {
@@ -1110,16 +1120,32 @@ fn native_document_owner_confirmation() -> Result<()> {
         Ok(Command::new(&binary)
             .current_dir(dir.path())
             .args([
-                "graph", "--store", ".", "document-history", &doc, "--note-owner", &owner,
-                "--editor-build", &graph("e"), "--authority", grant,
+                "graph",
+                "--store",
+                ".",
+                "document-history",
+                &doc,
+                "--note-owner",
+                &owner,
+                "--editor-build",
+                &graph("e"),
+                "--authority",
+                grant,
             ])
             .output()?)
     };
     let list = || -> Result<Value> {
         let output = history(&graph("c"))?;
-        ensure!(output.status.success(), "document history failed: {}", String::from_utf8_lossy(&output.stderr));
+        ensure!(
+            output.status.success(),
+            "document history failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let text = std::str::from_utf8(&output.stdout)?;
-        ensure!(!text.contains(" cat") && !text.contains("disconnected"), "unexpected content");
+        ensure!(
+            !text.contains(" cat") && !text.contains("disconnected"),
+            "unexpected content"
+        );
         Ok(serde_json::from_str(text)?)
     };
     refuse(history(&graph("d"))?);
@@ -1127,12 +1153,22 @@ fn native_document_owner_confirmation() -> Result<()> {
     let mut sorted = heads.clone();
     sorted.sort();
     assert_eq!(prior["heads"], json!(sorted));
-    assert_eq!(prior["revisions"].as_object().context("revisions")?.len(), 3);
+    assert_eq!(
+        prior["revisions"].as_object().context("revisions")?.len(),
+        3
+    );
     let first = accept(&[])?;
     let receipt = &first["preview"]["result"]["receipt"];
     let pins = [&projection.base.head, &heads[0], &heads[1]];
     for (index, pin) in pins.iter().enumerate() {
-        assert_eq!(prior["revisions"][*pin]["object"], receipt["objects"][index]);
+        assert_eq!(
+            prior["revisions"][*pin]["object"],
+            receipt["objects"][index]
+        );
+        assert_eq!(
+            prior["revisions"][*pin]["checkpointObject"],
+            receipt["objects"][index]
+        );
         assert!(prior["revisions"][*pin]["merge"].is_null());
     }
     let obsolete = first["review"].as_str().context("review")?;
@@ -1188,6 +1224,7 @@ fn native_document_owner_confirmation() -> Result<()> {
     let merged = &after["revisions"][head];
     assert_eq!(merged["parents"], json!(heads));
     assert_eq!(merged["object"], receipt["target"]);
+    assert_ne!(merged["object"], merged["checkpointObject"]);
     assert_eq!(merged["merge"]["receipt"], *receipt);
     assert_eq!(merged["merge"]["changelog"]["sequence"], 1);
     for pin in pins {
@@ -1207,6 +1244,57 @@ fn native_document_owner_confirmation() -> Result<()> {
     let chain = log.document_changelog(&doc, "private")?;
     assert_eq!(chain.len(), 2);
     assert_eq!(chain[1].signed().kind(), ChangeKind::Merge);
+
+    // A second fork from the merged tip can have identical bytes on both
+    // sides. Both notes must still match Explorer's independent revision IDs.
+    let f = Fixture {
+        d: log.descriptor(&doc, "private")?,
+        log,
+        key: SigningKey::from_bytes(&[9; 32]),
+        owner: account,
+        genesis,
+        doc: doc.clone(),
+    };
+    let edit = |name| f.insert(&f.session(name, head), head, 0, 1, "X", "Xa blue cat!");
+    let (left, _) = edit("after-left")?;
+    let (right, _) = edit("after-right")?;
+    let path = f.log.verified_divergence(
+        &doc,
+        [&left.head, &right.head],
+        account,
+        "private",
+        &graph("e"),
+        |batch| batch.authority == graph("c"),
+    )?;
+    assert_eq!(path.base.head, head);
+    drop(f);
+    let mut child = Command::new(&node)
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import {documentFork} from "../../web/dist/graph-fork-fixture.mjs";
+            import {readFileSync} from "node:fs";
+            const fork = documentFork("owner", JSON.parse(readFileSync(0, "utf8")));
+            process.stdout.write(JSON.stringify([fork.base.id, fork.left.id, fork.right.id]));
+        "#,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    serde_json::to_writer(child.stdin.take().context("new fork")?, &path)?;
+    let output = child.wait_with_output()?;
+    ensure!(output.status.success(), "catalog checkpoint projection");
+    let ids: [String; 3] = serde_json::from_slice(&output.stdout)?;
+    let next = list()?;
+    let revisions = &next["revisions"];
+    assert_eq!(revisions[head], *merged);
+    assert_eq!(revisions[head]["checkpointObject"], ids[0]);
+    assert_eq!(revisions[&left.head]["object"], ids[1]);
+    assert_eq!(revisions[&right.head]["object"], ids[2]);
+    assert_ne!(ids[1], ids[2]);
+    assert_eq!(left.snapshot, right.snapshot);
+    println!("PASS merged base and distinct Explorer identities for equal-content children");
     println!(
         "PASS owner-only CLI confirmation, stale review rejection, signed history and cold replay"
     );
@@ -1220,13 +1308,31 @@ fn history_withholds_incomplete_or_unauthorized_branches() -> Result<()> {
     let (f, heads) = color_fork(&path, false)?;
     let valid = graph("e");
     let auth = |batch: &id_store::collab_graph::Batch| batch.authority == graph("c");
-    let lineage = f.log.verified_history(&f.doc, f.owner, "private", &valid, auth)?;
+    let lineage = f
+        .log
+        .verified_history(&f.doc, f.owner, "private", &valid, auth)?;
     assert_eq!(lineage.heads, heads.iter().cloned().collect());
     assert_eq!(lineage.revisions.len(), 3);
-    assert!(f.log.verified_history(&f.doc, [0; 32], "private", &valid, auth).is_err());
-    assert!(f.log.verified_history(&f.doc, f.owner, "private", &graph("d"), auth).is_err());
-    assert!(f.log.verified_history(&f.doc, f.owner, "public", &valid, auth).is_err());
-    assert!(f.log.verified_history(&f.doc, f.owner, "private", &valid, |_| false).is_err());
+    assert!(
+        f.log
+            .verified_history(&f.doc, [0; 32], "private", &valid, auth)
+            .is_err()
+    );
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "private", &graph("d"), auth)
+            .is_err()
+    );
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "public", &valid, auth)
+            .is_err()
+    );
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "private", &valid, |_| false)
+            .is_err()
+    );
     drop(f.log);
 
     // Both tips remain authentic. Neither may disappear behind a trimmed
@@ -1241,16 +1347,30 @@ fn history_withholds_incomplete_or_unauthorized_branches() -> Result<()> {
             rows.insert(key.as_str(), pins.as_slice())?;
             if !hide {
                 let missing = format!("{}/admitted/{}", f.doc, heads[1]);
-                rows.remove(missing.as_str())?.context("missing admission")?;
+                rows.remove(missing.as_str())?
+                    .context("missing admission")?;
             }
         }
         tx.commit()?;
         drop(db);
         let cold = DocumentLog::open_existing(&path)?;
-        assert!(cold.verified_history(&f.doc, f.owner, "private", &valid, auth).is_err());
+        assert!(
+            cold.verified_history(&f.doc, f.owner, "private", &valid, auth)
+                .is_err()
+        );
     }
     let f = Fixture::new(&dir.path().join("unsigned.redb"))?;
-    f.log.checkpoint(&f.doc, &"f".repeat(64), std::slice::from_ref(&f.d.origin), None, &pm("unsigned"))?;
-    assert!(f.log.verified_history(&f.doc, f.owner, "private", &valid, auth).is_err());
+    f.log.checkpoint(
+        &f.doc,
+        &"f".repeat(64),
+        std::slice::from_ref(&f.d.origin),
+        None,
+        &pm("unsigned"),
+    )?;
+    assert!(
+        f.log
+            .verified_history(&f.doc, f.owner, "private", &valid, auth)
+            .is_err()
+    );
     Ok(())
 }

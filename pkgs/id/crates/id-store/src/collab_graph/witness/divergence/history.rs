@@ -7,7 +7,7 @@ use redb::{ReadableDatabase as _, ReadableTable};
 
 use super::{Dag, authenticated, walk};
 use crate::collab_graph::witness::{NoteWitness, merge::MergeReceipt, slot};
-use crate::collab_graph::{Batch, DocumentLog, RECORDS, Snapshot, close, descriptor, get};
+use crate::collab_graph::{Batch, Descriptor, DocumentLog, RECORDS, Snapshot, close, descriptor, get};
 use crate::talk_page::Checkpoint;
 
 /// Verified commitments only. Opening content still requires a checked
@@ -23,6 +23,8 @@ pub struct RecordedRevision {
 /// All signed branches in one bounded store view. No member is preferred.
 #[derive(Debug)]
 pub struct DocumentHistory {
+    /// Checked in the same read transaction as every returned revision.
+    pub descriptor: Descriptor,
     /// Current signed tips, in ID order.
     pub heads: BTreeSet<String>,
     /// Including earlier checkpoints, indexed by signed note operation ID.
@@ -40,7 +42,10 @@ fn complete(
         let Some(head) = name.value().strip_prefix(prefix) else {
             break;
         };
-        ensure!(expected.next().is_some_and(|id| id == head), "unaccounted document revision");
+        ensure!(
+            expected.next().is_some_and(|id| id == head),
+            "unaccounted document revision"
+        );
     }
     ensure!(expected.next().is_none(), "missing document revision");
     Ok(())
@@ -61,14 +66,21 @@ impl DocumentLog {
         let tx = self.db.begin_read()?;
         let rows = tx.open_table(RECORDS)?;
         let d = descriptor(&rows, doc, ceiling)?;
-        ensure!(d.owner.kind == "namespace" && d.editor.build == build, "unexpected document authority");
+        ensure!(
+            d.owner.kind == "namespace" && d.editor.build == build,
+            "unexpected document authority"
+        );
         let key = format!("{doc}/heads");
         ensure!(
-            rows.get(key.as_str())?.is_some_and(|row| row.value().len() <= 256 * 68),
+            rows.get(key.as_str())?
+                .is_some_and(|row| row.value().len() <= 256 * 68),
             "missing or oversized document heads"
         );
         let pins: Vec<String> = get(&rows, &key)?.context("missing document heads")?;
-        ensure!(!pins.is_empty() && pins.len() <= 256, "document head budget");
+        ensure!(
+            !pins.is_empty() && pins.len() <= 256,
+            "document head budget"
+        );
         let mut dag = Dag::new();
         for pin in &pins {
             walk(&rows, doc, &d, pin, &mut dag)?;
@@ -76,7 +88,10 @@ impl DocumentLog {
         complete(&rows, &format!("{doc}/revision/"), &dag)?;
         complete(&rows, &format!("{doc}/admitted/"), &dag)?;
         let heads = authenticated(&rows, &d, &dag, owner, authorized)?.heads;
-        ensure!(pins.iter().eq(heads.iter()), "signed document heads changed");
+        ensure!(
+            pins.iter().eq(heads.iter()),
+            "signed document heads changed"
+        );
         let mut positions = close::merge::positions(&rows, &d, owner)?;
         let mut revisions = BTreeMap::new();
         for (id, snapshot) in dag {
@@ -89,6 +104,10 @@ impl DocumentLog {
             revisions.insert(id, RecordedRevision { snapshot, merge });
         }
         ensure!(positions.is_empty(), "unknown signed merge");
-        Ok(DocumentHistory { heads, revisions })
+        Ok(DocumentHistory {
+            descriptor: d,
+            heads,
+            revisions,
+        })
     }
 }

@@ -103,7 +103,9 @@ pub(in crate::collab_graph) fn positions(
         };
         ensure!(signed.actor() == &owner, "unexpected merge actor");
         ensure!(
-            result.insert(hex::encode(id.digest()), entry.checkpoint()?).is_none(),
+            result
+                .insert(hex::encode(id.digest()), entry.checkpoint()?)
+                .is_none(),
             "repeated merge reference"
         );
     }

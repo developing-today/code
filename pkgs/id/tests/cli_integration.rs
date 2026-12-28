@@ -6752,8 +6752,17 @@ fn test_graph_document_history_requires_authority_without_creating_a_store() {
     for flag in ["--note-owner", "--editor-build", "--authority"] {
         assert!(help.contains(flag));
     }
-    let args = ["graph", "--store", "missing", "document-history", "doc", "--note-owner", "key",
-        "--editor-build", "build"];
+    let args = [
+        "graph",
+        "--store",
+        "missing",
+        "document-history",
+        "doc",
+        "--note-owner",
+        "key",
+        "--editor-build",
+        "build",
+    ];
     let missing = run_cmd(&args, root.path());
     assert_eq!(missing.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("--authority"));

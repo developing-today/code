@@ -86,6 +86,9 @@ The `revisions` map includes each head and its ancestors. Follow
 Explorer revision, `snapshot` for its content digest and the map key
 for the signed note ID accepted by `document-fork`. A recorded merge
 also includes its decision, base, choices and signed changelog position.
+The `object` of a merge is its original catalog target. Its
+`checkpointObject` identifies the signed checkpoint when registered as
+a fresh fork base. On ordinary revisions the two IDs are identical.
 Use `document-merge --verify` with the original catalog record to
 recompute the editor result. History checks commitments and omits PM
 text, raw steps and participant lists.
