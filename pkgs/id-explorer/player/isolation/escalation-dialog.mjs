@@ -66,6 +66,7 @@ export function webEscalationPrompt(surface) {
         const uses = add(add(row, "label", " Maximum uses "), "input");
         uses.type = "number";
         uses.min = "1";
+        uses.required = true;
         uses.value = uses.max = String(ask.maxUses);
         const seconds = add(add(row, "label", " Shorten to seconds (optional) "), "input");
         seconds.type = "number";
@@ -81,8 +82,12 @@ export function webEscalationPrompt(surface) {
           }
         }
         rows.push(() => {
+          if (choice.value === "deny" || choice.value === "never") return { action: choice.value };
+          // A partially typed number can have an empty value and badInput
+          // at once. Only a genuinely blank duration inherits the full expiry.
+          if (!uses.reportValidity() || !seconds.reportValidity()) return null;
           let caps;
-          if (limits.size && ["once", "session", "standing"].includes(choice.value)) {
+          if (limits.size) {
             caps = Object.fromEntries([...limits].map(([name, input]) => [name, input.value]));
             const field = limits.get("total");
             field.setCustomValidity(narrower(ask.scope, caps) ? "" :
