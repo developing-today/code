@@ -297,7 +297,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const catching = backlog > steps;
     const event = catching || action === "join" ? null : action === "wake" ?
       { op: "interval", due: state.due } : action === "view" ? { op: "view" } : { op: "input", payload: input.payload };
-    let scope, site, observation;
+    let scope, site, trace, observation;
     if (steps || event) {
       const fence = pool.reservation(instance);
       if (fence.pending) return { status: "backpressure" };
@@ -308,6 +308,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         try {
           scope = metering.scope;
           site = activeSite(scope, metering.tags, clock());
+          if (site) trace = newRunSpan(metering.parent);
         } catch { /* unavailable or unauthorized */ }
       }
       let settled = false;
@@ -323,12 +324,11 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         state.checkpoint = checkpoint(result.checkpoint, m.maxStateBytes);
         pool.settle(instance, sequence, result.receipt);
         settled = true;
-        if (site) {
+        if (trace) {
           try {
-            observation = { stage: "turn", outcome: "complete", trace: newRunSpan(metering.parent),
-              elapsedMs: result.receipt.elapsedMs, requests: 1 };
+            observation = { stage: "turn", outcome: "complete", trace, elapsedMs: result.receipt.elapsedMs, requests: 1 };
             if (natural(result.wireBytes)) observation.transferredBytes = result.wireBytes;
-          } catch { /* no observation */ }
+          } catch { observation = undefined; }
         }
       } finally {
         // A lost operator reply is not evidence that work has stopped.

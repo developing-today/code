@@ -138,7 +138,7 @@ for this principal and release. Supply the following callback on the
 meter. The clock must agree with the backend clock.
 
 ```js
-activeSites: (scope, tags, through) => worlds.map((world) => world.activeSite(scope, tags, through)).filter(Boolean);
+const activeSites = (scope, tags, through) => worlds.map((world) => world.activeSite(scope, tags, through)).filter(Boolean);
 ```
 
 For separate actors, the host must obtain an authorized assignment
