@@ -347,3 +347,28 @@ manifest and replays the pinned demo, including save and restore. This
 owned test grants no catalog lease or permission to republish a name.
 The service result is raw Wasm. Public release optimization and size
 checks remain separate.
+
+### Cache-first private builder
+
+The trusted Linux service calls
+[`buildOrReuseAuthorized(source, service, runner)`](../scripts/roc-builder.mjs)
+with a pinned compiler path and the builder's private signing key in
+`runner`. Use `packet` as the admitted result. The `cacheHit` flag describes
+the initial lookup. The optional `candidate` on a cold build is private
+diagnostic evidence. A competing first writer may already have signed the
+same result at a different time. Only the stored evidence ID in `packet`
+belongs to the published result.
+
+Every call walks the authorized graph before reading the private bucket.
+A hit verifies the pack and builder signature, checks current status and
+signs a fresh short-lived admission. No compiler is needed for a hit.
+The bucket must report a missing key with `null` or `undefined`. A thrown
+error, malformed object, denied dependency, invalid signature or inactive
+build ends the request without launching a replacement.
+
+For a miss the builder repeats authorization before touching the compiler.
+It checks the original recipe key and both deadlines, runs the isolated
+compiler, then repeats authorization before signing. Admission rechecks
+the proof against the live graph and the first stored result. The private
+archive reader and the connected player have no path to this launcher.
+Keep the single-build disposable runner rule for every cold job.
