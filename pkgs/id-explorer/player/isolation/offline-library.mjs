@@ -102,25 +102,59 @@ export function createOfflineLibrary(runtime) {
       return control;
     }
 
-    async function refresh() {
+    async function showListing(turn,showStore) {
+      const current = ()=>present() && generation===turn;
+      const item = Object.freeze({ ...listing });
+      const id = await forListing(item,lifetime);
+      if (!current()) return;
+      const listed = id ? await catalog(id) : null;
+      if (!current()) return;
+      if (listed) {
+        const { variant,query } = listed.record;
+        if (variant.appId!==item.id || variant.buildSha256!==item.sha256 ||
+            (item.version && query.version!==item.version)) throw Error("wrong-release");
+      }
+      // The advertised build is a separate acquisition. Only a trusted
+      // name and the owner's existing attachment can select another copy.
+      const slot = listed?.record.query ?? await runtime.bookmarkQuery?.(item,lifetime);
+      if (!current()) return;
+      const last = slot && await lastInstallation(cache,slot);
+      if (!current()) return;
+      const previous = last && last!==id && (await installedBootIds(cache)).includes(last);
+      if (!current()) return;
+      if (!previous) {
+        if (!listed) { root.replaceChildren(); return; }
+        status.textContent = "";
+        card(listed);
+        return;
+      }
+      if (listed && showStore) {
+        status.textContent = "Showing the Store version.";
+        button(view,"View last-used copy",()=>refresh());
+        card(listed);
+        return;
+      }
+      if (listed) button(view,"View Store version",()=>refresh(true));
+      try {
+        const pinned = await catalog(last);
+        if (!current()) return;
+        const { variant,query } = pinned.record;
+        if (variant.appId!==item.id || query.namespace!==slot.namespace || query.name!==slot.name)
+          throw Error("wrong-release");
+        status.textContent = "Showing the last-used copy on this device.";
+        card(pinned);
+      } catch {
+        if (current()) status.textContent = "The last-used copy is unavailable. Recheck the offline library.";
+      }
+    }
+
+    async function refresh(showStore=false) {
       const turn = ++generation;
       clearCard?.();
       view.replaceChildren();
       status.textContent = "Checking offline storage…";
       try {
-        if (listing) {
-          const id = await forListing(Object.freeze({ ...listing }),lifetime);
-          if (!present() || generation!==turn) return;
-          if (!id) { root.replaceChildren(); return; }
-          const row = await catalog(id);
-          if (!present() || generation!==turn) return;
-          const { variant,query } = row.record;
-          if (variant.appId!==listing.id || variant.buildSha256!==listing.sha256 ||
-              (listing.version && query.version!==listing.version)) throw Error("wrong-release");
-          status.textContent = "";
-          card(row);
-          return;
-        }
+        if (listing) return await showListing(turn,showStore);
         const ids = await installedBootIds(cache);
         if (!present() || generation!==turn) return;
         if (typeof runtime.selection==="function") {
