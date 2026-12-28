@@ -18,6 +18,8 @@ import {
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { rallyGame } from "../super/rally.mjs";
 import { advanceWitness, beginWitness, scoreGame, verifyScore } from "./score-verifier.mjs";
+import { isBoardReceipt, scoreHost } from "./score-host.mjs";
+import { privateBoardRank } from "./league.mjs";
 import { graphResponse } from "./graph.mjs";
 import { isPoolExcluded as isPoolApp } from "./pool-id.mjs";
 
@@ -691,7 +693,9 @@ function evictOldestRunsIfNeeded(sql, neededRuns, neededBytes) {
 }
 
 async function deletePublicRuns(env, owner, runIds) {
-  if (!env.GRAPH || !Array.isArray(runIds) || !runIds.length) return;
+  if (!Array.isArray(runIds) || !runIds.length) return;
+  scoreHost(env)?.retire(owner, runIds);
+  if (!env.GRAPH) return;
   await initD1(env.GRAPH);
   for (let i = 0; i < runIds.length; i += 32) {
     const chunk = runIds.slice(i, i + 32);
@@ -717,7 +721,7 @@ function canExposePublicScore(row) {
 }
 
 async function syncPublicD1(env, owner, row, graphActionId = null) {
-  if (!env.GRAPH || !row.public_graph || isPoolApp(row.app_id) || (scoreGame(row.app_id) && !row.proof_json)) return;
+  if (privateScore(env, row) || !env.GRAPH || !row.public_graph || isPoolApp(row.app_id) || (scoreGame(row.app_id) && !row.proof_json)) return;
   await initD1(env.GRAPH);
   const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
   const result = await env.GRAPH.prepare(`
@@ -796,7 +800,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
 }
 
 async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
-  if (!env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
+  if (privateScore(env, row) || !env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
   if (isPoolApp(row.app_id)) return null;
   if (scoreGame(row.app_id) && !row.proof_json) return null;
   const nonceBase = /^[a-zA-Z0-9_-]{12,68}$/.test(row.run_id)
@@ -1472,7 +1476,7 @@ export async function serveRuns(state, env, request) {
     if (!data) return fail(404, "Run not found.");
     // Public consent is necessary but disclosure can only be checked on
     // the complete transcript. Never expose a partially uploaded solo run.
-    if (payload.publicOnly && (!data.row.public_graph ||
+    if (payload.publicOnly && (privateScore(env, data.row) || !data.row.public_graph ||
         (scoreGame(data.row.app_id) && !data.row.proof_json))) return fail(404, "Run not found.");
     return jsonReply({
       ...data.bundle,
@@ -1682,6 +1686,28 @@ async function safeQueryRunsRank(env, row) {
   }
 }
 
+function privateScore(env, row) {
+  return isBoardReceipt(scoreProof(row).receipt) || Boolean(scoreHost(env, row.app_id));
+}
+
+async function competitionResponse(env, host, epoch, owner, row, run) {
+  const { receipt } = scoreProof(row);
+  const denied = status => ({ statusCode: 200, result: { ok: true, runId: row.run_id, verified: false,
+    status, score: null, rank: null, totalPlayers: null, syncState: "withheld" } });
+  try {
+    if (!host || !await host.project(env, epoch, owner, row, receipt)) return denied("ineligible_or_withdrawn");
+    const { eligible, rank, totalPlayers } = await privateBoardRank(env, host, owner, receipt);
+    if (!eligible || epoch !== host.epoch()) return denied("ineligible_or_withdrawn");
+    return {
+      statusCode: 200, result: {
+        ok: true, verified: true, replayed: true, status: "verified", trust: row.trust, score: row.score,
+        metric: row.metric, finalStateHash: row.final_state_hash, offline: Boolean(row.offline),
+        runId: row.run_id, rank, totalPlayers, syncState: "synced", receipt, run,
+      },
+    };
+  } catch { return denied("board_unavailable"); }
+}
+
 async function verifyAndPersistRun(
   url,
   env,
@@ -1690,6 +1716,7 @@ async function verifyAndPersistRun(
   verifyContext = {},
   { includeRank = true, bestEffortSync = false } = {},
 ) {
+  const epoch = scoreHost(env)?.epoch();
   const readRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
     method: "POST",
     headers: { "x-runs-owner": viewer },
@@ -1704,7 +1731,10 @@ async function verifyAndPersistRun(
     return { statusCode: 409, result: { error: "Only ended runs can be verified." } };
   }
 
+  const host = scoreHost(env, stored.row.app_id);
   if (stored.row.proof_json) {
+    if (privateScore(env, stored.row))
+      return competitionResponse(env, host, epoch, viewer, stored.row, stored.summary);
     let syncState = "synced";
     if (stored.row.public_graph) {
       if (bestEffortSync) {
@@ -1745,8 +1775,17 @@ async function verifyAndPersistRun(
     };
   }
 
+  let setup;
+  if (host) {
+    try {
+      setup = host.inputSetup({ owner: viewer, runId, appId: stored.row.app_id, buildSha256: stored.row.build_sha256 });
+    } catch { setup = null; }
+  }
   const outcome = scoreGame(stored.header.appId)
-    ? await verifyScore(stored, env, { owner: viewer, witness: stored.row.witness, receivedAt: stored.row.received_at })
+    ? await verifyScore(stored, env, {
+        owner: viewer, witness: stored.row.witness, receivedAt: stored.row.received_at,
+        ...(host ? { competition: host.competition, inputSetup: setup } : {}),
+      })
     : await verifyServerRun(stored, env, verifyContext);
   const proof = outcome.result.receipt
     ? {
@@ -1797,6 +1836,8 @@ async function verifyAndPersistRun(
     if (!updRes.ok || !updData?.row) {
       return { statusCode: updRes.ok ? 503 : updRes.status, result: { error: "Could not save verification." } };
     }
+    if (updData.row.proof_json && privateScore(env, updData.row))
+      return competitionResponse(env, host, epoch, viewer, updData.row, updData.run);
     let syncState = stored.row.public_graph && scoreGame(stored.row.app_id) && !updData.row.proof_json ? "pending" : "synced";
     if (stored.row.public_graph) {
       if (bestEffortSync) {
@@ -1835,6 +1876,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
   const url = new URL(request.url);
   const path = url.pathname;
   const viewer = actor && !actor.guest && validOwner(actor.id) ? actor.id : null;
+  if (env.PRIVATE_SCORE_HOST !== undefined) {
+    try {
+      if (scoreHost(env).issuer !== url.origin) return fail(403, "Board host mismatch.");
+    } catch { return fail(503, "Private board host unavailable."); }
+  }
 
   if (request.method === "POST") {
     if (!viewer) return fail(401, "Sign in at Launchpad to record runs.");
@@ -1854,6 +1900,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       if (read.error) return read.error;
       let body;
       try { body = JSON.parse(read.text); } catch { return fail(400, "Invalid JSON."); }
+      const raw = isPlain(body?.header) ? body.header : body;
+      if (raw?.appId && scoreHost(env, raw.appId) &&
+          (typeof raw.consent?.publicGraph !== "boolean" || typeof raw.consent?.privateArchive !== "boolean" ||
+           raw.consent.replicate !== undefined && typeof raw.consent.replicate !== "boolean"))
+        return fail(400, "Explicit competition consent required.");
 
       const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
         method: "POST",
@@ -2068,6 +2119,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
     });
     const delData = await delRes.json();
     if (!delRes.ok) return jsonReply(delData, delRes.status);
+    scoreHost(env)?.retire(viewer, [runId]);
     if (env.GRAPH) {
       await initD1(env.GRAPH);
       await env.GRAPH.prepare("DELETE FROM runs_public WHERE run_id = ? AND owner = ?").bind(runId, viewer).run();
@@ -2128,7 +2180,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       .bind(...args, limit + 1)
       .all();
     const hasMore = results.length > limit;
-    const pageRows = results.slice(0, limit);
+    const pageRows = results.slice(0, limit).filter(row => !privateScore(env, row));
     const last = pageRows.at(-1);
     return jsonReply(
       {
@@ -2190,7 +2242,8 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       }
     }
 
-    if (!storedBundle) return fail(404, "Run not found.", undefined, !viewer);
+    if (!storedBundle || (viewer !== ownerFound && privateScore(env, storedBundle.row)))
+      return fail(404, "Run not found.", undefined, !viewer);
     if (prefersHtml(request, url)) return viewerHtmlPage(runId);
 
     const guard = poolGuard(storedBundle.header.appId);

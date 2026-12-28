@@ -265,7 +265,7 @@ export async function verifyScore(bundle, env, context = null) {
   // A paired graph reply by itself proves only what a client recorded.
   // Board registration and the input setup come from the trusted host.
   const competition = context?.competition && await prepareCompetition(context.competition,
-    context.inputSetup, header, frames, release, context.owner);
+    context.inputSetup, header, frames, release, context.owner, env);
   if ((context?.competition !== undefined || mocked.streams.includes("graph.get")) && !competition)
     return reject("ineligible_practice");
 
