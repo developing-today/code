@@ -204,7 +204,7 @@ fn multi_registry_divergence_shows_highest_seq_and_preserves_delisted_without_ve
         .delist(key_bytes(10), "policy violation", NOW - 10)
         .expect("delist C");
 
-    let reg_d = Registry::new(SigningKey::from_bytes(&[113; 32]), "policy D").expect("reg D");
+    let mut reg_d = Registry::new(SigningKey::from_bytes(&[113; 32]), "policy D").expect("reg D");
 
     let lists = vec![
         reg_a.publish(NOW - 5).expect("pub A"),
