@@ -12,6 +12,25 @@ function requireLive(ok) {
 }
 
 export async function releaseCurrency(service, broker, host) {
+  return library(service, broker, host);
+}
+
+// This callback belongs on the trusted host side of the permission port.
+// An app supplies a request only. The exact installed receipt and the
+// liveness check come from the channel, never from the request.
+export function releaseCurrencyEffects(service, broker, host) {
+  requireLive(host.permissions && isAdmissionBroker(broker));
+  return async ({ cap, args, receipt, session, valid, signal }) => {
+    requireLive(valid() && !signal.aborted && args && Object.getPrototypeOf(args) === Object.prototype);
+    const effect = { receipt, session, valid: () => !signal.aborted && valid() };
+    const { api, owner } = await library(service, broker, host, effect);
+    if (cap === "currency.charge") return api.charge(args);
+    requireLive(cap === "currency.balance.read" && Object.keys(args).length === 1);
+    return api.balance.read({ unit: args.unit, account: owner });
+  };
+}
+
+async function library(service, broker, host, effect) {
   requireLive(isAdmissionBroker(broker));
   const { release, currency, binding } = broker;
   const { env, walletFor } = host;
@@ -22,14 +41,14 @@ export async function releaseCurrency(service, broker, host) {
   // Check the connected reader, wallet and ledger's own app projection.
   // Even a second valid admission of the same app is a different lease.
   async function current() {
-    requireLive(!service.signal.aborted && release.current() &&
+    requireLive((!effect || effect.valid()) && !service.signal.aborted && release.current() &&
       env.APP_BINDINGS?.resolve(binding.app)?.id === binding.id &&
       await walletFor(reader) === owner && await releaseReader(service, release) === reader &&
-      !service.signal.aborted && release.current());
+      !service.signal.aborted && release.current() && (!effect || effect.valid()));
   }
   await current();
   const issued = host.permissions ? await issueWalletGrants(host.permissions, binding, owner,
-    brokerAdmission(broker), current) : null;
+    brokerAdmission(broker), current, effect) : null;
   const { app } = createCurrencyLibrary({
     ...host, env, user: () => owner,
     capability(request) {
@@ -47,5 +66,5 @@ export async function releaseCurrency(service, broker, host) {
       return proof;
     },
   });
-  return app;
+  return effect ? { api: app, owner } : app;
 }

@@ -1,10 +1,11 @@
 // Browser oracle for #32571. Check the actual top layer and trusted input
 // on a host with a high-z-index isolated guest. All requests stay local.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
-const source = await readFile(new URL("../player/isolation/escalation-dialog.mjs", import.meta.url), "utf8");
+const source = (await build({ entryPoints: [new URL("../player/isolation/escalation-dialog.mjs", import.meta.url).pathname],
+  bundle: true, format: "esm", write: false })).outputFiles[0].text;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 400, height: 800 }, hasTouch: true });
@@ -67,7 +68,25 @@ try {
     assert.equal(await dialog.count(), 0);
     assert.deepEqual(await state(), [false, "0.8"]);
   }
-  console.log("PASS host modal, overlap refusal, inert guest, app text quarantine, trusted tap, Escape and withdrawal");
+  await page.evaluate(async expires => {
+    const { webEscalationPrompt } = await import("./dialog.mjs");
+    const scope = { op: "currency.charge", currency: "platform", path: ["shop"],
+      world: "world", app: "catalog", per_tx: "9", total: "50", approval: "always", expires };
+    window.answer = webEscalationPrompt(document.querySelector("iframe"))({
+      app: "counter", publisher: "peer", buildSha256: "a".repeat(64),
+      priv: { askedFor: [], canAskFor: [scope] }, requests: [{ scope, maxUses: 2, expires }],
+    }, new AbortController().signal);
+  }, expires);
+  assert.match(await dialog.innerText(), /Confirm each charge/);
+  await dialog.locator("select").selectOption("once");
+  await dialog.getByLabel("Limit per charge").fill("10");
+  await apply.tap();
+  assert.equal(await dialog.count(), 1);
+  await dialog.getByLabel("Limit per charge").fill("3");
+  await dialog.getByLabel("Total charge limit").fill("4");
+  await apply.tap();
+  assert.deepEqual(await answer(), [{ action: "once", maxUses: 2, expires, caps: { per_tx: "3", total: "4" } }]);
+  console.log("PASS narrowed currency request, host modal, overlap refusal, inert guest, app text quarantine, trusted tap, Escape and withdrawal");
 } finally {
   await browser.close();
 }

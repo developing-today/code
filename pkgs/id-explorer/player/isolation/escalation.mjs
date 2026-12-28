@@ -1,6 +1,7 @@
 // Private #32571 host boundary. The only guest input is a structured effect.
 // The admission verifier, user policy, signer, UI and journal belong to the
 // host. Do not expose these functions or the decision store to a guest.
+import { paymentKey, paymentOp, narrower } from "./currency-scope.mjs";
 import { activeScope, keyOf, scopeText } from "./scopes.mjs";
 import { checkRideAlong } from "./conditions.mjs";
 import { descriptor, digest } from "../../graph/pack.mjs";
@@ -18,6 +19,9 @@ const warning = "This request exceeds the permissions the app declared at admiss
 const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
 
 function scopeKey(scope) {
+  if (exact(scope, ["op", "currency"]) && paymentOp(scope.op) &&
+      typeof scope.currency === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(scope.currency))
+    return paymentKey(scope);
   if (exact(scope, ["op"]) && scope.op === "time.tick") return "time.tick";
   if (exact(scope, ["op", "ref"]) && scope.op === "graph.get" && typeof scope.ref === "string" &&
       /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(scope.ref)) return scope.ref;
@@ -41,12 +45,14 @@ function parse(effect, now) {
 }
 
 function narrow(ask, choice, now, session) {
-  if (!exact(choice, ["action", "maxUses", "expires"]) ||
+  if (!exact(choice, ["action", "maxUses", "expires", "caps"]) ||
       !["once", "session", "standing"].includes(choice.action)) return null;
-  const { action, maxUses = ask.maxUses, expires = ask.expires } = choice;
+  const { action, maxUses = ask.maxUses, expires = ask.expires, caps } = choice;
+  if (caps !== undefined && !narrower(ask.scope, caps)) return null;
   if (!positive(maxUses) || maxUses > ask.maxUses || !positive(expires) ||
       expires > ask.expires || expires <= now) return null;
-  return Object.freeze({ scope: ask.scope, expires, maxUses: action === "once" ? 1 : maxUses,
+  return Object.freeze({ scope: ask.scope, ...(caps && { caps: Object.freeze({ ...caps }) }),
+    expires, maxUses: action === "once" ? 1 : maxUses,
     lifetime: action, session: action === "standing" ? null : session });
 }
 
@@ -209,7 +215,7 @@ export async function createEscalation(input, host) {
   }
 
   function prepare(effect, at, charge) {
-    const ask = parse(effect, at);
+    let ask = parse(effect, at);
     if (!ask || signal.aborted || at >= admission.expires) return denied;
     const scopeLimit = declared.get(ask.key);
     const beyond = !scopeLimit ||
@@ -219,6 +225,12 @@ export async function createEscalation(input, host) {
     // before metadata lookup. Otherwise S6 requires an explicit warning.
     // A missing or invalid host binding remains a hard refusal.
     if (priv.noAdditional && (beyond || !initial.has(ask.key))) return denied;
+    if (paymentOp(ask.scope.op)) {
+      // Currency amounts and recipient identity always come from the
+      // trusted host. An unbound unit has no library ceiling to delegate.
+      if (!scopeLimit || typeof host.currency !== "function") return denied;
+      ask = Object.freeze({ ...ask, scope: scopeLimit, expires: Math.min(ask.expires, scopeLimit.expires) });
+    }
     if (!permitted(ask)) return denied;
     const pair = JSON.stringify([appId, ask.key]), blocked = state.denials.get(pair);
     if (blocked === "never" || at < blocked) return denied;
