@@ -354,3 +354,59 @@ All `github-backup` laptop user systemd timers (`infra/github-backup/systemd/*.t
 | `github-backup-tests.yml`            | GitHub Actions      | `47 4 * * *` (daily 04:47 UTC) + `workflow_dispatch`                     | Nightly `infra/github-backup` regression tests (`#17379`)                                                                      |
 | `github-backup-hosted-freshness.yml` | GitHub Actions      | `17 5 * * *` (daily 05:17 UTC) + `workflow_dispatch`                     | Hosted five-leg freshness probe & R2 heartbeat (`#15001`)                                                                      |
 | `github-backup-hosted-watchdog.yml`  | GitHub Actions      | `23 */6 * * *` (every 6h :23 UTC) + `workflow_dispatch`                  | Missed-run watchdog over the hosted freshness R2 heartbeat (`#15001`)                                                          |
+| `github-backup-archive-developing-today.yml` | GitHub Actions | `47 5 * * 1` (weekly Mon 05:47 UTC) + `workflow_dispatch`                | Archive caller for owner developing-today (fleet reusable workflow); cron owned by the manager — MANAGED SCHEDULE banners (§15) |
+| `github-backup-manager.yml`          | GitHub Actions      | `23 7 * * 1` (weekly Mon 07:23 UTC) + `workflow_dispatch`                 | Manager weekly check: green-run verdict per enabled owner, posted to the standing tracking issue (§15)                          |
+
+## 15. The manager — hosted archive schedules (#34346)
+
+The estate-wide hosted backup (design #34346) inverts the laptop
+model: org/user repos "just push" — each owner has ONE caller workflow
+in its designated home repo that calls the reusable archive workflow
+in dezren39/fleet (`github-backup-archive.yml`). All cleaning,
+scheduling, and verification lives in the **manager**, here in
+`infra/github-backup/`:
+
+- **Schedule store:** `infra/github-backup/schedules.json` — one entry
+  per owner from `config.json`: `home_repo`, `workflow_file`, `cron`,
+  `enabled`, `notes`. `config.json` stays the policy source (owners,
+  tier rules, exclusions); the store owns *when and where each owner
+  runs*. Owners are staggered across the week on purpose.
+- **The banner rule:** the cron line in every caller sits between
+  MANAGED SCHEDULE banners (verbatim block in #34346 §3, blank lines
+  around the cron line). **Schedules change only through the
+  manager** — never edit a caller's cron directly; a direct edit is
+  overwritten by the next manager apply and flagged by the weekly
+  check.
+- **Apply:** the single sanctioned schedule-change path is
+
+  ```sh
+  python3 $GB/bin/manager_apply.py --owner <owner> --cron "<cron>"
+  ```
+
+  It fetches the caller file from the home repo via the contents API,
+  replaces only the cron line between the banners (failing loudly if
+  the banners are absent), commits it back through the contents API
+  with a message naming the manager, and updates `schedules.json`
+  locally — the store update itself lands via a normal PR against
+  developing-today/code. `--dry-run` prints both diffs and touches
+  nothing.
+- **Weekly check:** `.github/workflows/github-backup-manager.yml`
+  (Monday 07:23 UTC, after the developing-today caller's 05:47 slot,
+  plus `workflow_dispatch`) runs `bin/manager_check.py`. For every
+  enabled owner it queries the home repo's caller-workflow runs over
+  the past 7 days; green = at least one completed run with conclusion
+  `success`. The full report is posted as one comment per run on the
+  standing tracking issue **`[github-backup] manager weekly
+  fleet-network check`** in developing-today/code and uploaded as a
+  run artifact; the workflow run itself fails when any enabled owner
+  is not green. Disabled owners are listed as not-yet-installed —
+  the honest baseline until their rollout wave lands.
+- **Retirement gate:** the laptop timers (§14) retire only when the
+  weekly check shows green for every enabled owner (#34346 §5). Until
+  then they stay as they are.
+
+Adding an owner to the hosted backup: install the caller in the
+owner's home repo (banner block included, staggered slot), flip the
+owner's store entry to `enabled: true` with its `home_repo`,
+`workflow_file`, and `cron` via PR, and register the caller in
+`doc/fleet-schedule-registry.md` in the same PR.
