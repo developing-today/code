@@ -130,7 +130,7 @@ proptest! {
             let charge = meter.charge(&policy, "visitor", now_secs);
             if step < u64::from(budget_events) {
                 prop_assert_eq!(
-                    charge,
+                    charge.clone(),
                     Charge::Charged {
                         remaining: budget_events - (step as u32) - 1,
                     }
@@ -155,28 +155,30 @@ proptest! {
         let mut policy = PopulationPolicy::default();
         policy.population_caps.insert("visitor".to_owned(), cap);
         let mut pop = StandingPopulation::new();
+        // Production counts/remaining capacity are usize; the policy cap
+        // itself stays u32.
+        let cap_usize = cap as usize;
 
         for id in &member_ids {
             let key = format!("agent-{id}");
             let already = pop.contains("visitor", &key);
             let before = pop.count("visitor");
             let res = pop.admit(&policy, "visitor", &key);
-            if already || before < cap {
+            if already || before < cap_usize {
                 prop_assert_eq!(res, Ok(()));
                 prop_assert!(pop.contains("visitor", &key));
             } else {
                 prop_assert_eq!(
                     res,
-                    Err(PopulationRefusal::PopulationFull {
+                    Err(PopulationRefusal::CapReached {
                         role: "visitor".to_owned(),
-                        standing: before,
                         cap,
                     })
                 );
             }
             let current = pop.count("visitor");
-            prop_assert!(current <= cap);
-            prop_assert_eq!(pop.remaining_capacity(&policy, "visitor"), Some(cap - current));
+            prop_assert!(current <= cap_usize);
+            prop_assert_eq!(pop.remaining_capacity(&policy, "visitor"), Some(cap_usize - current));
         }
 
         let before_release = pop.count("visitor");
@@ -193,7 +195,7 @@ proptest! {
             prop_assert_eq!(pop.count("visitor"), before_release - 1);
             prop_assert_eq!(
                 pop.remaining_capacity(&policy, "visitor"),
-                Some(cap - (before_release - 1))
+                Some(cap_usize - (before_release - 1))
             );
         }
     }
@@ -221,10 +223,13 @@ proptest! {
             })
         );
         // 2. WrongNamespace wins over wrong kind/act/quota.
-        prop_assert!(matches!(
-            ledger.authorize(&cap, &bad_all, expires_at - 1),
-            Err(CreationDenial::WrongNamespace { .. })
-        ));
+        prop_assert!(
+            matches!(
+                ledger.authorize(&cap, &bad_all, expires_at - 1),
+                Err(CreationDenial::WrongNamespace { .. })
+            ),
+            "expected WrongNamespace denial"
+        );
         // 3. KindNotGranted wins over wrong act/quota.
         let bad_kind_act = make_request(&ns, &other_kind, CreationAct::Link, 2);
         prop_assert_eq!(
@@ -273,9 +278,7 @@ proptest! {
         };
         prop_assert_eq!(
             zero_window.validate(&registry),
-            Err(PolicyError::WindowTooShort {
-                role: "visitor".to_owned(),
-            })
+            Err(PolicyError::BadWindow("visitor".to_owned()))
         );
 
         let huge_window = PopulationPolicy {
@@ -290,11 +293,7 @@ proptest! {
         };
         prop_assert_eq!(
             huge_window.validate(&registry),
-            Err(PolicyError::WindowTooLong {
-                role: "visitor".to_owned(),
-                window_secs: MAX_WINDOW_SECS + 1,
-                max_secs: MAX_WINDOW_SECS,
-            })
+            Err(PolicyError::BadWindow("visitor".to_owned()))
         );
 
         let mut meter = EventMeter::new();
