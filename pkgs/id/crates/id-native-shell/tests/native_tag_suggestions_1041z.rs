@@ -46,16 +46,16 @@ fn suggestion_validation_and_canonical_formatting() {
             value: "bad\x07val".to_owned(),
         },
     ] {
-        assert!(!invalid.is_valid(), "expected invalid suggestion: {invalid:?}");
+        assert!(
+            !invalid.is_valid(),
+            "expected invalid suggestion: {invalid:?}"
+        );
     }
 }
 
 #[test]
 fn selected_file_prepare_builds_disclosure_and_enforces_bounds() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!(
-        "id_native_tags_1041z_{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("id_native_tags_1041z_{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
     let small_path = dir.join("note.md");

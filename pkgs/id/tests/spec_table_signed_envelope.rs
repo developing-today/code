@@ -73,7 +73,10 @@ fn body_accessors_canonical_cbor_and_label_bounds() {
     let value = body.to_value().unwrap();
     let decoded = Body::from_value(&value).unwrap();
     assert_eq!(decoded, body);
-    assert_eq!(body.canonical_bytes().unwrap(), decoded.canonical_bytes().unwrap());
+    assert_eq!(
+        body.canonical_bytes().unwrap(),
+        decoded.canonical_bytes().unwrap()
+    );
 
     // Optional references omitted cleanly.
     let mut minimal = body.clone();
@@ -83,12 +86,18 @@ fn body_accessors_canonical_cbor_and_label_bounds() {
     assert!(!minimal.has_subject());
     assert!(!minimal.has_graph());
     assert!(!minimal.has_predecessor());
-    assert_eq!(Body::from_value(&minimal.to_value().unwrap()).unwrap(), minimal);
+    assert_eq!(
+        Body::from_value(&minimal.to_value().unwrap()).unwrap(),
+        minimal
+    );
 
     // Empty and over-limit labels are rejected with EnvelopeError::Field.
     let too_long = "x".repeat(MAX_LABEL_BYTES + 1);
     for (field_name, mutate) in [
-        ("domain", (|b: &mut Body, s: String| b.domain = s) as fn(&mut Body, String)),
+        (
+            "domain",
+            (|b: &mut Body, s: String| b.domain = s) as fn(&mut Body, String),
+        ),
         ("context", |b: &mut Body, s: String| b.context = s),
         ("signer_id", |b: &mut Body, s: String| b.signer_id = s),
     ] {
@@ -193,7 +202,10 @@ fn envelope_rejection_table_and_error_classes() {
     bad_suite.suite = "rsa-pss".to_owned();
     assert!(!bad_suite.is_ed25519());
     let suite_err = Envelope::sign(bad_suite, payload.clone(), &key).unwrap_err();
-    assert_eq!(suite_err, EnvelopeError::UnsupportedSuite("rsa-pss".to_owned()));
+    assert_eq!(
+        suite_err,
+        EnvelopeError::UnsupportedSuite("rsa-pss".to_owned())
+    );
     assert_eq!(suite_err.class(), "unsupported");
 
     // PayloadLength mismatch.

@@ -37,7 +37,11 @@ fn adapter_set_sorts_deterministically_and_fails_closed_in_id_order() {
         adapter("a-edge", 512),
         adapter("m-core", 4096),
     ]);
-    let ids: Vec<&str> = set.adapters().iter().map(|a| a.adapter_id.as_str()).collect();
+    let ids: Vec<&str> = set
+        .adapters()
+        .iter()
+        .map(|a| a.adapter_id.as_str())
+        .collect();
     assert_eq!(ids, vec!["a-edge", "m-core", "z-relay"]);
 
     let doc = valid_doc("fleet-cfg", 1, 1024);

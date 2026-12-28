@@ -139,7 +139,8 @@ fn validate_checks_schema_signature_and_records_entry_delta() {
     );
 
     // Schema refusal: empty entry key leaves version staged.
-    let empty_key_list = build_signed_list(&good_key, "schema-test", 1, 100, vec![country_entry("")]);
+    let empty_key_list =
+        build_signed_list(&good_key, "schema-test", 1, 100, vec![country_entry("")]);
     store.stage(empty_key_list).unwrap();
     assert!(matches!(
         store.validate("schema-test", 1, &good_key.verifying_key()),

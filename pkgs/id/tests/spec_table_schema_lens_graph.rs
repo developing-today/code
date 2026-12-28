@@ -52,7 +52,10 @@ fn insert_enforces_same_schema_idempotence_and_conflict() {
     let p_alt = rename_plan("a", "c");
 
     // Self-loop refused.
-    assert_eq!(graph.insert(&s1, &s1, p_a.clone()), Err(GraphError::SameSchema));
+    assert_eq!(
+        graph.insert(&s1, &s1, p_a.clone()),
+        Err(GraphError::SameSchema)
+    );
     assert!(graph.is_empty());
 
     // First insert succeeds.
@@ -129,8 +132,12 @@ fn translate_chains_forward_reverse_and_reports_hop_errors() {
     let s2 = schema_id("rec-v2");
     let isolated = schema_id("rec-isolated");
 
-    graph.insert(&s0, &s1, rename_plan("title", "name")).unwrap();
-    graph.insert(&s1, &s2, rename_plan("name", "label")).unwrap();
+    graph
+        .insert(&s0, &s1, rename_plan("title", "name"))
+        .unwrap();
+    graph
+        .insert(&s1, &s2, rename_plan("name", "label"))
+        .unwrap();
 
     let rec0 = json!({"title": "hello", "keep": 42});
     let rec2 = graph.translate(&s0, &s2, &rec0).unwrap();
@@ -187,7 +194,10 @@ fn plan_blob_and_plan_from_blob_verify_content_addressing() {
 
     let mut wrong_hash = hash;
     wrong_hash[0] ^= 0xff;
-    assert_eq!(plan_from_blob(&wrong_hash, &bytes), Err(BlobError::WrongName));
+    assert_eq!(
+        plan_from_blob(&wrong_hash, &bytes),
+        Err(BlobError::WrongName)
+    );
 
     assert!(matches!(
         plan_from_blob(&hash, b"not-valid-plan-json"),

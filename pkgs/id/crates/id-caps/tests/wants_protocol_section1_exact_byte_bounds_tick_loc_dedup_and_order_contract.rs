@@ -58,7 +58,11 @@ fn parse_wants_enforces_exact_max_name_bytes_for_subscribe_id_and_cap() -> Resul
         ]
     });
     let wants = parse_wants(&serde_json::to_string(&valid_doc)?)?;
-    assert!(wants.subscribe.contains(&Subscription::Unknown(exact_spec.clone())));
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown(exact_spec.clone()))
+    );
     assert_eq!(wants.requests.len(), 1);
     assert_eq!(
         wants.requests[0],
@@ -177,7 +181,11 @@ fn parse_wants_counts_tick_and_loc_watch_post_dedup_and_excludes_unknown_fallbac
         .count();
     assert_eq!(tick_count, MAX_TICK_INTERVALS);
     assert_eq!(loc_count, MAX_LOC_WATCHES);
-    assert!(wants.subscribe.contains(&Subscription::Unknown("time.tick:0".to_owned())));
+    assert!(
+        wants
+            .subscribe
+            .contains(&Subscription::Unknown("time.tick:0".to_owned()))
+    );
     assert!(
         wants
             .subscribe
@@ -198,7 +206,9 @@ fn parse_wants_counts_tick_and_loc_watch_post_dedup_and_excludes_unknown_fallbac
         Ok(_) => bail!("expected 5 distinct tick intervals to fail"),
         Err(err) => err,
     };
-    assert!(format!("{tick_err:#}").contains(&format!("at most {MAX_TICK_INTERVALS} tick intervals")));
+    assert!(
+        format!("{tick_err:#}").contains(&format!("at most {MAX_TICK_INTERVALS} tick intervals"))
+    );
 
     let loc_over_doc = serde_json::json!({
         "v": WANTS_VERSION,

@@ -62,7 +62,13 @@ fn idbundle_v1_pack_and_roundtrip_table() {
 
 #[test]
 fn idbundle_v1_rejects_unsafe_paths_and_duplicates_table() {
-    let unsafe_paths = ["", "/abs/path.txt", "../escape.txt", "a/../b.txt", "a\\b.txt"];
+    let unsafe_paths = [
+        "",
+        "/abs/path.txt",
+        "../escape.txt",
+        "a/../b.txt",
+        "a\\b.txt",
+    ];
 
     for bad in unsafe_paths {
         let res = IdBundleV1::pack(
@@ -80,11 +86,22 @@ fn idbundle_v1_rejects_unsafe_paths_and_duplicates_table() {
         "bundle-dup",
         "author-a",
         vec![
-            ("same.txt".to_owned(), "text/plain".to_owned(), b"1".to_vec()),
-            ("same.txt".to_owned(), "text/plain".to_owned(), b"2".to_vec()),
+            (
+                "same.txt".to_owned(),
+                "text/plain".to_owned(),
+                b"1".to_vec(),
+            ),
+            (
+                "same.txt".to_owned(),
+                "text/plain".to_owned(),
+                b"2".to_vec(),
+            ),
         ],
     );
-    assert_eq!(dup, Err(IdBundleError::DuplicateEntry("same.txt".to_owned())));
+    assert_eq!(
+        dup,
+        Err(IdBundleError::DuplicateEntry("same.txt".to_owned()))
+    );
 }
 
 #[test]
@@ -120,12 +137,8 @@ fn idbundle_v2_writer_verify_and_extract_roundtrip() {
     assert_eq!(verified[1].length, payload_b.len() as u64);
 
     let mut extracted = Vec::new();
-    let entry = copy_verified_idbundle_v2_entry(
-        &mut cursor,
-        "data/second.bin",
-        &mut extracted,
-    )
-    .expect("copy verified entry");
+    let entry = copy_verified_idbundle_v2_entry(&mut cursor, "data/second.bin", &mut extracted)
+        .expect("copy verified entry");
     assert_eq!(entry.name, "data/second.bin");
     assert_eq!(extracted, payload_b);
 
