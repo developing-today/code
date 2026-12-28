@@ -4,6 +4,11 @@
 //! - All 7 standardized `CapError` advisory constructors plus stale pre-restart wire shape.
 //! - All 7 bare `CapError` constructors omitting `"reason"` in 4-key wire events.
 //! - `CapLedger::decide` vs `decide_for` sensor-cap isolation under `*` and `grant_on_use`.
+//!
+//! ABI.md drift audit (20261228-042723, base `127c0a6ab131`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 use std::collections::BTreeSet;
 
