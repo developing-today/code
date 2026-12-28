@@ -174,7 +174,8 @@ proptest! {
 
         let snapshot = store.registry_snapshot(&recovery).unwrap();
         for (account, stored) in &expected {
-            prop_assert_eq!(store.binding(account, &recovery).unwrap().as_ref(), Some(stored));
+            let got_binding = store.binding(account, &recovery).unwrap();
+            prop_assert_eq!(got_binding.as_ref(), Some(stored));
             prop_assert_eq!(snapshot.binding(account), Some(stored));
         }
     }

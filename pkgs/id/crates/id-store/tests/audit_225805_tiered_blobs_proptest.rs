@@ -107,7 +107,8 @@ proptest! {
             prop_assert_eq!(tiers.stats().uploaded, u64::try_from(blobs.len()).unwrap());
 
             for (blob, &hash) in blobs.iter().zip(&hashes) {
-                prop_assert_eq!(tiers.read(hash).await.unwrap().as_ref(), Some(blob));
+                let got_blob = tiers.read(hash).await.unwrap();
+                prop_assert_eq!(got_blob.as_ref(), Some(blob));
             }
             prop_assert_eq!(tiers.stats().local_hits, u64::try_from(blobs.len()).unwrap());
             prop_assert_eq!(tiers.stats().promoted, 0);
@@ -177,12 +178,14 @@ proptest! {
 
             let tiers = TieredBlobs::new(MemLocal::default(), remote, WritePolicy::WriteBack);
             prop_assert!(tiers.has(hash).await.unwrap());
-            prop_assert_eq!(tiers.read(hash).await.unwrap().as_ref(), Some(&payload));
+            let got_first = tiers.read(hash).await.unwrap();
+            prop_assert_eq!(got_first.as_ref(), Some(&payload));
             prop_assert_eq!(tiers.stats().promoted, 1);
             prop_assert_eq!(tiers.stats().local_hits, 0);
 
             // Second read must be served from tier 1.
-            prop_assert_eq!(tiers.read(hash).await.unwrap().as_ref(), Some(&payload));
+            let got_second = tiers.read(hash).await.unwrap();
+            prop_assert_eq!(got_second.as_ref(), Some(&payload));
             prop_assert_eq!(tiers.stats().promoted, 1);
             prop_assert_eq!(tiers.stats().local_hits, 1);
             Ok(())
