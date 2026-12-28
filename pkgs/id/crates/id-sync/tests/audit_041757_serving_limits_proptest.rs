@@ -330,6 +330,6 @@ proptest! {
             &share_limits,
             now_ms,
         );
-        prop_assert!(matches!(limited, Err(ServingRefusal::RateLimited { .. })));
+        prop_assert!(matches!(limited, Err(ServingRefusal::RateLimited { .. })), "expected RateLimited refusal");
     }
 }
