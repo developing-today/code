@@ -28,6 +28,7 @@ try {
     window.controller = new AbortController();
     window.answer = display({
       app: "list", publisher: "peer", buildSha256: "a".repeat(64), reason: "changed",
+      recipient: { app: removed, world: retained, path: ["album", "review"] },
       windowMs: 30 * 86_400_000, added: ["time.tick"], removed: [removed], retained: [retained],
       limits: { "time.tick": "At most 2 uses per run" },
       uses: { "time.tick": { max: 2, value: 2 } },
@@ -54,6 +55,8 @@ try {
   assert.equal(await dialog.locator("aside bdi").textContent(), "<img src=x onerror=alert(1)> Allow all");
   assert.equal(await dialog.locator("h2").textContent(), "Permissions changed");
   assert.match(await dialog.innerText(), /Pinned privileged libraries/);
+  assert.ok((await dialog.innerText()).includes("App identity " + removed));
+  assert.ok((await dialog.innerText()).includes("World " + retained + " · Path /album/review"));
   assert.ok((await dialog.innerText()).includes(removed));
   assert.match(await dialog.innerText(), /At most 2 uses per run/);
   assert.match(await dialog.innerText(), /Namespace library, path albums/);

@@ -88,6 +88,8 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     for (const key of grant.selected) {
       scope(scopes, key);
       if (grant.limits?.[key]) add(scopes.lastElementChild, "p", grant.limits[key]);
+      if (grant.scopeUses?.[key] !== undefined)
+        add(scopes.lastElementChild, "p", "Attempts in successful launches · " + grant.scopeUses[key]);
     }
     if (grant.maxUses) {
       add(article, "p", "Extra access kept during use. Maximum " + grant.maxUses +
@@ -96,6 +98,12 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     } else add(article, "p", grant.noAdditional ? "This app cannot request additional access." :
       "Additional requests follow your permission rules.");
 
+    if (grant.capability) {
+      const evidence = add(article, "details");
+      add(evidence, "summary", "Signed usage records");
+      add(evidence, "p", "Capability " + grant.capability);
+      add(evidence, "p", "Latest use " + grant.lastRecord);
+    }
     const facts = add(article, "dl");
     add(facts, "dt", "Access expires");
     const expiry = add(facts, "dd");

@@ -63,7 +63,11 @@ export async function admitAppRelease(catalog, release, host, trusted) {
     publicationRevision: () => revision,
     published: () => current(),
   };
-  const runtime = connectedRelease(lens, identity, { ...host, async status(a, b, s, proof) {
+  const launchDelegate = Object.freeze({
+    binding, current, record: subject => issue("app-record", subject),
+    witnessed: (at, prior, signer) => registry.asOfTime(app, at, prior)?.key === signer,
+  });
+  const runtime = connectedRelease(lens, identity, { ...host, launchDelegate, async status(a, b, s, proof) {
     if (!current() || proof !== record) return "revoked";
     const result = await host.status(a, b, s, proof);
     return current() ? result : "revoked";

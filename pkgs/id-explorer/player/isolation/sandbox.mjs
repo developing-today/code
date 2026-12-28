@@ -326,6 +326,7 @@ export async function runIsolated(input, host) {
           verified.limits = bounded.map(scope => [keyOf(scope), {
             maxUses: scope.maxUses, expires: scope.expires,
           }]);
+          if (host.prepareLaunchUsage) payload.countLaunch = true;
           worker.postMessage({ ...payload, admission: verified, budget }, transfer);
         }
       }
@@ -334,6 +335,17 @@ export async function runIsolated(input, host) {
     stop(error instanceof Refusal ? error.code : "admission");
   }
   let result = await done;
+  // Bound evidence signing by the same watchdog. Only the trusted host
+  // sees the worker's per-scope counters, never a guest-supplied journal.
+  if (result.ok && !reason && host.prepareLaunchUsage) {
+    const { launchAttempts } = result;
+    delete result.launchAttempts;
+    try {
+      if (!authorized()) stop("capability");
+      else await host.prepareLaunchUsage(launchAttempts, counters.effects, controller.signal);
+      if (performance.now() - start >= budget.timeMs) stop("time");
+    } catch { stop("provenance"); }
+  }
   // A withdrawal can race the microtask delivering a completed worker reply.
   // Recheck all launch grants, even those without a path selector. Do this
   // after the worker reply and before committing any connected cache.
