@@ -5,16 +5,22 @@ import { build } from "esbuild";
 import { PURCHASE_NOTICE } from "../../player/isolation/purchase-view.mjs";
 import { sign } from "../../src/payments/signing.mjs";
 import { checkoutFixture, endpoint, origin } from "./checkout-fixture.mjs";
+import { marketFixture, shopURL } from "./market-fixture.mjs";
+import { buyGear } from "./market-through-host.mjs";
 
-export async function privateCheckoutBrowser(browser) {
+export async function privateCheckoutBrowser(browser, { marketplace = false } = {}) {
   const cleanup = [];
   const context = await browser.newContext();
   try {
-    const { open, state, offer, accounts, buyer, ledger, currency, policy } =
-      await checkoutFixture({ after: fn => cleanup.push(fn) }, { exchangeWindow: 0, passkey: true });
+    const t = { after: fn => cleanup.push(fn) };
+    const f = marketplace ? await marketFixture(t, { passkey: true }) :
+      await checkoutFixture(t, { exchangeWindow: 0, passkey: true });
+    const { open, state, offer, accounts, buyer, ledger, currency, policy } = f;
+    let market = f.shop?.();
     let host = await open();
     const modules = new Map();
     for (const [path, file] of [["/checkout.mjs", "src/payments/checkout-client.mjs"],
+      ["/market.mjs", "src/payments/market-client.mjs"],
       ["/try/store/account.mjs", "store/account.mjs"], ["/try/store/device-id.mjs", "store/device-id.mjs"]]) {
       const result = await build({ entryPoints: [file], external: ["/try/*"],
         bundle: true, write: false, platform: "browser", format: "esm" });
@@ -40,6 +46,12 @@ export async function privateCheckoutBrowser(browser) {
       if (url === origin + "/try/player/profile") {
         const principal = await accounts.actor(new Request(url, { headers: await request.allHeaders() }));
         return route.fulfill({ json: { id: principal.id } });
+      }
+      if (market && url === shopURL && request.method() === "POST") {
+        const response = await market.fetch(new Request(url, { method: "POST",
+          headers: await request.allHeaders(), body: request.postData() }));
+        return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers),
+          body: await response.text() });
       }
       if (url === endpoint && request.method() === "POST") {
         const response = await host.fetch(new Request(url, { method: "POST",
@@ -82,18 +94,18 @@ export async function privateCheckoutBrowser(browser) {
         holdSignature: await sign(buyer.key, "intent", hold) };
     });
     async function mount() {
-      return page.evaluate(async ({ buyer, offer, policy }) => {
+      return page.evaluate(async ({ buyer, offer, policy, allowExchange }) => {
         const { mountPrivateCheckout } = await import("/checkout.mjs");
         const purchase = new URL(location.href).searchParams.get("purchase_id");
         const handle = await mountPrivateCheckout(document.querySelector("main"), {
           buyer, balances: true, ...(purchase ? { purchase } : { offer }), signal: new AbortController().signal,
           method: { id: "steam", label: "Steam", origin: "https://store.steampowered.com" },
           approve: record => window.walletApprove(record),
-          exchange: { policy, approve: (terms, hold) => window.approveExchange(terms, hold) }, current: id => !purchase || purchase === id,
+          exchange: allowExchange && { policy, approve: (terms, hold) => window.approveExchange(terms, hold) }, current: id => !purchase || purchase === id,
         });
         await handle.ready;
         return handle.purchase_id;
-      }, { buyer: buyer.id, offer, policy });
+      }, { buyer: buyer.id, offer, policy, allowExchange: !marketplace });
     }
     const cdp = await context.newCDPSession(page);
     await cdp.send("WebAuthn.enable");
@@ -147,6 +159,14 @@ export async function privateCheckoutBrowser(browser) {
     assert.equal(actions.filter(a => a === "returned").length, 1);
     assert.ok(actions.includes("destination"));
     assert.equal(actions.filter(a => a === "review").length, 2);
+    if (marketplace) {
+      await buyGear(page, f, returned, async () => {
+        market = f.shop();
+        return { market, wallet: await open() };
+      }, id);
+      assert.deepEqual(errors, []);
+      return;
+    }
     const review = page.getByRole("button", { name: "Review currency exchange" });
     const confirm = page.getByRole("button", { name: "Confirm exchange" });
     await review.click();
