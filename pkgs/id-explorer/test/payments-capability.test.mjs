@@ -236,10 +236,12 @@ test("#32570 signed charge rate is inherited and counts all matching intent legs
     { amount: 2n, cap: 2n, rateWindowMs: 60000 });
   await assert.rejects(verifyParties(await intent(chain, ["1", "2", "3"]), policy, now), /charge-rate-limit/);
   for (const bad of [{ rateLimit: 2 }, { rateWindowMs: 1 }, { ...rate, rateLimit: "2" },
-    { ...rate, rateLimit: 0 }, { ...rate, rateWindowMs: 1.5 }, { ...rate, rateLimit: 2 ** 53 }]) {
+    { ...rate, rateLimit: 0 }, { ...rate, rateWindowMs: -1 }]) {
     const invalid = await issue("charge", { conditions: [bad] });
     await assert.rejects(evaluate([invalid]), /bad-condition/);
   }
+  for (const bad of [{ ...rate, rateWindowMs: 1.5 }, { ...rate, rateLimit: 2 ** 53 }])
+    await assert.rejects(issue("charge", { conditions: [bad] }), /bad-scalar/);
   const invalid = await issue("balance.read", { conditions: [rate] });
   await assert.rejects(evaluate([invalid], { kind: "balance.read", amount: undefined, to: undefined }), /bad-condition/);
 });
