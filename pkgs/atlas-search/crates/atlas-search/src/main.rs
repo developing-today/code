@@ -477,7 +477,7 @@ struct SearchArgs {
     /// human-readable output instead of JSON
     #[arg(long)]
     text: bool,
-    /// EXPERIMENTAL, off by default: serve the vector branch from the atlas core shard fan-out (dir:<path> or turso[:<org>]); FTS, details and --expand stay on the backend (issue #5755). Skips --via-service.
+    /// EXPERIMENTAL, off by default: serve search from the atlas core shard fan-out (dir:<path> or turso[:<org>]): the vector branch from the scan shards, the keyword branch from the tier keyword stores, and details from the tier content stores (#34290); anything the stores cannot serve stays on the backend. Skips --via-service.
     #[arg(long, env = "ATLAS_SHARDS")]
     shards: Option<String>,
     /// path to the catalog/source-registry database for occurrence attribution (#3125 slice 7): with --shards, occurrence rows resolve their source locators to registered roots (root_id). Requires --shards.
