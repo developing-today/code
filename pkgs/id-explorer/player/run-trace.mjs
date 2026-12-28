@@ -118,3 +118,45 @@ export function stageReport(rows, filter = {}) {
   }
   return { n: selected.length, series };
 }
+
+// A trusted host supplies the active site list in a stable order. Expose
+// only ordinals and fixed query classes. App and query views include every
+// admitted site in this partition, even sites that have since retired.
+export function stageViews(rows, sites = []) {
+  check(Array.isArray(sites) && sites.length <= 16);
+  const deployments = new Map(), seen = new Set();
+  const views = [{ level: "app", ...stageReport(rows) }];
+  for (const { deployment, instance } of sites) {
+    check(digest(deployment) && digest(instance) && !seen.has(deployment + instance));
+    seen.add(deployment + instance);
+    if (!deployments.has(deployment)) {
+      deployments.set(deployment, deployments.size + 1);
+      views.push({ level: "deployment", deploymentNumber: deployments.size, ...stageReport(rows, { deployment }) });
+    }
+    views.push({ level: "instance", deploymentNumber: deployments.get(deployment), instanceNumber: seen.size,
+      ...stageReport(rows, { deployment, instance }) });
+  }
+  for (const query of queries) {
+    const report = stageReport(rows, { query });
+    if (report.n) views.push({ level: "query", query, ...report });
+  }
+  return views;
+}
+
+export function stageLabel({ component, stage }) {
+  check(components.includes(component) && stages.includes(stage));
+  return component + " · " + stage;
+}
+
+export function viewLabel({ level, query, deploymentNumber, instanceNumber }) {
+  if (level === "app") return "All sites";
+  if (level === "query") {
+    check(queries.includes(query));
+    return "Query · " + query;
+  }
+  const ordinal = n => Number.isInteger(n) && n >= 1 && n <= 16;
+  check(ordinal(deploymentNumber));
+  if (level === "deployment") return "Deployment " + deploymentNumber;
+  check(level === "instance" && ordinal(instanceNumber));
+  return "Deployment " + deploymentNumber + " · Instance " + instanceNumber;
+}

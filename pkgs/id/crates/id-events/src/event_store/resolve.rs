@@ -38,6 +38,8 @@
 //! A voided event stays stored. Its author's later events do not wait on it, and they are judged
 //! by the same rules. That is why an honest author never stalls on another author's removal.
 
+mod feed;
+
 use std::collections::{HashMap, HashSet};
 
 use p2panda_auth::group::{GroupAction, GroupMember};
@@ -370,7 +372,7 @@ fn fold_projection_checked(nodes: &[Node]) -> Result<Option<Projection>, crate::
     crate::groups::fold(&events).map(Some)
 }
 
-/// The bridged operations `node` causally follows: walk its `after` links through every stored
+/// The bridged operations `node` causally follows: walk its `after` and backlink edges through each
 /// node, collecting bridged operations and passing through anything else (content, fork proof
 /// headers, operations that did not bridge), so causal reachability between bridged operations
 /// is preserved exactly.
@@ -383,6 +385,9 @@ fn bridged_after(
     let mut found: Vec<Hash> = Vec::new();
     let mut seen: HashSet<Hash> = HashSet::new();
     let mut stack: Vec<Hash> = node.after.clone();
+    // Writers leave their own predecessor out of after. The admission
+    // layer follows that signed backlink, including through content.
+    stack.extend(node.backlink);
     while let Some(id) = stack.pop() {
         if !seen.insert(id) {
             continue;
@@ -393,6 +398,7 @@ fn bridged_after(
         }
         if let Some(&index) = position.get(&id) {
             stack.extend(nodes[index].after.iter().copied());
+            stack.extend(nodes[index].backlink);
         }
     }
     found
@@ -415,9 +421,18 @@ fn bridge(node: &Node) -> Option<GroupEvent> {
         });
     }
     let action = node.action.as_ref()?;
+    bridge_action(node.id, node.author, node.group, action)
+}
+
+fn bridge_action(
+    id: Hash,
+    author: AuthorKey,
+    group: Option<Hash>,
+    action: &GroupAction<AuthId, ()>,
+) -> Option<GroupEvent> {
     let body = match action {
         GroupAction::Create { initial_members } => {
-            if node.group.is_some() {
+            if group.is_some() {
                 return None;
             }
             // The two models name the creator differently: the membership layer knows the
@@ -429,7 +444,7 @@ fn bridge(node: &Node) -> Option<GroupEvent> {
             let mut author_listed = false;
             for (member, access) in initial_members {
                 let key = member_key(member)?;
-                if key == node.author {
+                if key == author {
                     // The fold counts the creator as an Admin (Manage) by construction, so a
                     // create listing its author below Manage names two different roles for the
                     // creator in the two models. That mapping cannot be reconciled before
@@ -469,14 +484,14 @@ fn bridge(node: &Node) -> Option<GroupEvent> {
             })
         }
     };
-    if !matches!(body, GroupBody::Create(_)) && node.group.is_none() {
+    if !matches!(body, GroupBody::Create(_)) && group.is_none() {
         return None;
     }
     Some(GroupEvent {
-        id: node.id,
-        author: node.author,
+        id,
+        author,
         after: Vec::new(),
-        group: node.group,
+        group,
         at: None,
         body,
     })

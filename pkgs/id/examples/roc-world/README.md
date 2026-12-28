@@ -249,3 +249,20 @@ and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
 `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`), and
 `package.roc` exposes all 14 shared modules (adding `RocList`, `RocNum`,
 `RocApart`, `Viewer`, and `Pointer`).
+
+### Repeating an exact native build
+
+Run `bash examples/roc-world/build-native.sh` from pkgs/id with the
+pinned Zig. Use `roc build examples/roc-counter/main.roc --target=x64musl --no-cache --output=/tmp/counter`
+for a directly compiled counter. Pin the Roc and Zig versions, host
+sources, supplied link pieces and options in the build record. Preserve
+the original executable digest. The compiler cache on the pinned nightly
+can change generated code after its first build. World compilation uses
+a fresh job directory with an explicit Roc cache path. The separate
+authorized world artifact cache still stores exact bytes.
+
+`bash examples/roc-world/test_rebuild_native.sh` stages the native
+platform twice in scratch directories and compares every link input and
+the two executables. It builds the musl pieces itself. When an operator
+sets MUSL_PIECES during an ordinary build, the supplied files remain
+exact inputs and need their own provenance.

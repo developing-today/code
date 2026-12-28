@@ -52,18 +52,18 @@ The view always shows a `GOAL:` line (clear floor 10; each floor's ward needs 2 
 ## Snapshot, Restore & Capabilities
 
 - **Snapshot / Restore (`game/Game.roc`):** `snapshot` emits `AL1|<base_seed>|<fnv1a64_checksum>|<escaped_cmds>` where `%`, `|`, and `\n` in commands are percent-escaped (`%25`, `%7C`, `%0A`) and `<fnv1a64_checksum>` is the 64-bit FNV-1a digest of `<base_seed>|<escaped_cmds>`. `restore` verifies the `AL1|` prefix and checksum, replays the command log from `init(seed)`, and requires an exact round-trip match (`snapshot(replayed) == raw`), falling back to `init(0)` on any mismatch. Empty input is logged as the replayable `noop` command so its feedback notice round-trips exactly; the `AL1` format is unchanged and legacy snapshots replay identically.
-- **`wants` (`game/Game.roc:2242`):** Always returns `{"v":1,"subscribe":[],"requests":[]}` (no live capability subscriptions or requests are emitted by the guest).
+- **`wants` (`game/Game.roc:2241-2242`):** Always returns `{"v":1,"subscribe":[],"requests":[]}` (no live capability subscriptions or requests are emitted by the guest; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 ## Manifest (`app.toml`) & Verification
 
 - **App metadata:** `id = "abyss-ledger"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "rpg", "dungeon-crawler"]`, `[program] kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/abyss-ledger"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
-- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`; note the code-level discrepancy that `game/Game.roc:2242` unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` with zero runtime `graph`/`graph.read` requests.
+- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`; note the code-level discrepancy that `game/Game.roc:2241-2242` unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` with zero runtime `graph`/`graph.read` requests (see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
 - **Targets, builds & checks:**
-  - `program/main.roc` + `program/build.sh` (`roc-world`, delegates to `pkgs/id/scripts/build-midway.sh`)
-  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`, delegates to `pkgs/id/scripts/build-midway.sh`)
-  - `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`, uses `Game.stdio_program`, delegates to `pkgs/id/scripts/build-midway.sh`)
+  - `program/main.roc` + `program/build.sh` (`roc-world`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
+  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
+  - `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`, uses `Game.stdio_program` at `game/Game.roc:152-166`, delegates to `pkgs/id/scripts/build-midway.sh`; rejects arguments with exit `2`)
   - `node pkgs/id/apps/abyss-ledger/test-web.mjs` (verifies web WASM panel round-trip, movement, ledger view, and snapshot/restore against `web/abyss-ledger-web.wasm`)
   - `roc test pkgs/id/apps/abyss-ledger/game/main.roc` runs the `20` inline `expect` checks in `game/Game.roc`, including playing a win (ward satisfied on floor 10, step on `>`, `next`) and a loss (poison ticks the last HP away, `next`) to completion.
 

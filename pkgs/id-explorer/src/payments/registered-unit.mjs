@@ -54,26 +54,37 @@ export async function openRegisteredUnit(env, unit) {
 // interpret an arbitrary object with matching amounts as a checkpoint.
 export async function circulation(env, unit, checkpoint, resolve) {
   const policy = registeredPolicy(env, unit);
+  const supplied = structuredClone(checkpoint);
+  const result = await signedSupply({
+    ...policy, unit, namespace: env.CURRENCY_REGISTRY?.head(unit)?.namespace,
+  }, supplied);
+  const { record, signature, binding } = supplied;
+  const current = await resolve(binding.name);
+  check(current?.signature === signature && current.binding.name === binding.name && current.binding.target === binding.target &&
+    current.binding.namespaceId === binding.namespaceId && current.binding.claimId === binding.claimId &&
+    commitment("checkpoint", current.record) === commitment("checkpoint", record));
+  return result;
+}
+
+// Both private catalog reads and independent graph reads authenticate the
+// same signed checkpoint against the caller's pinned registry and unit.
+export async function signedSupply({ unit, currency_id, authority, namespace, operator }, checkpoint) {
   const { record, signature, binding } = structuredClone(checkpoint);
-  check(policy.currency_id && record.authority === policy.authority && record.operator === policy.operator &&
+  check(currency_id && record.authority === authority && record.operator === operator &&
     record.unit === unit && Number.isSafeInteger(record.count) && record.count > 0 &&
-    binding.name === "u-" + policy.operator + "/ledger/" + commitment("unit", unit).split(".").at(-1) +
-      "/" + record.count && await verifies(policy.authority, signature, "checkpoint", record));
+    binding.name === "u-" + operator + "/ledger/" + commitment("unit", unit).split(".").at(-1) +
+      "/" + record.count && await verifies(authority, signature, "checkpoint", record));
   const bytes = new TextEncoder().encode(JSON.stringify({ record, signature }));
   const target = descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
     hash: digest(bytes), size: bytes.length, sources: [] });
   const graph = value => typeof value === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(value);
   check(binding.target === target && graph(binding.namespaceId) && graph(binding.claimId) && graph(record.tip) &&
-    env.CURRENCY_REGISTRY.head(unit)?.namespace === binding.namespaceId);
-  const current = await resolve(binding.name);
-  check(current?.signature === signature && current.binding.name === binding.name && current.binding.target === binding.target &&
-    current.binding.namespaceId === binding.namespaceId && current.binding.claimId === binding.claimId &&
-    commitment("checkpoint", current.record) === commitment("checkpoint", record));
+    namespace === binding.namespaceId);
   const issued = record.issuance === "0" ? 0n : amountOf(record.issuance.slice(1));
   check(record.issuance === String(-issued));
   const revoked = amountOf(record.revoked, true);
   const escrow = amountOf(record.escrow, true);
   check(issued >= revoked + escrow);
-  return Object.freeze({ unit, currency_id: policy.currency_id, checkpoint: binding.target,
+  return Object.freeze({ unit, currency_id, checkpoint: binding.target,
     issued: String(issued), revoked: record.revoked, escrow: record.escrow, circulating: String(issued - revoked) });
 }

@@ -1,0 +1,199 @@
+/* Only the private ID host opts a subtree into this component. */
+[data-account-ui] {
+  --ink: #172d35;
+  --muted: #476169;
+  --line: #c6d8da;
+  --tint: #eff8f5;
+  --accent: #006651;
+  --space: 1.25rem;
+  --corner: 1rem;
+  color: var(--ink);
+  background: white;
+  font:
+    1rem / 1.5 system-ui,
+    sans-serif;
+  margin-inline: auto;
+  max-width: 70rem;
+  padding: clamp(0.7rem, 3vw, 2rem);
+  overflow-wrap: anywhere;
+}
+[data-account-ui] .account-review[data-app="pm"] {
+  --ink: #1d293e;
+  --muted: #485776;
+  --line: #c7d1e2;
+  --tint: #f0f5ff;
+  --accent: #284fa2;
+  --space: 1rem;
+  --corner: 0.5rem;
+  color: var(--ink);
+}
+[data-account-ui] * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+[data-account-ui] :is(h1, h2, h3, p) {
+  margin-block: 0 0.65rem;
+}
+[data-account-ui] h1 {
+  font-size: clamp(1.65rem, 4vw, 2.2rem);
+  line-height: 1.18;
+}
+[data-account-ui] h2 {
+  font-size: 1.4rem;
+}
+[data-account-ui] h3 {
+  font-size: 1.05rem;
+  margin-block-end: 0.1rem;
+}
+[data-account-ui] :is([hidden], .review-detail:empty) {
+  display: none;
+}
+[data-account-ui] .byline {
+  font-weight: 700;
+  color: var(--ink);
+}
+[data-account-ui] time {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+[data-account-ui] .brand {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  font-weight: 750;
+  font-size: 0.8rem;
+  color: var(--accent);
+  flex-basis: 100%;
+  margin-block-end: 0;
+}
+[data-account-ui] :is(header, .actions) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: end;
+}
+[data-account-ui] header {
+  align-items: center;
+  justify-content: space-between;
+}
+[data-account-ui] header h1 {
+  margin: 0;
+}
+[data-account-ui] header .actions {
+  flex-basis: 100%;
+}
+[data-account-ui] .actions label {
+  flex: 1 1 14rem;
+  margin: 0;
+}
+[data-account-ui] .review-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  align-items: start;
+  gap: 1.5rem;
+}
+[data-account-ui] section:first-child:has(+ .review-detail:empty) {
+  grid-column: 1 / -1;
+}
+[data-account-ui] :is(.feedback, [role="status"]) {
+  color: var(--accent);
+  min-height: 1.5em;
+  margin-block: 0.65rem;
+  font-weight: 600;
+}
+[data-account-ui] :is(article, fieldset, .review-detail, dialog) {
+  border: 1px solid var(--line);
+  border-radius: var(--corner);
+  margin: 0 0 var(--space);
+  padding: var(--space);
+}
+[data-account-ui] :is(article.new, .review-detail, .contact:not(:empty)) {
+  background: var(--tint);
+}
+[data-account-ui] article.new {
+  border-inline-start: 0.28rem solid var(--accent);
+}
+[data-account-ui] article .actions {
+  margin-block-start: 0.8rem;
+}
+[data-account-ui] dialog {
+  background: white;
+  color: var(--ink);
+  width: min(32rem, 94vw);
+  margin: auto;
+}
+[data-account-ui] dialog::backdrop {
+  background: #0b202a80;
+}
+[data-account-ui] :is(.hash, .byline bdi) {
+  font-family: ui-monospace, monospace;
+  font-size: 0.9rem;
+}
+[data-account-ui] :is(.contact, .report-text) {
+  white-space: pre-wrap;
+}
+[data-account-ui] .contact:not(:empty) {
+  border-inline-start: 0.25rem solid var(--line);
+  padding: 0.8rem;
+}
+[data-account-ui] > form {
+  max-width: 42rem;
+  margin: auto;
+}
+[data-account-ui] :is(legend, label, summary) {
+  font-weight: 650;
+}
+[data-account-ui] :is(summary, button) {
+  cursor: pointer;
+}
+[data-account-ui] :is(details, label, .contact) {
+  display: block;
+  margin-block: 0.9rem;
+}
+[data-account-ui] :is(input, textarea, select, button) {
+  border: 1px solid #869ba2;
+  border-radius: 0.45rem;
+  background: white;
+  font: inherit;
+  font-weight: 400;
+  color: var(--ink);
+  display: block;
+  margin-block-start: 0.25rem;
+  width: 100%;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0.55rem 0.7rem;
+}
+[data-account-ui] button {
+  color: var(--accent);
+  border-color: currentColor;
+  font-weight: 650;
+  width: auto;
+  margin-block-start: 0;
+}
+[data-account-ui] :is(.accent, form > button) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: white;
+}
+[data-account-ui] button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+[data-account-ui] button:hover {
+  box-shadow: 0 0 0 2px var(--line);
+}
+[data-account-ui] :focus-visible {
+  outline: 3px solid #b34c00;
+  outline-offset: 3px;
+}
+@media (max-width: 48rem) {
+  [data-account-ui] .review-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-account-ui] .review-detail {
+    grid-row: 1;
+  }
+  [data-account-ui] .actions button {
+    flex: 1 1 auto;
+  }
+}

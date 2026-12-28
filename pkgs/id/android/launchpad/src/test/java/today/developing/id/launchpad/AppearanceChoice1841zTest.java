@@ -2,7 +2,7 @@ package today.developing.id.launchpad;
 
 import org.junit.Test;
 
-import java.util.List;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -34,7 +34,7 @@ public final class AppearanceChoice1841zTest {
         assertFalse(AppearanceChoice.isValidFace(null));
         assertFalse(AppearanceChoice.isValidFace("papyrus"));
 
-        List<String> palettes = AppearanceChoice.paletteNames();
+        Set<String> palettes = AppearanceChoice.paletteNames();
         assertEquals(15, palettes.size());
         assertTrue(palettes.contains("app"));
         assertTrue(palettes.contains("midnight"));

@@ -6,6 +6,8 @@ Cloudflare account as a **Worker + Container**: a thin Worker
 running the `id` binary built with `--features web`. It is a server,
 not a static site — Pages cannot host it.
 
+Run the [local Launchpad](docs/local-launchpad.md) with a staged release, loopback HTTPS and persistent local storage.
+
 - URL: https://id-explorer.developing-today.workers.dev
 - Image: `registry.cloudflare.com/234b866b99ce2b142d7963d8d139cbfa/id-explorer:v1`
   (the tag lives in `wrangler.jsonc` and in the deploy workflow's

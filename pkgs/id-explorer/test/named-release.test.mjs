@@ -2,11 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { captureDemo } from "../player/isolation/release-demo.mjs";
-import { admitNamedRelease, isNamedRelease, releaseManifest } from "../src/named-release.mjs";
+import { isNamedRelease, releaseManifest } from "../src/named-release.mjs";
 import { recordId } from "../src/namespace-delegates.mjs";
-import { appGenesis } from "../src/payments/app-admission.mjs";
-import { AppBindings } from "../src/payments/app-bindings.mjs";
-import { AppCustody } from "../src/payments/app-custody.mjs";
+import { identityFixture } from "./release-identity-fixture.mjs";
 import { sign as signApp, verifies } from "../src/payments/signing.mjs";
 import { encode, file, hex, key, owner, setup, sha } from "./release-fixture.mjs";
 
@@ -175,40 +173,6 @@ test("verify every graph object and release variant, including a grant or name l
   assert.equal(fresh.current(), true);
 });
 
-async function identityFixture(t) {
-  const fixture = await setup(t, "reviewed", true);
-  const { actor, app, db, host, keyHex, query } = fixture;
-  const operator = await key();
-  const world = digest(encode("world")), path = query.name.split("/");
-  const id = appGenesis(query.namespace, world, app).id;
-  const authority = {
-    operator: hex(await crypto.subtle.exportKey("raw", operator.publicKey)),
-    publisher: (ns, target) => ns === query.namespace && target === id ? keyHex : null,
-  };
-  const registry = new AppBindings(db, authority), writer = new AppBindings(db, authority);
-  const wrappingKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false,
-    ["wrapKey", "unwrapKey"]);
-  const custody = new AppCustody(db, registry, { wrappingKey, authorize: binding => binding.app === id });
-  const trusted = {
-    registry, custody, world,
-    namespaceOf: (publisher, listing) => publisher === owner && listing === app ?
-      { namespace: query.namespace, signer: keyHex, path } : null,
-    signPublisher: record => signApp(actor.privateKey, "app-binding", record),
-  };
-  async function admit(options, request, controls) {
-    const result = await admitNamedRelease({ ...query, ...request }, { ...host, ...controls },
-      { ...trusted, ...options });
-    t.after(result.release.disconnect);
-    return result;
-  }
-  async function transition(action) {
-    const record = { action, app: id, previous: registry.head(id).id, rationale: "review", at: Date.now() };
-    const signer = action === "revoke" ? actor : operator;
-    return writer.commit({ record, signature: await signApp(signer.privateKey, "app-binding", record) });
-  }
-  return { ...fixture, id, registry, custody, trusted, admit, transition };
-}
-
 test("identity admission needs the named publisher's authority and never exposes the broker on the release", async t => {
   const { id, admit, demo, registry, custody, open, status, reissue, trusted, source, manifest } = await identityFixture(t);
   const anonymous = await open();
@@ -358,4 +322,17 @@ test("a committed suspension aborts a pending worker and a fresh source read bef
   assert.ok(terminated);
   resume();
   await Promise.all([run, read]);
+});
+
+test("a new manifest and admission cannot replace the privilege declaration in the original service build", async t => {
+  const { graph, host, wasm, payload, publish, open, status, reissue } = await setup(t, "service-roc", true);
+  const original = JSON.parse(status.packet.record);
+  const replacement = await reissue({ ...original,
+    priv: { askedFor: [{ op: "time.tick", maxUses: 1 }], canAskFor: [], noAdditional: true } });
+  status.packet = replacement;
+  const { object } = await captureDemo({ ...replacement, bytes: wasm.bytes }, host,
+    { seed: "13", actions: [{ op: "input", participant: 1, text: "go" }] });
+  graph.set(object.id, object);
+  await publish(releaseManifest({ ...payload, record: replacement.record, demos: [object.id] }));
+  await assert.rejects(open(), /release-unavailable/);
 });

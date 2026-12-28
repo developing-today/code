@@ -105,7 +105,7 @@ Wake Rush `Buttons: [dash] [restart] [ocean]` while playing.
 
 ## Host ABI & Platform Contracts
 
-- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) (16 `plaza_*` exports + linear `memory`), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) (14 `web_*` exports + linear `memory`), and the [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `App.program` (`core/App.roc:21-25`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `App.stdio_program` (`core/App.roc:32-40`).
 - **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:23` (`wants: |_m| "{}"`) and `core/App.roc:236-237` (`wants = |_model| "{}"`).
 - **Build scripts & outputs:** `program/build.sh` (`program/aurora-reach.wasm`), `web/build.sh` (`web/aurora-reach-web.wasm`, checked via `wasm_size_budget aurora-reach aurora-reach-web.wasm`), and `stdio/build.sh` (`stdio/aurora-reach-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.

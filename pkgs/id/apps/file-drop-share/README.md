@@ -33,4 +33,16 @@ Declared in `app.toml` and `core/App.roc`:
 - **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `App.program` (`[program] kind = "roc-world"`, `source = "program/"`).
 - **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `App.program` (`wasm_bundle = "web/file-drop-share-web.wasm"`, web adapter route `/file-drop-share`).
 - **`roc-stdio` target:** `stdio/main.roc` exposes `App.stdio_program` (`default_surface = "semantic"`, `line_mode = true`).
-- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` in `core/App.roc` (zero runtime ABI drift).
+- **Capability & purity contract:** conforms to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` in `core/App.roc:115` (zero runtime ABI drift).
+
+## Build and test
+
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/file-drop-share/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/file-drop-share/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/file-drop-share/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/file-drop-share/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/file-drop-share/test-web.mjs
+```

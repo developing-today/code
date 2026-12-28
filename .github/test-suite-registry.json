@@ -728,6 +728,20 @@
       "notes": "Manual dispatch with Chromium and locked Playwright. The job builds the Study Cards WASM module before serving it."
     },
     {
+      "id": "id.roc.world.native-rebuild",
+      "paths": ["pkgs/id/examples/roc-world/test_build_native.sh", "pkgs/id/examples/roc-world/test_rebuild_native.sh"],
+      "invocation": "nix develop ./pkgs/id --command bash -c 'bash pkgs/id/examples/roc-world/test_build_native.sh && bash pkgs/id/examples/roc-world/test_rebuild_native.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "world-contract / Verify native platform inputs and reproducible Roc builds",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [34390, 32439, 6188],
+      "notes": "On fresh builds, shard 2 checks the native builder shell contract and compares all five generated x64musl link inputs and the counter executable across two isolated trees, including a warm Roc cache."
+    },
+    {
       "id": "id.roc.bridge",
       "paths": [
         "pkgs/id/apps/bridge/core/App.roc",
@@ -951,6 +965,8 @@
       "paths": [
         "pkgs/id/src/**",
         "pkgs/id/crates/id-core/src/**",
+        "pkgs/id/crates/id-events/src/event_store/resolve/feed.rs",
+        "pkgs/id/crates/id-events/src/event_store/validity.rs",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
         "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
@@ -961,10 +977,12 @@
         "pkgs/id/crates/id-caps/src/platform_performance.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/history.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/signed.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/tests.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/tests/access_history.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/presence.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/recorded.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/session.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",

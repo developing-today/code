@@ -172,14 +172,14 @@ export class PurchaseService {
     finally { if (this.#pending.get(id) === result) this.#pending.delete(id); }
   }
 
-  async start(input) {
+  async start(input, current = () => true) {
     const signed = exact(input, ["record", "signature"]), record = exact(signed.record, terms);
     const { signature } = signed;
     check(terms.every(name => typeof record[name] === (["valid_until", "minor_units"].includes(name) ?
       "number" : "string")) && publicKey(record.buyer) && typeof signature === "string");
     const id = purchaseId(record);
     return this.#run(id, async () => {
-      check(await verifies(record.buyer, signature, "purchase-intent", record));
+      check(await verifies(record.buyer, signature, "purchase-intent", record) && current() === true);
       let row = this.#read(id);
       if (!row) {
         this.#current(record);
@@ -207,6 +207,24 @@ export class PurchaseService {
     if (!graph(id) || !publicKey(buyer)) return null;
     const row = this.#read(id);
     return row?.buyer === buyer ? receipt(row) : null;
+  }
+
+  // Reloads recover the buyer's signed terms without disclosing the
+  // signature or a provider reference. Only the pending, current offer
+  // can still prove an exact one-shot navigation target.
+  async review(id, buyer) {
+    const row = this.#read(id);
+    check(row && publicKey(buyer) && row.buyer === buyer &&
+      await verifies(buyer, row.signature, "purchase-intent", row.record));
+    return row.record;
+  }
+
+  destination(id, buyer) {
+    const row = this.#read(id);
+    check(row && publicKey(buyer) && row.buyer === buyer && row.state === "pending");
+    this.#current(row.record);
+    check(this.#method(row.method).validatesURL(row.url, id) === true);
+    return row.url;
   }
 
   // Passed unbound to the private ledger. The final synchronous checks
@@ -301,7 +319,7 @@ export class PurchaseService {
     return { tx_id, at };
   }
 
-  async #check(id, buyer) {
+  async #check(id, buyer, current) {
     let row = this.#read(id);
     check(row && (buyer === undefined || row.buyer === buyer) &&
       await verifies(row.buyer, row.signature, "purchase-intent", row.record));
@@ -316,7 +334,7 @@ export class PurchaseService {
       const canCapture = () => {
         try {
           this.#current(row.record);
-          return this.#read(id).state === "pending";
+          return this.#read(id).state === "pending" && current() === true;
         } catch { return false; }
       };
       const returned = buyer !== undefined && row.state === "pending" && canCapture();
@@ -377,8 +395,11 @@ export class PurchaseService {
     return receipt(this.#advance(row, "reversed", { reversal: tx_id }));
   }
 
-  returned(id, buyer) {
-    return this.#run(id, () => { check(publicKey(buyer)); return this.#check(id, buyer); });
+  returned(id, buyer, current = () => true) {
+    return this.#run(id, () => {
+      check(publicKey(buyer) && current() === true);
+      return this.#check(id, buyer, current);
+    });
   }
 
   refresh(id) { return this.#run(id, () => this.#check(id)); }

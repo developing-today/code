@@ -1,7 +1,10 @@
 // Web host only. Call from the trusted top-level document before creating
 // the guest worker. No app-provided HTML, CSS, focus management or timers.
+import { paymentLabel } from "./currency-scope.mjs";
+
 const day = 86_400_000;
-const describe = key => key === "time.tick" ? "Receive clock ticks" : "Read public graph object " + key;
+const describe = key => paymentLabel(key) ??
+  (key === "time.tick" ? "Receive clock ticks" : "Read public graph object " + key);
 const clean = text => text.slice(0, 512).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
 
 export function launchDialog(surface) {
@@ -37,7 +40,8 @@ export function launchDialog(surface) {
       add(dialog, "h3", "Pinned privileged libraries");
       for (const library of model.libraries) add(dialog, "p", library);
     }
-    const boxes = new Map();
+    const details = (key, bounds) => describe(key) + (bounds?.[key] ? " · " + bounds[key] : "");
+    const boxes = new Map(), uses = new Map(), charges = new Map();
     function toggles(parent, keys, checked) {
       for (const key of keys) {
         const label = add(add(parent, "p"), "label");
@@ -45,7 +49,31 @@ export function launchDialog(surface) {
         input.type = "checkbox";
         input.checked = checked;
         boxes.set(key, input);
-        add(label, "span", describe(key));
+        add(label, "span", details(key, model.limits));
+        const limits = model.charges?.[key];
+        if (limits) {
+          const fields = ["per_tx", "total"].map((field, index) => {
+            const input = add(add(parent, "label", (index ? "Total limit for " : "Per charge limit for ") +
+              limits.currency + " "), "input");
+            input.type = "text";
+            input.inputMode = "numeric";
+            input.pattern = "[1-9][0-9]{0,38}";
+            input.required = true;
+            input.value = limits[field];
+            return input;
+          });
+          charges.set(key, fields);
+        }
+        const bound = model.uses?.[key];
+        if (bound) {
+          const count = add(add(parent, "label", "Uses per run for " + describe(key) + " "), "input");
+          count.type = "number";
+          count.min = "1";
+          count.required = true;
+          count.max = String(bound.max);
+          count.value = String(bound.value);
+          uses.set(key, count);
+        }
       }
     }
     if (model.added.length) {
@@ -54,7 +82,7 @@ export function launchDialog(surface) {
     }
     if (model.removed.length) {
       add(dialog, "h3", "Removed access");
-      for (const key of model.removed) add(dialog, "p", describe(key));
+      for (const key of model.removed) add(dialog, "p", details(key, model.previousLimits));
     }
     if (model.retained.length) {
       const retained = add(dialog, "details");
@@ -98,8 +126,24 @@ export function launchDialog(surface) {
     dialog.onclose = () => { if (!dialog.open) finish(null, Error("prompt-closed")); };
     accept.onclick = event => {
       if (!event.isTrusted) return;
+      const selected = [...boxes].filter(([, input]) => input.checked).map(([key]) => key);
+      const limits = selected.filter(key => uses.has(key));
+      for (const key of limits) if (!uses.get(key).reportValidity()) return;
+      const choices = Object.fromEntries(limits.map(key => [key, uses.get(key).valueAsNumber]));
+      for (const key of selected.filter(key => charges.has(key))) {
+        const [per, total] = charges.get(key);
+        per.setCustomValidity("");
+        total.setCustomValidity("");
+        if (!per.reportValidity() || !total.reportValidity()) return;
+        const max = model.charges[key];
+        if (BigInt(per.value) > BigInt(max.per_tx)) per.setCustomValidity("Exceeds the charge limit.");
+        if (BigInt(total.value) > BigInt(max.total) || BigInt(total.value) < BigInt(per.value))
+          total.setCustomValidity("Use a total from the charge limit to " + max.total + ".");
+        if (!per.reportValidity() || !total.reportValidity()) return;
+        choices[key] = { per_tx: per.value, total: total.value };
+      }
       finish({
-        selected: [...boxes].filter(([, input]) => input.checked).map(([key]) => key),
+        selected, ...(Object.keys(choices).length && { uses: choices }),
         duration: period.value === String(day) ? day : period.value,
       });
     };

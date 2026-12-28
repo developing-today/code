@@ -13,9 +13,11 @@ function words(text) {
 }
 
 function entry(listing, id) {
-  const tokens = new Set(["all"]);
+  const tokens = new Set(["all", "publisher:" + listing.namespace]);
   const category = listing.category || (listing.namespace === "id" ? "tools" : "community");
   tokens.add("category:" + category);
+  if (listing.kind) tokens.add("kind:" + listing.kind);
+  if (listing.systemId) tokens.add("systemId:" + listing.systemId);
   const list = values => Array.isArray(values) ? values : [];
   for (const genre of [listing.primaryGenre, ...list(listing.genres)]) {
     if (typeof genre === "string" && genre) tokens.add("genre:" + genre);
@@ -31,7 +33,7 @@ function entry(listing, id) {
   return { id, tokens, apps, versions, variants };
 }
 
-function parse({ q = "", genre = "", category = "", limit = 20, cursor = "" }) {
+function parse({ publisher = "", q = "", genre = "", category = "", kind, systemId, limit = 20, cursor = "" }) {
   valid(Number.isSafeInteger(limit) && limit > 0 && limit <= MAX_PAGE);
   valid(typeof q === "string" && q.length <= 128);
   const terms = [...new Set(words(q).map(word => "word:" + word))].sort();
@@ -40,6 +42,15 @@ function parse({ q = "", genre = "", category = "", limit = 20, cursor = "" }) {
     valid(typeof value === "string" && (!value || /^[a-z0-9][a-z0-9-]{0,63}$/.test(value)));
     if (value) terms.push(key + ":" + value);
   }
+  if (kind !== undefined) {
+    valid(["app", "platform", "cartridge", "cartridge-machine", "fixture-subset", "fixture"].includes(kind));
+    terms.push("kind:" + kind);
+  }
+  if (systemId !== undefined) {
+    valid(typeof systemId === "string" && systemId.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(systemId));
+    terms.push("systemId:" + systemId);
+  }
+  if (publisher) terms.push("publisher:" + publisher);
   if (!terms.length) terms.push("all");
   // The continuation is an opaque seek position, never authorization or
   // a trusted count. Every request rechecks the currently visible rows.
@@ -109,9 +120,31 @@ function insert(catalog, rows) {
       json_extract(value,'$[3]'),json_extract(value,'$[4]') FROM json_each(?)`, JSON.stringify(hits));
 }
 
-function prepare(catalog, visible) {
-  if (indexed(catalog)) return;
-  // The first private page runs in transactionSync. Existing installations
+export function preparePageIndex(catalog, visible) {
+  if (catalog.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog_index_features'")) {
+    if (catalog.one("SELECT 1 FROM catalog_index_features WHERE feature='publisher'")) return;
+  } else {
+    catalog.rows("CREATE TABLE catalog_index_features(feature TEXT PRIMARY KEY)");
+  }
+  if (!indexed(catalog)) {
+    buildIndex(catalog, visible);
+    catalog.rows("INSERT INTO catalog_index_features(feature) VALUES('kind-system')");
+  } else {
+    // Older private indexes predate publisher search. Copy only the
+    // visible 'all' postings. A write before this first read may already
+    // have contributed a publisher posting, so rebuild its tally once.
+    catalog.rows(`INSERT OR IGNORE INTO catalog_hits(term,id,apps,versions,variants)
+      SELECT 'publisher:'||r.namespace,h.id,h.apps,h.versions,h.variants
+      FROM catalog_hits h JOIN releases r ON r.id=h.id WHERE h.term='all'`);
+    catalog.rows(`INSERT OR REPLACE INTO catalog_tallies
+      SELECT term,count(*),sum(apps),sum(versions),sum(variants)
+      FROM catalog_hits WHERE term GLOB 'publisher:*' GROUP BY term`);
+  }
+  catalog.rows("INSERT INTO catalog_index_features(feature) VALUES('publisher')");
+}
+
+function buildIndex(catalog, visible) {
+  // The store host initializes this in transactionSync before writes. Legacy installations
   // had at most 256 publisher rows. Migrate in bounded manifest batches.
   catalog.rows(`CREATE TABLE catalog_hits (term TEXT NOT NULL, id TEXT NOT NULL,
     apps INTEGER, versions INTEGER, variants INTEGER, PRIMARY KEY(term,id)) WITHOUT ROWID`);
@@ -153,9 +186,27 @@ export function refreshPageIndex(catalog, id, visible) {
       versions=versions+excluded.versions,variants=variants+excluded.variants`, id);
 }
 
-export function selectPage(catalog, query, visible, now) {
+// Existing indexed stores need these postings only when a client first
+// filters by type. Read just the visible IDs, including any writes made
+// before migration, then replace their tallies once in the same transaction.
+function prepareTypes(catalog) {
+  if (catalog.one("SELECT 1 FROM catalog_index_features WHERE feature='kind-system'")) return;
+  for (const field of ["kind", "systemId"]) {
+    catalog.rows(`INSERT OR IGNORE INTO catalog_hits(term,id,apps,versions,variants)
+      SELECT '${field}:'||json_extract(r.manifest,'$.${field}'),h.id,h.apps,h.versions,h.variants
+      FROM catalog_hits h JOIN releases r ON r.id=h.id
+      WHERE h.term='all' AND json_type(r.manifest,'$.${field}')='text'`);
+    catalog.rows(`INSERT OR REPLACE INTO catalog_tallies
+      SELECT term,count(*),sum(apps),sum(versions),sum(variants)
+      FROM catalog_hits WHERE term GLOB '${field}:*' GROUP BY term`);
+  }
+  catalog.rows("INSERT INTO catalog_index_features(feature) VALUES('kind-system')");
+}
+
+export function selectPage(catalog, query, visible, now, includeBundled = false) {
   const { terms, key, limit, encode } = parse(query);
-  prepare(catalog, visible);
+  preparePageIndex(catalog, visible);
+  if (query.kind || query.systemId) prepareTypes(catalog);
   const builtins = bundled(catalog.seeds);
   const counts = terms.map(term => {
     const sum = catalog.one("SELECT * FROM catalog_tallies WHERE term=?", term) ?? zero();
@@ -163,7 +214,7 @@ export function selectPage(catalog, query, visible, now) {
   });
   const [first] = counts.sort((a, b) => a.listings - b.listings);
   const candidates = [];
-  if (!key.startsWith("r")) {
+  if (!includeBundled && !key.startsWith("r")) {
     const rows = builtins.get(first.term)?.rows ?? [];
     const start = after(rows, key.slice(1));
     for (const row of rows.slice(start, start + BATCH + 1)) {
@@ -190,11 +241,13 @@ export function selectPage(catalog, query, visible, now) {
   const totals = terms.length === 1 ? first : matched.reduce(add, zero());
   const { listings, apps, versions, variants } = totals;
   return {
-    ids: page.map(row => row.id),
+    ids: [...(includeBundled ? catalog.seeds.keys() : []), ...page.map(row => row.id)],
     nextCursor: last ? encode(last.key) : null,
     counts: {
       scope: "Published listings visible to this server for this query",
-      query: { q: query.q ?? "", category: query.category ?? "", genre: query.genre ?? "" },
+      query: { ...(query.publisher ? { publisher: query.publisher } : {}),
+        ...(query.kind ? { kind: query.kind } : {}), ...(query.systemId ? { systemId: query.systemId } : {}),
+        q: query.q ?? "", category: query.category ?? "", genre: query.genre ?? "" },
       observedAt: new Date(now).toISOString(),
       atLeast: { listings, apps, versions, variants },
     },

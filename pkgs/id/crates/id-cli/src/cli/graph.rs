@@ -22,6 +22,24 @@ pub struct GraphArgs {
 pub enum GraphCommand {
     /// Manage signed branches of one exact owner binding in this collection.
     Fork(ForkArgs),
+    /// Read two locally authorized signed document branches for private editor review.
+    DocumentFork {
+        /// Exact graph document descriptor ID.
+        doc: String,
+        /// Signed head on the left.
+        left: String,
+        /// Signed head on the right.
+        right: String,
+        /// Expected note owner's public key in lowercase hex.
+        #[arg(long)]
+        note_owner: String,
+        /// Independently trusted editor build graph ID.
+        #[arg(long)]
+        editor_build: String,
+        /// Expected historical grant ID for every included step batch.
+        #[arg(long)]
+        authority: String,
+    },
     /// Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.
     Eval,
     /// Apply an app proposal from stdin as a single transaction.
@@ -290,6 +308,9 @@ pub struct Transfer {
     /// Enable public N0 relay and discovery for remote devices.
     #[arg(long)]
     pub relay: bool,
+    /// Use only the ID operator relay. Disable direct IP and public discovery.
+    #[arg(long, conflicts_with = "relay")]
+    pub operator_relay: bool,
     /// Time budget for the exchange in seconds.
     #[arg(long, default_value_t=120, value_parser=clap::value_parser!(u64).range(1..=3600))]
     pub timeout: u64,
@@ -326,6 +347,9 @@ pub struct FetchArgs {
     /// Expected Iroh ID of the sender.
     #[arg(long)]
     pub from: String,
+    /// Require an independently selected reference inventory before connecting.
+    #[arg(long)]
+    pub expect_pin: Option<String>,
     /// Cap requested source bytes (default 64 MiB).
     #[arg(long, default_value_t = 67108864)]
     pub max_bytes: u64,
