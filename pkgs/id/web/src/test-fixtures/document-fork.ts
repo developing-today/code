@@ -47,3 +47,14 @@ export function documentFork(actor: string, native?: GraphDivergence) {
     },
   };
 }
+
+// Fork the result of accepting the left overlap in documentFork.
+export function nextDocumentFork(): GraphDivergence {
+  return {
+    doc: document,
+    mode: "rich",
+    base: { head: id(4), pm: pm("a blue cat!") },
+    left: { head: id(5), pm: pm("a blue dog!"), batches: [batch(12, replace(8, 11, "dog"))] },
+    right: { head: id(6), pm: pm("a pink cat!"), batches: [batch(13, replace(3, 7, "pink"))] },
+  };
+}
