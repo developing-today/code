@@ -352,6 +352,55 @@ try {
     await assert.rejects(f.forks.preview({ base: base.id, left: left.id, right: right.id }, alice));
     console.log("PASS signed private document fork, explicit step choice and independent edit");
   }
+  if (!f.documents) {
+    const { intakeFor } = await import("./takedown-accounts.mjs");
+    const binding = f.bindings.find(b => b.target === left.id && b.current);
+    const report = await intakeFor({ db: storage, query: binding });
+    const bytes = await report(left.file.hash);
+    const rule = await report(binding.binding, "binding");
+    const name = await report(digest(new TextEncoder().encode(query.name)), "name");
+    const show = () => page.getByText("Provenance and bindings", { exact: true }).click();
+    await open(left.id);
+    await show();
+    for (const scope of ["object", "binding", "name"]) await wait(scope + " · under takedown review · abusive-content");
+    const marks = page.locator(".gf-review");
+    assert.equal(await marks.count(), 3);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal((await page.locator("main").textContent()).includes("Private report"), false);
+    f.state.preferred = left.id;
+    const follow = () => f.forks.resolve(base.id, alice, { query });
+    assert.equal((await follow()).target, left.id);
+    await rule.suspend();
+    await click("Refresh");
+    await show();
+    await wait("binding · suspended · abusive-content");
+    assert.equal((await follow()).target, right.id);
+    assert.equal((await f.forks.resolve(base.id, alice, { pin: left.id })).target, left.id);
+    await name.suspend();
+    await rule.clear();
+    assert.equal((await follow()).target, right.id);
+    await name.clear();
+    assert.equal((await follow()).target, left.id);
+    await bytes.suspend();
+    await click("Refresh");
+    await wait("Revision unavailable for this reader.");
+    assert.equal(await marks.count(), 0);
+    assert.equal(await f.forks.view(left.id, alice), null);
+    assert.equal(await f.forks.resolve(base.id, alice, { pin: left.id }), null);
+    assert.equal((await follow()).target, right.id);
+    const renamed = { ...left.file, label: "Another title" };
+    const republish = () => f.host("commit", { operation: "fork", data: {
+      target: descriptor(renamed), base: base.id, parents: [base.id], classification: "public", nominated: true,
+    }, output: { file: renamed, bytes: [...left.bytes] } });
+    await assert.rejects(republish());
+    await bytes.clear();
+    await republish();
+    assert.ok(await open(left.id));
+    await show();
+    assert.equal(await marks.count(), 0);
+    assert.equal((await follow()).target, left.id);
+    console.log("PASS current signed object and binding review, scoped withdrawal, exact pin and restoration");
+  }
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
   assert.deepEqual(errors, []);

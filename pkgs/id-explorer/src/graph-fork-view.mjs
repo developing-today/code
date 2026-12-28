@@ -54,6 +54,13 @@ function evidence(label, value) {
   return field;
 }
 
+function reviewMarks(field, marks = []) {
+  for (const mark of marks) {
+    const label = mark.state === "annotated" ? "under takedown review" : "suspended";
+    field.append(el("p", mark.scope + " · " + label + " · " + mark.rationale, "gf-review"));
+  }
+}
+
 function version(label, id) {
   const node = el("code", label + " · " + short(id));
   node.title = id;
@@ -134,6 +141,7 @@ const css = `
 .gf .gf-triple {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .gf .gf-proof,.gf .gf-branch {padding:9px 0;border-top:1px solid var(--rule)}
 .gf .gf-error {color:#903c1b;background:#fff3e7;padding:8px}
+.gf .gf-review {color:#70420b;background:#fff2d9;padding:8px;border-radius:5px;font-weight:600}
 .gf .gf-status:not(:empty) {margin-top:10px}
 .gf [hidden] {display:none}
 @container (max-width:750px){.gf .gf-body,.gf .gf-triple {grid-template-columns:1fr}
@@ -249,6 +257,7 @@ export function mountForkView(root, host) {
 
     const proofs = el("details", null, "gf-box");
     proofs.append(el("summary", "Provenance and bindings"), evidence("Object evidence", object.proof));
+    reviewMarks(proofs, object.takedowns);
     if (object.document) proofs.append(evidence("Document", object.document));
     if (revision) {
       const event = revision.signed.event;
@@ -265,6 +274,7 @@ export function mountForkView(root, host) {
       const row = el("div", null, "gf-proof");
       row.append(el("strong", (b.current ? "Current" : "Historical") + " · " + b.path + (b.version ? " @ " + b.version : "")),
         evidence("Namespace", b.namespace), evidence("Binding", b.binding));
+      reviewMarks(row, b.takedowns);
       proofs.append(row);
     }
     main.append(proofs);

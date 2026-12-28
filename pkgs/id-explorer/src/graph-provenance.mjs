@@ -4,6 +4,7 @@
 import { descriptor, digest } from "../graph/pack.mjs";
 import { graphId, natural } from "../graph/read-pull.mjs";
 import { verifiedTree, verifyTree } from "./closure-tree.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 
 const utf8 = new TextEncoder();
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -149,5 +150,12 @@ export async function reviewObservations({ object, hash, scope }, roots, store, 
     observations.push(status === "verified" ? { id, status, ...record } : { id, status });
   }
   const status = ["broken", "unavailable", "missing"].find(s => observations.some(o => o.status === s));
-  return { ...subject, status: status ?? "verified", observations };
+  // Overlay current local decisions only after authentication of every
+  // edge. Neither a missing link nor a caller's claimed hash is authority.
+  if (!visible(null) || ![...rows.keys()].every(visible)) return withheld();
+  if (status || policy.takedowns === undefined)
+    return { ...subject, status: status ?? "verified", observations };
+  check(policy.takedowns instanceof TakedownPolicy);
+  const takedowns = policy.takedowns.provenance({ target: object, hash });
+  return { ...subject, status: "verified", observations, ...(takedowns.length ? { takedowns } : {}) };
 }

@@ -144,7 +144,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
   const hide = (hidden = true) =>
     db.transactionSync(() => catalog.write({ id: owner, admin: true }, { op: "hide", id: app, hidden }));
   return { graph, publish, host, wasm, source, demo, pin, payload, manifest, open, status, reissue, notices, reads, hide, row,
-    db, actor, keyHex, app, query };
+    db, authority, actor, keyHex, app, query };
 }
 
 export { encode, file, hex, key, owner, setup, sha };
