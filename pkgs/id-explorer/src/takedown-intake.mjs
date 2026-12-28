@@ -5,6 +5,8 @@ import { snapshotControl, verifyControl } from "./namespace-control-signatures.m
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
+import { appendModeration, assessModeration, holdFiling, initializeTransparency, logDecision, moderationSource,
+  pendingFilings, screenFiling, transparency, validateModeration } from "./takedown-transparency.mjs";
 import { appendReview, assessReview, initializeCounters, notices, reviewSource, validateReview } from "./takedown-counters.mjs";
 import { appendDecision, assessDecision, decisionCase, indexFiling,
   initializeDecisions, validateDecision } from "./takedown-decisions.mjs";
@@ -19,7 +21,8 @@ const requestId = signed => graphRecord({ schema: signed.event.operation === "re
   "id.takedown.operator/v1" : "id.takedown.request/v1", signed }).id;
 const reviewId = review => graphRecord({ schema: "id.takedown.assessment/v1", review }).id;
 const eventId = (signed, review, receipt) =>
-  graphRecord({ schema: review.workflow ? "id.takedown.review-event/v1" : review.decision ? "id.takedown.decision/v1" : "id.takedown.filing/v1", signed, review, receipt }).id;
+  graphRecord({ schema: review.moderation ? "id.takedown.moderation/v1" :
+    review.workflow ? "id.takedown.review-event/v1" : review.decision ? "id.takedown.decision/v1" : "id.takedown.filing/v1", signed, review, receipt }).id;
 const ladder = Object.freeze(["provenance", "first-publish", "statement", "ownership"]);
 
 function check(ok) {
@@ -83,6 +86,7 @@ export class TakedownIntake {
       BEFORE ${op} ON takedown_filings BEGIN SELECT RAISE(ABORT,'immutable filing'); END`);
     initializeDecisions(this.#authority);
     initializeCounters(sql);
+    initializeTransparency(sql);
   }
 
   #session(session) {
@@ -146,7 +150,8 @@ export class TakedownIntake {
     const basis = corroborated ? stamp.basis : null;
     if (corroborated)
       check(data.evidence.some(item => item.id === basis && item.kind === tier));
-    return { matter: stamp.matter, subjects, evidence, classification, tier, basis, credible: stamp.credible };
+    const gate = screenFiling(this.#authority.sql, trust, event, stamp.grounds);
+    return { matter: stamp.matter, subjects, evidence, classification, tier, basis, credible: stamp.credible, ...gate };
   }
 
   async #authenticated(request) {
@@ -168,10 +173,16 @@ export class TakedownIntake {
     return this.#record(request, input, "review");
   }
 
+  moderate(request, input) {
+    return this.#record(request, input, "moderate");
+  }
+
   async #record(request, input, mode) {
     const decision = mode === "decide", workflow = mode === "review";
     const signed = snapshotControl(input), { event } = signed;
-    if (workflow) validateReview(event);
+    const moderate = mode === "moderate";
+    if (moderate) validateModeration(event);
+    else if (workflow) validateReview(event);
     else if (decision) validateDecision(event);
     else validate(event);
     const session = await this.#authenticated(request);
@@ -182,14 +193,19 @@ export class TakedownIntake {
     check(hex(pin) && await verifyControl(await key(pin), signed));
     const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
     check(hex(home));
-    const assess = () => workflow ? assessReview(sql, this.#trust, event) :
+    const assess = () => moderate ? assessModeration(sql, this.#trust, event, this.#operator(session),
+      original => this.#assessment(original)) :
+      workflow ? assessReview(sql, this.#trust, event) :
       decision ? assessDecision(sql, this.#trust, event, this.#operator(session)) :
       this.#assessment(event);
     const previous = () => {
       this.#identity(session, event, pin, home);
+      if (moderate) moderationSource(sql, event, this.#operator(session));
       if (workflow) reviewSource(sql, this.#trust, event);
       if (decision) decisionCase(sql, event.data.filing, this.#operator(session));
       const row = sql(`SELECT id,signed FROM takedown_filings WHERE actor=?1 AND nonce=?2
+        UNION ALL SELECT id,signed FROM takedown_holds WHERE actor=?1 AND nonce=?2
+        UNION ALL SELECT id,signed FROM takedown_moderation WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_review_events WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_decisions WHERE actor=?1 AND nonce=?2`, actor, nonce)[0];
       if (!row) return null;
@@ -215,27 +231,51 @@ export class TakedownIntake {
       const result = previous();
       if (result) return result;
       check(Date.now() >= at && same(assess(), review));
+      if (moderate) {
+        appendModeration(sql, id, signed, review, receipt, (...args) => this.#open(...args));
+        return { id };
+      }
       if (workflow) {
         appendReview(sql, this.#trust, id, signed, review, receipt);
         return { id };
       }
       if (decision) {
         appendDecision(sql, id, signed, review, receipt);
+        logDecision(sql, this.#trust, id, signed, review, at);
         return { id };
       }
-      const caseId = graphRecord({ schema: "id.takedown.case/v1", matter: review.matter }).id;
-      const row = sql(`INSERT INTO takedown_cases(id,matter,classification,opened,filings) VALUES(?,?,?,?,1)
-        ON CONFLICT(matter) DO UPDATE SET filings=filings+1,
-          classification=CASE WHEN excluded.classification='private' THEN 'private' ELSE classification END
-        RETURNING id`, caseId, review.matter, review.classification, at)[0];
-      check(row.id === caseId);
-      sql(`INSERT INTO takedown_filings(id,case_id,actor,nonce,signed,review,receipt)
-        VALUES(?,?,?,?,?,?,?)`, id, caseId, actor, nonce,
-      JSON.stringify(signed), JSON.stringify(review), JSON.stringify(receipt));
-      indexFiling(sql, id, event, review);
-      // Never disclose a match with another filer or an assessment.
+      if (review.hold) holdFiling(sql, id, signed, review, receipt);
+      else this.#open(id, signed, review, receipt);
       return { id };
     });
+  }
+
+  #open(id, signed, review, receipt) {
+    const { event } = signed, { actor, nonce } = event, { sql } = this.#authority;
+    const at = receipt.event.timestamp;
+    const caseId = graphRecord({ schema: "id.takedown.case/v1", matter: review.matter }).id;
+    const row = sql(`INSERT INTO takedown_cases(id,matter,classification,opened,filings) VALUES(?,?,?,?,1)
+      ON CONFLICT(matter) DO UPDATE SET filings=filings+1,
+        classification=CASE WHEN excluded.classification='private' THEN 'private' ELSE classification END
+      RETURNING id`, caseId, review.matter, review.classification, at)[0];
+    check(row.id === caseId);
+    sql(`INSERT INTO takedown_filings(id,case_id,actor,nonce,signed,review,receipt)
+      VALUES(?,?,?,?,?,?,?)`, id, caseId, actor, nonce,
+    JSON.stringify(signed), JSON.stringify(review), JSON.stringify(receipt));
+    indexFiling(sql, id, event, review);
+  }
+
+  async pending(request, { after = 0, limit = 16 } = {}) {
+    const session = await this.#authenticated(request);
+    check(Number.isSafeInteger(after) && after >= 0 && Number.isInteger(limit) && limit > 0 && limit <= 32);
+    const { sql, atomic } = this.#authority;
+    return atomic(() => pendingFilings(sql, this.#operator(session), after, limit));
+  }
+
+  // This host projection never accepts a caller-provided classification.
+  publicLog(page) {
+    const { sql, atomic } = this.#authority;
+    return atomic(() => transparency(sql, this.#trust, page));
   }
 
   #operator(session) {
