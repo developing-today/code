@@ -1282,20 +1282,23 @@ dispatch = |m, cmd| {
         if refusal != "" {
             { ..base, notice: refusal }
         } else {
+            # Isolate the large combat, economy and quest handlers as
+            # compiled steps. Both paths receive the same cleared model.
+            first_level = base.level == 1
             match verb {
                 "go" => cmd_go(base, arg1)
-                "forest" => cmd_forest(base)
-                "attack" => cmd_attack(base)
-                "heal" => cmd_heal(base)
+                "forest" => RocApart.run(first_level, base, cmd_forest)
+                "attack" => RocApart.run(first_level, base, cmd_attack)
+                "heal" => RocApart.run(first_level, base, cmd_heal)
                 "flee" => cmd_flee(base)
-                "buy" => cmd_buy(base, Str.join_with(List.drop_first(parts, 1), " "))
-                "equip" => cmd_equip(base, Str.join_with(List.drop_first(parts, 1), " "))
-                "bank" => cmd_bank(base, arg1, arg2)
-                "rest" => cmd_rest(base)
-                "talk" => cmd_talk(base)
-                "challenge" => cmd_challenge(base)
-                "dragon" => cmd_dragon(base)
-                "nextday" => cmd_nextday(base)
+                "buy" => RocApart.run(first_level, base, |state| cmd_buy(state, Str.join_with(List.drop_first(parts, 1), " ")))
+                "equip" => RocApart.run(first_level, base, |state| cmd_equip(state, Str.join_with(List.drop_first(parts, 1), " ")))
+                "bank" => RocApart.run(first_level, base, |state| cmd_bank(state, arg1, arg2))
+                "rest" => RocApart.run(first_level, base, cmd_rest)
+                "talk" => RocApart.run(first_level, base, cmd_talk)
+                "challenge" => RocApart.run(first_level, base, cmd_challenge)
+                "dragon" => RocApart.run(first_level, base, cmd_dragon)
+                "nextday" => RocApart.run(first_level, base, cmd_nextday)
                 "next" => cmd_hint(base)
                 "hint" => cmd_hint(base)
                 "assist" => cmd_assist(base)
@@ -1303,7 +1306,7 @@ dispatch = |m, cmd| {
                 "brew" => cmd_inn_action(base, Inn.Action.Batch, "Brewed a cellar batch (+4 inn coins).")
                 "repair" => cmd_inn_action(base, Inn.Action.Repair, "Repaired the inn (+3 inn coins, +2 renown).")
                 "story" => cmd_inn_action(base, Inn.Action.Story, "Hosted a story night (+1 renown).")
-                "order" => cmd_inn_order(base, arg1)
+                "order" => RocApart.run(first_level, base, |state| cmd_inn_order(state, arg1))
                 _ => { ..base, notice: "Unknown command '${cmd}'. Nothing happened. Type 'hint' for your next objective, 'help' for commands, or send a Buttons label verbatim." }
             }
         }
