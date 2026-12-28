@@ -150,7 +150,6 @@ async function getPool() {
         ["goHold", 160, 73],
         ["goJiggle", 160, 73],
         ["bigScale", 0, 0],
-        ["pbt8Ui", 0, 0],
         ["pbt8Map", 114, 105],
       ];
       const auths = await Promise.all(specs.map(() => signInLaunchpad(target)));
@@ -165,13 +164,14 @@ async function getPool() {
   return poolAuthsPromise;
 }
 
-async function openBrowserAt(auth) {
+async function openBrowserAt(auth, options = {}) {
   const target = await getTarget();
   const shared = await getSharedBrowser();
   const context = await shared.browser.newContext({
     ignoreHTTPSErrors: true,
     serviceWorkers: "block",
     viewport: { width: 1280, height: 800 },
+    permissions: options.permissions ?? [],
   });
   const eq = auth.cookie.indexOf("=");
   await context.addCookies([
@@ -1074,19 +1074,28 @@ defineSuperCase(
     title: "Playwright Map Search filters game list and Copy reports COPIED or X,Y without error",
   },
   async (ctx) => {
-    const { pbt8Ui } = await getPool();
-    const { context, page } = await openBrowserAt(pbt8Ui);
+    const { pbt8Map } = await getPool();
+    const { context, page } = await openBrowserAt(pbt8Map, { permissions: ["clipboard-read", "clipboard-write"] });
     try {
       await page.keyboard.press("x");
-      await page.locator(".freight [type=search]").waitFor({ state: "visible", timeout: 8000 });
-      await page.locator(".freight [type=search]").fill("rally");
-      await sleep(150);
-      const filtered = await page.locator(".freight nav button").count();
-      ctx.assert.equal(filtered >= 1, true);
-      await page.locator('.freight form button:has-text("Copy")').click();
-      await sleep(150);
-      const statusText = ((await page.locator(".freight [role=status]").textContent()) || "").trim();
-      ctx.assert.match(statusText, /^(?:COPIED|\d+,\d+)$/);
+      const map = page.locator(".freight");
+      const search = map.getByRole("searchbox", { name: "Find" });
+      await search.waitFor({ state: "visible", timeout: 8000 });
+      ctx.assert.equal(await page.locator("#title").textContent(), "MAP  /  0,0");
+      await search.fill("rally");
+      const rows = await map.locator("nav button").allTextContents();
+      ctx.assert.equal(rows.some((row) => /rally/i.test(row)), true);
+      await map.getByRole("button", { name: "Copy", exact: true }).click();
+      await page.waitForFunction(() => {
+        const text = document.querySelector('.freight [role="status"]')?.textContent?.trim();
+        return text === "COPIED" || text === "0,0";
+      });
+      const status = (await map.getByRole("status").textContent())?.trim();
+      ctx.assert.equal(status === "COPIED" || status === "0,0", true);
+      if (status === "COPIED") {
+        ctx.assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "0,0");
+      }
+      ctx.assertOracle("ORA-WAREHOUSE-TUBE", { viewportEntities: rows.length });
     } finally {
       await context.close();
     }
@@ -1104,11 +1113,13 @@ defineSuperCase(
     title: "Playwright Map Bookmark and Copy reject invalid coordinates with NOT FOUND",
   },
   async (ctx) => {
-    const { pbt8Ui } = await getPool();
-    const { context, page } = await openBrowserAt(pbt8Ui);
+    const { pbt8Map } = await getPool();
+    const { context, page } = await openBrowserAt(pbt8Map);
     try {
       await page.keyboard.press("x");
       await page.locator(".freight form").waitFor({ state: "visible", timeout: 8000 });
+      ctx.assert.equal(await page.locator("#title").textContent(), "MAP  /  0,0");
+      await page.locator('.freight button[aria-label="Bookmark"]').waitFor({ state: "visible" });
       await page.locator('.freight input[aria-label="X"]').fill("-2");
       await page.locator('.freight input[aria-label="Y"]').fill("0");
       await page.locator('.freight button[aria-label="Bookmark"]').click();

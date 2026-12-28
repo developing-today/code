@@ -160,10 +160,11 @@ for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives 
     const { wasm } = await owned();
     const f = await setup(t,wasm.bytes);
     const { host,record,db,accounts,service,roots } = f;
-    db.transactionSync(()=>host.catalog.write({ id:owner },{ op:"publish",
-      listing:{ namespace:owner,name:"test",version:"1",title:"Checklist",description:"Private installation",
+    const advertise = version=>db.transactionSync(()=>host.catalog.write({ id:owner },{ op:"publish",
+      listing:{ namespace:owner,name:"test",version,title:"Checklist",description:"Private installation",
         shards:1,kind:"app",category:"tool",platforms:["Web"],tags:[] },
       filename:"checklist.wasm",sha256:record.variant.buildSha256,bytes:wasm.bytes.slice().buffer }));
+    advertise("1");
     const decoder = await readFile("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
     const decoderPin = sha256(decoder);
     const { files,client } = await buildOfflineShell({ privateHost:{ ...roots,ignored:"private-sentinel" },decoder,decoderPin });
@@ -272,6 +273,14 @@ for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives 
     assert.deepEqual(transfers,[record.boot,...record.late]);
     await tap(first,"Open offline");
     await card.getByText(/Offline play/).waitFor();
+    // This private host has a permit only for release 1. Moving the
+    // Store label must not hide it or turn that permit into release 2.
+    advertise("2");
+    await first.reload();
+    await card.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.match(await card.innerText(),/Version 1 · Build/);
+    assert.equal(await first.getByRole("button",{ name:"View Store version" }).count(),0);
+    assert.deepEqual(transfers,[record.boot,...record.late]);
     const home = origin+path;
     await first.goto(origin+"/try/super/");
     const link = first.getByRole("link",{ name:"Open offline library" });

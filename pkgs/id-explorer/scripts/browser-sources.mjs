@@ -3,8 +3,11 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { posix as path } from "node:path";
-import { digest, descriptor } from "../graph/pack.mjs";
+import { digest, descriptor, MAX_PACK } from "../graph/pack.mjs";
+import { defaultBudget } from "../player/isolation/sandbox.mjs";
 
+const sha = data => createHash("sha256").update(data).digest("hex");
+const folder = slug => slug === "notes-wall" ? "examples/tutorials/notes-wall" : "apps/" + slug;
 const web = "examples/roc-web-wasm";
 const platform = web + "/platform.roc";
 const host = web + "/targets/wasm32/host.wasm";
@@ -43,11 +46,11 @@ function imports(text, name, entry) {
 export async function browserSources(root) {
   const base = await realpath(root);
   const cache = new Map();
-  async function local(name, directory = false) {
+  async function local(name, directory = false, limit = MAX_PACK) {
     const full = path.join(base, name);
     check(full.startsWith(base + "/") && await realpath(full) === full, name);
     const info = await lstat(full);
-    check(directory ? info.isDirectory() : info.isFile() && info.size > 0 && info.size <= 16 << 20, name);
+    check(directory ? info.isDirectory() : info.isFile() && info.size > 0 && info.size <= limit, name);
     return full;
   }
   async function read(name) {
@@ -63,19 +66,21 @@ export async function browserSources(root) {
 
   // The admission record can label the entry source by the Store UUID.
   // It never selects the filesystem path or any of the source bytes.
-  return async function inventory(slug, storeId) {
+  return async function inventory(slug, storeId, expectedBuild) {
     check(typeof slug === "string" && /^[a-z0-9-]{1,128}$/.test(slug), "app");
     check(storeId === undefined || typeof storeId === "string" &&
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(storeId), "store");
-    const dir = slug === "notes-wall" ? "examples/tutorials/notes-wall" : "apps/" + slug;
+    const dir = folder(slug);
     const main = dir + "/web/main.roc";
     let linkedHost = host;
-    if (slug === "rain-harvest-calc") {
-      // The web recipe compiles its own small host in a temporary root.
-      // A missing review artifact must never select the shared host.
-      const output = await local(dir + "/web/" + slug + "-web.wasm");
-      const build = createHash("sha256").update(await readFile(output)).digest("hex");
-      linkedHost = dir + "/web/.review-host-" + build + ".wasm";
+    if (expectedBuild !== undefined || slug === "rain-harvest-calc") {
+      // The output is an admitted module and can exceed one graph pack.
+      // Do not cache module buffers across a full registry.
+      const output = dir + "/web/" + slug + "-web.wasm";
+      const build = sha(await readFile(await local(output, false, defaultBudget.moduleBytes)));
+      if (expectedBuild !== undefined) check(expectedBuild === build, output);
+      // Only the final module digest selects the compact linked host.
+      if (slug === "rain-harvest-calc") linkedHost = dir + "/web/.review-host-" + build + ".wasm";
     }
     const records = new Map(), visiting = new Set();
     async function visit(name) {
@@ -91,7 +96,14 @@ export async function browserSources(root) {
         const siblings = (await readdir(await local(parent, true))).filter(x => /^[A-Z]\w*\.roc$/.test(x)).sort();
         if (name !== main) check(exposed.every(x => siblings.includes(x + ".roc")), name);
         for (const sibling of siblings) children.push(path.join(parent, sibling));
-        if (name === main) children.push(dir + "/web/build.sh");
+        if (name === main) children.push(dir + "/app.toml", dir + "/web/build.sh");
+      } else if (name === dir + "/app.toml") {
+        // catalog.py also reads this app-local manifest for upstream
+        // and vendor provenance. Do not follow links from the checkout.
+        const cartridges = dir + "/cartridges";
+        if ((await readdir(await local(dir, true))).includes("cartridges") &&
+          (await readdir(await local(cartridges, true))).includes("manifest.json"))
+          children.push(cartridges + "/manifest.json");
       } else if (name === dir + "/web/build.sh" || name === "scripts/build-midway.sh") {
         if (name !== "scripts/build-midway.sh" && utf8.decode(bytes).includes("/scripts/build-midway.sh")) children.push("scripts/build-midway.sh");
         else {
@@ -126,5 +138,42 @@ export async function browserSources(root) {
     const files = [...records.values()];
     const inputs = files.map(({ id, dependencies }) => ({ id, dependencies: [...dependencies] }));
     return { source, platform: records.get(platform).id, files, inputs };
+  };
+}
+
+// Private release host only. Reproduce build-starter.sh's exact player index
+// from a separately regenerated catalog.py roster and the approved build pins.
+// Each pin still has to match a real output and its complete reviewed graph.
+export async function browserRebuild({ root, registry }, pins, catalogSha256) {
+  check(Array.isArray(registry), "registry");
+  const ids = new Set(), entries = [];
+  for (const row of registry) {
+    const { id, service, version, sourcePath, sourceCommit } = row;
+    check(typeof id === "string" && !ids.has(id) && typeof service === "boolean" &&
+      !Object.hasOwn(row, "wasmSha256"), "registry");
+    ids.add(id);
+    if (service) continue;
+    const pin = pins.get(id);
+    check(pin && pin.id === id && pin.version === version && pin.revision === sourceCommit &&
+      sourcePath === "pkgs/id/" + folder(id) && typeof pin.app === "string" &&
+      typeof pin.wasmSha256 === "string" && /^[a-f0-9]{64}$/.test(pin.wasmSha256), "registry");
+    entries.push({ ...row, wasmSha256: pin.wasmSha256 });
+  }
+  check(entries.length > 0 && entries.length === pins.size && sha(JSON.stringify(entries)) === catalogSha256, "registry");
+  const inventory = await browserSources(root);
+  return async function verify(id, inputs) {
+    const pin = pins.get(id);
+    check(pin, "registry");
+    const actual = await inventory(pin.id, pin.app, pin.wasmSha256);
+    check(actual.source === pin.source && actual.platform === pin.platform &&
+      actual.inputs.length === inputs.length, pin.id);
+    // The publisher has already checked uniqueness and sorted each reviewed
+    // edge list. The independent walk need not visit files in review order.
+    const edges = new Map(inputs.map(item => [item.id, item.dependencies]));
+    for (const { id, dependencies } of actual.inputs) {
+      const expected = edges.get(id);
+      check(expected?.length === dependencies.length &&
+        dependencies.every((child, i) => child === expected[i]), pin.id);
+    }
   };
 }

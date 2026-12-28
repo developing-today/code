@@ -17,6 +17,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -123,6 +124,10 @@ function discoverHtmlFiles(dir, prefix = "") {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+    // build-starter.sh copies the entrypoints into these root-level
+    // output directories. Nested folders with the same names are source.
+    if (!prefix && entry.isDirectory() &&
+        (entry.name === "built" || /^starter-stage[.][a-zA-Z0-9]{8}$/.test(entry.name))) continue;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -346,6 +351,23 @@ function findUnguardedHoverSelectors(css) {
 test("HTML inventory matches all 21 pkgs/id-explorer entrypoints", () => {
   const found = discoverHtmlFiles(ROOT);
   assert.deepEqual(found, EXPECTED_HTML_FILES);
+});
+
+test("only the generated player trees are excluded from the source inventory", (t) => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), "id-html-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ["built/try/player", "starter-stage.H72b4Zm6/try/player",
+    "player", "feature/built", "feature/starter-stage.H72b4Zm6", "starter-stage.editor"]) {
+    const folder = path.join(root, name);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, "index.html"), "<main></main>");
+  }
+  assert.deepEqual(discoverHtmlFiles(root), [
+    "feature/built/index.html",
+    "feature/starter-stage.H72b4Zm6/index.html",
+    "player/index.html",
+    "starter-stage.editor/index.html",
+  ]);
 });
 
 const VOID_HTML_TAGS = new Set([
