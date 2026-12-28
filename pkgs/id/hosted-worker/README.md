@@ -52,12 +52,15 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   #12807); otherwise the front door strips client-supplied internal
   headers (and the credential itself) and forwards to the per-tenant
   Durable Object.
-- For `/ws/graph/data` and `/ws/graph/control`, inspect
-  `bindings.graph_session_service` and `auth.graph_caller_context` in
-  `GET /v1/capabilities` alongside `auth.front_door_callers` and
-  `bindings.tenancy_db`. These redacted flags check configuration only.
-  A graph upgrade needs a callable service binding, a dedicated graph
-  context key of at least 32 UTF-8 bytes, an issuer and an audience.
+- For `/ws/graph/data` and `/ws/graph/control` (`src/graph-session.ts`,
+  #34282, #34301), inspect `bindings.graph_session_service` and
+  `auth.graph_caller_context` in `GET /v1/capabilities` alongside
+  `auth.front_door_callers` and `bindings.tenancy_db`. These redacted
+  flags check configuration only. A graph upgrade requires an active
+  tenant (`403 graph_tenant_unavailable` otherwise), a callable
+  `GRAPH_SESSION_SERVICE` binding, and dedicated graph context settings
+  (`GRAPH_CALLER_CONTEXT_SECRET` of at least 32 UTF-8 bytes,
+  `GRAPH_CALLER_CONTEXT_ISSUER`, and `GRAPH_CALLER_CONTEXT_AUDIENCE`).
   World settings cannot substitute for graph settings. The diagnostic
   never contacts the service. Live readiness still requires independent
   checks of tenancy, membership, pairing and revocation on both upgrades.
@@ -123,7 +126,8 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   and `POST /v1/internal/blob-holders/{admit,release,sweep,backfill,promote}`
   behind `x-blob-holder: 1`; ledgers start dry until a backfill and
   two dry sweeps complete. Storage
-  metering and the per-user ceiling (`USER_CEILING_BYTES`) are
+  metering and the per-user ceiling (`USER_CEILING_BYTES`, plus
+  `TENANT_D1_CEILING_BYTES` for the D1 data plane in #15538) are
   implemented, not later steps. So is the per-binding request cap
   (#15485): with `USER_REQUEST_CEILING` set, requests past that many
   in a `USER_REQUEST_WINDOW_SECONDS` window (default one day) get a
@@ -371,9 +375,13 @@ without that pinned key, the route stays closed.
   `/v1/tenant` and `/v1/tenant/*` calls to it (#15481), minting the
   owner actor from the authenticated binding and failing closed
   (`503 tenant_ops_unavailable`) when unconfigured (operator and
-  platform roles are never minted at the front door). The Turso
-  management API sits behind a provider seam; unconfigured, it
-  fails closed. It also serves the internal
+  platform roles are never minted at the front door). Cloudflare D1
+  tenant database provisioning (`src/d1-provider.ts`, #15538) sits behind
+  the `TENANT_DB_PROVIDER` seam (or builds from
+  `D1_PROVISIONING_ACCOUNT_ID` and `D1_PROVISIONING_API_TOKEN`);
+  unconfigured, it fails closed. Identity-link mutations under
+  `/v1/tenant/identity-links*` require `IDENTITY_LINK_PROOF_KEY` and
+  fail closed (`503`) when unset. It also serves the internal
   `GET /v1/tenant/registry-stamp` verification route (#30203) for
   tenant Workers, refusing front-door callers (`x-hosted-front-door: 1`)
   with `404 not_found` and unbound `TENANCY_DB` with
