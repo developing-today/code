@@ -8,26 +8,26 @@ Built on `id-rpg-core` (`Health`), `id-economy` (`Currency`), and `id-roguelike`
 
 Commands are case-insensitive, tolerate extra spaces, and accept the old bracketed spelling (`[play 1]`). Every screen declares a verbatim `Buttons: [...]` row for the default-controls deck; each label is exactly the command typed in the text box / terminal, and only currently available actions are declared (affordable cards, unsold stock, existing lanes). Invalid commands always explain themselves and change nothing. Bare numbers work contextually (combat = play, reward = pick, map = go, event = choose). The view always shows a `GOAL:` line, and combat shows a `DANGER:` line totalling telegraphed incoming damage against block/HP.
 
-| Command                                       | Context         | Action                                                                                 |
-| --------------------------------------------- | --------------- | -------------------------------------------------------------------------------------- |
-| `play <N> [target]` / `p <N> [T]` / `<N>`     | Combat          | Play card `N` from hand (optional 1-based enemy target `T`; bad targets are rejected)  |
-| `end` / `e` / `pass`                          | Combat          | Discard hand, tick Burn, resolve telegraphed enemy intents, draw 5                     |
-| `pick <1-3>` / `skip`                         | Reward          | Draft one reward card into your deck or skip                                           |
-| `go <1\|2>` / `1` / `2`                       | Map             | Choose left (`1`) or right (`2`) branch; the Floor 8 boss is lane `1` only            |
-| `buy card <1-3>`                              | Shop            | Buy a card from the merchant using `GOLD` (`econ.Currency`)                            |
-| `buy relic <1-2>`                             | Shop            | Buy an unowned relic from the merchant (owned/sold relics are never charged)           |
-| `remove <deck#>`                              | Shop            | Burn gold to permanently remove a card (min 5-card deck; deck is listed in the shop)   |
-| `rest`                                        | Campfire        | Recover 30% max HP (scaled by ascension `healing_bps`); rejected at full HP            |
-| `smith <deck#>`                               | Campfire        | Upgrade a deck card (`+`)                                                              |
-| `event <1\|2>`                                | Event           | Choose bold risk/reward (`1`) or safe boon (`2`)                                       |
-| `leave`                                       | Shop/Camp/Event | Continue to the map branch selector                                                    |
-| `deck` / `relics` / `map` / `help` / `status` | Any             | Toggle overlay views without modifying `cmd_log`                                       |
-| `hint`                                        | In run          | Suggest a move for this screen; max 3 per run, -10 score each                          |
+| Command                                       | Context         | Action                                                                                            |
+| --------------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------- |
+| `play <N> [target]` / `p <N> [T]` / `<N>`     | Combat          | Play card `N` from hand (optional 1-based enemy target `T`; bad targets are rejected)             |
+| `end` / `e` / `pass`                          | Combat          | Discard hand, tick Burn, resolve telegraphed enemy intents, draw 5                                |
+| `pick <1-3>` / `skip`                         | Reward          | Draft one reward card into your deck or skip                                                      |
+| `go <1\|2>` / `1` / `2`                       | Map             | Choose left (`1`) or right (`2`) branch; the Floor 8 boss is lane `1` only                        |
+| `buy card <1-3>`                              | Shop            | Buy a card from the merchant using `GOLD` (`econ.Currency`)                                       |
+| `buy relic <1-2>`                             | Shop            | Buy an unowned relic from the merchant (owned/sold relics are never charged)                      |
+| `remove <deck#>`                              | Shop            | Burn gold to permanently remove a card (min 5-card deck; deck is listed in the shop)              |
+| `rest`                                        | Campfire        | Recover 30% max HP (scaled by ascension `healing_bps`); rejected at full HP                       |
+| `smith <deck#>`                               | Campfire        | Upgrade a deck card (`+`)                                                                         |
+| `event <1\|2>`                                | Event           | Choose bold risk/reward (`1`) or safe boon (`2`)                                                  |
+| `leave`                                       | Shop/Camp/Event | Continue to the map branch selector                                                               |
+| `deck` / `relics` / `map` / `help` / `status` | Any             | Toggle overlay views without modifying `cmd_log`                                                  |
+| `hint`                                        | In run          | Suggest a move for this screen; max 3 per run, -10 score each                                     |
 | `undo`                                        | In run          | Rewind the last command by replay; max 3 per run, -15 score each, never after a recorded win/loss |
-| `ascend <0-20>`                               | Before 1st card | Set Ascension / heat difficulty before the first card/end on Floor 1                   |
-| `next`                                        | Won/Lost        | New seed keeping history: ascension +1 after a win, same ascension after a loss        |
-| `rematch` / `reset`                           | Any             | Restart the same seed and ascension, keeping history (abandoning mid-run records a loss) |
-| `records`                                     | `roc-stdio`     | Emit canonical JSON (`app_result`, `graph_records`, `run_history`, `stats`, `profile`) |
+| `ascend <0-20>`                               | Before 1st card | Set Ascension / heat difficulty before the first card/end on Floor 1                              |
+| `next`                                        | Won/Lost        | New seed keeping history: ascension +1 after a win, same ascension after a loss                   |
+| `rematch` / `reset`                           | Any             | Restart the same seed and ascension, keeping history (abandoning mid-run records a loss)          |
+| `records`                                     | `roc-stdio`     | Emit canonical JSON (`app_result`, `graph_records`, `run_history`, `stats`, `profile`)            |
 
 ## Core Mechanics
 
@@ -70,16 +70,16 @@ Starter deck (10 cards): 4× `Strike`, 4× `Defend`, 1× `Quick Jab`, 1× `Ember
 
 ### Guard / Bastion (8)
 
-| Card          | Cost     | Effect                       | Upgraded (`+`)        |
-| ------------- | -------- | ---------------------------- | --------------------- |
-| Raise Shield  | 1E       | 8 blk                        | 11 blk                |
-| Iron Wall     | 2E       | 15 blk, 1 Weak all           | 20 blk, 2 Weak all    |
+| Card          | Cost     | Effect                                      | Upgraded (`+`)        |
+| ------------- | -------- | ------------------------------------------- | --------------------- |
+| Raise Shield  | 1E       | 8 blk                                       | 11 blk                |
+| Iron Wall     | 2E       | 15 blk, 1 Weak all                          | 20 blk, 2 Weak all    |
 | Fortify       | 1E (0E+) | +Block equal to current, max 15 _(Exhaust)_ | 0E cost               |
-| Shield Bash   | 1E       | Damage equal to Block        | Block + 4 dmg         |
-| Bulwark       | 1E       | 6 blk, Retain Block 2 turns  | 9 blk, Retain 3 turns |
-| Spiked Plate  | 1E       | 6 blk, +3 Thorns             | 9 blk, +4 Thorns      |
-| Aegis Oath    | 2E       | 12 blk, Draw 2               | 16 blk, Draw 2        |
-| Braced Strike | 1E       | 7 dmg, 7 blk                 | 10 dmg, 10 blk        |
+| Shield Bash   | 1E       | Damage equal to Block                       | Block + 4 dmg         |
+| Bulwark       | 1E       | 6 blk, Retain Block 2 turns                 | 9 blk, Retain 3 turns |
+| Spiked Plate  | 1E       | 6 blk, +3 Thorns                            | 9 blk, +4 Thorns      |
+| Aegis Oath    | 2E       | 12 blk, Draw 2                              | 16 blk, Draw 2        |
+| Braced Strike | 1E       | 7 dmg, 7 blk                                | 10 dmg, 10 blk        |
 
 ### Arcane / Burn (8)
 
@@ -149,6 +149,7 @@ and `stdio/build.sh`) delegate to [`../../scripts/build-midway.sh`](../../script
   stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:1943-1944`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:64`, 75 inline `expect` checks).
 
 ## Verification
 

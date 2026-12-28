@@ -6,9 +6,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 const ALL_STATUSES: [HopStatus; 9] = [
@@ -41,7 +39,10 @@ fn hop_status_predicates_partition_all_variants() {
         let count = usize::from(status.is_answer())
             + usize::from(status.is_policy_exclusion())
             + usize::from(status.leaves_partial());
-        assert_eq!(count, 1, "status {status:?} must belong to exactly one class");
+        assert_eq!(
+            count, 1,
+            "status {status:?} must belong to exactly one class"
+        );
     }
 }
 

@@ -20,7 +20,14 @@ use proptest::prelude::*;
 
 fn arb_cap_subset() -> impl Strategy<Value = Vec<&'static str>> {
     prop::sample::subsequence(
-        vec!["Ui", "Line", "RocJson", "RocText", "layout.self", "time.now"],
+        vec![
+            "Ui",
+            "Line",
+            "RocJson",
+            "RocText",
+            "layout.self",
+            "time.now",
+        ],
         1..=6,
     )
 }

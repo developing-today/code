@@ -80,3 +80,7 @@ Measured empirically against `https://api.turso.tech/v1/organizations/dezren39` 
 | `fleet-*`                      |        4 | `1,044.05 MB` (`1.044 GB`) |    `99,870,600` |     `90,507` | `fleet-platform` (`508.81 MB`), `fleet-queue` (`360.02 MB`, `96.98M` reads, `55.77 MB` synced), `fleet-mirror` (`175.19 MB`) |
 | `other`                        |        5 |    `97.50 MB` (`0.098 GB`) |        `11,911` |          `0` | `muse-meta` (`96.94 MB`), `notes-submissions`, `voice-line-ledger`, `bedside-and-away`, `great-star-lord`                    |
 | `d1-backup-*`                  |        1 |    `19.17 MB` (`0.019 GB`) |       `406,238` |    `368,293` | `d1-backup-fleet-queue-backup` (`19.17 MB`)                                                                                  |
+
+## Schedule Registry References
+
+- [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) — Surface 1 (Muse cron: `turso-cloudflare-idea-engine`, `interval@4h`, 6×/day, enabled; `turso-v2-meter-recheck`) and Surface 4 (GitHub Actions: `fleet-queue-backup-d1.yml`).

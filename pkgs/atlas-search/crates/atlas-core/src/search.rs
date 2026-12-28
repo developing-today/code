@@ -145,6 +145,30 @@ impl SearchOptions {
 /// exact validation, fusion, and rendering semantics.
 pub trait BranchPoolExecutor {
     fn branch_pools(&self, query: &BranchQuery, filters: &Filters) -> Result<BranchPools>;
+
+    /// Whether [`Self::branch_pools_streaming`] does real
+    /// streaming work. `run_search_impl` only routes through the
+    /// streaming call when an executor opts in, so existing
+    /// executors keep their exact branch-call pattern.
+    fn supports_streaming(&self) -> bool {
+        false
+    }
+
+    /// Streaming branch execution (#34352): the same pools, plus
+    /// the fan-out's merge proofs, with progress events and
+    /// cooperative cancellation. The default degrades to the plain
+    /// call (no events, no proofs) — correct for executors with no
+    /// fan-out to stream.
+    fn branch_pools_streaming(
+        &self,
+        query: &BranchQuery,
+        filters: &Filters,
+        cancel: &std::sync::atomic::AtomicBool,
+        sink: &(dyn Fn(crate::backend::BranchStreamEvent) + Sync),
+    ) -> Result<(BranchPools, Vec<crate::shards::MergeProof>)> {
+        let _ = (cancel, sink);
+        Ok((self.branch_pools(query, filters)?, Vec::new()))
+    }
 }
 
 /// The production branch executor: one call to the backend, whose
@@ -162,6 +186,17 @@ impl<'a> BackendBranchExecutor<'a> {
 impl BranchPoolExecutor for BackendBranchExecutor<'_> {
     fn branch_pools(&self, query: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
         self.backend.branch_pools(query, filters)
+    }
+
+    fn branch_pools_streaming(
+        &self,
+        query: &BranchQuery,
+        filters: &Filters,
+        cancel: &std::sync::atomic::AtomicBool,
+        sink: &(dyn Fn(crate::backend::BranchStreamEvent) + Sync),
+    ) -> Result<(BranchPools, Vec<crate::shards::MergeProof>)> {
+        self.backend
+            .branch_pools_streaming(query, filters, cancel, sink)
     }
 }
 
@@ -324,6 +359,87 @@ fn run_search_with_executor_traced_impl(
     run_search_impl(backend, embedder, filters, opts, executor, Some(&job))
 }
 
+/// The streaming search entry (#34352): [`run_search`] with
+/// fan-out progress events, cooperative cancellation, and the
+/// merge proofs returned beside the envelope (the envelope itself
+/// is byte-identical to the one-shot search's). Used by the
+/// WebSocket serve path; the trace/query-embed side channels are
+/// not part of the streaming contract.
+pub fn run_search_streaming(
+    backend: &dyn SearchBackend,
+    embedder: &dyn QueryEmbedder,
+    filters: &Filters,
+    opts: &SearchOptions,
+    cancel: &std::sync::atomic::AtomicBool,
+    sink: &(dyn Fn(crate::backend::BranchStreamEvent) + Sync),
+) -> Result<(Json, Vec<crate::shards::MergeProof>)> {
+    let stream = StreamHooks {
+        cancel,
+        sink,
+        proofs: std::sync::Mutex::new(Vec::new()),
+    };
+    let executor = StreamingBranchExecutor {
+        backend,
+        stream: &stream,
+    };
+    let envelope = run_search_impl(backend, embedder, filters, opts, &executor, None)?;
+    let proofs = stream
+        .proofs
+        .lock()
+        .map(|mut held| std::mem::take(&mut *held))
+        .unwrap_or_default();
+    Ok((envelope, proofs))
+}
+
+/// The hooks one streaming search threads into its branch
+/// execution (#34352).
+struct StreamHooks<'a> {
+    cancel: &'a std::sync::atomic::AtomicBool,
+    sink: &'a (dyn Fn(crate::backend::BranchStreamEvent) + Sync),
+    proofs: std::sync::Mutex<Vec<crate::shards::MergeProof>>,
+}
+
+/// A [`BranchPoolExecutor`] that routes the branch call through
+/// the backend's streaming path and captures the merge proofs.
+struct StreamingBranchExecutor<'a> {
+    backend: &'a dyn SearchBackend,
+    stream: &'a StreamHooks<'a>,
+}
+
+impl BranchPoolExecutor for StreamingBranchExecutor<'_> {
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+
+    fn branch_pools(&self, query: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
+        self.branch_pools_streaming(query, filters, self.stream.cancel, self.stream.sink)
+            .map(|(pools, _)| pools)
+    }
+
+    fn branch_pools_streaming(
+        &self,
+        query: &BranchQuery,
+        filters: &Filters,
+        _cancel: &std::sync::atomic::AtomicBool,
+        _sink: &(dyn Fn(crate::backend::BranchStreamEvent) + Sync),
+    ) -> Result<(BranchPools, Vec<crate::shards::MergeProof>)> {
+        // The hooks this executor was built with are the caller's
+        // real ones; the trait-level arguments exist for executors
+        // that take theirs per-call, and `run_search_impl` passes
+        // inert ones on this path.
+        let (pools, proofs) = self.backend.branch_pools_streaming(
+            query,
+            filters,
+            self.stream.cancel,
+            self.stream.sink,
+        )?;
+        if let Ok(mut held) = self.stream.proofs.lock() {
+            *held = proofs.clone();
+        }
+        Ok((pools, proofs))
+    }
+}
+
 fn run_search_impl(
     backend: &dyn SearchBackend,
     embedder: &dyn QueryEmbedder,
@@ -395,20 +511,33 @@ fn run_search_impl(
                 .to_string(),
         );
     }
-    let pools = executor.branch_pools(
-        &BranchQuery {
-            query_text: Some(opts.query.clone()),
-            match_expr,
-            // The traced path keeps its own handle on the vector
-            // for the G2 query-embed store (#18608).
-            query_vector: qvec.clone(),
-            pool: opts.pool,
-            shard_top_k: opts.parameters.shard_top_k,
-            global_top_k: opts.parameters.global_top_k,
-            vector_backend: opts.vector_backend,
-        },
-        filters,
-    )?;
+    let branch_query = BranchQuery {
+        query_text: Some(opts.query.clone()),
+        match_expr,
+        // The traced path keeps its own handle on the vector
+        // for the G2 query-embed store (#18608).
+        query_vector: qvec.clone(),
+        pool: opts.pool,
+        shard_top_k: opts.parameters.shard_top_k,
+        global_top_k: opts.parameters.global_top_k,
+        vector_backend: opts.vector_backend,
+    };
+    // Only the dedicated streaming entry (its executor opts in
+    // via `supports_streaming`) takes the event path; every other
+    // caller — traced or not — keeps the plain branch call, so
+    // serve mode's concurrent executor and the CLI see no change.
+    let pools = if executor.supports_streaming() {
+        executor
+            .branch_pools_streaming(
+                &branch_query,
+                filters,
+                &std::sync::atomic::AtomicBool::new(false),
+                &|_| {},
+            )?
+            .0
+    } else {
+        executor.branch_pools(&branch_query, filters)?
+    };
     let (mut ranked, vec_dist) = fuse_with_parameters(
         &pools.fts,
         &pools.vector,

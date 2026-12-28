@@ -62,6 +62,16 @@ function pattern(s) {
   };
 }
 
+// Admission selectors use exactly the same bounded segment grammar as
+// user policy. Inventory entries must be concrete canonical paths.
+export function scopePattern(value) {
+  const match = pattern(value);
+  return actual => {
+    segments(actual);
+    return !actual.includes("*") && match(actual);
+  };
+}
+
 // Unknown is distinct from false. In particular, negating an unknown
 // currency or cap must never turn it into evidence for sharing a prompt.
 // Both wallet grouping and payment grants use this bounded three-valued

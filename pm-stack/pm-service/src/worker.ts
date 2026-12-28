@@ -110,7 +110,10 @@ export interface SurfaceCComposition {
 }
 
 export interface PmServiceEnv
-  extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment, McpxPmConfiguration, CloudflareAccessEnvironment {
+  extends BrowserOAuthEnvironment,
+    AuthoritativeEventsEnvironment,
+    McpxPmConfiguration,
+    CloudflareAccessEnvironment {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;

@@ -19,6 +19,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 
+pub mod audit;
 pub mod carrier;
 pub mod catchup;
 pub mod directory;
@@ -195,9 +196,14 @@ fn matches_editor(
     pm: &Value,
 ) -> Result<()> {
     ensure!(
-        d == expected && saved.doc == expected.id()? && saved.classification == d.classification
-            && saved.head == head && saved.parents.as_slice() == parents && saved.through.as_ref() == through
-            && saved.snapshot == snapshot_id(pm)? && bytes == snapshot_bytes(pm)?.as_slice(),
+        d == expected
+            && saved.doc == expected.id()?
+            && saved.classification == d.classification
+            && saved.head == head
+            && saved.parents.as_slice() == parents
+            && saved.through.as_ref() == through
+            && saved.snapshot == snapshot_id(pm)?
+            && bytes == snapshot_bytes(pm)?.as_slice(),
         "checkpoint diverged from authorized editor state"
     );
     Ok(())
@@ -220,11 +226,28 @@ impl GraphDocument {
         let granted = || host.authorize(descriptor, Access::Create(pm));
         ensure!(witness.author()? == owner && granted(), "creation denied");
         canonical(host, descriptor, pm)?;
-        log.save_verified(descriptor, &[], None, pm, witness, owner, |d, saved, bytes| {
-            matches_editor(d, saved, bytes, descriptor, &descriptor.origin, &[], None, pm)?;
-            ensure!(granted(), "creation withdrawn");
-            Ok(())
-        })
+        log.save_verified(
+            descriptor,
+            &[],
+            None,
+            pm,
+            witness,
+            owner,
+            |d, saved, bytes| {
+                matches_editor(
+                    d,
+                    saved,
+                    bytes,
+                    descriptor,
+                    &descriptor.origin,
+                    &[],
+                    None,
+                    pm,
+                )?;
+                ensure!(granted(), "creation withdrawn");
+                Ok(())
+            },
+        )
     }
 
     /// Initialize the signed origin and first PM checkpoint. The host must
@@ -256,7 +279,10 @@ impl GraphDocument {
         ceiling: &str,
     ) -> Result<Self> {
         let doc = Self::restore(log, host, session, current_head, ceiling, None)?;
-        ensure!(doc.log.session_close(&doc.session, ceiling)?.is_none(), "session already closed");
+        ensure!(
+            doc.log.session_close(&doc.session, ceiling)?.is_none(),
+            "session already closed"
+        );
         Ok(doc)
     }
 
@@ -272,7 +298,10 @@ impl GraphDocument {
         owner: [u8; 32],
     ) -> Result<Self> {
         let doc = Self::restore(log, host, session, current_head, ceiling, Some(owner))?;
-        ensure!(doc.log.session_close(&doc.session, ceiling)?.is_none(), "session already closed");
+        ensure!(
+            doc.log.session_close(&doc.session, ceiling)?.is_none(),
+            "session already closed"
+        );
         Ok(doc)
     }
 
@@ -280,8 +309,12 @@ impl GraphDocument {
     /// A replay returns only a verified view. It never installs a writer,
     /// consumer stream or gossip grant for a retired session.
     pub fn replay_closed(
-        log: Arc<DocumentLog>, host: Arc<dyn GraphHost>, session: Session,
-        current_head: &str, ceiling: &str, viewer: [u8; 32],
+        log: Arc<DocumentLog>,
+        host: Arc<dyn GraphHost>,
+        session: Session,
+        current_head: &str,
+        ceiling: &str,
+        viewer: [u8; 32],
     ) -> Result<View> {
         let doc = Self::restore(log, host, session, current_head, ceiling, None)?;
         doc.closed_view(current_head, ceiling, viewer)
@@ -291,8 +324,13 @@ impl GraphDocument {
     /// owner. Both checkpoint witnesses and every signed edit must match
     /// that owner. A witness error cannot select the projection-only path.
     pub fn replay_closed_witnessed(
-        log: Arc<DocumentLog>, host: Arc<dyn GraphHost>, session: Session,
-        current_head: &str, ceiling: &str, owner: [u8; 32], viewer: [u8; 32],
+        log: Arc<DocumentLog>,
+        host: Arc<dyn GraphHost>,
+        session: Session,
+        current_head: &str,
+        ceiling: &str,
+        owner: [u8; 32],
+        viewer: [u8; 32],
     ) -> Result<View> {
         ensure!(owner == viewer, "owner required");
         let doc = Self::restore(log, host, session, current_head, ceiling, Some(owner))?;
@@ -301,19 +339,27 @@ impl GraphDocument {
 
     fn closed_view(&self, current_head: &str, ceiling: &str, viewer: [u8; 32]) -> Result<View> {
         self.readable(&viewer)?;
-        let closed = self.log.session_close(&self.session, ceiling)?
+        let closed = self
+            .log
+            .session_close(&self.session, ceiling)?
             .ok_or_else(|| anyhow!("missing session close"))?;
         // The fold and the signed close use different read transactions.
         // A final writer could have won in between. Never release a shorter
         // view or substitute another checkpoint for the caller's exact pin.
         let view = self.lock()?.clone();
-        ensure!(view.checkpoint.head == current_head && match (&view.through, &closed.record.op_log) {
-            (None, None) => view.version == closed.record.initial_version,
-            (Some(tip), Some(span)) => tip.sequence.checked_add(1) == Some(span.count)
-                && tip.operation == id_core::hex::hex_encode(&span.last)
-                && tip.session == closed.record.session && tip.version == view.version,
-            _ => false,
-        }, "replay does not match signed close");
+        ensure!(
+            view.checkpoint.head == current_head
+                && match (&view.through, &closed.record.op_log) {
+                    (None, None) => view.version == closed.record.initial_version,
+                    (Some(tip), Some(span)) =>
+                        tip.sequence.checked_add(1) == Some(span.count)
+                            && tip.operation == id_core::hex::hex_encode(&span.last)
+                            && tip.session == closed.record.session
+                            && tip.version == view.version,
+                    _ => false,
+                },
+            "replay does not match signed close"
+        );
         self.readable(&viewer)?;
         Ok(view)
     }
@@ -327,7 +373,10 @@ impl GraphDocument {
         owner: Option<[u8; 32]>,
     ) -> Result<Self> {
         let descriptor = log.descriptor(&session.doc, ceiling)?;
-        ensure!(owner.is_some() || !log.has_note_witness(&session.doc, ceiling)?, "owner pin required");
+        ensure!(
+            owner.is_some() || !log.has_note_witness(&session.doc, ceiling)?,
+            "owner pin required"
+        );
         let mode = mode(&descriptor)?;
         let snapshot = |head: &str| match owner {
             Some(key) => log.verified_snapshot(&session.doc, Some(head), key, ceiling),
@@ -385,7 +434,10 @@ impl GraphDocument {
                 matched = true;
             }
         }
-        ensure!(owner.is_some() || !document.log.has_note_witness(&session.doc, ceiling)?, "owner pin required");
+        ensure!(
+            owner.is_some() || !document.log.has_note_witness(&session.doc, ceiling)?,
+            "owner pin required"
+        );
         ensure!(matched && granted(), "unverified session head");
         drop(state);
         Ok(document)
@@ -401,7 +453,9 @@ impl GraphDocument {
         self.running()?;
         ensure!(
             self.owner.is_none_or(|owner| &owner == viewer)
-                && self.host.authorize(&self.descriptor, Access::Read(&self.session, viewer)),
+                && self
+                    .host
+                    .authorize(&self.descriptor, Access::Read(&self.session, viewer)),
             "read denied"
         );
         Ok(())
@@ -427,17 +481,15 @@ impl GraphDocument {
     }
 
     fn fold(&self, state: &View, batch: &Batch, steps: &[Value], frame: &[u8]) -> Result<Value> {
-        ensure!(batch.base_version == state.version, "stale editor version");
-        let schema = StepSchema::for_mode(self.mode).ok_or_else(|| anyhow!("editor schema"))?;
-        let model = DocModel::from_doc(&state.pm, self.mode);
-        let staged = check_steps_in_doc(schema, &model, steps).map_err(|e| anyhow!("{e}"))?;
-        let pm = self.host.fold(&self.descriptor, &state.pm, state.version, frame)?;
-        canonical(self.host.as_ref(), &self.descriptor, &pm)?;
-        ensure!(
-            staged.content_size() == DocModel::from_doc(&pm, self.mode).content_size(),
-            "editor position mismatch"
-        );
-        Ok(pm)
+        fold_frame(
+            self.host.as_ref(),
+            &self.descriptor,
+            self.mode,
+            state,
+            batch,
+            steps,
+            frame,
+        )
     }
 
     /// Commit one author-signed batch. A retry returns the original receipt
@@ -449,21 +501,28 @@ impl GraphDocument {
     // Bind the transport identity and authorization lifetime to the same
     // durable boundary as the author's write permission, including retries.
     fn accept_scoped(
-        &self, signed: &SignedBatch, transport: impl Fn(&Batch) -> bool,
+        &self,
+        signed: &SignedBatch,
+        transport: impl Fn(&Batch) -> bool,
     ) -> Result<Batch> {
         let mut state = self.lock()?;
         let (batch, _, _) = signed.decode()?;
         let authorized = |b: &Batch| {
-            transport(b) && permitted_author(self.owner, b)
-                && self.host.authorize(&self.descriptor, Access::Write(&self.session, b))
+            transport(b)
+                && permitted_author(self.owner, b)
+                && self
+                    .host
+                    .authorize(&self.descriptor, Access::Write(&self.session, b))
         };
         let mut next = None;
-        let accepted = self.log.accept(&self.session, signed, authorized, |steps| {
-            let pm = self.fold(&state, &batch, steps, &signed.frame)?;
-            ensure!(authorized(&batch), "edit authority withdrawn");
-            next = Some(pm);
-            Ok(())
-        })?;
+        let accepted = self
+            .log
+            .accept(&self.session, signed, authorized, |steps| {
+                let pm = self.fold(&state, &batch, steps, &signed.frame)?;
+                ensure!(authorized(&batch), "edit authority withdrawn");
+                next = Some(pm);
+                Ok(())
+            })?;
         if let Some(pm) = next {
             advance(&mut state, &accepted, pm);
             let _ = self.updates.send(Arc::new(Update {
@@ -471,7 +530,10 @@ impl GraphDocument {
                 signed: signed.clone(),
             }));
         } else {
-            ensure!(accepted.through().version <= state.version, "reopen session");
+            ensure!(
+                accepted.through().version <= state.version,
+                "reopen session"
+            );
         }
         Ok(accepted)
     }
@@ -499,7 +561,12 @@ impl GraphDocument {
     ) -> Result<Snapshot> {
         let owner = self.owner.ok_or_else(|| anyhow!("unwitnessed session"))?;
         ensure!(witness.author()? == owner, "revision owner mismatch");
-        self.save(parent, &witness.head(), expected_snapshot, Some((owner, witness)))
+        self.save(
+            parent,
+            &witness.head(),
+            expected_snapshot,
+            Some((owner, witness)),
+        )
     }
 
     fn save(
@@ -510,22 +577,54 @@ impl GraphDocument {
         signed: Option<([u8; 32], &NoteWitness)>,
     ) -> Result<Snapshot> {
         let mut state = self.lock()?;
-        let through = state.through.as_ref().ok_or_else(|| anyhow!("empty session"))?;
-        let granted = || self.host.authorize(&self.descriptor, Access::Checkpoint {
-            session: &self.session, parent, head, through, snapshot: expected_snapshot,
-        });
+        let through = state
+            .through
+            .as_ref()
+            .ok_or_else(|| anyhow!("empty session"))?;
+        let granted = || {
+            self.host.authorize(
+                &self.descriptor,
+                Access::Checkpoint {
+                    session: &self.session,
+                    parent,
+                    head,
+                    through,
+                    snapshot: expected_snapshot,
+                },
+            )
+        };
         ensure!(granted(), "checkpoint denied");
-        ensure!(snapshot_id(&state.pm)? == expected_snapshot, "editor hash mismatch");
+        ensure!(
+            snapshot_id(&state.pm)? == expected_snapshot,
+            "editor hash mismatch"
+        );
         let prior = &state.checkpoint;
         let parents = [parent.to_owned()];
-        let retry = head == prior.head && prior.parents == parents && prior.through.as_ref() == Some(through);
-        ensure!(retry || (prior.head == parent && parent != head), "stale checkpoint");
+        let retry = head == prior.head
+            && prior.parents == parents
+            && prior.through.as_ref() == Some(through);
+        ensure!(
+            retry || (prior.head == parent && parent != head),
+            "stale checkpoint"
+        );
         let saved = if let Some((owner, witness)) = signed {
             self.log.save_verified(
-                &self.descriptor, &parents, Some(through.clone()), &state.pm, witness, owner,
+                &self.descriptor,
+                &parents,
+                Some(through.clone()),
+                &state.pm,
+                witness,
+                owner,
                 |d, saved, bytes| {
                     matches_editor(
-                        d, saved, bytes, &self.descriptor, head, &parents, Some(through), &state.pm,
+                        d,
+                        saved,
+                        bytes,
+                        &self.descriptor,
+                        head,
+                        &parents,
+                        Some(through),
+                        &state.pm,
                     )?;
                     ensure!(granted(), "checkpoint withdrawn");
                     Ok(())
@@ -535,12 +634,39 @@ impl GraphDocument {
             return Ok(prior.clone());
         } else {
             self.log.checkpoint(
-                &self.session.doc, head, &parents, Some(through.clone()), &state.pm,
+                &self.session.doc,
+                head,
+                &parents,
+                Some(through.clone()),
+                &state.pm,
             )?
         };
         state.checkpoint = saved.clone();
         Ok(saved)
     }
+}
+
+// Shared by live admission, local restore and detached audit.
+fn fold_frame(
+    host: &dyn GraphHost,
+    d: &Descriptor,
+    editor: ContentMode,
+    state: &View,
+    batch: &Batch,
+    steps: &[Value],
+    frame: &[u8],
+) -> Result<Value> {
+    ensure!(batch.base_version == state.version, "stale editor version");
+    let schema = StepSchema::for_mode(editor).ok_or_else(|| anyhow!("editor schema"))?;
+    let model = DocModel::from_doc(&state.pm, editor);
+    let staged = check_steps_in_doc(schema, &model, steps).map_err(|e| anyhow!("{e}"))?;
+    let pm = host.fold(d, &state.pm, state.version, frame)?;
+    canonical(host, d, &pm)?;
+    ensure!(
+        staged.content_size() == DocModel::from_doc(&pm, editor).content_size(),
+        "editor position mismatch"
+    );
+    Ok(pm)
 }
 
 fn advance(state: &mut View, batch: &Batch, pm: Value) {

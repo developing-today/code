@@ -8,8 +8,7 @@
 
 use id_caps::admission_lock::{LockExpr, LockRef, Verb};
 use id_worlds::world::{
-    Authority, PortalGrantState, PortalGrants, PortalSendError, WorldCore, WorldHandle,
-    WorldLimits,
+    Authority, PortalGrantState, PortalGrants, PortalSendError, WorldCore, WorldHandle, WorldLimits,
 };
 use proptest::prelude::*;
 

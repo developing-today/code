@@ -62,7 +62,7 @@ Declared in `app.toml` (`id = "summit-bluff"`, `name = "Summit Bluff"`, `version
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/summit-bluff-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:392` returns `wants = |_m| "{}"`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:391-392` defines `wants : Model -> Str` / `wants = |_m| "{}"`; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Tests and builds
 
@@ -74,8 +74,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:392`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+See [ABI.md](../../examples/roc-world/ABI.md) and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) for the shared host ABI and capability-request contracts. All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh` and reject arguments with exit `2`.
+
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:391-392`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
 - **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/summit-bluff-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Inspect.stdio(Game.program)` via `id-midway-kit`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/summit-bluff"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`).

@@ -53,10 +53,7 @@ test("mintWorldCallerContext and verifyWorldCallerContext round-trip across TTL 
 
   // Before iat or at/after exp must return null.
   assert.equal(await verifyWorldCallerContext(token, config, issuedAt - 1), null);
-  assert.equal(
-    await verifyWorldCallerContext(token, config, issuedAt + WORLD_CALLER_CONTEXT_TTL_SECONDS),
-    null,
-  );
+  assert.equal(await verifyWorldCallerContext(token, config, issuedAt + WORLD_CALLER_CONTEXT_TTL_SECONDS), null);
 });
 
 test("verifyWorldCallerContext rejects tampered tokens, wrong secrets, and issuer/audience mismatches", async () => {

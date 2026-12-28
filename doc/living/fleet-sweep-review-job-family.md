@@ -94,3 +94,4 @@ Original ask (2026-10-17):
   developing-today/code#2138
 - Tracking epic: developing-today/code#8805
 - Owning goal: keep-the-four-repos-healthy (goal_a243772844c3)
+- Schedule registry: [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) (Surface 1 — Muse cron: `issue-sweep-devtoday-code`, `interval@2h`, disabled; `pr-diff-review`, `pr-diff-review-b`, `new-issue-creator*`; `## Verification` records `#2138` removal of `issue-sweep-rotating`).

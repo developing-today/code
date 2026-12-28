@@ -178,8 +178,12 @@ fn local_single_user_store_allows_local_scope_without_secrets_and_isolates_publi
     let mut index = DedupIndex::new(StoreKind::LocalSingleUser);
     let blob = digest("single-user-blob");
 
-    let local_1 = index.admit(&DedupScope::Local, &blob, &empty_secrets).unwrap();
-    let local_2 = index.admit(&DedupScope::Local, &blob, &empty_secrets).unwrap();
+    let local_1 = index
+        .admit(&DedupScope::Local, &blob, &empty_secrets)
+        .unwrap();
+    let local_2 = index
+        .admit(&DedupScope::Local, &blob, &empty_secrets)
+        .unwrap();
     let pub_1 = index
         .admit(&DedupScope::Public, &blob, &empty_secrets)
         .unwrap();

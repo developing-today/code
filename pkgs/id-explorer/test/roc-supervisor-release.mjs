@@ -13,6 +13,7 @@ import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { putPackage, reserve } from "../src/r2.mjs";
+import { verifyCompiledConnection } from "./roc-supervisor-connected.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -56,7 +57,7 @@ export async function checklistPublication(sourceBytes) {
     });
   }
 
-  async function verify({ hit, proof, source, archive, authority }) {
+  async function verify({ hit, proof, source, archive, authority, openArchive }) {
     const { objects, blobs } = unpack(archive);
     function archived(id) {
       const file = objects.get(id);
@@ -140,12 +141,15 @@ export async function checklistPublication(sourceBytes) {
       const demo = capture.object;
       const manifest = releaseManifest({ record: hit.record, artifact: hit.artifact, source, demos: [demo.id] });
       for (const object of [demo, manifest]) files.set(object.id, object);
-      const signed = await signNamespaceAction(actor.privateKey, {
-        schema: "id.namespace.action/v1", namespace, era: primary.proof.id, owner: publisher,
-        actor: publisher, grant: null, at: Date.now(), nonce: crypto.randomUUID(),
-        operation: "publish", path: name, version: "1", target: manifest.id,
-      });
-      const binding = await delegates.commit(signed);
+      async function bind(version, target) {
+        const signed = await signNamespaceAction(actor.privateKey, {
+          schema: "id.namespace.action/v1", namespace, era: primary.proof.id, owner: publisher,
+          actor: publisher, grant: null, at: Date.now(), nonce: crypto.randomUUID(),
+          operation: "publish", path: name, version, target,
+        });
+        return delegates.commit(signed);
+      }
+      const binding = await bind("1", manifest.id);
       const query = { namespace, name, version: "1.0.0" };
       const damaged = hit.signature.slice();
       damaged[0] ^= 1;
@@ -200,6 +204,33 @@ export async function checklistPublication(sourceBytes) {
         /release-unavailable/);
       assert.equal(workers, 8);
       console.log("Withdrawn Checklist", { workers, outcome: receipts.at(-1).receipt.outcome });
+
+      // A fresh connection must earn its own authorization. Restoring the
+      // same package never revives the local player or its old rehearsal.
+      function hide(hidden) {
+        db.transactionSync(() => catalog.write({ id: publisher, admin: true }, { op: "hide", id: app, hidden }));
+      }
+      hide(false);
+      assert.ok(!release.current() && rehearsal.signal.aborted);
+      await verifyCompiledConnection({
+        db, catalog, home: host.home, authority, app, publisher, query, source, sourceBytes, openArchive,
+        artifact: hit.artifact, build: hit.build, buildSha256, actions, expected: played.results,
+        demo: demo.id, summary: capture.summary, pin: { binding: binding.id, target: manifest.id },
+        publication: id => files.get(id), hide,
+        async advance() {
+          const next = await captureDemo(hit, host, { seed: "14", actions: [
+            { op: "input", participant: 1, text: "add next Bread" },
+            { op: "touch", participant: 1, text: "check next" },
+          ] });
+          const changed = releaseManifest({ record: hit.record, artifact: hit.artifact,
+            source, demos: [next.object.id] });
+          for (const row of [next.object, changed]) files.set(row.id, row);
+          const latest = await bind("2", changed.id);
+          return { binding: latest.id, target: changed.id, demo: next.object.id };
+        },
+      });
+      assert.equal(workers, 11);
+      assert.equal(catalog.published(app, publisher, buildSha256), false);
     } finally {
       live.abort("disconnected");
     }

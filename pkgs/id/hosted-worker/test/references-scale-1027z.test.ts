@@ -61,8 +61,8 @@ test("enforces partition isolation and restricted-class requirements across 120 
     if (refClass === "restricted") {
       assert.throws(
         () => storeUs.createReference({ contentId, refClass, createdBy, now: T0 }),
-        (err: unknown) => err instanceof FailClosed && err.status === 403 &&
-          err.code === "restricted_class_not_authorized",
+        (err: unknown) =>
+          err instanceof FailClosed && err.status === 403 && err.code === "restricted_class_not_authorized",
       );
       assert.equal(checkAccess({ contentId, partition: restrictedUs, authorizedDbs: [storeUs] }).allowed, false);
     }

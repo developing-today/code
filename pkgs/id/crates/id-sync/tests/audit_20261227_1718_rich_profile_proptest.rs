@@ -13,8 +13,11 @@ use id_sync::rich_profile::{
 use proptest::prelude::*;
 
 fn arb_clean_id() -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')], 1..=16)
-        .prop_map(|bytes| bytes.into_iter().map(char::from).collect())
+    prop::collection::vec(
+        prop_oneof![b'a'..=b'z', b'0'..=b'9', Just(b'-'), Just(b'_')],
+        1..=16,
+    )
+    .prop_map(|bytes| bytes.into_iter().map(char::from).collect())
 }
 
 fn arb_host_label() -> impl Strategy<Value = String> {

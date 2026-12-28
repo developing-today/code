@@ -37,6 +37,8 @@ import {
   search as runCatalogSearch,
   suggest as suggestCatalog,
 } from "./search.mjs";
+import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
+import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 
 const $ = selector => document.querySelector(selector);
 $("#theme-prefs")?.addEventListener("click",async()=>{
@@ -140,8 +142,10 @@ function report(error) {
 }
 const community = new URL(location.href).searchParams.get("community") === "1";
 let accounts = false, hasCommunity = false;
-async function api(command, signal) {
-  const res = await fetch(community ? "./api?community=1" : "./api", command ? {
+async function api(command, signal, query = windowQuery) {
+  const url = community ? "./api?community=1" :
+    !command && data?.window && Object.keys(query).length ? "./api?" + new URLSearchParams(query) : "./api";
+  const res = await fetch(url, command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave" || command.op === "open",
   } : {cache:"no-store",signal});
@@ -2397,6 +2401,10 @@ if ($("#directory-tag")) {
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
+  if (data.window) {
+    visitWindow(namespace ? {mode:"publisher",publisher:namespace} : {}).catch(report);
+    return;
+  }
   publisher = namespace;
   tab = "all";
   activeMood = "";
@@ -2559,6 +2567,7 @@ function setupHome() {
                     $("#open-id"),$("#manage"),$("#publish"),social,...(data.actor.guest?[]:[$("#account")])]) {
     if(item) tray.append(item);
   }
+  tray.append(buildStoreNoticeControls());
   const footer=$("main footer");
   footer.before(tray);
   const dialog=el("dialog",null,"store-sheet");
@@ -2583,6 +2592,186 @@ function setupHome() {
   filters.addEventListener("keydown",e=>{
     if(e.key==="Escape"){filters.open=false;summary.focus()}
   });
+}
+
+const STORE_REPO_DEFAULT_LICENSE = "MIT OR Apache-2.0";
+const STORE_REPO_DEFAULT_AUTHOR = "developing.today LLC & contributors";
+const STORE_REPO_DEFAULT_COPYRIGHT = "Copyright developing.today LLC & contributors to the project.";
+const STORE_COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+const STORE_DEFAULT_COMMIT = "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2";
+let storeNoticeShown = false;
+let storeNoticesDialog = null;
+
+function syncStoreNoticeToggle() {
+  const cb = $("#hide-first-load-notice");
+  if (cb) cb.checked = isFirstLoadNoticeHidden();
+}
+
+function resolveStoreSourceCommit() {
+  for (const item of entries()) {
+    if (typeof item?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(item.sourceCommit)) {
+      return item.sourceCommit;
+    }
+  }
+  return STORE_DEFAULT_COMMIT;
+}
+
+function resolveListingProvenance(x) {
+  const license = x?.license || STORE_REPO_DEFAULT_LICENSE;
+  const licenseSource = x?.licenseSource || (x?.license ? "app-toml" : "repo-default");
+  const author = x?.author || STORE_REPO_DEFAULT_AUTHOR;
+  const copyright = x?.copyright || STORE_REPO_DEFAULT_COPYRIGHT;
+  const sourceCommit =
+    typeof x?.sourceCommit === "string" && STORE_COMMIT_SHA_RE.test(x.sourceCommit)
+      ? x.sourceCommit
+      : resolveStoreSourceCommit();
+  const sourcePath = x?.sourcePath || (x?.id ? `pkgs/id/apps/${x.id}` : "pkgs/id-explorer/store");
+  const sourceUrl =
+    x?.sourceUrl ||
+    (x?.namespace === "id"
+      ? `https://github.com/developing-today/code/tree/${sourceCommit}/${sourcePath}`
+      : null);
+  return {
+    license,
+    licenseSource,
+    author,
+    copyright,
+    sourceCommit,
+    sourcePath,
+    sourceUrl,
+    upstreamSourceUrl: x?.upstreamSourceUrl || null,
+    upstreamRevision: x?.upstreamRevision || null,
+    vendorUrl: x?.vendorUrl || null,
+    vendorRevision: x?.vendorRevision || null,
+  };
+}
+
+function renderSourceAndLicenseSection(x) {
+  const p = resolveListingProvenance(x);
+  const section = el("section", null, "source-license-info");
+  section.setAttribute("data-source-license", "");
+  section.setAttribute("aria-label", "License and source code");
+  section.append(
+    facts(
+      [
+        ["License", p.license + (p.licenseSource === "repo-default" ? " (repo default)" : "")],
+        ["Author", p.author],
+        ["Copyright", p.copyright],
+      ],
+      "license-facts",
+    ),
+  );
+  const safeUpstreamUrl = safeHttpUrl(p.upstreamSourceUrl)?.href || null;
+  const repoUrl = safeHttpUrl(p.sourceUrl)?.href || null;
+  const trueSourceUrl = safeUpstreamUrl || repoUrl;
+  const vendorUrl = safeHttpUrl(p.vendorUrl)?.href || null;
+  if (trueSourceUrl || vendorUrl) {
+    const linksBox = el("div", null, "source-links");
+    linksBox.setAttribute("data-source-links", "");
+    linksBox.style.display = "flex";
+    linksBox.style.flexDirection = "column";
+    linksBox.style.gap = "4px";
+    if (trueSourceUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "true-source");
+      row.append(document.createTextNode("True Source: "));
+      const a = link(
+        safeUpstreamUrl ? "Upstream source directory ↗" : "Source code directory ↗",
+        trueSourceUrl,
+      );
+      if (a) {
+        a.setAttribute("data-notice-link", "true-source");
+        a.setAttribute("data-commit-sha", safeUpstreamUrl ? (p.upstreamRevision || p.sourceCommit || "") : (p.sourceCommit || ""));
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    if (vendorUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "vendor-mirror");
+      row.append(document.createTextNode("Vendor Mirror: "));
+      const a = link("Vendor mirror (commit-pinned) ↗", vendorUrl);
+      if (a) {
+        a.setAttribute("data-notice-link", "vendor-mirror");
+        a.setAttribute("data-commit-sha", p.vendorRevision || "");
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    if (safeUpstreamUrl && repoUrl && repoUrl !== trueSourceUrl) {
+      const row = el("p");
+      row.setAttribute("data-link-role", "repo-integration");
+      row.append(document.createTextNode("In-repo integration: "));
+      const a = link("Repository directory ↗", repoUrl);
+      if (a) {
+        a.setAttribute("data-commit-sha", p.sourceCommit || "");
+        row.append(a);
+      }
+      linksBox.append(row);
+    }
+    section.append(linksBox);
+  }
+  return section;
+}
+
+function openStoreNoticesDialog(appListing) {
+  if (!storeNoticesDialog) {
+    storeNoticesDialog = el("dialog", null, "store-notices-dialog");
+    storeNoticesDialog.id = "store-notices-dialog";
+    storeNoticesDialog.setAttribute("aria-label", "Third-Party Credits and License Notices");
+    const closeBtn = button("Close", () => storeNoticesDialog.close());
+    const mount = el("div", null, "store-notices-mount");
+    storeNoticesDialog.append(closeBtn, mount);
+    document.body.append(storeNoticesDialog);
+  }
+  const mount = storeNoticesDialog.querySelector(".store-notices-mount");
+  const p = appListing ? resolveListingProvenance(appListing) : null;
+  const noticeOpts = appListing
+    ? {
+        appNotice: {
+          id: appListing.id,
+          title: appListing.title || appListing.id,
+          license: p.license,
+          author: p.author,
+          copyright: p.copyright,
+          sourceUrl: p.sourceUrl,
+          upstreamSourceUrl: p.upstreamSourceUrl,
+          upstreamRevision: p.upstreamRevision,
+          sourceCommit: p.sourceCommit,
+          vendorUrl: p.vendorUrl,
+          vendorRevision: p.vendorRevision,
+          licenseSource: p.licenseSource,
+        },
+      }
+    : {};
+  if (mount) {
+    mount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document, noticeOpts));
+    void loadNotices("/try/platforms/notices/")
+      .then((list) => {
+        if (mount.isConnected) {
+          mount.replaceChildren(renderNoticesDom(list, document, noticeOpts));
+        }
+      })
+      .catch(() => {});
+  }
+  if (!storeNoticesDialog.open) {
+    storeNoticesDialog.showModal?.();
+  }
+}
+
+function buildStoreNoticeControls() {
+  const wrap = el("div", null, "store-notice-controls");
+  const label = el("label", null, "notice-pref-toggle");
+  label.setAttribute("data-first-load-notice-toggle", "");
+  const cb = document.createElement("input");
+  cb.type = "checkbox";
+  cb.id = "hide-first-load-notice";
+  cb.checked = isFirstLoadNoticeHidden();
+  cb.addEventListener("change", () => setFirstLoadNoticeHidden(cb.checked));
+  label.append(cb, document.createTextNode(" Hide first-load notices"));
+  const creditsBtn = button("Credits & Licenses", () => openStoreNoticesDialog(selected()), "store-credits-btn");
+  wrap.append(label, creditsBtn);
+  return wrap;
 }
 
 function updateStoreFiltersSummary() {
@@ -3096,7 +3285,8 @@ function browse(prefer = app.snapshot()) {
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + String(x.title ?? "").replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
-  $("#all-apps").textContent = "All apps · "+entries().length;
+  $("#all-apps").textContent = data.window ? "Apps on this page" : "All apps · "+entries().length;
+  windowStatus?.();
   $("#all-apps").disabled = $("#games").disabled = false;
   if ($("#random-app")) $("#random-app").disabled = visible.length === 0;
   $("#count").hidden = visible.length === entries().length;
@@ -3109,7 +3299,8 @@ function browse(prefer = app.snapshot()) {
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
-    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
+    const caption = privateChecklist(x) ? "Private preview" :
+      x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       isOfficialPlatformListing(x) ? "Browser platform" :
       isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
       isOfficialFixtureSubsetListing(x) ? "Fixture preview" : category(x);
@@ -3260,7 +3451,32 @@ function modeGuide(x) {
   return panel;
 }
 
-function launchGuide(x) {
+// Only a separately provisioned top-level host imports the private player.
+// Nothing in the URL, listing or API response supplies a connection.
+const privateChecklistHost = document.body.hasAttribute("data-private-checklist") &&
+  window === top && !community && !hasOverride(new URL(location.href).searchParams);
+let checklistStage, selectedChecklist;
+function privateChecklist(x) {
+  return checklistStage && x.namespace !== "id" && !data.actor.guest && !x.hidden &&
+    checklistStage.reader === data.actor.id && checklistStage.matches(x);
+}
+export function attachPrivateChecklist(stage) {
+  if (!privateChecklistHost || checklistStage || !(stage.signal instanceof AbortSignal) ||
+      stage.signal.aborted) throw Error("private-store-required");
+  checklistStage = stage;
+  const detach = () => {
+    if (checklistStage !== stage) return;
+    stage.signal.removeEventListener("abort",detach);
+    checklistStage = undefined;
+    selectedChecklist?.abort();
+    if (app && data && visible) browse();
+  };
+  stage.signal.addEventListener("abort",detach,{ once:true });
+  if (app && data && visible) browse();
+  return detach;
+}
+
+function launchGuide(x, privatePreview) {
   const panel = el("section",null,"launch-guide");
   panel.setAttribute("aria-label","How to run");
   const builtIn = x.namespace==="id";
@@ -3272,6 +3488,11 @@ function launchGuide(x) {
   const cartridgeMachine = isOfficialCartridgeMachineListing(x);
   const fixturePreview = isOfficialFixtureSubsetListing(x);
   const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
+  if (privatePreview) {
+    panel.append(el("strong","Private Checklist preview","edition"),
+      el("p","Open the signed build here while connected. The downloaded file runs separately."));
+    return panel;
+  }
   const edition = !builtIn ? (launchUrl ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
@@ -3349,6 +3570,8 @@ function show() {
     b.setAttribute("aria-current",String(current));
     b.tabIndex = current ? 0 : -1;
   }
+  selectedChecklist?.abort();
+  selectedChecklist = undefined;
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -3402,6 +3625,7 @@ function show() {
     meta.append(badge);
   }
   meta.append(el("span",builtIn ? category(x) : x.kind));
+  meta.append(el("span",resolveListingProvenance(x).license,"license-badge"));
   if (compact) {
     const heading = el("div",null,"app-heading");
     heading.append(artwork(x,true),meta,title);
@@ -3487,11 +3711,12 @@ function show() {
     });
     actions.append(collection);
   }
+  const privatePreview = privateChecklist(x);
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
   if (x.filename && !x.hidden) {
     const downloads = builtIn && validLaunch && x.filename.endsWith(".wasm") ? tools : actions;
-    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch ? "" : "primary"));
+    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch || privatePreview ? "" : "primary"));
   }
   if (!builtIn && !validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
@@ -3525,10 +3750,17 @@ function show() {
     }
   }
   body.append(actions);
+  if (privatePreview) {
+    selectedChecklist = new AbortController();
+    const preview = el("div");
+    body.append(preview);
+    checklistStage.listing(preview,selectedChecklist.signal);
+  }
   const usageStrip = el("section", null, "usage-stats");
   usageStrip.setAttribute("aria-label", "Usage statistics");
   usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
   body.append(usageStrip);
+  body.append(renderSourceAndLicenseSection(x));
   const review = modeGuide(x);
   if (review) body.append(review);
   const guide = el("details",null,"game-guide");
@@ -3617,7 +3849,7 @@ function show() {
     };
     body.insertBefore(form,actions);
   }
-  if (!x.hidden && !named) body.append(launchGuide(x));
+  if (!x.hidden && !named) body.append(launchGuide(x,privatePreview));
   body.append(social);
   info.append(names);
   info.append(el("h2","Compatibility"));
@@ -3686,12 +3918,100 @@ function show() {
 }
 
 let updates, refreshing = 0;
-async function refresh(id = app.snapshot()) {
+// The private host returns an indexed window. Public and community
+// sessions continue to use their existing API and browser controls.
+let windowQuery = {}, windowBack = [], windowStatus;
+function installCatalogWindow() {
+  if (!data.window) return;
+  const bar = el("section", null, "catalog-window");
+  bar.setAttribute("aria-label","Server catalog");
+  const controls = el("form");
+  const words = el("input");
+  words.type = "search";
+  words.placeholder = "Up to six exact words";
+  words.maxLength = 128;
+  words.setAttribute("aria-label","Search all published listings");
+  const field = (label, choices) => {
+    const input = el("input"), options = el("datalist");
+    input.placeholder = label;
+    input.setAttribute("aria-label",label);
+    input.maxLength = 64;
+    input.pattern = "[a-z0-9][a-z0-9\\-]{0,63}";
+    options.id = "catalog-" + label.toLowerCase();
+    input.setAttribute("list",options.id);
+    for (const value of choices) options.append(new Option(value,value));
+    controls.append(input,options);
+    return input;
+  };
+  controls.append(words);
+  const genre = field("Genre",GENRE_CATALOG);
+  const categories = new Set(data.listings.map(x=>x.category));
+  categories.add("community");
+  const category = field("Category",[...categories].sort());
+  const search = el("button","Search server");
+  search.type = "submit";
+  controls.append(search);
+  const back = button("Previous page",()=>visitWindow(windowBack.at(-1),windowBack.slice(0,-1)));
+  const next = button("Next page",()=>visitWindow(
+    { ...windowQuery, cursor:data.window.nextCursor },[...windowBack,windowQuery].slice(-64)));
+  const reset = button("Catalog home",()=>{
+    words.value = genre.value = category.value = "";
+    return visitWindow({});
+  });
+  controls.append(back,next,reset,button("My bookmarks",()=>visitWindow({mode:"saved"})),
+    button("My publications",()=>visitWindow({mode:"publisher",publisher:data.actor.id})));
+  if (data.actor.admin) controls.append(button("Moderate releases",()=>visitWindow({mode:"moderate"})));
+  controls.onsubmit = event => {
+    event.preventDefault();
+    visitWindow({q:words.value.trim(),category:category.value,genre:genre.value}).catch(report);
+  };
+  const status = el("small");
+  status.role = "status";
+  bar.append(controls,status);
+  $(".tools").before(bar);
+  $("#search").placeholder = "Filter this page or enter id:";
+  $("#search").setAttribute("aria-label","Filter current catalog page");
+  $("#directory-title").textContent = "Apps on this page";
+  windowStatus = () => {
+    const { counts, mode, nextCursor } = data.window;
+    back.hidden = !windowBack.length;
+    next.hidden = !nextCursor;
+    if (counts) {
+      const { apps, versions, variants } = counts.atLeast;
+      const query = Object.entries(counts.query).filter(([,v])=>v).map(([k,v])=>k+"="+v).join(", ");
+      status.textContent = "This server · " + (query || "all published listings") + " · at least " +
+        apps + " published apps, " + versions + " versions, " + variants + " variants as of " +
+        counts.observedAt + ". Filters and library tabs below apply to this page.";
+    } else {
+      status.textContent = (mode === "moderate" ? "Admin view including hidden releases." : "Your visible bookmarks.") +
+        " Filters below apply to this page.";
+    }
+    if (!data.listings.length && nextCursor) status.textContent += " No matches here. Continue to the next page.";
+  };
+  windowStatus();
+}
+
+async function visitWindow(query, history = []) {
+  if (!data.window || !query) return;
+  await refresh(null,query,()=>{
+    windowBack = history;
+    publisher = query.publisher || "";
+    tab = "all";
+    activeMood = activeGenre = activeTopic = activeTag = activeMechanic = "";
+    $("#search").value = $("#platform").value = "";
+    for (const selector of ["#directory-genre","#directory-topic","#directory-tag"]) {
+      if ($(selector)) $(selector).value = "";
+    }
+    syncTaxonomyUrl();
+  });
+}
+
+async function refresh(id = app.snapshot(), query = windowQuery, onApply) {
   updates?.defer();
   const request = ++generation;
   refreshing++;
   let latest;
-  try { latest = await api(); }
+  try { latest = await api(undefined,undefined,query); }
   finally { refreshing--; }
   if (generation !== request) return;
   if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
@@ -3699,6 +4019,8 @@ async function refresh(id = app.snapshot()) {
     return;
   }
   data = latest;
+  windowQuery = query;
+  onApply?.();
   cancelSemanticSearch();
   libraryState();
   platformOptions();
@@ -3793,7 +4115,7 @@ function allowanceEditor() {
   return section;
 }
 
-function groups() {
+function groups(page = data) {
   const box = $("#form"), group = el("input"), member = el("input");
   group.id = "group"; member.id = "member";
   group.placeholder = "g-studio"; member.placeholder = "u-…";
@@ -3808,7 +4130,12 @@ function groups() {
     el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
     a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
   if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
-  for (const team of data.groups) {
+  if (page !== data) box.append(button("First grants",()=>groups()));
+  if (page.grantCursor) box.append(button("Next grants",async ()=>{
+    const result = await api({op:"publisher_grants",cursor:page.grantCursor});
+    if (box.contains(group) && $("#modal").open) groups(result);
+  }));
+  for (const team of page.groups) {
     box.append(el("h3",team.namespace));
     for (const id of team.members) {
       const who = el("small",null,"path");
@@ -3839,7 +4166,8 @@ function publish(existing) {
     $("#search").value = $("#platform").value = "";
     syncTaxonomyUrl();
     $("#modal").close();
-    await refresh(id);
+    if (data.window) await refresh(id,{id},()=>{ windowBack = []; });
+    else await refresh(id);
     $("#title")?.scrollIntoView({block:"center"});
   },existing,async (command)=>{
     const result = await api(command);
@@ -3985,6 +4313,16 @@ async function start() {
     const provider=await import("./device-id.mjs");
     if (await provider.openDeviceSession()) data=await api();
   }
+  if (data.window) {
+    const focus = ["id","namespace","name","alias"].filter(key=>params.has(key));
+    if (focus.length) windowQuery = Object.fromEntries(focus.map(key=>[key,params.get(key)]));
+    else if (params.has("publisher")) windowQuery = { mode:"publisher",publisher:params.get("publisher") };
+    if (Object.keys(windowQuery).length) {
+      try { data = await api(); }
+      catch (error) { windowQuery = {}; report(error); }
+    }
+    installCatalogWindow();
+  }
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
     if (detail?.kind!=="app") return;
@@ -4029,7 +4367,7 @@ async function start() {
     catch { $("#copy").textContent = "Clipboard unavailable"; }
   };
   $("#manage").hidden = !data.actor.admin;
-  $("#manage").onclick = groups;
+  $("#manage").onclick = ()=>groups();
   const sharedAudio = getSharedAudio();
   const audioButton = $("#audio-prefs");
   if (audioButton) {
@@ -4087,6 +4425,10 @@ async function start() {
     scope.append(community ? "Public store · Releases are visible to everyone. " : "Private store · ",swap);
   }
   setupHome();
+  if (!$("#hide-first-load-notice")) {
+    const fallbackHost = $("main footer") || document.body;
+    fallbackHost?.append(buildStoreNoticeControls());
+  }
   const showID = installIDLinks({
     listings:entries, actor:()=>data.actor,
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
@@ -4186,6 +4528,22 @@ async function start() {
   });
   platformOptions();
   browse(id ?? (accounts || publisher || data.actor.guest ? undefined : "irc"));
+  if (!storeNoticeShown) {
+    storeNoticeShown = true;
+    const cur = selected();
+    const p = resolveListingProvenance(cur);
+    showWebNoticeToast({
+      container: document.body,
+      title: cur?.title || "ID Launchpad",
+      license: p.license,
+      author: p.author,
+      copyright: p.copyright,
+      sourceUrl: safeHttpUrl(p.upstreamSourceUrl)?.href || safeHttpUrl(p.sourceUrl)?.href || undefined,
+      vendorUrl: safeHttpUrl(p.vendorUrl)?.href || undefined,
+      onHideChange: () => syncStoreNoticeToggle(),
+      onOpenNotices: () => openStoreNoticesDialog(selected()),
+    });
+  }
   if (accounts && !data.actor.guest) {
     openSameMachineApprovalListener(data.actor.id);
   }
@@ -4263,7 +4621,7 @@ async function start() {
       const revisions = catalog => catalog.listings
         .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
         .map(item=>[item.id,item.version,item.sha256,item.hidden]);
-      if (resume || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+      if (resume || data.window || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
           JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         const id = app.snapshot();
@@ -4291,7 +4649,7 @@ async function start() {
     },
   });
   if (
-    "serviceWorker" in navigator &&
+    !privateChecklistHost && "serviceWorker" in navigator &&
     /^https?:$/.test(location.protocol) &&
     !hasOverride(new URLSearchParams(location.search))
   ) {

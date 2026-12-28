@@ -87,21 +87,21 @@ report `formation_moves_in` and `danger`.
 
 ## Manifest & Transport
 
-`app.toml` declares app ID `orbit` (`name = "Orbit Arcade"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/orbit` (`mode = "adapter"`, `wasm_bundle = "web/orbit-web.wasm"`), `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+`app.toml` declares app ID `orbit` (`name = "Orbit Arcade"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/orbit` (`mode = "adapter"`, `wasm_bundle = "web/orbit-web.wasm"`), `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
 `[platforms.transport]` declares `latency_class = "interactive"`, `preferred_carriers = ["ws"]`, `degraded_carriers = ["poll"]`, and `degraded_warning = "Polling delays the next visible tick in a shared session; use a WebSocket client for pushed updates."`.
 
-`game/Game.roc` emits the empty `wants` envelope `"{}"` and includes 40 inline `expect` checks.
+`game/Game.roc:1121` emits the empty `wants` envelope `wants = |_model| "{}"` and `game/Game.roc` includes `96` inline `expect` checks.
 
 ## Hosts and Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/orbit/`:
+Run these commands from the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/orbit/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/stdio/build.sh
 ```
 
 - `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/orbit.wasm` (`--target=wasm32 --wasm-memory=8454144`).

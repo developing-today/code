@@ -99,9 +99,14 @@ reported for reproducibility investigation. Re-reading verifies every file,
 the signature, the recipe and the result before issuing a short-lived
 admission. The status provider must approve the exact result and build ID.
 
-The returned `bytes`, `record` and `signature` feed `runIsolated`. The initial
-profile requests no effects. The runtime still checks admission, pins,
-revocation, ABI and resource use. The admission's build digest identifies
+The returned `bytes`, `record` and `signature` feed `runIsolated`. Omitting
+`service.priv` preserves the original recipe and its empty permission sets
+with additional requests blocked. A trusted publisher may supply a
+[scoped declaration](launch-privileges.md). It is copied into the recipe
+before the authorization walk. Both the isolated builder and the service
+sign the declaration, so a changed request needs a fresh proof and cannot
+reuse a cached build. The named player checks agreement with the archive.
+The runtime still checks admission, pins, revocation, ABI and resource use. The admission's build digest identifies
 the signed evidence descriptor in the pack. Historical packs stay private
 when names move. Publication, named versions, demo replays and source views
 remain separate, gated work.
@@ -273,3 +278,39 @@ tests use temporary signing keys, real SQLite transactions, MessagePorts
 and worker threads. The service-Roc fixture signs the ABI vector through
 the archive verifier. The separate supervisor proof exercises the actual
 compiler.
+
+### Connect a service-compiled release
+
+On the trusted builder side, call
+[`rocReleaseArchive(source, service, publication)`](../src/roc-release-archive.mjs)
+for an existing cache entry. Supply the resulting archive to
+`serveRelease`. Reopening repeats the authorized dependency walk, exact
+recipe comparison, signature verification and approval check. A missing
+or damaged pack ends the attempt. This operation cannot start a compiler.
+A new admission has a fixed expiry for the whole connection.
+
+The publication authority provides these checks.
+
+- `allowed(reader, identity)` returns a current synchronous decision for
+  the app, publisher, build hash, artifact, build evidence and source
+  identities. The adapter repeats it after asynchronous reads and status
+  checks. The trusted host must honor changes in build eligibility.
+- `status(reader, identity, signal)` checks current execution approval.
+  `sourceAllowed` and `evidenceAllowed` apply independently using the same
+  signatures as the service policy. A reader can rehearse the approved
+  artifact without permission to see its source.
+- `read(reader, id, signal)` looks up authorized manifest and demo records.
+  The adapter projects source, evidence and Wasm from the verified pack
+  alone. Other compiler inputs, credentials, the signing key and the
+  storage adapter stay with the builder.
+
+The dedicated Fleet command
+`node test/roc-supervisor-smoke.mjs /absolute/path/to/.roc-wrapped`
+also exercises the [connected player](../test/roc-supervisor-connected.mjs)
+against the real isolated Checklist result. It signs in a separate
+temporary reader through PublisherAccounts, moves the signed name to a
+second demo manifest, then selects and replays the original pinned
+version. It compares the records and snapshot with the local run and
+withdraws the SQL publication while a new worker is running. Use the
+same disposable runner, verified toolchain and supervisor restrictions
+described above. Never supply a production credential.

@@ -134,7 +134,9 @@ update = |model, pid, ev| {
         last_participant: pid,
         last_payload: ev,
     }
-    if pid == 0 {
+    if pid != 0 and Line.parse_line(ev).command == "graphquiz" {
+        { ..base, stdio_reply: practice_reply(ev) }
+    } else if pid == 0 {
         base
     } else {
         match RocJson.decode(ev) {
@@ -223,6 +225,7 @@ stdio_update : Model, Str -> Model
 stdio_update = |model, raw_line| {
     cmd = Line.parse_line(raw_line)
     match lower_word(cmd.command) {
+        "graphquiz" => { ..model, stdio_reply: practice_reply(raw_line) }
         "" =>
             # A bare digit may not surface as a parsed command; route it
             # from the raw line while a run is live.
@@ -469,7 +472,7 @@ is_challenge_text = |model, text| {
 }
 
 challenge_help_text : Str
-challenge_help_text = "COMMANDS: note <name> <body> | get <name> | backlinks <target> | graph [export] | list | challenge/play | answer <n> or 1-4 | hint | next | quit/lab | help"
+challenge_help_text = "COMMANDS: graphquiz <round> [number or hint] | note <name> <body> | get <name> | backlinks <target> | graph [export] | list | challenge/play | answer <n> or 1-4 | hint | next | quit/lab | help"
 
 ## Goal/score/round HUD, shared by the stdio reply and the layout view.
 ## State-aware declared button row: exact command strings the parser
@@ -541,7 +544,7 @@ challenge_command = |model, text| {
         } else {
             started = {
                 ..model,
-                seed: model.seed + 1,
+                seed: (model.seed + 1) % 1000003,
                 challenge: {
                     phase: "playing",
                     round: 1,
@@ -552,7 +555,7 @@ challenge_command = |model, text| {
                     cleared: 0,
                     hint_used: Bool.False,
                     hint_penalty: 0,
-                    variant: model.seed,
+                    variant: model.seed % 4,
                     message: "CHALLENGE START: 3 lives, streaks pay bonus points. Good hunting!",
                 },
             }
@@ -983,6 +986,8 @@ layout = |model, width, _height| {
     # answer with an explanatory error, never silence.
     challenge_panel = Ui.panel("Arcade Challenge", [
         Ui.text(challenge_hud(model)),
+        Ui.text(practice_view(model)),
+        Ui.button("graphquiz", "Graph quiz"),
         Ui.button("challenge", "Challenge"),
         Ui.button("answer1", "Answer 1"),
         Ui.button("answer2", "Answer 2"),
@@ -1014,6 +1019,7 @@ layout = |model, width, _height| {
         Ui.document([Ui.page("Vault", [body, status])]),
         [
             Ui.action("save", "save_note", "Save Note"),
+            Ui.action("graphquiz", "graphquiz", "graphquiz"),
             Ui.action("challenge", "challenge", "Challenge"),
             Ui.action("answer1", "answer 1", "Answer 1"),
             Ui.action("answer2", "answer 2", "Answer 2"),
@@ -1116,10 +1122,12 @@ snapshot = |model| {
     # fields) restore as idle.
     ch = model.challenge
     hint_flag = if ch.hint_used { 1 } else { 0 }
+    # Feedback is transient and is never trusted on restore.
+    # Preserve the legacy field while writing its canonical empty value.
     challenge_json = if ch.phase == "idle" {
         ""
     } else {
-        ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_variant\":${U64.to_str(ch.variant)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_message\":${Line.json_quote(ch.message)}"
+        ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_variant\":${U64.to_str(ch.variant)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_message\":${Line.json_quote("")}"
     }
     "{\"v\":\"OBS1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_note)},\"notes\":[${notes_j}]${challenge_json}}"
 }
@@ -1711,4 +1719,103 @@ expect {
     and challenge_grade({ ..idle_challenge, phase: "finished_win", score: 1450 }) == "C"
     and challenge_grade({ ..idle_challenge, phase: "finished_lose", cleared: 3 }) == "D"
     and challenge_grade({ ..idle_challenge, phase: "finished_lose", cleared: 2 }) == "F"
+}
+
+practice_prompt : U64 -> Str
+practice_prompt = |round|
+    if round == 1 {
+        "Q1: 8 notes, each has 3 wikilinks. Total edges?"
+    } else if round == 2 {
+        "Q2: 13 notes in a ring; each links to the next 2. Edges?"
+    } else if round == 3 {
+        "Q3: 9 notes; every pair is linked once. How many pairs?"
+    } else if round == 4 {
+        "Q4: 9 notes; each links to every other note. Edges?"
+    } else if round == 5 {
+        "Q5: Hub links to 7 notes; each links to 6 others.\nTwo-hop paths starting at the hub?"
+    } else {
+        "Q6: 6 folders x 5 notes; each note has 2 in-folder links\nplus 1 hub link. Total edges?"
+    }
+
+practice_answer : U64 -> U64
+practice_answer = |round|
+    if round == 1 {
+        8 * 3
+    } else if round == 2 {
+        13 * 2
+    } else if round == 3 {
+        9 * 8 / 2
+    } else if round == 4 {
+        9 * 8
+    } else if round == 5 {
+        7 * 6
+    } else {
+        6 * 5 * 3
+    }
+
+practice_hint : U64 -> Str
+practice_hint = |round|
+    if round == 1 {
+        "notes x links per note."
+    } else if round == 2 {
+        "ring size x links per note."
+    } else if round == 3 {
+        "pairs = n*(n-1)/2."
+    } else if round == 4 {
+        "each of the 9 notes links to 8 others."
+    } else if round == 5 {
+        "first-hop count x second-hop count."
+    } else {
+        "count the notes, then links per note is 3."
+    }
+
+
+practice_reply : Str -> Str
+practice_reply = |line| {
+    parsed = Line.parse_line(line)
+    choice = Line.arg(parsed, 1) ?? ""
+    match U64.from_str(Line.arg(parsed, 0) ?? "1") {
+        Ok(q) if q >= 1 and q <= 6 and (Line.arg(parsed, 2) ?? "") == "" => {
+            prompt = "Practice ${q.to_str()}/6  ${practice_prompt(q)}"
+            if choice == "" { "${prompt}  Try graphquiz ${q.to_str()} <answer> or graphquiz ${q.to_str()} hint" }
+            else if choice == "hint" { "${prompt}  Hint: ${practice_hint(q)}" }
+            else {
+                match U64.from_str(choice) {
+                    Ok(guess) if guess == practice_answer(q) =>
+                        if q == 6 { "Practice correct! Final question. Replay with graphquiz 1" }
+                        else { "Practice correct! Next: graphquiz ${(q + 1).to_str()}" }
+                    Ok(guess) => if guess < practice_answer(q) { "${prompt}  Too low" } else { "${prompt}  Too high" }
+                    Err(_) => "Practice needs a number or hint"
+                }
+            }
+        }
+        _ => "Practice usage: graphquiz 1-6 [number or hint]"
+    }
+}
+
+practice_view : Model -> Str
+practice_view = |model|
+    if Str.starts_with(model.stdio_reply, "Practice ") { model.stdio_reply } else { "Practice: graphquiz 1-6 [number or hint]" }
+
+expect {
+    before = init(0)
+    after = update(before, 1, "graphquiz 1 hint")
+    Str.contains(view(after), "Hint:") and Str.contains(stdio_view(stdio_update(before, "graphquiz 0")), "usage")
+    and Str.contains(practice_reply("graphquiz 1 0"), "Too low")
+    and Str.contains(practice_reply("graphquiz 1 999"), "Too high")
+    and after.notes == before.notes and after.challenge == before.challenge
+}
+expect Str.contains(practice_reply("graphquiz 1 24"), "correct!")
+expect Str.contains(practice_reply("graphquiz 2 26"), "correct!")
+expect Str.contains(practice_reply("graphquiz 3 36"), "correct!")
+expect Str.contains(practice_reply("graphquiz 4 72"), "correct!")
+expect Str.contains(practice_reply("graphquiz 5 42"), "correct!")
+expect Str.contains(practice_reply("graphquiz 6 90"), "correct!")
+
+expect {
+    started = stdio_update(stdio_init(1766560007919), "challenge")
+    answered = stdio_update(started, "4")
+    saved = snapshot(answered)
+    answered.challenge.message != "" and snapshot(restore(saved)) == saved
+    and restore(saved).challenge.variant == started.challenge.variant
 }

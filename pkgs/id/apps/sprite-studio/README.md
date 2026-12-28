@@ -175,6 +175,7 @@ and the IDSP1 snapshot (older patches restore with it off and variant 0;
 a present challenge must be a reachable state — hint cap, exact loss
 budget, payout-consistent score, and a live canvas no more painted than
 the moves spent — or the whole patch is rejected).
+
 ## Related CI Schedules & Registry
 
 Nightly validation for `pkgs/id` (including the authored ID app transcript oracles

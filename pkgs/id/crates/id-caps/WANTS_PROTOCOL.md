@@ -110,40 +110,40 @@ Additional protocol constants in `id_caps::world_caps`:
 
 ### 2.2 Provider-Specific Limits (`id_caps::world_caps` and `world_caps::client`)
 
-| Provider family   | Constant                           |        Value | Meaning                                                                                       |
-| ----------------- | ---------------------------------- | -----------: | --------------------------------------------------------------------------------------------- |
-| `chat.history`    | `MAX_CHAT_HISTORY_LINES`           |         `64` | Maximum chat lines returned by one `chat.history` request                                     |
-| `schedule.*`      | `MAX_PENDING_SCHEDULES`            |         `64` | Maximum pending schedules per world                                                           |
-| `schedule.*`      | `MAX_SCHEDULE_ID_BYTES`            |         `64` | Maximum schedule id length (printable ASCII `0x20..=0x7e`)                                    |
-| `schedule.*`      | `MAX_SCHEDULE_HORIZON_DAYS`        |         `30` | Maximum schedule horizon past host clock (days)                                               |
-| `schedule.*`      | `MAX_SCHEDULE_HORIZON_MS`          | `2592000000` | Maximum schedule horizon / recurrence interval (`30 * 86_400_000` ms)                         |
-| `schedule.*`      | `MAX_SCHEDULE_FIRES_PER_WAKEUP`    |         `64` | Maximum due schedules delivered per actor wakeup                                              |
-| `schedule.*`      | `MAX_SCHEDULE_RECURRENCES`         |       `1024` | Maximum finite fire count for a recurring `schedule.at` (`2..=1024`)                          |
-| `kv.*`            | `MAX_KV_KEY_BYTES`                 |        `256` | Maximum `kv` key length (printable ASCII `0x20..=0x7e`)                                       |
-| `kv.*`            | `MAX_KV_VALUE_BYTES`               |       `8192` | Maximum serialized `kv` value size (8 KiB)                                                    |
-| `kv.*`            | `MAX_KV_ENTRIES`                   |       `1024` | Maximum `kv` entries per world                                                                |
-| `kv.*`            | `MAX_KV_TOTAL_BYTES`               |      `65536` | Maximum total `kv` bytes (keys + serialized values) per world (64 KiB)                        |
-| `blob.*`          | `MAX_BLOB_ID_BYTES`                |         `64` | Canonical lowercase-hex blob hash length (32-byte BLAKE3 / `iroh-blobs` hash)                 |
-| `blob.*`          | `MAX_BLOB_BYTES`                   |       `4096` | Maximum decoded `blob.put` content size (4 KiB)                                               |
-| `blob.*`          | `MAX_BLOB_ENCODED_BYTES`           |       `5464` | Maximum base64-encoded `blob.get` payload size (`4 * ((4096 + 2) / 3)`)                       |
-| `blob.*`          | `MAX_BLOBS`                        |        `256` | Maximum stored blobs per world                                                                |
-| `blob.*`          | `MAX_BLOB_TOTAL_BYTES`             |     `262144` | Maximum total decoded blob bytes per world (256 KiB)                                          |
-| `http.fetch`      | `MAX_HTTP_FETCH_URL_BYTES`         |       `2048` | Maximum `http.fetch` URL length (bytes)                                                       |
-| `http.fetch`      | `MAX_HTTP_FETCH_RESPONSE_BYTES`    |      `32768` | Maximum `http.fetch` response body size (32 KiB)                                              |
-| `http.fetch`      | `MAX_HTTP_FETCH_REDIRECTS`         |          `3` | Maximum redirect hops followed per `http.fetch`                                               |
-| `http.fetch`      | `MAX_HTTP_FETCH_TIMEOUT_MS`        |      `10000` | Total time budget across all hops for one `http.fetch` (ms)                                   |
-| `http.fetch`      | `MAX_HTTP_FETCH_BURST`             |         `10` | Maximum `http.fetch` attempts per world per rate window                                       |
-| `http.fetch`      | `HTTP_FETCH_RATE_WINDOW_MS`        |      `60000` | `http.fetch` rate-limit window duration (ms)                                                  |
-| `notify`          | `MAX_NOTIFY_BURST`                 |          `5` | Maximum `notify` attempts per world per rate window                                           |
-| `notify`          | `NOTIFY_RATE_WINDOW_MS`            |      `60000` | `notify` rate-limit window duration (ms)                                                      |
-| `records.read`    | `RESULT_EVENT_ENVELOPE_BYTES`      |       `1024` | Envelope bytes reserved from `MAX_EVENT_BYTES` for `records.read` results                     |
-| `records.read`    | `MAX_RECORDS_RESULT_PAGE_BYTES`    |      `64512` | Maximum `records.read` result page size (`MAX_EVENT_BYTES - RESULT_EVENT_ENVELOPE_BYTES`)     |
-| Session records   | `MAX_RECORDS_PAGE_BYTES`           |     `786432` | Maximum session-protocol / host view records page size (768 KiB; not via `result_event`)      |
-| Session records   | `MAX_SELECTED_RECORDS`             |         `64` | Maximum record IDs named in one `selected_records` request                                    |
-| Session records   | `MAX_SELECTED_RECORD_ID_BYTES`     |        `256` | Maximum UTF-8 record ID length in `selected_records` (bytes)                                  |
-| `device.info`     | `DEVICE_MANIFEST_VERSION`          |          `1` | Supported `device.info` manifest version (`manifest.v`)                                       |
-| `client.file.read`| `MAX_CLIENT_FILE_READ_BYTES`       |      `32768` | Maximum single `client.file.read` response size (32 KiB)                                      |
-| `client.notify`   | `MAX_CLIENT_NOTIFY_RESPONSE_BYTES` |       `1024` | Maximum `client.notify` acknowledgment response size (1 KiB)                                  |
+| Provider family    | Constant                           |        Value | Meaning                                                                                   |
+| ------------------ | ---------------------------------- | -----------: | ----------------------------------------------------------------------------------------- |
+| `chat.history`     | `MAX_CHAT_HISTORY_LINES`           |         `64` | Maximum chat lines returned by one `chat.history` request                                 |
+| `schedule.*`       | `MAX_PENDING_SCHEDULES`            |         `64` | Maximum pending schedules per world                                                       |
+| `schedule.*`       | `MAX_SCHEDULE_ID_BYTES`            |         `64` | Maximum schedule id length (printable ASCII `0x20..=0x7e`)                                |
+| `schedule.*`       | `MAX_SCHEDULE_HORIZON_DAYS`        |         `30` | Maximum schedule horizon past host clock (days)                                           |
+| `schedule.*`       | `MAX_SCHEDULE_HORIZON_MS`          | `2592000000` | Maximum schedule horizon / recurrence interval (`30 * 86_400_000` ms)                     |
+| `schedule.*`       | `MAX_SCHEDULE_FIRES_PER_WAKEUP`    |         `64` | Maximum due schedules delivered per actor wakeup                                          |
+| `schedule.*`       | `MAX_SCHEDULE_RECURRENCES`         |       `1024` | Maximum finite fire count for a recurring `schedule.at` (`2..=1024`)                      |
+| `kv.*`             | `MAX_KV_KEY_BYTES`                 |        `256` | Maximum `kv` key length (printable ASCII `0x20..=0x7e`)                                   |
+| `kv.*`             | `MAX_KV_VALUE_BYTES`               |       `8192` | Maximum serialized `kv` value size (8 KiB)                                                |
+| `kv.*`             | `MAX_KV_ENTRIES`                   |       `1024` | Maximum `kv` entries per world                                                            |
+| `kv.*`             | `MAX_KV_TOTAL_BYTES`               |      `65536` | Maximum total `kv` bytes (keys + serialized values) per world (64 KiB)                    |
+| `blob.*`           | `MAX_BLOB_ID_BYTES`                |         `64` | Canonical lowercase-hex blob hash length (32-byte BLAKE3 / `iroh-blobs` hash)             |
+| `blob.*`           | `MAX_BLOB_BYTES`                   |       `4096` | Maximum decoded `blob.put` content size (4 KiB)                                           |
+| `blob.*`           | `MAX_BLOB_ENCODED_BYTES`           |       `5464` | Maximum base64-encoded `blob.get` payload size (`4 * ((4096 + 2) / 3)`)                   |
+| `blob.*`           | `MAX_BLOBS`                        |        `256` | Maximum stored blobs per world                                                            |
+| `blob.*`           | `MAX_BLOB_TOTAL_BYTES`             |     `262144` | Maximum total decoded blob bytes per world (256 KiB)                                      |
+| `http.fetch`       | `MAX_HTTP_FETCH_URL_BYTES`         |       `2048` | Maximum `http.fetch` URL length (bytes)                                                   |
+| `http.fetch`       | `MAX_HTTP_FETCH_RESPONSE_BYTES`    |      `32768` | Maximum `http.fetch` response body size (32 KiB)                                          |
+| `http.fetch`       | `MAX_HTTP_FETCH_REDIRECTS`         |          `3` | Maximum redirect hops followed per `http.fetch`                                           |
+| `http.fetch`       | `MAX_HTTP_FETCH_TIMEOUT_MS`        |      `10000` | Total time budget across all hops for one `http.fetch` (ms)                               |
+| `http.fetch`       | `MAX_HTTP_FETCH_BURST`             |         `10` | Maximum `http.fetch` attempts per world per rate window                                   |
+| `http.fetch`       | `HTTP_FETCH_RATE_WINDOW_MS`        |      `60000` | `http.fetch` rate-limit window duration (ms)                                              |
+| `notify`           | `MAX_NOTIFY_BURST`                 |          `5` | Maximum `notify` attempts per world per rate window                                       |
+| `notify`           | `NOTIFY_RATE_WINDOW_MS`            |      `60000` | `notify` rate-limit window duration (ms)                                                  |
+| `records.read`     | `RESULT_EVENT_ENVELOPE_BYTES`      |       `1024` | Envelope bytes reserved from `MAX_EVENT_BYTES` for `records.read` results                 |
+| `records.read`     | `MAX_RECORDS_RESULT_PAGE_BYTES`    |      `64512` | Maximum `records.read` result page size (`MAX_EVENT_BYTES - RESULT_EVENT_ENVELOPE_BYTES`) |
+| Session records    | `MAX_RECORDS_PAGE_BYTES`           |     `786432` | Maximum session-protocol / host view records page size (768 KiB; not via `result_event`)  |
+| Session records    | `MAX_SELECTED_RECORDS`             |         `64` | Maximum record IDs named in one `selected_records` request                                |
+| Session records    | `MAX_SELECTED_RECORD_ID_BYTES`     |        `256` | Maximum UTF-8 record ID length in `selected_records` (bytes)                              |
+| `device.info`      | `DEVICE_MANIFEST_VERSION`          |          `1` | Supported `device.info` manifest version (`manifest.v`)                                   |
+| `client.file.read` | `MAX_CLIENT_FILE_READ_BYTES`       |      `32768` | Maximum single `client.file.read` response size (32 KiB)                                  |
+| `client.notify`    | `MAX_CLIENT_NOTIFY_RESPONSE_BYTES` |       `1024` | Maximum `client.notify` acknowledgment response size (1 KiB)                              |
 
 Note: the world actor (`id-worlds`) also bounds its in-memory
 `handled_requests` deduplication set at `4096` entries; when exceeded, ids not
@@ -187,16 +187,16 @@ Custom advisory reasons are constructed via `denied_with`, `unknown_with`,
 Standardized advisory `"reason"` constructors on `CapError` (`world_caps.rs`)
 plus runtime dispatch (`id-worlds` stale pre-restart refusal):
 
-| Constructor / Origin                                              | Wire `error`      | Advisory `"reason"`            |
-| ----------------------------------------------------------------- | ----------------- | ------------------------------ |
-| `CapError::device_lacks_affordance()`                             | `unknown_cap`     | `device_lacks_affordance`      |
-| `CapError::asr_unavailable()`                                     | `failed`          | `asr_unavailable`              |
-| `CapError::consent_required()`                                    | `cap_denied`      | `consent_required`             |
-| `CapError::isolation_boundary_violation()`                        | `cap_denied`      | `isolation_boundary_violation` |
-| `CapError::os_permission_denied()`                                | `cap_denied`      | `os_permission_denied`         |
-| `CapError::precision_ceiling()`                                   | `outside_ceiling` | `precision_ceiling`            |
-| `CapError::no_fix()`                                              | `failed`          | `no_fix`                       |
-| Stale pre-restart request (`id-worlds` `stale_wants_at_open`)     | `actor_denied`    | `restarted`                    |
+| Constructor / Origin                                          | Wire `error`      | Advisory `"reason"`            |
+| ------------------------------------------------------------- | ----------------- | ------------------------------ |
+| `CapError::device_lacks_affordance()`                         | `unknown_cap`     | `device_lacks_affordance`      |
+| `CapError::asr_unavailable()`                                 | `failed`          | `asr_unavailable`              |
+| `CapError::consent_required()`                                | `cap_denied`      | `consent_required`             |
+| `CapError::isolation_boundary_violation()`                    | `cap_denied`      | `isolation_boundary_violation` |
+| `CapError::os_permission_denied()`                            | `cap_denied`      | `os_permission_denied`         |
+| `CapError::precision_ceiling()`                               | `outside_ceiling` | `precision_ceiling`            |
+| `CapError::no_fix()`                                          | `failed`          | `no_fix`                       |
+| Stale pre-restart request (`id-worlds` `stale_wants_at_open`) | `actor_denied`    | `restarted`                    |
 
 Additional host-to-guest subscription events (`id_caps::world_caps`):
 
@@ -344,10 +344,10 @@ registers 2 `ProviderSide::Client` request providers under
 `PRODUCTION_CATALOG_ENTRIES` without altering the legacy host `CATALOG` view).
 Both use `RequiredScope::Join` and `DefaultCeiling::Excluded`:
 
-| Capability         | Kind    | Default ceiling | Response bound                             |
-| ------------------ | ------- | --------------- | ------------------------------------------ |
-| `client.file.read` | Request | Excluded        | `MAX_CLIENT_FILE_READ_BYTES` (`32768`)     |
-| `client.notify`    | Request | Excluded        | `MAX_CLIENT_NOTIFY_RESPONSE_BYTES` (`1024`)|
+| Capability         | Kind    | Default ceiling | Response bound                              |
+| ------------------ | ------- | --------------- | ------------------------------------------- |
+| `client.file.read` | Request | Excluded        | `MAX_CLIENT_FILE_READ_BYTES` (`32768`)      |
+| `client.notify`    | Request | Excluded        | `MAX_CLIENT_NOTIFY_RESPONSE_BYTES` (`1024`) |
 
 When the Cargo feature `test-provider` is enabled, `EXTRA_CATALOG_ENTRIES`
 appends a single test-only manifest after `CLIENT_CATALOG_ENTRIES`.
@@ -358,13 +358,13 @@ An admission lock narrows an existing world capability for one verb in one
 domain (world, parcel, or room). The host checks the verb's scope before
 checking its lock. A lock cannot grant a scope the caller does not have.
 
-| Verb | Required world scope |
-| --- | --- |
-| `enter` | `JOIN` |
-| `use` | `INPUT` |
-| `speak` | `CHAT` |
-| `build` | `BUILDER` |
-| `delegate` | `DELEGATE` |
+| Verb       | Required world scope |
+| ---------- | -------------------- |
+| `enter`    | `JOIN`               |
+| `use`      | `INPUT`              |
+| `speak`    | `CHAT`               |
+| `build`    | `BUILDER`            |
+| `delegate` | `DELEGATE`           |
 
 ### 5.1 Authoring and expression forms
 
@@ -382,23 +382,23 @@ The equivalent JSON encoding of the expression is
 `{"all-of":[{"role":"member"},{"not":{"tag":"muted"}}]}`. This is the
 serialized expression shape, not a second input format for `parse_lock_doc`.
 
-| Key | Operand |
-| --- | --- |
-| `all-of`, `any-of` | Array of expressions; an empty `all-of` passes and an empty `any-of` fails. |
-| `not` | A single expression; no descendant may be a `scope` or `lock` atom. |
-| `key`, `member` | 64 hexadecimal characters for an agent key (`facts.agent` or account `facts.keys`) or writer-set ID (`facts.members`), respectively; hex is case-insensitive. |
-| `role`, `tag` | A world-held role or tag name. |
-| `scope` | A presented scope: `join`, `chat`, `input`, `delegate`, `history`, `builder`, or `moderator`. |
-| `lock` | An object with `domain` and `verb` fields for another lock in the same world. |
-| `const` | Boolean literal. |
+| Key                | Operand                                                                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `all-of`, `any-of` | Array of expressions; an empty `all-of` passes and an empty `any-of` fails.                                                                                   |
+| `not`              | A single expression; no descendant may be a `scope` or `lock` atom.                                                                                           |
+| `key`, `member`    | 64 hexadecimal characters for an agent key (`facts.agent` or account `facts.keys`) or writer-set ID (`facts.members`), respectively; hex is case-insensitive. |
+| `role`, `tag`      | A world-held role or tag name.                                                                                                                                |
+| `scope`            | A presented scope: `join`, `chat`, `input`, `delegate`, `history`, `builder`, or `moderator`.                                                                 |
+| `lock`             | An object with `domain` and `verb` fields for another lock in the same world.                                                                                 |
+| `const`            | Boolean literal.                                                                                                                                              |
 
-| Limit | Maximum |
-| --- | ---: |
-| `MAX_LOCK_DEPTH` (atom depth is 1) | 12 |
-| `MAX_LOCK_NODES` (per expression) | 128 |
-| `MAX_INDIRECT_HOPS` (per reference path) | 4 |
-| `MAX_NAME_BYTES` (role, tag, or domain name) | 64 |
-| `MAX_LOCK_DOC_BYTES` (TOML input, before parsing) | 16384 |
+| Limit                                             | Maximum |
+| ------------------------------------------------- | ------: |
+| `MAX_LOCK_DEPTH` (atom depth is 1)                |      12 |
+| `MAX_LOCK_NODES` (per expression)                 |     128 |
+| `MAX_INDIRECT_HOPS` (per reference path)          |       4 |
+| `MAX_NAME_BYTES` (role, tag, or domain name)      |      64 |
+| `MAX_LOCK_DOC_BYTES` (TOML input, before parsing) |   16384 |
 
 New names cannot be empty, have surrounding whitespace, or contain control
 characters. Previously persisted names still use length-only validation so
@@ -406,19 +406,19 @@ a world with older journal entries can reopen.
 
 ### 5.2 Save refusals and evaluation
 
-| Stable refusal code | Meaning |
-| --- | --- |
-| `lock.parse` | Invalid TOML or lock-document schema. |
-| `lock.too_large` | Authoring document exceeds the byte limit. |
-| `lock.unknown_verb` | Unknown verb in a `[lock.<verb>]` table. |
-| `lock.too_deep` | Expression exceeds the nesting limit. |
-| `lock.too_many_nodes` | Expression exceeds the node count limit. |
-| `lock.bad_name` | Invalid role, tag, or domain name. |
-| `lock.bad_key` | Agent key or writer-set ID is not 64 hex characters. |
-| `lock.unknown_scope` | Unrecognized scope name. |
-| `lock.negated_presented_fact` | A `not` subtree contains a `scope` or `lock` atom. |
-| `lock.cycle` | Saving the lock would introduce a reference cycle. |
-| `lock.too_many_hops` | Saving the lock would exceed the indirect-hop limit. |
+| Stable refusal code           | Meaning                                              |
+| ----------------------------- | ---------------------------------------------------- |
+| `lock.parse`                  | Invalid TOML or lock-document schema.                |
+| `lock.too_large`              | Authoring document exceeds the byte limit.           |
+| `lock.unknown_verb`           | Unknown verb in a `[lock.<verb>]` table.             |
+| `lock.too_deep`               | Expression exceeds the nesting limit.                |
+| `lock.too_many_nodes`         | Expression exceeds the node count limit.             |
+| `lock.bad_name`               | Invalid role, tag, or domain name.                   |
+| `lock.bad_key`                | Agent key or writer-set ID is not 64 hex characters. |
+| `lock.unknown_scope`          | Unrecognized scope name.                             |
+| `lock.negated_presented_fact` | A `not` subtree contains a `scope` or `lock` atom.   |
+| `lock.cycle`                  | Saving the lock would introduce a reference cycle.   |
+| `lock.too_many_hops`          | Saving the lock would exceed the indirect-hop limit. |
 
 Parsing and expression validation are separate from save-time reference
 validation against other locks in the world. A missing reference is legal

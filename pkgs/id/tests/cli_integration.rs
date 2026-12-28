@@ -3442,6 +3442,13 @@ mod serve_tests {
                         Some(Ok(line)) => {
                             text.push_str(&line);
                             text.push('\n');
+                            if line.contains("\"type\":\"error\"")
+                                && line.contains("\"message\":\"join denied\"")
+                            {
+                                drop(stdin);
+                                let _ = child.wait();
+                                return Err(format!("join denied through tunnel:\n{text}"));
+                            }
                             if line.contains("count=1") {
                                 break;
                             }

@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use id_sync::federation::slices::b07_conflict_report::{
-    conflict_key, ConflictKey, ConflictReport, Digest32, ObjectId, VersionHeader, VersionRef,
-    VERSION_DOMAIN,
+    ConflictKey, ConflictReport, Digest32, ObjectId, VERSION_DOMAIN, VersionHeader, VersionRef,
+    conflict_key,
 };
 use id_sync::federation::slices::b32_ingest_gate::{EventId, IngressPath};
 use proptest::prelude::*;

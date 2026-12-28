@@ -195,6 +195,36 @@ mod tests {
         assert_eq!(store.validity_now(&rival.id).unwrap(), Validity::Forked);
     }
 
+    // Oracle: each applied single-writer membership action must change
+    // the resolved account roster, with and without intervening content.
+    #[test]
+    fn test_backlink_only_group_membership_matches_the_signed_author_chain() {
+        let (_dir, mut store) = open_temp();
+        let (admin, editor) = (key(81), key(82));
+        let create = GroupAction::Create {
+            initial_members: vec![(individual(&admin), p2panda_auth::Access::manage())],
+        };
+        let (first, bytes) = group_op(&admin, 0, None, vec![], None, &create);
+        let group = first.id;
+        store.ingest_with_body(&first.bytes, Some(&bytes), 0).unwrap();
+        let join = GroupAction::Add {
+            member: individual(&editor),
+            access: p2panda_auth::Access::write(),
+        };
+        let (add, body) = group_op(&admin, 1, Some(group), vec![], Some(group), &join);
+        store.ingest_with_body(&add.bytes, Some(&body), 0).unwrap();
+        assert!(store.event_applied(&add.id).unwrap(), "expected applied join");
+        assert!(store.roster(&group).unwrap().contains(&author(&editor)), "expected roster inclusion");
+
+        let intermediate = plain(&admin, 2, Some(add.id), vec![]);
+        store.ingest(&intermediate.bytes, 0).unwrap();
+        let remove = GroupAction::Remove { member: individual(&editor) };
+        let (cut, bytes) = group_op(&admin, 3, Some(intermediate.id), vec![], Some(group), &remove);
+        store.ingest_with_body(&cut.bytes, Some(&bytes), 0).unwrap();
+        assert!(store.event_applied(&cut.id).unwrap());
+        assert_eq!(store.roster(&group).unwrap(), vec![author(&admin)]);
+    }
+
     #[test]
     fn a_refused_group_operation_is_voided_not_forked() {
         let (_dir, mut store) = open_temp();

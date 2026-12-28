@@ -112,6 +112,16 @@ and legacy snapshots, and win→`next` / lose→`rematch` played to completion
 (including a bot loss rematching through snapshot replay).
 `test-web.mjs` runs the web build against an independent model, renderer and bot.
 
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/vector-tank/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/vector-tank/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/vector-tank/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/vector-tank/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/vector-tank/test-web.mjs
+```
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
@@ -128,3 +138,8 @@ and legacy snapshots, and win→`next` / lose→`rematch` played to completion
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: conforms to the
+  [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `game/Game.roc:950`
+  subscribes to `time.tick:200` while `m.phase == "play" and !m.paused` and
+  emits `{}` otherwise, matching `purity = "impure"` and
+  `permissions = ["time.tick"]` in `app.toml`.

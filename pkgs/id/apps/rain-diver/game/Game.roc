@@ -1202,7 +1202,9 @@ restore = |text| {
                     played = play(init(shift), RocText.text_of(List.drop_first(bytes, 4 + count)))
                     # The last tick can end a run with commands still buffered.
                     # Restoring those bytes is not a new input to a finished run.
-                    m = { ..played, pending: sanitize_cmds(queued, max_pending_bytes) }
+                    # R2 is only emitted with an empty notice. Queuing input
+                    # after a tick can have cleared its transient notice.
+                    m = { ..played, pending: sanitize_cmds(queued, max_pending_bytes), notice: "" }
                     if snapshot(m) == text { m } else { init(0) }
                 }
             }
@@ -1751,3 +1753,5 @@ expect {
     Str.contains(hint(even20), "Grate at 8: opening left of centre")
     and Str.contains(hint(odd20), "Grate at 8: opening right of centre")
 }
+
+expect snapshot(restore("R213assw.dsws")) == "R213assw.dsws"

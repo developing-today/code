@@ -15,15 +15,18 @@ import {
 
 test("beginMigration rejects invalid IDs, identical jurisdictions, and unsafe routing epochs", () => {
   assert.throws(
-    () => beginMigration({ activeJurisdiction: "us", routingEpoch: 1 }, { migrationId: "  ", targetJurisdiction: "eu" }),
+    () =>
+      beginMigration({ activeJurisdiction: "us", routingEpoch: 1 }, { migrationId: "  ", targetJurisdiction: "eu" }),
     MigrationTransitionError,
   );
   assert.throws(
-    () => beginMigration({ activeJurisdiction: "us", routingEpoch: 1 }, { migrationId: "m-1", targetJurisdiction: "us" }),
+    () =>
+      beginMigration({ activeJurisdiction: "us", routingEpoch: 1 }, { migrationId: "m-1", targetJurisdiction: "us" }),
     MigrationTransitionError,
   );
   assert.throws(
-    () => beginMigration({ activeJurisdiction: "us", routingEpoch: -1 }, { migrationId: "m-1", targetJurisdiction: "eu" }),
+    () =>
+      beginMigration({ activeJurisdiction: "us", routingEpoch: -1 }, { migrationId: "m-1", targetJurisdiction: "eu" }),
     MigrationTransitionError,
   );
   assert.throws(
@@ -37,7 +40,10 @@ test("beginMigration rejects invalid IDs, identical jurisdictions, and unsafe ro
 });
 
 test("applyMigrationEvents walks full lifecycle with allowedMigrationEvents and toDirectoryRoute", () => {
-  const initial = beginMigration({ activeJurisdiction: "us", routingEpoch: 4 }, { migrationId: "mig-42", targetJurisdiction: "eu" });
+  const initial = beginMigration(
+    { activeJurisdiction: "us", routingEpoch: 4 },
+    { migrationId: "mig-42", targetJurisdiction: "eu" },
+  );
   assert.deepEqual(allowedMigrationEvents(initial), ["freeze-acknowledged", "abort"]);
   assert.deepEqual(toDirectoryRoute(initial), { activeJurisdiction: "us", routingEpoch: 5 });
 

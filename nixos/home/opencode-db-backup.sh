@@ -19,11 +19,12 @@
 # (content-defined chunking + dedup across days, the
 # laptop-state-backup.sh pattern) to one restic repository per backend:
 #   local  ~/backups/restic/opencode-db
-#   R2     s3:<cloudflare.r2-endpoint>/supabase-backups/restic-opencode-db
-#   Drive  rclone:drive:Cloud/backups/restic-opencode-db
+#   Drive  rclone:backupdrive:R2 Migration (2026-12-21)/supabase-backups/restic-opencode-db
+# Neither the old R2 repo nor the legacy personal Drive repo is written.
 # opencode-local.db rides along when present. The regenerable tmp/ and
-# storage/ trees are out of scope (#10297). Retention per backend,
-# applied ONLY after that backend's backup and check succeed:
+# storage/ trees are out of scope (#10297). Local retention runs only
+# after backup and check succeed. Drive maintenance is separate; do
+# not prune the copied history as a side effect of the first backup.
 # keep-last 7, keep-daily 7, keep-weekly 4, keep-monthly 12 (the
 # monthly tier is Drew's 2026-11-03 retention ruling on #1258).
 # The restic password reuses the existing restic.repo-archive-password
@@ -34,10 +35,9 @@
 # marker the laptop-backups watchdog reads (#1841 coverage).
 #
 # ZSTD FAST-RESTORE LEG (code#14515, research #9094 scheme (b)):
-# after the restic legs, the staged opencode.db image is ALSO
-# published as one dated zstd -3 full copy -- locally at
+# only with OPENCODE_DB_FULL_COPY=1, the staged image is ALSO published as one dated zstd -3 full copy -- locally at
 # ~/backups/opencode-db-zstd/<date>/ and on Google Drive at
-# rclone:drive:Cloud/cold-store/db-backups/opencode/<date>/ (the
+# rclone:backupdrive:Cloud/cold-store/db-backups/opencode/<date>/ (the
 # per-DB dated layout the openclaw-backup pattern uses) -- with a
 # sha256 manifest, and the Drive copy verified by re-reading it
 # before success is recorded. Retention applies to the dated zstd
@@ -59,15 +59,16 @@
 # (nixos/home/laptop-backups.nix). Any failure exits non-zero with a
 # loud FAILED line; success ends with one OK line.
 set -euo pipefail
+umask 077
 
 DB_TAG="opencode-db-daily"
 SRC_DIR="$HOME/.local/share/opencode"
 ROOT="$HOME/backups/restic"
 STAGE="$HOME/backups/opencode-db-staging"
 LOCAL_REPO="$ROOT/opencode-db"
-R2_BUCKET="supabase-backups"
-R2_PREFIX="restic-opencode-db"
-DRIVE_REPO="rclone:drive:Cloud/backups/restic-opencode-db"
+DRIVE_REPO="rclone:backupdrive:R2 Migration (2026-12-21)/supabase-backups/restic-opencode-db"
+FULL_COPY="${OPENCODE_DB_FULL_COPY:-0}"
+STREAM_RECEIPT="${OPENCODE_DB_STREAM_RECEIPT:-0}"
 MARKER="$ROOT/.opencode-db-last-success-epoch"
 RECORD="$ROOT/.opencode-db-last-run.json"
 LOCK="$ROOT/.opencode-db-backup.lock"
@@ -80,8 +81,14 @@ fail() {
   echo "opencode-db-backup: FAILED $*" >&2
   exit 1
 }
+unset OPENCODE_RECEIPT_SCHEMA
 ZSTD_TMP=""
 trap 'rc=$?; if [ -n "$ZSTD_TMP" ]; then rm -f "$ZSTD_TMP"; fi; if [ $rc -ne 0 ]; then echo "opencode-db-backup: FAILED exit=$rc" >&2; fi' EXIT
+
+case "$STREAM_RECEIPT" in
+0 | 1) ;;
+*) fail "OPENCODE_DB_STREAM_RECEIPT must be 0 or 1" ;;
+esac
 
 mkdir -p "$ROOT"
 
@@ -117,7 +124,11 @@ resolve_tool() { # $1 name; prints path or fails
 RESTIC="$(resolve_tool restic)"
 BWS="$(resolve_tool bws)"
 SQLITE="$(resolve_tool sqlite3)"
-ZSTD="$(resolve_tool zstd)"
+case "$FULL_COPY" in
+0) ;;
+1) ZSTD="$(resolve_tool zstd)" ;;
+*) fail "OPENCODE_DB_FULL_COPY must be 0 or 1" ;;
+esac
 if ! command -v rclone >/dev/null 2>&1; then
   RCLONE_BIN="$(resolve_tool rclone)"
   mkdir -p "$ROOT/.bin"
@@ -140,11 +151,70 @@ for db in "${DBS[@]}"; do
   log "snapshot start: $db"
   "$SQLITE" "$SRC_DIR/$db" "VACUUM INTO '$STAGE/$db';" ||
     fail "sqlite VACUUM INTO snapshot failed for $db"
-  verdict="$("$SQLITE" "$STAGE/$db" "PRAGMA integrity_check;" | head -1)"
-  [ "$verdict" = "ok" ] || fail "integrity_check on staged $db returned: $verdict"
+  verdict="$("$SQLITE" "$STAGE/$db" "PRAGMA integrity_check;" 2>/dev/null)" ||
+    fail "integrity_check could not read staged $db"
+  [ "$verdict" = "ok" ] || fail "integrity_check failed for staged $db"
   SNAPSHOTS+=("$STAGE/$db")
   log "snapshot ok: $db ($(du -h "$STAGE/$db" | cut -f1))"
 done
+
+# Opt-in producer proof: after SQLite checks, hash the private, immutable-to-
+# this job staging files exactly as Restic will read them. Both the receipt
+# and files become visible only in the same committed Restic snapshot.
+if [ "$STREAM_RECEIPT" = 1 ]; then
+  [ "${#DBS[@]}" -eq 2 ] || fail "stream receipt requires both OpenCode databases"
+  RECEIPT_FILE="$STAGE/opencode-sqlite-receipt.json"
+  python3 - "$RECEIPT_FILE" "${SNAPSHOTS[@]}" <<'PYEOF' ||
+import datetime as dt
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+path = Path(sys.argv[1])
+files = {}
+for source in map(Path, sys.argv[2:]):
+    with source.open("rb") as handle:
+        before = os.fstat(handle.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size < 512:
+            # Deliberately do not print source paths or database contents.
+            raise SystemExit("checked database staging file is invalid")
+        digest = hashlib.sha256()
+        length = 0
+        while block := handle.read(1024 * 1024):
+            digest.update(block)
+            length += len(block)
+        after = os.fstat(handle.fileno())
+    current = source.stat(follow_symlinks=False)
+    fields = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+    if length != before.st_size or any(
+        getattr(before, name) != getattr(value, name)
+        for name in fields for value in (after, current)
+    ):
+        raise SystemExit("checked database staging file changed during receipt generation")
+    files[source.name] = {
+        "bytes": length, "sha256": digest.hexdigest(), "sqlite_integrity": "ok",
+    }
+
+if set(files) != {"opencode.db", "opencode-local.db"}:
+    raise SystemExit("receipt must cover both expected databases")
+receipt = {
+    "schema": "opencode.sqlite-checked-snapshot.v1",
+    "checked_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
+    "files": files,
+}
+temporary = path.with_name(".opencode-sqlite-receipt.tmp")
+with temporary.open("x", encoding="utf-8") as out:
+    json.dump(receipt, out, sort_keys=True, separators=(",", ":"))
+    out.write("\n")
+temporary.replace(path)
+PYEOF
+    fail "could not prepare checked OpenCode stream receipt"
+  SNAPSHOTS+=("$RECEIPT_FILE")
+  export OPENCODE_RECEIPT_SCHEMA=opencode.sqlite-checked-snapshot.v1
+fi
 
 # --- credentials from Bitwarden (names only in code/logs) ---
 if [ -z "${BWS_ACCESS_TOKEN:-}" ] && [ -f "$HOME/.config/bws/access-token" ]; then
@@ -162,14 +232,6 @@ for s in json.load(sys.stdin):
 RESTIC_PASSWORD="$(bws_get restic.repo-archive-password)"
 [ -n "$RESTIC_PASSWORD" ] || fail "restic.repo-archive-password missing in Bitwarden"
 export RESTIC_PASSWORD
-AWS_ACCESS_KEY_ID="$(bws_get cloudflare.r2-backups-access-key-id)"
-AWS_SECRET_ACCESS_KEY="$(bws_get cloudflare.r2-backups-secret-access-key)"
-R2_ENDPOINT="$(bws_get cloudflare.r2-endpoint)"
-[ -n "$AWS_ACCESS_KEY_ID" ] && [ -n "$AWS_SECRET_ACCESS_KEY" ] && [ -n "$R2_ENDPOINT" ] ||
-  fail "R2 credentials incomplete in Bitwarden"
-export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_EC2_METADATA_DISABLED=true
-R2_REPO="s3:${R2_ENDPOINT}/${R2_BUCKET}/${R2_PREFIX}"
-
 init_if_needed() { # $1 repo
   if ! "$RESTIC" -r "$1" cat config >/dev/null 2>&1; then
     log "initializing restic repository $1"
@@ -179,7 +241,14 @@ init_if_needed() { # $1 repo
 
 backup_backend() { # $1 label, $2 repo
   local label="$1" repo="$2" out added check_out check_rc
-  init_if_needed "$repo"
+  if [ "$label" = "local" ]; then
+    init_if_needed "$repo"
+  else
+    # Unavailable, incomplete, wrong password, or missing are NOT
+    # permission to create a new repository in the historical copy.
+    "$RESTIC" --no-lock -r "$repo" cat config >/dev/null 2>&1 ||
+      fail "existing backup Drive repository is not readable; will not initialize"
+  fi
   log "backup start: $label ($repo)"
   out="$("$RESTIC" -r "$repo" backup "${SNAPSHOTS[@]}" --tag "$DB_TAG" 2>&1)" ||
     {
@@ -191,7 +260,7 @@ backup_backend() { # $1 label, $2 repo
   log "backup done: $label — $added"
   # Capture the check output instead of discarding it (code#19725):
   # a failed check used to leave no trace of its cause in the journal,
-  # so a transient R2/S3 read failure was indistinguishable from
+  # so a transient offsite read failure was indistinguishable from
   # repository/index/pack integrity damage. restic check prints its
   # verdict (and never credentials) to stderr; on failure that output
   # goes to the journal verbatim with the exit status, and the run
@@ -202,11 +271,12 @@ backup_backend() { # $1 label, $2 repo
     fail "restic check failed for $label (exit $check_rc; check output above)"
   fi
   log "check ok: $label"
-  # retention only ever runs after a successful, verified backup
-  "$RESTIC" -r "$repo" forget --tag "$DB_TAG" \
-    --keep-last 7 --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune >/dev/null 2>&1 ||
-    fail "restic forget/prune failed for $label"
-  log "retention applied: $label (keep-last 7, keep-daily 7, keep-weekly 4, keep-monthly 12)"
+  if [ "$label" = "local" ]; then
+    "$RESTIC" -r "$repo" forget --tag "$DB_TAG" \
+      --keep-last 7 --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune >/dev/null 2>&1 ||
+      fail "restic forget/prune failed for $label"
+    log "retention applied: $label (keep-last 7, keep-daily 7, keep-weekly 4, keep-monthly 12)"
+  fi
 }
 
 # --- zstd fast-restore leg (code#14515) -------------------------------------
@@ -267,12 +337,12 @@ zstd_retention_drive() {
   # A failed listing fails the run (the openclaw-backup #1035
   # lesson): an unreachable Drive must not read as an empty remote
   # with nothing to prune while the run reports success.
-  listing="$(rclone lsf --dirs-only "drive:$ZSTD_DRIVE_DIR/")" ||
+  listing="$(rclone lsf --dirs-only "backupdrive:$ZSTD_DRIVE_DIR/")" ||
     fail "zstd retention: Drive listing failed"
   prune="$(zstd_retention_prune "$RUN_DATE" "$(printf '%s' "$listing" | tr '\n' ' ')")"
   while IFS= read -r day; do
     [ -n "$day" ] || continue
-    rclone purge "drive:$ZSTD_DRIVE_DIR/$day" ||
+    rclone purge "backupdrive:$ZSTD_DRIVE_DIR/$day" ||
       fail "zstd retention: Drive prune failed for $day"
     log "zstd retention: pruned Drive $day"
   done <<<"$prune"
@@ -282,7 +352,7 @@ zstd_leg() {
   local src="$STAGE/opencode.db"
   local artifact="opencode-db-$RUN_DATE.db.zst"
   local outdir="$ZSTD_ROOT/$RUN_DATE"
-  local drive_dir="drive:$ZSTD_DRIVE_DIR/$RUN_DATE"
+  local drive_dir="backupdrive:$ZSTD_DRIVE_DIR/$RUN_DATE"
   local src_sha src_bytes zst_sha zst_bytes dec_sha got
   mkdir -p "$outdir"
   src_sha="$(sha256sum "$src" | cut -d' ' -f1)"
@@ -343,7 +413,6 @@ PYEOF
 }
 
 backup_backend "local" "$LOCAL_REPO"
-backup_backend "r2" "$R2_REPO"
 backup_backend "drive" "$DRIVE_REPO"
 
 # The restic success marker is written as soon as the restic legs
@@ -352,7 +421,9 @@ backup_backend "drive" "$DRIVE_REPO"
 # written at its end, keeps the reverse true).
 date +%s >"$MARKER"
 
-zstd_leg
+if [ "$FULL_COPY" = 1 ]; then
+  zstd_leg
+fi
 
 # --- completion evidence: run record (the watchdog reads the markers) ---
 python3 - "$RECORD" "${DBS[@]}" <<'PYEOF'
@@ -372,9 +443,12 @@ record = {
     "result": "complete",
     "databases": dbs,
     "snapshot_bytes": sizes,
-    "backends": ["local", "r2", "drive"],
+    "backends": ["local", "backupdrive"],
     "tag": "opencode-db-daily",
 }
+receipt_schema = os.environ.get("OPENCODE_RECEIPT_SCHEMA")
+if receipt_schema:
+    record["stream_receipt_schema"] = receipt_schema
 zstd_file = os.environ.get("ZSTD_FILE")
 if zstd_file:
     record["zstd"] = {
@@ -382,11 +456,11 @@ if zstd_file:
         "file": zstd_file,
         "bytes": int(os.environ.get("ZSTD_BYTES", "0")),
         "sha256": os.environ.get("ZSTD_SHA256", ""),
-        "drive_dir": "Cloud/cold-store/db-backups/opencode/"
+        "drive_dir": "backupdrive:Cloud/cold-store/db-backups/opencode/"
         + os.environ.get("ZSTD_DATE", ""),
     }
 with open(record_path, "w") as fh:
     json.dump(record, fh, indent=1)
 PYEOF
 rm -rf "$STAGE"
-log "OK opencode session DB backed up to local + R2 + Drive (restic dedup) + zstd fast-restore leg ($ZSTD_FILE); record $RECORD"
+log "OK opencode session DB backed up to local + backup Drive (restic dedup)${ZSTD_FILE:+ + zstd fast-restore leg ($ZSTD_FILE)}; record $RECORD"
