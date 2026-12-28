@@ -129,7 +129,7 @@ proptest! {
         prop_assert_eq!(&forwarded_id, &expected_id);
         prop_assert_eq!(forwarded.hops.len(), 1);
         prop_assert_eq!(&forwarded.hops[0].relay, &gate.relay_id());
-        prop_assert_eq!(forwarded.hops[0].previous_hop, None);
+        prop_assert_eq!(&forwarded.hops[0].previous_hop, &None);
         prop_assert_eq!(forwarded.hops[0].received_at, received_at);
         prop_assert!(forwarded.verify_envelope().is_ok());
         prop_assert!(check_hop_chain(&expected_id, &forwarded.hops, gate.max_hops()).is_ok());
@@ -328,7 +328,7 @@ proptest! {
         prop_assert!(matches!(
             blocked,
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized after revocation");
         prop_assert_eq!(gate.dedupe_len(), len_before);
     }
 }
