@@ -149,24 +149,23 @@ async function candidateFor(ctx, misses, candidate) {
   covered.sort((a, b) => a - b);
   const inputs = { bundleBytes: file.size, wasteBytes, covered, edgeHot };
   if (edgeBandwidth !== undefined) inputs.edgeBandwidth = edgeBandwidth;
-  return { bundle, inputs, edge: candidate.edge,
+  return { bundle, inputs, get edge() { return candidate.edge; },
     load: () => candidate.load ? candidate.load(hash, ctx.signal) : candidate.bytes };
 }
 
 // Consult only a host-supplied public edge cache. A miss can fall back
 // to the pinned origin. A corrupt entry cannot fall back or be counted.
-async function readEdge(ctx, candidate, rows) {
-  const { cache, key } = candidate.edge;
+async function readEdge(ctx, { cache, key }, size, rows) {
   const response = await cache.match(key);
-  for (const row of rows) check(await ctx.permit(row) === "public", "forbidden");
-  if (response === undefined) return;
-  check(response.status === 200 && response.body && !response.redirected &&
-    !response.headers.has("content-encoding"), "unavailable");
-  const bytes = new Uint8Array(candidate.inputs.bundleBytes);
-  const reader = response.body.getReader();
-  const cancel = () => reader.cancel().catch(() => {});
+  const reader = response?.body?.getReader();
+  const cancel = () => reader?.cancel().catch(() => {});
   ctx.signal?.addEventListener("abort", cancel, { once: true });
   try {
+    for (const row of rows) check(await ctx.permit(row) === "public", "forbidden");
+    if (response === undefined) return;
+    check(response?.status === 200 && reader && !response.redirected &&
+      !response.headers.has("content-encoding"), "unavailable");
+    const bytes = new Uint8Array(size);
     let at = 0;
     for (;;) {
       ctx.signal?.throwIfAborted();
@@ -263,8 +262,9 @@ async function bundled(ctx, host, misses, candidate, decision) {
     // A cost prediction cannot establish an actual cache hit. The private
     // edge adapter looks up the pinned container only on the selected path.
     let bytes;
-    if (candidate.edge) {
-      bytes = await readEdge(ctx, candidate, rows);
+    const { edge } = candidate;
+    if (edge) {
+      bytes = await readEdge(ctx, edge, candidate.inputs.bundleBytes, rows);
       ctx.edgeHit = bytes !== undefined;
     }
     if (bytes === undefined) bytes = await candidate.load();

@@ -538,7 +538,7 @@ export async function loadBatch(options) {
     }
     for (const reader of readers) await reader.finish();
     const items = requests.map(request => results.get(request.id));
-    if (items.every(row => row.status === "ok"))
+    if (networkTrials.length && items.every(row => row.status === "ok"))
       for (const trial of networkTrials) if (!signal?.aborted) await trial.report();
     if (measure && transferMeter) {
       try {

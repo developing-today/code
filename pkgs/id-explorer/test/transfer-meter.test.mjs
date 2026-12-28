@@ -325,6 +325,7 @@ test("oracle: workerd edge lookups override both wrong predictions and persist o
   const signed = await assembleBundle({ items, authorize, signer: { ...identity, issued: 1, key: keys.privateKey } });
   const id = signed.hash.slice(-64);
   const call = await fixture(t, id), cache = await call.edge();
+  const mode = { durable: true, now: null, retentionMs: 60_000 };
   const key = "https://meter.test/private-fixture/" + id;
   let reads = 0;
   for (const edgeHot of [true, false]) {
@@ -338,7 +339,7 @@ test("oracle: workerd edge lookups override both wrong predictions and persist o
     const result = await deliverTransfer({ items, candidate, authorize, store, policy, expectedVersion: policy.version,
       inputs: { load: 0.3, parallel: 4, overheadMs: 1, bandwidth: 30000, latencyMs: 20,
         assemblyMs: 100, bundleRatio: 0.5 }, publicBundle: digest => digest === id,
-      meter: { observe: row => call("write", row, { durable: true }) } });
+      meter: { observe: row => call("write", row, mode) } });
     assert.ok(result.observed);
     assert.equal(result.decision.strategy, "reusable");
     assert.equal(result.decision.actualBytes, signed.bytes.length);
@@ -348,14 +349,14 @@ test("oracle: workerd edge lookups override both wrong predictions and persist o
     if (edgeHot) await cache.put(key, new EdgeResponse(signed.bytes,
       { headers: { "cache-control": "public, max-age=60" } }));
   }
-  const report = await call("read", { decisions: true });
+  const report = await call("read", { decisions: true }, mode);
   assert.equal(report.n, 2);
   assert.deepEqual(report.series.edge, [{ bundle: id, hits: 1, n: 2, rate: 0.5 }]);
   assert.deepEqual(report.decisions.map(row => row.inputs.edgeHot), [true, false]);
   assert.deepEqual(report.series.network, []);
   for (const decision of report.decisions) assert.equal(replayTransfer({ policy, decision }).strategy, "reusable");
   assert.doesNotMatch(JSON.stringify(report), /private-|fixture|meter.test|signature|raw-blake3/);
-  const hidden = await call("read", {}, { visible: false });
+  const hidden = await call("read", {}, { ...mode, visible: false });
   assert.deepEqual(hidden.series.edge, []);
   assert.equal(hidden.n, 2);
   assert.ok(!JSON.stringify(hidden).includes(id));
@@ -363,6 +364,7 @@ test("oracle: workerd edge lookups override both wrong predictions and persist o
 
 test("oracle: a real loopback client measures a framed batch through SQLite with no request details", async t => {
   const call = await fixture(t), authorize = () => true;
+  const mode = { durable: true, now: null, retentionMs: 60_000 };
   const bytes = new Uint8Array(32768).fill(109);
   const file = { kind: "file", format: "bytes", label: "private-note",
     hash: digest(bytes), size: bytes.length, sources: [] };
@@ -386,7 +388,7 @@ test("oracle: a real loopback client measures a framed batch through SQLite with
     send: () => fetch("http://127.0.0.1:" + server.address().port + "/private-batch"),
     networkMeter: { async observe(row) {
       sent.push(row);
-      return call("write", row, { durable: true });
+      return call("write", row, mode);
     } },
   });
   assert.equal(result.metering.bandwidthBytes, wire.length);
@@ -394,8 +396,8 @@ test("oracle: a real loopback client measures a framed batch through SQLite with
   assert.equal(sent.length, 1);
   const [{ bandwidth, latencyMs }] = sent;
   assert.ok(Number.isFinite(bandwidth) && bandwidth > 0 && Number.isFinite(latencyMs) && latencyMs >= 0);
-  const report = await call("read", {});
+  const report = await call("read", {}, mode);
   assert.deepEqual(report.series.network, [[bandwidth, latencyMs]]);
   assert.doesNotMatch(JSON.stringify([sent, report]), /private-|127\.0\.0\.1|raw-blake3/);
-  assert.equal(await call("read", {}, { permissions: [] }), "refused");
+  assert.equal(await call("read", {}, { ...mode, permissions: [] }), "refused");
 });
