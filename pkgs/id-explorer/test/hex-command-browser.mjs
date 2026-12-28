@@ -31,7 +31,7 @@ try {
     await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).history_length===1);
     await page.getByRole("button",{name:"Ar at 0,0",exact:true}).waitFor({state:"visible"});
     for (let i=0; i<6; i++) {
-      await page.getByRole("button",{name:"End turn",exact:true}).click();
+      await page.locator("#surface").getByRole("button",{name:"End turn",exact:true}).click();
       await page.waitForFunction(i=>{
         const state=JSON.parse(document.querySelector("#records").textContent);
         return i===5 ? state.app_result?.outcome==="A" : state.turn===(i%2===0?"B":"A") && state.round===1+Math.floor((i+1)/2);
