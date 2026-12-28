@@ -477,7 +477,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(pm, "Refresh").click();
     await status(pm, "Could not confirm");
     assert.equal(await pm.locator("table").count(), 0);
-    assert.equal((await pm.locator("main").innerText()).includes(proof(211)), false);
+    assert.equal((await pm.locator("main").innerText()).includes("d3".padStart(64, "0")), false);
     await send(operator, "admin:access", {});
     assert.equal(signatures.length, before);
     await Promise.all([pm.close(), id.close()]);

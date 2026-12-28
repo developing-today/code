@@ -117,7 +117,7 @@ test("workerd: signed float choices drive real pre-1.0 resolution and preserve o
 });
 
 test("oracle: fixed aggregate only for a direct metrics operator with private clearance at delivery", async t => {
-  const { send, operator, a } = await fixture(t);
+  const { send, operator, a, login } = await fixture(t);
   const command = { op: "stages", owner: operator.actor };
   const read = (extra = {}, interrupt) => send(operator, "administration", { ...command, ...extra }, interrupt);
   const access = (role, ceiling = "private") => send(operator, "admin:access", { role, ceiling });
@@ -140,9 +140,19 @@ test("oracle: fixed aggregate only for a direct metrics operator with private cl
   assert.deepEqual([report.tags.appId, report.n, report.through - report.since, report.incomplete],
     ["checklist", 3, 1000, true]);
   assert.deepEqual(report.series[0].metrics.elapsedMs, { n: 3, p50: 5, p90: null, p99: null });
-  for (const secret of [operator.actor, a.actor, proof(213), proof(214), proof(215), proof(216),
+  const pin = n => n.toString(16).padStart(64, "0");
+  assert.deepEqual([report.tags.buildSha256, report.tags.variantHash], [pin(211), pin(212)]);
+  for (const secret of [operator.actor, a.actor, pin(213), pin(214), pin(215), pin(216),
     "scopes", "spans", "traceId", "push"]) assert.equal(JSON.stringify(report).includes(secret), false);
   assert.deepEqual(await read({}, "metrics-withdraw"), denied);
   assert.deepEqual(await read({}, "metrics-revoke"), denied);
   assert.deepEqual(await read(), denied);
+  await access("metrics");
+  for (const interruption of ["metrics-expire", "metrics-sign-out"]) {
+    const device = await login(operator.keys);
+    const current = interrupt => send(device, "administration", command, interrupt);
+    assert.deepEqual(await current(), report);
+    assert.deepEqual(await current(interruption), denied);
+    assert.deepEqual(await current(), denied);
+  }
 });

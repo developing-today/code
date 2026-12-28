@@ -11,10 +11,13 @@ const proof = n => digest(Uint8Array.of(n));
 // Fixed two-partition comparison. One contributor has no cache hits and
 // neither the source identifiers nor the unselected query may be returned.
 function comparison(host, actor) {
-  const tags = { appId: "checklist", buildSha256: proof(211), variantHash: proof(212),
+  // Meter tags use bare 64-digit bindings. The account fixture's proof()
+  // returns a prefixed graph content ID and cannot identify a meter.
+  const pin = n => n.toString(16).padStart(64, "0");
+  const tags = { appId: "checklist", buildSha256: pin(211), variantHash: pin(212),
     cache: "cold", source: "fixture-base" };
-  const filter = { deployment: proof(213), instance: proof(214), query: "pull" };
-  const scopes = [proof(215), proof(216)];
+  const filter = { deployment: pin(213), instance: pin(214), query: "pull" };
+  const scopes = [pin(215), pin(216)];
   const end = 1800000000000;
   const span = (elapsedMs, patch = {}) => ({ ...filter, at: end, component: "peer", stage: "sync",
     elapsedMs, outcome: "complete", requests: 1, transferredBytes: elapsedMs * 10, cacheBytes: 1, ...patch });
@@ -23,6 +26,10 @@ function comparison(host, actor) {
       allowed: () => !i || host.stageInterrupt !== "metrics-withdraw",
       snapshot() {
         if (host.stageInterrupt === "metrics-revoke") host.role = "none";
+        if (i && host.stageInterrupt === "metrics-expire")
+          host.authority.sql("UPDATE web_sessions SET expires=? WHERE publisher=?", Date.now(), actor);
+        if (i && host.stageInterrupt === "metrics-sign-out")
+          host.authority.sql("DELETE FROM web_sessions WHERE publisher=?", actor);
         return { since: end - 2000, through: end, truncated: false, lifetimeLoss: { droppedSpans: i },
           spans: i ? [span(5, { outcome: "failed" }), span(99, { query: "push" })] :
             [span(3, { cacheHits: 2, cacheBytes: Number.MAX_SAFE_INTEGER }), span(9)] };
