@@ -88,22 +88,24 @@ fn thin_message_strategy(
             prop::collection::vec(valid_label_strategy(), 0..=4),
             prop::collection::vec(valid_label_strategy(), 0..=4),
         )
-            .prop_map(move |(epoch, seq, joined, left)| ThinMessage::PresenceDelta {
-                room_id: r3.clone(),
-                epoch,
-                seq,
-                joined,
-                left,
-                sync_state: ss_byte,
-            }),
-        (boundary_u64_strategy(), boundary_u64_strategy()).prop_map(
-            move |(epoch, head_seq)| ThinMessage::JournalHead {
+            .prop_map(
+                move |(epoch, seq, joined, left)| ThinMessage::PresenceDelta {
+                    room_id: r3.clone(),
+                    epoch,
+                    seq,
+                    joined,
+                    left,
+                    sync_state: ss_byte,
+                }
+            ),
+        (boundary_u64_strategy(), boundary_u64_strategy()).prop_map(move |(epoch, head_seq)| {
+            ThinMessage::JournalHead {
                 room_id: r4.clone(),
                 epoch,
                 head_seq,
                 sync_state: ss_byte,
             }
-        ),
+        }),
         (
             boundary_u64_strategy(),
             valid_label_strategy(),
