@@ -47,7 +47,8 @@ proptest! {
         };
 
         prop_assert_eq!(record.profile(), RecordProfile::LegacyArtifactJson);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let expected_digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), expected_digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
 
         let Ok(view) = record.derive("artifact-len/v1", |profile, orig| {
@@ -101,7 +102,8 @@ proptest! {
             return Err(TestCaseError::fail("valid CBOR envelope should verify"));
         };
         prop_assert_eq!(record.profile(), RecordProfile::SignedEnvelopeCbor);
-        prop_assert_eq!(record.digest(), blake3::hash(&bytes).as_bytes());
+        let expected_digest = blake3::hash(&bytes);
+        prop_assert_eq!(record.digest(), expected_digest.as_bytes());
         prop_assert_eq!(record.original(), bytes.as_slice());
 
         let mut tampered = bytes;
