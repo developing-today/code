@@ -14,6 +14,7 @@ globalThis.fetch = async (url, options) => {
   // graph.mjs returns 416 for any byte range against a zero-byte file.
   if (workerData.unsatisfied || (range && !workerData.blob.length))
     return new Response("unsatisfied", { status: 416, headers: { "Content-Range": "bytes */0" } });
+  if (!range && workerData.undeclared) return new Response(workerData.blob);
   if (!range || workerData.ignoreRange) return new Response(workerData.blob, { headers: {
     "Content-Length": workerData.declaredEmpty ? "0" : String(workerData.blob.length),
   } });

@@ -7,7 +7,7 @@ appeared unavailable over HTTP.
 
 For #34402, the worker asks for an entire object only when the authorized
 content ID is the exact digest of zero bytes. It checks for a successful
-200 response, a declared length of zero, no partial range or content
+200 response, a zero length when declared, no partial range or content
 encoding and no body bytes. Even when the digest is known, the host must
 establish availability and authority. Empty content, a missing object and
 a rejected read remain distinct journal outcomes.

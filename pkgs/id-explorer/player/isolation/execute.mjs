@@ -69,7 +69,9 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       const declared = response.headers.get("content-length");
       let total = 0;
       if (empty) {
-        check(declared === "0" && !response.headers.has("content-range"), "bad_range");
+        // workerd may omit Content-Length. Still require EOF before
+        // accepting any byte and reject inconsistent framing.
+        check((declared === null || declared === "0") && !response.headers.has("content-range"), "bad_range");
         if (!response.body) return new Uint8Array();
       } else {
         check(response.body, "unavailable");

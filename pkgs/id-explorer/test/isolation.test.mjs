@@ -246,6 +246,8 @@ test("empty scalar reads check existence, identity and policy over HTTP, locally
     assert.ok(scalar && live.journalRef);
     assert.equal(live.metering.bandwidthBytes, 0);
     assert.equal(live.metering.effects, 1);
+    assert.deepEqual((await run({ blob, undeclared: true })).events, live.events);
+    assert.equal((await run({ blob: encode("wrong"), undeclared: true })).reason, "bad_range");
     const local = await run({ hang: true }, { local: () => blob });
     assert.deepEqual(local.events, live.events);
     const request = { ...input, replay: live.events };
