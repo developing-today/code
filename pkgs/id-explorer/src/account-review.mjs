@@ -86,6 +86,7 @@ export function mountAccountReview(root, { app, host, signal }) {
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
     const change = { "review-recording": "recording", "set-run-controls": "runtime", "set-login-access": "admission",
+      "set-response-access": "responses",
       "curate-release": "curate", "set-profile-visibility": "profile" }[operation];
     const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
@@ -423,6 +424,19 @@ export function mountAccountReview(root, { app, host, signal }) {
               await administration();
               return hidden ? "Profile restored." : "Profile hidden.";
             }));
+        }
+        if (row.responses) {
+          const note = reason(), { blocked, prior } = row.responses;
+          area.append(element("p", blocked ? "Pleas and appeals blocked" : "Pleas and appeals permitted"),
+            labelled("Response restriction reason", note),
+            button(blocked ? "Sign response restoration" : "Sign response restriction", async () => {
+              if (!note.value.trim()) return "Give a reason for changing response access.";
+              await commit("administration", "set-response-access", {
+                id: row.id, kind: "user", blocked: !blocked, prior, reason: note.value.trim(),
+              });
+              await administration();
+              return blocked ? "Response access restored." : "Response access restricted.";
+            }, true));
         }
         const duration = select([["", "Choose duration"], ["manual", "Until manually restored"],
           ["minutes", "Set a timeout"]]);
