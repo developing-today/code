@@ -1129,7 +1129,9 @@ restore = |s|
                         candidate0
                     }
                     solo_ok = solo_raw == 0
-                        or (a == 0 and List.len(items) > 0
+                        # Undoing the first solo pair clears both stones
+                        # while retaining the solo mode and the undo cost.
+                        or (a == 0 and (List.len(items) > 0 or undos > 0)
                             and (replay.outcome != "in_progress" or turn(replay) == "X"))
                     forfeit_ok = !forfeited
                         or ((loser == "X" or loser == "O")
@@ -1421,3 +1423,9 @@ expect restore(snapshot({ ..init(0), hint_debt: 99 })) == init(0)
     and restore(snapshot({ ..init(0), hints_used: 3 })) == init(0)
     and restore(snapshot({ ..init(0), note: "Forged text" })) == init(0)
     and restore(snapshot({ ..init(0), outcome: "O", forfeited: Bool.True })) == init(0)
+
+expect {
+    saved = "{\"v\":1,\"first\":\"0\",\"second\":\"0\",\"cursor\":\"13\",\"moves\":[],\"debt\":\"1\",\"undos\":\"1\",\"attempt\":\"1\",\"solo\":\"1\"}"
+    snapshot(restore(saved)) == saved
+    and restore("{\"v\":1,\"first\":\"0\",\"second\":\"0\",\"cursor\":\"13\",\"moves\":[],\"solo\":\"1\"}") == init(0)
+}
