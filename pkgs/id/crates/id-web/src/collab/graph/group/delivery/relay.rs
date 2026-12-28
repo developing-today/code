@@ -20,7 +20,9 @@ const RECORDS: TableDefinition<'static, &'static str, &'static [u8]> =
     TableDefinition::new("encrypted_group_packets_v1");
 
 /// A host-owned database for one group document. The byte budget bounds
-/// retained wire bytes; exhaustion refuses new packets without eviction.
+/// retained wire bytes and conflicting signed headers. Exhaustion refuses
+/// new records without eviction.
+#[derive(Debug)]
 pub struct OpaqueRelay {
     db: Database,
     doc: String,
@@ -148,7 +150,7 @@ impl OpaqueRelay {
 }
 
 fn checked<'a>(delivery: &Delivery<'_>, live: Live<'_>, packet: &'a Packet) -> Result<(&'a Batch, Key)> {
-    ensure!(delivery.encrypted() && delivery.audience().members.contains_key(&live.actor), "unavailable");
+    ensure!(delivery.encrypted(), "unavailable");
     let (opening, batch) = packet.audit_at(true, live.position)?;
     Ok((batch, delivery.writer(opening, batch)?))
 }
@@ -174,6 +176,7 @@ impl SignedGroup<'_> {
         &self, live: Live<'_>, relay: &OpaqueRelay, cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<Packet> {
         self.authorized(live, cleared, |delivery, _| {
+            ensure!(delivery.encrypted() && delivery.audience().members.contains_key(&live.actor), "unavailable");
             let packet = relay.packet(live.opening, live.position)?;
             checked(&delivery, live, &packet)?;
             Ok(packet)
