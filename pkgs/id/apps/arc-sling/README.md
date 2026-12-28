@@ -193,5 +193,5 @@ All 56 authored `expect` tests pass (covering aiming bounds with at-bound feedba
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:2044-2045` returns `"{}"` (no live
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+  in `app.toml` under the host capability contract in the
+  [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).
