@@ -380,7 +380,7 @@ proptest! {
         let Ok(resumed2) = MigrationScheduler::resume(limits, &bytes2) else {
             return Err(TestCaseError::fail("second resume failed"));
         };
-        prop_assert_eq!(resumed2, resumed1);
+        prop_assert_eq!(&resumed2, &resumed1);
         let Ok(bytes3) = resumed2.checkpoint() else {
             return Err(TestCaseError::fail("third checkpoint encoding failed"));
         };
