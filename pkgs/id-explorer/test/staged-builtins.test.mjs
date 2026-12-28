@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { publishReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
+import { stageClosure } from "../src/public-closure.mjs";
+import { publishReviewedCatalog, verifyReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
 import { stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
 import { builtInPublications } from "../src/builtin-publications.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
@@ -338,7 +339,7 @@ test("a thin entry point cannot substitute for the reviewed source tree", async 
   await assert.rejects(publish(inputs), /builtin-inputs/);
 });
 
-test("Notes Wall requires matching independent metadata, module and complete build inputs before append", async t => {
+async function notesWall(t) {
   const id = "notes-wall", base = "examples/tutorials/" + id, web = "examples/roc-web-wasm";
   const source = new TextEncoder().encode(
     'app [program] { pf: platform "../../../roc-web-wasm/platform.roc", core: "../core/main.roc" }');
@@ -372,6 +373,11 @@ test("Notes Wall requires matching independent metadata, module and complete bui
   await mkdir(join(directory, "apps"), { recursive: true });
   await writeFile(join(directory, "apps/notes-wall-web.wasm"), f.wasm.bytes);
   await writeFile(join(directory, "catalog.json"), catalog);
+  return { f, directory, root, base, put, output, manifest, provenance, original, slot, entry, catalog };
+}
+
+test("Notes Wall requires matching independent metadata, module and complete build inputs before append", async t => {
+  const { f, directory, root, base, put, output, manifest, provenance, original, slot, entry, catalog } = await notesWall(t);
   const publish = (row = entry) => publishReviewedCatalog(directory, { revision, catalogSha256: sha(catalog),
     authorized: () => true, reviews: [slot], rebuild: { root, registry: [{ id: "relay", service: true }, row] } });
   for (const change of [{ permissions: ["graph"] }, { sourceCommit: "b".repeat(40) },
@@ -397,4 +403,69 @@ test("Notes Wall requires matching independent metadata, module and complete bui
   t.after(receipt.disconnect);
   assert.ok(receipt.current());
   assert.equal(receipt.entries[0].source, f.source.id);
+});
+
+test("read-only audit requires approved rebuilt inputs and retained evidence without publishing", async t => {
+  const { f, directory, root, put, output, slot, entry, catalog } = await notesWall(t);
+  await put(output, f.wasm.bytes);
+  // Set up a real, independently retained closure but do not promote it.
+  const proof = await stageClosure(f.first, f.host);
+  const selection = { ...slot.selection, evidence: proof.id };
+  const workers = f.status.workers, transfers = f.transfers.length;
+  const archived = f.bucket.data.size;
+  const forbid = () => assert.fail("audit attempted a write or peer transfer");
+  f.bucket.put = forbid;
+  const { actor, scope } = f.host.signer;
+  const host = { ...f.host, signer: { actor, scope }, obtain: forbid };
+  const review = { ...slot, host, selection, storage: undefined, current: (pin, inputs) =>
+    pin.evidence === proof.id && slot.current(pin, inputs) };
+  const options = { revision, catalogSha256: sha(catalog), rebuild: { root, registry: [entry] },
+    reviews: [review], authorized: pin => pin.revision === revision && pin.catalogSha256 === sha(catalog) };
+  const audit = (changes = {}) => verifyReviewedCatalog(directory, { ...options, ...changes });
+  const result = await audit();
+  assert.ok(Object.isFrozen(result));
+  assert.deepEqual(result, { revision, catalogSha256: sha(catalog), verifiedSlots: 1 });
+
+  await assert.rejects(audit({ reviews: [] }), /builtin-catalog/);
+  await assert.rejects(audit({ rebuild: undefined }), /builtin-rebuild/);
+  await assert.rejects(audit({ authorized: async () => true }), /builtin-catalog/);
+  await assert.rejects(audit({ reviews: [{ ...review, current: async () => true }] }), /builtin-gate/);
+  await assert.rejects(audit({ reviews: [slot] }), /builtin-gate/);
+  await assert.rejects(audit({ reviews: [{ ...review,
+    selection: { ...selection, app: "wrong" } }] }), /builtin-source|builtin-release/);
+  await assert.rejects(audit({ reviews: [{ ...review,
+    selection: { ...selection, scope: f.source.id } }] }), /builtin-release/);
+  await assert.rejects(audit({ reviews: [{ ...review, host: { ...host,
+    plan: () => ({ ...f.plan, purpose: "rank" }) } }] }), /builtin-release/);
+  await assert.rejects(audit({ signal: AbortSignal.abort() }), { name: "AbortError" });
+  await put(output, "wrong independent build");
+  await assert.rejects(audit(), /builtin-source/);
+  await put(output, f.wasm.bytes);
+  const staged = join(directory, "apps/notes-wall-web.wasm");
+  const bad = new Uint8Array(f.wasm.bytes);
+  bad[0] ^= 1;
+  await writeFile(staged, bad);
+  await assert.rejects(audit(), /builtin-artifact/);
+  await writeFile(staged, f.wasm.bytes);
+
+  const intercept = (read, current = review.current) => audit({ reviews: [{ ...review, current,
+    host: { ...host, verifier: { scope, read } } }] });
+  await assert.rejects(intercept((id, opts) =>
+    id === f.platform.id ? null : host.verifier.read(id, opts)), /closure-unavailable/);
+  let active = true;
+  await assert.rejects(intercept(async (id, opts) => {
+    const item = await host.verifier.read(id, opts);
+    if (id === f.source.id) active = false;
+    return item;
+  }, () => active), /builtin-gate/);
+  assert.equal(active, false);
+  await assert.rejects(intercept(async (id, opts) => {
+    const item = await host.verifier.read(id, opts);
+    if (id === f.platform.id) await writeFile(join(directory, "catalog.json"), catalog + "\n");
+    return item;
+  }), /builtin-catalog/);
+  assert.equal(f.transfers.length, transfers);
+  assert.equal(f.bucket.data.size, archived);
+  assert.equal(f.status.workers, workers);
+  await assert.rejects(f.index.latest(f.query, f.host), /builtin-unknown/);
 });
