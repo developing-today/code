@@ -48,7 +48,11 @@
 [data-account-ui] :is([hidden], .review-detail:empty) {
   display: none;
 }
-[data-account-ui] :is(time, .byline) {
+[data-account-ui] .byline {
+  font-weight: 700;
+  color: var(--ink);
+}
+[data-account-ui] time {
   font-size: 0.9rem;
   color: var(--muted);
 }

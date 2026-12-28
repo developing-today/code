@@ -161,9 +161,10 @@ export function mountAccountReview(root, { app, host, signal }) {
       });
       detail.append(reveal, contact);
     }
-    const latest = new Map();
+    const latest = new Map(), decisions = new Map();
     if (!held) await pages("history", row.id, item => {
       latest.set(item.signed.event.data.item, item);
+      decisions.set(item.id, item);
       return false;
     });
     const target = select(targets.map((entry, i) => [String(i), entry.scope + " · " + entry.id.slice(-12)]));
@@ -204,9 +205,11 @@ export function mountAccountReview(root, { app, host, signal }) {
         return "Decision recorded.";
       });
     });
-    const notices = new Map();
-    if (!held) await pages("notices", null, entry => {
-      notices.set(entry.decision, entry);
+    // A later ruling never cancels an unsent notice for an earlier
+    // suspension. Keep every pending decision for this filing reachable.
+    const notices = [];
+    if (decisions.size) await pages("notices", null, entry => {
+      if (decisions.has(entry.decision)) notices.push(entry);
       return false;
     });
     function selected() {
@@ -215,14 +218,24 @@ export function mountAccountReview(root, { app, host, signal }) {
       exact.textContent = [targets[index].id, targets[index].namespace].filter(Boolean).join(" · ");
       outbox.replaceChildren();
       if (current) outbox.append(element("p", "Latest decision · " + current.signed.event.data.state));
-      const notice = notices.get(current?.id);
-      if (notice) outbox.append(button("Send owner notice", async () => {
-        await commit("review", "review-takedown", {
-          action: "send", decision: notice.decision, prior: notice.prior, details: {},
-        });
-        await review(item);
-        return "Notice delivered to the owner’s private inbox.";
-      }));
+      for (const notice of notices) {
+        const decision = decisions.get(notice.decision);
+        if (decision.signed.event.data.item !== index) continue;
+        const grant = decision.signed.event.operation === "grant-takedown";
+        const when = new Date(notice.due).toLocaleString();
+        const pending = element("article");
+        pending.append(element("h3", grant ? "Grant notice" : "Suspension notice"),
+          element("p", notice.rationale + " · Due " + when),
+          element("p", "Owner · " + notice.owner, "hash"),
+          button("Send owner notice", async () => {
+            await commit("review", "review-takedown", {
+              action: "send", decision: notice.decision, prior: notice.prior, details: {},
+            });
+            await review(item);
+            return "Notice delivered to the owner’s private inbox.";
+          }));
+        outbox.append(pending);
+      }
     }
     selected();
     target.addEventListener("change", selected);

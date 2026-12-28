@@ -23,7 +23,11 @@ const app = `
     sign: event => window.signEvent(event),
     submit: (path, packet) => window.sendForm(path, packet),
     resolveClaim: (actor, claim) => window.resolveClaim(actor, claim),
-    call: (op, data) => window.catalog(op, data),
+    call: async (op, data) => {
+      const result = await window.catalog(op, data);
+      if (op === "contact") window.contactReturned = true;
+      return result;
+    },
     open: item => window.openRecord(item),
   };
   const { pathname, hostname } = location;
@@ -287,7 +291,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await status(pm, "Contact hidden.");
     assert.equal(await pm.locator(".contact").innerText(), "");
     assert.equal((await send(operator, "contact-counts")).reads, 1);
-    await pm.getByRole("combobox", { name: "Decision", exact: true }).selectOption("grant");
+    await pm.getByRole("combobox", { name: "Decision", exact: true }).selectOption("suspended");
     await pm.getByLabel("Rationale").selectOption("misattribution");
     await pm.getByLabel("Private reason").fill("reviewed");
     await assertFits(pm);
@@ -296,18 +300,29 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal(signatures.length, before);
     await button(pm, "Sign decision").click();
     await status(pm, "Decision recorded.");
+    await pm.getByRole("combobox", { name: "Decision", exact: true }).selectOption("grant");
+    await pm.getByLabel("Rationale").selectOption("misattribution");
+    await pm.getByLabel("Private reason").fill("Grant after review");
+    await button(pm, "Sign decision").click();
+    await status(pm, "Decision recorded.");
     assert.deepEqual(await send(b, "notices"), []);
     await button(exact(id), "Review report").tap();
     await ready(id);
     await assertFits(id);
-    await button(id, "Send owner notice").tap();
+    assert.equal(await button(id, "Send owner notice").count(), 2);
+    await button(card(id, "Suspension notice"), "Send owner notice").tap();
+    await status(id, "owner’s private inbox");
+    assert.equal((await send(b, "notices")).length, 1);
+    await button(card(id, "Grant notice"), "Send owner notice").tap();
     await status(id, "owner’s private inbox");
     assert.equal(await button(id, "Send owner notice").count(), 0);
     const notes = await send(b, "notices");
-    assert.equal(notes.length, 1);
-    assert.equal(notes[0].target.id, proof(5));
+    assert.equal(notes.length, 2);
+    assert.notEqual(notes[0].decision, notes[1].decision);
+    for (const notice of notes) assert.equal(notice.target.id, proof(5));
     assert.equal(JSON.stringify(notes).includes(a.actor), false);
-    assert.deepEqual(signatures.slice(-4), ["screen-takedown", "screen-takedown", "grant-takedown", "review-takedown"]);
+    assert.deepEqual(signatures.slice(-6), ["screen-takedown", "screen-takedown",
+      "decide-takedown", "grant-takedown", "review-takedown", "review-takedown"]);
 
     await send(operator, "demote", true);
     await button(pm, "View restricted contact").click();
@@ -349,7 +364,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await waiting.promise;
     await admin.evaluate(() => window.exitReview());
     resume.resolve();
-    await admin.waitForFunction(() => !document.querySelector(".account-review"));
+    await admin.waitForFunction(() => window.contactReturned && !document.querySelector(".account-review"));
     assert.equal(await admin.locator("main").innerText(), "");
     await admin.close();
   });
