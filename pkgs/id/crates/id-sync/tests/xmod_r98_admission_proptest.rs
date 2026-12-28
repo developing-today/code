@@ -10,10 +10,12 @@
 use std::sync::{Arc, Mutex};
 
 use id_core::admission_gate::{
-    AdmissionContext, AdmissionGate, GatePolicy, ScopeBindingAuthorizer, StaticSignerDirectory,
+    AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
+    ScopeBindingAuthorizer, StaticSignerDirectory,
 };
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
+use id_core::waiting::WaitingLimits;
 use id_events::event_store::EventStore;
 use id_store::admission::{
     AdmissionPipeline, MemoryOperationLedger, MemoryOutboxJournal, OperationId, Reauthorizer,
@@ -25,7 +27,6 @@ use id_sync::admission::{
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
-use id_sync::hex::hex_encode;
 use p2panda_core::SigningKey;
 use proptest::prelude::*;
 
@@ -33,13 +34,26 @@ use proptest::prelude::*;
 struct AllowAllReauthorizer;
 
 impl Reauthorizer for AllowAllReauthorizer {
+    fn policy_epoch(&self) -> u64 {
+        0
+    }
+
     fn reauthorize(
         &self,
-        _envelope: &Envelope,
+        _receipt: &AdmissionReceipt,
         _context: &AdmissionContext,
-    ) -> Result<(), id_core::admission_gate::GateRejection> {
+    ) -> Result<(), AdmissionRejection> {
         Ok(())
     }
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
 }
 
 fn build_sync_admission(revocations: Arc<Mutex<RevocationRegistry>>) -> SyncAdmission {
@@ -119,7 +133,9 @@ proptest! {
         let peer_pub = *peer.verifying_key().as_bytes();
         let revocations = Arc::new(Mutex::new(RevocationRegistry::new()));
         let admission = build_sync_admission(revocations);
-        let mut store = EventStore::new();
+        let dir = tempfile::tempdir().map_err(|err| TestCaseError::fail(format!("{err}")))?;
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0)
+            .map_err(|err| TestCaseError::fail(format!("{err}")))?;
 
         let Ok(ctx) = AdmissionContext::new(
             hex_encode(&peer_pub),
@@ -133,7 +149,8 @@ proptest! {
         let wrong_dom_env = make_envelope(&wrong_domain, "tenant-a", peer_pub, &garbage)?;
         let res_dom = admission.admit(
             &mut store,
-            OperationId::from_bytes(op_id_bytes),
+            OperationId::new(hex_encode(&op_id_bytes))
+                .map_err(|err| TestCaseError::fail(format!("{err}")))?,
             &wrong_dom_env,
             &ctx,
             now_ms,
@@ -143,7 +160,8 @@ proptest! {
         let bad_payload_env = make_envelope(SYNC_DOMAIN, "tenant-a", peer_pub, &garbage)?;
         let res_payload = admission.admit(
             &mut store,
-            OperationId::from_bytes(op_id_bytes),
+            OperationId::new(hex_encode(&op_id_bytes))
+                .map_err(|err| TestCaseError::fail(format!("{err}")))?,
             &bad_payload_env,
             &ctx,
             now_ms,
@@ -198,7 +216,9 @@ proptest! {
 
         let revocations = Arc::new(Mutex::new(registry));
         let admission = build_sync_admission(revocations);
-        let mut store = EventStore::new();
+        let dir = tempfile::tempdir().map_err(|err| TestCaseError::fail(format!("{err}")))?;
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0)
+            .map_err(|err| TestCaseError::fail(format!("{err}")))?;
         let Ok(ctx) = AdmissionContext::new(
             hex_encode(&peer_pub),
             "tenant-a",
@@ -211,7 +231,8 @@ proptest! {
         let env = make_envelope(SYNC_DOMAIN, "tenant-a", peer_pub, &event.bytes)?;
         let res = admission.admit(
             &mut store,
-            OperationId::from_bytes(op_id_bytes),
+            OperationId::new(hex_encode(&op_id_bytes))
+                .map_err(|err| TestCaseError::fail(format!("{err}")))?,
             &env,
             &ctx,
             now_ms,
