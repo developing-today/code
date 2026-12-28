@@ -15,10 +15,20 @@ final class PermissionSheet {
     static final int MAX_WIRE = 262144;
     static final String PROTOCOL = "id.permissions/v1";
     final String id;
+    final long expires;
     final boolean standing;
     final List<String> launch, later;
     final List<Ask> asks = new ArrayList<>();
     private final Map<String, Currency> currencies = new HashMap<>();
+
+    /** An otherwise valid packet can expire in transit. Deny only its own ID. */
+    static final class Expired extends JSONException {
+        final String id;
+        Expired(String id) {
+            super("Permission request expired");
+            this.id = id;
+        }
+    }
 
     static void require(boolean ok) throws JSONException {
         if (!ok) throw new JSONException("Invalid permission request");
@@ -156,8 +166,17 @@ final class PermissionSheet {
         later = group(model.getJSONArray("later"));
         JSONArray requests = model.getJSONArray("requests");
         require(requests.length() > 0 && requests.length() <= 32);
-        for (int i = 0; i < requests.length(); ++i) asks.add(new Ask(requests.getJSONObject(i), now));
+        long earliest = Long.MAX_VALUE;
+        for (int i = 0; i < requests.length(); ++i) {
+            Ask ask = new Ask(requests.getJSONObject(i));
+            asks.add(ask);
+            earliest = Math.min(earliest, ask.expires);
+        }
+        expires = earliest;
+        if (expired(now)) throw new Expired(id);
     }
+
+    boolean expired(long now) { return now >= expires; }
 
     final class Ask {
         final String title, reason, context;
@@ -165,7 +184,7 @@ final class PermissionSheet {
         final Currency currency;
         final long maxUses, expires;
 
-        Ask(JSONObject row, long now) throws JSONException {
+        Ask(JSONObject row) throws JSONException {
             currency = currencies.get(text(row, "key", 160));
             title = currency == null ? label(row) : currency.title;
             reason = text(row, "reason", 512);
@@ -173,7 +192,7 @@ final class PermissionSheet {
             warning = flag(row, "warning");
             maxUses = count(row, "maxUses", 9007199254740991L);
             expires = count(row, "expires", 8640000000000000L);
-            require(expires > now && (currency == null || expires <= currency.expires));
+            require(currency == null || expires <= currency.expires);
         }
 
         JSONObject answer(String action, String limit, String seconds, long now) throws JSONException {

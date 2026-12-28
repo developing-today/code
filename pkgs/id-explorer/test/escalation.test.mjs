@@ -292,6 +292,31 @@ test("Android dismissal, denial, never and excess authority all withhold the cap
   }
 });
 
+test("an expired native sheet denies only its request and a late reply cannot close the next sheet",
+  { timeout: 5000 }, async t => {
+    const a = androidFixture(t);
+    const { request, trace } = await fixture({ answer: a.prompt });
+    const first = a.receive(), waiting = request(effect(read("a"), { expires: start + 25 }));
+    const stale = await first;
+    trace.now += 25;
+    a.send({ id: stale.id, choices: null });
+    assert.deepEqual(await waiting, deny);
+    assert.equal(a.surface.inert, false);
+
+    const second = a.receive(), next = request(effect(read("b")));
+    const fresh = await second;
+    assert.notEqual(fresh.id, stale.id);
+    a.send({ id: stale.id, choices: null });
+    a.send({ id: fresh.id, choices: [{ action: "session", maxUses: 2, expires: start + 5000 }] });
+    const answer = await next;
+    assert.equal(answer.status, "grant");
+    assert.equal(answer.capability.maxUses, 2);
+    assert.equal(a.surface.inert, false);
+    assert.equal(trace.retained.length, 2);
+    assert.equal((await evidence(trace.retained[0])).decision, "deny");
+    assert.equal((await evidence(trace.retained[1])).decision, "grant");
+  });
+
 test("native cancellation dismisses the matching prompt and restores the player", async t => {
   const a = androidFixture(t);
   const stop = new AbortController();
