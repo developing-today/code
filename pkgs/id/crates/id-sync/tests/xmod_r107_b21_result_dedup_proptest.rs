@@ -93,14 +93,14 @@ proptest! {
         prop_assert!(coord.is_empty());
 
         let first = coord.observe(req_id, res_a, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: res_a });
+        prop_assert_eq!(first.clone(), ShortCircuit::NewWork { reservation: res_a });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
 
         for expected_att in 1..=dup_count {
             let att = coord.observe(req_id, res_b, expires_at, now);
             prop_assert_eq!(
-                att,
+                att.clone(),
                 ShortCircuit::Attached {
                     reservation: res_a,
                     attachments: expected_att,
@@ -162,7 +162,7 @@ proptest! {
     ) {
         let mut coord = RequestCoordinator::new(0);
         let live_res = coord.observe(req_id, reservation, now.saturating_add(delta), now);
-        prop_assert_eq!(live_res, ShortCircuit::LedgerFull);
+        prop_assert_eq!(live_res.clone(), ShortCircuit::LedgerFull);
         prop_assert!(!live_res.requires_execution());
         prop_assert!(coord.is_empty());
 
