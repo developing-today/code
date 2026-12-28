@@ -6,6 +6,7 @@ import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { loadBootPack, publishBootPack, serveBootPack } from "../graph/boot.mjs";
 import { storeChunkedObject } from "../graph/chunks.mjs";
+import { graphPageSnapshot } from "../player/graph-pages.mjs";
 import { createPullSource, pullResponse, webPull } from "../graph/read-pull.mjs";
 import { MAX_ANSWER } from "../player/graph-read.mjs";
 import { READ_WINDOW } from "../player/graph-stream.mjs";
@@ -651,5 +652,51 @@ test("pinned scalar refusals replay offline with the same outcome and current au
     assert.equal((await replay({ ...entry, error: error === "not_found" ? "bad_content" : "not_found" })).reason, "replay");
     assert.equal((await replay(entry, { policy: "other" })).reason, "replay");
     assert.equal((await replay(entry, { resolve: () => null })).reason, "capability");
+  }
+});
+
+test("isolated pages pin ordered public results and recheck every ID on offline replay", async () => {
+  const ids = ["first", "second", "third"].map(s => digest(encode(s)));
+  for (const query of ["links:" + digest(encode("anchor")), "names:help", "search:help"]) {
+    const snapshot = graphPageSnapshot(query, ids, 4), ref = snapshot.ref;
+    const args = { ref, query, limit: 2, cursor: null };
+    const wants = JSON.stringify({ requests: [{ id: "p1", cap: "graph.get", args }] });
+    const release = await fixture(buildSyntheticRocWasmBytes({}, { wants }),
+      { priv: { ...priv, askedFor: [{ op: "graph.get", ref }] } });
+    const grants = new Set([ref]), revoked = new Set();
+    const pages = { maxPageSize: 2, resolve: () => snapshot,
+      visible: (_, id) => grants.has(ref) && (ref === id || ids.includes(id)) };
+    const graph = { policy: "public-pages", pages, resolve: ({ object }) =>
+      ({ visibility: revoked.has(object) ? "private" : "public" }) };
+    const input = { ...release, actions: [{ op: "effects" }, { op: "snapshot" }] };
+    const run = (request = input, options = {}, budget = {}) => runIsolated(request,
+      host({}, { grants, publicGraph: { ...graph, ...options }, budget }));
+    const live = await run();
+    assert.equal(live.ok, true, live.reason);
+    assert.equal(live.events.length, 1);
+    const [entry] = live.events;
+    assert.equal(entry.binding.snapshot, ref);
+    assert.equal(entry.binding.query, query);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(entry.bytes)), { items: ids.slice(0, 2), next: "2" });
+    assert.equal(live.metering.bandwidthBytes, entry.bytes.length);
+    const offline = { ...input, replay: live.events };
+    const pin = { replayRef: live.journalRef };
+    const again = await run(offline, pin, { bandwidthBytes: 0 });
+    assert.equal(again.ok, true, again.reason);
+    assert.equal(again.metering.bandwidthBytes, 0);
+    assert.deepEqual(again.events, live.events);
+    assert.deepEqual(again.results, live.results);
+    assert.equal((await run(offline, { ...pin, policy: "changed" })).reason, "replay");
+    assert.equal((await run(input, { pages: { ...pages, maxPageSize: 1 } })).reason, "capability");
+    assert.equal((await run(input, {}, { maxObjectBytes: 1 })).reason, "maxObjectBytes");
+    assert.equal((await run(input, {}, { bandwidthBytes: 1 })).reason, "bandwidthBytes");
+    const wrong = { ...entry, bytes: encode(JSON.stringify({ items: ids.slice(1), next: "2" })) };
+    assert.equal((await run({ ...offline, replay: [wrong] }, pin)).reason, "replay");
+    revoked.add(ids[1]);
+    assert.equal((await run(input)).reason, "capability");
+    assert.equal((await run(offline, pin)).reason, "capability");
+    revoked.clear();
+    grants.clear();
+    assert.equal((await run(offline, pin)).reason, "capability");
   }
 });
