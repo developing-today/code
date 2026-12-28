@@ -30,7 +30,7 @@ fn arb_hosting_shape() -> impl Strategy<Value = HostingShape> {
 fn arb_path_kind() -> impl Strategy<Value = ConnectionPathKind> {
     prop_oneof![
         Just(ConnectionPathKind::LanDirect),
-        Just(ConnectionPathKind::WanDirect),
+        Just(ConnectionPathKind::WanDirectHolePunched),
         Just(ConnectionPathKind::EncryptedRelay),
     ]
 }
@@ -41,7 +41,7 @@ fn arb_persistence() -> impl Strategy<Value = InstancePersistenceClass> {
         (1u64..=3600).prop_map(|secs| InstancePersistenceClass::AutoSaved {
             checkpoint_interval_secs: secs,
         }),
-        Just(InstancePersistenceClass::DurableWorld),
+        Just(InstancePersistenceClass::PinnedPermanent { gc_pin_id: "pin-1".to_owned(), lease_id: None }),
     ]
 }
 
@@ -71,7 +71,7 @@ fn make_request(
             title: format!("Game {app_id}"),
             max_players: 4,
             supports_spectators: true,
-            default_persistence: persistence,
+            default_persistence: persistence.clone(),
             requires_cross_world_write: false,
         },
         world_id,
@@ -237,7 +237,7 @@ proptest! {
                 now_ms.saturating_add(20),
             )
             .map_err(|e| TestCaseError::fail(format!("observe_instance_path failed: {e}")))?;
-        prop_assert_eq!(telemetry.current_path, next_path);
+        prop_assert_eq!(telemetry.current_path, Some(next_path));
 
         let unknown_res = ctrl.observe_instance_path(
             "nonexistent-instance-id",
