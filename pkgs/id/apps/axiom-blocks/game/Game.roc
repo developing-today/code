@@ -493,7 +493,7 @@ load_room_state = |m, room_num, notice_override| {
     clamped = if room_num < 1 { 1 } else if room_num > total_rooms { total_rooms } else { room_num }
     def = room_def(clamped)
     rules = scan_safe(def.bounds, def.tiles)
-    notice = if notice_override == "" { def.hint } else { notice_override }
+    notice = if notice_override == "" { "Room ${clamped.to_str()}: ${def.name}. Hint costs -10 pts." } else { notice_override }
     {
         ..m,
         room: clamped,
@@ -529,7 +529,7 @@ init = |seed| {
         cleared_rooms: [],
         par_rooms: [],
         phase: "playing",
-        notice: def.hint,
+        notice: "Room 1: ${def.name}. Hint costs -10 pts.",
         inspect: "",
         undo_stack: [],
         timeline: Overlay.empty_with_cap(max_replay_attempts),
@@ -1775,4 +1775,13 @@ expect {
     m0 = init(1)
     update(m0, 1, ">").history == update(m0, 1, "d").history and
         Str.contains(view(m0), "[^][<][v][>]") and Str.contains(view(m0), "on pace")
+}
+
+# 36. Room load does not leak the paid hint for free.
+expect {
+    m0 = init(0)
+    room2 = update(m0, 1, "room 2")
+    !(Str.contains(m0.notice, room_def(1).hint)) and
+        !(Str.contains(room2.notice, room_def(2).hint)) and
+        Str.contains(update(m0, 1, "hint").notice, room_def(1).hint)
 }
