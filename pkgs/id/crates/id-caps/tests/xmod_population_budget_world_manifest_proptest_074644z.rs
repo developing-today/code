@@ -16,6 +16,7 @@ use id_caps::population_budget::{
     Charge, EventBudget, EventMeter, MAX_WINDOW_SECS, PolicyError, PopulationPolicy,
     PopulationRefusal, StandingPopulation,
 };
+use id_caps::agent_majority::starter_visitor_role;
 use id_caps::role_config::{ROLE_CONFIG_SCHEMA_VERSION, RoleRegistry};
 use id_caps::world_manifest::{
     RoleConfigSection, WorldManifest, WorldState, apply, fold_reported_ceiling, parse, plan,
@@ -26,6 +27,9 @@ use proptest::prelude::*;
 fn starter_registry() -> RoleRegistry {
     let mut reg = RoleRegistry::new("test-world");
     let _ = reg.install_starters("admin", 1_000);
+    // validate() reports UnknownRole before BadWindow; "visitor" is not a
+    // starter role, so register it (as production's own registry() does).
+    let _ = reg.upsert(starter_visitor_role(), "admin", 1_000);
     reg
 }
 

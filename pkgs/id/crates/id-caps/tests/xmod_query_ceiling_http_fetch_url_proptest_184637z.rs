@@ -82,7 +82,8 @@ proptest! {
 
         let scheme = if secure { "https" } else { "http" };
         let url = format!("{scheme}://{upper}/{path_seg}");
-        let entry = format!("{scheme}://{host}/");
+        // Allowlist entries are bare hosts (optional :port), not URLs.
+        let entry = host.clone();
 
         prop_assert!(validate_http_fetch_entry(&entry).is_ok());
         let validated_fetch = validate_http_fetch_url(&url);

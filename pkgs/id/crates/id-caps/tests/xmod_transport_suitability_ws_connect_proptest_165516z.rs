@@ -120,9 +120,10 @@ proptest! {
         prop_assert!(DeliveryCarrier::WebSocket.bidirectional());
 
         let ws_scheme = if secure { "wss" } else { "ws" };
-        let http_scheme = if secure { "https" } else { "http" };
         let url = format!("{ws_scheme}://{host}/live");
-        let entry = format!("{http_scheme}://{host}/");
+        // Allowlist entries are bare hosts (optional :port), not URLs;
+        // ws_entry_admits checks the entry against the URL's HTTP twin.
+        let entry = host.clone();
         let protocol_vec: Vec<String> = protocols.into_iter().collect();
 
         let validated_url = validate_ws_url(&url);

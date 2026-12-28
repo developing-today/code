@@ -120,7 +120,15 @@ proptest! {
             prop_assert_eq!(page.rows.len(), 1);
             prop_assert!(page.complete);
         } else {
-            prop_assert!(matches!(result, Err(ServeError::Query(_))));
+            // ClassifiedGraphPolicy is LowDisclosure: a classification
+            // denial is silent — an empty page, never an error that would
+            // reveal whether the graph exists.
+            let Ok(page) = result else {
+                return Err(TestCaseError::fail(
+                    "classification denial must be a silent empty page",
+                ));
+            };
+            prop_assert!(page.rows.is_empty());
         }
     }
 
@@ -203,7 +211,12 @@ proptest! {
         let query = make_query(gid, "s")?;
         let cap = QueryCap::issue_for_snapshot(graph, &query, &snap, 500);
         let res = serve_classified(&cap, &query, &snap, &Profile::INITIAL, 100, &ctx);
-        prop_assert_eq!(res.is_ok(), expected);
+        // LowDisclosure denial is a silent empty page, so permission is
+        // observable only through the row count.
+        let Ok(page) = res else {
+            return Err(TestCaseError::fail("classified serve must not error"));
+        };
+        prop_assert_eq!(page.rows.len(), if expected { 1 } else { 0 });
     }
 
     #[test]

@@ -92,7 +92,8 @@ proptest! {
         prop_assert!(!session.is_joined());
         prop_assert!(session.verify_definitions(&defs).is_ok());
 
-        let join_res = session.tool_action("world.join", &json!({}));
+        // world.join now requires a capability string argument.
+        let join_res = session.tool_action("world.join", &json!({ "capability": "cap-join" }));
         prop_assert!(matches!(join_res, Ok(ToolAction::SendFrame(_))));
         prop_assert!(session.is_joined());
 

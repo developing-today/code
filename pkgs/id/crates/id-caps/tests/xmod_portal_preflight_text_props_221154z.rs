@@ -212,7 +212,10 @@ proptest! {
             prop_assert_eq!(window.admitted(), PORTAL_RATE_LIMIT);
         }
 
-        if let Some(next_window_ms) = start_ms.checked_add(PORTAL_RATE_WINDOW_MS) {
+        // The window anchors at the first admitted timestamp
+        // (start_ms + intra_offset / 2), not at start_ms.
+        let first_ts = start_ms.saturating_add(intra_offset / 2);
+        if let Some(next_window_ms) = first_ts.checked_add(PORTAL_RATE_WINDOW_MS) {
             prop_assert_eq!(window.admit(next_window_ms), Ok(()));
             prop_assert_eq!(window.admitted(), 1);
         }

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use id_caps::cap_agreement::PreflightRefusal;
 use id_caps::preflight::{DeclaredSide, OfferedSide, ScannedSide, preflight};
 use id_caps::preflight_text::{render_compatibility, render_refusal};
-use id_caps::world_caps::MAX_SCHEDULE_HORIZON_MS;
+use id_caps::world_caps::{MAX_SCHEDULE_HORIZON_MS, default_ceiling_names};
 use id_caps::world_manifest::{
     ApplyStep, WorldManifest, WorldState, apply, check_schedule_horizon, fold_reported_ceiling,
     plan, round_trip,
@@ -169,7 +169,11 @@ proptest! {
         offset_ms in 1u64..=(MAX_SCHEDULE_HORIZON_MS * 2),
     ) {
         let folded = fold_reported_ceiling(reported.clone());
-        if reported.is_empty() {
+        // #6817: only the exact default ceiling set folds to None; any
+        // other list — including a strict subset and the empty list —
+        // stays concrete.
+        let reported_set: BTreeSet<String> = reported.iter().cloned().collect();
+        if reported_set == default_ceiling_names() {
             prop_assert_eq!(folded, None);
         } else {
             prop_assert_eq!(folded, Some(reported));

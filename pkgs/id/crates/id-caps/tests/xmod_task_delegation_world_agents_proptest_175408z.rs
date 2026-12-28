@@ -16,7 +16,7 @@ use id_caps::role_config::{QuotaClass, RoleRegistry};
 use id_caps::task_delegation::{
     Assignee, DelegationError, TASK_ACT_CHARGE, TaskDelegation, delegation_board,
 };
-use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
+use id_caps::work_surfaces::{ItemDraft, SurfaceActor, SurfaceError, WorkSurfaces};
 use id_caps::world_agents::{ConcurrencyCaps, JoinRefusal, WorldAgents};
 use proptest::prelude::*;
 
@@ -144,6 +144,9 @@ proptest! {
             },
             NOW,
         );
+        // create_item rejects trim-empty titles with SurfaceError::BadInput
+        // (uncharged); the strategy admits all-space titles.
+        let title_blank = title.trim().is_empty();
         let draft = ItemDraft {
             title,
             ..ItemDraft::default()
@@ -160,7 +163,13 @@ proptest! {
             NOW,
         );
 
-        if tool_calls >= TASK_ACT_CHARGE.tool_calls {
+        if tool_calls >= TASK_ACT_CHARGE.tool_calls && title_blank {
+            prop_assert_eq!(
+                created,
+                Err(DelegationError::Surface(SurfaceError::BadInput))
+            );
+            prop_assert_eq!(ledger.spend(NOW).tool_calls, 0);
+        } else if tool_calls >= TASK_ACT_CHARGE.tool_calls {
             prop_assert!(created.is_ok());
             if let Ok(item_id) = created {
                 prop_assert!(delegation.assignment(BOARD, item_id).is_some());

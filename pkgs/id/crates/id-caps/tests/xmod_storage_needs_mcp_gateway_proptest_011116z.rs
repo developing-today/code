@@ -142,7 +142,11 @@ proptest! {
         prop_assert!(!a.trim_matches('_').is_empty());
         prop_assert_eq!(alias_for(&a), a.clone());
 
-        let with_slash = format!("{raw}/");
+        // Slash invariance holds for the trimmed target (alias_for trims
+        // first): a trailing whitespace char is trimmed from the bare
+        // target but shielded by the appended slash, where it maps to '_'.
+        let trimmed_raw = raw.trim();
+        let with_slash = format!("{trimmed_raw}/");
         prop_assert_eq!(alias_for(&with_slash), a);
     }
 

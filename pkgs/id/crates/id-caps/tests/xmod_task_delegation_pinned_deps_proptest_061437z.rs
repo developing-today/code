@@ -8,10 +8,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::agent_delegation::AgentId;
+use id_caps::agent_quota_ledger::AgentQuotaLedger;
+use id_caps::mcp_policy::Quota;
 use id_caps::pinned_deps::{
     MAX_DEP_NAME_BYTES, PinnedDepError, PinnedDeps, RequirementStatus, UrlImport,
 };
-use id_caps::role_config::RoleRegistry;
+use id_caps::role_config::{QuotaClass, RoleRegistry};
 use id_caps::task_delegation::{Assignee, DelegationError, TaskDelegation, delegation_board};
 use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
 use id_core::hash_profile::ProfileDispatch;
@@ -23,6 +25,23 @@ const T0: u64 = 1_800_000_000;
 
 fn content_id(bytes: &[u8]) -> ContentId {
     ContentId::of_bytes(HashProfile::RawBlake3_256, bytes).unwrap()
+}
+
+fn make_agent_ledger(byte: u8, tool_calls: u64) -> AgentQuotaLedger {
+    AgentQuotaLedger::open(
+        [byte; 32],
+        WORLD,
+        "participant",
+        QuotaClass {
+            budget: Quota {
+                frames: 0,
+                tool_calls,
+                program_invocations: 0,
+            },
+            replenishment: None,
+        },
+        T0,
+    )
 }
 
 proptest! {
@@ -149,12 +168,17 @@ proptest! {
         prop_assert!(delegation.assignment("work", item_id).is_some());
         prop_assert!(!delegation.events().is_empty());
 
+        // Agent acts now require the acting agent's own quota ledger
+        // (DelegationError::LedgerMismatch without one).
+        let mut agent1_ledger = make_agent_ledger(1, 8);
+        let mut agent2_ledger = make_agent_ledger(2, 8);
+
         // Agent 2 is not the assignee and cannot claim Agent 1's task.
         let wrong_claim = delegation.claim(
             &mut surfaces,
             &registry,
             &agent2,
-            None,
+            Some(&mut agent2_ledger),
             "work",
             item_id,
             1,
@@ -167,7 +191,7 @@ proptest! {
             &mut surfaces,
             &registry,
             &agent1,
-            None,
+            Some(&mut agent1_ledger),
             "work",
             item_id,
             1,
