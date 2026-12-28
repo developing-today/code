@@ -15,7 +15,7 @@ import {
   HOT_LIST_CAPACITY,
   getHotEmbedding,
   noteEmbeddingOutcome,
-  resetHotListForTests,
+  resetHotList,
 } from "../src/embed_hot_list";
 
 const GATE = { Authorization: "Bearer test-gate" };
@@ -68,7 +68,7 @@ const vec = (head: number) => {
 
 describe("worker hot list (#34352)", () => {
   it("admits only after the sighting threshold, keyed by normalized query", () => {
-    resetHotListForTests();
+    resetHotList();
     for (let i = 0; i < HOT_LIST_ADMIT_AFTER - 1; i++) {
       noteEmbeddingOutcome("  Hot   Query ", "service", vec(1));
       expect(getHotEmbedding("hot query")).toBeUndefined();
@@ -78,7 +78,7 @@ describe("worker hot list (#34352)", () => {
   });
 
   it("ignores malformed vectors and never counts hot-list fills as sightings", () => {
-    resetHotListForTests();
+    resetHotList();
     noteEmbeddingOutcome("q", "service", [1, 2, 3]);
     noteEmbeddingOutcome("q", "service", undefined);
     for (let i = 0; i < HOT_LIST_ADMIT_AFTER + 2; i++) {
@@ -88,7 +88,7 @@ describe("worker hot list (#34352)", () => {
   });
 
   it("evicts least-frequently-used entries at capacity", () => {
-    resetHotListForTests();
+    resetHotList();
     for (let n = 0; n < HOT_LIST_CAPACITY; n++) {
       for (let i = 0; i < HOT_LIST_ADMIT_AFTER; i++) {
         noteEmbeddingOutcome(`filler ${n}`, "service", vec(1));
@@ -105,7 +105,7 @@ describe("worker hot list (#34352)", () => {
   });
 
   it("a hot query fills a cold DO without an embed call", async () => {
-    resetHotListForTests();
+    resetHotList();
     const search = (body: unknown) =>
       SELF.fetch("https://worker.test/v1/search", {
         method: "POST",

@@ -1814,12 +1814,14 @@ impl RawQueryEmbedder for CountingEmbedder {
     }
 }
 
-/// The shared handle delegates, so the test can hand the
-/// embedder to a [`CachingEmbedder`] and still read the counter
-/// (the `CountingRef` pattern from `embed_cache`'s own tests).
-impl RawQueryEmbedder for Arc<CountingEmbedder> {
+/// Shared-handle wrapper so the test can hand the embedder to
+/// a [`CachingEmbedder`] and still read the counter (the
+/// `CountingRef` pattern from `embed_cache`'s own tests).
+struct CountingRef(Arc<CountingEmbedder>);
+
+impl RawQueryEmbedder for CountingRef {
     fn embed_raw(&self, text: &str) -> Result<Vec<f32>> {
-        (**self).embed_raw(text)
+        self.0.embed_raw(text)
     }
 }
 
@@ -1847,7 +1849,7 @@ fn in_shard_embedding_cache_skips_the_embedder_on_repeat() {
             Some(Arc::new(ShardEmbeddingStore::new(Arc::clone(set)))),
             16,
         ));
-        CachingEmbedder::new(Arc::clone(&embedder), cache)
+        CachingEmbedder::new(CountingRef(Arc::clone(&embedder)), cache)
     };
     let first = mk(&set);
     let v1 = first.embed_query("hello   atlas", 0).unwrap();
