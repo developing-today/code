@@ -77,19 +77,17 @@ route or production credentials are needed.
 
 ## Private takedown notices
 
-The signed grant or suspension authorizes exactly one account notification
-for its affected owner. An operator send deposits the card immediately.
-If it is still due when the owner opens the shared inbox, that authenticated
-read deposits it and records delivery in the same catalog transaction.
-This also recovers a missed operator send or a prior catalog's delivered
-notice without forging a second operator signature. The delivery receipt
-is separate from any read mark. The signed decision or signed delay remains
-the predecessor for counter-notice commands.
+A signed grant or suspension creates a due notice in the private operator
+outbox. Only an operator's signed **Send owner notice** action delivers
+it to the affected owner. The action deposits one account notification
+and records its receipt in the same transaction. Older signed sends can
+be indexed on an authenticated inbox read. Reading never sends a notice.
 
-A current signed fraud delay blocks that automatic delivery. Expiry,
-loss of its evidence or a superseding decision makes it due again.
-There is no timer, mail transport or external push. An absent owner may
-still have an outstanding delivery in the operator outbox.
+Operators see a reminder for due notices on the shared inbox, even after
+the original report is marked read. A signed delay for ongoing fraud
+takes the notice out of the due queue. Expiry, loss of fraud evidence
+or supersession makes it due again. These state changes cannot replace
+the operator's signed send. There is no timer, mail or external push.
 
 Both ID and PM recheck the affected owner or group representative and the
 current case classification on each read. Opening the card resolves the

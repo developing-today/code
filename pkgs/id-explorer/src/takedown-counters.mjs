@@ -97,34 +97,25 @@ function deposit(sql, row, at) {
   return record(sql, row.decision, ownerKind, row.classification, at, null, null, null, row.owner);
 }
 
-// The signed ruling authorizes delivery. A missed manual send cannot
-// suppress a notice when its owner next opens their authenticated inbox.
-// Keep the last signed predecessor intact. The immutable notification
-// provides a delivery receipt without impersonating an operator.
-export function deliverTakedowns(sql, trust, actor) {
+// T4 (#32490, #32553): only the operator's signed send delivers a
+// notice. Recover an older, already-sent notice in the shared index
+// without changing delivery or creating authority from an inbox read.
+export function indexSentTakedowns(sql, trust, actor) {
   if (!sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takedown_notices'").length) return;
-  const now = Date.now(), ceiling = trust.ceiling(actor);
+  const ceiling = trust.ceiling(actor);
   let after = 0, remaining = 32;
   while (remaining > 0) {
-    const rows = sql(source + ` WHERE n.seq>? AND (n.owner=? OR n.owner GLOB 'group:*')
+    const rows = sql(source + ` WHERE n.sent IS NOT NULL AND n.seq>? AND (n.owner=? OR n.owner GLOB 'group:*')
       AND NOT EXISTS(SELECT 1 FROM notification_events e WHERE e.ref=n.decision AND e.kind=?)
       ORDER BY n.seq LIMIT 32`, after, actor, ownerKind);
     if (!rows.length) break;
     after = rows.at(-1).seq;
     for (const row of rows) {
       if (!represents(trust, actor, row) || !canReadNamespace(row.classification, ceiling)) continue;
-      if (row.sent) {
-        // Catalogs predating shared delivery have an immutable signed send.
-        const event = sql(`SELECT receipt FROM takedown_review_events WHERE id=? AND decision=?
-          AND json_extract(signed,'$.event.data.action')='send'`, row.sent, row.decision)[0];
-        check(event);
-        deposit(sql, row, JSON.parse(event.receipt).event.timestamp);
-      } else {
-        if (pendingReview(sql, trust, row, now).bucket === "held") continue;
-        const delivered = deposit(sql, row, now);
-        sql("UPDATE takedown_notices SET sent=?,updated=? WHERE decision=? AND sent IS NULL",
-          delivered, now, row.decision);
-      }
+      const event = sql(`SELECT receipt FROM takedown_review_events WHERE id=? AND decision=?
+        AND json_extract(signed,'$.event.data.action')='send'`, row.sent, row.decision)[0];
+      check(event);
+      deposit(sql, row, JSON.parse(event.receipt).event.timestamp);
       if (!--remaining) break;
     }
   }

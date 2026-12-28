@@ -942,6 +942,17 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await status(pm, "Decision recorded.");
     await pm.close();
     assert.equal((await inspect()).withheld, true);
+    assert.deepEqual(await send(kit.b, "notifications", { op: "inbox", owner: kit.b.actor }), []);
+    assert.deepEqual(await send(kit.b, "notices"), []);
+    const outbox = await view(kit.operator, "pm");
+    await button(outbox, "Review due notices").click();
+    await button(outbox, "Review delivery").click();
+    await button(outbox, "Send owner notice").click();
+    await status(outbox, "owner’s private inbox");
+    await button(outbox, "Back to inbox").click();
+    await ready(outbox);
+    assert.equal(await button(outbox, "Review due notices").count(), 0);
+    await outbox.close();
     const withheld = await send(kit.operator, "bytes");
     assert.equal(withheld.packed, 1);
     assert.equal(withheld.local.retracted, true);
@@ -1014,7 +1025,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.deepEqual(await send(kit.operator, "bytes"), original);
     const { reviews } = await send(kit.operator, "reviews", { id: decision, page: { limit: 16 } });
     assert.equal(reviews.at(-1).reconsidered, proof(42));
-    assert.equal(reviews.at(-1).dispute, reviews[0].id);
+    assert.equal(reviews[0].signed.event.data.action, "send");
+    assert.equal(reviews.at(-1).dispute, reviews[1].id);
     const log = (await send(null, "log")).cases[0].entries;
     assert.deepEqual(log.map(row => row.action), ["grant", "confirmed", "restored"]);
     assert.equal(log.at(-1).status, "reversed-on-appeal");
