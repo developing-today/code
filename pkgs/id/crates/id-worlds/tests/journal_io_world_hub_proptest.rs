@@ -11,7 +11,7 @@ use id_worlds::world_hub::{
     DEFAULT_WORLD_NAME, HubLimits, MAX_WORLD_NAME_BYTES, ResolveError, WorldInfo, directory_json,
     validate_world_name,
 };
-use id_worlds::world_store::{FileJournal, JOURNAL_ACK_BATCH_SIZE, world_bound_to_partition};
+use id_worlds::world_store::{FileJournal, world_bound_to_partition};
 use proptest::prelude::*;
 
 proptest! {
@@ -89,7 +89,10 @@ proptest! {
                 "expected Created header"
             );
             prop_assert_eq!(journal.ack_mode(), mode);
-            prop_assert_eq!(journal.unsynced_appends(), 0);
+            // The `Created` header appended by open counts as one unsynced
+            // append in relaxed modes (production's own ack-mode test
+            // asserts the same); Sync mode is always at zero.
+            prop_assert_eq!(journal.unsynced_appends(), if batched { 1 } else { 0 });
 
             for idx in 1..=count {
                 let entry = JournalEntry::LeaseRevoked {
@@ -101,7 +104,9 @@ proptest! {
                 journal.append(&entry).unwrap();
                 appended.push(entry);
                 let expected_unsynced = if batched {
-                    idx % JOURNAL_ACK_BATCH_SIZE
+                    // Header (1) + idx appends; the batch threshold (64) is
+                    // never reached in this test's count range.
+                    1 + idx
                 } else {
                     0
                 };
@@ -126,7 +131,9 @@ proptest! {
     ) {
         prop_assume!(jurisdiction != other_jurisdiction);
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("world.jsonl");
+        // `world_bound_to_partition` probes the canonical journal filename
+        // in the world directory, so the journal must live at that name.
+        let path = dir.path().join("journal.jsonl");
 
         // Invalid partition labels are refused before creating the journal.
         prop_assert!(
