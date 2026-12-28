@@ -137,6 +137,9 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     requireValid(!run.aborted && current());
     const authorized = id => current() && valid(id);
     function update(next, id, proof, use, evidence) {
+      // Namespace resolution needs its own read transaction. Check it
+      // synchronously here, then the live binding again inside the write.
+      evidence?.authorize();
       storage.transactionSync(() => {
         requireValid(revision + 1 === next && current() && (!use || (!run.aborted && valid(id))));
         evidence?.write();
@@ -173,11 +176,14 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       async effects(grant, release, attempts, count, durable) {
         const evidence = await ledger.prepare(grant, host.launchDelegate, release, attempts, count);
         const commit = durable ? await prepare(grant.id, "approved", grant, evidence) :
-          () => storage.transactionSync(() => {
-            requireValid(!run.aborted && authorized(grant.id));
-            evidence.write();
-            return true;
-          });
+          () => {
+            evidence.authorize();
+            return storage.transactionSync(() => {
+              requireValid(!run.aborted && authorized(grant.id));
+              evidence.write();
+              return true;
+            });
+          };
         return { commit, usage: evidence.usage };
       },
       async stop(id, reason = "withdrawn") {

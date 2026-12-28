@@ -8,6 +8,16 @@ import { standingJournal } from "./standing-journal.mjs";
 import { connectedRelease } from "../../src/connected-release.mjs";
 import { showLaunchGrants } from "./grant-view.mjs";
 
+const readers = new WeakMap();
+
+// Private host assembly only. The wallet must belong to this authenticated
+// reader and have its own durable journal for signed app use.
+export function readerControls(wallet, reader, identity, host) {
+  const bind = readers.get(wallet);
+  if (!bind) throw Error("wallet-unavailable");
+  return bind(reader, identity, host);
+}
+
 export async function conditionWallet(input) {
   // Capture one principal and signing pair before awaiting private storage.
   const options = { ...input };
@@ -26,7 +36,7 @@ export async function conditionWallet(input) {
   function live() {
     if (snapshot.signal.aborted) throw Error("wallet-reopen-required");
   }
-  return Object.freeze({
+  const wallet = Object.freeze({
     signal: snapshot.signal,
     settings,
     show(region) {
@@ -34,23 +44,32 @@ export async function conditionWallet(input) {
       return showLaunchGrants(region, launchPolicy, options.signal, settings, snapshot.signal, kept);
     },
     connect(catalog, identity, host) {
-      live();
-      const { publisher, app, buildSha256 } = identity;
-      const controls = { ...host };
-      if (!(controls.releaseSignal instanceof AbortSignal)) throw Error("missing-release-channel");
-      const releaseSignal = AbortSignal.any([snapshot.signal, controls.releaseSignal]);
-      if (controls.escalation) {
-        const extra = { ...controls.escalation };
-        const { appKey, prompt, retain } = extra;
-        const authority = async () => {
-          const raw = new Uint8Array(await crypto.subtle.exportKey("raw", controls.authority));
-          return Array.from(raw, b => b.toString(16).padStart(2, "0")).join("");
-        };
-        const graph = controls.publicGraph?.policy ?? null;
-        controls.escalation = { ...extra, ...bind({ publisher, app, appKey, prompt, retain }),
-          kept: kept?.bind({ publisher, app, appKey, graph, authority }) };
-      }
-      return connectedRelease(catalog, { publisher, app, buildSha256 }, { ...controls, launchPolicy, releaseSignal });
+      return connectedRelease(catalog, identity, controlsFor(identity, host));
     },
   });
+  if (journal) readers.set(wallet, (reader, identity, host) => {
+    if (!launchPolicy.owns(reader)) throw Error("wallet-unavailable");
+    return controlsFor(identity, host);
+  });
+  return wallet;
+
+  function controlsFor(identity, host) {
+    live();
+    const { publisher, app } = identity;
+    const controls = { ...host };
+    if (!(controls.releaseSignal instanceof AbortSignal)) throw Error("missing-release-channel");
+    const releaseSignal = AbortSignal.any([snapshot.signal, controls.releaseSignal]);
+    if (controls.escalation) {
+      const extra = { ...controls.escalation };
+      const { appKey, prompt, retain } = extra;
+      const authority = async () => {
+        const raw = new Uint8Array(await crypto.subtle.exportKey("raw", controls.authority));
+        return Array.from(raw, b => b.toString(16).padStart(2, "0")).join("");
+      };
+      const graph = controls.publicGraph?.policy ?? null;
+      controls.escalation = { ...extra, ...bind({ publisher, app, appKey, prompt, retain }),
+        kept: kept?.bind({ publisher, app, appKey, graph, authority }) };
+    }
+    return { ...controls, launchPolicy, releaseSignal };
+  }
 }
