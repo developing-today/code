@@ -1,6 +1,6 @@
 //! Owner-local two-phase document merge. Only trusted host options can
 //! select an installed editor, resolve authorizations, or request signing.
-use std::io::{Read, stdin};
+use std::io::{BufWriter, Read, stdin};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -51,6 +51,16 @@ fn editor(args: &DocumentMergeArgs) -> Result<tempfile::TempDir> {
     Ok(private)
 }
 
+// Stream the bounded frame lists directly into the pipe. A Value per
+// byte would needlessly amplify every signed operation in memory.
+#[derive(serde::Serialize)]
+struct EditorInput<'a> {
+    projection: &'a Divergence,
+    catalog: &'a str,
+    authority: &'a Value,
+    decision: &'a str,
+}
+
 fn replay(
     args: &DocumentMergeArgs,
     directory: &Path,
@@ -78,15 +88,18 @@ fn replay(
         .stderr(Stdio::null())
         .spawn()?;
     let sent = serde_json::to_writer(
-        child.stdin.take().context("missing editor input")?,
-        &json!({
-            "projection": projection, "catalog": catalog,
-            "authority": authority, "decision": decision,
-        }),
+        BufWriter::new(child.stdin.take().context("missing editor input")?),
+        &EditorInput {
+            projection,
+            catalog,
+            authority,
+            decision,
+        },
     );
     let output = child.wait_with_output()?;
     ensure!(output.status.success() && sent.is_ok(), "editor refused decision");
-    let result: ReviewedMerge = serde_json::from_slice(&output.stdout)?;
+    let checked = parse_json_without_duplicate_keys(std::str::from_utf8(&output.stdout)?)?;
+    let result: ReviewedMerge = serde_json::from_value(checked)?;
     ensure!(
         result.receipt.catalog == catalog && result.receipt.base == projection.base.head,
         "editor returned different pins"
@@ -143,6 +156,7 @@ pub(crate) async fn run(root: &Path, args: &DocumentMergeArgs) -> Result<Value> 
         "schema": "id.collab.owner-review/v1", "doc": args.doc, "parents": parents,
         "owner": args.note_owner, "historical": args.authority, "authority": authority,
         "build": args.editor_build, "bundle": args.editor_pin, "result": result,
+        "base": path.base, "left": path.left.tip, "right": path.right.tip,
         "changelog": expected_head.map(|p| (p.seq, p.hash.to_string())),
     });
     let review = cid(&canonical(&preview)?);

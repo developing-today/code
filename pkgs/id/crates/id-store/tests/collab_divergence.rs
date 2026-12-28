@@ -1059,6 +1059,9 @@ fn native_document_owner_confirmation() -> Result<()> {
     let first = accept(&[])?;
     let obsolete = first["review"].as_str().context("review")?;
     assert_eq!(first["preview"]["parents"], json!(heads));
+    assert_eq!(first["preview"]["base"]["pm"], pm("a brown cat"));
+    assert_eq!(first["preview"]["left"]["pm"], pm("a blue cat"));
+    assert_eq!(first["preview"]["right"]["pm"], pm("a green cat!"));
     assert_eq!(first["preview"]["result"]["pm"], pm("a blue cat!"));
     refuse(run(&graph("0"), grant, decision, &[])?);
     refuse(run(&pin, &graph("0"), decision, &[])?);
@@ -1086,6 +1089,7 @@ fn native_document_owner_confirmation() -> Result<()> {
     assert_eq!(committed["parents"], json!(heads));
     assert_eq!(committed["result"], first["preview"]["result"]);
     let head = committed["head"].as_str().context("merge head")?;
+    refuse(run(&pin, grant, decision, &["--review", review])?);
     std::fs::remove_file(&key)?;
     let replay = accept(&["--verify", head])?;
     assert_eq!(replay["verified"], head);
