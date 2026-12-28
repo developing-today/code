@@ -85,7 +85,7 @@ function roots(release, plan) {
 // The policy projection is taken from the trusted host. It includes
 // verified dynamic effect roots and transitive dependency edges. Its
 // revision covers all eligibility, trust, retention and delegation changes.
-async function walk(release, host, restore) {
+async function walk(release, host, restore, retained) {
   const { archive, store, policy, signer } = host;
   requireProof(isNamedRelease(release) && release.current(), "closure-release");
   const { scope } = store;
@@ -156,6 +156,7 @@ async function walk(release, host, restore) {
   const members = new Map();
   for (const [id, { decision, roles, dependencies, upload }] of rows) {
     fresh();
+    if (restore) requireProof(restore.has(id), "closure-history");
     let item = await archive.read(id);
     fresh();
     const absent = item === null;
@@ -166,6 +167,7 @@ async function walk(release, host, restore) {
     }
     requireProof(item && item.status !== "missing", "closure-missing");
     requireProof(!item.status, item.status === "denied" ? "closure-denied" : "closure-unavailable");
+    if (restore) requireProof(item.file?.size === restore.get(id).size, "closure-history");
     requireProof(item.file?.size <= remaining, "closure-budget");
     const ceiling = Math.min(remaining, policy.maxBytes);
     requireProof(Boolean(item.chunks) === (item.file.label === "id.chunked/v1"), "closure-format");
@@ -214,13 +216,14 @@ async function walk(release, host, restore) {
     const verified = await host.verifier.read(id);
     fresh();
     requireProof(verified, "closure-unavailable");
+    requireProof(verified.file?.size === size, "closure-history");
     requireProof(Boolean(verified.chunks) === Boolean(exact.streamed), "closure-format");
     const held = verified.chunks ? await verifyTree(id, verified, ceiling, fresh) :
       checkedGraphFile(id, verified, ceiling);
     if (roles.includes("art") || roles.includes("code")) members.set(id, held.file);
     let hold;
     if (restore) {
-      hold = restore.get(id);
+      hold = restore.get(id).hold;
       requireProof(graphId(hold), "closure-history");
       const proof = await reviewObservations(subject, [hold], store, policy);
       const custody = proof.observations?.[0];
@@ -233,6 +236,9 @@ async function walk(release, host, restore) {
       hold = await store.retain(note, subject, policy);
     }
     fresh();
+    // The search host keeps the independently verified value for this
+    // query only. A streamed value carries its proof, never the body.
+    if (retained) retained.set(id, { file: held.file, bytes: held.bytes, streamed: held.streamed });
     objects.push({ id, roles, hash, size, sha256: sha, dependencies, upload, hold });
   }
   if (boot) requireProof(boot.bundle && objects.some(row => row.id === boot.bundle && row.hash === boot.bytes),
@@ -255,6 +261,18 @@ export async function stageClosure(release, host) {
 }
 
 export async function verifyClosure(release, id, host) {
+  return verify(release, id, host);
+}
+
+// Internal ranking path. Consume the receipt and each logical member once
+// per candidate. The archive and verifier still read independently. No
+// evidence escapes until the reconstructed document and live lease agree.
+export async function verifySearchClosure(release, id, host, remaining) {
+  requireProof(natural(remaining) && remaining > 0 && remaining <= 64 << 20, "release-search-budget");
+  return verify(release, id, host, remaining);
+}
+
+async function verify(release, id, host, remaining) {
   requireProof(isNamedRelease(release) && release.current() && graphId(id) &&
     host.verifier.scope === host.store.scope, "closure-release");
   const record = await host.verifier.read(id);
@@ -265,10 +283,21 @@ export async function verifyClosure(release, id, host) {
     doc.binding === release.binding && Array.isArray(doc.objects) && doc.objects.length <= limit,
   "closure-history");
   requireProof(doc.purpose === host.plan(release).purpose, "closure-purpose");
-  const restore = new Map(doc.objects.map(row => [row.id, row.hold]));
-  const { result, current, fresh, members } = await walk(release, host, restore);
+  const retained = remaining === undefined ? null : new Map();
+  if (retained) {
+    requireProof(exact.bytes.length <= remaining, "release-search-budget");
+    remaining -= exact.bytes.length;
+    for (const row of doc.objects) {
+      requireProof(natural(row?.size) && row.size <= remaining, "release-search-budget");
+      remaining -= row.size;
+    }
+  }
+  const restore = new Map(doc.objects.map(row => [row.id, row]));
+  requireProof(restore.size === doc.objects.length, "closure-history");
+  const { result, current, fresh, members } = await walk(release, host, restore, retained);
   requireProof(result.id === id, "closure-history");
   fresh();
+  if (retained) return { current, doc, remaining, retained };
   // Expose only the already reverified rank roots. Never trust an unrelated
   // plan supplied later by a caller, or promote a publication into rank evidence.
   const rank = doc.purpose === "rank" ? Object.freeze({

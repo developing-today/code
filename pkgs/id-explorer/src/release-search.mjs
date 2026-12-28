@@ -2,16 +2,15 @@
 // chooses the index, release, current policy and durable verification path.
 import { NamespaceSearch } from "./namespace-search.mjs";
 import { isNamedRelease } from "./named-release.mjs";
-import { checkedGraphFile } from "./graph-provenance.mjs";
-import { verifyClosure } from "./public-closure.mjs";
+import { verifySearchClosure } from "./public-closure.mjs";
 
-const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-export function publishedAppSearch(authority, trust, lookup) {
+export function publishedAppSearch(authority, trust, lookup, maxBytes = 64 << 20) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || maxBytes > 64 << 20)
+    throw Error("release-search-budget");
   return new NamespaceSearch(authority, { ...trust, async prepareEvidence(bases, reader) {
     const prepared = new Map();
     // Bound the whole query. Never report a winner over a partial prefix.
-    let remaining = 64 << 20;
+    let remaining = maxBytes;
     for (const base of bases) {
       const selected = await lookup(base, reader);
       if (!selected) continue;
@@ -20,16 +19,15 @@ export function publishedAppSearch(authority, trust, lookup) {
         release.namespace !== base.namespace || release.name !== base.path ||
         release.manifest !== base.target || host.names.home !== base.home ||
         permitted(base, reader) !== true || !release.current()) continue;
-      const closure = await verifyClosure(release, id, host);
-      if (closure.purpose !== "publish") continue;
+      const closure = await verifySearchClosure(release, id, host, remaining);
+      remaining = closure.remaining;
+      const { doc } = closure;
+      if (doc.purpose !== "publish") continue;
       const current = () => closure.current() && permitted(base, reader) === true;
-      const packet = checkedGraphFile(id, await host.verifier.read(id), 1 << 20);
-      const doc = JSON.parse(text.decode(packet.bytes));
       const objects = new Map();
       const effects = doc.objects.filter(row => row.roles.includes("effect")).map(row => row.id);
       for (const row of doc.objects) {
-        if ((remaining -= row.size) < 0) throw Error("release-search-budget");
-        const { file, bytes, streamed } = await closure.read(row.id);
+        const { file, bytes, streamed } = closure.retained.get(row.id);
         const root = row.id === base.target;
         objects.set(row.id, {
           file, bytes, streamed, status: "verified", complete: true, retained: true, expires: release.expires,

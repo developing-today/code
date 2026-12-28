@@ -122,6 +122,13 @@ function model(claim, declared, prior, reason, windowMs, explanation) {
     retained: Object.freeze(previous.filter(key => eligible.includes(key) && !differs(key))),
     libraries: Object.freeze([...libraries]), noAdditional: declared.noAdditional,
     laterCount: declared.noAdditional ? 0 : declared.later.length,
+    // Compare declarations separately from the user's grant. Later scopes
+    // explain a re-ask but are never selectable in this decision.
+    laterChanges: prior && Object.freeze({
+      added: Object.freeze(declared.later.filter(key => !prior.declared.later.includes(key) || differs(key))),
+      removed: Object.freeze(prior.declared.later.filter(key => !declared.later.includes(key) || differs(key))),
+      restrictionChanged: prior.declared.noAdditional !== declared.noAdditional,
+    }),
     explanation: typeof explanation === "string" ? explanation.slice(0, 512) : "",
   });
 }

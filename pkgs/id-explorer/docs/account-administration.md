@@ -211,3 +211,24 @@ panel supplies no public endpoint or policy enabling disclosure.
 Run `node --experimental-transform-types --test test/account-case-review.test.mjs`
 and the Chromium exercise in [account-notifications.md](account-notifications.md)
 in Fleet.
+
+## Private responses to takedown decisions
+
+A delivered notice lets an individual owner authorize one active ID
+account to act for them on that exact decision. The owner signs the
+account ID and a private reason. They can revoke access at any time.
+The representative opens **Owner notices** with their own account and
+signs with their own key. They get the owner projection for that ruling,
+never the operator's history, contact, evidence or other notices.
+
+An owner or authorized representative can sign a private plea or apology.
+It appears in **Counter review** with its own signer. It does not start
+a dispute, change a deadline, lift a suspension or add another appeal.
+Counters and appeals still use the same dispute machinery and evidence rules.
+
+An accounts administrator with private clearance can sign a reasoned
+restriction on pleas and appeals for one user. The default is open.
+Restrictions apply to responses by the signer or on behalf of a restricted
+owner. Reading a delivered notice, revoking a representative, reporting
+abuse and signing in remain independent. Login restrictions do not impose
+this restriction. All controls use the same private SQLite catalog.

@@ -163,13 +163,49 @@ async function publicationIndex(t, prepare) {
     evidence: () => assert.fail("executable lookup may not fall back"),
   };
   trust.signals = new NamespaceSignals(authority, trust);
-  const search = publishedAppSearch(authority, trust, () => scope.online && {
+  const searchAt = maxBytes => publishedAppSearch(authority, trust, () => scope.online && {
     release: f.release, host: f.host, id, permitted: (base, actor) => scope.current && actor === owner &&
       base.policy === hash("ranking") && base.binding === f.pin.binding,
-  });
+  }, maxBytes);
+  const search = searchAt();
   const resolve = (actor = owner, query = {}, options) => search.resolve({ name, kind: "app", ...query }, actor, options);
-  return { ...f, scope, resolve };
+  return { ...f, scope, resolve, id, searchAt };
 }
+
+test("search reserves every declared byte before either archive reads a member", async t => {
+  const f = await publicationIndex(t);
+  const packet = await f.host.verifier.read(f.id);
+  const doc = JSON.parse(new TextDecoder().decode(packet.bytes));
+  const total = doc.objects.reduce((n, row) => n + f.graph.get(row.id).file.size, packet.bytes.length);
+  const log = { archive: [], verifier: [] };
+  for (const path of Object.keys(log)) {
+    const original = f.host[path];
+    f.host[path] = { ...original, read(id) {
+      log[path].push(id);
+      return original.read(id);
+    } };
+  }
+  const query = { name: f.query.name, kind: "app" };
+  let scored = false;
+  f.scope.onScore = () => { scored = true; };
+  for (const cap of [0, -1, NaN, 1.5, (64 << 20) + 1])
+    assert.throws(() => f.searchAt(cap), /release-search-budget/);
+  assert.deepEqual(log, { archive: [], verifier: [] });
+  for (const cap of [1, total - 1]) {
+    await assert.rejects(f.searchAt(cap).resolve(query, owner), /release-search-budget/);
+    assert.deepEqual(log.archive, []);
+    assert.deepEqual(log.verifier.splice(0), [f.id]);
+    assert.equal(scored, false);
+  }
+  const search = f.searchAt(total);
+  const ids = doc.objects.map(row => row.id).sort();
+  for (let count = 0; count < 2; count++) {
+    assert.equal((await search.resolve(query, owner)).winner.target, f.manifest.id);
+    assert.deepEqual(log.archive.splice(0).sort(), ids);
+    assert.equal(log.verifier.shift(), f.id);
+    assert.deepEqual(log.verifier.splice(0).sort(), ids);
+  }
+});
 
 test("typed search ranks a verified executable without exposing the scoped receipts", async t => {
   const f = await publicationIndex(t);

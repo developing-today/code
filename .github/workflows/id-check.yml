@@ -515,8 +515,8 @@ jobs:
           "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
           "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
 
-  # Dispatch-only coverage for suites outside the default Cargo members
-  # and the sandboxed Playwright config. Keep nightly costs unchanged.
+  # Dispatch-only coverage outside the regular Cargo and Playwright checks.
+  # Keep nightly costs unchanged.
   native-formats:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -530,6 +530,9 @@ jobs:
       - name: Run ID wire and capture contract tests
         working-directory: pkgs/id
         run: cargo test --locked -p id-wire -p id-pcap --tests
+      - name: Run local intake manifest tests
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-import-local --test manifest_intake_0009z
 
   firmware-host:
     if: github.event_name == 'workflow_dispatch'

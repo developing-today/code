@@ -289,10 +289,29 @@
       "related_issues": [34294]
     },
     {
+      "id": "id.rust.id-import-local.integration",
+      "paths": ["pkgs/id/crates/id-import-local/tests/manifest_intake_0009z.rs"],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-import-local --test manifest_intake_0009z",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "native-formats / Run local intake manifest tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [34626, 6188],
+      "notes": "The root integration shards do not enumerate this member's tests. Manual dispatch selects the manifest target explicitly."
+    },
+    {
       "id": "id.rust.pcap-vectors",
       "paths": [
         "pkgs/id/crates/id-pcap/tests/conformance_vectors.rs",
-        "pkgs/id/crates/id-pcap/tests/pcap_observability_1342z.rs"
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_1342z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_1509z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_1558z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_receipts_observability_1259z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_wire_capture_1202z.rs",
+        "pkgs/id/crates/id-pcap/tests/wire_commitments_2152z.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --locked -p id-wire -p id-pcap --tests",
       "venue": {
@@ -308,9 +327,12 @@
     {
       "id": "id.rust.id-wire.integration",
       "paths": [
+        "pkgs/id/crates/id-wire/tests/thin_codec_bounds_0502z.rs",
         "pkgs/id/crates/id-wire/tests/thin_codec_contract_1707z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_frame_edge_0207z.rs",
         "pkgs/id/crates/id-wire/tests/wire_bounds_2056z.rs",
         "pkgs/id/crates/id-wire/tests/wire_core_contract_1216z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_framing_0952z.rs",
         "pkgs/id/crates/id-wire/tests/wire_perf_hardening_1342z.rs",
         "pkgs/id/crates/id-wire/tests/wire_protocol_contract_1118z.rs",
         "pkgs/id/crates/id-wire/tests/wire_standards_1618z.rs",
@@ -1597,15 +1619,17 @@
     {
       "id": "id.rust.id-hw-shell.integration",
       "paths": [
+        "pkgs/id/crates/id-hw-shell/tests/capability_error_0329z.rs",
         "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract_1142z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1245z.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1530z.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest -p id-hw-shell)",
+      "invocation": "nix build ./pkgs/id#checks.x86_64-linux.test-hw-shell --no-link -L",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-hw-shell)",
+        "job_step": "check-matrix / Run flake check test-hw-shell",
         "state": "active",
         "dispatchable": true
       },
@@ -6658,7 +6682,7 @@
     {
       "id": "id-explorer.tool-restore-browser",
       "paths": ["pkgs/id-explorer/test/tool-restore-browser.mjs"],
-      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
+      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code ohms-led-divider && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
       "venue": {
         "workflow": ".github/workflows/id-explorer-deploy.yml",
         "job_step": "apps / Build and check browser apps before releasing the Worker",
@@ -6667,7 +6691,7 @@
       },
       "status": "mapped",
       "related_issues": [31541],
-      "notes": "Builds only the two fixture apps, then stages the actual player sources and WASM in an isolated test tree. A real browser reloads the same local session and checks restored job, submitted values and result; reset and invalid submissions must leave committed recovery intact."
+      "notes": "Builds all three fixture apps, then stages the actual player sources and WASM in an isolated test tree. A real browser reloads the same local session and checks restored job, submitted values and result; reset and invalid submissions must leave committed recovery intact."
     },
     {
       "id": "id-explorer.seed-germination-planner-browser",

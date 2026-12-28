@@ -29,12 +29,17 @@ impl Editors {
         writeln!(input, "{request}")?;
         let mut response = String::new();
         let output = child.stdout.as_mut().context("browser stdout")?;
-        ensure!(BufReader::new(output).read_line(&mut response)? > 0, "browser disconnected");
+        ensure!(
+            BufReader::new(output).read_line(&mut response)? > 0,
+            "browser disconnected"
+        );
         Ok(serde_json::from_str(&response)?)
     }
 
     pub(super) fn edit(&mut self, request: Value, version: u64) -> Result<Vec<u8>> {
-        let Some(child) = &mut self.0 else { return super::super::frame(version) };
+        let Some(child) = &mut self.0 else {
+            return super::super::frame(version);
+        };
         let response = Self::exchange(child, &request)?;
         ensure!(response["version"] == version, "wrong browser position");
         Ok(serde_json::from_value(response["frame"].clone())?)
@@ -42,7 +47,10 @@ impl Editors {
 
     pub(super) fn accept(&mut self, request: Value) -> Result<()> {
         if let Some(child) = &mut self.0 {
-            ensure!(Self::exchange(child, &request)?["accepted"] == true, "editor refused operation");
+            ensure!(
+                Self::exchange(child, &request)?["accepted"] == true,
+                "editor refused operation"
+            );
         }
         Ok(())
     }

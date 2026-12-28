@@ -7,7 +7,7 @@ export async function showCounters(operator, ui, after = 0, selected = null, lin
   detail.replaceChildren();
   const fetchOne = decision => call("notices", { review: operator, decision, limit: 1 });
   const rows = linked ? await fetchOne(selected) : await call("notices", { review: operator, after, limit: 16 });
-  list.append(element("h2", operator ? "Counter-notices" : "Takedown notices"));
+  list.append(element("h2", operator ? "Counters and pleas" : "Takedown notices"));
   if (!rows.length) list.append(element("p", "No notices to show."));
 
   async function open(card) {
@@ -26,6 +26,23 @@ export async function showCounters(operator, ui, after = 0, selected = null, lin
       element("p", row.target.id, "hash"),
       element("p", "Decision · " + row.decision, "hash"));
     if (row.target.namespace) detail.append(element("p", "Namespace · " + row.target.namespace, "hash"));
+    if (row.actingFor) detail.append(element("p", "Representing · " + row.actingFor, "hash"));
+    if (!operator && Object.hasOwn(row, "agent")) {
+      if (row.agent) {
+        detail.append(element("p", "Representative · " + row.agent, "hash"));
+        textAction("Revoke representative", "Revocation reason",
+          reason => act("representative", { agent: null, reason }, "Representative revoked."));
+      } else if (row.current && !row.restricted) {
+        const agent = element("input");
+        agent.required = true;
+        agent.autocomplete = "off";
+        detail.append(element("p", "Authorize one ID account to view and respond to this notice only."),
+          labelled("Representative account ID", agent));
+        textAction("Authorize representative", "Authorization reason", reason => agent.value.trim() ?
+          act("representative", { agent: agent.value.trim(), reason }, "Representative authorized.") :
+          "Enter the representative’s account ID.");
+      }
+    }
     if (!row.current) {
       detail.append(element("p", "A later decision replaced this ruling."));
       title.focus();
@@ -49,6 +66,10 @@ export async function showCounters(operator, ui, after = 0, selected = null, lin
       await pages("reviews", row.decision, event => {
         const { action, details } = event.signed.event.data;
         const text = details.evidence ?? details.reason ?? details.rationale;
+        if (action === "plea" || action === "representative") {
+          const label = action === "plea" ? details.kind : details.agent ? "authorized " + details.agent : "revoked";
+          log.append(element("p", label + " · signed by " + event.actor, "hash"));
+        }
         log.append(element("p", action + (text ? " · " + text : ""), "report-text"));
         return false;
       });
@@ -79,6 +100,16 @@ export async function showCounters(operator, ui, after = 0, selected = null, lin
     }
     const evidence = phase === "evidence" && Date.now() < row.status.deadline;
     if (!operator) {
+      if (row.restricted) {
+        detail.append(element("p", "Responses are restricted. This notice remains available to read."));
+        title.focus();
+        return;
+      }
+      const message = select([["plea", "Plea"], ["apology", "Apology"]]);
+      detail.append(element("p", "A private response does not open a dispute or change its deadline."),
+        labelled("Response type", message));
+      textAction("Sign private response", "Private message",
+        reason => act("plea", { kind: message.value, reason }, "Private response recorded."));
       if (!row.dispute) {
         detail.append(element("p", row.instructions));
         textAction("Sign counter-notice", "Counter evidence ID",

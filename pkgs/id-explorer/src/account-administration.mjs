@@ -1,6 +1,7 @@
 // #32553, #32435. The authenticated top-level host owns the same SQLite
 // storage as Catalog and PublisherAccounts. No Worker route is registered.
 import { identifier, publicKey } from "./payments/stage.mjs";
+import { initializeResponseAccess, responseAccess } from "./account-response-access.mjs";
 import { AccountRunControls } from "./account-run-controls.mjs";
 import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
@@ -49,6 +50,7 @@ export class AccountAdministration {
     if (trust.runBudget) this.#runs = new AccountRunControls(this.#authority, trust);
     const { sql } = this.#authority;
     initializeControl(sql);
+    initializeResponseAccess(sql);
     sql(`CREATE TABLE IF NOT EXISTS account_curations(
       seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, release TEXT NOT NULL,
       actor TEXT NOT NULL, nonce TEXT NOT NULL, signed TEXT NOT NULL,
@@ -164,6 +166,17 @@ export class AccountAdministration {
     return validPersonID(id) && !this.#profile(id).hidden;
   }
 
+  #applyResponseAccess(session, signed, receipt) {
+    const { actor, nonce, data } = signed.event;
+    const { id, kind, prior, blocked } = data;
+    check(Object.keys(data).join() === "blocked,id,kind,prior,reason" && kind === "user" && typeof blocked === "boolean");
+    const row = this.#subjects(session).find(item => item.kind === kind && item.id === id);
+    check(row && row.responses.prior === prior && blocked !== row.responses.blocked);
+    this.#authority.sql(`INSERT INTO account_response_access
+      (id,subject,blocked,actor,nonce,signed) VALUES(?,?,?,?,?,?)`, receipt, id, Number(blocked), actor, nonce, JSON.stringify(signed));
+    return { id: receipt };
+  }
+
   #applyProfile(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     const { id, kind, prior, hidden } = data;
@@ -187,7 +200,7 @@ export class AccountAdministration {
           kind === "user" && accounts && validPersonID(id) && id !== session.id &&
           activeAccount(this.#authority.sql, id)) {
         result.push({ kind, id, label, ...this.#current(kind, id),
-          ...(kind === "user" ? { profile: this.#profile(id) } : {}) });
+          ...(kind === "user" ? { profile: this.#profile(id), responses: responseAccess(this.#authority.sql, id) } : {}) });
       }
     }
     return result;
@@ -318,6 +331,7 @@ export class AccountAdministration {
     const { id, field, value, reason, expected, kind } = data;
     const { area, operation, schema } = {
       recording: { area: "recordings", operation: "review-recording", schema: "id.recording.review/v1" },
+      responses: { area: "accounts", operation: "set-response-access", schema: "id.response-access/v1" },
       profile: { area: "accounts", operation: "set-profile-visibility", schema: "id.profile.visibility/v1" },
       runtime: { area: "runtime", operation: "set-run-controls", schema: "id.run.control/v1" },
       admission: { area: kind === "ip" ? "network" : "accounts", operation: "set-login-access", schema: "id.login-access/v1" },
@@ -337,6 +351,7 @@ export class AccountAdministration {
       check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era);
       const receipt = graphRecord({ schema, signed }).id;
       if (op === "recording") return this.#applyRecording(session, signed, receipt);
+      if (op === "responses") return this.#applyResponseAccess(session, signed, receipt);
       if (profile) return this.#applyProfile(session, signed, receipt);
       if (runtime) {
         const [row] = this.#releases(session, id, area);
@@ -367,7 +382,7 @@ export class AccountAdministration {
     check(session && command.owner === session.id);
     if (command.op === "overview") return this.#overview(session);
     if (command.op === "policy") return this.#setPolicy(session, command.signed);
-    check(["curate", "admission", "runtime", "profile", "recording"].includes(command.op));
+    check(["curate", "admission", "runtime", "profile", "recording", "responses"].includes(command.op));
     return this.#change(session, snapshotControl(command.signed), command.op);
   }
 }
