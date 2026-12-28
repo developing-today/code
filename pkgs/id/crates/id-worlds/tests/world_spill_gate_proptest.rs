@@ -5,7 +5,7 @@ use std::cell::Cell;
 use id_core::residency::{
     Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId, Scope,
 };
-use id_worlds::world::WriteLease;
+use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use id_worlds::world::spill_gate::{SpillDecision, SpillDeny, dispatch_spill, evaluate_spill};
 use proptest::prelude::*;
 
@@ -38,11 +38,16 @@ fn make_evidence(resource: &str, plane: Plane, jurisdiction: &str, expires_at: u
 }
 
 fn scoped_eu_policy() -> Scope {
-    let policy = Policy::new(["operator-ca".to_owned()])
+    // Policy::new defaults `required` to all four planes; this policy
+    // governs exactly the Processing and Storage hops exercised below,
+    // so those are its required planes (the pattern id-core's own
+    // residency tests use: `policy.required = [Plane::Storage].into()`).
+    let mut policy = Policy::new(["operator-ca".to_owned()])
         .allow(Plane::Processing, &["eu"], &["spill-eu"])
         .allow(Plane::Storage, &["eu"], &["journal-eu"])
         .trust_evidence_source(Plane::Processing, "provider-control-plane")
         .trust_evidence_source(Plane::Storage, "provider-control-plane");
+    policy.required = [Plane::Processing, Plane::Storage].into();
     Scope::Scoped(policy)
 }
 
@@ -211,7 +216,7 @@ proptest! {
 
         // Revocation or invalid signature must deny residency and block dispatch.
         let bad_verifier = StubVerifier {
-            sig_ok: !revoke_processing,
+            sig_ok: revoke_processing,
             revoked_serial: revoke_processing.then(|| "spill-eu-serial".to_owned()),
         };
         let deny_dec = evaluate_spill(
@@ -245,7 +250,7 @@ proptest! {
         let now_ms = now_s * 1_000;
         let mut lease = WriteLease::bootstrap();
         lease
-            .apply_revoke("primary", 1, "handoff", revoke_pos)
+            .apply_revoke(DO_WRITE_LEASE_HOLDER, 1, "handoff", revoke_pos)
             .map_err(|err| TestCaseError::fail(format!("apply_revoke failed: {err}")))?;
         lease
             .apply_grant("spill-eu", 2, Some(now_ms + 60_000), grant_pos)
