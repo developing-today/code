@@ -311,3 +311,26 @@ including fetch, verification, first guest view and the three offline
 passes. An unobserved phase has zero samples. Insufficient ranks stay
 null. These are local test-host timings in milliseconds. They exclude
 screen paint, human interaction and network latency on a deployed site.
+
+### Capture a portable game preview
+
+For an ID in `gameDemoIds` use `captureGameDemo(entry, release, host)`
+from `scripts/builtin-game-demos.mjs`. The same private admission, slot
+review, graph retention and boot steps apply. Pass the preview seed from
+`BigInt(gameDemo(id).seed)` when tracing that preview. Input comes from
+the existing authored portable playthroughs. Single keys, whole commands
+and participant-issued ticks keep their original meaning. Practice matches
+include the actual computer turns. Chess and Checkers use two local
+participants. The Reef Rush listing demonstrates the first kelp bed.
+The complete four-bed run exceeds the preview fuel budget.
+
+For a recipe marked `clock: "recorded"`, use the explicitly authorized
+[recorded clock](roc-build-evidence.md) profile. No wall clock or
+presence events are available. Never replace a refused subscription
+with an implicit grant.
+
+In Fleet, build the listed games from the same trusted checkout. Run
+`ID_GAME_DEMOS=all node --test test/builtin-game-demos.test.mjs` or set
+the variable to a comma-separated subset. The private exercise checks
+actual visible changes and Midway outcomes, promotes a signed test release
+and reopens the retained demo without its source. No score is submitted.
