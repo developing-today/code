@@ -464,7 +464,8 @@ proptest! {
             return Err(TestCaseError::fail("input frame must contain data_hex"));
         };
         prop_assert_eq!(hex.len(), payload.len() * 2);
-        prop_assert_eq!(decode_lowercase_hex(hex).as_deref(), Some(payload.as_bytes()));
+        let decoded_hex = decode_lowercase_hex(hex);
+        prop_assert_eq!(decoded_hex.as_deref(), Some(payload.as_bytes()));
         prop_assert_eq!(
             frame.get("screen_revision").and_then(serde_json::Value::as_u64),
             rev

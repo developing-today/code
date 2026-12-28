@@ -3,7 +3,7 @@
 //! cross-module composition.
 
 use id_caps::world_caps::PROVIDER_REGISTRY;
-use id_caps::world_caps::purity::{ImpurityKind, PurityClass, PurityLevel};
+use id_caps::world_caps::{ImpurityKind, PurityClass, PurityLevel};
 use id_caps::world_powers::{MUTED_TAG, WorldPowers, power_to_change_tag};
 use id_caps::world_scopes::WorldScopes;
 use id_caps::ws_connect::{
@@ -165,7 +165,8 @@ proptest! {
     ) {
         let scheme = if use_wss { "wss" } else { "ws" };
         let url = format!("{scheme}://API.Example.COM/{path_seg}");
-        prop_assert_eq!(validate_ws_url(&url).as_deref(), Some("api.example.com"));
+        let validated_url = validate_ws_url(&url);
+        prop_assert_eq!(validated_url.as_deref(), Some("api.example.com"));
 
         let args = json!({
             "url": url,

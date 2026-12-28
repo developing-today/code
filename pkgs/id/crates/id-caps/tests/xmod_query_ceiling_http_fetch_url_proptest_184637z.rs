@@ -85,7 +85,8 @@ proptest! {
         let entry = format!("{scheme}://{host}/");
 
         prop_assert!(validate_http_fetch_entry(&entry).is_ok());
-        prop_assert_eq!(validate_http_fetch_url(&url).ok().as_deref(), Some(host.as_str()));
+        let validated_fetch = validate_http_fetch_url(&url);
+        prop_assert_eq!(validated_fetch.ok().as_deref(), Some(host.as_str()));
         prop_assert!(http_fetch_entry_admits(&entry, &url));
 
         let source = HttpFetchSource {
