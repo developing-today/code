@@ -57,7 +57,8 @@ proptest! {
         let json_res = serde_json::to_string(&band);
         prop_assert!(json_res.is_ok());
         if let Ok(json) = json_res {
-            prop_assert_eq!(json.as_str(), format!("\"{}\"", band.as_str()).as_str());
+            let expected_json = format!("\"{}\"", band.as_str());
+            prop_assert_eq!(json.as_str(), expected_json.as_str());
             let decoded: Result<HotnessBand, _> = serde_json::from_str(&json);
             prop_assert_eq!(decoded.ok(), Some(band));
         }
