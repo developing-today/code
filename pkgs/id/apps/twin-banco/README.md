@@ -58,5 +58,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/twin-banco/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Callbacks (`game/Game.roc`)**: declares `wants = |_m| "{}"`
+  (`game/Game.roc:232-233`), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  and [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol);
+  exports `program` (`L26`), `layout` (`L230`), `records` (`L243`),
+  `snapshot` (`L278`), and `restore` (`L284`).
 
 Arcade pass (lane RJ): word/button controls (`player`/`bank`/`tie`/`stake`/`deal`, enter/space deals), goal-progress and last-deal warnings in view, and `next` after a result starts a fresh shoe instead of replaying the same seed. Arcade-quarter pass (lane WV, issue #31641 tranche FR): bracketed/capitalized button labels and aliases (`banker`, `p`/`b`/`t`, `1`/`2`, `go`, `h`/`?`, `r`, `n`) all drive the same commands as the declared state-aware `Buttons: [...]` row; invalid input, premature `next`, and locked stakes give status feedback; the view carries Goal/DANGER/Hint lines; `next` preserves the finished side/stake setup on the escalated seed; win, lose, bust, and draw are playable to completion in expects; the legacy `B1` snapshot format is unchanged.
