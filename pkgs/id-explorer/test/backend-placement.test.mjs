@@ -5,10 +5,10 @@ import { cost, tag } from "./backend/fixture.mjs";
 import { placement } from "./backend/placement.mjs";
 import { request, version, worldPolicy } from "./backend/world-fixture.mjs";
 
-async function setup(t, idle = "freeze") {
+async function setup(t, idle = "freeze", config = worldPolicy()) {
   const executor = counterService();
   const manifest = version(1, { idle, callers: [], budget: cost(8, 65536, 2048, 800) });
-  const p = await placement(t, { config: worldPolicy(), manifest, instance: "a2", executor,
+  const p = await placement(t, { config, manifest, instance: "a2", executor,
     initial: executor.initial(manifest), admitted: () => manifest });
   await p.install();
   await p.turn("join");
@@ -117,4 +117,58 @@ test("no fallback, sender substitution or delivery after an authority change", a
   assert.equal(await drain(), true);
   assert.equal((await inspect()).turns, 0);
   assert.equal((await turn("call", request(1))).status, "call");
+});
+
+test("regional slots bind the edge, remote receiver, return path and recovery to the operator's placement", async t => {
+  const config = worldPolicy();
+  const [edge, remote] = config.slots;
+  edge.region = "north-zone";
+  remote.region = "south-zone";
+  const { control, send, inspect, install, turn, drain, restart } = await setup(t, "freeze", config);
+  const local = { target: edge.instance };
+  await install(local);
+  await turn("join", {}, local);
+  assert.equal((await inspect(local)).region, edge.region);
+  assert.equal((await inspect()).region, remote.region);
+  assert.equal((await send("reservation", remote.instance)).region, remote.region);
+  assert.equal(await turn("call", request(1), { ...local, fault: "edge-region" }), "refused");
+  const completed = await turn("call", request(1), local);
+  assert.equal(completed.status, "call");
+  assert.equal("region" in completed, false);
+  assert.equal(await turn("call", request(1), { fault: "roster" }), "refused");
+  assert.equal(await turn("call", request(1), { fault: "turn-region" }), "refused");
+  assert.equal(control.requests, 0);
+  assert.equal((await send("reservation", remote.instance)).pending, false);
+
+  // The intended sender is authenticated, but the receiving host has
+  // been bound to another region. Do not start a worker or skip the fence.
+  control.region = edge.region;
+  await restart();
+  assert.equal(await turn("call", request(1)), "refused");
+  assert.equal(control.launches, 0);
+  assert.equal(await drain(), "refused");
+  assert.equal((await send("reservation", remote.instance)).pending, true);
+  control.region = remote.region;
+  await restart();
+  assert.equal(await drain({ fault: "drain-region" }), "refused");
+  assert.equal(await drain(), true);
+
+  assert.equal(await turn("call", request(1), { fault: "deliver-region" }), "refused");
+  assert.equal(control.launches, 1);
+  assert.equal((await inspect()).turns, 0);
+  assert.equal(await drain(), true);
+  assert.equal((await turn("call", request(1))).status, "call");
+  assert.equal(control.launches, 2);
+  assert.equal((await inspect()).checkpoint, (await inspect(local)).checkpoint);
+  assert.equal((await turn("call", request(1))).status, "duplicate");
+  const summary = JSON.stringify(await send("report"));
+  assert.ok(!summary.includes(edge.region) && !summary.includes(remote.region));
+
+  // A caller cannot rewrite placement in a durable policy or supply an address.
+  remote.region = "moved-zone";
+  assert.equal(await inspect(), "refused");
+  remote.region = "192.0.2.3";
+  assert.equal(await inspect(), "refused");
+  remote.region = "south-zone";
+  assert.equal((await inspect()).turns, 1);
 });

@@ -139,6 +139,31 @@ from indefinitely delaying other users, the private host defaults to a
 extends it. Expiry releases the position without executing the abandoned
 input. Its caller can submit the still-unused sequence as a new request.
 
+## Private execution regions
+
+A capacity slot may also specify a fixed `region` token. This is the
+operator's placement label for an executor. It is independent of the
+logical shard, the publisher and any player location. Leave it absent on
+existing unscoped installations. Changing a region requires the same
+drained roster migration as moving any other slot. A caller cannot select
+a region and a regional move never resets an entitlement.
+
+For a regional slot the trusted world authority supplies
+`region(instance)` from its current deployment roster. Its answer must
+agree with the policy and stored world before execution and before
+accepting a worker result. An authorized operator may still pause,
+cancel or revoke a world when a placement becomes unavailable. Both ends of a backend call must name
+their exact regions. The operator-only inspection includes the placement.
+The aggregate report, player replies and views omit it.
+
+Pass the local `edgeRegion` to `placedExecutor`. For remote placements,
+`route(action, scope)` receives the pinned region and must return that
+region with its authenticated binding. Configure the receiving
+`backendOperator` with its own trusted `region`. A mismatch refuses the
+transition or drain, with no fallback. The private service-binding tests
+exercise these logical placement checks. Physical placement and gateway
+authentication remain the operator's responsibility.
+
 ## Private execution placement
 
 Use `placedExecutor` as the world's executor for an operator-backed slot.

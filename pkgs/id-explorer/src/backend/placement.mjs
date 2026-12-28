@@ -41,7 +41,12 @@ async function read(message, max) {
   }
 }
 function validate(ticket) {
-  exact(ticket, ["grant", "backend", "instance", "shard", "version", "generation", "sequence", "plan", "input"]);
+  const fields = ["grant", "backend", "instance", "shard", "version", "generation", "sequence", "plan", "input"];
+  if (Object.hasOwn(ticket, "region")) {
+    check(name(ticket.region));
+    fields.push("region");
+  }
+  exact(ticket, fields);
   check([ticket.grant, ticket.version, ticket.plan, ticket.input].every(key) &&
     [ticket.backend, ticket.instance, ticket.shard].every(name) && positive(ticket.generation) && positive(ticket.sequence));
 }
@@ -78,7 +83,8 @@ function result(m, input, row) {
 
 // The operator stores only one monotonic receipt per authorized slot. A
 // drain may arrive *before* the lost request. Fence that sequence too.
-export function backendOperator({ storage, authenticate, allowed, admitted, executor, stopped }) {
+export function backendOperator({ storage, authenticate, allowed, admitted, executor, stopped, region }) {
+  check(region === undefined || name(region));
   const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
   sql(`CREATE TABLE IF NOT EXISTS backend_receivers(
     grant_id TEXT, instance TEXT, sequence INTEGER, id TEXT, busy INTEGER, PRIMARY KEY(grant_id,instance))`);
@@ -105,7 +111,8 @@ export function backendOperator({ storage, authenticate, allowed, admitted, exec
       const { body, bytes } = await read(request, 512 << 10);
       const { ticket, input, action } = body;
       validate(ticket);
-      check(ticket.grant === sender && ["turn", "drain"].includes(action) && allowed(action, ticket) === true);
+      check(ticket.grant === sender && ticket.region === region &&
+        ["turn", "drain"].includes(action) && allowed(action, ticket) === true);
       const id = hash(ticket);
       if (action === "drain") {
         exact(body, ["action", "ticket"]);
@@ -163,23 +170,29 @@ async function exchange(binding, payload, timeMs, limit) {
   }
 }
 
-export function placedExecutor({ storage, pool, local, route }) {
+export function placedExecutor({ storage, pool, local, route, edgeRegion }) {
+  check(edgeRegion === undefined || name(edgeRegion));
   const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
   sql("CREATE TABLE IF NOT EXISTS backend_outbound(instance TEXT PRIMARY KEY, sequence INTEGER, ticket TEXT)");
   const held = (instance, sequence) => sql("SELECT ticket FROM backend_outbound WHERE instance=? AND sequence=?",
     instance, sequence)[0]?.ticket;
   const clear = (instance, sequence) => sql("DELETE FROM backend_outbound WHERE instance=? AND sequence=?", instance, sequence);
   function permit(action, scope, expected) {
-    const row = route(action, scope);
+    const row = route(action, Object.freeze({ ...scope }));
+    check(row?.region === scope.region);
     check(key(row?.grant) && (!expected || expected === row.grant) && typeof row.binding?.fetch === "function");
     return row;
   }
   async function run(m, input, { instance, generation, sequence }) {
     const slot = pool.reservation(instance);
     check(slot.pending && slot.sequence === sequence && slot.backend === m.backend);
-    if (slot.host === "edge") return local.run(m, input);
+    if (slot.host === "edge") {
+      check(slot.region === edgeRegion);
+      return local.run(m, input);
+    }
     check(slot.host === "operator");
-    const scope = { instance, generation, sequence, backend: slot.backend, shard: slot.shard, version: m.version };
+    const scope = { instance, generation, sequence, backend: slot.backend, shard: slot.shard, version: m.version,
+      ...(slot.region !== undefined && { region: slot.region }) };
     const { grant, binding } = permit("turn", scope);
     const ticket = { ...scope, grant, plan: hash(m), input: hash(input) };
     validate(ticket);
@@ -204,7 +217,7 @@ export function placedExecutor({ storage, pool, local, route }) {
     const ticket = JSON.parse(saved);
     const { grant, input, plan, ...scope } = ticket;
     check(scope.instance === instance && scope.sequence === sequence && scope.backend === slot.backend &&
-      scope.shard === slot.shard);
+      scope.shard === slot.shard && scope.region === slot.region);
     const { binding } = permit("drain", scope, grant);
     const { reply } = await exchange(binding, { action: "drain", ticket }, 5000, 2048);
     if (reply.stopped !== true) return false;

@@ -21,7 +21,8 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
   retryLeaseMs = 30000, clientLeaseMs = 300000 }) {
   check(positive(clientLeaseMs) && clientLeaseMs >= 1000 && clientLeaseMs <= 3600000);
   check(positive(retryLeaseMs) && retryLeaseMs <= 300000);
-  const { backend, shard } = pool.reservation(instance);
+  const { backend, shard, region } = pool.reservation(instance);
+  const placement = region === undefined ? {} : { region };
   const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
   sql(`CREATE TABLE IF NOT EXISTS backend_worlds(
     backend TEXT, shard TEXT, state TEXT NOT NULL, PRIMARY KEY(backend,shard))`);
@@ -37,7 +38,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     return value;
   };
   function permit(action, version, actor = null) {
-    check(authority.allowed({ action, backend, shard, instance, version, actor }) === true);
+    // A lost placement must not strand the operator's stop controls.
+    if (region !== undefined && !["pause", "cancel", "revoke"].includes(action))
+      check(authority.region?.(instance) === region);
+    check(authority.allowed({ action, backend, shard, instance, ...placement, version, actor }) === true);
   }
   function resolve(version) {
     check(key(version) && !sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?", backend, version).length);
@@ -63,7 +67,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const text = read();
     check(text);
     const state = JSON.parse(text), at = clock();
-    check(state.instance === instance && at >= state.updated);
+    check(state.instance === instance && state.region === region && at >= state.updated);
     // A lost connection may never send leave. A client is present only
     // until its last authenticated turn expires. Older checkpoints stored
     // plain identities with no deadline, so require a fresh join for them.
@@ -108,7 +112,8 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       let state;
       if (text) {
         state = JSON.parse(text);
-        check(state.instance === instance && state.generation === expected && state.version !== version &&
+        check(state.instance === instance && state.region === region &&
+          state.generation === expected && state.version !== version &&
           state.codec === m.codec && state.publisher === m.publisher && at >= state.updated);
         checkpoint(state.checkpoint, m.maxStateBytes);
         check(executor.compatible(m, state.checkpoint) === true);
@@ -116,7 +121,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         state.clients = [];
       } else {
         check(expected === null);
-        state = { instance, publisher: m.publisher, codec: m.codec, generation: 1,
+        state = { instance, ...placement, publisher: m.publisher, codec: m.codec, generation: 1,
           checkpoint: checkpoint(executor.initial(m), m.maxStateBytes), clients: [], history: [],
           lastActive: null, lastWake: null, through: at, turns: 0 };
       }
@@ -179,12 +184,14 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         input.payload.length <= link.maxBytes && bytes(input.payload) <= link.maxBytes);
       const { source, target } = link;
       check(target?.backend === backend && target.shard === shard && target.instance === instance &&
-        target.version === state.version && target.generation === state.generation);
+        target.region === region && target.version === state.version && target.generation === state.generation);
       check(name(source?.backend) && name(source.shard) && name(source.instance) &&
         source.instance !== instance && key(source.version) && positive(source.generation));
       const raw = sql("SELECT state FROM backend_worlds WHERE backend=? AND shard=?", source.backend, source.shard)[0];
       check(raw);
       const origin = JSON.parse(raw.state);
+      check(origin.region === source.region &&
+        (origin.region === undefined || authority.region?.(source.instance) === origin.region));
       check(origin.status === "ready" && origin.instance === source.instance && origin.version === source.version &&
         origin.generation === source.generation && !sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?",
           source.backend, source.version).length);
@@ -192,7 +199,8 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       check(manifest?.backend === source.backend && manifest.version === source.version &&
         manifest.artifact === actor.artifact && manifest.abi === m.abi);
       check(authority.allowed({ action: "invoke", backend: source.backend, shard: source.shard,
-        instance: source.instance, version: source.version, actor: identity }) === true);
+        instance: source.instance, ...(origin.region !== undefined && { region: origin.region }),
+        version: source.version, actor: identity }) === true);
       identity.link = { grant: link.id, version: source.version, generation: source.generation };
     }
     permit(action, m.version, identity);
