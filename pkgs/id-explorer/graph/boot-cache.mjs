@@ -438,7 +438,16 @@ export async function forgetBootInstall(cache, slot, installation) {
     const saved = await ctx.read(ctx.prefix+last,128);
     const keys = removed(rows,next);
     if (saved && new TextDecoder().decode(saved)===installation) keys.push(last);
-    const cleanupPending = await ctx.discard(keys);
+    let cleanupPending = await ctx.discard(keys);
+    try {
+      const records = await history(ctx);
+      if (Object.hasOwn(records,installation)) {
+        delete records[installation];
+        if (Object.keys(records).length) await ctx.write(ctx.prefix+"catalog",encode(records));
+        else cleanupPending+=await ctx.discard(["catalog"]);
+      }
+    } catch { cleanupPending++; }
+    ctx.active();
     return { removed:rows.length-next.length, cleanupPending };
   });
 }
@@ -452,5 +461,37 @@ export async function installedBootIds(cache) {
     const rows = await ctx.inventory();
     ctx.active();
     return [...new Set(rows.flatMap(attachments).filter(graphId))];
+  });
+}
+
+// A separate, bounded and encrypted catalog. This holds only the
+// evidence needed for exact signed reopens, never a host key or a save.
+async function history(ctx) {
+  const bytes = await ctx.read(ctx.prefix+"catalog",indexBudget);
+  return bytes ? JSON.parse(new TextDecoder("utf-8",{ fatal:true }).decode(bytes)) : {};
+}
+export async function bootHistory(cache,installation,update) {
+  const ctx = contexts.get(cache);
+  check(ctx && graphId(installation),"cache-scope");
+  return ctx.run(async ()=>{
+    assertBootCacheAccess(cache);
+    const rows = await ctx.inventory();
+    check(rows.some(row=>attachments(row).includes(installation)),"offline-incomplete");
+    const records = await history(ctx);
+    if (update!==undefined) {
+      records[installation] = update;
+      const bytes = encode(records);
+      check(bytes.length<=indexBudget,"cache-metadata");
+      assertBootCacheAccess(cache);
+      try { await ctx.write(ctx.prefix+"catalog",bytes); }
+      catch (error) {
+        if (error.name==="QuotaExceededError") check(false,"storage-pressure");
+        throw error;
+      }
+      const saved = await ctx.read(ctx.prefix+"catalog",indexBudget);
+      check(saved && digest(saved)===digest(bytes),"storage-pressure");
+    }
+    assertBootCacheAccess(cache);
+    return records[installation]??null;
   });
 }
