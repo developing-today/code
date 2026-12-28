@@ -1,5 +1,7 @@
 // Private host only. The authenticated account service owns the SQLite
 // handle and controls the current head. Local copies are never authority.
+import { readEscalation } from "./denial-store.mjs";
+import { currentPermission } from "./escalation-capability.mjs";
 import { launchLedger, withCapability } from "./launch-ledger.mjs";
 import { narrower } from "./currency-scope.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
@@ -137,6 +139,9 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     requireValid(!run.aborted && current());
     const authorized = id => current() && valid(id);
     function update(next, id, proof, use, evidence) {
+      // Namespace resolution needs its own read transaction. Check it
+      // synchronously here, then the live binding again inside the write.
+      evidence?.authorize();
       storage.transactionSync(() => {
         requireValid(revision + 1 === next && current() && (!use || (!run.aborted && valid(id))));
         evidence?.write();
@@ -173,11 +178,14 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       async effects(grant, release, attempts, count, durable) {
         const evidence = await ledger.prepare(grant, host.launchDelegate, release, attempts, count);
         const commit = durable ? await prepare(grant.id, "approved", grant, evidence) :
-          () => storage.transactionSync(() => {
-            requireValid(!run.aborted && authorized(grant.id));
-            evidence.write();
-            return true;
-          });
+          () => {
+            evidence.authorize();
+            return storage.transactionSync(() => {
+              requireValid(!run.aborted && authorized(grant.id));
+              evidence.write();
+              return true;
+            });
+          };
         return { commit, usage: evidence.usage };
       },
       async stop(id, reason = "withdrawn") {
@@ -262,7 +270,20 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       event.user === user && event.declared?.recipient);
     ledger.retain(copy);
   }
-  const journal = Object.freeze({ watch, open, saved, withdrawSaved, retain });
+  async function recordPermission(item, delegate, use, live) {
+    requireValid(valid(null) && live());
+    const { event, key, item: verified } = await readEscalation(item, keys.publicKey);
+    const { grant, admission, session, at, ordinal } = use;
+    const current = () => valid(null) && live() && currentPermission(event, delegate, delegate.binding.key);
+    requireValid(event.actor === user && verified.id === grant.id && key === use.key &&
+      event.admission === admission && event.delegation && same(event.delegation.ceiling, use.ceiling) &&
+      same(event.scope, grant.scope) && grant.lifetime === event.grant.lifetime &&
+      (event.grant.session === null || event.grant.session === session) &&
+      grant.maxUses <= event.grant.maxUses && positive(ordinal) && ordinal <= grant.maxUses &&
+      positive(at) && event.at <= at && at < grant.expires && grant.expires <= event.grant.expires && current());
+    await ledger.permission(verified, delegate, { session, at, ordinal, admission, key }, current);
+  }
+  const journal = Object.freeze({ watch, open, saved, withdrawSaved, retain, recordPermission });
   journals.set(journal, { user, key: keys.publicKey });
   return journal;
 }

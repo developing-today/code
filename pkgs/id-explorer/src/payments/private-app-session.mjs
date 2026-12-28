@@ -6,7 +6,8 @@ import { graphId } from "./evidence.mjs";
 import { identifier } from "./stage.mjs";
 import { activeAccount, catalogRoot } from "../namespace-state.mjs";
 import { decode } from "../namespace-delegates.mjs";
-import { admitNamedRelease } from "../named-release.mjs";
+import { admitNamedRelease, releaseQuery } from "../named-release.mjs";
+import { openReaderHarness } from "./app-harness.mjs";
 import { serveAdmittedRelease } from "../release-service.mjs";
 import { releaseCurrency, releaseCurrencyEffects } from "./release-currency.mjs";
 import { performAppAction } from "./app-actions.mjs";
@@ -85,14 +86,15 @@ export async function controlPublisherApp({ listing, action, previous, rationale
 }
 
 export async function admitPublisherApp(query, {
-  request, accounts, publication, admission, readers, currency, actions,
+  request, accounts, publication, admission, readers, currency, actions, harness,
 }) {
   let broker;
   try {
+    const name = releaseQuery(query);
     const session = await accounts.sessionInfo(request);
     const approved = approvedPublisher(accounts, request, session, admission);
     const source = ownerPublication(publication, accounts, session.id);
-    broker = await admitNamedRelease(query, source.host, {
+    broker = await admitNamedRelease(name, source.host, {
       ...admission, currentPublisher: approved,
       async namespaceOf(actor, listing) {
         check(approved(actor, listing));
@@ -127,10 +129,13 @@ export async function admitPublisherApp(query, {
       () => authorized() && release.current());
     }
 
-    function serve(port, viewer, signal) {
+    function attach(port, viewer, signal) {
       check(release.current());
       const lifetime = AbortSignal.any([viewer.signal, ...[readers.signal, signal].filter(Boolean)]);
-      const service = serveAdmittedRelease(port, viewer, { ...readers, accounts, signal: lifetime }, release);
+      return serveAdmittedRelease(port, viewer, { ...readers, accounts, signal: lifetime }, release);
+    }
+    function serve(port, viewer, signal) {
+      const service = attach(port, viewer, signal);
       return Object.freeze({
         signal: service.signal, disconnect: service.disconnect,
         currency: () => releaseCurrency(service, broker, currency),
@@ -143,8 +148,15 @@ export async function admitPublisherApp(query, {
         },
       });
     }
+    async function openPlayer(viewer, signal) {
+      const reader = await accounts.sessionInfo(viewer);
+      check(current(accounts, viewer, reader));
+      return openReaderHarness(name, { reader: reader.id, readers, broker, registry: admission.registry,
+        current: () => current(accounts, viewer, reader), attach: port => attach(port, viewer, signal),
+        harness, currency });
+    }
     return Object.freeze({ app, binding: binding.id, signal: release.signal,
-      disconnect: release.disconnect, serve, rotate, control });
+      disconnect: release.disconnect, serve, rotate, control, ...(harness && { openPlayer }) });
   } catch {
     broker?.release.disconnect();
     throw Error("App session unavailable");

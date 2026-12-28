@@ -136,3 +136,28 @@ a signed graph item or `null` for a missing pair, and
 `append(pair, item, signal)`, returning the item ID only after commit.
 Both operations honor abort. The Fleet checks in `pkgs/id-explorer` are
 `node --test test/denial-store.test.mjs` and `node test/denial-store-browser.mjs`.
+
+## Signed grants on a connected private player
+
+For the wallet-bound player opened by `app.openPlayer`, the publisher
+broker supplies the current app key. A granted graph read or clock tick
+adds a wallet-signed delegation to the private decision. It identifies the
+app's stable genesis, namespace, world, path, admission and binding. The
+scope preserves any declared namespace and path selectors, the narrowed
+request count, lifetime and expiration. The guest receives only the
+existing bounded permission response. Currency has its own wallet and
+ledger verification.
+
+A newly opened wallet checks the decision signature and the authority of
+the binding at issuance before reusing a kept permission. The current
+binding must name the same app. Rotation cannot replenish the old use
+limit. An authority or admission change, expired scope, revoked permission
+or absent historical binding prevents reuse.
+
+Before each delegated operation the trusted player charges the attempt,
+checks the live permission and obtains the current app's signature over
+the decision ID and session. The private wallet saves an immutable
+`id.wallet.permission-usage/v1` graph record before permitting delivery.
+A failed audit write stops the operation. The record contains the signed
+decision and the app proof with no explanation text or graph payload.
+Attempts count even when a later read fails.

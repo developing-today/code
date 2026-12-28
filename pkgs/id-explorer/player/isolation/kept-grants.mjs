@@ -1,5 +1,6 @@
 // Authenticated host storage for explicit mid-run standing decisions.
 // The guest's result describes a selection. It never carries authority.
+import { currentPermission } from "./escalation-capability.mjs";
 import { readEscalation } from "./denial-store.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
 import { narrower, paymentOp, paymentTerms } from "./currency-scope.mjs";
@@ -93,7 +94,7 @@ export function keptGrants({ storage, provider, active, user, keys, now = Date.n
     return next;
   }
 
-  function bind({ publisher, app, appKey, graph, authority }) {
+  function bind({ publisher, app, appKey, graph, authority, delegate }) {
     // A new invocation gets a fresh set of leases. Never restore from
     // guest input, a different provider or an in-memory receipt alone.
     return run => {
@@ -108,7 +109,7 @@ export function keptGrants({ storage, provider, active, user, keys, now = Date.n
         check(!run.aborted && unchanged(address, versions.get(key)));
         if (!value) return null;
         const { head, event } = value;
-        if (event.admission !== admission || event.appKey !== appKey || head.graph !== graph ||
+        if (event.admission !== admission || !currentPermission(event, delegate, appKey) || head.graph !== graph ||
             head.issuer !== await authority() || event.outOfCeiling !== !!ask.warning ||
             !current(value) || head.uses >= event.grant.maxUses) return null;
         check(!await blocked(publisher, app, key, run) && current(value) && !run.aborted);
@@ -120,7 +121,7 @@ export function keptGrants({ storage, provider, active, user, keys, now = Date.n
       async function keep(item, event) {
         const scope = keyOf(event.scope);
         check(event.publisher === publisher && event.app === app && event.appKey === appKey &&
-          versions.has(scope) && event.grant.lifetime === "standing");
+          currentPermission(event, delegate, appKey) && versions.has(scope) && event.grant.lifetime === "standing");
         const { id, file, bytes } = item;
         const next = await save({ schema, user, provider, publisher, app, scope, revision: versions.get(scope) + 1,
           id, file, raw: new TextDecoder().decode(bytes), graph, issuer: await authority(),
