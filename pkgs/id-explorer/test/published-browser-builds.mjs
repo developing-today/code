@@ -56,17 +56,24 @@ for (const [i, row] of rows.entries()) {
   assert.deepEqual(published, row, row.id);
 }
 const inventory = await browserSources(join(root, "pkgs/id"));
-const distinct = new Set(), checked = [];
+const distinct = new Set(), checked = [], failures = [];
 for (const id of ids) {
   const entry = player.find(row => row.id === id);
   assert.ok(entry, id);
-  // Read the independent output and the source graph before downloading.
-  const inputs = await inventory(id, undefined, entry.wasmSha256);
-  const bytes = await get("/try/player/apps/" + id + "-web.wasm", defaultBudget.moduleBytes);
-  assert.equal(sha(bytes), entry.wasmSha256, id);
-  for (const file of inputs.files) distinct.add(file.id);
-  checked.push({ id, version: entry.version, bytes: bytes.length,
-    sha256: entry.wasmSha256, inputs: inputs.files.length });
+  let stage = "public bytes";
+  try {
+    const bytes = await get("/try/player/apps/" + id + "-web.wasm", defaultBudget.moduleBytes);
+    assert.equal(sha(bytes), entry.wasmSha256, id);
+    stage = "independent build or source inventory";
+    const inputs = await inventory(id, undefined, entry.wasmSha256);
+    for (const file of inputs.files) distinct.add(file.id);
+    checked.push({ id, version: entry.version, bytes: bytes.length,
+      sha256: entry.wasmSha256, inputs: inputs.files.length });
+  } catch {
+    // A bad app must fail the gate without hiding other discrepancies.
+    failures.push({ id, stage, expected: entry.wasmSha256 });
+  }
 }
 await stable();
-console.log(JSON.stringify({ revision, catalogSha, metadata: rows.length, checked, distinctInputs: distinct.size }));
+console.log(JSON.stringify({ revision, catalogSha, metadata: rows.length, checked, distinctInputs: distinct.size, failures }));
+if (failures.length) process.exitCode = 1;
