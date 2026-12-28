@@ -335,3 +335,26 @@ the same grant and its counters. The per-charge and cumulative amount
 limits, purpose and confirmation rules remain in force across windows.
 This condition governs charges separately from the wallet's limits on
 the frequency of permission prompts.
+
+## Using a launch choice in a private Worker
+
+The private admitted player can service `currency.charge` and
+`currency.balance.read` in an effects round when the authenticated
+wallet selected that operation at launch. The host must opt into the
+private permission channel with its pinned library, account resolver,
+signer and durable receipt store. The Worker gets only the operation
+result. Each request consumes the ordinary effect budget. A launch
+decision never gives a Worker a signer, spending token or general graph
+permission.
+
+For an operation already selected at launch, the host checks the same
+admission, live wallet and current scope surrounding the effect. It
+makes a private handle for that individual call and drops it on return
+or failure. A one-run choice cannot be used through the separate
+standing-grant API. Later requests for other operations still require
+their own permission decision. Replay cannot trigger a currency effect.
+
+The reader ID can differ from the public key of the account selected
+by the host for that reader. Both launch and mid-run decisions must
+verify with the selected account's key. The published app identity,
+world, path and exact admission remain bound to the decision.

@@ -120,6 +120,18 @@ export function permissionChannel(input, host, starting, signal) {
     const { cap, args } = effect;
     check(paymentOp(cap) && typeof host.currency === "function", "capability");
     const key = paymentKey({ op: cap, currency: args.unit });
+    if (starting.includes(key)) {
+      // The launch wallet owns this scope. No extra request or escalation
+      // receipt may stand in for its current signed decision.
+      const valid = () => current(key) && !active;
+      check(valid() && typeof host.launchCurrency === "function", "capability");
+      await policy.verifiedLaunch(input, policy);
+      check(valid(), "capability");
+      const value = await host.launchCurrency({ key, cap, args, signal, valid });
+      await policy.verifiedLaunch(input, policy);
+      check(valid(), "capability");
+      return { value };
+    }
     const item = grants.get(key);
     check(item?.receipt && live(item), "capability");
     await use("begin", key);
