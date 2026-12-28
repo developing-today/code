@@ -134,7 +134,8 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
           read:id=>id===manifest.id?{ file:manifest.file,bytes:new Uint8Array(manifest.bytes) }:null,
         };
         const library = createOfflineLibrary({
-          owner,account,cache,host,signal:active.signal,
+          owner,account,cache,host,signal:active.signal,setLimit:8,
+          selection:kind=>({ kind,scope:"Tools for this device",count:1,ids:[record.id] }),
           forListing:item=>item.id===data.app ? record.id : null,
           lookup:id=>id===record.id ? { ...record,title:"Checklist" } : null,
           authorized:plan=>state.allowed && plan.id===record.id && account()===owner,
@@ -236,9 +237,28 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await tap(superPage,"Remove offline copy");
     await tap(superPage,"Remove this copy");
     await superPage.getByText(/No offline copies yet/).waitFor();
-    await superPage.evaluate(()=>{ testAccount.account=null;testAccount.active.abort(); });
-    assert.equal(await superPage.getByText(/No offline copies yet/).count(),0);
     assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
+    disconnected = false;
+    await superPage.evaluate(()=>{ testAccount.answer="current";testAccount.allowed=true; });
+    const preview = superPage.getByRole("region",{ name:"Offline set" });
+    for (const kind of ["Recommended","Popular","Complete set"]) {
+      await tap(superPage,kind);
+      await preview.getByRole("button",{ name:"Keep set offline" }).waitFor();
+      assert.match(await preview.innerText(),/Tools for this device.*1 release.*bytes total.*bytes missing/);
+      assert.match(await preview.innerText(),/Checklist · 1 · Build/);
+      assert.ok(await preview.evaluate(node=>node.scrollWidth<=node.clientWidth));
+      assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
+      if (kind!=="Complete set") await tap(superPage,"All offline apps");
+    }
+    await tap(superPage,"Keep set offline");
+    await superPage.getByText(/Set pinned. Select each app/).waitFor();
+    assert.match(await preview.innerText(),/0 bytes missing.*2 of 2 packs pinned/);
+    await tap(superPage,"All offline apps");
+    await tap(superPage,"Checklist · 1");
+    await superPage.getByText("Ready offline.",{ exact:true }).waitFor();
+    await superPage.evaluate(()=>{ testAccount.account=null;testAccount.active.abort(); });
+    assert.equal(await superPage.getByRole("region",{ name:"Offline copy" }).count(),0);
+    assert.deepEqual(downloads,[boot.id,extra.id,extra.id,boot.id,extra.id]);
     assert.deepEqual(errors,[]);
-    t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, withdrawal and removal");
+    t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, withdrawal, removal and scoped sets");
   });
