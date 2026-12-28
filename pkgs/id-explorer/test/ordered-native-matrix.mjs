@@ -70,3 +70,21 @@ test("native public pins survive pressure and restart until explicit removal", a
     assert.deepEqual(await shared.get(digest(new Uint8Array(950))), new Uint8Array(950));
   });
 });
+
+test("a keep requires the actual content and byte count of every file", async t => {
+  const run = await setup(t, 4096);
+  const bytes = new TextEncoder().encode("drawing");
+  const file = { kind: "file", format: "text", label: "A", size: bytes.length, hash: digest(bytes), sources: [] };
+  const object = descriptor(file);
+  await run(async (cache, shared) => {
+    await shared.set(object, { file });
+    await shared.set(file.hash, bytes);
+    for (const invalid of [{ ...file, size: 0 }, { ...file, hash: object }]) {
+      const key = descriptor(invalid);
+      await shared.set(key, { file: invalid });
+      await assert.rejects(cache.keep([file.hash, object, key]), /invalid/);
+    }
+    await shared.set(file.hash, null);
+    await shared.set(object, null);
+  });
+});
