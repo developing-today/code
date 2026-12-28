@@ -88,13 +88,21 @@ export function nativePublicCache({ executable, path, bytes, scope }) {
       const selection = [...new Set(ids)];
       return schedule(async () => {
         const keys = selection.map(keyOf);
+        const sizes = new Map(), files = [];
         for (const id of selection) {
           const value = decode(await send({ op: "get", key: keyOf(id) }));
           if (value === undefined) throw Error("missing");
-          if (value instanceof Uint8Array) check(digest(value) === id);
-          else check(value?.file?.kind === "file" && descriptor(value.file) === id &&
-            selection.includes(value.file.hash));
+          if (value instanceof Uint8Array) {
+            check(digest(value) === id);
+            sizes.set(id, value.length);
+          } else {
+            check(value?.file?.kind === "file" && descriptor(value.file) === id);
+            files.push(value.file);
+          }
         }
+        // A descriptor cannot substitute for the bytes of a different
+        // descriptor, even when both are selected and independently valid.
+        for (const file of files) check(sizes.has(file.hash) && sizes.get(file.hash) === file.size);
         await send({ op: "keep", keys });
       });
     },

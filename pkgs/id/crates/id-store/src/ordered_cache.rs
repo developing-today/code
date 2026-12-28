@@ -148,7 +148,7 @@ impl OrderedCache {
         {
             let mut meta = tx.open_table(META)?;
             ensure!(
-                explicit || !meta.get(key)?.is_some_and(|v| v.value().2 != 0),
+                explicit || meta.get(key)?.is_none_or(|v| v.value().2 == 0),
                 "kept"
             );
             meta.remove(key)?;
