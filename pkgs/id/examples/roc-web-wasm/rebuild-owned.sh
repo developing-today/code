@@ -16,8 +16,14 @@ source_dir=core
 case "$id" in
 checklist) packages=(id-calendar-recurrence id-sync) ;;
 core-graph) packages=(id-app-kit id-foundation id-graph id-hash) ;;
-asteroids) source_dir=game; packages=(id-graph id-hash id-sim-sdk id-rng) ;;
-space-invaders) source_dir=game; packages=() ;;
+asteroids)
+  source_dir=game
+  packages=(id-graph id-hash id-sim-sdk id-rng)
+  ;;
+space-invaders)
+  source_dir=game
+  packages=()
+  ;;
 *) usage ;;
 esac
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)

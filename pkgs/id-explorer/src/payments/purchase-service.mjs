@@ -319,6 +319,29 @@ export class PurchaseService {
     return { tx_id, at };
   }
 
+  #queue(method, id) {
+    this.#sql("INSERT OR IGNORE INTO purchase_checks(method,id) VALUES(?,?)", method, id);
+  }
+
+  // The host timestamps the authenticated result. A method with a private
+  // outcome cache joins this transaction before returning across an await.
+  // A restart can see either all of the observation and work or none of it.
+  #observeReversal(row, adapter, save) {
+    const confirmedAt = this.#now();
+    check(time(confirmedAt) && adapter === this.#method(row.method));
+    return this.#storage.transactionSync(() => {
+      const reason = save();
+      check(["chargeback", "refund", "fraud"].includes(reason));
+      if (row.state === "pending") return this.#advance(row, "failed", { reason, url: null });
+      this.#sql("INSERT INTO hosted_reversals(id,reason,confirmed_at) VALUES(?,?,?)", row.id, reason, confirmedAt);
+      if (row.state === "issued" &&
+          !provisionalWindow(this.#policy, row.method, row.issued_at, confirmedAt).reversible)
+        return this.#advance(row, "issued", { reason });
+      this.#queue(row.method, row.id);
+      return this.#advance(row, "reconciling", { reason });
+    });
+  }
+
   async #check(id, buyer, current) {
     let row = this.#read(id);
     check(row && (buyer === undefined || row.buyer === buyer) &&
@@ -339,21 +362,25 @@ export class PurchaseService {
       };
       const returned = buyer !== undefined && row.state === "pending" && canCapture();
       const flags = returned ? { returned: true, canCapture } : {};
-      const { status, reason } = await adapter.check(intentFor(row), row.reference, flags);
+      let checking = true, observed, result;
+      const observe = (storage, save) => {
+        check(checking && !observed && storage === this.#storage && typeof save === "function");
+        observed = this.#observeReversal(row, adapter, save);
+        return observed.reason;
+      };
+      try { result = await adapter.check(intentFor(row), row.reference, flags, observe); }
+      finally { checking = false; }
+      const { status, reason } = result;
+      check(!observed || (status === "reversed" && observed.reason === reason));
       if (status === "pending") return receipt(row);
       if (status === "failed") {
         check(row.state === "pending");
         return receipt(this.#advance(row, "failed", { url: null }));
       }
       if (status === "reversed") {
-        const confirmedAt = this.#now();
-        check(time(confirmedAt) && adapter === this.#method(row.method) &&
-          ["chargeback", "refund", "fraud"].includes(reason));
-        if (row.state === "pending") return receipt(this.#advance(row, "failed", { reason, url: null }));
-        row = this.#storage.transactionSync(() => {
-          this.#sql("INSERT INTO hosted_reversals(id,reason,confirmed_at) VALUES(?,?,?)", id, reason, confirmedAt);
-          return this.#advance(row, "reconciling", { reason });
-        });
+        // Methods without a durable cache report the outcome directly.
+        row = observed ?? this.#observeReversal(row, adapter, () => reason);
+        if (row.state !== "reconciling") return receipt(row);
       } else {
         check(status === "confirmed");
         if (row.state === "issued") return receipt(row);
@@ -433,7 +460,7 @@ export class PurchaseService {
         next = report.next;
       } catch { unavailable = true; }
     }
-    const queue = id => this.#sql("INSERT OR IGNORE INTO purchase_checks(method,id) VALUES(?,?)", method, id);
+    const queue = id => this.#queue(method, id);
     const pending = row => row.reference && row.method === method &&
       (["pending", "confirmed", "reconciling", "reversing"].includes(row.state) ||
         (row.state === "issued" && !row.reason &&

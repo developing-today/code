@@ -85,3 +85,4 @@ PM_OAUTH_REDIRECT_URI = "https://pm.security.cab/oauth/callback"
 # secrets.PMCF_OWNER_EMAIL by pm-service-deploy.yml.
 ACCESS_TEAM_DOMAIN = "snowy-sun-58a9.cloudflareaccess.com"
 ACCESS_AUD = "396c746da3498efb318f2c54f633ab275a9f0e313416fc95cc55c1f420bbda55"
+PM_MCPX_MANAGEMENT = "enabled"

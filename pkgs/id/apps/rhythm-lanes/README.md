@@ -72,3 +72,9 @@ nix develop ./pkgs/id --command node pkgs/id/apps/rhythm-lanes/test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:534-535` returns `"{}"` when
+  `over(model)` and `"{\"v\":1,\"subscribe\":[\"time.tick:${tempo_ms(model).to_str()}\"],\"requests\":[]}"`
+  while playing (dynamic `time.tick` subscription per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  `Game.program` at `game/Game.roc:54`, 113 inline `expect` checks).

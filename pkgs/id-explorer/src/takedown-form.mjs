@@ -1,6 +1,7 @@
 // #32552. Trusted, isolated top-level host only. Neither path is mounted
 // on the public Worker. A host supplies the active principal and signer.
 import { contactRecord, validateCopyright } from "./takedown-copyright.mjs";
+import { categories, maxEvidence, maxTargets, validateTakedownRequest } from "./takedown-request.mjs";
 
 export const formPaths = Object.freeze({ filing: "/takedown", official: "/dmca" });
 
@@ -22,27 +23,37 @@ export function takedownForm(path) {
       </select></label>`}
     <fieldset><legend>What happened?</legend>
       <label>Category<select name="type">
-        <option value="T1">Impersonation</option>
-        <option value="T2"${dedicated ? " selected" : ""}>Misattribution of my work</option>
-        <option value="T3">Abuse in my namespace</option>
-        <option value="T4">Abuse I witnessed</option>
+        ${Object.entries(categories).map(([type, text]) =>
+          '<option value="' + type + '"' + (dedicated && type === "T2" ? " selected" : "") + ">" + text + "</option>").join("")}
       </select></label>
       <label>Reason<textarea name="reason" rows="4" maxlength="2048" required></textarea></label>
     </fieldset>
-    <fieldset><legend>What should we review?</legend>
-      <label>Scope<select name="scope">
-        <option value="object">Object</option><option value="binding">Binding</option>
-        <option value="name">Name</option><option value="namespace-resolution">Namespace resolution</option>
-      </select></label>
-      <label>Exact target hash<input name="target" spellcheck="false"></label>
-      <label>Namespace ID, if applicable<input name="namespace" spellcheck="false"></label>
-      <label>Evidence type<select name="kind">
-        <option value="first-publish">First publication</option>
-        <option value="provenance">Provenance</option><option value="support">Supporting record</option>
-      </select></label>
-      <label>Evidence record ID<input name="evidence" spellcheck="false"></label>
-      <p>For misattribution, include a first publication or provenance record.</p>
-    </fieldset>
+    <section data-targets>
+      <h2>What should we review?</h2>
+      <p>Choose the narrowest scope for each target. You can include up to ${maxTargets}.</p>
+      <fieldset><legend>Target 1</legend>
+        <label>Scope<select name="scope">
+          <option value="object">Object</option><option value="binding">Binding</option>
+          <option value="name">Name</option><option value="namespace-resolution">Namespace resolution</option>
+        </select></label>
+        <label>Exact target hash<input name="target" spellcheck="false"></label>
+        <label>Namespace ID, if applicable<input name="namespace" spellcheck="false"></label>
+      </fieldset>
+      <button type="button" disabled>Add target</button>
+    </section>
+    <section data-evidence>
+      <h2>Evidence</h2>
+      <p>For misattribution, include a first publication or provenance record.
+        Include up to ${maxEvidence} records in total, including claim and ownership evidence.</p>
+      <fieldset><legend>Record 1</legend>
+        <label>Evidence type<select name="kind">
+          <option value="first-publish">First publication</option>
+          <option value="provenance">Provenance</option><option value="support">Supporting record</option>
+        </select></label>
+        <label>Evidence record ID<input name="evidence" spellcheck="false"></label>
+      </fieldset>
+      <button type="button" disabled>Add evidence</button>
+    </section>
     <fieldset data-official${dedicated ? "" : " hidden disabled"}><legend>Official DMCA claim</legend>
       <p>Give the exact object hash above or a claim record that identifies the target.
         Ownership evidence is required in both cases.</p>
@@ -57,11 +68,15 @@ export function takedownForm(path) {
 }
 
 export async function formPacket(path, fields, host) {
-  const read = name => {
-    const values = fields.getAll(name);
-    check(values.length <= 1 && (!values.length || typeof values[0] === "string"));
-    return (values[0] ?? "").replace(/\r\n?/g, "\n").trim();
-  };
+  function values(name, limit) {
+    const items = fields.getAll(name);
+    check(items.length <= limit);
+    return items.map(value => {
+      check(typeof value === "string");
+      return value.replace(/\r\n?/g, "\n").trim();
+    });
+  }
+  const read = name => values(name, 1)[0] ?? "";
   const kind = read("track");
   check(["general", "regular", "official"].includes(kind) &&
     (path === formPaths.filing || (path === formPaths.official && kind === "official")));
@@ -69,17 +84,33 @@ export async function formPacket(path, fields, host) {
   const nonce = crypto.randomUUID();
   const contact = kind === "official" ? { realName: read("realName"), address: read("address") } : null;
   const claim = read("claim") || null, ownership = read("ownership") || null;
-  const evidence = read("evidence") ? [{ kind: read("kind"), id: read("evidence") }] : [];
+  const records = values("evidence", maxEvidence), kinds = values("kind", maxEvidence);
+  check(records.length === kinds.length || !records.length && kinds.length <= 1);
+  const evidence = records.length === 1 && !records[0] ? [] :
+    records.map((id, i) => ({ kind: kinds[i], id }));
   for (const id of [claim, ownership]) if (id) evidence.push({ kind: "support", id });
-  const type = read("type"), reason = read("reason"), id = read("target");
-  check(id || (kind === "official" && claim));
-  const target = id ? { scope: read("scope"), id, namespace: read("namespace") || null } :
-    await host.resolveClaim(actor, claim);
-  const data = { type, targets: [target], reason, evidence };
+  const type = read("type"), reason = read("reason");
+  const ids = values("target", maxTargets), scopes = values("scope", maxTargets);
+  const namespaces = values("namespace", maxTargets);
+  // One blank row is the dedicated claim lookup. Never mix an implied
+  // target with a partially filled or misaligned set of exact targets.
+  let targets;
+  if (ids.length <= 1 && !ids[0]) {
+    check(kind === "official" && claim && scopes.length <= 1 &&
+      namespaces.length <= 1 && !namespaces[0]);
+    targets = [structuredClone(await host.resolveClaim(actor, claim))];
+  } else {
+    check(scopes.length === ids.length &&
+      (namespaces.length === ids.length || ids.length === 1 && !namespaces.length));
+    targets = ids.map((id, i) => ({ scope: scopes[i], id, namespace: namespaces[i] || null }));
+  }
+  const data = { type, targets, reason, evidence };
   if (kind !== "general") data.copyright = { claim, contact: contact ?
     contactRecord(actor, nonce, contact).commitment : null, kind, ownership };
   const event = { schema: "id.namespace.control/v1", actor, namespace, era,
     operation: "request-takedown", nonce, at: Date.now(), data };
+  validateTakedownRequest(event);
+  check(type !== "T2" || evidence.some(ref => ["provenance", "first-publish"].includes(ref.kind)));
   validateCopyright(event, contact);
   const active = host.principal();
   check(active.actor === actor && active.namespace === namespace && active.era === era);
@@ -91,15 +122,29 @@ export async function formPacket(path, fields, host) {
 function confirmReport(form, event, signal) {
   const dialog = document.createElement("dialog");
   dialog.setAttribute("aria-labelledby", "confirm-title");
-  dialog.innerHTML = `<h2 id="confirm-title">Confirm private report</h2>
-    <p class="track"></p><p class="hash"></p><p class="report-text"></p>
-    <div class="actions"><button autofocus type="button">Cancel</button>
+  dialog.innerHTML = `<h2 id="confirm-title" tabindex="-1" autofocus>Confirm private report</h2>
+    <p class="track"></p><p class="category"></p><p class="report-text"></p>
+    <h3>Targets</h3><ol class="targets"></ol>
+    <h3>Evidence</h3><ol class="evidence"></ol>
+    <div class="actions"><button type="button">Cancel</button>
     <button type="button" class="accent">Sign and file</button></div>`;
-  const target = event.data.targets[0];
-  dialog.querySelector(".track").textContent = event.data.copyright?.kind === "official" ?
-    "Official DMCA claim" : event.data.copyright ? "Copyright report" : "General takedown";
-  dialog.querySelector(".hash").textContent = [target.scope, target.id, target.namespace].filter(Boolean).join(" · ");
-  dialog.querySelector(".report-text").textContent = event.data.reason;
+  const { targets, evidence, type, reason, copyright } = event.data;
+  dialog.querySelector(".track").textContent = copyright?.kind === "official" ?
+    "Official DMCA claim" : copyright ? "Copyright report" : "General takedown";
+  dialog.querySelector(".category").textContent = categories[type];
+  dialog.querySelector(".report-text").textContent = reason;
+  function item(section, parts) {
+    const entry = document.createElement("li");
+    entry.className = "hash";
+    entry.textContent = parts.filter(Boolean).join(" · ");
+    dialog.querySelector(section).append(entry);
+  }
+  for (const target of targets) item(".targets", [target.scope, target.id, target.namespace]);
+  for (const ref of evidence) {
+    const label = ref.id === copyright?.ownership ? "Ownership" : ref.id === copyright?.claim ? "Claim" : ref.kind;
+    item(".evidence", [label, ref.id]);
+  }
+  if (!evidence.length) item(".evidence", ["Signed statement only"]);
   form.after(dialog);
   return new Promise(resolve => {
     function cancel() { finish(false); }
@@ -118,12 +163,54 @@ function confirmReport(form, event, signal) {
   });
 }
 
+// Keep a full row together when adding or removing inputs. A single
+// row remains optional for evidence and for a claim-resolved target.
+function repeated(section, label, limit, signal) {
+  const add = section.querySelector("button");
+  const template = section.querySelector("fieldset").cloneNode(true);
+  const rows = () => [...section.querySelectorAll("fieldset")];
+  function refresh() {
+    const all = rows();
+    add.disabled = all.length >= limit;
+    all.forEach((row, index) => {
+      row.querySelector("legend").textContent = label + " " + (index + 1);
+      row.querySelector("input").required = all.length > 1;
+      const remove = row.querySelector("button");
+      remove.hidden = all.length === 1;
+      remove.textContent = "Remove " + label.toLowerCase() + " " + (index + 1);
+    });
+  }
+  function append() {
+    const row = template.cloneNode(true);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.onclick = () => {
+      row.remove();
+      refresh();
+      add.focus();
+    };
+    row.append(remove);
+    add.before(row);
+    refresh();
+    return row;
+  }
+  add.addEventListener("click", () => {
+    if (!add.disabled && rows().length < limit) append().querySelector("input").focus();
+  }, { signal });
+  return () => {
+    for (const row of rows()) row.remove();
+    append();
+  };
+}
+
 export function mountTakedownForm(root, path, host, signal) {
   signal.throwIfAborted();
   check(window.top === window);
   const { actor, namespace, era } = host.principal();
   root.innerHTML = takedownForm(path);
-  const form = root.querySelector("form"), submit = form.querySelector("button");
+  const form = root.querySelector("form"), submit = form.querySelector(":scope > button");
+  const resetTargets = repeated(form.querySelector("[data-targets]"), "Target", maxTargets, signal);
+  const resetEvidence = repeated(form.querySelector("[data-evidence]"), "Record", maxEvidence, signal);
   const official = form.querySelector("[data-official]"), status = form.querySelector('[role="status"]');
   function live() {
     signal.throwIfAborted();
@@ -136,7 +223,12 @@ export function mountTakedownForm(root, path, host, signal) {
   const sync = () => {
     official.hidden = official.disabled = form.elements.namedItem("track").value !== "official";
   };
-  sync();
+  function reset() {
+    resetTargets();
+    resetEvidence();
+    sync();
+  }
+  reset();
   submit.disabled = false;
   form.addEventListener("change", sync, { signal });
   signal.addEventListener("abort", () => form.remove(), { once: true });
@@ -146,7 +238,7 @@ export function mountTakedownForm(root, path, host, signal) {
     submit.disabled = true;
     form.inert = true;
     status.textContent = "";
-    let cancelled = false;
+    let cancelled = false, reviewed = false;
     try {
       live();
       const packet = await formPacket(path, new FormData(form), {
@@ -154,6 +246,7 @@ export function mountTakedownForm(root, path, host, signal) {
         resolveClaim: (who, id) => host.resolveClaim(who, id, signal),
         sign: async event => {
           live();
+          reviewed = true;
           cancelled = !await confirmReport(form, event, signal);
           live();
           check(!cancelled);
@@ -165,10 +258,11 @@ export function mountTakedownForm(root, path, host, signal) {
       live();
       check(saved?.id);
       form.reset();
-      sync();
+      reset();
       status.textContent = "Your report was submitted for review.";
     } catch {
       status.textContent = cancelled ? "Report cancelled. Nothing was signed." :
+        !reviewed ? "Check the category and reason. Enter complete, distinct targets and evidence IDs." :
         "The report could not be filed. Check the details and your active account.";
     } finally {
       submit.disabled = false;

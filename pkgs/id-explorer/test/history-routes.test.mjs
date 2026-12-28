@@ -270,3 +270,115 @@ if (process.env.ID_EARLIER_BRICKS_WASM)
     assert.notEqual(bundle.header.runId, sourceId);
     assert.equal(end.publishable, false);
   });
+
+async function mine(h) {
+  const request = new Request(issuer + "/try/runs?mine=1", { headers: { cookie: h.user.cookie } });
+  const response = await routeRuns(request, h.env, await h.accounts.actor(request), () => true);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  return (await response.json()).items.find(row => row.runId === sourceId);
+}
+
+test("owner listing offers only registered history and detects a stale selection before playback", async t => {
+  const h = await harness(t);
+  const { historyGeneration: generation } = await mine(h);
+  assert.ok(generation);
+  assert.equal((await h.history({ action: "exact", generation })).status, "exact");
+  await h.post(sourceId, undefined, { method: "DELETE" });
+  await h.upload();
+  assert.notEqual((await mine(h)).historyGeneration, generation);
+  for (const action of ["start", "exact"])
+    assert.equal((await h.history({ action, generation }, { code: 409 })).reason, "source-changed");
+  h.state.status = "withheld";
+  assert.equal((await mine(h)).historyGeneration, undefined);
+  h.state.status = "active";
+  delete h.env.PRIVATE_HISTORY;
+  assert.equal((await mine(h)).historyGeneration, undefined);
+});
+
+if (process.env.ID_HISTORY_BROWSER === "1") {
+  for (const classic of [false, true]) test("mobile owner history through the player and private run store · " +
+    (classic ? "archived Bricks" : "missing graph answer"), async t => {
+    const { chromium } = await import("playwright-core");
+    const h = await harness(t, { classic, missing: !classic });
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    page.setDefaultTimeout(6500);
+    const [name, value] = h.user.cookie.split("=");
+    await page.context().addCookies([{ name, value, url: issuer + "/", secure: true, httpOnly: true }]);
+    const sent = [], errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    const files = new Map(["replay-viewer.mjs", "replay-overlay.mjs", "private-history.mjs", "replay.css"]
+      .map(path => ["/try/player/" + path, new URL("../player/" + path, import.meta.url)]));
+    for (const path of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs"])
+      files.set("/try/player/" + path, new URL("../../id/examples/roc-web-wasm/web/" + path, import.meta.url));
+    await page.route("**/*", async route => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.origin !== issuer) { errors.push("unexpected origin"); return route.abort(); }
+      if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
+        body: '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+          '<link rel="stylesheet" href="/try/player/replay.css"><main></main>' });
+      if (files.has(url.pathname)) return route.fulfill({ body: readFileSync(files.get(url.pathname)),
+        contentType: url.pathname.endsWith(".css") ? "text/css" : "text/javascript" });
+      if (!url.pathname.startsWith("/try/runs")) { errors.push(url.pathname); return route.abort(); }
+      const request = new Request(req.url(), { headers: await req.allHeaders(), method: req.method(),
+        ...(req.postDataBuffer() ? { body: req.postDataBuffer() } : {}) });
+      if (request.method === "POST") {
+        assert.equal(url.pathname, "/try/runs/" + sourceId + "/history");
+        assert.equal(request.headers.get("x-id-viewer"), h.user.owner);
+        sent.push(req.postDataJSON().action);
+      }
+      const response = await routeRuns(request, h.env, await h.accounts.actor(request), () => true);
+      return route.fulfill({ status: response.status, body: await response.text(),
+        headers: Object.fromEntries(response.headers) });
+    });
+    await page.goto(issuer);
+    await page.evaluate(async ({ owner, appId }) => {
+      const { createRunSyncClient, mountReplayPanel } = await import("/try/player/replay-viewer.mjs");
+      window.viewer = owner;
+      const historyOwner = () => window.viewer;
+      window.panel = mountReplayPanel({ standaloneRoot: document.querySelector("main"),
+        appId, hosted: true, historyOwner, canSync: () => Boolean(window.viewer),
+        syncClient: createRunSyncClient({ ownerId: historyOwner, requireOwner: true, canUpload: () => false }) });
+    }, { owner: h.user.owner, appId: h.entry.evidence.appId });
+    const panel = page.locator(".replay-history");
+    const tap = name => panel.getByRole("button", { name, exact: true }).tap();
+    await tap("Verify archived run");
+    await panel.getByText(/Exact replay verified/).waitFor();
+    assert.deepEqual(h.state.attempts, []);
+    await tap("Play this version");
+    await panel.getByText(/New private run/).waitFor();
+    if (classic) {
+      await tap("Step 100 ms");
+    } else {
+      await panel.getByText(/Current answer.*now\/v1.*original unavailable/).waitFor();
+      await panel.getByLabel("Private run input").fill("new");
+      await tap("Send input");
+      await tap("Step 50 ms");
+    }
+    await tap("Finish private run");
+    await panel.getByText(/Private run finished/).waitFor();
+    const [file] = await Promise.all([page.waitForEvent("download"), tap("Save private replay")]);
+    const text = readFileSync(await file.path(), "utf8");
+    const { bundle } = reimportRunBundle(text);
+    assert.notEqual(bundle.header.runId, sourceId);
+    assert.equal(bundle.header.modeRoot, "historical");
+    assert.equal(bundle.header.consent.publicGraph, false);
+    assert.equal(bundle.header.consent.privateArchive, false);
+    assert.ok(bundle.frames.some(f => f.kind === "tick"));
+    if (!classic) assert.equal(bundle.frames[2].payload.provenance.source, "current");
+    assert.deepEqual(sent, ["exact", "start", ...(classic ? [] : ["input"]), "tick", "end"]);
+    h.state.status = "retracted";
+    await tap("Play this version");
+    await panel.getByText("Retracted · inspection only").waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Save private replay" }).count(), 0);
+    h.state.status = "quarantined";
+    await tap("Verify archived run");
+    await panel.getByText("Quarantined · inspection only").waitFor();
+    assert.equal(await panel.locator(".history-surface").textContent(), "");
+    await page.evaluate(() => { window.viewer = null; window.panel.clearHistory(); });
+    assert.equal(await panel.count(), 0);
+    assert.deepEqual(errors, []);
+  });
+}

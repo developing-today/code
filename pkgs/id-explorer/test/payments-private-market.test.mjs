@@ -195,3 +195,47 @@ test("oracle: opaque discovery pages stay bound to the buyer, search and origina
   state.hidden = true;
   assert.deepEqual((await post("catalog", search)).listings, []);
 });
+
+for (const [action, stage] of [["fund", "open"], ["deliver", "funded"], ["complete", "delivered"]]) {
+  test("a lost " + action + " event recovers from the settled receipt after restart and withdrawal", async t => {
+    const { post, openOrder, payment, ledger, owner, buyer, state, listing, seller,
+      listings, proposal, restart, gear } = await buyerWallet(t);
+    const { order } = await post("accept", await openOrder());
+    assert.equal((await post("receipt", order)).tx_id, null);
+    await post("recover", { order, tx_id: listing.id }, 403);
+    assert.equal((await ledger.account(buyer.id)).available, "30");
+    state.interruptMarket = action;
+    await post("pay", await payment(order), 403);
+    assert.equal(state.interruptMarket, null);
+    const shop = restart();
+    const status = await post("receipt", order);
+    assert.equal(status.state, stage);
+    const { tx_id } = status;
+    assert.equal((await ledger.transaction(tx_id)).market.order, order);
+    assert.equal((await ledger.account(buyer.id)).available, "20");
+    const retry = { order, tx_id };
+    await post("recover", { order, tx_id: listing.id }, 403);
+    await post("recover", { ...retry, nonce: "extra" }, 403);
+    state.wallet = owner.id;
+    await post("recover", retry, 403);
+    state.wallet = buyer.id;
+    state.hidden = true;
+    await post("recover", retry, 403);
+    state.hidden = false;
+    await listings.revoke(await seller("market-revoke", {
+      actor: owner.id, target: proposal.id, nonce: "remove", at: Date.now() }));
+    await post("review", listing.id, 403);
+    assert.equal(shop.orders.head(order).state, stage);
+    assert.deepEqual(await post("receipt", order), status);
+    const done = await post("recover", retry);
+    assert.equal(done.state, "completed");
+    assert.equal(done.tx_id, tx_id);
+    assert.deepEqual(await post("recover", retry), done);
+    assert.deepEqual(shop.orders.history(order).map(event => event.record.action), ["fund", "deliver", "complete"]);
+    const { grant } = await post("access", { order, object: gear.id });
+    assert.deepEqual(shop.grants.ids(order), [grant]);
+    assert.equal((await ledger.account(buyer.id)).available, "20");
+    assert.equal((await ledger.account(owner.id)).available, "8");
+    assert.equal((await ledger.account("fees")).available, "2");
+  });
+}

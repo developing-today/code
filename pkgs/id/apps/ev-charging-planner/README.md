@@ -27,7 +27,7 @@ bash stdio/build.sh
 
 ## Manifest Metadata (`app.toml`)
 
-- **App ID & Route:** `ev-charging-planner` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/ev-charging-planner`, `wasm_bundle = "web/ev-charging-planner-web.wasm"`).
+- **App ID, Genres & Route:** `ev-charging-planner` (`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/ev-charging-planner`, `wasm_bundle = "web/ev-charging-planner-web.wasm"`).
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
 - **Purity, Wants & Tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 43 inline `expect` tests).
 
@@ -37,5 +37,5 @@ bash stdio/build.sh
 
 - **Server / multi-surface host (`program/main.roc` -> `App.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `App.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
-- **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface backed by the same `core/App.roc` state machine.
-- **Host subscriptions & capability requests**: `core/App.roc` defines `wants = |_model| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md) backed by the same `core/App.roc` state machine.
+- **Host subscriptions & capability requests**: `core/App.roc:117-118` defines `wants = |_model| "{}"` (no host subscriptions or outbound requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml`.

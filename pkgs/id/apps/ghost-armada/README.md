@@ -22,7 +22,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `game/Game.roc:1679` unconditionally emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and carries 48 inline `expect` checks. Note the code-level discrepancy that `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` even though `wants` emits zero runtime graph capability requests (graph triples are emitted passively inside `records` JSON).
 
-Build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) all delegate to `pkgs/id/scripts/build-midway.sh`.
+Build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) all reject unexpected arguments (`exit 2`) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Arena & Mechanics
 
@@ -121,7 +121,8 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
   specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`Game.program`, bundle `web/ghost-armada-web.wasm`) targeting the Web Wasm
+  ABI v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
@@ -134,5 +135,5 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
   subscriptions or capability requests per
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
   while `app.toml` declares `purity = "pure"` alongside
-  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:133`,
-  `Game.stdio_program` at `game/Game.roc:145`, 48 inline `expect` checks).
+  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:143`,
+  `Game.stdio_program` at `game/Game.roc:150`, 48 inline `expect` checks).

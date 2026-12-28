@@ -71,7 +71,10 @@ fn non_admin_membership_and_role_mutations_are_refused() -> Result<(), Box<dyn E
             admins_on_create: false,
         },
     )?;
-    assert_eq!(log.add(alice, created.group, bob, Role::Write)?.outcome, Outcome::Applied);
+    assert_eq!(
+        log.add(alice, created.group, bob, Role::Write)?.outcome,
+        Outcome::Applied
+    );
 
     // On current main a member add is grant-mediated (fold.rs Effect::Grant
     // judged by the delegation layer, design §7.2): a non-admin member holds

@@ -12,6 +12,27 @@ export interface GraphSessionEnv {
   GRAPH_CALLER_CONTEXT_AUDIENCE?: string;
 }
 
+// Shared with the redacted capabilities report. These checks neither
+// mint a caller context nor contact the session authority.
+export function isGraphSessionService(value: unknown): value is NonNullable<GraphSessionEnv["GRAPH_SESSION_SERVICE"]> {
+  return !!value && typeof (value as { fetch?: unknown }).fetch === "function";
+}
+
+export interface SessionContextSettings {
+  secret?: string;
+  issuer?: string;
+  audience?: string;
+}
+
+export function sessionContextConfigured(settings: SessionContextSettings): settings is Required<SessionContextSettings> {
+  const { issuer, audience, secret } = settings;
+  return (
+    typeof issuer === "string" && issuer.trim() !== "" &&
+    typeof audience === "string" && audience.trim() !== "" &&
+    typeof secret === "string" && new TextEncoder().encode(secret).byteLength >= 32
+  );
+}
+
 export function isGraphSessionPath(path: string): boolean {
   return path === "/ws/graph" || path.startsWith("/ws/graph/");
 }
@@ -36,20 +57,13 @@ export async function graphSessionFetch(
 
   const unavailable = () => new FailClosed(503, "graph_session_unavailable", "graph session service unavailable");
   const service = env.GRAPH_SESSION_SERVICE;
-  const issuer = env.GRAPH_CALLER_CONTEXT_ISSUER;
-  const audience = env.GRAPH_CALLER_CONTEXT_AUDIENCE;
-  const secret = env.GRAPH_CALLER_CONTEXT_SECRET;
-  if (
-    !service ||
-    typeof service.fetch !== "function" ||
-    typeof issuer !== "string" ||
-    !issuer.trim() ||
-    typeof audience !== "string" ||
-    !audience.trim() ||
-    typeof secret !== "string" ||
-    new TextEncoder().encode(secret).byteLength < 32
-  )
-    throw unavailable();
+  const settings = {
+    issuer: env.GRAPH_CALLER_CONTEXT_ISSUER,
+    audience: env.GRAPH_CALLER_CONTEXT_AUDIENCE,
+    secret: env.GRAPH_CALLER_CONTEXT_SECRET,
+  };
+  if (!isGraphSessionService(service) || !sessionContextConfigured(settings)) throw unavailable();
+  const { issuer, audience, secret } = settings;
 
   let response: Response;
   try {

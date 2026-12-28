@@ -66,10 +66,7 @@ fn arena_host_boundary_detection_separates_interior_from_out_of_bounds() {
         based_on: None,
         proposal: Proposal::Upsert {
             id: "avatar".to_owned(),
-            values: vec![(
-                "position".to_owned(),
-                json!([ARENA_HALF_EXTENT + 5.0, 0.0]),
-            )],
+            values: vec![("position".to_owned(), json!([ARENA_HALF_EXTENT + 5.0, 0.0]))],
         },
     }
     .to_input_frame();

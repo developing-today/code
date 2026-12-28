@@ -60,7 +60,7 @@ Fleet's documentation predates this book and is split three ways. Do not merge t
    - `docs/runbook-agent-last-resort.md` — the agent last-resort runbook.
    - `docs/bt6-phase2-synthetic-pairing-evidence-v1.md` — synthetic nonproduction test evidence for BT-6 Phase 2 pairing.
 2. `pkgs/fleet/doc/` — agent-facing runbooks inside the package. Exactly four files today: `doc/agents/remote-build-and-test.md` (dispatch builds and tests remotely; do not compile on the sandbox or the laptop), `doc/agents/documentation.md`, `doc/ctx-env-contract.md`, and `doc/fleet/orgs-registry.md`.
-3. Repository-root `doc/` — the fleet-wide record that lives outside the package: `doc/agents/` runbooks (including `fleet-command-channel.md` and `onboarding-an-agent.md`, which the fleet README cites by paths that look fleet-local) and `doc/decisions/`, the fleet decision records (FDR-0001 onwards, with an index in `doc/decisions/README.md`).
+3. Repository-root `doc/` — the fleet-wide record that lives outside the package: `doc/agents/` runbooks (including `fleet-command-channel.md` and `onboarding-an-agent.md`, which the fleet README cites by paths that look fleet-local), `doc/decisions/`, the fleet decision records (FDR-0001 onwards, with an index in `doc/decisions/README.md`), and `doc/fleet-schedule-registry.md`, the canonical fleet-wide schedule inventory (including `fleet-fetch.timer` on Surface 2, `fleet-hosted-worker-tests.yml` on Surface 4, and the `fleet-conductor-hosted` `*/15 * * * *` Worker cron trigger, `#16851`).
 
 Two consequences to know before you go looking:
 

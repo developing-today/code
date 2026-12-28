@@ -38,6 +38,14 @@ export function recipient(host) {
   return Object.freeze({ app, namespace, world, path: Object.freeze([...path]) });
 }
 
+// Persistence without a fixed expiry is an explicit, signed choice for
+// broker-backed graph and clock scopes only. Plain session selections
+// and currency approvals cannot become durable by omitting an expiry.
+export function walletLifetimeEligible(declared) {
+  return !!declared.recipient && declared.asked.length > 0 &&
+    declared.asked.every(key => key === "time.tick" || hash(key));
+}
+
 function operations(declared, selected, limited) {
   return selected.flatMap(key => {
     const scope = declared.bounds?.[key] ??
@@ -138,7 +146,8 @@ export function launchLedger(rows, user, provider) {
     check(row && row.data.length <= 524288);
     try {
       const record = JSON.parse(row.data);
-      check(["id.wallet.launch-selection/v1", "id.wallet.launch-usage/v1"].includes(record?.schema));
+      check(["id.wallet.launch-selection/v1", "id.wallet.launch-usage/v1",
+        "id.wallet.permission-usage/v1"].includes(record?.schema));
       check(graph(record).id === id && JSON.stringify(record) === row.data);
       return record;
     } catch {
@@ -169,11 +178,25 @@ export function launchLedger(rows, user, provider) {
     check(delegate.current() && proof.body.binding === binding.id && proof.body.key === binding.key);
     const record = { schema: "id.wallet.launch-usage/v1", event, proof };
     const usage = await verifyUsage({ ...grant, user }, record, delegate);
-    return { usage, write() {
-      check(delegate.current());
+    return { usage, authorize: () => check(delegate.current()), write() {
+      check(delegate.bindingCurrent ? delegate.bindingCurrent() : delegate.current());
       read(usage.capability);
       put(graph(record));
     } };
   }
-  return { retain: proof => put(selection(proof)), restore, prepare };
+  async function permission(receipt, delegate, attempt, current) {
+    const { binding } = delegate;
+    const actor = { mode: "delegated", signer: binding.key, principal: user,
+      capability_id: receipt.id, chain_hash: commitment("chain", [receipt.id]) };
+    const event = { schema: "id.wallet.permission-effect/v1", actor, binding: binding.id,
+      ...attempt, nonce: crypto.randomUUID() };
+    const subject = graph(event).id, proof = await delegate.record(subject);
+    check(current() && proof.domain === "app-record" && proof.body.subject === subject &&
+      proof.body.app === binding.app && proof.body.key === binding.key && proof.body.binding === binding.id &&
+      delegate.witnessed(proof.body.at, binding.id, binding.key) &&
+      await verifies(binding.key, proof.signature, proof.domain, proof.body) && current());
+    put(graph({ schema: "id.wallet.permission-usage/v1", event, proof,
+      decision: new TextDecoder().decode(receipt.bytes) }));
+  }
+  return { retain: proof => put(selection(proof)), restore, prepare, permission };
 }

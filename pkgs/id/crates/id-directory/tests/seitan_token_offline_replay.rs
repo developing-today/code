@@ -77,7 +77,10 @@ fn parser_enforces_ascii_and_length_error_precedence() {
     assert_eq!(Token::parse(zwsp), Err(TokenError::NotAscii));
 
     // Wrong length (17 and 19 ASCII bytes) fails Length before PlusPosition/Symbol.
-    assert_eq!(Token::parse("abcde+ghjkmnpqrsu"), Err(TokenError::Length(17)));
+    assert_eq!(
+        Token::parse("abcde+ghjkmnpqrsu"),
+        Err(TokenError::Length(17))
+    );
     assert_eq!(
         Token::parse("abcdef+ghjkmnpqrsu2"),
         Err(TokenError::Length(19))

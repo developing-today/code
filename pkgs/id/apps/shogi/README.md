@@ -104,12 +104,13 @@ Clicking the selected piece again clears the selection.
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `shogi` (`version = "0.1.0"`,
-  `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
-  `/shogi`, `wasm_bundle = "web/shogi-web.wasm"`).
+- **App ID / Route**: `shogi` (`version = "0.1.0"`, `primary_genre = "board"`,
+  `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`,
+  `source = "program/"`, `[interfaces.web]` `mode = "adapter"`,
+  `route = "/shogi"`, `wasm_bundle = "web/shogi-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`).
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:1003-1004`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 From the repository root (remote CI is the supported verification path):
 
@@ -143,7 +144,7 @@ All game rules live in `game/Game.roc`; the three entrypoints (`program/main.roc
 
 ## Host ABI & Platform Contracts
 
-- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
-- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`wasm_bundle = "web/shogi-web.wasm"`, web adapter route `/shogi`).
-- **`roc-stdio` target:** `stdio/main.roc` exposes `Game.stdio_program` (`default_surface = "text"`, `line_mode = true`).
-- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` in `game/Game.roc` (zero runtime ABI drift).
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`game/Game.roc:89`; `[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`game/Game.roc:89`; `wasm_bundle = "web/shogi-web.wasm"`, web adapter route `/shogi`).
+- **`roc-stdio` target:** `stdio/main.roc` exposes `Game.stdio_program` (`game/Game.roc:95`; `default_surface = "text"`, `line_mode = true`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_model| "{}"` at `game/Game.roc:1003-1004` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); zero runtime ABI drift).

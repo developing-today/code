@@ -49,7 +49,7 @@ Nightly Roc WebAssembly game checks and `pkgs/id` flake validation run via
 [`.github/workflows/id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml)
 (`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`; `#14939`) and
 [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
-(`41 8 * * *` daily 08:41 UTC + `workflow_dispatch`, 10–360 min per-job timeout).
+(`41 8 * * *` daily 08:41 UTC + `workflow_dispatch`, 5–60 min per-job timeout).
 The canonical inventory of repository and fleet schedules is maintained in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 (`#17379`).

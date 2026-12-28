@@ -7,9 +7,9 @@ import { showRunDashboard } from "./run-dashboard.mjs";
 const active = new WeakMap();
 
 export function listingMeter({ region, signal, allowed, record, budget, cache = "unknown",
-  windowMs = 900_000, settingsHash, sizes, publish }) {
+  windowMs = 900_000, settingsHash, sizes, publish, publishFrames }) {
   if (!region?.isConnected || !(signal instanceof AbortSignal) || typeof allowed !== "function" ||
-      (publish !== undefined && typeof publish !== "function")) throw Error("invalid listing meter");
+      [publish, publishFrames].some(fn => fn !== undefined && typeof fn !== "function")) throw Error("invalid listing meter");
   active.get(region)?.();
   const tags = runScope({ ...demoMeterScope(record, settingsHash), source: budget.source, cache });
   const { appId, buildSha256, source, variantHash } = tags;
@@ -59,6 +59,52 @@ export function listingMeter({ region, signal, allowed, record, budget, cache = 
       return refresh();
     } catch { return false; }
   }
+  // Measure only consecutive visible host frames while an interaction
+  // is in flight. Never include idle time between commands or a hidden tab.
+  let stopFrames;
+  function trackFrames() {
+    if (!current() || stopFrames) return;
+    const doc = region.ownerDocument, screen = doc.defaultView;
+    const queue = [];
+    let previous, scheduled, stopped = false;
+    function publishBatch() {
+      if (!queue.length || !current()) return;
+      const batch = queue.splice(0);
+      try { Promise.resolve(publishFrames(tags, batch, lifetime.signal)).catch(() => {}); }
+      catch { /* A collector failure cannot interrupt the interaction. */ }
+    }
+    function reset() { previous = undefined; }
+    function cancel() {
+      if (stopped) return;
+      stopped = true;
+      stopFrames = undefined;
+      lifetime.signal.removeEventListener("abort", cancel);
+      doc.removeEventListener("visibilitychange", reset);
+      screen.cancelAnimationFrame(scheduled);
+    }
+    function tick(at) {
+      if (stopped || !current()) return;
+      if (doc.visibilityState !== "visible") reset();
+      else {
+        const interval = at - previous;
+        previous = at;
+        if (interval > 0 && meter.frame(interval) && publishFrames) {
+          queue.push(interval);
+          if (queue.length === 256) publishBatch();
+        }
+      }
+      if (!stopped) scheduled = screen.requestAnimationFrame(tick);
+    }
+    scheduled = screen.requestAnimationFrame(tick);
+    stopFrames = cancel;
+    doc.addEventListener("visibilitychange", reset);
+    lifetime.signal.addEventListener("abort", cancel, { once: true });
+    return () => {
+      if (stopped) return;
+      cancel();
+      publishBatch();
+    };
+  }
   active.set(region, close);
   if (!current()) throw Error("listing meter unavailable");
   signal.addEventListener("abort", close, { once: true });
@@ -70,6 +116,6 @@ export function listingMeter({ region, signal, allowed, record, budget, cache = 
     close();
     throw error;
   }
-  return Object.freeze({ observe, report, refresh, close,
+  return Object.freeze({ observe, report, refresh, close, trackFrames,
     frame: ms => current() && meter.frame(ms) });
 }

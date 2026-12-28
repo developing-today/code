@@ -47,9 +47,7 @@ fn snapshot_join_and_display_strip_enforce_exact_mcu_bounds() {
     };
     assert_eq!(
         validate_message(&over_strip),
-        Err(ThinWireError::Oversized(
-            THIN_MAX_DISPLAY_STRIP_BYTES + 1
-        ))
+        Err(ThinWireError::Oversized(THIN_MAX_DISPLAY_STRIP_BYTES + 1))
     );
 }
 

@@ -252,11 +252,18 @@ export function orderedHttp({ id, endpoint, forward = false, transport = fetch }
     ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) &&
     !url.username && !url.password && !url.hash && !url.search && token(id) &&
     typeof forward === "boolean" && typeof transport === "function", "upstream");
-  return { id, forward, send: (batch, signal, path) => transport(url.href, {
-    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/octet-stream" },
-    credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
-    signal, body: JSON.stringify({ batch, path }),
-  }) };
+  return { id, forward, async send(batch, signal, path) {
+    const reply = await transport(url.href, {
+      method: "POST", headers: { "Content-Type": "application/json", Accept: "application/octet-stream" },
+      credentials: "omit", redirect: "manual", referrerPolicy: "no-referrer", cache: "no-store",
+      signal, body: JSON.stringify({ batch, path }),
+    });
+    if (reply.status !== 200 || reply.redirected || (reply.url && reply.url !== url.href)) {
+      void reply.body?.cancel().catch(() => {});
+      throw Error("peer unavailable");
+    }
+    return reply;
+  } };
 }
 
 // The launch host selects the exact demo and artifact descriptors from

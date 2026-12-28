@@ -38,8 +38,14 @@ fn arb_scripted_reply() -> impl Strategy<Value = ScriptedReply> {
     prop_oneof![
         (200u16..300u16).prop_map(|s| ScriptedReply::Status(s, String::new())),
         Just(ScriptedReply::Status(409, "stale".to_owned())),
-        prop_oneof![Just(400u16), Just(403u16), Just(404u16), Just(500u16), Just(503u16)]
-            .prop_flat_map(|s| arb_label().prop_map(move |m| ScriptedReply::Status(s, m))),
+        prop_oneof![
+            Just(400u16),
+            Just(403u16),
+            Just(404u16),
+            Just(500u16),
+            Just(503u16)
+        ]
+        .prop_flat_map(|s| arb_label().prop_map(move |m| ScriptedReply::Status(s, m))),
         arb_label().prop_map(ScriptedReply::TransportErr),
     ]
 }

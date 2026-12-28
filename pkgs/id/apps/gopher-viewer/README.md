@@ -57,7 +57,7 @@ Declared in `app.toml` (`id = "gopher-viewer"`, `name = "Gopher Viewer"`, `versi
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/gopher-viewer-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect", "net.send"]` (`core/App.roc` `wants` returns `"{}"` while idle and emits `net.connect` / `net.send` capability requests during live `dial` fetches)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect", "net.send"]` ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md): `core/App.roc:201-202` `wants` returns `"{}"` while idle and emits `v: 1` `net.connect` / `net.send` capability requests during live `dial` fetches)
 
 ## Host ABI & Platform Contracts
 
@@ -75,3 +75,4 @@ Declared in `app.toml` (`id = "gopher-viewer"`, `name = "Gopher Viewer"`, `versi
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `core/App.roc:201-202` defines `wants : Model -> Str`, returning `"{}"` while idle and emitting `{"v":1,"requests":[...]}` entries for `net.connect` (TCP `host`/`port`) and `net.send` (`socket`/`data`) during live `dial` fetches, matching `app.toml` `purity = "impure"` and `permissions = ["net.connect", "net.send"]`.

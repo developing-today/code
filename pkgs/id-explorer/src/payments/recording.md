@@ -131,3 +131,44 @@ batches, an incomplete amount or missing publications cannot establish
 the aggregate. Read each report's contest and signature status separately.
 The check covers currency postings only. Entitlement withdrawals and the
 complete private allocation trace have their own authorities.
+
+## Private receipt inbox
+
+A trusted wallet can mount `mountReceiptInbox` from `receipt-inbox.mjs`.
+Supply the authenticated `account`, currency `unit`, pinned `authority`,
+an abort `signal` and a synchronous `current(account, unit)`. Abort on
+logout, permission loss or wallet change. The host's `phase(tx_id)`
+supplies the existing review loader, phase signer and optional successor
+intent. The user may explicitly contest even a matching result. The
+separate `signEscalation(record)` signs only the
+`escalate` domain on a direct user action.
+
+Bind `privateReceipts` from `private-receipts.mjs` at the same origin's
+private POST path `/private/receipts`. A host provides its account catalog,
+wallet resolver, LedgerCore, pinned unit operator and authority, public
+graph readers, a synchronous per-wallet `allowed(account, unit, tx_id)`
+check and `audiences(account, unit, tx_id)` returning permitted escalation
+destinations. Use only world review until an applicable referral.
+The ledger independently enforces routing. A late acknowledgment and an
+escalation retain the original settlement. An escalation or an elapsed
+deadline never removes a pending item.
+
+A private notification may supply `tx_id` when mounting the inbox.
+The `locate` action takes exactly the wallet account, unit and transaction
+ID. It looks up one unresolved party by transaction ID, using the same
+conditions as the regular queue. It returns only that item and its
+selection cursor, including for receipts beyond page one. A resolved
+or non-applicable receipt returns no item. Verification and escalation
+reopen the authenticated page. Refresh stays on the selected transaction
+even after the party signs or contests. The phase loader and signer must
+also enforce current access and bind the transaction independently.
+
+Queue responses contain only receipt coordinates, timing, publication
+reference and audience status. Select a receipt to check the published
+recording against the operator namespace and current authority response.
+The verification panel reports each element separately. A missing
+checkpoint leaves the receipt available for review. Neither publication
+nor settlement waits for an acknowledgment. The inbox never exposes
+private intent, admin identities or signing material to an app. Amounts
+remain public by default. This adapter does not activate withholding or
+install any route on a public worker.

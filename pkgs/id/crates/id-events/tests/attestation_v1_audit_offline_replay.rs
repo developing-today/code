@@ -43,7 +43,11 @@ fn mk_agreement() -> GenesisAgreement {
     }
 }
 
-fn mk_report(agreement: &GenesisAgreement, scope: AuditScope, verdict: AuditVerdict) -> AuditReport {
+fn mk_report(
+    agreement: &GenesisAgreement,
+    scope: AuditScope,
+    verdict: AuditVerdict,
+) -> AuditReport {
     AuditReport {
         version: VERSION,
         role: AuditorRole::Independent,
@@ -149,7 +153,10 @@ fn validate_rejects_empty_reversed_touching_and_unsorted_intervals() {
             CheckpointInterval { first: 4, last: 8 },
         ],
         vec![
-            CheckpointInterval { first: 10, last: 12 },
+            CheckpointInterval {
+                first: 10,
+                last: 12,
+            },
             CheckpointInterval { first: 0, last: 5 },
         ],
     ];

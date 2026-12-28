@@ -24,7 +24,8 @@ decision. The signature covers the literal UTF-8 domain
 permissions, eligible subset or pinned libraries prompts again. A new build
 with unchanged declarations can carry the prior narrowed selection. The
 default validity and recent-use window share one setting of 30 days. Only a
-successful run refreshes recency. An explicit open-ended grant still needs
+successful run refreshes recency. At the next prompt the browser leaves
+previous one-run choices visible and unchecked. An open-ended grant still needs
 review after inactivity. `policy.list()` returns copies of live standing
 selections and use counts. `policy.revoke(publisher, app)` withdraws
 the selection and interrupts an active run or prompt before logging.
@@ -123,8 +124,9 @@ The private authenticated standing journal retains signed decisions
 as immutable graph records with the `id.wallet.launch-selection/v1`
 label. The descriptor ID of this signed decision identifies the
 capability. Revocation names it directly. Denial grants no scope.
-Explicit once and open-ended choices are recorded without making
-them restorable.
+Run-only and session choices are recorded and expire with their session.
+Only the explicit wallet choice below can restore a grant without a fixed
+expiry.
 
 For an accepted launch the trusted worker reports counts for the
 original grant's operations. The host checks the signed limits and
@@ -145,7 +147,7 @@ and settlements stay in the ledger. These counters confer no spending,
 publication or private-read authority. The journal and graph bytes
 remain inside the authenticated wallet service.
 
-## Restoring bounded launch grants
+## Restoring signed launch grants
 
 An authenticated host can opt in to the [standing grant journal](../player/isolation/standing-journal.mjs)
 with `conditionWallet({ ...options, standing: { storage, provider, active } })`.
@@ -173,9 +175,17 @@ The journal stores at most one head per user, publisher and app. A
 successful launch commits its start time and increments the signed use
 count when the worker result is accepted. A failed run never refreshes
 recency. The original expiry remains fixed. Run-only choices, denials
-and open-ended selections supply no restorable approval. Open-ended
-choices remain available within their original session. Restoration
-is lazy, so the grants view lists restored grants after the app opens.
+and legacy `until-revoked` selections supply no restorable approval.
+
+For a broker-backed app requesting only public graph reads or clock
+ticks at launch, the private dialog offers **Until I revoke on this
+wallet**. The trusted prompt must return `duration: "wallet-until-revoked"`
+to record this choice. The signed selection includes `walletLifetime: true`.
+The wallet still rechecks the current app, scope limits, user and provider
+on every open and asks again after inactivity or a permission change.
+No existing selection inherits this lifetime. The default remains 30 days.
+Payment selections cannot use this option. The grants view lets the user
+review and revoke a saved grant before reopening the app.
 
 Withdrawal invalidates the previous head synchronously before awaiting
 the signed record. An interruption can leave an empty head which
@@ -269,3 +279,83 @@ This hook adds no public command. The host still supplies a live
 release signal across process boundaries and aborts on loss of contact.
 Already delivered bytes, local saves and disconnected copies remain
 outside the server's control.
+
+## Admitted connected reader
+
+In the private publisher service, set `harness(reader, identity, signal)`
+on `admitPublisherApp`. This host-only factory returns the authenticated
+reader's `conditionWallet` as `wallet` plus a trusted `runtime` with the
+private worker factory, budgets and operation ceiling. Use a wallet with
+a standing journal. The factory receives the authenticated reader ID,
+the verified publisher, app and build, and the reader service lifetime.
+
+Call `await app.openPlayer(readerRequest, signal)` on the trusted host.
+The adapter connects a dedicated release channel, binds the wallet to the
+reader and supplies the live app delegate for signed use records. It
+pins the host's namespace and approval authorities independently of the
+runtime options. The same wallet handles signed preferences, denials
+and withdrawals. Replacing its settings ends the player. A different
+account, a copied wallet object or a session without a protected journal
+cannot open this path. The returned named player carries no signer,
+wallet or raw message port.
+
+Call `player.disconnect()` on teardown. A key rotation or withdrawal
+ends old handles. Reopening after rotation checks historical use proofs
+against the old binding before restoring a still-valid app grant.
+The ordinary read-only port remains available for plays without this
+trusted host integration.
+
+## Binding charges to a purpose
+
+A signed `currency.charge` declaration may include an exact `purpose`
+identifier such as `tool:pickaxe`. The launch and mid-run prompts show it
+with the approved amounts. The app must supply the same case-sensitive
+identifier on the charge. Missing or different purposes fail the wallet
+grant's required condition, including after the wallet reopens. The
+ordinary caps and approval threshold still apply. Balance reads do not
+take a purpose. A conflicting purpose from the host blocks prompt grouping
+and the request. App explanation text has no effect on the condition.
+
+The check binds the declared identifier to the recorded operation.
+Fulfilment of a purchase remains a separate marketplace responsibility.
+
+## Limiting how often a charge can settle
+
+A signed charge scope may pair `rateLimit` with `rateWindowMs`. Both are
+positive safe integers. Each settled charge operation uses one slot in
+the current fixed window, including each leg of a multi-charge intent.
+For example, a limit of 2 and a window of 60000 ms allow two charges in
+each UTC minute. The windows start at the Unix epoch. Charges can occur
+on both sides of a boundary.
+
+The ledger uses its own clock and stores one counter per signed grant
+condition, replacing the previous window only when a later window settles.
+The issuer and each ancestor keep independent counters. Failed proposals
+and retries consume no additional slots. Reconnecting a wallet preserves
+the same grant and its counters. The per-charge and cumulative amount
+limits, purpose and confirmation rules remain in force across windows.
+This condition governs charges separately from the wallet's limits on
+the frequency of permission prompts.
+
+## Using a launch choice in a private Worker
+
+The private admitted player can service `currency.charge` and
+`currency.balance.read` in an effects round when the authenticated
+wallet selected that operation at launch. The host must opt into the
+private permission channel with its pinned library, account resolver,
+signer and durable receipt store. The Worker gets only the operation
+result. Each request consumes the ordinary effect budget. A launch
+decision never gives a Worker a signer, spending token or general graph
+permission.
+
+For an operation already selected at launch, the host checks the same
+admission, live wallet and current scope surrounding the effect. It
+makes a private handle for that individual call and drops it on return
+or failure. A one-run choice cannot be used through the separate
+standing-grant API. Later requests for other operations still require
+their own permission decision. Replay cannot trigger a currency effect.
+
+The reader ID can differ from the public key of the account selected
+by the host for that reader. Both launch and mid-run decisions must
+verify with the selected account's key. The published app identity,
+world, path and exact admission remain bound to the decision.

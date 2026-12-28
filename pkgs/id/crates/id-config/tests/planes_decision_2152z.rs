@@ -97,15 +97,30 @@ fn authorize_enforces_denial_precedence_and_relay_grant_rules() {
         Err(Denial::UnknownPeer)
     );
     assert_eq!(
-        authorize(&peers, "unknown-class", PeerOperation::QueryOut, 1_767_225_605),
+        authorize(
+            &peers,
+            "unknown-class",
+            PeerOperation::QueryOut,
+            1_767_225_605
+        ),
         Err(Denial::UnknownClass)
     );
     assert_eq!(
-        authorize(&peers, "trusted-no-relay", PeerOperation::Relay, 1_767_225_605),
+        authorize(
+            &peers,
+            "trusted-no-relay",
+            PeerOperation::Relay,
+            1_767_225_605
+        ),
         Err(Denial::RelayNotGranted)
     );
     assert_eq!(
-        authorize(&peers, "trusted-no-relay", PeerOperation::SyncSend, 1_767_225_605),
+        authorize(
+            &peers,
+            "trusted-no-relay",
+            PeerOperation::SyncSend,
+            1_767_225_605
+        ),
         Err(Denial::NotConfigured)
     );
     assert_eq!(
@@ -113,7 +128,12 @@ fn authorize_enforces_denial_precedence_and_relay_grant_rules() {
         Err(Denial::ClassForbids)
     );
     assert_eq!(
-        authorize(&peers, "send-only", PeerOperation::SyncAccept, 1_767_225_605),
+        authorize(
+            &peers,
+            "send-only",
+            PeerOperation::SyncAccept,
+            1_767_225_605
+        ),
         Err(Denial::ClassForbids)
     );
     assert_eq!(
@@ -134,7 +154,10 @@ fn class_allows_and_plane_decision_cover_authorization_vs_transport() {
     assert!(!class_allows(PeerClass::Unknown, PeerOperation::SyncSend));
     assert!(class_allows(PeerClass::FullyTrusted, PeerOperation::Relay));
     assert!(!class_allows(PeerClass::SendOnly, PeerOperation::Relay));
-    assert!(!class_allows(PeerClass::AcceptSignedFrom, PeerOperation::Relay));
+    assert!(!class_allows(
+        PeerClass::AcceptSignedFrom,
+        PeerOperation::Relay
+    ));
 
     let allowed = PlaneDecision {
         authorization: Ok(()),

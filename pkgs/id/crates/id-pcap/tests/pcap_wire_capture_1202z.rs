@@ -92,8 +92,8 @@ fn build_two_phase_archive() -> Result<Archive, String> {
     };
     let input_bundle0 = compute_input_bundle_cid(std::slice::from_ref(&slot0))
         .map_err(|err| format!("input bundle 0: {err}"))?;
-    let dep_closure0 = compute_dep_closure_cid(&[])
-        .map_err(|err| format!("dep closure 0: {err}"))?;
+    let dep_closure0 =
+        compute_dep_closure_cid(&[]).map_err(|err| format!("dep closure 0: {err}"))?;
     let output_bundle0 = compute_output_bundle_cid(&[], &rec0_cid, &plan0_cid)
         .map_err(|err| format!("output bundle 0: {err}"))?;
 
@@ -111,8 +111,10 @@ fn build_two_phase_archive() -> Result<Archive, String> {
                 family: "id-wasm".to_owned(),
                 version: 1,
             },
-            compiler_blake3: "blake3:0000000000000000000000000000000000000000000000000000000000000001".to_owned(),
-            platform_tree_hash: "blake3:0000000000000000000000000000000000000000000000000000000000000002".to_owned(),
+            compiler_blake3:
+                "blake3:0000000000000000000000000000000000000000000000000000000000000001".to_owned(),
+            platform_tree_hash:
+                "blake3:0000000000000000000000000000000000000000000000000000000000000002".to_owned(),
             used_caps_certified: true,
         },
         runtime_profile: strict_profile(12_000),
@@ -167,8 +169,10 @@ fn build_two_phase_archive() -> Result<Archive, String> {
                 family: "id-wasm".to_owned(),
                 version: 1,
             },
-            compiler_blake3: "blake3:0000000000000000000000000000000000000000000000000000000000000001".to_owned(),
-            platform_tree_hash: "blake3:0000000000000000000000000000000000000000000000000000000000000002".to_owned(),
+            compiler_blake3:
+                "blake3:0000000000000000000000000000000000000000000000000000000000000001".to_owned(),
+            platform_tree_hash:
+                "blake3:0000000000000000000000000000000000000000000000000000000000000002".to_owned(),
             used_caps_certified: true,
         },
         runtime_profile: strict_profile(24_500),
@@ -219,7 +223,10 @@ fn multi_phase_archive_roundtrip_and_graph_object_encoding() -> Result<(), Strin
 
     let graph_obj = GraphPhaseObject::from_record(&archive.phases[0].record);
     if graph_obj.kind != PHASE_OBJECT_KIND {
-        return Err(format!("expected kind {PHASE_OBJECT_KIND}, got {}", graph_obj.kind));
+        return Err(format!(
+            "expected kind {PHASE_OBJECT_KIND}, got {}",
+            graph_obj.kind
+        ));
     }
     let body = graph_obj
         .body_bytes()
@@ -233,7 +240,8 @@ fn multi_phase_archive_roundtrip_and_graph_object_encoding() -> Result<(), Strin
 #[test]
 fn cid_validation_commitment_order_invariance_and_duplicate_rejection() -> Result<(), String> {
     let valid_cid = blob_cid(b"hello-world");
-    let parsed = Cid::parse(valid_cid.as_str()).map_err(|err| format!("valid cid failed: {err}"))?;
+    let parsed =
+        Cid::parse(valid_cid.as_str()).map_err(|err| format!("valid cid failed: {err}"))?;
     if parsed != valid_cid {
         return Err("parsed CID must match original".to_owned());
     }
@@ -271,8 +279,8 @@ fn cid_validation_commitment_order_invariance_and_duplicate_rejection() -> Resul
 
     let c1 = compute_input_bundle_cid(&[slot_a.clone(), slot_b.clone()])
         .map_err(|err| format!("c1: {err}"))?;
-    let c2 = compute_input_bundle_cid(&[slot_b, slot_a.clone()])
-        .map_err(|err| format!("c2: {err}"))?;
+    let c2 =
+        compute_input_bundle_cid(&[slot_b, slot_a.clone()]).map_err(|err| format!("c2: {err}"))?;
     if c1 != c2 {
         return Err("input bundle CID must be invariant to slot order".to_owned());
     }
@@ -290,8 +298,8 @@ fn cid_validation_commitment_order_invariance_and_duplicate_rejection() -> Resul
     };
     let d1 = compute_dep_closure_cid(&[dep_a.clone(), dep_b.clone()])
         .map_err(|err| format!("d1: {err}"))?;
-    let d2 = compute_dep_closure_cid(&[dep_b, dep_a.clone()])
-        .map_err(|err| format!("d2: {err}"))?;
+    let d2 =
+        compute_dep_closure_cid(&[dep_b, dep_a.clone()]).map_err(|err| format!("d2: {err}"))?;
     if d1 != d2 {
         return Err("dep closure CID must be invariant to entry order".to_owned());
     }
@@ -351,13 +359,19 @@ fn archive_rejects_bad_magic_trailing_bytes_broken_chain_and_blob_tamper() -> Re
     if let Some(val) = corrupt.blobs.get_mut(&first_key) {
         val.push(b'!');
     }
-    if !matches!(write_archive(&corrupt), Err(PcapError::BlobDigestMismatch(_))) {
+    if !matches!(
+        write_archive(&corrupt),
+        Err(PcapError::BlobDigestMismatch(_))
+    ) {
         return Err("tampered blob must fail with BlobDigestMismatch".to_owned());
     }
 
     let mut broken_chain = archive;
     broken_chain.phases[1].record.prev_phase_receipt_cid = blob_cid(b"wrong-prev");
-    if !matches!(validate_chain(&broken_chain), Err(PcapError::ChainBroken { .. })) {
+    if !matches!(
+        validate_chain(&broken_chain),
+        Err(PcapError::ChainBroken { .. })
+    ) {
         return Err("broken prev_phase_receipt_cid must fail with ChainBroken".to_owned());
     }
     Ok(())

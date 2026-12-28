@@ -356,7 +356,7 @@ export function mountForkView(root, host) {
       lineage.append(node);
     }
     side.append(lineage);
-    if (childIds.length) side.append(decisions);
+    if (childIds.length && (host.choices || (host.resolve && host.remember))) side.append(decisions);
     const links = box("Related posts");
     links.append(el("p", "Explicit links only. These do not establish ancestry.", "gf-meta"));
     for (const link of related) {
@@ -462,7 +462,7 @@ export function mountForkView(root, host) {
         return { label, select };
       };
       const left = chooseSide("Left revision", 0), right = chooseSide("Right revision", 1);
-      const compare = action("Review merge", async () => {
+      const compare = action(host.preview && host.commit ? "Review merge" : "Compare siblings", async () => {
         const ids = { base: id, left: left.select.value, right: right.select.value };
         check(ids.left !== ids.right);
         const [l, r] = await Promise.all([read(ids.left), read(ids.right)]);
@@ -476,7 +476,7 @@ export function mountForkView(root, host) {
           column.append(version(["Base", "Left", "Right"][i], item.id), revisionText(item));
           columns.append(column);
         }
-        const board = box("Three-way merge"), resolution = el("div");
+        const board = box(host.preview && host.commit ? "Three-way merge" : "Base and revisions"), resolution = el("div");
         board.append(columns);
         const changes = el("details");
         changes.append(el("summary", "Changes from the common parent"), diff(object, l.object), diff(object, r.object));

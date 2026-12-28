@@ -80,3 +80,131 @@ entry. Every other head change requires fresh review. Record the returned
 binding, manifest and evidence ID against the release revision in private
 operator logs. This operation does not deploy a Worker or allow a failed
 catalog gate to be marked successful.
+
+## Confirm a staged catalog
+
+Call `stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal })`
+from the private release host with a trusted, immutable staging directory.
+Pin the exact catalog bytes and source revision in a separate approval record.
+The synchronous `authorized(scope)` checks that record and the current release
+gate. For each non-service slot, `resolve(entry, scope)` supplies the independently
+admitted release, index, host and expected previous binding. Its per-slot
+approval has the same requirements as a single promotion. Service rows with
+no module are counted separately. Duplicate IDs or targets fail the check.
+
+The operator reads and verifies all module files before publishing the first
+slot. Each promotion then reads its file again and reopens its current proof.
+The receipt covers every slot and the final catalog digest. Check `current()`
+again at handoff and discard a stale receipt. The staging directory must
+remain immutable through handoff. Each app commits independently. A later
+failure leaves earlier commits in place and returns no catalog receipt.
+Retry against the same reviewed selection to reuse those commits. A changed
+binding needs new approval. This private check does not authorize deployment.
+
+## Publish the independently reviewed inventory
+
+The private operator entry point is `publishReviewedCatalog` in
+`scripts/publish-reviewed-catalog.mjs`. Supply the immutable player directory
+and an object containing `revision`, `catalogSha256`, `authorized`, `reviews`
+and an optional abort signal. Each review supplies its trusted `storage`,
+publication `host`, exact `selection` described above and a synchronous
+`current(selection, inputs)` that checks the review is still valid. Obtain these
+from the release authority independently of the staged files. The operator
+opens the reviewed version and binding against the host's signed names,
+checks the entire non-service inventory before any append, and reopens
+the promoted heads from storage before returning the receipt.
+
+### Prepare the inputs for independent review
+
+Start from a trusted, immutable copy of `pkgs/id` at the release revision
+with its actual wasm32 host and generated sprite Gallery in place. Keep
+the review tree separate from the candidate files it will be compared
+against. Use a new reader after any rebuild.
+
+In the private build environment run `bash packages/id-sprites/ensure-gallery.sh`
+and `ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh`
+from `pkgs/id` before freezing the tree. Rain Harvest Calc builds a separate
+compact host. Its private review copy is keyed by the final module SHA-256.
+The inventory binds its ID to a distinct platform descriptor. A missing
+copy stops review. Keep the copy out of public player assets.
+
+```js
+import { browserSources } from "./scripts/browser-sources.mjs";
+
+const inspect = await browserSources(root);
+const { source, platform, files, inputs } = await inspect(catalogId, storeId);
+```
+
+The first argument selects the repository layout for the app. An optional
+Store UUID changes only the entry descriptor label to match an existing
+admission. Compare both returned root IDs and every input edge with the
+independent review before handing `inputs` to the publication host.
+`files` contains the paths, descriptors and bytes for private inspection.
+Each path starts under `pkgs/id`. Share identical objects by ID after
+classification and review.
+
+The inventory covers the first-party Roc headers, the capitalized modules
+in each package, the web recipe and shared build helpers, the linked host,
+its Zig sources and the generated gallery inputs where applicable.
+It includes sibling modules conservatively. Review their visibility too.
+The reader rejects unknown package paths, missing exposed modules, symlinks
+and cyclic package references. It never executes these files. Independent
+build verification still covers external tools, compiler versions, custom
+recipe behavior and any new input layout. This inventory grants no right
+to upload or run anything.
+
+On Fleet, set `ID_BUILTIN_SOURCES=1` and run
+`node --test test/browser-sources.test.mjs` to inspect every non-service
+app in `src/packaged.json`. The separate staged Checklist test also
+publishes those inputs in a private fixture and reads them back by ID.
+
+### Retain the reviewed source tree
+
+Each operator review also supplies `inputs`, the independent build inventory
+of exact `{ id, dependencies }` records rooted at the entry source and
+platform. Include the compiled host under the platform and every required
+module and package under its importing source. The synchronous approval
+callback receives the frozen selection and inventory. Match both against
+the release authority. Neither a path nor the entry file alone proves that
+the complete reviewed program is available.
+
+Before any append, every declared edge must agree with the publication
+host. The same check applies during transfer, retry and independent readback.
+The ordinary publication policy still controls visibility, signed upload
+evidence and retention. A missing reviewed dependency requires repairing
+the host inventory or obtaining a new review.
+
+On Fleet, set `ID_BUILTIN_SOURCES=1` and `ID_OWNED_PLAYER` to the private
+Checklist stage after building the wasm32 host, then run
+`node --test test/staged-builtins.test.mjs` to exercise full source readback.
+
+### Release the handles
+
+Keep the receipt private. At handoff require `receipt.current()` to be true.
+Call `receipt.disconnect()` in a finally block to release the connections.
+A serialized receipt cannot substitute for current authority. No deployment
+job can supply its own approvals from the catalog or a successful build.
+
+## Retaining large compiled modules
+
+The private closure archive preserves the module's original file descriptor,
+whole-content hash and admission SHA-256. If the module and its header would
+exceed a 16 MiB graph pack, the archive stores the payload using the existing
+content-defined chunks. A metadata-only pack at the original object ID
+pairs the original descriptor with a private chunk descriptor for the same
+size and hash. Only the original ID appears in the release and its evidence.
+
+The writer reads all chunks back before committing the root. The independent
+verifier reopens the root and verifies all chunks and the whole digest before
+a signed hold. A stale permission, missing chunk, damaged tree or mismatched
+hash stops the promotion. Only the admitted build role can use this path.
+The 24 MiB module ceiling, policy limit and 32 MiB total closure budget
+still apply. The wire bundle also counts toward that total. Existing graph
+packs and streamed dependency descriptors keep their formats.
+
+For a private integration check, set `ID_LARGE_PLAYER` to the directory
+containing the compiled `abyss-ledger-web.wasm` and
+`bloodline-ascent-web.wasm` from this checkout. The built-in publication
+suite exercises their authored inputs, restore, replay, archive retention
+and readback against a local R2 test service. These checks use test signing
+keys and grant no catalog or deployment authority.
