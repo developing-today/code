@@ -62,19 +62,21 @@ try {
     await page.goto("https://id.test/try/player/?app="+id);
     await page.waitForSelector('body[data-state="ready"]');
     await host.locator(":scope > summary").tap();
-    assert.equal(await host.locator("form").count(),1);
+    console.log("Checking solo scorebook:",id);
+    await host.getByText(/^My scores ·/).waitFor();
+    assert.equal(await host.getByRole("combobox",{name:/^Seat [1-4] player$/}).count(),0,id);
     const before=requests.length;
     if (id==="trio-drop") {
       // Drive the actual game to a loss. Consecutive drops in one column
       // eventually block the spawn area, regardless of the seed.
       for (let i=0;i<24;i++) {
         await page.locator('#keys [data-key="x"]').tap();
-        if ((await host.locator(":scope > summary").textContent()).includes("P1 best")) break;
+        if (JSON.parse(await page.textContent("#records")).phase==="over") break;
       }
-      assert.match(await host.locator(":scope > summary").textContent(),/P1 best \d+/);
+      assert.equal(JSON.parse(await page.textContent("#records")).phase,"over");
       await host.getByText(/^My scores ·/).tap();
       const history=host.getByRole("combobox",{name:"Personal score history"});
-      const rows=host.locator("details strong");
+      const rows=host.locator("details").filter({has:history}).locator("strong");
       await rows.first().waitFor();
       assert.equal(await rows.count(),1);
       await history.selectOption("top");
