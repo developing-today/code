@@ -89,7 +89,10 @@ fn offline_replay_lease_token_roundtrip_issuer_check_and_tamper_rejection() {
     let cbor = token.to_canonical_cbor().unwrap();
     let decoded = LeaseToken::decode_and_verify(&cbor).unwrap();
     assert_eq!(decoded, token);
-    assert_eq!(decoded.token_digest().unwrap(), token.token_digest().unwrap());
+    assert_eq!(
+        decoded.token_digest().unwrap(),
+        token.token_digest().unwrap()
+    );
 
     let mut trailing = cbor;
     trailing.push(0x00);
@@ -229,7 +232,10 @@ fn offline_replay_renewal_delegate_chain_enforces_attenuation_depth_and_pinning(
     .unwrap();
     assert!(!root.capabilities_exercisable());
     let root_cbor = root.to_canonical_cbor().unwrap();
-    assert_eq!(LeaseRenewalDelegate::decode_and_verify(&root_cbor).unwrap(), root);
+    assert_eq!(
+        LeaseRenewalDelegate::decode_and_verify(&root_cbor).unwrap(),
+        root
+    );
 
     // Widening max_renew_ttl_ms or delegate_ttl_ms during attenuation fails closed.
     assert!(matches!(
@@ -265,7 +271,5 @@ fn offline_replay_renewal_delegate_chain_enforces_attenuation_depth_and_pinning(
     );
     let mut bad_child = child;
     bad_child.signature[0] ^= 0x01;
-    assert!(
-        LeaseRenewalDelegate::verify_chain(&[root, bad_child], &pinned_token, 4).is_err()
-    );
+    assert!(LeaseRenewalDelegate::verify_chain(&[root, bad_child], &pinned_token, 4).is_err());
 }

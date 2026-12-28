@@ -621,7 +621,9 @@ mod tests {
     }
 
     fn focused_ids(app: &mut App) -> Vec<String> {
-        let mut query = app.world_mut().query_filtered::<&WidgetControlEntity, With<Focused>>();
+        let mut query = app
+            .world_mut()
+            .query_filtered::<&WidgetControlEntity, With<Focused>>();
         query.iter(app.world()).map(|tag| tag.0.clone()).collect()
     }
 

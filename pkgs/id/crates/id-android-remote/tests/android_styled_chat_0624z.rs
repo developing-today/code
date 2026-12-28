@@ -65,8 +65,14 @@ fn styled_rows_merges_adjacent_runs_and_sanitizes_line_breaks() -> Result<(), Bo
         }]
     );
 
-    assert!(styled_rows(&json!({ "kind": "text", "width": 1, "height": 1, "cells": [] })).is_none());
-    assert!(styled_rows(&json!({ "kind": "screen", "width": 0, "height": 1, "cells": [] })).is_none());
-    assert!(styled_rows(&json!({ "kind": "screen", "width": 2, "height": 2, "cells": [] })).is_none());
+    assert!(
+        styled_rows(&json!({ "kind": "text", "width": 1, "height": 1, "cells": [] })).is_none()
+    );
+    assert!(
+        styled_rows(&json!({ "kind": "screen", "width": 0, "height": 1, "cells": [] })).is_none()
+    );
+    assert!(
+        styled_rows(&json!({ "kind": "screen", "width": 2, "height": 2, "cells": [] })).is_none()
+    );
     Ok(())
 }

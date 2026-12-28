@@ -41,7 +41,10 @@ fn tenant_isolation_metering_and_co_tenant_ciphertext_boundary() -> Result<(), L
         Fetched::CiphertextOnly(ref bytes) if bytes.len() == payload.len() && bytes.as_slice() != payload
     ));
 
-    assert_eq!(book.fetch(99, 1, &cid), Err(LocatorError::UnknownTenant(99)));
+    assert_eq!(
+        book.fetch(99, 1, &cid),
+        Err(LocatorError::UnknownTenant(99))
+    );
     assert_eq!(
         book.fetch(1, 1, &[0xCD; 32]),
         Err(LocatorError::UnknownContent([0xCD; 32]))
@@ -67,7 +70,10 @@ fn key_rotation_rekeys_locators_preserves_plaintext_and_remove_evicts_reverse_in
     assert_ne!(loc_v0.as_bytes(), loc_v1.as_bytes());
     assert_eq!(book.resolve(7, &loc_v0), Err(LocatorError::ForeignLocator));
     assert_eq!(book.resolve(7, &loc_v1)?, cid);
-    assert_eq!(book.fetch(7, 7, &cid)?, Fetched::Plaintext(payload.to_vec()));
+    assert_eq!(
+        book.fetch(7, 7, &cid)?,
+        Fetched::Plaintext(payload.to_vec())
+    );
 
     assert!(book.remove(7, &cid)?);
     assert!(!book.remove(7, &cid)?);

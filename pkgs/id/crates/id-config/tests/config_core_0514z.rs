@@ -42,7 +42,8 @@ fn hard_ceilings_narrow_monotonically_and_reject_unknown_json_fields()
     assert_eq!(decoded, narrowed);
 
     // Unknown fields must fail closed under #[serde(deny_unknown_fields)].
-    let unknown_field = r#"{"max_hops":4,"max_bytes":1024,"max_time_ms":1000,"max_fan_out":2,"rogue_field":true}"#;
+    let unknown_field =
+        r#"{"max_hops":4,"max_bytes":1024,"max_time_ms":1000,"max_fan_out":2,"rogue_field":true}"#;
     let err = serde_json::from_str::<Ceilings>(unknown_field);
     assert!(err.is_err());
     Ok(())

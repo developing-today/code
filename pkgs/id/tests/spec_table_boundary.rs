@@ -78,12 +78,48 @@ fn spec_table_evidence_requirement_and_failure_severity() {
     };
 
     let cases: [(&str, &EvidenceRequirement, AssuranceLevel, &str, bool); 6] = [
-        ("below_min_open", &open_sources, AssuranceLevel::SelfDeclared, "any", false),
-        ("at_min_open", &open_sources, AssuranceLevel::OrgAttested, "any", true),
-        ("above_min_open", &open_sources, AssuranceLevel::ProviderVerified, "any", true),
-        ("at_min_allowed_source", &restricted, AssuranceLevel::OrgAttested, "org-sso", true),
-        ("above_min_disallowed_source", &restricted, AssuranceLevel::ProviderVerified, "self", false),
-        ("below_min_allowed_source", &restricted, AssuranceLevel::SelfDeclared, "gov-id", false),
+        (
+            "below_min_open",
+            &open_sources,
+            AssuranceLevel::SelfDeclared,
+            "any",
+            false,
+        ),
+        (
+            "at_min_open",
+            &open_sources,
+            AssuranceLevel::OrgAttested,
+            "any",
+            true,
+        ),
+        (
+            "above_min_open",
+            &open_sources,
+            AssuranceLevel::ProviderVerified,
+            "any",
+            true,
+        ),
+        (
+            "at_min_allowed_source",
+            &restricted,
+            AssuranceLevel::OrgAttested,
+            "org-sso",
+            true,
+        ),
+        (
+            "above_min_disallowed_source",
+            &restricted,
+            AssuranceLevel::ProviderVerified,
+            "self",
+            false,
+        ),
+        (
+            "below_min_allowed_source",
+            &restricted,
+            AssuranceLevel::SelfDeclared,
+            "gov-id",
+            false,
+        ),
     ];
 
     for (name, req, level, source, expected) in cases {
@@ -209,8 +245,14 @@ fn spec_table_declaration_validation_and_succession() -> Result<(), DeclarationE
     ))?;
 
     assert_eq!(v2.ensure_supersedes(&v1), Ok(()));
-    assert_eq!(v1.ensure_supersedes(&v1), Err(DeclarationError::InvalidVersion));
-    assert_eq!(v1.ensure_supersedes(&v2), Err(DeclarationError::InvalidVersion));
+    assert_eq!(
+        v1.ensure_supersedes(&v1),
+        Err(DeclarationError::InvalidVersion)
+    );
+    assert_eq!(
+        v1.ensure_supersedes(&v2),
+        Err(DeclarationError::InvalidVersion)
+    );
     assert_eq!(
         wrong_cap.ensure_supersedes(&v1),
         Err(DeclarationError::NotASuccessor)
@@ -219,7 +261,8 @@ fn spec_table_declaration_validation_and_succession() -> Result<(), DeclarationE
 }
 
 #[test]
-fn spec_table_effective_composition_narrowing_and_conflicts() -> Result<(), Box<dyn std::error::Error>> {
+fn spec_table_effective_composition_narrowing_and_conflicts()
+-> Result<(), Box<dyn std::error::Error>> {
     let disabled = BoundaryDeclaration::new(sample_body(
         CapabilityKind::Residency,
         ScopeRef::Server("srv-1".to_owned()),

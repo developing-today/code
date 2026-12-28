@@ -70,7 +70,9 @@ fn frames_buffer_reassembly_and_oversized_table() {
             while let Some(item) = buf.next_frame() {
                 match item {
                     Decoded::Frame(body) => decoded.push(body),
-                    Decoded::Oversized => panic!("unexpected Oversized for chunk_size={chunk_size}"),
+                    Decoded::Oversized => {
+                        panic!("unexpected Oversized for chunk_size={chunk_size}")
+                    }
                 }
             }
         }

@@ -101,8 +101,16 @@ fn signed_lease_sign_round_trip_and_verification_matrix() {
     let mut empty_holder = lease.clone();
     empty_holder.holder = "   ".to_owned();
     assert!(matches!(
-        SignedLease::sign(&empty_holder, "grantor", &grantor, HashProfile::RawBlake3_256),
-        Err(LeaseSignError::Payload { field: "holder", .. })
+        SignedLease::sign(
+            &empty_holder,
+            "grantor",
+            &grantor,
+            HashProfile::RawBlake3_256
+        ),
+        Err(LeaseSignError::Payload {
+            field: "holder",
+            ..
+        })
     ));
 
     let mut zero_epoch = lease.clone();
@@ -116,11 +124,15 @@ fn signed_lease_sign_round_trip_and_verification_matrix() {
     zero_ttl.granted_ttl_ms = 0;
     assert!(matches!(
         SignedLease::sign(&zero_ttl, "grantor", &grantor, HashProfile::RawBlake3_256),
-        Err(LeaseSignError::Payload { field: "granted_ttl_ms", .. })
+        Err(LeaseSignError::Payload {
+            field: "granted_ttl_ms",
+            ..
+        })
     ));
 
     // Valid sign -> bytes -> from_bytes -> verify round-trip.
-    let signed = SignedLease::sign(&lease, "grantor-1", &grantor, HashProfile::RawBlake3_256).unwrap();
+    let signed =
+        SignedLease::sign(&lease, "grantor-1", &grantor, HashProfile::RawBlake3_256).unwrap();
     assert_eq!(signed.grantor_id(), "grantor-1");
     let wire_bytes = signed.to_bytes().unwrap();
     let decoded = SignedLease::from_bytes(&wire_bytes).unwrap();

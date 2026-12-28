@@ -17,7 +17,10 @@ fn arb_custody_sets() -> impl Strategy<Value = Vec<CustodySet>> {
     prop::collection::vec(
         (
             arb_ident(),
-            prop_oneof![Just(ExportSetKind::Snapshot), Just(ExportSetKind::Incremental)],
+            prop_oneof![
+                Just(ExportSetKind::Snapshot),
+                Just(ExportSetKind::Incremental)
+            ],
             0_u64..12,
             0_u64..12,
         ),
@@ -26,12 +29,14 @@ fn arb_custody_sets() -> impl Strategy<Value = Vec<CustodySet>> {
     .prop_map(|raw| {
         raw.into_iter()
             .enumerate()
-            .map(|(idx, (stem, set_kind, base_ordinal, entries))| CustodySet {
-                name: format!("{idx:02}-{stem}.export"),
-                set_kind,
-                base_ordinal,
-                entries,
-            })
+            .map(
+                |(idx, (stem, set_kind, base_ordinal, entries))| CustodySet {
+                    name: format!("{idx:02}-{stem}.export"),
+                    set_kind,
+                    base_ordinal,
+                    entries,
+                },
+            )
             .collect()
     })
 }

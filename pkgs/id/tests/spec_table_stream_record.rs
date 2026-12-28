@@ -22,9 +22,9 @@ use ed25519_dalek::SigningKey;
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::PayloadId;
 use id_core::stream_record::{
-    AppendOutcome, CHUNK_DOMAIN_PREFIX, ChunkRecord, NamespaceId, Resolution,
-    STREAM_ADDRESS_TAG, STREAM_FORMAT_VERSION, StreamDescriptor, StreamError, StreamLifecycle,
-    StreamState, TERMINAL_DOMAIN_PREFIX, TerminalKind, TerminalRecord,
+    AppendOutcome, CHUNK_DOMAIN_PREFIX, ChunkRecord, NamespaceId, Resolution, STREAM_ADDRESS_TAG,
+    STREAM_FORMAT_VERSION, StreamDescriptor, StreamError, StreamLifecycle, StreamState,
+    TERMINAL_DOMAIN_PREFIX, TerminalKind, TerminalRecord,
 };
 
 const RAW_PROFILE: HashProfile = HashProfile::RawBlake3_256;
@@ -73,7 +73,8 @@ fn spec_table_constants_state_and_terminal_kind_tokens() {
 }
 
 #[test]
-fn spec_table_terminal_final_ref_and_canonical_roundtrip() -> Result<(), Box<dyn std::error::Error>> {
+fn spec_table_terminal_final_ref_and_canonical_roundtrip() -> Result<(), Box<dyn std::error::Error>>
+{
     let key = creator_key();
     let ns = NamespaceId::new([0xaa; 32]);
     let desc = StreamDescriptor::open(
@@ -127,7 +128,12 @@ fn spec_table_lifecycle_chunks_guards_and_completion() -> Result<(), Box<dyn std
 
     let mut lc = StreamLifecycle::new(desc, scope.clone(), None)?;
     assert_eq!(lc.state(), StreamState::Open);
-    assert_eq!(lc.resolve(), Resolution::Live { state: StreamState::Open });
+    assert_eq!(
+        lc.resolve(),
+        Resolution::Live {
+            state: StreamState::Open
+        }
+    );
 
     let p0 = PayloadId::of(RAW_PROFILE, b"chunk-0")?;
     let p0_alt = PayloadId::of(RAW_PROFILE, b"chunk-0-equivocation")?;
@@ -142,9 +148,15 @@ fn spec_table_lifecycle_chunks_guards_and_completion() -> Result<(), Box<dyn std
     assert_eq!(lc.append_chunk(&c0)?, AppendOutcome::Appended);
     assert_eq!(lc.append_chunk(&c0)?, AppendOutcome::Duplicate);
 
-    let c0_conflict =
-        ChunkRecord::unsigned(sid, scope.clone(), 0, None, &p0_alt, "application/octet-stream")?
-            .sign(&key)?;
+    let c0_conflict = ChunkRecord::unsigned(
+        sid,
+        scope.clone(),
+        0,
+        None,
+        &p0_alt,
+        "application/octet-stream",
+    )?
+    .sign(&key)?;
     assert_eq!(
         lc.append_chunk(&c0_conflict),
         Err(StreamError::SequenceConflict { sequence: 0 })
@@ -154,25 +166,52 @@ fn spec_table_lifecycle_chunks_guards_and_completion() -> Result<(), Box<dyn std
     assert_eq!(lc.last_record_id(), Some(head0));
 
     // Scope mismatch, unauthorized signer, bad signature, sequence gap, chain break.
-    let bad_scope =
-        ChunkRecord::unsigned(sid, b"tenant:other".to_vec(), 1, Some(head0), &p1, "application/octet-stream")?
-            .sign(&key)?;
+    let bad_scope = ChunkRecord::unsigned(
+        sid,
+        b"tenant:other".to_vec(),
+        1,
+        Some(head0),
+        &p1,
+        "application/octet-stream",
+    )?
+    .sign(&key)?;
     assert_eq!(lc.append_chunk(&bad_scope), Err(StreamError::ScopeMismatch));
 
-    let unauth =
-        ChunkRecord::unsigned(sid, scope.clone(), 1, Some(head0), &p1, "application/octet-stream")?
-            .sign(&bad_key)?;
-    assert_eq!(lc.append_chunk(&unauth), Err(StreamError::UnauthorizedSigner));
+    let unauth = ChunkRecord::unsigned(
+        sid,
+        scope.clone(),
+        1,
+        Some(head0),
+        &p1,
+        "application/octet-stream",
+    )?
+    .sign(&bad_key)?;
+    assert_eq!(
+        lc.append_chunk(&unauth),
+        Err(StreamError::UnauthorizedSigner)
+    );
 
-    let mut bad_sig =
-        ChunkRecord::unsigned(sid, scope.clone(), 1, Some(head0), &p1, "application/octet-stream")?
-            .sign(&key)?;
+    let mut bad_sig = ChunkRecord::unsigned(
+        sid,
+        scope.clone(),
+        1,
+        Some(head0),
+        &p1,
+        "application/octet-stream",
+    )?
+    .sign(&key)?;
     bad_sig.signature[0] ^= 0xff;
     assert_eq!(lc.append_chunk(&bad_sig), Err(StreamError::BadSignature));
 
-    let gap =
-        ChunkRecord::unsigned(sid, scope.clone(), 2, Some(head0), &p1, "application/octet-stream")?
-            .sign(&key)?;
+    let gap = ChunkRecord::unsigned(
+        sid,
+        scope.clone(),
+        2,
+        Some(head0),
+        &p1,
+        "application/octet-stream",
+    )?
+    .sign(&key)?;
     assert_eq!(
         lc.append_chunk(&gap),
         Err(StreamError::SequenceGap {
@@ -217,13 +256,19 @@ fn spec_table_lifecycle_chunks_guards_and_completion() -> Result<(), Box<dyn std
         TerminalRecord::unsigned(TerminalKind::Completed, sid, Some(final_cid))?.sign(&key)?;
     lc.complete(done)?;
     assert_eq!(lc.state(), StreamState::Completed);
-    assert_eq!(lc.resolve(), Resolution::Completed { final_id: final_cid });
+    assert_eq!(
+        lc.resolve(),
+        Resolution::Completed {
+            final_id: final_cid
+        }
+    );
     assert_eq!(lc.pause(), Err(StreamError::Terminal));
     Ok(())
 }
 
 #[test]
-fn spec_table_lifecycle_abort_and_expire_terminal_paths() -> Result<(), Box<dyn std::error::Error>> {
+fn spec_table_lifecycle_abort_and_expire_terminal_paths() -> Result<(), Box<dyn std::error::Error>>
+{
     let key = creator_key();
     let ns = NamespaceId::new([0xcc; 32]);
     let scope = b"tenant:beta".to_vec();
