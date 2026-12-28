@@ -299,7 +299,9 @@ fn fenced_writer_post_reconcile_entries_are_ignored_while_successor_advances() {
         .unwrap();
     assert_eq!(replay.applied_entries.len(), 3);
     assert_eq!(replay.applied_entries[2].id, valid_w2.id);
-    assert!(replay.ignored_unauthorized >= 1);
+    // The fenced entry was rejected at ingest, so nothing unauthorized
+    // reaches replay (the fence moved from replay-time to ingest-time).
+    assert_eq!(replay.ignored_unauthorized, 0);
     assert!(matches!(
         replay.status,
         JournalStatus::Clean { head_seq: 3, .. }
