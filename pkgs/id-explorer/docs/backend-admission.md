@@ -118,8 +118,11 @@ the reply exceeds 32 KiB. History and aggregate reports exclude reply text.
 The command profile uses a distinct checkpoint codec to fence accidental
 upgrades from the simulation protocol.
 
-The [owned compiler smoke](roc-build-evidence.md) uses one isolated build
-for the backend and release checks. It compares two clients sharing a
+Run `node --experimental-transform-types test/roc-backend-smoke.mjs "$ROC"`
+in a fresh disposable [owned compiler environment](roc-build-evidence.md).
+The backend has its own effect-free isolated build. The separate client
+release proof can declare privileges and cannot grant server access.
+The server test compares two clients sharing a
 Checklist across a pressure pause, actor reconstruction and idle rejoin
 against uninterrupted execution of the same module. A second shard shares
 the pool and retains its own checkpoint. The example uses private test SQL
