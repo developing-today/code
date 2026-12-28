@@ -33,18 +33,18 @@ Every view is a projection for one viewer, picked with `as p1` to `as p5` or `as
 
 ## Commands
 
-| Command                | Effect                                       |
-| ---------------------- | -------------------------------------------- |
+| Command                | Effect                                                                                                                                                           |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `as p1..p5\|spectator` | Pick your seat before bidding (one pick per attempt; locked once bidding starts so CPU hands stay hidden; spectating and returning to your own seat are allowed) |
-| `seats <3-5>`          | Set the number of seats before the first bid |
-| `bid <0-hand size>`    | Bid on your turn during the bidding phase    |
-| `play <card>`          | Play a card on your turn                     |
-| `cpu`                  | CPU bids/plays the seat on turn (never your own seat, even while spectating), for solo play |
-| `hint`                 | Suggest your bid/card, on your turn, once per hand, +5 debt |
-| `next`                 | After the match: a win escalates (+1 seat to 5, then a 15-debt champion handicap), a loss eases (-1 seat to 3), both on a fresh salted deal |
-| `reset`                | Restart the setup on a fresh salted deal (never the peeked board); +25 debt mid-match |
-| `new <seed>`           | Start a new match with the same seats; +30 debt mid-match (seed-shopping is priced) |
-| `help`, `quit`         | Show the commands, or quit (mid-match quit is a forfeit: a recorded loss, +50 debt) |
+| `seats <3-5>`          | Set the number of seats before the first bid                                                                                                                     |
+| `bid <0-hand size>`    | Bid on your turn during the bidding phase                                                                                                                        |
+| `play <card>`          | Play a card on your turn                                                                                                                                         |
+| `cpu`                  | CPU bids/plays the seat on turn (never your own seat, even while spectating), for solo play                                                                      |
+| `hint`                 | Suggest your bid/card, on your turn, once per hand, +5 debt                                                                                                      |
+| `next`                 | After the match: a win escalates (+1 seat to 5, then a 15-debt champion handicap), a loss eases (-1 seat to 3), both on a fresh salted deal                      |
+| `reset`                | Restart the setup on a fresh salted deal (never the peeked board); +25 debt mid-match                                                                            |
+| `new <seed>`           | Start a new match with the same seats; +30 debt mid-match (seed-shopping is priced)                                                                              |
+| `help`, `quit`         | Show the commands, or quit (mid-match quit is a forfeit: a recorded loss, +50 debt)                                                                              |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
 

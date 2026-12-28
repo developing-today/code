@@ -18,3 +18,4 @@ serde_json = "1"
 [profile.release]
 opt-level = 3
 debug = false
+overflow-checks = true

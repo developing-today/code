@@ -1,0 +1,83 @@
+# Super Nintendo Entertainment System (SNES) homebrew cartridge machine declaration.
+#
+# Written in the provider declaration format family (format_version = 1).
+# Clean-room MIT WDC 65816 + LoROM + PPU emulator compiled from Zig 0.16.0 to
+# import-free wasm32-freestanding WebAssembly. Zero proprietary Nintendo ROM,
+# BIOS, CIC, or SPC700 bytes. Not an ID/Roc app execution platform
+# (roc_app_platform = false).
+
+format_version = 1
+kind = "cartridge-machine"
+roc_app_platform = false
+name = "snes"
+display_name = "Super Nintendo / SNES (Homebrew)"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+companions = []
+
+[compatibility]
+upstream_name = "Super Nintendo Entertainment System (SNES)"
+tier = "homebrew-subset"
+guest_format = "SNES LoROM homebrew cartridge (.sfc, .smc)"
+scope = "Clean-room Zig WASM WDC 65816 + LoROM + 256x224 BG1 PPU + Joypad1 homebrew subset (128 KiB WRAM, 64 KiB VRAM, 512 B BGR555 CGRAM, 32 KiB SRAM, optional 512-byte SMC header stripping, audio omitted). Not an ID/Roc app platform."
+
+[components.cpu]
+kind = "wdc65816"
+word_bits = 16
+address_bits = 24
+clock_hz = 3579545
+wram_bytes = 131072
+instruction_step = true
+bios = "none"
+
+[components.display]
+kind = "framebuffer"
+width = 256
+height = 224
+color_format = "bgr555"
+vram_bytes = 65536
+cgram_bytes = 512
+oam_bytes = 544
+frame_rate_hz = 60
+
+[components.cartridge]
+kind = "program"
+format = "snes-lorom"
+extensions = [".sfc", ".smc"]
+max_bytes = 1048576
+
+[components.storage]
+kind = "sram"
+bytes = 32768
+
+[components.input]
+kind = "gamepad"
+buttons = 12
+button_names = ["b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r"]
+active_low = false
+
+[components.audio]
+kind = "none"
+mode = "none"
+
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.gamepad",
+  "program.snes",
+  "step.instruction",
+]
+optional = [
+  "storage.sram",
+]
+
+[specializations]
+optional = ["storage.sram"]
+
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+cycles_per_frame = 59659
+iteration = "bounded-cycle-budget-per-frame"

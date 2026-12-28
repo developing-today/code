@@ -72,13 +72,26 @@ fn parse_wants_subscribe_deduplication_canonicalization_and_bounds() {
         assert!(wants.subscribe.contains(&Subscription::Players));
         assert!(wants.subscribe.contains(&Subscription::Tick(500)));
         assert!(wants.subscribe.contains(&Subscription::LocWatch(5_000)));
-        assert!(wants.subscribe.contains(&Subscription::Unknown("loc.watch:4999".to_owned())));
-        assert!(wants.subscribe.contains(&Subscription::Unknown("time.tick:0".to_owned())));
-        assert!(wants.subscribe.contains(&Subscription::Unknown("custom.unknown".to_owned())));
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("loc.watch:4999".to_owned()))
+        );
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("time.tick:0".to_owned()))
+        );
+        assert!(
+            wants
+                .subscribe
+                .contains(&Subscription::Unknown("custom.unknown".to_owned()))
+        );
         assert_eq!(wants.subscribe.len(), 6);
     }
 
-    let five_ticks = r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
+    let five_ticks =
+        r#"{"subscribe":["time.tick:1","time.tick:2","time.tick:3","time.tick:4","time.tick:5"]}"#;
     assert!(parse_wants(five_ticks).is_err());
 
     let five_watches = r#"{"subscribe":["loc.watch:5000","loc.watch:6000","loc.watch:7000","loc.watch:8000","loc.watch:9000"]}"#;
@@ -136,8 +149,7 @@ fn parse_wants_requests_order_id_cap_and_args_rules() {
     }
 
     let big_val = "x".repeat(MAX_ARGS_BYTES);
-    let over_args_doc = format!(
-        r#"{{"requests":[{{"id":"big","cap":"kv.set","args":{{"v":"{big_val}"}}}}]}}"#
-    );
+    let over_args_doc =
+        format!(r#"{{"requests":[{{"id":"big","cap":"kv.set","args":{{"v":"{big_val}"}}}}]}}"#);
     assert!(parse_wants(&over_args_doc).is_err());
 }

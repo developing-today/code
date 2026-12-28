@@ -2,7 +2,7 @@
 // SQLite catalog operations and signing run on the trusted side of the
 // Playwright bridge. No HTTP route or guest capability is installed.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { forkSelection } from "../src/fork-selection.mjs";
@@ -105,7 +105,10 @@ async function fixture(storage) {
   let documents;
   if (process.env.ID_GRAPH_DOCUMENT_FORK === "1") {
     const { documentFork } = await import("../../id/web/dist/graph-fork-fixture.mjs");
-    documents = documentFork(alice);
+    const input = process.env.ID_GRAPH_DOCUMENT_INPUT;
+    documents = documentFork(alice, input ? JSON.parse(await readFile(input, "utf8")) : undefined);
+    documents.authority = { home, actor: alice, ...roots.get(alice),
+      signer: keys.get(alice).publicKey, classification: "private" };
     trust.documentMerge = documents.documentMerge;
     const { base, left, right } = documents;
     originals.set(base.id, { ...base, proof: id(21) });
@@ -320,6 +323,10 @@ try {
     assert.deepEqual(saved.parents, [left.id, right.id]);
     const pm = JSON.parse(new TextDecoder().decode(saved.object.bytes));
     assert.equal(pm.content[0].content[0].text, "a blue cat!");
+    if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
+      await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
+        JSON.stringify({ record, authority: f.documents.authority }), { flag: "wx", mode: 0o600 });
+    }
     f.documents.revoke();
     await assert.rejects(f.forks.preview({ base: base.id, left: left.id, right: right.id }, alice));
     console.log("PASS signed private document fork, explicit step choice and independent edit");

@@ -1,0 +1,55 @@
+name: Verify OpenCode recovery on private Drive (bounded pilot)
+
+on:
+  workflow_dispatch:
+    inputs:
+      small_limit_mib:
+        description: Maximum small database bytes in MiB (1-64; never the primary database)
+        default: "32"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: opencode-drive-recovery
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    if: github.repository == 'developing-today/code' && github.ref == 'refs/heads/main'
+    environment: opencode-drive-recovery
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Prepare pinned verification tools without credentials
+        run: |
+          source="github:NixOS/nixpkgs/6510408d147d8c5e6d76043e899e9251756f6a75"
+          nix shell "$source#bws" "$source#rclone" "$source#restic" --command sh -c '
+            mkdir -p "$RUNNER_TEMP/opencode-recovery-tools"
+            for command in bws rclone restic; do
+              ln -s "$(command -v "$command")" "$RUNNER_TEMP/opencode-recovery-tools/$command"
+            done
+          '
+      - name: Run bounded, read-only pilot (never uploads an artifact)
+        env:
+          OPENCODE_RECOVERY_ENABLED: ${{ vars.OPENCODE_RECOVERY_ENABLED }}
+          OPENCODE_RECOVERY_DRIVE_FOLDER_ID: ${{ vars.OPENCODE_RECOVERY_DRIVE_FOLDER_ID }}
+          OPENCODE_RECOVERY_DRIVE_OWNER_ID: ${{ vars.OPENCODE_RECOVERY_DRIVE_OWNER_ID }}
+          OPENCODE_RECOVERY_BWS_SECRET_ID: ${{ vars.OPENCODE_RECOVERY_BWS_SECRET_ID }}
+          OPENCODE_RECOVERY_SMALL_LIMIT_MIB: ${{ inputs.small_limit_mib }}
+          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
+          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
+          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+          BWS_ACCESS_TOKEN: ${{ secrets.BWS_ACCESS_TOKEN }}
+        run: |
+          if [[ "$OPENCODE_RECOVERY_ENABLED" != "true" ]]; then
+            echo "OpenCode recovery pilot is not enabled in the protected environment."
+            exit 1
+          fi
+          PATH="$RUNNER_TEMP/opencode-recovery-tools:$PATH" python3 -I infra/opencode-drive-recovery/verify.py

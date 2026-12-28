@@ -20,17 +20,17 @@ A refused command changes nothing, consumes nothing, and says why, for example `
 
 ## Commands
 
-| Command                    | Effect                                                                 |
-| -------------------------- | ---------------------------------------------------------------------- |
-| `move <from> <to> [count]` | Move cards between piles 1 to 10; `m` is short for `move`              |
-| `deal`                     | Deal one card from the stock onto every pile (`d`)                     |
-| `hint`                     | Name a useful move, or say to deal or concede; 10 points, 5 per game   |
-| `undo`                     | Take back the last move or deal; 5 points, 3 per game (`u`)            |
-| `concede`                  | Lose the game (`resign`)                                               |
-| `next`                     | After a win or a loss: the next seed, suits escalated or eased         |
-| `new [seed] [suits]`       | Start a new game with 1, 2 or 4 suits, or the next seed                |
-| `restart`                  | Deal the same seed and suits again                                     |
-| `help`, `quit`             | Show the commands, or end the session                                  |
+| Command                    | Effect                                                               |
+| -------------------------- | -------------------------------------------------------------------- |
+| `move <from> <to> [count]` | Move cards between piles 1 to 10; `m` is short for `move`            |
+| `deal`                     | Deal one card from the stock onto every pile (`d`)                   |
+| `hint`                     | Name a useful move, or say to deal or concede; 10 points, 5 per game |
+| `undo`                     | Take back the last move or deal; 5 points, 3 per game (`u`)          |
+| `concede`                  | Lose the game (`resign`)                                             |
+| `next`                     | After a win or a loss: the next seed, suits escalated or eased       |
+| `new [seed] [suits]`       | Start a new game with 1, 2 or 4 suits, or the next seed              |
+| `restart`                  | Deal the same seed and suits again                                   |
+| `help`, `quit`             | Show the commands, or end the session                                |
 
 With no count, a move onto a card carries the part of the run that fits it, and a move onto an empty pile carries the whole run. Give a count, as in `move 2 5 4`, to move part of a run onto an empty pile.
 
@@ -63,3 +63,12 @@ bash apps/spider-solitaire/stdio/build.sh
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/spider-solitaire-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (19 `expect` checks via `roc test pkgs/id/apps/spider-solitaire/core/main.roc`), covering a win and a loss played to completion, hint and undo caps and costs, canonical and refused input, the Buttons row, and legacy and forged snapshot restores.
+
+## Host ABI & Platform Contract
+
+This app binds to the three canonical Roc host platforms via thin entrypoints:
+
+- **Native world host (`program/main.roc` -> `App.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Browser WASM host (`web/main.roc` -> `App.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/spider-solitaire-web.wasm` for route `/spider-solitaire` (`[interfaces.web] mode = "adapter"`).
+- **Stdio host (`stdio/main.roc` -> `App.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants`:** `core/App.roc` (line 122) returns `wants = |_model| "{}"`, matching `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`).

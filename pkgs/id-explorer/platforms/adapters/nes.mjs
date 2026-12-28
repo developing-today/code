@@ -2210,6 +2210,103 @@ export function createNesAdapter(options = {}) {
       }
     },
     getRomInfo: () => romInfo,
+    getDebugState() {
+      if (!loaded || !core) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: NES_FB_BYTES,
+          regions: [],
+        };
+      }
+      const ex = core.exports;
+      try {
+        const pc = ex.nes_get_pc() >>> 0;
+        const sp = ex.nes_get_sp() >>> 0;
+        const p = ex.nes_get_p() >>> 0;
+        const memSize =
+          core.memory && core.memory.buffer && !core.memory.buffer.detached
+            ? core.memory.buffer.byteLength
+            : 0;
+        return {
+          pc,
+          sp,
+          registers: {
+            A: ex.nes_get_a() >>> 0,
+            X: ex.nes_get_x() >>> 0,
+            Y: ex.nes_get_y() >>> 0,
+            SP: sp,
+            P: p,
+            scanline: ex.nes_get_scanline() >>> 0,
+            mapper: ex.nes_get_mapper() >>> 0,
+          },
+          flags: {
+            N: (p >> 7) & 1,
+            V: (p >> 6) & 1,
+            B: (p >> 4) & 1,
+            D: (p >> 3) & 1,
+            I: (p >> 2) & 1,
+            Z: (p >> 1) & 1,
+            C: p & 1,
+            halted: (ex.nes_get_halted() >>> 0) !== 0,
+          },
+          cycleCount: ex.nes_get_cycles() >>> 0,
+          frameCount: ex.nes_get_frame_count() >>> 0,
+          memorySize: memSize,
+          vramSize: NES_FB_BYTES,
+          regions: [
+            { name: "rom", offset: ex.nes_get_rom_ptr() >>> 0, size: ex.nes_get_rom_cap() >>> 0 },
+            { name: "sram", offset: ex.nes_get_sram_ptr() >>> 0, size: ex.nes_get_sram_len() >>> 0 },
+            { name: "framebuffer", offset: ex.nes_get_fb_ptr() >>> 0, size: ex.nes_get_fb_len() >>> 0 },
+            { name: "state_buf", offset: ex.nes_get_state_ptr() >>> 0, size: ex.nes_get_state_len() >>> 0 },
+          ],
+        };
+      } catch {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: { halted: true },
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: NES_FB_BYTES,
+          regions: [],
+        };
+      }
+    },
+    readMemory(offset, length) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return new NativeUint8Array(0);
+      }
+      const totalSize = core.memory.buffer.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new NativeUint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new NativeUint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      try {
+        return new NativeUint8Array(core.memory.buffer).slice(start, end);
+      } catch {
+        return new NativeUint8Array(0);
+      }
+    },
+    getVramSnapshot() {
+      return {
+        width: NES_WIDTH,
+        height: NES_HEIGHT,
+        pixels: loaded ? new NativeUint8Array(rgbaOut) : new NativeUint8Array(0),
+      };
+    },
   });
 }
 

@@ -33,6 +33,11 @@ export const ALL_20_SYSTEMS = Object.freeze([
   "gb",
   "gbc",
   "gba",
+  "dos",
+  "snes",
+  "genesis",
+  "psx",
+  "n64",
 ]);
 
 export const CHIP8_FAMILY_SYSTEMS = Object.freeze(["chip8", "superchip", "xochip"]);

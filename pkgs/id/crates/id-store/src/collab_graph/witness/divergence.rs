@@ -64,7 +64,10 @@ pub struct Divergence {
 
 fn walk(
     rows: &impl ReadableTable<&'static str, &'static [u8]>,
-    doc: &str, d: &Descriptor, tip: &str, dag: &mut Dag,
+    doc: &str,
+    d: &Descriptor,
+    tip: &str,
+    dag: &mut Dag,
 ) -> Result<BTreeSet<String>> {
     let mut pending = vec![tip.to_owned()];
     let mut path = BTreeSet::new();
@@ -103,10 +106,39 @@ impl Budget {
     // Recheck each signed interval, including history leading up to the
     // common base. Never consume a later, unpinned suffix of the session.
     fn span(
-        &mut self, rows: &impl ReadableTable<&'static str, &'static [u8]>,
-        dag: &Dag, child: &Snapshot, signer: &str, authorized: &mut impl FnMut(&Batch) -> bool,
+        &mut self,
+        rows: &impl ReadableTable<&'static str, &'static [u8]>,
+        dag: &Dag,
+        child: &Snapshot,
+        signer: &str,
+        authorized: &mut impl FnMut(&Batch) -> bool,
     ) -> Result<Vec<(MergeBatch, u64)>> {
-        let Some(end) = &child.through else { return Ok(Vec::new()) };
+        let Some(end) = &child.through else {
+            return Ok(Vec::new());
+        };
+        if let Some(proof) = super::exchange::received(rows, child)? {
+            let mut result = Vec::new();
+            for (b, signed) in proof.operations {
+                self.batches = self.batches.checked_sub(1).context("merge history count")?;
+                self.bytes = self
+                    .bytes
+                    .checked_sub(signed.header.len() + signed.frame.len())
+                    .context("merge history bytes")?;
+                ensure!(
+                    b.author == signer && authorized(&b),
+                    "unauthorized proof batch"
+                );
+                result.push((
+                    MergeBatch {
+                        operation: b.operation,
+                        base_version: b.base_version,
+                        frame: signed.frame,
+                    },
+                    b.steps,
+                ));
+            }
+            return Ok(result);
+        }
         let session = author::verify_through(rows, &child.doc, end, &child.classification)?;
         let [parent] = child.parents.as_slice() else {
             anyhow::bail!("ambiguous session checkpoint parent");
@@ -114,34 +146,60 @@ impl Budget {
         let (start, mut previous, mut version) = if session.initial_head == *parent {
             (0, None, session.initial_version)
         } else {
-            let prior = dag[parent].through.as_ref().context("missing parent frontier")?;
-            ensure!(prior.session == end.session && prior.sequence < end.sequence,
-                "wrong parent frontier");
-            (prior.sequence + 1, Some(prior.operation.clone()), prior.version)
+            let prior = dag[parent]
+                .through
+                .as_ref()
+                .context("missing parent frontier")?;
+            ensure!(
+                prior.session == end.session && prior.sequence < end.sequence,
+                "wrong parent frontier"
+            );
+            (
+                prior.sequence + 1,
+                Some(prior.operation.clone()),
+                prior.version,
+            )
         };
         let mut result = Vec::new();
         for sequence in start..=end.sequence {
             self.batches = self.batches.checked_sub(1).context("merge history count")?;
             let (b, signed) = author::read(rows, &session, &child.classification, sequence)?;
-            self.bytes = self.bytes.checked_sub(signed.header.len() + signed.frame.len())
+            self.bytes = self
+                .bytes
+                .checked_sub(signed.header.len() + signed.frame.len())
                 .context("merge history bytes")?;
-            ensure!(b.author == signer && b.previous_batch == previous && b.base_version == version
-                && authorized(&b), "unauthorized or discontinuous merge batch");
+            ensure!(
+                b.author == signer
+                    && b.previous_batch == previous
+                    && b.base_version == version
+                    && authorized(&b),
+                "unauthorized or discontinuous merge batch"
+            );
             previous = Some(b.operation.clone());
             version = b.base_version + b.steps;
-            result.push((MergeBatch {
-                operation: b.operation, base_version: b.base_version, frame: signed.frame,
-            }, b.steps));
+            result.push((
+                MergeBatch {
+                    operation: b.operation,
+                    base_version: b.base_version,
+                    frame: signed.frame,
+                },
+                b.steps,
+            ));
         }
-        ensure!(previous.as_ref() == Some(&end.operation) && version == end.version,
-            "merge frontier mismatch");
+        ensure!(
+            previous.as_ref() == Some(&end.operation) && version == end.version,
+            "merge frontier mismatch"
+        );
         Ok(result)
     }
 }
 
 fn branch(
-    dag: &Dag, spans: &mut BTreeMap<String, Vec<(MergeBatch, u64)>>,
-    base: &str, tip: MergeTip, seen: &mut BTreeSet<String>,
+    dag: &Dag,
+    spans: &mut BTreeMap<String, Vec<(MergeBatch, u64)>>,
+    base: &str,
+    tip: MergeTip,
+    seen: &mut BTreeSet<String>,
 ) -> Result<MergeBranch> {
     let mut at = tip.head.as_str();
     let mut path = Vec::new();
@@ -159,8 +217,14 @@ fn branch(
         for (item, n) in span {
             count += n;
             bytes += item.frame.len();
-            ensure!(batches.len() < 128 && count <= 1000 && bytes <= MAX_BYTES, "editor path budget");
-            ensure!(seen.insert(item.operation.clone()), "repeated branch operation");
+            ensure!(
+                batches.len() < 128 && count <= 1000 && bytes <= MAX_BYTES,
+                "editor path budget"
+            );
+            ensure!(
+                seen.insert(item.operation.clone()),
+                "repeated branch operation"
+            );
             batches.push(item);
         }
     }
@@ -172,8 +236,13 @@ impl DocumentLog {
     /// database view. The host supplies the namespace owner, trusted editor
     /// build and historical grants independently of the imported records.
     pub fn verified_divergence(
-        &self, doc: &str, parents: [&str; 2], owner: [u8; 32], ceiling: &str,
-        build: &str, mut authorized: impl FnMut(&Batch) -> bool,
+        &self,
+        doc: &str,
+        parents: [&str; 2],
+        owner: [u8; 32],
+        ceiling: &str,
+        build: &str,
+        mut authorized: impl FnMut(&Batch) -> bool,
     ) -> Result<Divergence> {
         let tx = self.db.begin_read()?;
         let rows = tx.open_table(RECORDS)?;
@@ -182,12 +251,18 @@ impl DocumentLog {
         let mut dag = Dag::new();
         let left = walk(&rows, doc, &d, parents[0], &mut dag)?;
         let right = walk(&rows, doc, &d, parents[1], &mut dag)?;
-        ensure!(!left.contains(parents[1]) && !right.contains(parents[0]), "expected divergent pins");
+        ensure!(
+            !left.contains(parents[1]) && !right.contains(parents[0]),
+            "expected divergent pins"
+        );
 
         let mut seed = NoteCheckpoints::new();
         let mut history = Vec::new();
         let mut spans = BTreeMap::new();
-        let mut budget = Budget { batches: 512, bytes: 4 * MAX_BYTES };
+        let mut budget = Budget {
+            batches: 512,
+            bytes: 4 * MAX_BYTES,
+        };
         let signer = hex::encode(owner);
         for s in dag.values() {
             let event = admitted(&rows, &d, s, owner)?;
@@ -200,12 +275,18 @@ impl DocumentLog {
         }
         let notes = NoteCheckpoints::from_events_with_policies(history, seed.policies()?)?;
         let origin = hash(&d.origin)?;
-        ensure!(notes.recorded_access(origin) == Some((owner, scoped()))
-            && notes.may_read(origin, owner, &GroupRoles::none())
-            && notes.heads(origin)?.len() == 2, "unauthorized or invalid fork");
+        ensure!(
+            notes.recorded_access(origin) == Some((owner, scoped()))
+                && notes.may_read(origin, owner, &GroupRoles::none())
+                && notes.heads(origin)?.len() == 2,
+            "unauthorized or invalid fork"
+        );
 
         let load = |head: &str| -> Result<MergeTip> {
-            ensure!(dag[head].bytes <= MAX_BYTES as u64, "editor snapshot budget");
+            ensure!(
+                dag[head].bytes <= MAX_BYTES as u64,
+                "editor snapshot budget"
+            );
             let (s, bytes) = self.read_snapshot(&tx, doc, Some(head), ceiling)?;
             let pm = serde_json::from_slice(&bytes)?;
             ensure!(snapshot_bytes(&pm)? == bytes, "noncanonical merge snapshot");
@@ -214,7 +295,9 @@ impl DocumentLog {
         let base = common(&dag, &left, &right)?;
         let mut seen = BTreeSet::new();
         Ok(Divergence {
-            doc: doc.into(), mode: d.mode, base: load(&base)?,
+            doc: doc.into(),
+            mode: d.mode,
+            base: load(&base)?,
             left: branch(&dag, &mut spans, &base, load(parents[0])?, &mut seen)?,
             right: branch(&dag, &mut spans, &base, load(parents[1])?, &mut seen)?,
         })

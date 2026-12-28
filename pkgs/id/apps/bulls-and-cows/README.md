@@ -8,7 +8,7 @@ Each guess is scored with **bulls** (right digit, right position, marked `X`) an
 
 | Tier      | Digits | Max Guesses     | Par             | Hints | Base Score (unique / repeats) |
 | --------- | ------ | --------------- | --------------- | ----- | ----------------------------- |
-| `classic` | 4      | 9 (+1 repeats) | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
+| `classic` | 4      | 9 (+1 repeats)  | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
 | `hard`    | 5      | 11 (+1 repeats) | 8 (+1 repeats)  | 3     | 1500 / 1750                   |
 | `master`  | 6      | 13 (+1 repeats) | 10 (+1 repeats) | 4     | 2200 / 2500                   |
 

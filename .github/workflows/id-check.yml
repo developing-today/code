@@ -3,60 +3,29 @@
 # Triggers are the nightly schedule and manual dispatch only (owner
 # rulings 2026-11-13 and 2026-11-16 in .github/ci-policy.md: no push or
 # pull_request triggers). Every run executes the guard, the native arm64
-# snapshot determinism test (scheduled runs), the no-world build and the
-# full pkgs/id flake check. The per-check push matrix and its "nix flake
-# check" aggregator were removed in #21335: they were gated on push
-# events this workflow no longer receives, so they never ran.
-# The full nix flake check covers all sandboxed CI checks:
-#   - Rust: fmt, clippy, cargo-check, unit tests, integration tests, doc
-#   - Web: biome fmt, biome lint, bun unit tests, TypeScript typecheck
-#   - Build: debug + release (web variant with embedded assets)
-#   - NixOS VM: serve integration tests, E2E browser tests (require KVM)
+# snapshot determinism test (scheduled runs), the no-world build, a fast
+# preflight (source snapshot, bun2nix, cargo verify-project), and a
+# parallel check execution over all 47 checks in
+# .github/scripts/id-pr-checks.txt (including build and release):
+#   - lint-and-static: 15 fast non-Cargo/static/eval checks batched in 1 job
+#   - check-matrix: 29 checks (28 remaining + 1 deduplicated crash-gate-sampled
+#     run covering crash-gate-{sampled,sweep,control,ingest}, which all alias
+#     identical crashGateSuite in pkgs/id/flake.nix:962-966)
 #
-# All checks run in the nix sandbox — no ambient tool installation needed.
-# See pkgs/id/flake.nix checks section for the full list.
+# Monolithic `nix flake check ./pkgs/id/` took 5-6+ hours serially on a
+# single runner (max-jobs = 1) and timed out or failed nightly. Splitting
+# it into grouped/parallel jobs keeps every individual check covered with
+# bounded per-job wall time and magic-nix-cache sharing across runs.
 #
-# Shape (2026-10, #292): this gate used to run the FULL flake check on every
-# PR and averaged ~116 minutes — most of it the Playwright browser E2E and
-# NixOS VM checks. Those now live in id-e2e-nightly.yml (nightly + manual).
-# This workflow builds the fast checks explicitly: unit + integration tests,
-# lint, format and type checks. The nix store is cached between runs
-# (magic-nix-cache) so unchanged derivations are not rebuilt from cold.
+# The 7 heavy checks excluded from id-pr-checks.txt (test-e2e,
+# planted-bug-check, nixos-serve, nixos-world-host, nixos-e2e,
+# nixos-playwright-e2e, nixos-integration) run as a parallel matrix in
+# id-e2e-nightly.yml. The guard job verifies none of those non-aggregate
+# exclusions silently drop out of id-e2e-nightly.yml.
 #
-# Shape (2026-10, #869): the fast checks used to run as ONE job building all
-# 22 derivations serially — ~51 minutes when it passed, and cancelled at the
-# 60-minute job cap roughly as often. They now run as a matrix: one parallel
-# job per check from .github/scripts/id-pr-checks.txt, so wall time is the
-# slowest single check plus setup, not the sum. A lightweight guard job runs
-# the flake-drift guard once and emits the matrix; the `check` job below
-# aggregates the matrix result and keeps the historical required status
-# name "nix flake check". (Both the matrix and the aggregator were
-# removed in #21335; see the top of this header.) The integration suite
-# itself is sharded too: the old `test`/`test-web` checks each re-ran
-# the whole cargo suite in one derivation (~25 minutes);
-# test-shard-0/1/2/3 split its targets
-# four ways (see the justfile's test-shard-sandbox) and, with test-unit
-# and the web checks, cover the same tests by composition.
-#
-# Shape (2026-10, #551): crash-gate was the slowest single PR check
-# (~15 min) because it ran every heavy crash sweep serially in one
-# derivation. It is now split by test-name filter into four parallel
-# checks (crash-gate-sampled/-sweep/-control/-ingest in
-# id-pr-checks.txt); the aggregate still runs nightly via the full
-# flake check.
-#
-# Shape (2026-11, #12658): the full tier's job timeout was 90 minutes
-# while the full flake check itself measures ~4h43m of step time
-# (id e2e nightly scheduled run 45038327413, 2026-11-22) — so every
-# scheduled run was killed by the job timeout at ~90 minutes and
-# concluded `cancelled` with no verdict, five days running. The job
-# timeout is now 360 (the GitHub-hosted maximum) and the check step
-# carries its own 330-minute timeout, so an overrun concludes as a
-# named failure instead of a silent cancellation; the step also runs
-# under a watchdog heartbeat with the log tee'd to an artifact, the
-# same shape as id-e2e-nightly.yml (#1372). Scheduled runs are keyed
-# by run_id in the concurrency group below, so nothing can cancel the
-# nightly backstop's verdict.
+# The `full-flake-check` job ID is kept as a lightweight aggregator so
+# downstream checks/tests (e.g. id-smoke-check.test.sh) continue to see
+# the same workflow name and job ID.
 
 name: id
 
@@ -92,6 +61,9 @@ jobs:
     name: "basic: guard PR check list"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      checks: ${{ steps.emit-matrix.outputs.checks }}
+      matrix_checks: ${{ steps.emit-matrix.outputs.matrix_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -142,6 +114,7 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
+            fallback = true
 
       # The basic check list is enumerated, so guard it against the flake (#300):
       # a new flake check that is neither listed nor excluded fails here
@@ -155,6 +128,33 @@ jobs:
       - name: Guard basic check list against flake drift
         run: .github/scripts/check-id-pr-checks.sh
 
+      # Every non-aggregate exclusion in check-id-pr-checks.sh must appear
+      # in id-e2e-nightly.yml's default heavy-check list so nothing drops
+      # out of CI silently when monolithic `nix flake check` is gone.
+      - name: Guard heavy check coverage in id-e2e-nightly.yml
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          aggregates = {"default", "test", "test-web", "test-int", "crash-gate"}
+          guard_src = Path(".github/scripts/check-id-pr-checks.sh").read_text()
+          m = re.search(r"excluded=\((.*?)\)", guard_src, re.S)
+          if not m:
+              raise SystemExit("could not parse excluded=(...) in check-id-pr-checks.sh")
+          excluded = [
+              line.strip()
+              for line in m.group(1).splitlines()
+              if line.strip() and not line.strip().startswith("#")
+          ]
+          heavy_expected = sorted(name for name in excluded if name not in aggregates)
+          nightly_src = Path(".github/workflows/id-e2e-nightly.yml").read_text()
+          missing = [name for name in heavy_expected if f'"{name}"' not in nightly_src]
+          if missing:
+              raise SystemExit(f"heavy check(s) missing from id-e2e-nightly.yml: {missing}")
+          print(f"Heavy check coverage OK ({len(heavy_expected)} checks): {', '.join(heavy_expected)}")
+          PY
+
       # The crash-gate composition asserted in check-id-pr-checks.sh is
       # itself checked (#1635): an #[ignore]d crash test matching none
       # of the PR split filters fails here by name.
@@ -165,9 +165,61 @@ jobs:
         run: .github/scripts/check-crash-gate-coverage.test.sh
 
       - name: Print the basic check list
+        id: emit-matrix
         run: |
           checks=$(bash .github/scripts/id-pr-checks-matrix.sh)
           echo "Basic checks: $checks"
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+          matrix_checks="$(
+            CHECKS_JSON="$checks" python3 - <<'PY'
+          import json
+          import os
+
+          all_checks = json.loads(os.environ["CHECKS_JSON"])
+          # Batched in the single `lint-and-static` job below (saves 14x
+          # checkout + Nix install + magic-nix-cache overhead and reduces
+          # concurrent GHA Cache API writes).
+          lint_and_static = {
+              "cargo-fmt-check",
+              "rustfmt-check",
+              "web-fmt-check",
+              "prettier-check",
+              "biome-check",
+              "shellcheck-check",
+              "shfmt-check",
+              "statix-check",
+              "taplo-check",
+              "justfmt-check",
+              "prod-lines-check",
+              "just-recipes-drift",
+              "build-sh-test",
+              "just-recipes-alias-admission",
+              "signed-world-services-contract",
+          }
+          # crash-gate-{sampled,sweep,control,ingest} all alias the exact same
+          # crashGateSuite derivation in pkgs/id/flake.nix:962-966. All 4 stay
+          # listed in .github/scripts/id-pr-checks.txt so check-id-pr-checks.sh
+          # passes; we run crash-gate-sampled once and drop the 3 duplicates.
+          crash_gate_dups = {
+              "crash-gate-sweep",
+              "crash-gate-control",
+              "crash-gate-ingest",
+          }
+          excluded_from_matrix = lint_and_static | crash_gate_dups
+          remaining = [c for c in all_checks if c not in excluded_from_matrix]
+          missing_lint = sorted(lint_and_static - set(all_checks))
+          missing_dups = sorted(crash_gate_dups - set(all_checks))
+          if missing_lint or missing_dups:
+              raise SystemExit(
+                  f"guard drift: missing lint={missing_lint} dups={missing_dups}"
+              )
+          if "crash-gate-sampled" not in remaining:
+              raise SystemExit("crash-gate-sampled missing from check-matrix")
+          print(json.dumps(remaining))
+          PY
+          )"
+          echo "Matrix checks: $matrix_checks"
+          echo "matrix_checks=$matrix_checks" >> "$GITHUB_OUTPUT"
 
   # Replay the same checked-in WASM session natively on ARM64. This is a
   # focused test, not a cross-compiled build: the fixture's per-event snapshot
@@ -187,6 +239,13 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
+            fallback = true
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
 
       # Select the workspace default members, not `-p id` (#3923). The
       # #3447 crate split moved test targets into id-core, and `-p id`
@@ -205,7 +264,7 @@ jobs:
   # matrix: keep a direct no-world build in the basic tier.
   no-world:
     name: "basic: id builds without world feature"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -225,17 +284,12 @@ jobs:
       - name: Check id without default/world features
         run: nix develop ./pkgs/id --command cargo check --locked -p id --manifest-path pkgs/id/Cargo.toml --no-default-features
 
-  # Full tier (Phase 2, #1781): run the complete pkgs/id flake check on
-  # schedule and manual dispatch. It includes every check in
-  # id-pr-checks.txt plus the heavy checks excluded from it;
-  # id-e2e-nightly.yml remains an independent nightly backstop. Timeouts sized in #12658: the check
-  # step measured ~4h43m on the sibling nightly (run 45038327413), so
-  # the job allows 360 and the step 330 (see the step comment below).
-  full-flake-check:
-    name: "full (main tier): nix flake check"
+  # Fast preflight checks run once before fanning out the parallel check matrix.
+  preflight:
+    name: "basic: source snapshot, bun2nix & cargo manifest"
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Source-snapshot integrity guard (#1569): manifest the pkgs/id tree at
@@ -251,64 +305,11 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
-            # #20442: the full check lost the runner ("received a shutdown
-            # signal") while several Rust workspace derivations compiled
-            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). The
-            # 2026-12-24 main runs still hit ENOSPC in concurrent Cargo
-            # derivations even after store auto-GC (#29822). Serialize Nix
-            # builds but keep four build cores so one derivation can use the
-            # same aggregate CPU budget without overlapping large /build trees.
-            max-jobs = 1
-            cores = 4
-            # #29822: the full check still dies ENOSPC (runs
-            # 51497557289, 51619207337: ld exit 135, runner diag log
-            # "No space left on device") even after the reclaim and
-            # swap below — watchdog disk avail swung 71G -> 3.5G
-            # inside one run as parallel Rust derivations filled
-            # their build dirs, then recovered when they finished.
-            # Auto-GC during the build: when free space drops under
-            # 24 GiB, collect unreferenced store paths back up to
-            # 48 GiB instead of letting the peak hit zero. Outputs
-            # and derivations of finished checks are not kept as GC
-            # roots, so there is something to collect.
-            min-free = 25769803776
-            max-free = 51539607552
-            keep-outputs = false
-            keep-derivations = false
-      # #20442: drop preinstalled toolchains this job never uses (the
-      # same reclaim as id-e2e-nightly.yml, ~20-30 GB) so the swap file
-      # below and the full check's store do not run the disk short; this
-      # job had no reclaim and only 50 GB free five minutes in.
-      - name: Reclaim disk space (unused preinstalled toolchains)
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo docker image prune --all --force || true
-          df -h /
-      # #20442: extra swap so a memory peak during the full check slows
-      # the build instead of taking the runner down.
-      - name: Add swap
-        run: |
-          sudo fallocate -l 16G /swapfile-id
-          sudo chmod 600 /swapfile-id
-          sudo mkswap /swapfile-id
-          sudo swapon /swapfile-id
-          free -m
-          swapon --show
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
         continue-on-error: true
         with:
-          # FlakeHub Cache off (#2120): no id-token is granted and the
-          # developing-today org is not registered, so the action's
-          # opportunistic FlakeHub enable hard-failed jobs on an auth
-          # error. The GitHub Actions cache is the cache.
           use-flakehub: false
           use-gha-cache: true
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
       - name: Verify build source copy against checkout snapshot
         run: |
           # shallow=1 (#1569 round 3): actions/checkout is shallow and
@@ -358,62 +359,131 @@ jobs:
               raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
           '
 
-      # Watchdog + log capture (#12658, mirroring id-e2e-nightly.yml's
-      # #1372 shape): heartbeat every 5 minutes naming the phase,
-      # output tee'd to flake-check.log (uploaded below even when the
-      # job is cancelled), step timeout 350 < job timeout 360 so the
-      # always() upload still has time to run and an overrun concludes as a named
-      # failure of this step, not a silent job cancellation.
-      - name: Run full nix flake check
-        timeout-minutes: 350
+  # Batch the 15 fast non-Cargo/static/eval checks into one runner so they
+  # share a single checkout, Determinate Nix install, and magic-nix-cache
+  # session instead of paying 4x-8x overhead and hammering the GHA cache API.
+  # All 15 remain listed in .github/scripts/id-pr-checks.txt so
+  # check-id-pr-checks.sh still enforces 1:1 flake coverage.
+  lint-and-static:
+    name: "lint & static checks (15 batched)"
+    needs: [guard, preflight]
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            accept-flake-config = true
+            fallback = true
+            max-jobs = 4
+            cores = 0
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+      - name: Run batched lint and static flake checks
         run: |
           set -uo pipefail
-          set +e
-          PHASE_FILE="$RUNNER_TEMP/id-check-phase"
-          echo "full flake check" > "$PHASE_FILE"
-          # setsid + process-group kill: a plain kill of the loop would
-          # orphan its current `sleep`, which inherits the step's stdout
-          # pipe and can hold the step open until the sleep expires.
-          # #29822: sample disk every 60s (not 300s) and track the
-          # minimum avail seen, warning once under the 24 GiB nix
-          # min-free floor — the ENOSPC swing 71G -> 3.5G happened
-          # inside one 5-minute heartbeat, so the peak was invisible
-          # until ld died. Heartbeat line still prints every sample.
-          setsid bash -c '
-            min_avail_kb=""
-            warned=0
-            while true; do
-              sleep 60
-              avail_kb=$(df -k --output=avail / | tail -n 1 | xargs)
-              case "$avail_kb" in (*[!0-9]*|"") avail_kb="";; esac
-              if [ -n "$avail_kb" ]; then
-                if [ -z "$min_avail_kb" ] || [ "$avail_kb" -lt "$min_avail_kb" ]; then
-                  min_avail_kb=$avail_kb
-                fi
-                if [ "$avail_kb" -lt 25165824 ] && [ "$warned" -eq 0 ]; then
-                  warned=1
-                  echo "::warning::id-check-watchdog: disk avail ${avail_kb} KiB below the 24 GiB nix min-free floor (#29822); auto-GC should reclaim toward 48 GiB — if it does not, ENOSPC is imminent"
-                fi
-              fi
-              echo "[id-check-watchdog] still running: phase=$(cat "$1" 2>/dev/null || echo unknown), watchdog elapsed ${SECONDS}s, $(free -m | awk "/^(Mem|Swap):/ {printf \"%s used %s/%s MiB, \", \$1, \$3, \$2}")disk avail $(df -h --output=avail / | tail -n 1 | xargs), min avail ${min_avail_kb:-unknown} KiB"
-            done
-          ' _ "$PHASE_FILE" &
-          WATCHDOG=$!
-          trap 'kill -TERM -"$WATCHDOG" 2>/dev/null || true' EXIT
+          checks=(
+            cargo-fmt-check
+            rustfmt-check
+            web-fmt-check
+            prettier-check
+            biome-check
+            shellcheck-check
+            shfmt-check
+            statix-check
+            taplo-check
+            justfmt-check
+            prod-lines-check
+            just-recipes-drift
+            build-sh-test
+            just-recipes-alias-admission
+            signed-world-services-contract
+          )
+          failed=()
+          for c in "${checks[@]}"; do
+            echo "::group::check: $c"
+            if ! nix build "./pkgs/id#checks.x86_64-linux.${c}" --no-link -L --keep-going; then
+              echo "::error::lint-and-static check failed: $c"
+              failed+=("$c")
+            fi
+            echo "::endgroup::"
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "::error::Failed lint-and-static check(s) (${#failed[@]}/${#checks[@]}): ${failed[*]}"
+            exit 1
+          fi
+          echo "All ${#checks[@]} lint-and-static checks passed."
 
-          nix flake check ./pkgs/id/ -L --keep-going 2>&1 | tee flake-check.log
-          exit "${PIPESTATUS[0]}"
-
-      # The tee'd check log as a downloadable artifact (#12658): it
-      # survives job cancellation/timeout, so the evidence for a stall
-      # or a named failure is attachable to the issue, not scrollback.
-      - name: Upload flake check log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  # Parallel per-check matrix over the remaining 29 checks in
+  # .github/scripts/id-pr-checks.txt (15 fast checks are batched in
+  # `lint-and-static` above, and crash-gate-{sweep,control,ingest} are
+  # deduplicated into the single crash-gate-sampled run because all 4 alias
+  # identical crashGateSuite in pkgs/id/flake.nix:962-966).
+  #
+  # max-parallel is capped at 10 (down from 15) to reduce concurrent
+  # magic-nix-cache GHA Cache API write contention / HTTP 429 throttling and
+  # concurrent checkout stalls. Each single-check runner uses max-jobs = 1
+  # and cores = 0 so rustc/nextest can use all 4 vCPUs for its derivation.
+  check-matrix:
+    name: "check: ${{ matrix.check }}"
+    needs: [guard, preflight]
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        check: ${{ fromJson(needs.guard.outputs.matrix_checks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
-          name: id-check-flake-check-log
-          path: flake-check.log
-          if-no-files-found: ignore
+          extra-conf: |
+            accept-flake-config = true
+            fallback = true
+            max-jobs = 1
+            cores = 0
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+      - name: Run flake check ${{ matrix.check }}
+        run: nix build "./pkgs/id#checks.x86_64-linux.${{ matrix.check }}" --no-link -L
+
+  # Aggregator keeping the historical job ID and display name.
+  full-flake-check:
+    name: "full (main tier): nix flake check"
+    needs: [guard, preflight, no-world, lint-and-static, check-matrix]
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate matrix results
+        env:
+          GUARD_RESULT: ${{ needs.guard.result }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          NO_WORLD_RESULT: ${{ needs.no-world.result }}
+          LINT_RESULT: ${{ needs.lint-and-static.result }}
+          MATRIX_RESULT: ${{ needs.check-matrix.result }}
+        run: |
+          echo "guard: $GUARD_RESULT"
+          echo "preflight: $PREFLIGHT_RESULT"
+          echo "no-world: $NO_WORLD_RESULT"
+          echo "lint-and-static: $LINT_RESULT"
+          echo "check-matrix: $MATRIX_RESULT"
+          for res in "$GUARD_RESULT" "$PREFLIGHT_RESULT" "$NO_WORLD_RESULT" "$LINT_RESULT" "$MATRIX_RESULT"; do
+            if [ "$res" != "success" ]; then
+              echo "::error::one or more required jobs did not succeed (got '$res')"
+              exit 1
+            fi
+          done
 
   # Lightweight contracts outside the flake and the hosted-worker package.
   source-contracts:
@@ -498,11 +568,20 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cache/ms-playwright
+          key: id-e2e-bun-playwright-${{ runner.os }}-${{ hashFiles('pkgs/id/e2e/bun.lock') }}
+          restore-keys: |
+            id-e2e-bun-playwright-${{ runner.os }}-
       - name: Install locked Playwright and Chromium
         working-directory: pkgs/id/e2e
         run: |
           bun install --frozen-lockfile
           # Keep Playwright's CDN download on Node's TLS implementation.
+          # When ~/.cache/ms-playwright hits cache above, Chromium download is skipped.
           node ./node_modules/@playwright/test/cli.js install --with-deps chromium
       - name: Exercise Meeting Planner browser and CLI
         working-directory: pkgs/id/e2e
@@ -511,6 +590,12 @@ jobs:
         with:
           extra-conf: |
             accept-flake-config = true
+            fallback = true
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
       - name: Build Study Cards WebAssembly with pinned Roc
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/study/web/build.sh
       - name: Exercise Study Cards browser exchange

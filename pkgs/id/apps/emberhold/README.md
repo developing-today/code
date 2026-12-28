@@ -46,3 +46,12 @@ bash stdio/build.sh
 ```
 
 Arrows (`^<v>`), plain words (`north`, `forge`, `build`, `wait`, `shift`), uppercase keys and the on-screen `Buttons:` row all work and canonicalise to the tape keys, so saves stay identical however an order was given. The view shows the goal, live score, a feedback notice for every order (including why a rejected order spent no day), and tonight's danger (quake/avalanche/flood deadline, starvation, coal). `hint` buys capped, escalating-debt advice; `undo` rewinds one shift for 5 debt; a win lets `next` climb to a harder valley, a loss makes it retry this one, and `reset` rematches the current valley at a restart-debt charge.
+
+## Host ABI & Platform Contract
+
+This app binds to the three canonical Roc host platforms via thin entrypoints:
+
+- **Native world host (`program/main.roc` -> `Game.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Browser WASM host (`web/main.roc` -> `Game.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/emberhold-web.wasm` for route `/emberhold` (`[interfaces.web] mode = "adapter"`).
+- **Stdio host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants`:** `game/Game.roc` (line 583) returns `wants = |_m| "{}"`, matching `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "text"`, `line_mode = true`).

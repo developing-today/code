@@ -60,4 +60,4 @@ the dialog slots and restores the saved slot on release.
 
 `tests/Consumer.roc` exercises the exported contracts through the package
 manifest, including zero-slot refusal and focus restoration.
-`FocusRing0014z` remains outside the test manifest.
+`FocusRing0014z` adds public focus-ring navigation checks.

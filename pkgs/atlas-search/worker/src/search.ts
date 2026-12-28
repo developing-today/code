@@ -8,6 +8,7 @@
  * and the cache keying can never drift between surfaces.
  */
 import { queryKey } from "./key";
+import { hotEmbedding, noteEmbeddingOutcome } from "./embed_hot_list";
 import { extractCorpusWatermark, observeCorpusWatermark } from "./watermark";
 import {
   CONTROL_LEASE_MS,
@@ -185,6 +186,10 @@ export async function executeSearch(
     }
   }
   const stub = env.QUERY_CACHE.get(env.QUERY_CACHE.idFromName(key));
+  // Hot list (#34352): a hot query's embedding rides with the
+  // request; the DO stores it and skips the service embed call.
+  // A miss here changes nothing — the DO takes its normal path.
+  const hot = await hotEmbedding(query);
   const resp = await stub.fetch("https://do/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -200,6 +205,7 @@ export async function executeSearch(
       ...(authorization !== null
         ? { tenant: authorization.tenant, authorized_epoch: authorization.authorizedEpoch }
         : {}),
+      ...(hot === undefined ? {} : { embedding: hot }),
     }),
   });
   const payload = await doJsonObject(resp);
@@ -207,6 +213,20 @@ export async function executeSearch(
   if (!resp.ok) return { status: resp.status, payload };
   const { outcome, ...rest } = payload;
   if (outcome !== "hit" && outcome !== "miss") return { status: 502, payload: malformedDoPayload("query") };
+  // The DO's fill provenance feeds the hot list's admission
+  // counter (#34352), and the internal field is stripped before
+  // the answer leaves: `embed_source` is Worker bookkeeping, not
+  // part of the response envelope. The vector that crossed the
+  // threshold travels in the outcome's `fill_embedding` (also
+  // internal, also stripped). Bookkeeping never fails a search.
+  const meta = (rest as { meta?: Record<string, unknown> }).meta;
+  if (meta && typeof meta === "object" && "embed_source" in meta) {
+    const { embed_source, ...publicMeta } = meta as { embed_source?: unknown } & Record<string, unknown>;
+    (rest as { meta?: unknown }).meta = publicMeta;
+    const fillVector = (payload as { fill_embedding?: unknown }).fill_embedding;
+    delete (rest as { fill_embedding?: unknown }).fill_embedding;
+    await noteEmbeddingOutcome(query, embed_source, fillVector).catch(() => {});
+  }
   const answer = { cache: outcome, key, query, ...rest };
   // A4 (#18630): the service reports versions.corpus_watermark on
   // each answer; the Worker keeps the highest value seen in its

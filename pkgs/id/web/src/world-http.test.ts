@@ -464,8 +464,8 @@ describe("current release proof", () => {
     const staleBuild = stale.active_module_provenance.build;
     const staleManifest = JSON.parse(staleBuild.release_manifest);
     const release = staleManifest.capability_release;
-    expect(release.platform_bound).toContain("netplay.rollback");
-    release.platform_bound = release.platform_bound.filter((name: string) => name !== "netplay.rollback");
+    expect(release.platform_bound).toContain("storage.snapshot");
+    release.platform_bound = release.platform_bound.filter((name: string) => name !== "storage.snapshot");
     staleBuild.release_manifest = JSON.stringify(staleManifest);
     await expect(verifyCurrentReleasePayload(stale, moduleBytes)).rejects.toThrow(/message set/);
 

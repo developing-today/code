@@ -21,14 +21,16 @@ fn arb_valid_cadence() -> impl Strategy<Value = InterpolationCadence> {
         0_u16..=MAX_EXTRAPOLATION_MS,
         1_u8..=MAX_JITTER_BUFFER_FRAMES,
     )
-        .prop_map(|(target_hz, tick_rate_hz, max_extrapolation_ms, jitter_buffer_frames)| {
-            InterpolationCadence {
-                target_hz,
-                tick_rate_hz,
-                max_extrapolation_ms,
-                jitter_buffer_frames,
-            }
-        })
+        .prop_map(
+            |(target_hz, tick_rate_hz, max_extrapolation_ms, jitter_buffer_frames)| {
+                InterpolationCadence {
+                    target_hz,
+                    tick_rate_hz,
+                    max_extrapolation_ms,
+                    jitter_buffer_frames,
+                }
+            },
+        )
 }
 
 fn arb_valid_sync_state() -> impl Strategy<Value = SyncState> {
@@ -63,15 +65,21 @@ fn arb_valid_mime() -> impl Strategy<Value = String> {
 }
 
 fn arb_valid_https_url() -> impl Strategy<Value = String> {
-    let dns = ("[a-z][a-z0-9-]{0,10}\\.example", prop::option::of(1_u16..=65535_u16), "[a-z0-9/_.-]{0,24}")
+    let dns = (
+        "[a-z][a-z0-9-]{0,10}\\.example",
+        prop::option::of(1_u16..=65535_u16),
+        "[a-z0-9/_.-]{0,24}",
+    )
         .prop_map(|(host, port, path)| match port {
             Some(p) => format!("https://{host}:{p}/{path}"),
             None => format!("https://{host}/{path}"),
         });
-    let ipv6 = (prop::option::of(1_u16..=65535_u16), "[a-z0-9/_.-]{0,16}")
-        .prop_map(|(port, path)| match port {
-            Some(p) => format!("https://[2001:db8::1]:{p}/{path}"),
-            None => format!("https://[2001:db8::1]/{path}"),
+    let ipv6 =
+        (prop::option::of(1_u16..=65535_u16), "[a-z0-9/_.-]{0,16}").prop_map(|(port, path)| {
+            match port {
+                Some(p) => format!("https://[2001:db8::1]:{p}/{path}"),
+                None => format!("https://[2001:db8::1]/{path}"),
+            }
         });
     prop_oneof![dns, ipv6]
 }
@@ -85,16 +93,16 @@ fn arb_valid_asset() -> impl Strategy<Value = AssetDescriptor> {
         arb_valid_mime(),
         any::<bool>(),
     )
-        .prop_map(|(asset_id, blake3_digest, url, byte_len, content_type, immutable)| {
-            AssetDescriptor {
+        .prop_map(
+            |(asset_id, blake3_digest, url, byte_len, content_type, immutable)| AssetDescriptor {
                 asset_id,
                 blake3_digest,
                 url,
                 byte_len,
                 content_type,
                 immutable,
-            }
-        })
+            },
+        )
 }
 
 proptest! {

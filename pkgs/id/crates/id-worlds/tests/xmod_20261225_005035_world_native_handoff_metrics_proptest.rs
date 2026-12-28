@@ -46,22 +46,29 @@ fn arb_handoff_frame() -> impl Strategy<Value = HandoffFrame> {
             proptest::option::of(any::<u64>()),
             proptest::option::of(any::<u64>()),
         )
-            .prop_map(|(to_holder, epoch, expires_at_ms, mirror_confirmed_position)| {
-                HandoffFrame::Initiate {
-                    to_holder,
+            .prop_map(
+                |(to_holder, epoch, expires_at_ms, mirror_confirmed_position)| {
+                    HandoffFrame::Initiate {
+                        to_holder,
+                        epoch,
+                        expires_at_ms,
+                        journal_prefix: Vec::new(),
+                        mirror_confirmed_position,
+                    }
+                }
+            ),
+        (
+            any::<u64>(),
+            any::<u64>(),
+            proptest::option::of(arb_receipt())
+        )
+            .prop_map(|(epoch, replayed_position, mirror_receipt)| {
+                HandoffFrame::Complete {
                     epoch,
-                    expires_at_ms,
-                    journal_prefix: Vec::new(),
-                    mirror_confirmed_position,
+                    replayed_position,
+                    mirror_receipt,
                 }
             }),
-        (any::<u64>(), any::<u64>(), proptest::option::of(arb_receipt())).prop_map(
-            |(epoch, replayed_position, mirror_receipt)| HandoffFrame::Complete {
-                epoch,
-                replayed_position,
-                mirror_receipt,
-            }
-        ),
         (any::<u64>(), arb_refusal())
             .prop_map(|(epoch, reason)| HandoffFrame::Refuse { epoch, reason }),
         Just(HandoffFrame::Ping),

@@ -38,7 +38,11 @@ fn all_seven_cap_error_wire_codes_and_parameterized_reasons() {
 
     let parameterized = [
         (CapError::denied_with("r_denied"), "cap_denied", "r_denied"),
-        (CapError::unknown_with("r_unknown"), "unknown_cap", "r_unknown"),
+        (
+            CapError::unknown_with("r_unknown"),
+            "unknown_cap",
+            "r_unknown",
+        ),
         (CapError::bad_args_with("r_args"), "bad_args", "r_args"),
         (CapError::failed_with("r_failed"), "failed", "r_failed"),
         (
@@ -80,7 +84,10 @@ fn is_sensor_cap_predicate_exact_membership() {
         "http.fetch",
         "client.file.read",
     ] {
-        assert!(!is_sensor_cap(non_sensor), "expected non-sensor cap: {non_sensor}");
+        assert!(
+            !is_sensor_cap(non_sensor),
+            "expected non-sensor cap: {non_sensor}"
+        );
     }
 }
 

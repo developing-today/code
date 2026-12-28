@@ -39,19 +39,19 @@ Every view is a projection for one viewer, picked with `as p1`, `as p2` or `as s
 
 ## Commands
 
-| Command                      | Effect                                                      |
-| ---------------------------- | ----------------------------------------------------------- |
-| `solo [seed] [target]`       | New match as p1 against the CPU p2, which replies at once   |
-| `duo`                        | Two-player hotseat as p1; ends any CPU match                |
-| `as p1\|p2\|solo\|spectator`  | Choose the viewer (CPU hand stays hidden in a CPU match)    |
-| `hint`                       | Name the best throw, or whether taking the top discard pays; one per hand |
-| `take`, `pass`               | Take or pass the upcard; `take` later takes the top discard |
-| `draw`                       | Draw from the stock                                         |
-| `discard <card>`             | Discard that card to end your turn                          |
-| `knock <card>`, `gin <card>` | Discard that card and end the hand                          |
-| `wait`                       | Let a pending CPU turn move                                 |
+| Command                      | Effect                                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `solo [seed] [target]`       | New match as p1 against the CPU p2, which replies at once                                                                            |
+| `duo`                        | Two-player hotseat as p1; ends any CPU match                                                                                         |
+| `as p1\|p2\|solo\|spectator` | Choose the viewer (CPU hand stays hidden in a CPU match)                                                                             |
+| `hint`                       | Name the best throw, or whether taking the top discard pays; one per hand                                                            |
+| `take`, `pass`               | Take or pass the upcard; `take` later takes the top discard                                                                          |
+| `draw`                       | Draw from the stock                                                                                                                  |
+| `discard <card>`             | Discard that card to end your turn                                                                                                   |
+| `knock <card>`, `gin <card>` | Discard that card and end the hand                                                                                                   |
+| `wait`                       | Let a pending CPU turn move                                                                                                          |
 | `new [seed] [target]`        | New match (target 10 to 1000); omitted target keeps the current one, bare `new` restarts at the same target/viewer with a mixed seed |
-| `help`, `quit`               | Show the commands, or end the session                       |
+| `help`, `quit`               | Show the commands, or end the session                                                                                                |
 
 Cards are written rank then suit, in either case: `AC`, `7D`, `10H` or `TH`, `KS`.
 

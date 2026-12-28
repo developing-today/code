@@ -3,9 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use id_sync::fileops::{
-    FileOpError, FileOps, archive_tag_timestamp, is_blob_missing_message,
-};
+use id_sync::fileops::{FileOpError, FileOps, archive_tag_timestamp, is_blob_missing_message};
 use proptest::prelude::*;
 
 proptest! {

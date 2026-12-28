@@ -133,4 +133,4 @@ with the pinned compiler to exercise the public contracts.
 ## Package export boundary and test entry list
 
 - **Exposed package modules (`package.roc`)**: `package [Controls, Frame, Sequence, Interpolate, Seed, TickLoop, FrameBudget] { foundation: "../id-foundation/package.roc" }` (`Seed.roc` imports `foundation.Ascii`; `TickLoop.roc` imports `foundation.JsonString` and `Seed`; all other modules have zero imports).
-- **Test entry list (`tests/package.roc`)**: `package [Consumer, SequenceDeltaConsumer] { live: "../package.roc" }`. Additional test module `tests/FrameBudgetInterp0110z.roc` exists in `tests/` (importing `live.FrameBudget` and `live.Interpolate`) but is not yet listed in `tests/package.roc`.
+- [Consumer tests](tests/package.roc) include `SequenceDeltaConsumer` and `FrameBudgetInterp0110z` for frame budgets and interpolation.

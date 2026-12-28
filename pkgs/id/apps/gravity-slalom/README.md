@@ -13,7 +13,7 @@ the next course at the same level with nothing banked.
 The field is 48 by 24 cells. The probe starts on the pad `S` at (2, 12).
 Before launch, pick one of 16 headings (22.5 degrees apart; 0 is east, 4
 north, 8 west, 12 south) and a power from 1 to 9. A dotted line previews
-the first 40 ticks of the coasting path.
+the first 120 ticks of the coasting path.
 
 Each tick, every well (`O`, with `o` around the larger ones) pulls the
 probe toward its centre, in the course's fixed order. Then the velocity
@@ -34,13 +34,14 @@ warns that the next gate is already behind you. Refused commands — invalid,
 wrong-phase or while paused — set a `NOTICE:` line and leave the flight
 untouched instead of failing silently.
 
-Score: 100 per gate, plus 100 and 50 per unused pulse when you clear the
-last gate. The best possible score is 650 at level 1 (600 at level 2,
-550 from level 3). Terminal flights are graded S-F: S is a perfect score
-inside par (60/80/85/100 ticks by course), each 50 below the maximum
-drops a band to D, and a crash/loss earns D only with 3 gates cleared,
-else F. `score`/`grade`/`status` reports score, grade and par without
-touching the flight. A hint costs 50 once
+Score: 100 per gate plus up to 49 progress points toward the next gate,
+plus 100 and 50 per unused pulse when you clear the last gate. The best
+possible score is 650 at level 1 (600 at level 2, 550 from level 3).
+Terminal flights are graded S-F: S is a perfect score inside par
+(60/80/85/100 ticks by course), each 50 below the maximum drops a band
+to D, and a crash/loss earns D only with 3 gates cleared, else F.
+`score`/`grade`/`status` reports score, grade and par without touching
+the flight. A hint costs 50 once
 per course attempt (floored at zero): while aiming it sets a known
 pulse-free heading and power; in flight it names the pulse direction
 toward the next gate without firing it.
@@ -67,7 +68,7 @@ command (case-insensitively), so a whole flight can be played
 button-only.
 
 - `<`/`>` (or `a`/`d`, `left`/`right`) steer, `^`/`v` (or `w`/`s`,
-  `up`/`down`) set power; also `aim <0-15>`, `power <1-9>`.
+  `up`/`down`, `+`/`-`) set power; also `aim <0-15>`, `power <1-9>`.
 - `launch`/`l`/`space` flies. `hint`/`h` buys the hint described above.
 - `pulse <0-7>` or `pulse <compass>` (a bare compass word like `se` also
   fires; a bare `pulse` refuses and fires nothing); `tick`/`[tick]` or
@@ -107,7 +108,7 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `name = "Gravity Slalom"`, `ver
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/gravity-slalom-web.wasm"`
 - **Purity & permissions**: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:50` while `m.phase == "flying" and !m.paused` and returns `"{}"` otherwise)
-- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 36 `expect` checks in `game/Game.roc`
+- **Build scripts & tests**: `program/build.sh`, `web/build.sh`, `stdio/build.sh`, and 37 `expect` checks in `game/Game.roc`
 
 ## Tests
 
@@ -124,6 +125,6 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `name = "Gravity Slalom"`, `ver
 ## Host ABI & Platform Contracts
 
 - **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
-- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:74`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program` (`game/Game.roc:80`).
-- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:762-763` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise).
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:75`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program` (`game/Game.roc:81`).
+- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:769-770` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise).
 - **Build scripts & outputs:** `program/build.sh` (`program/gravity-slalom.wasm`), `web/build.sh` (`web/gravity-slalom-web.wasm`, checked via `wasm_size_budget gravity-slalom gravity-slalom-web.wasm`), and `stdio/build.sh` (`stdio/gravity-slalom-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.

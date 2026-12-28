@@ -706,10 +706,10 @@ Fetches a world's signed announcement from pkarr relays by its world ID, verifie
 id world lookup <WORLD_ID> [--relay <URL>...]
 ```
 
-| Flag | Argument | Default | Meaning |
-| --- | --- | --- | --- |
-| `<WORLD_ID>` | 64 hex characters | required positional | The world ID to look up on pkarr relays. |
-| `--relay` | URL | developing-today default relay | A pkarr relay base URL; repeatable. |
+| Flag         | Argument          | Default                        | Meaning                                  |
+| ------------ | ----------------- | ------------------------------ | ---------------------------------------- |
+| `<WORLD_ID>` | 64 hex characters | required positional            | The world ID to look up on pkarr relays. |
+| `--relay`    | URL               | developing-today default relay | A pkarr relay base URL; repeatable.      |
 
 ```
 $ id world lookup 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
