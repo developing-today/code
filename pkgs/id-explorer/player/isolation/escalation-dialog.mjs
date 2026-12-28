@@ -1,7 +1,7 @@
 // Install in the trusted document hosting the app, never inside a guest.
 // showModal uses the browser top layer. Execution is suspended separately
 // by the host's pause/resume pair in escalation.mjs.
-import { paymentKey, paymentLabel, paymentOp, paymentTerms } from "./currency-scope.mjs";
+import { narrower, paymentKey, paymentLabel, paymentOp, paymentTerms } from "./currency-scope.mjs";
 
 export function webEscalationPrompt(surface) {
   const doc = surface.ownerDocument;
@@ -70,14 +70,36 @@ export function webEscalationPrompt(surface) {
         const seconds = add(add(row, "label", " Shorten to seconds (optional) "), "input");
         seconds.type = "number";
         seconds.min = "1";
-        rows.push(() => ({ action: choice.value, maxUses: uses.valueAsNumber, expires: seconds.value === ""
-          ? ask.expires : Math.min(ask.expires, Date.now() + 1000 * seconds.valueAsNumber) }));
+        const limits = new Map();
+        if (ask.scope.op === "currency.charge") {
+          for (const [field, title] of [["per_tx", "Limit per charge"], ["total", "Total charge limit"]]) {
+            const input = add(add(row, "label", title + " "), "input");
+            input.type = "text";
+            input.inputMode = "numeric";
+            input.value = ask.scope[field];
+            limits.set(field, input);
+          }
+        }
+        rows.push(() => {
+          let caps;
+          if (limits.size && ["once", "session", "standing"].includes(choice.value)) {
+            caps = Object.fromEntries([...limits].map(([name, input]) => [name, input.value]));
+            const field = limits.get("total");
+            field.setCustomValidity(narrower(ask.scope, caps) ? "" :
+              "Use positive whole amounts within the declared limits. Total must cover one charge.");
+            if (!field.reportValidity()) return null;
+          }
+          return { action: choice.value, ...(caps && { caps }), maxUses: uses.valueAsNumber, expires: seconds.value === ""
+            ? ask.expires : Math.min(ask.expires, Date.now() + 1000 * seconds.valueAsNumber) };
+        });
       }
       const deny = add(dialog, "button", "Deny all");
       deny.autofocus = true;
       deny.addEventListener("click", event => { if (event.isTrusted) cancel(); });
       add(dialog, "button", "Apply choices").addEventListener("click", event => {
-        if (event.isTrusted) finish(rows.map(read => read()));
+        if (!event.isTrusted) return;
+        const answers = rows.map(read => read());
+        if (answers.every(Boolean)) finish(answers);
       });
       dialog.addEventListener("cancel", cancel);
       dialog.addEventListener("close", cancel);

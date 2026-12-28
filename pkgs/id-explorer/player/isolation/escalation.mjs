@@ -1,7 +1,7 @@
 // Private #32571 host boundary. The only guest input is a structured effect.
 // The admission verifier, user policy, signer, UI and journal belong to the
 // host. Do not expose these functions or the decision store to a guest.
-import { paymentKey, paymentOp } from "./currency-scope.mjs";
+import { paymentKey, paymentOp, narrower } from "./currency-scope.mjs";
 import { activeScope, keyOf, scopeText } from "./scopes.mjs";
 import { checkRideAlong } from "./conditions.mjs";
 import { descriptor, digest } from "../../graph/pack.mjs";
@@ -45,12 +45,14 @@ function parse(effect, now) {
 }
 
 function narrow(ask, choice, now, session) {
-  if (!exact(choice, ["action", "maxUses", "expires"]) ||
+  if (!exact(choice, ["action", "maxUses", "expires", "caps"]) ||
       !["once", "session", "standing"].includes(choice.action)) return null;
-  const { action, maxUses = ask.maxUses, expires = ask.expires } = choice;
+  const { action, maxUses = ask.maxUses, expires = ask.expires, caps } = choice;
+  if (caps !== undefined && !narrower(ask.scope, caps)) return null;
   if (!positive(maxUses) || maxUses > ask.maxUses || !positive(expires) ||
       expires > ask.expires || expires <= now) return null;
-  return Object.freeze({ scope: ask.scope, expires, maxUses: action === "once" ? 1 : maxUses,
+  return Object.freeze({ scope: ask.scope, ...(caps && { caps: Object.freeze({ ...caps }) }),
+    expires, maxUses: action === "once" ? 1 : maxUses,
     lifetime: action, session: action === "standing" ? null : session });
 }
 

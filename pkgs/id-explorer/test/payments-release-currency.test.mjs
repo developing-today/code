@@ -260,7 +260,7 @@ test("refused signing, missing custody or revocation during storage leaves the l
 });
 
 async function midrun(t, { read = false, marker = false, action = "once", repeat = false,
-  cap = "currency.charge", budget, fail = false } = {}) {
+  cap = "currency.charge", budget, caps, fail = false } = {}) {
   const op = read ? "currency.balance.read" : "currency.charge";
   const request = { id: "ask", cap: "permission.request",
     args: { scope: { op, currency: unit }, maxUses: 2, expires: Date.now() + 45_000 } };
@@ -287,7 +287,7 @@ async function midrun(t, { read = false, marker = false, action = "once", repeat
         pause() { events.push("pause"); return () => events.push("resume"); },
         prompt(model) {
           events.push(model.requests[0].scope);
-          return [{ action }];
+          return [{ action, ...(caps && { caps }) }];
         },
         retain(item) { decisions.push(item); return item.id; },
         currency: effect => handler(effect),
@@ -304,7 +304,7 @@ async function midrun(t, { read = false, marker = false, action = "once", repeat
 }
 
 test("an admitted Worker requests one charge, signs through the host and cannot pay on replay", async t => {
-  const f = await midrun(t);
+  const f = await midrun(t, { caps: { per_tx: "3", total: "4" } });
   const result = await f.run();
   assert.equal(result.ok, true, result.reason);
   assert.equal(result.metering.effects, 2);
@@ -317,6 +317,7 @@ test("an admitted Worker requests one charge, signs through the host and cannot 
   const proof = JSON.parse(new TextDecoder().decode(f.issued[0].bytes));
   assert.equal(proof.decision, f.decisions[0].id);
   assert.equal(proof.link.grant.delegate, f.binding.app);
+  assert.deepEqual([proof.link.grant.per_tx, proof.link.grant.total], ["3", "4"]);
   const proposal = f.calls.find(call => call.intent.idempotency_key === "worker");
   assert.deepEqual(proposal.chains, [[proof.link]]);
   assert.equal((await f.run({ replay: [] })).ok, false);
@@ -346,7 +347,8 @@ test("balance reads use the authenticated account and consume no spend permissio
 
 test("blocked, refused, mismatched, cancelled and over-budget effects cannot settle", async t => {
   for (const options of [{ marker: true }, { action: "deny" }, { action: "standing" },
-    { cap: "currency.balance.read" }, { fail: true }, { budget: { effects: 1 } }]) {
+    { caps: { per_tx: "2", total: "4" } }, { caps: { per_tx: "12", total: "50" } },
+    { cap: "currency.balance.read" }, { fail: true }, { budget: { outputBytes: 1 } }, { budget: { effects: 1 } }]) {
     const f = await midrun(t, options);
     if (options.fail) await assert.rejects(f.run(), /release-unavailable/);
     else assert.equal((await f.run()).ok, false, JSON.stringify(options));

@@ -2,7 +2,7 @@
 // exact app identity. Only the host library receives the signed chain.
 import { readEscalation } from "../../player/isolation/denial-store.mjs";
 import { livePaymentApproval, verifyDecision } from "../../player/isolation/launch.mjs";
-import { paymentKey } from "../../player/isolation/currency-scope.mjs";
+import { narrower, paymentKey } from "../../player/isolation/currency-scope.mjs";
 import { descriptor, digest } from "../../graph/pack.mjs";
 import { digest as sha256 } from "../run-evidence.mjs";
 import { commitment, sign, verifies } from "./signing.mjs";
@@ -33,7 +33,9 @@ export async function issueWalletGrants(permissions, binding, owner, record, cur
       grant.maxUses <= event.requested.maxUses && Number.isSafeInteger(grant.maxUses) && grant.maxUses > 0 &&
       (grant.lifetime === "standing" ? grant.session === null :
         ["session", "once"].includes(grant.lifetime) && grant.session === effect.session));
-    temporary = { key, selection: { scope, decision: item.id, expires: grant.expires, admission: packet } };
+    check(!Object.hasOwn(grant, "caps") || narrower(scope, grant.caps));
+    temporary = { key, selection: { scope: { ...scope, ...grant.caps }, decision: item.id,
+      expires: grant.expires, admission: packet } };
   }
   const retained = new Map();
 

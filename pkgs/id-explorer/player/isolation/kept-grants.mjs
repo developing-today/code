@@ -2,6 +2,7 @@
 // The guest's result describes a selection. It never carries authority.
 import { readEscalation } from "./denial-store.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
+import { narrower, paymentOp, paymentTerms } from "./currency-scope.mjs";
 import { keyOf } from "./scopes.mjs";
 
 const schema = "id.host.kept-permission/v1";
@@ -56,7 +57,8 @@ export function keptGrants({ storage, provider, active, user, keys, now = Date.n
     const grant = event.grant;
     check(event.actor === user && event.publisher === publisher && event.app === app && key === scope &&
       event.decision === "grant" && grant?.lifetime === "standing" && grant.session === null &&
-      equal(grant.scope, event.scope) && Number.isSafeInteger(grant.maxUses) &&
+      equal(grant.scope, event.scope) && (!Object.hasOwn(grant, "caps") || narrower(grant.scope, grant.caps)) &&
+      Number.isSafeInteger(grant.maxUses) &&
       grant.maxUses > 0 && grant.maxUses <= event.requested.maxUses &&
       Number.isSafeInteger(grant.expires) && grant.expires > event.at && grant.expires <= event.requested.expires &&
       Number.isSafeInteger(uses) && uses >= 0 && uses <= grant.maxUses &&
@@ -164,6 +166,9 @@ export function keptGrants({ storage, provider, active, user, keys, now = Date.n
       const { maxUses, expires } = event.grant;
       if (uses === maxUses || await blocked(publisher, app, scope, signal)) continue;
       grants.push({ publisher, app, selected: [scope], id, uses, maxUses, lastUsed, expires,
+        ...(paymentOp(event.scope.op) && { limits: {
+          [scope]: paymentTerms({ ...event.scope, ...event.grant.caps, expires }),
+        } }),
         warning: event.outOfCeiling, expiresInMs: expires - now() });
     }
     check(authorized(null) && batch.every(row => unchanged(path(row.publisher, row.app, row.scope), row.revision)));

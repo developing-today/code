@@ -279,6 +279,14 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
               // Settle once per effect id. Refuse replay before opening a
               // channel, and debit the effect budget before any interaction.
               chargeEffects(1);
+              // Refuse before a possible debit if even its bounded reply
+              // would not fit. A unit amount is at most 39 decimal digits.
+              const longest = request.cap === "currency.charge" ? "insufficient-funds" :
+                { unit: request.args.unit, available: "9".repeat(39), held: "9".repeat(39) };
+              const reserve = new TextEncoder().encode(JSON.stringify({
+                cap: "result", id: request.id, ok: true, value: longest,
+              })).length;
+              check(reserve <= budget.outputBytes - used.outputBytes, "outputBytes");
               const { value } = await askHost({ op: "currency", effect: request });
               const event = { cap: "result", id: request.id, ok: true, value };
               const size = new TextEncoder().encode(JSON.stringify(event)).length;
