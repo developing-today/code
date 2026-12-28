@@ -597,7 +597,7 @@ update = |m, pid, ev| {
         if !empty {
             err(m, "Pairing is only before the first move.")
         } else if !paired {
-            { ..m, first: pid, note: "Paired: X seat taken - waiting for O to send p." }
+            { ..m, first: pid, solo: Bool.False, note: "Paired: X seat taken - waiting for O to send p." }
         } else if waiting and m.first != pid {
             { ..m, second: pid, note: "Paired: both seats taken - X to move." }
         } else {
@@ -1129,10 +1129,11 @@ restore = |s|
                         candidate0
                     }
                     solo_ok = solo_raw == 0
-                        # Undoing the first solo pair clears both stones
-                        # while retaining the solo mode and the undo cost.
-                        or (a == 0 and (List.len(items) > 0 or undos > 0)
-                            and (replay.outcome != "in_progress" or turn(replay) == "X"))
+                        # Solo persists after undo, even with no stones.
+                        # A manual x/z may follow that undo or a CPU pair
+                        # and leave O to move. A lone opening x/z cannot
+                        # have switched solo on without an earlier undo.
+                        or (a == 0 and (List.len(items) >= 2 or undos > 0))
                     forfeit_ok = !forfeited
                         or ((loser == "X" or loser == "O")
                             and replay.outcome == "in_progress"
@@ -1428,4 +1429,15 @@ expect {
     saved = "{\"v\":1,\"first\":\"0\",\"second\":\"0\",\"cursor\":\"13\",\"moves\":[],\"debt\":\"1\",\"undos\":\"1\",\"attempt\":\"1\",\"solo\":\"1\"}"
     snapshot(restore(saved)) == saved
     and restore("{\"v\":1,\"first\":\"0\",\"second\":\"0\",\"cursor\":\"13\",\"moves\":[],\"solo\":\"1\"}") == init(0)
+}
+
+expect {
+    undone = run_keys(["f", "undo"])
+    manual = update(undone, 1, "x")
+    quit = update(manual, 1, "quit")
+    paired = update(undone, 1, "p")
+    manual.solo and turn(manual) == "O" and restore(snapshot(manual)) == manual
+    and quit.forfeited and quit.outcome == "O" and restore(snapshot(quit)) == quit
+    and !paired.solo and paired.first == 1 and restore(snapshot(paired)) == paired
+    and restore(snapshot({ ..manual, undos: 0 })) == init(0)
 }

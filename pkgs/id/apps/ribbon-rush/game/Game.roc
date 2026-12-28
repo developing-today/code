@@ -1979,7 +1979,7 @@ expect {
 }
 
 expect {
-    crash = step({ ..init(2), lives: 1 }, "a")
-    crash.phase == "lost" and List.contains(crash.tail, crash.pos)
-    and snapshot(restore(snapshot(crash))) == snapshot(crash)
+    hit = step({ ..init(2), lives: 1 }, "a")
+    hit.phase == "lost" and List.contains(hit.tail, hit.pos)
+    and snapshot(restore(snapshot(hit))) == snapshot(hit)
 }

@@ -450,7 +450,7 @@ guess_index = |model, choice| {
         verdict = if hit {
             "Correct: ${answer.author} (+${points.to_str()})."
         } else if choice == 99 {
-            "Skipped (-25 debt): it was ${answer.author}."
+            "Skipped: +25 debt. It was ${answer.author}."
         } else {
             "Wrong: it was ${answer.author}."
         }
@@ -696,7 +696,7 @@ ch_skip = |model| {
         { ..model, last_msg: "ERROR: no challenge in progress; enter challenge to start - no state changed. ${buttons_row(model)}" }
     } else {
         answer = List.get(model.corpus, model.ch_target) ?? fallback_quote
-        ch_advance(model, "Skipped (-25 debt): it was ${answer.author}.", model.ch_score, model.ch_lives, 0, model.ch_correct, add_debt(model.debt, 25))
+        ch_advance(model, "Skipped: +25 debt. It was ${answer.author}.", model.ch_score, model.ch_lives, 0, model.ch_correct, add_debt(model.debt, 25))
     }
 }
 
