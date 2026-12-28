@@ -73,3 +73,20 @@ current host never enables this path.
 
 Run `node --test test/payments-recording.test.mjs` in `pkgs/id-explorer`
 on Fleet or CI.
+
+## Public owner conversion check
+
+Use `verifyPublicConversion` with a registry-pinned verified policy and
+the transaction IDs of the issuance, conversion and release. The lookup,
+name resolver and blob reader have the same interface as
+`verifyPublicPayment`. Use only public reads. No method credentials,
+buyer session, private order, or signing key belongs in this call.
+
+Check the three individual reports as well as `pair`. Each payment
+must independently pass its checkpoint and output verification. Pairing
+also requires a matching issuance ID and policy, the method window,
+opposing holds for one exchange, the same decision time, exact amounts,
+and corresponding escrow debits, sink and recipient. Missing evidence
+cannot establish a pair. A verified historical pair confers no right to
+reserve funds, convert again or resume a contract. Those decisions
+still require current authority and a complete journal.

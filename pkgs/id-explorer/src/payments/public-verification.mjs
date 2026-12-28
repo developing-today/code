@@ -15,7 +15,7 @@ export async function verifyPublicPayment({ operator, unit, tx_id, lookup, resol
   let field = "lookup";
   try {
     if (!publicKey(operator) || !identifier(unit) || !graphId(tx_id)) return absent;
-    const proof = await lookup(unit, tx_id);
+    const proof = structuredClone(await lookup(unit, tx_id));
     if (!proof?.recording) return absent;
     const id = proof.recording;
     if (!graphId(id)) throw Error();
@@ -41,9 +41,17 @@ export async function verifyPublicPayment({ operator, unit, tx_id, lookup, resol
     const { record, signature } = parse(anchor);
     if (record.operator !== operator || record.unit !== unit || record.count !== count ||
       !publicKey(record.authority)) throw Error();
+    // Reuse the current response only for its own ID. After verifying
+    // the signed output set, the recording verifier may also request
+    // the previous Class B confirmation for each distinct hold.
+    const responses = new Map([[tx_id, proof]]);
     return verifyRecording({ id, file, bytes }, { operator, unit, tx_id, authority: record.authority,
       resolve: path => path === name ? { record, signature, binding } : null,
-      lookup: () => proof });
+      async lookup(expected, tx) {
+        if (expected !== unit || !graphId(tx)) return null;
+        if (!responses.has(tx)) responses.set(tx, structuredClone(await lookup(unit, tx)));
+        return responses.get(tx);
+      } });
   } catch {
     absent.elements[field] = "broken";
     return absent;
