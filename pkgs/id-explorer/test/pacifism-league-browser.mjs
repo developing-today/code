@@ -24,7 +24,7 @@ try {
         viewer:null,rows:[],
         selfReportedRows:[{playerId:"u-"+"5".repeat(64),displayName:safe?"Safe pilot":"Classic pilot",
           score:safe?42:17,rank:1,trust:"self_reported",source:"legacy-do"}],
-      });
+      }});
     }
     const path="built"+url.pathname+(url.pathname.endsWith("/")?"index.html":"");
     const formats={html:"text/html",css:"text/css",mjs:"text/javascript",wasm:"application/wasm",json:"application/json"};
