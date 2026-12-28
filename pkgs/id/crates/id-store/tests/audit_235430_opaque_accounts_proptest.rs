@@ -75,7 +75,8 @@ proptest! {
 
         for (name, rec) in &entries {
             let acct = AuthAccount::opaque(name).unwrap();
-            prop_assert_eq!(store.record(&acct).unwrap().as_ref(), Some(rec));
+            let got_record = store.record(&acct).unwrap();
+            prop_assert_eq!(got_record.as_ref(), Some(rec));
         }
 
         let absent = AuthAccount::opaque(&absent_name).unwrap();
