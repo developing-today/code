@@ -1,7 +1,11 @@
 package today.developing.id.launchpad;
 
+import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -14,6 +18,7 @@ final class PermissionSheet {
     final boolean standing;
     final List<String> launch, later;
     final List<Ask> asks = new ArrayList<>();
+    private final Map<String, Currency> currencies = new HashMap<>();
 
     static void require(boolean ok) throws JSONException {
         if (!ok) throw new JSONException("Invalid permission request");
@@ -48,13 +53,80 @@ final class PermissionSheet {
         return (Boolean) value;
     }
 
-    private static List<String> group(JSONArray rows) throws JSONException {
+    // Wire amounts are unsigned 128-bit integers in canonical decimal.
+    // Neither floating point nor the smaller max-use bound applies.
+    private static BigInteger amount(String raw) throws JSONException {
+        require(raw != null && raw.matches("[1-9][0-9]{0,38}"));
+        BigInteger value = new BigInteger(raw);
+        require(value.bitLength() <= 128);
+        return value;
+    }
+
+    static final class Currency {
+        final String title, terms;
+        final BigInteger per, total;
+        final long expires;
+
+        Currency(String key, JSONObject scope) throws JSONException {
+            String op = text(scope, "op", 32), unit = text(scope, "currency", 128);
+            boolean charge = "currency.charge".equals(op);
+            require((charge || "currency.balance.read".equals(op)) && scope.length() == (charge ? 9 : 6));
+            require(unit.matches("[a-zA-Z0-9_.:-]+") && key.equals(op + "/" + unit));
+            String app = text(scope, "app", 128), world = text(scope, "world", 128);
+            for (String value : new String[]{app, world}) require(value.matches("content/raw-blake3-256\\.[a-f0-9]{64}"));
+            JSONArray parts = scope.getJSONArray("path");
+            StringBuilder path = new StringBuilder();
+            for (int i = 0; i < parts.length(); i++) {
+                Object part = parts.get(i);
+                require(part instanceof String && ((String) part).matches("[a-zA-Z0-9_.:-]{1,128}")
+                        && !".".equals(part) && !"..".equals(part));
+                path.append('/').append(part);
+                require(path.length() <= 257);
+            }
+            expires = count(scope, "expires", 8640000000000000L);
+            title = (charge ? "Allow charges in " : "Read your balance in ") + unit;
+            String permission;
+            if (charge) {
+                per = amount(text(scope, "per_tx", 39));
+                total = amount(text(scope, "total", 39));
+                require(per.compareTo(total) <= 0);
+                String approval = text(scope, "approval", 39);
+                if ("always".equals(approval)) permission = "Confirm each charge";
+                else if ("standing".equals(approval)) permission = "No further confirmation";
+                else {
+                    require(amount(approval).compareTo(per) < 0);
+                    permission = "Confirm above " + approval;
+                }
+                permission = "Minor units · " + per + " per charge · " + total + " in total · " + permission;
+            } else {
+                per = total = null;
+                permission = "Balance only. Cannot spend.";
+            }
+            terms = permission + "\nApp " + app + "\nWorld " + world + "\nPath " + (path.length() > 0 ? path : "/")
+                    + "\nUntil " + new Date(expires);
+        }
+
+        JSONObject narrow(String maxCharge, String maxTotal) throws JSONException {
+            BigInteger a = amount(maxCharge), b = amount(maxTotal);
+            require(a.compareTo(per) <= 0 && b.compareTo(total) <= 0 && a.compareTo(b) <= 0);
+            return new JSONObject().put("per_tx", maxCharge).put("total", maxTotal);
+        }
+    }
+
+    private List<String> group(JSONArray rows) throws JSONException {
         require(rows.length() <= 256);
         List<String> result = new ArrayList<>();
         for (int i = 0; i < rows.length(); ++i) {
             JSONObject row = rows.getJSONObject(i);
-            String limit = text(row, "limit", 1024);
-            result.add(label(row) + (limit.isEmpty() ? "" : " · " + limit));
+            if (row.has("payment")) {
+                String key = text(row, "key", 160);
+                Currency bound = new Currency(key, row.getJSONObject("payment"));
+                require(row.length() == 2 && currencies.put(key, bound) == null);
+                result.add(bound.title + " · " + bound.terms);
+            } else {
+                String limit = text(row, "limit", 1024);
+                result.add(label(row) + (limit.isEmpty() ? "" : " · " + limit));
+            }
         }
         return result;
     }
@@ -77,22 +149,31 @@ final class PermissionSheet {
     final class Ask {
         final String title, reason, context;
         final boolean warning;
+        final Currency currency;
         final long maxUses, expires;
 
         Ask(JSONObject row, long now) throws JSONException {
-            title = label(row);
+            currency = currencies.get(text(row, "key", 160));
+            title = currency == null ? label(row) : currency.title;
             reason = text(row, "reason", 512);
             context = text(row, "context", 512);
             warning = flag(row, "warning");
             maxUses = count(row, "maxUses", 9007199254740991L);
             expires = count(row, "expires", 8640000000000000L);
-            require(expires > now);
+            require(expires > now && (currency == null || expires <= currency.expires));
         }
 
         JSONObject answer(String action, String limit, String seconds, long now) throws JSONException {
+            return answer(action, limit, seconds, now, null, null);
+        }
+
+        JSONObject answer(String action, String limit, String seconds, long now, String per, String total)
+                throws JSONException {
             JSONObject result = new JSONObject().put("action", action);
             if ("deny".equals(action) || "never".equals(action)) return result;
             require("once".equals(action) || "session".equals(action) || (standing && "standing".equals(action)));
+            if (currency != null && currency.per != null) result.put("caps", currency.narrow(per, total));
+            else require(per == null && total == null);
             long uses = "once".equals(action) ? 1 : number(limit);
             require(uses <= maxUses && now < expires);
             long until = expires;
