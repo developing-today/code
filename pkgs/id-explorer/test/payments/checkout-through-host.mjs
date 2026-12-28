@@ -10,22 +10,37 @@ export async function privateCheckoutBrowser(browser) {
   const cleanup = [];
   const context = await browser.newContext();
   try {
-    const { open, state, offer, token, buyer, ledger, currency, policy } =
-      await checkoutFixture({ after: fn => cleanup.push(fn) }, { exchangeWindow: 0 });
+    const { open, state, offer, accounts, buyer, ledger, currency, policy } =
+      await checkoutFixture({ after: fn => cleanup.push(fn) }, { exchangeWindow: 0, passkey: true });
     let host = await open();
-    const source = (await build({ entryPoints: ["src/payments/checkout-client.mjs"],
-      bundle: true, write: false, platform: "browser", format: "esm" })).outputFiles[0].text;
+    const modules = new Map();
+    for (const [path, file] of [["/checkout.mjs", "src/payments/checkout-client.mjs"],
+      ["/try/store/account.mjs", "store/account.mjs"], ["/try/store/device-id.mjs", "store/device-id.mjs"]]) {
+      const result = await build({ entryPoints: [file], external: ["/try/*"],
+        bundle: true, write: false, platform: "browser", format: "esm" });
+      modules.set(origin + path, result.outputFiles[0].text);
+    }
     const start = origin + "/purchases";
     let checkout, returned, approvals = 0;
     const actions = [], errors = [];
-    await context.addCookies([{ name: "__Host-launchpad", value: token, url: origin + "/",
-      httpOnly: true, secure: true, sameSite: "Strict" }]);
     await context.route("**/*", async route => {
       const request = route.request(), url = request.url();
       if (url === start || url === returned) return route.fulfill({ contentType: "text/html",
         headers: { "content-security-policy": "default-src 'self'; connect-src 'self'" },
-        body: "<!doctype html><main></main>" });
-      if (url === origin + "/checkout.mjs") return route.fulfill({ contentType: "text/javascript", body: source });
+        body: '<!doctype html><main></main><dialog id="modal"><div id="form"></div></dialog>' });
+      if (modules.has(url)) return route.fulfill({ contentType: "text/javascript", body: modules.get(url) });
+      if (url === origin + "/try/store/auth" && request.method() === "POST") {
+        const response = await accounts.handle(new Request(url, { method: "POST",
+          headers: await request.allHeaders(), body: request.postData() }));
+        const body = await response.text();
+        // Provision this test wallet only for the first verified passkey principal.
+        if (request.postDataJSON().op === "finish" && response.ok) state.registered ??= JSON.parse(body).id;
+        return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body });
+      }
+      if (url === origin + "/try/player/profile") {
+        const principal = await accounts.actor(new Request(url, { headers: await request.allHeaders() }));
+        return route.fulfill({ json: { id: principal.id } });
+      }
       if (url === endpoint && request.method() === "POST") {
         const response = await host.fetch(new Request(url, { method: "POST",
           headers: await request.allHeaders(), body: request.postData() }));
@@ -80,7 +95,24 @@ export async function privateCheckoutBrowser(browser) {
         return handle.purchase_id;
       }, { buyer: buyer.id, offer, policy });
     }
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("WebAuthn.enable");
+    await cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
+      protocol: "ctap2", transport: "internal", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true,
+    } });
+    async function authenticate(button) {
+      await page.evaluate(async () => (await import("/try/store/account.mjs")).accountDialog());
+      await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: button }).click()]);
+    }
+    async function denied(action, input) {
+      assert.equal(await page.evaluate(async body => (await fetch("/private/purchases",
+        { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status,
+      { action, input }), 403);
+    }
     await page.goto(start);
+    await denied("balances", buyer.id);
+    await authenticate("Create a publisher ID");
     const id = await mount();
     await page.getByText(PURCHASE_NOTICE).waitFor();
     assert.equal(state.orderid, undefined);
@@ -135,8 +167,14 @@ export async function privateCheckoutBrowser(browser) {
     assert.deepEqual(await balances.locator("dd").allTextContents(),
       ["30 available, 0 held", "0 available, 0 held"]);
     await currency.checkpoint();
+    await Promise.all([page.waitForEvent("load"), page.evaluate(async () => {
+      const { signOut } = await import("/try/store/account.mjs");
+      void signOut();
+    })]);
+    await denied("balances", buyer.id);
+    await denied("exchange-review", id);
     host = await open();
-    await page.reload();
+    await authenticate("Use a passkey");
     assert.equal(await mount(), id);
     await review.click();
     await page.getByText("Exchange complete.").waitFor();
@@ -150,7 +188,7 @@ export async function privateCheckoutBrowser(browser) {
     assert.equal(state.captures, 1);
     assert.deepEqual(errors, []);
     console.log("PASS explicit owner exchange, visible terms, bilateral approval, two balances and restart");
-    console.log("PASS private session checkout, restored offer, one capture and separate registry balances");
+    console.log("PASS passkey registration, private checkout, logout denial, same-passkey recovery and single capture");
   } finally {
     await context.close();
     for (const fn of cleanup.reverse()) await fn();
