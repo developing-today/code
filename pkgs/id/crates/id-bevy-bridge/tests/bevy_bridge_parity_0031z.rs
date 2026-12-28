@@ -25,7 +25,9 @@ fn intent_frame_roundtrip_and_outbox_monotonicity() -> Result<(), String> {
     let decoded = Intent::from_input_frame(&wire_frame)
         .map_err(|e| format!("Intent::from_input_frame failed: {e:?}"))?;
     if decoded != intent {
-        return Err(format!("intent roundtrip mismatch: {decoded:?} != {intent:?}"));
+        return Err(format!(
+            "intent roundtrip mismatch: {decoded:?} != {intent:?}"
+        ));
     }
 
     match Intent::from_input_frame(&json!({"type": "view"})) {
@@ -38,9 +40,24 @@ fn intent_frame_roundtrip_and_outbox_monotonicity() -> Result<(), String> {
     }
 
     let mut outbox = IntentOutbox::default();
-    let id1 = outbox.propose(None, Proposal::Retract { id: "e-1".to_owned() });
-    let id2 = outbox.propose(Some(1), Proposal::Retract { id: "e-2".to_owned() });
-    let id3 = outbox.propose(Some(2), Proposal::Retract { id: "e-3".to_owned() });
+    let id1 = outbox.propose(
+        None,
+        Proposal::Retract {
+            id: "e-1".to_owned(),
+        },
+    );
+    let id2 = outbox.propose(
+        Some(1),
+        Proposal::Retract {
+            id: "e-2".to_owned(),
+        },
+    );
+    let id3 = outbox.propose(
+        Some(2),
+        Proposal::Retract {
+            id: "e-3".to_owned(),
+        },
+    );
     if !(id1 < id2 && id2 < id3) || outbox.queued().len() != 3 {
         return Err("IntentOutbox failed monotonic ID or queue length invariant".to_owned());
     }
@@ -91,9 +108,7 @@ fn sequential_projection_advances_position_and_rejects_mismatch_or_replay() -> R
             found: 1,
         }) => {}
         other => {
-            return Err(format!(
-                "expected PositionMismatch(3, 1), got {other:?}"
-            ));
+            return Err(format!("expected PositionMismatch(3, 1), got {other:?}"));
         }
     }
 

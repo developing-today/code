@@ -6,9 +6,7 @@
 //! continuity, boundary timestamps, single-event validation precedence, and
 //! `u64::MAX` frame-count saturation / overflow protection.
 
-use id_store::session_checkpoint::{
-    MacScope, SegmentCheckpoint, SessionCheckpoint, SessionHeader,
-};
+use id_store::session_checkpoint::{MacScope, SegmentCheckpoint, SessionCheckpoint, SessionHeader};
 use id_store::session_replay::{CheckpointEvent, ReplayError, SessionReplay, replay_session};
 use p2panda_core::{Hash, SigningKey, VerifyingKey};
 

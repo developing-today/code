@@ -59,18 +59,12 @@ impl CountingMemBackend {
     }
 
     fn set_fail_all(&self, fail: bool) {
-        let mut guard = self
-            .fail_all
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self.fail_all.lock().unwrap_or_else(PoisonError::into_inner);
         *guard = fail;
     }
 
     fn is_failing(&self) -> bool {
-        *self
-            .fail_all
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        *self.fail_all.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -146,10 +140,7 @@ impl CountingFaultReader {
     fn step_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.calls = self.calls.saturating_add(1);
         if self.interrupt_every > 0 && self.calls % self.interrupt_every == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "injected EINTR",
-            ));
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "injected EINTR"));
         }
         if let Some(limit) = self.fail_after_bytes
             && self.pos >= limit
@@ -166,8 +157,7 @@ impl CountingFaultReader {
         let to_copy = remaining.min(buf.len()).min(self.chunk_step);
         buf[..to_copy].copy_from_slice(&self.data[self.pos..self.pos + to_copy]);
         self.pos += to_copy;
-        self.bytes_read
-            .fetch_add(to_copy as u64, Ordering::SeqCst);
+        self.bytes_read.fetch_add(to_copy as u64, Ordering::SeqCst);
         Ok(to_copy)
     }
 }
@@ -523,7 +513,9 @@ fn backend_mismatch_backend_errors_and_error_display_classes() -> Result<(), Str
         }
 
         // Verify malformed fallback class on Rejected(_).
-        let malformed = ContentStoreError::Rejected(IdShapeError::Malformed { detail: "synthetic".to_owned() });
+        let malformed = ContentStoreError::Rejected(IdShapeError::Malformed {
+            detail: "synthetic".to_owned(),
+        });
         assert_eq!(malformed.class(), "malformed");
         assert!(!format!("{malformed}").is_empty());
 

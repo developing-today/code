@@ -24,12 +24,17 @@ export interface SessionContextSettings {
   audience?: string;
 }
 
-export function sessionContextConfigured(settings: SessionContextSettings): settings is Required<SessionContextSettings> {
+export function sessionContextConfigured(
+  settings: SessionContextSettings,
+): settings is Required<SessionContextSettings> {
   const { issuer, audience, secret } = settings;
   return (
-    typeof issuer === "string" && issuer.trim() !== "" &&
-    typeof audience === "string" && audience.trim() !== "" &&
-    typeof secret === "string" && new TextEncoder().encode(secret).byteLength >= 32
+    typeof issuer === "string" &&
+    issuer.trim() !== "" &&
+    typeof audience === "string" &&
+    audience.trim() !== "" &&
+    typeof secret === "string" &&
+    new TextEncoder().encode(secret).byteLength >= 32
   );
 }
 

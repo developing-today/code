@@ -43,9 +43,8 @@ fn spec_table_locator_kind_tags() {
 #[test]
 fn spec_table_typed_locator_tagged_string_round_trip() {
     let r2 = TypedLocator::from(R2Locator::new("acct-1", "media", "a/b/c.bin").unwrap());
-    let laptop = TypedLocator::from(
-        LaptopLocator::new("thinkpad", "/home/alice/docs/note.md").unwrap(),
-    );
+    let laptop =
+        TypedLocator::from(LaptopLocator::new("thinkpad", "/home/alice/docs/note.md").unwrap());
     let drive = TypedLocator::from(
         DriveLocator::new(
             "user@example.com",
@@ -56,7 +55,12 @@ fn spec_table_typed_locator_tagged_string_round_trip() {
     );
 
     let table: [(&str, TypedLocator, LocatorKind, &str); 3] = [
-        ("r2_nested_key", r2, LocatorKind::R2, "r2/acct-1/media/a/b/c.bin"),
+        (
+            "r2_nested_key",
+            r2,
+            LocatorKind::R2,
+            "r2/acct-1/media/a/b/c.bin",
+        ),
         (
             "laptop_abs_path",
             laptop,

@@ -7,8 +7,8 @@
 //! `serde(deny_unknown_fields)` JSON roundtrips.
 
 use id_store::fork_recovery::{
-    ApplyDecision, ChainState, ForkProof, ForkRecovery, ManagerRemoval, RecoveryStep,
-    Reenrolment, ReenrolmentError,
+    ApplyDecision, ChainState, ForkProof, ForkRecovery, ManagerRemoval, RecoveryStep, Reenrolment,
+    ReenrolmentError,
 };
 use proptest::prelude::*;
 
@@ -17,15 +17,22 @@ fn ident_str() -> impl Strategy<Value = String> {
 }
 
 fn arb_fork_proof() -> impl Strategy<Value = ForkProof> {
-    (ident_str(), ident_str(), any::<u64>(), ident_str(), ident_str()).prop_map(
-        |(chain_id, device_key_id, fork_seq, first_head, second_head)| ForkProof {
-            chain_id,
-            device_key_id,
-            fork_seq,
-            first_head,
-            second_head,
-        },
+    (
+        ident_str(),
+        ident_str(),
+        any::<u64>(),
+        ident_str(),
+        ident_str(),
     )
+        .prop_map(
+            |(chain_id, device_key_id, fork_seq, first_head, second_head)| ForkProof {
+                chain_id,
+                device_key_id,
+                fork_seq,
+                first_head,
+                second_head,
+            },
+        )
 }
 
 fn arb_removal() -> impl Strategy<Value = ManagerRemoval> {

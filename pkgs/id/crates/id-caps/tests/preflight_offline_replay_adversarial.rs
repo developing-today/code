@@ -156,7 +156,10 @@ fn compound_exfiltration_disclosure_fires_only_when_both_caps_are_offered_and_pr
         components: BTreeSet::new(),
     };
     let report_both = preflight(&declared, &scanned, &offered_both);
-    assert_eq!(report_both.disclosures, vec![CompoundDisclosure::ScopedFsPlusHttp]);
+    assert_eq!(
+        report_both.disclosures,
+        vec![CompoundDisclosure::ScopedFsPlusHttp]
+    );
     assert_eq!(
         CompoundDisclosure::ScopedFsPlusHttp.code(),
         "compound.exfiltration.scoped_fs_plus_http"
@@ -179,7 +182,11 @@ fn compound_exfiltration_disclosure_fires_only_when_both_caps_are_offered_and_pr
         elevated_hosts.code(),
         "compound.exfiltration.user_fs_plus_http"
     );
-    assert!(elevated_hosts.message().contains("api.example.test, cdn.example.test"));
+    assert!(
+        elevated_hosts
+            .message()
+            .contains("api.example.test, cdn.example.test")
+    );
 
     let elevated_empty = CompoundDisclosure::UserScopedFsPlusHttp {
         http_hosts: Vec::new(),
