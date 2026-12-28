@@ -185,7 +185,7 @@ export function createOfflineLibrary(runtime) {
         members.replaceChildren();
         summary.textContent = review.scope+" · "+review.count+(review.count===1?" release":" releases")+
           " · Storage after decoding · "+bytes(review.requiredBytes)+" total · "+bytes(review.missingBytes)+" missing · "+
-          bytes(review.sharedBytes)+" saved by sharing files · "+review.completed+" of "+
+          bytes(review.sharedBytes)+" saved by reusing files · "+review.completed+" of "+
           review.required+" packs pinned";
         for (const row of review.members)
           members.append(make("li",row.title+" · "+row.version+" · Build "+row.build.slice(0,12)));

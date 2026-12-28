@@ -95,6 +95,10 @@ test("cumulative quota, changed scope, withdrawal and incomplete sets refuse bef
   assert.ok(pressure.members.every(row=>row.requiredBytes<union));
   assert.ok(pressure.quotaConflict);
   await assert.rejects(acquireOfflineSet(pressure,limited),{ code:"cache-quota" });
+  const denied = { ...runtime,cache:a.cache(union,id=>id!==b.extra.id) };
+  const conflict = await previewOfflineSet("complete",denied);
+  assert.equal(conflict.pinConflict,true);
+  await assert.rejects(acquireOfflineSet(conflict,denied),{ code:"pin-refused" });
   const prior = await previewOfflineSet("complete",runtime);
   await assert.rejects(acquireOfflineSet({ ...prior },runtime),{ code:"offline-set" });
   await assert.rejects(acquireOfflineSet(prior,limited),{ code:"offline-set" });

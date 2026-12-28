@@ -267,7 +267,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
       const versions = await preview.getByRole("listitem").allTextContents();
       const expected = kind==="Complete set" ? ["1","2"] : [kind==="Popular" ? "1" : "2"];
       assert.deepEqual(versions,expected.map(v=>"Checklist · "+v+" · Build "+record.variant.buildSha256.slice(0,12)));
-      if (kind==="Complete set") assert.match(text,/2 releases.*[1-9][0-9,]* bytes saved by sharing files/);
+      if (kind==="Complete set") assert.match(text,/2 releases.*[1-9][0-9,]* bytes saved by reusing files/);
       assert.ok(await preview.evaluate(node=>node.scrollWidth<=node.clientWidth));
       assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
       if (kind!=="Complete set") await tap(superPage,"All offline apps");

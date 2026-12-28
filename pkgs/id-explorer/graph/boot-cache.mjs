@@ -365,6 +365,7 @@ export async function previewBootPins(cache, summaries) {
 export async function previewBootSet(cache, groups) {
   const ctx = contexts.get(cache);
   check(ctx && Array.isArray(groups) && groups.length,"cache-scope");
+  ctx.active();
   const entries = [], held = new Set(), sizes = new Map();
   const { settings, version } = ctx.policy();
   let pinConflict = false;
