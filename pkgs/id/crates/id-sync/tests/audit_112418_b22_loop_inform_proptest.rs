@@ -74,7 +74,7 @@ proptest! {
         informer.set_inform_duplicates(false);
         prop_assert!(!informer.inform_duplicates());
         let suppressed = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(suppressed, Arrival::Duplicate { notice: None });
+        prop_assert_eq!(suppressed, Arrival::Duplicate { completed: None, notice: None });
 
         // Re-enable and complete: subsequent duplicate carries DuplicateCompleted outcome.
         informer.set_inform_duplicates(true);
