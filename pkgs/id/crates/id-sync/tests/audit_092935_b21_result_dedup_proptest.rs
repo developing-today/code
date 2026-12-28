@@ -6,8 +6,8 @@
 //! and per-responder policy reauthorization gating.
 
 use id_sync::federation::slices::b21_result_dedup::{
-    reauthorize, DedupError, PeerKey, Registration, RequestCoordinator, RequestId, ReservationId,
-    ResultId, ResultSet, ShortCircuit,
+    DedupError, PeerKey, Registration, RequestCoordinator, RequestId, ReservationId, ResultId,
+    ResultSet, ShortCircuit, reauthorize,
 };
 use proptest::prelude::*;
 
