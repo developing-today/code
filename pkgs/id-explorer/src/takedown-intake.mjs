@@ -5,6 +5,7 @@ import { snapshotControl, verifyControl } from "./namespace-control-signatures.m
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
+import { assessCopyright, initializeCopyright, readContact, saveContact, validateCopyright } from "./takedown-copyright.mjs";
 import { appendModeration, assessModeration, holdFiling, initializeTransparency, logDecision, moderationSource,
   pendingFilings, screenFiling, transparency, validateModeration } from "./takedown-transparency.mjs";
 import { appendReview, assessReview, initializeCounters, notices, reviewSource, validateReview } from "./takedown-counters.mjs";
@@ -37,7 +38,8 @@ function fields(data, expected) {
 
 function validate(event) {
   check(event.operation === "request-takedown");
-  fields(event.data, "evidence,reason,targets,type");
+  fields(event.data, Object.hasOwn(event.data, "copyright") ?
+    "copyright,evidence,reason,targets,type" : "evidence,reason,targets,type");
   const { type, reason, targets, evidence } = event.data;
   check(["T1", "T2", "T3", "T4"].includes(type) && typeof reason === "string" &&
     reason.trim().length && reason.length <= 2048 && !/[\p{Bidi_Control}\u0000]/u.test(reason));
@@ -87,6 +89,7 @@ export class TakedownIntake {
     initializeDecisions(this.#authority);
     initializeCounters(sql);
     initializeTransparency(sql);
+    initializeCopyright(sql);
   }
 
   #session(session) {
@@ -139,6 +142,8 @@ export class TakedownIntake {
       if (ref.classification === "private") classification = "private";
       return ref.proof;
     });
+    const rights = assessCopyright(event, trust, ceiling);
+    if (rights?.some(rule => rule.classification === "private")) classification = "private";
     const stamp = trust.assess(event);
     check(graph(stamp?.matter) && typeof stamp.credible === "boolean" &&
       ["internal", "private"].includes(stamp.classification));
@@ -151,7 +156,7 @@ export class TakedownIntake {
     if (corroborated)
       check(data.evidence.some(item => item.id === basis && item.kind === tier));
     const gate = screenFiling(this.#authority.sql, trust, event, stamp.grounds);
-    return { matter: stamp.matter, subjects, evidence, classification, tier, basis, credible: stamp.credible, ...gate };
+    return { matter: stamp.matter, subjects, evidence, classification, tier, basis, credible: stamp.credible, ...(rights ? { rights } : {}), ...gate };
   }
 
   async #authenticated(request) {
@@ -161,8 +166,8 @@ export class TakedownIntake {
     return session;
   }
 
-  file(request, input) {
-    return this.#record(request, input, "file");
+  file(request, input, contact = null) {
+    return this.#record(request, input, "file", contact);
   }
 
   decide(request, input) {
@@ -177,7 +182,7 @@ export class TakedownIntake {
     return this.#record(request, input, "moderate");
   }
 
-  async #record(request, input, mode) {
+  async #record(request, input, mode, contact = null) {
     const decision = mode === "decide", workflow = mode === "review";
     const signed = snapshotControl(input), { event } = signed;
     const moderate = mode === "moderate";
@@ -185,6 +190,7 @@ export class TakedownIntake {
     else if (workflow) validateReview(event);
     else if (decision) validateDecision(event);
     else validate(event);
+    const captured = mode === "file" ? validateCopyright(event, contact) : null;
     const session = await this.#authenticated(request);
     const { sql, atomic } = this.#authority;
     const { actor, nonce } = event;
@@ -246,6 +252,7 @@ export class TakedownIntake {
       }
       if (review.hold) holdFiling(sql, id, signed, review, receipt);
       else this.#open(id, signed, review, receipt);
+      if (captured) saveContact(sql, id, captured);
       return { id };
     });
   }
@@ -263,6 +270,15 @@ export class TakedownIntake {
       VALUES(?,?,?,?,?,?,?)`, id, caseId, actor, nonce,
     JSON.stringify(signed), JSON.stringify(review), JSON.stringify(receipt));
     indexFiling(sql, id, event, review);
+  }
+
+  async contact(request, filing) {
+    const session = await this.#authenticated(request);
+    const { sql, atomic } = this.#authority;
+    return atomic(() => {
+      this.#operator(session);
+      return readContact(sql, filing, this.#session(session), this.#trust);
+    });
   }
 
   async pending(request, { after = 0, limit = 16 } = {}) {
