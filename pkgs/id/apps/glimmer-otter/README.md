@@ -59,7 +59,7 @@ After the Stage 3 clear, `next` begins lap 2 at seed 1 with the victory score ca
 
 ## Platforms and verification
 
-`app.toml` (`id = "glimmer-otter"`, `name = "Glimmer Otter"`, `version = "0.1.0"`, `primary_genre = "adventure"`, `genres = ["adventure", "puzzle"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/glimmer-otter"`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 104 `expect` checks).
+`app.toml` (`id = "glimmer-otter"`, `name = "Glimmer Otter"`, `version = "0.1.0"`, `primary_genre = "adventure"`, `genres = ["adventure", "puzzle"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/glimmer-otter"`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 112 `expect` checks).
 
 From this app's directory inside the pinned `pkgs/id` Nix development shell:
 
@@ -74,9 +74,9 @@ bash stdio/build.sh
 
 `glimmer-otter` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/glimmer-otter"`, `wasm_bundle = "web/glimmer-otter-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for `wasm32` host execution (`program/glimmer-otter.wasm` via `program/build.sh` / `build-midway.sh`) and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/glimmer-otter`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to line-mode stdio inspection and CLI play.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Builds the native `x64musl` CLI (`stdio/glimmer-otter-stdio` via `stdio/build.sh` / `build-midway.sh`) bridging the shared `Game.program` contract to line-mode stdio inspection and CLI play.
 
 ### Capabilities & Wants Contract
 
