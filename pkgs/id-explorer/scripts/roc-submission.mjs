@@ -121,7 +121,17 @@ function publishedArchive({ profile, storage, catalog, archives }, actor, file, 
 // Return to the trusted publisher host only. A candidate is not an
 // executable listing. No request field can name a publisher, app, source
 // path, compiler, cache, signing key, capability or publication policy.
-export async function submitRocEntry(request, { origin, accounts, catalog, storage, profile, draft, bucket, archives }, runner) {
+export function submitRocEntry(request, host, runner) {
+  return intake(request, host, runner, false);
+}
+
+// Private host entry. No admission ticket, archive or publication handle
+// travels with the author preview. Keep the returned adapter server-side.
+export function previewRocEntry(request, host, runner) {
+  return intake(request, host, runner, true);
+}
+
+async function intake(request, { origin, accounts, catalog, storage, profile, draft, bucket, archives }, runner, preview) {
   const url = new URL(request.url);
   const size = request.headers.get("content-length");
   requireUpload(url.protocol === "https:" && url.origin === origin &&
@@ -137,6 +147,7 @@ export async function submitRocEntry(request, { origin, accounts, catalog, stora
   requireUpload(session && session.id === session.root && /^[a-f0-9]{64}$/.test(session.sessionHash) &&
     session.expires > Date.now() && !request.signal.aborted);
   const actor = { id: session.id };
+  if (preview) requireUpload(draft && publisher === actor.id);
   if (draft !== undefined) catalog.checkDraft(actor, draft);
   const release = draft ?? catalog.one("SELECT name,sha256 FROM releases WHERE id=? AND namespace=?", app, publisher);
   requireUpload(release);
@@ -168,6 +179,35 @@ export async function submitRocEntry(request, { origin, accounts, catalog, stora
   const ctx = { ...identity, bytes, file, source, scope };
   const result = await buildOrReuseAuthorized(source, scopedService(ctx, check, { deadline: session.expires }), runner);
   await check();
+  if (preview) {
+    const { build, artifact, record } = result.packet;
+    const { expires } = JSON.parse(record);
+    const service = scopedService(ctx, check, { published: { build, artifact }, deadline: expires });
+    // Every read and status check needs the same live session as the
+    // upload. The browser cannot select a build or renew the deadline.
+    async function active(next) {
+      requireUpload(next.method === "POST" && !next.body && !next.signal.aborted &&
+        new URL(next.url).origin === origin && next.headers.get("origin") === origin && Date.now() < expires);
+      const live = await accounts.sessionInfo(next);
+      requireUpload(live && live.id === actor.id && live.root === actor.id &&
+        live.sessionHash === session.sessionHash && live.expires === session.expires);
+      const packet = await admitRocBuild(source, service);
+      await check();
+      requireUpload(!next.signal.aborted && Date.now() < expires && packet.record === record &&
+        packet.build === build && packet.artifact === artifact);
+      return packet;
+    }
+    return Object.freeze({
+      app, author: actor.id, build, expires,
+      async read(next) {
+        const { bytes, signature } = await active(next);
+        return { bytes, signature, record };
+      },
+      async current(next) {
+        try { await active(next); return true; } catch { return false; }
+      },
+    });
+  }
   const reader = publishedArchive({ profile, storage, catalog, archives }, actor.id, file, result.packet);
   const candidate = { ...result, source, ...reader };
   if (draft) {

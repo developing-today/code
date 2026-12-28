@@ -13,13 +13,13 @@ import { signIn } from "./roc-supervisor-connected.mjs";
 const encode = text => new TextEncoder().encode(text);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-export async function setup(t, { group = false, allowances = true, first = false, extra = {}, filename } = {}) {
+export async function setup(t, { group = false, allowances = true, first = false, extra = {}, filename, keys } = {}) {
   const f = await fixture();
   const { source, service, files, attest, visits, lookups } = f;
   const storage = catalogDb(filename);
   t.after(storage.close);
   const accounts = new PublisherAccounts(storage);
-  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  keys ??= await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const { reader, request } = await signIn(accounts, keys);
   const origin = new URL(request.url).origin;
   const cookie = request.headers.get("cookie");
