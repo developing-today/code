@@ -243,7 +243,7 @@ export class ExchangeDecision {
     // inside the coordinator. Return only the settlement pins.
     const [take, give] = applied;
     const { buyer, issuer, purchase_id, issuance, policy_id } = record;
-    return { decision, take: take.record, give: give.record,
+    return { proof: { decision, take, give },
       terms: { buyer, issuer, purchase_id, issuance, policy_id,
         take: record.take.amount, give: record.give.amount } };
   }

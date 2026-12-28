@@ -85,11 +85,19 @@ buyer session, private order, or signing key belongs in this call.
 Check the three individual reports as well as `pair`. Each payment
 must independently pass its checkpoint and output verification. Pairing
 also requires a matching issuance ID and policy, the method window,
-opposing holds for one exchange, the same decision time, exact amounts,
+opposing holds for one exchange, a shared time, exact amounts,
 and corresponding escrow debits, sink and recipient. Missing evidence
 cannot establish a pair. A verified historical pair confers no right to
 reserve funds, convert again or resume a contract. Those decisions
 still require current authority and a complete journal.
+
+When the two deliveries have different timestamps, supply the trusted
+coordinator public key as `coordinator` and the signed release evidence as
+`proof`. The proof contains only the coordinator's signed decision and
+the two ledger-signed application receipts. The decision must precede
+or coincide with both deliveries. Its time controls the method window.
+A supplied pin or proof always requires this full verification, even if
+the timestamps happen to coincide.
 
 ## Historical owner releases
 

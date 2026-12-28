@@ -39,15 +39,16 @@ export function purchaseHost(storage, { env, policy, methods, catalog, sign, obj
     const { leg, recording, tx_id, issuance_tx, purchase_id } = context;
     const release = await coordinator.decisions.completedRelease(leg.exchange_id);
     if (!release) return false;
-    const { decision, take, give, terms } = release;
-    const at = decision.record.at;
+    const { proof, terms } = release;
+    const { decision, take: { record: take }, give: { record: give } } = proof;
     if (decision.record.authority !== coordinator.authority || decision.record.order !== leg.exchange_id ||
         terms.purchase_id !== purchase_id || terms.issuance !== leg.issuance || terms.policy_id !== policy.id ||
         terms.buyer !== leg.from || terms.issuer !== caller || terms.take !== leg.amount || terms.give !== leg.amount ||
         take.unit !== unit || give.unit !== policy.currency || take.tx_id !== tx_id || take.authority !== authority ||
         give.authority !== registeredPolicy(env, policy.currency).authority) return false;
     const report = await verifyPublicConversion({ policy, issuance: issuance_tx, conversion: tx_id,
-      release: give.tx_id, expected: { issuance: leg.issuance, recording, purchase_id, at,
+      release: give.tx_id, coordinator: coordinator.authority, proof,
+      expected: { issuance: leg.issuance, recording, purchase_id,
         exchange_id: leg.exchange_id, take: take.authority, give: give.authority },
       lookup: (name, id) => cloudflareLedger(env, name).verify(id),
       resolveName: async name => (await resolve(name))?.binding,

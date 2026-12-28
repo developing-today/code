@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ExchangeDecision } from "../src/payments/exchange-decision.mjs";
 import { ExchangeSettlement } from "../src/payments/exchange.mjs";
+import { verifyPublicConversion } from "../src/payments/public-conversion.mjs";
 import { sign } from "../src/payments/signing.mjs";
 import { signer } from "./payments/conformance.mjs";
 import { purchaseFixture } from "./payments/purchase-fixture.mjs";
@@ -10,7 +11,7 @@ test("private hosted conversion recovers signed decisions and waits for both pub
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   const { buyer, owner, authority, ledger, currency, host, restart, state, begin, env, actors,
-    windowMs, journal, policy } = await purchaseFixture(t);
+    windowMs, journal, policy, object, resolve } = await purchaseFixture(t);
   const { purchase_id } = await begin();
   state.status = "Approved";
   const paid = await host.service.returned(purchase_id, buyer.id);
@@ -57,10 +58,10 @@ test("private hosted conversion recovers signed decisions and waits for both pub
   now += 120_000;
   const resumed = open();
   assert.deepEqual(await resumed.settlement.settle(order), decision);
-  const proof = await resumed.decisions.completedRelease(order.id);
+  const { proof } = await resumed.decisions.completedRelease(order.id);
   assert.equal(proof.decision.signature, decision.signature);
-  assert.equal(proof.take.unit, ledger.unit);
-  assert.equal(proof.give.unit, currency.unit);
+  assert.equal(proof.take.record.unit, ledger.unit);
+  assert.equal(proof.give.record.unit, currency.unit);
   assert.equal(JSON.stringify(proof).includes("private-order"), false);
   await assert.rejects(resumed.checkout.history()); // the second book is still unpublished
   await currency.checkpoint();
@@ -69,8 +70,26 @@ test("private hosted conversion recovers signed decisions and waits for both pub
   assert.equal(plan.exchanged, "30");
   assert.equal(plan.revoked, "0");
   assert.deepEqual(plan.balances, []);
-  assert.equal((await ledger.verify(proof.take.tx_id)).recording != null, true);
-  assert.equal((await currency.verify(proof.give.tx_id)).recording != null, true);
+  const inputs = { policy, issuance: paid.tx_id, conversion: proof.take.record.tx_id,
+    release: proof.give.record.tx_id, coordinator: coordinator.id, proof,
+    resolveName: async path => (await resolve(path)).binding,
+    readBlob: async id => (await object(id)).bytes,
+    lookup: (name, tx) => (name === ledger.unit ? ledger : currency).verify(tx) };
+  const report = await verifyPublicConversion(inputs);
+  assert.equal(report.pair, "verified");
+  assert.equal(report.verified, true);
+  // The clocks differ by two minutes. Public objects alone cannot prove
+  // the release time. Neither can altered or incomplete attestation.
+  for (const changes of [{ coordinator: undefined, proof: undefined }, { coordinator: owner.id },
+    { proof: { ...proof, take: proof.give } },
+    { proof: { ...proof, decision: { ...proof.decision, signature: proof.take.signature } } },
+    { proof: { ...proof, give: { ...proof.give, signature: proof.take.signature } } }]) {
+    const invalid = await verifyPublicConversion({ ...inputs, ...changes });
+    assert.equal(invalid.verified, false);
+    assert.equal(invalid.pair, "broken");
+    assert.equal(invalid.conversion.verified, true);
+    assert.equal(invalid.release.verified, true);
+  }
 
   authorized = false;
   await assert.rejects(resumed.decisions.completedRelease(order.id));
