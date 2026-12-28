@@ -242,20 +242,31 @@ export class QueryCache {
         if (typeof body !== "object" || body === null || Array.isArray(body)) {
           return badQueryBody("body must be a JSON object");
         }
-        const { query, k, ceiling, context, corpora, no_cache, realtime, tenant, authorized_epoch, launchpad_user, embedding } =
-          body as {
-            query?: unknown;
-            k?: unknown;
-            ceiling?: unknown;
-            context?: unknown;
-            corpora?: unknown;
-            no_cache?: unknown;
-            realtime?: unknown;
-            tenant?: unknown;
-            authorized_epoch?: unknown;
-            launchpad_user?: unknown;
-            embedding?: unknown;
-          };
+        const {
+          query,
+          k,
+          ceiling,
+          context,
+          corpora,
+          no_cache,
+          realtime,
+          tenant,
+          authorized_epoch,
+          launchpad_user,
+          embedding,
+        } = body as {
+          query?: unknown;
+          k?: unknown;
+          ceiling?: unknown;
+          context?: unknown;
+          corpora?: unknown;
+          no_cache?: unknown;
+          realtime?: unknown;
+          tenant?: unknown;
+          authorized_epoch?: unknown;
+          launchpad_user?: unknown;
+          embedding?: unknown;
+        };
         // A hot-list embedding (#34352) rides optionally: present
         // must be a full-width finite vector in the pinned space —
         // validated exactly like a service embed response, refused

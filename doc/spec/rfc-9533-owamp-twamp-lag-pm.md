@@ -41,9 +41,9 @@ RFC 9533 defines **micro sessions** -- one OWAMP or TWAMP test session bound to 
 
 RFC 9533 extends both **Unauthenticated** and **Authenticated/Encrypted** TWAMP-Test Sender and Reflector packet formats with two 2-octet (16-bit) identifier fields:
 
-| Field | Size | Semantics |
-| --- | --- | --- |
-| `Sender Micro-session ID` | 2 octets | Locally unique identifier for the micro session within the TWAMP session at the Session-Sender. |
+| Field                        | Size     | Semantics                                                                                                                                             |
+| ---------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Sender Micro-session ID`    | 2 octets | Locally unique identifier for the micro session within the TWAMP session at the Session-Sender.                                                       |
 | `Reflector Micro-session ID` | 2 octets | Locally unique identifier for the micro session within the TWAMP session at the Session-Reflector. Set to `0` by the Session-Sender if not yet known. |
 
 ```text
@@ -80,7 +80,7 @@ RFC 9533 inherits the security models, authentication, encryption, and threat mi
 
 ## 7. IANA Considerations
 
-| Registry | Value | Description | Reference |
-| --- | --- | --- | --- |
-| `OWAMP-Control Command Numbers` | `5` | `Request-OW-Micro-Sessions` | RFC 9533 |
-| `TWAMP-Control Command Numbers` | `11` | `Request-TW-Micro-Sessions` | RFC 9533 |
+| Registry                        | Value | Description                 | Reference |
+| ------------------------------- | ----- | --------------------------- | --------- |
+| `OWAMP-Control Command Numbers` | `5`   | `Request-OW-Micro-Sessions` | RFC 9533  |
+| `TWAMP-Control Command Numbers` | `11`  | `Request-TW-Micro-Sessions` | RFC 9533  |

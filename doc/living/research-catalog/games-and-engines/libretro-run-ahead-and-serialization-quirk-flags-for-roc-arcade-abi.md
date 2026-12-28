@@ -24,7 +24,7 @@ Across a 298-game **ROC Arcade** catalog (`#28437`) running sandboxed Wasm cartr
 RetroArch's `libretro` ABI solved this empirically over a decade of heterogeneous emulator cores using two complementary mechanisms:
 
 1. **Explicit Serialization-Quirk Capability Flags (`RETRO_SERIALIZATION_QUIRK_*`)**: Instead of assuming every core's `retro_serialize` / `retro_unserialize` is safe for hot-loop rollback or disk persistence, `libretro.h` lets cores declare exact limitations (such as `RETRO_SERIALIZATION_QUIRK_INCOMPLETE (1 << 0)` and `RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE (1 << 1)`), allowing the frontend to gate rewind, netplay, and Run-Ahead safely without silent corruption.
-2. **Single-Instance vs. Two-Instance Run-Ahead**: Introduced by Dwedit in RetroArch (2018), Run-Ahead eliminates **internal game-logic input lag** (e.g., 1 frame in NES *Super Mario Bros.*, 2 frames in SNES *Super Mario World*) by speculatively advancing `N` frames in RAM on each tick—orthogonally to GPU sync or frame delay. **Two-Instance Mode** keeps audio cleanly decoupled on the primary instance while the secondary instance absorbs fast state loads and video-only lookahead.
+2. **Single-Instance vs. Two-Instance Run-Ahead**: Introduced by Dwedit in RetroArch (2018), Run-Ahead eliminates **internal game-logic input lag** (e.g., 1 frame in NES _Super Mario Bros._, 2 frames in SNES _Super Mario World_) by speculatively advancing `N` frames in RAM on each tick—orthogonally to GPU sync or frame delay. **Two-Instance Mode** keeps audio cleanly decoupled on the primary instance while the secondary instance absorbs fast state loads and video-only lookahead.
 
 For **ROC Arcade**, adopting an explicit **cartridge serialization capability bitmask** in `app.toml` / the Wasm ABI and implementing **optional 1-frame Run-Ahead** (gated by capability flags and a strict per-frame Wasm CPU budget) gives deterministic Roc cartridges crisp arcade responsiveness without breaking stateful or heavy games on low-power ARM handhelds.
 
@@ -36,13 +36,13 @@ In `libretro.h`, cores advertise snapshot constraints via `RETRO_ENVIRONMENT_SET
 
 Because **ROC Arcade cartridges are pure functional Roc programs** whose state lives in an explicit linear-memory buffer (rather than sprawling C globals and opaque hardware pointers), ROC Arcade can invert `libretro`'s quirk list into a **positive capability bitmask** (`u32`) declared in both the cartridge manifest (`app.toml`) and the Wasm ABI handshake (`roc_arcade_capabilities() -> u32`):
 
-| Bit | ROC Arcade Capability Flag | Contract & Host Gating Rule |
-| :--- | :--- | :--- |
-| `1 << 0` | `DETERMINISTIC_STATE` | Identical `(state_bytes, input_frame)` always yields identical next state and framebuffer; required for rollback netplay, golden-frame CI, and Run-Ahead |
-| `1 << 1` | `FIXED_SNAPSHOT_SIZE` | `roc_state_size()` is constant across the entire session (no dynamic heap growth in serialized state); enables zero-allocation pre-allocated RAM ring buffers for rewind and Run-Ahead |
-| `1 << 2` | `SUPPORTS_RUN_AHEAD` | Cartridge supports headless fast-step (`roc_step(state, input, render_flags=SKIP_AV)`) with zero audio/video side effects and sub-budget state copy; required for host Run-Ahead |
-| `1 << 3` | `PURE_AUDIO_SEPARABLE` | Audio synthesis can run on a primary instance while visual lookahead runs on a secondary state buffer (enables Two-Instance Run-Ahead without audio pops) |
-| `1 << 4` | `PERSISTENT_SAVE_COMPAT` | Snapshot format is versioned and endian-neutral for cross-session disk/cloud saves (distinct from volatile single-session RAM snapshots) |
+| Bit      | ROC Arcade Capability Flag | Contract & Host Gating Rule                                                                                                                                                            |
+| :------- | :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `1 << 0` | `DETERMINISTIC_STATE`      | Identical `(state_bytes, input_frame)` always yields identical next state and framebuffer; required for rollback netplay, golden-frame CI, and Run-Ahead                               |
+| `1 << 1` | `FIXED_SNAPSHOT_SIZE`      | `roc_state_size()` is constant across the entire session (no dynamic heap growth in serialized state); enables zero-allocation pre-allocated RAM ring buffers for rewind and Run-Ahead |
+| `1 << 2` | `SUPPORTS_RUN_AHEAD`       | Cartridge supports headless fast-step (`roc_step(state, input, render_flags=SKIP_AV)`) with zero audio/video side effects and sub-budget state copy; required for host Run-Ahead       |
+| `1 << 3` | `PURE_AUDIO_SEPARABLE`     | Audio synthesis can run on a primary instance while visual lookahead runs on a secondary state buffer (enables Two-Instance Run-Ahead without audio pops)                              |
+| `1 << 4` | `PERSISTENT_SAVE_COMPAT`   | Snapshot format is versioned and endian-neutral for cross-session disk/cloud saves (distinct from volatile single-session RAM snapshots)                                               |
 
 ### Run-Ahead Mechanics: Single-Instance vs. Two-Instance Mode
 
@@ -85,7 +85,7 @@ At `60 Hz`, the entire frame budget is **`16.67 ms`** (leaving roughly `8–12 m
 - **Verified Facts**:
   - `libretro.h` defines `RETRO_SERIALIZATION_QUIRK_INCOMPLETE (1 << 0)` and `RETRO_SERIALIZATION_QUIRK_MUST_INITIALIZE (1 << 1)` under the serialization-quirks contract.
   - RetroArch's official Run-Ahead documentation (Dwedit) defines the exact Single-Instance and Two-Instance algorithms, confirms all Run-Ahead save/load states stay strictly in RAM (never disk), confirms Run-Ahead targets internal game logic lag orthogonally to Hard GPU Sync / Frame Delay, and documents visual rollback/stutter if `N` exceeds a game's actual internal lag.
-  - Libretro's published Run-Ahead posts report full-speed 8/16-bit Run-Ahead on Raspberry Pi 4 and note NES *Super Mario Bros.* (1 frame) and SNES *Super Mario World* (2 frames) as canonical internal-lag examples.
+  - Libretro's published Run-Ahead posts report full-speed 8/16-bit Run-Ahead on Raspberry Pi 4 and note NES _Super Mario Bros._ (1 frame) and SNES _Super Mario World_ (2 frames) as canonical internal-lag examples.
 - **Vendor & Author Claims**:
   - Performance benefits of Two-Instance Mode on ARM/Android handhelds and Switch ports are documented by Libretro authors and community setup guides.
 - **Speculation & Open Questions**:

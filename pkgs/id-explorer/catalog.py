@@ -21,9 +21,7 @@ _FORBIDDEN_URL_CHARS_RE = re.compile(r"""[\s\x00-\x1f\x7f\\"'<>]""")
 _GITHUB_PATH_RE = re.compile(
     r"^/[^/]+/[^/]+/(?:tree|blob|commit)/([0-9a-f]{40})(?:/.*)?$"
 )
-_RAW_GITHUB_PATH_RE = re.compile(
-    r"^/[^/]+/[^/]+/([0-9a-f]{40})/.+$"
-)
+_RAW_GITHUB_PATH_RE = re.compile(r"^/[^/]+/[^/]+/([0-9a-f]{40})/.+$")
 _FORBIDDEN_REF_RE = re.compile(
     r"/(?:tree|blob)/(?:main|master)(?:/|$)|/refs/(?:heads|tags)/",
     re.IGNORECASE,
@@ -109,11 +107,18 @@ def _validate_spdx_license(value: object, label: str) -> str:
     global _PARSE_SPDX_FN
     if _PARSE_SPDX_FN is None:
         check_licenses_path = (
-            Path(__file__).resolve().parent.parent / "id" / "scripts" / "check_licenses.py"
+            Path(__file__).resolve().parent.parent
+            / "id"
+            / "scripts"
+            / "check_licenses.py"
         )
-        spec = importlib.util.spec_from_file_location("_id_check_licenses", check_licenses_path)
+        spec = importlib.util.spec_from_file_location(
+            "_id_check_licenses", check_licenses_path
+        )
         if spec is None or spec.loader is None:
-            raise RuntimeError(f"Failed to load check_licenses.py from {check_licenses_path}")
+            raise RuntimeError(
+                f"Failed to load check_licenses.py from {check_licenses_path}"
+            )
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         _PARSE_SPDX_FN = mod.parse_spdx_expression
@@ -139,21 +144,31 @@ def resolve_source_commit(repo_root: Path) -> str:
         text=True,
     ).stdout.strip()
     if not SHA40_RE.fullmatch(out):
-        raise ValueError(f"git rev-parse HEAD did not return a 40-char lowercase hex SHA: {out!r}")
+        raise ValueError(
+            f"git rev-parse HEAD did not return a 40-char lowercase hex SHA: {out!r}"
+        )
     return out
 
 
 def validate_commit_pinned_url(url: str, expected_sha: str, label: str) -> None:
     if not isinstance(expected_sha, str) or not SHA40_RE.fullmatch(expected_sha):
-        raise ValueError(f"{label} requires a 40-char lowercase hex commit SHA, got {expected_sha!r}")
+        raise ValueError(
+            f"{label} requires a 40-char lowercase hex commit SHA, got {expected_sha!r}"
+        )
     if not isinstance(url, str) or not url:
         raise ValueError(f"{label} must be an https:// URL, got {url!r}")
     if _FORBIDDEN_URL_CHARS_RE.search(url):
         raise ValueError(f"{label} contains forbidden characters: {url!r}")
     parsed = urlsplit(url)
     if parsed.scheme.lower() != "https" or not parsed.hostname:
-        raise ValueError(f"{label} must be an https:// URL with a valid host, got {url!r}")
-    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise ValueError(
+            f"{label} must be an https:// URL with a valid host, got {url!r}"
+        )
+    if (
+        parsed.username is not None
+        or parsed.password is not None
+        or "@" in parsed.netloc
+    ):
         raise ValueError(f"{label} must not contain userinfo: {url!r}")
     _ = parsed.port  # raises ValueError on malformed ports
     host = parsed.hostname.lower()
@@ -174,7 +189,9 @@ def validate_commit_pinned_url(url: str, expected_sha: str, label: str) -> None:
                     f"{label} must not contain dot or encoded separator path segments: {url!r}"
                 )
     if _FORBIDDEN_REF_RE.search(path):
-        raise ValueError(f"{label} must be pinned to a commit SHA, not a branch or tag: {url!r}")
+        raise ValueError(
+            f"{label} must be pinned to a commit SHA, not a branch or tag: {url!r}"
+        )
     if host in ("github.com", "www.github.com"):
         gh_match = _GITHUB_PATH_RE.fullmatch(path)
         if not gh_match or gh_match.group(1) != expected_sha:
@@ -189,7 +206,9 @@ def validate_commit_pinned_url(url: str, expected_sha: str, label: str) -> None:
             )
     else:
         if expected_sha not in path.split("/"):
-            raise ValueError(f"{label} must include commit SHA {expected_sha} as a path segment: {url!r}")
+            raise ValueError(
+                f"{label} must include commit SHA {expected_sha} as a path segment: {url!r}"
+            )
 
 
 def resolve_license_and_provenance(
@@ -198,7 +217,9 @@ def resolve_license_and_provenance(
     if not isinstance(source_commit, str) or not SHA40_RE.fullmatch(source_commit):
         raise ValueError(f"invalid source_commit {source_commit!r}")
     app_tbl = manifest.get("app") if isinstance(manifest.get("app"), dict) else {}
-    lic_tbl = manifest.get("license") if isinstance(manifest.get("license"), dict) else {}
+    lic_tbl = (
+        manifest.get("license") if isinstance(manifest.get("license"), dict) else {}
+    )
     src_tbl = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
     ven_tbl = manifest.get("vendor") if isinstance(manifest.get("vendor"), dict) else {}
 
@@ -209,10 +230,14 @@ def resolve_license_and_provenance(
         or _clean_opt_str(app_tbl.get("spdx"))
     )
     if explicit_license:
-        license_val = _validate_spdx_license(explicit_license, f"{app_dir.name}.license")
+        license_val = _validate_spdx_license(
+            explicit_license, f"{app_dir.name}.license"
+        )
         license_source = "app-toml"
     else:
-        license_val = _validate_spdx_license(REPO_DEFAULT_LICENSE, f"{app_dir.name}.license")
+        license_val = _validate_spdx_license(
+            REPO_DEFAULT_LICENSE, f"{app_dir.name}.license"
+        )
         license_source = REPO_DEFAULT_LICENSE_SOURCE
 
     author_val = (
@@ -235,9 +260,8 @@ def resolve_license_and_provenance(
         or _clean_opt_str(src_tbl.get("upstream_url"))
         or _clean_opt_str(app_tbl.get("upstream_source_url"))
     )
-    upstream_rev = (
-        _clean_opt_str(src_tbl.get("upstream_revision"))
-        or _clean_opt_str(app_tbl.get("upstream_revision"))
+    upstream_rev = _clean_opt_str(src_tbl.get("upstream_revision")) or _clean_opt_str(
+        app_tbl.get("upstream_revision")
     )
     vendor_url = (
         _clean_opt_str(ven_tbl.get("vendor_url"))
@@ -293,9 +317,7 @@ def resolve_license_and_provenance(
             raise ValueError(
                 f"{app_dir.name} must provide both vendorUrl and vendorRevision"
             )
-        validate_commit_pinned_url(
-            vendor_url, vendor_rev, f"{app_dir.name}.vendorUrl"
-        )
+        validate_commit_pinned_url(vendor_url, vendor_rev, f"{app_dir.name}.vendorUrl")
         info["vendorUrl"] = vendor_url
         info["vendorRevision"] = vendor_rev
     return info
@@ -310,10 +332,14 @@ def validate_packaged_source_fields(existing: object) -> None:
             raise ValueError(f"packaged.json[{idx}] must be an object")
         app_id = row.get("id", f"index-{idx}")
         if "license" in row:
-            _validate_spdx_license(row.get("license"), f"packaged.json:{app_id}.license")
+            _validate_spdx_license(
+                row.get("license"), f"packaged.json:{app_id}.license"
+            )
         commit = row.get("sourceCommit")
         if not isinstance(commit, str) or not SHA40_RE.fullmatch(commit):
-            raise ValueError(f"packaged.json {app_id} has invalid sourceCommit: {commit!r}")
+            raise ValueError(
+                f"packaged.json {app_id} has invalid sourceCommit: {commit!r}"
+            )
         if seen_commit is None:
             seen_commit = commit
         elif commit != seen_commit:
@@ -329,12 +355,16 @@ def validate_packaged_source_fields(existing: object) -> None:
             raise ValueError(
                 f"packaged.json {app_id} sourceUrl {source_url!r} != {expected_url!r}"
             )
-        validate_commit_pinned_url(source_url, commit, f"packaged.json:{app_id}.sourceUrl")
+        validate_commit_pinned_url(
+            source_url, commit, f"packaged.json:{app_id}.sourceUrl"
+        )
         if "upstreamSourceUrl" in row or "upstreamRevision" in row:
             u_url = row.get("upstreamSourceUrl")
             u_rev = row.get("upstreamRevision")
             if not isinstance(u_url, str) or not isinstance(u_rev, str):
-                raise ValueError(f"packaged.json {app_id} invalid upstream source fields")
+                raise ValueError(
+                    f"packaged.json {app_id} invalid upstream source fields"
+                )
             validate_commit_pinned_url(
                 u_url, u_rev, f"packaged.json:{app_id}.upstreamSourceUrl"
             )
@@ -354,7 +384,9 @@ def normalize_for_check(rows: list[dict]) -> list[dict]:
         copy = dict(row)
         source_path = copy.get("sourcePath", "")
         copy["sourceCommit"] = _CHECK_NORMALIZED_SHA
-        copy["sourceUrl"] = f"{REPO_BASE_URL}/tree/{_CHECK_NORMALIZED_SHA}/{source_path}"
+        copy["sourceUrl"] = (
+            f"{REPO_BASE_URL}/tree/{_CHECK_NORMALIZED_SHA}/{source_path}"
+        )
         normalized.append(copy)
     return normalized
 

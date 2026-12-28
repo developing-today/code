@@ -30,16 +30,16 @@ RFC 9559 updates RFC 8794 to make the 1-octet EBML Element ID `0x80` valid (used
 
 Every Matroska `Segment` (`0x18538067`) organizes data under up to eight Top-Level Elements:
 
-| Element | Element ID | Role and Key Constraints |
-| :--- | :--- | :--- |
-| `SeekHead` | `0x114D9B74` | Byte-offset index to other top-level elements (`maxOccurs = 2`) |
-| `Info` | `0x1549A966` | Only REQUIRED top-level element; sets `TimestampScale` (default `1000000` ns = 1 ms) |
-| `Tracks` | `0x1654AE6B` | Contains `TrackEntry` (`0xAE`) descriptors (`TrackType`: 1=video, 2=audio, 3=complex, 16=logo, 17=subtitle, 18=buttons, 32=control, 33=metadata); `LanguageBCP47` (RFC 5646) overrides legacy ISO 639-2 `Language` |
-| `Chapters` | `0x1043A770` | `EditionEntry` structures supporting Simple, Ordered, and Nested Chapters |
-| `Cluster` | `0x1F43B675` | Media payload container with mandatory `Timestamp`, `SimpleBlock` (`0xA3`), and `BlockGroup` (`0xA0`); recommended max 5 seconds or 5 MB per cluster |
-| `Cues` | `0x1C53BB6B` | Temporal seek index mapping timestamps to Cluster offsets |
-| `Attachments` | `0x1941A469` | Embedded assets such as cover art (JPEG/PNG) and fonts (RFC 8081); Readers MUST NOT execute attachments |
-| `Tags` | `0x1254C367` | Hierarchical metadata (`TargetTypeValue` 10-70); Tag values take precedence over `TrackEntry\Name` and `ChapString` |
+| Element       | Element ID   | Role and Key Constraints                                                                                                                                                                                           |
+| :------------ | :----------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SeekHead`    | `0x114D9B74` | Byte-offset index to other top-level elements (`maxOccurs = 2`)                                                                                                                                                    |
+| `Info`        | `0x1549A966` | Only REQUIRED top-level element; sets `TimestampScale` (default `1000000` ns = 1 ms)                                                                                                                               |
+| `Tracks`      | `0x1654AE6B` | Contains `TrackEntry` (`0xAE`) descriptors (`TrackType`: 1=video, 2=audio, 3=complex, 16=logo, 17=subtitle, 18=buttons, 32=control, 33=metadata); `LanguageBCP47` (RFC 5646) overrides legacy ISO 639-2 `Language` |
+| `Chapters`    | `0x1043A770` | `EditionEntry` structures supporting Simple, Ordered, and Nested Chapters                                                                                                                                          |
+| `Cluster`     | `0x1F43B675` | Media payload container with mandatory `Timestamp`, `SimpleBlock` (`0xA3`), and `BlockGroup` (`0xA0`); recommended max 5 seconds or 5 MB per cluster                                                               |
+| `Cues`        | `0x1C53BB6B` | Temporal seek index mapping timestamps to Cluster offsets                                                                                                                                                          |
+| `Attachments` | `0x1941A469` | Embedded assets such as cover art (JPEG/PNG) and fonts (RFC 8081); Readers MUST NOT execute attachments                                                                                                            |
+| `Tags`        | `0x1254C367` | Hierarchical metadata (`TargetTypeValue` 10-70); Tag values take precedence over `TrackEntry\Name` and `ChapString`                                                                                                |
 
 ## 3. Blocks, Lacing, Timestamps, and Random Access (Sections 10-11)
 

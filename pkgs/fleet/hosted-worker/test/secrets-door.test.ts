@@ -213,18 +213,12 @@ test("Actions grants: vendor-sync.yml reads github-cli.hosts-yml on workflow_dis
   const okDispatch = await lookup(dispatchToken, "name=github-cli.hosts-yml");
   assert.equal(okDispatch.status, 200);
   assert.equal(okDispatch.headers.get("cache-control"), "no-store");
-  assert.equal(
-    ((await okDispatch.json()) as { value: string }).value,
-    "github.com:\n  oauth_token: test-gh-token\n",
-  );
+  assert.equal(((await okDispatch.json()) as { value: string }).value, "github.com:\n  oauth_token: test-gh-token\n");
 
   const scheduleToken = await asVendorSync("schedule");
   const okSchedule = await lookup(scheduleToken, "name=github-cli.hosts-yml");
   assert.equal(okSchedule.status, 200);
-  assert.equal(
-    ((await okSchedule.json()) as { value: string }).value,
-    "github.com:\n  oauth_token: test-gh-token\n",
-  );
+  assert.equal(((await okSchedule.json()) as { value: string }).value, "github.com:\n  oauth_token: test-gh-token\n");
 
   const pushDenied = await lookup(await asVendorSync("push"), "name=github-cli.hosts-yml");
   assert.equal(pushDenied.status, 403);
@@ -420,17 +414,11 @@ test("Actions OIDC write: pm-service-deploy.yml on main writes only granted name
 
   // Pull-request ref is denied.
   const prToken = await signFor("pm-service-deploy.yml", "refs/pull/42/merge", "pull_request");
-  assert.equal(
-    (await sync(prToken, { entries: [{ name: "pm-service.access-aud", value: "evil" }] })).status,
-    403,
-  );
+  assert.equal((await sync(prToken, { entries: [{ name: "pm-service.access-aud", value: "evil" }] })).status, 403);
 
   // Wrong workflow is denied.
   const otherWf = await signFor("fleet-hosted-deploy.yml", "refs/heads/main", "push");
-  assert.equal(
-    (await sync(otherWf, { entries: [{ name: "pm-service.access-aud", value: "evil" }] })).status,
-    403,
-  );
+  assert.equal((await sync(otherWf, { entries: [{ name: "pm-service.access-aud", value: "evil" }] })).status, 403);
 
   // Secret outside write grant is denied.
   const badName = await sync(goodToken, {

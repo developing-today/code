@@ -43,10 +43,10 @@ Signers and verifiers use the standard 256-bit SM2 prime curve parameters (`p`, 
 
 ### 4.1 IANA Registrations (Section 7)
 
-| Registry | Value | Name / Mnemonic | Status / Flags |
-| :--- | :--- | :--- | :--- |
-| DNSSEC DS RR Type Digest Algorithms | `6` | `SM3` | `OPTIONAL` |
-| DNS Security Algorithm Numbers | `17` | `SM2SM3` (SM2 signing with SM3 hashing) | Zone Signing: `Y`, Trans. Sec.: `*` (undetermined) |
+| Registry                            | Value | Name / Mnemonic                         | Status / Flags                                     |
+| :---------------------------------- | :---- | :-------------------------------------- | :------------------------------------------------- |
+| DNSSEC DS RR Type Digest Algorithms | `6`   | `SM3`                                   | `OPTIONAL`                                         |
+| DNS Security Algorithm Numbers      | `17`  | `SM2SM3` (SM2 signing with SM3 hashing) | Zone Signing: `Y`, Trans. Sec.: `*` (undetermined) |
 
 ### 4.2 Security Considerations (Section 8)
 

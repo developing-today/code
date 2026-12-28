@@ -434,7 +434,9 @@ describe("authenticateCloudflareAccess", () => {
     );
 
     // Invalid signature
-    await checkRejected(reqWithJwt(await signJwt(wrongKey.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims())));
+    await checkRejected(
+      reqWithJwt(await signJwt(wrongKey.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims())),
+    );
 
     // Wrong algorithms: none, HS256
     const algNone = `${b64urlJson({ alg: "none", kid: "kid-1" })}.${b64urlJson(validClaims())}.`;
@@ -444,32 +446,55 @@ describe("authenticateCloudflareAccess", () => {
 
     // Wrong iss & aud
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ iss: "https://evil.cloudflareaccess.com" }))),
+      reqWithJwt(
+        await signJwt(
+          key1.pair.privateKey,
+          { alg: "RS256", kid: "kid-1" },
+          validClaims({ iss: "https://evil.cloudflareaccess.com" }),
+        ),
+      ),
     );
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ aud: "other-aud" }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ aud: "other-aud" })),
+      ),
     );
 
     // Expired exp & future nbf
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ exp: NOW_SEC - 120 }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ exp: NOW_SEC - 120 })),
+      ),
     );
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ nbf: NOW_SEC + 120 }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ nbf: NOW_SEC + 120 })),
+      ),
     );
 
     // email_verified: false & non-owner email
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ email_verified: false }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ email_verified: false })),
+      ),
     );
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ email: "stranger@example.com" }))),
+      reqWithJwt(
+        await signJwt(
+          key1.pair.privateKey,
+          { alg: "RS256", kid: "kid-1" },
+          validClaims({ email: "stranger@example.com" }),
+        ),
+      ),
     );
 
     // Missing required Access config vars
     const validJwt = await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims());
     await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_TEAM_DOMAIN: undefined }));
-    await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_TEAM_DOMAIN: "https://snowy-sun-58a9.cloudflareaccess.com" }));
+    await checkRejected(
+      reqWithJwt(validJwt),
+      baseEnv(tenancy, { ACCESS_TEAM_DOMAIN: "https://snowy-sun-58a9.cloudflareaccess.com" }),
+    );
     await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_AUD: "" }));
     await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_OWNER_EMAILS: "" }));
 

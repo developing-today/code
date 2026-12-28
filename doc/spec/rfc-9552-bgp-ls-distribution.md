@@ -25,23 +25,23 @@ RFC 9552 specifies a mechanism by which link-state and Traffic Engineering (TE) 
 
 BGP-LS uses dedicated Multiprotocol BGP address family identifiers and a dedicated optional, non-transitive path attribute:
 
-| Parameter | Value | Description |
-| :--- | :--- | :--- |
-| AFI | `16388` | BGP-LS Address Family Identifier |
-| SAFI | `71` | BGP-LS (standard link-state topology) |
-| SAFI | `72` | BGP-LS-VPN (adds an 8-octet Route Distinguisher) |
-| Path Attribute | `29` | BGP-LS Attribute (optional, non-transitive) |
+| Parameter      | Value   | Description                                      |
+| :------------- | :------ | :----------------------------------------------- |
+| AFI            | `16388` | BGP-LS Address Family Identifier                 |
+| SAFI           | `71`    | BGP-LS (standard link-state topology)            |
+| SAFI           | `72`    | BGP-LS-VPN (adds an 8-octet Route Distinguisher) |
+| Path Attribute | `29`    | BGP-LS Attribute (optional, non-transitive)      |
 
 ### 2.1 NLRI Types (Table 1 / Table 12)
 
-| Type | Name | Notes |
-| :--- | :--- | :--- |
-| `0` | Reserved | Invalid for origination |
-| `1` | Node NLRI | Identifies a router or pseudonode |
-| `2` | Link NLRI | Identifies a unidirectional link between local and remote nodes |
-| `3` | IPv4 Topology Prefix NLRI | Identifies an IPv4 prefix originated by a node |
-| `4` | IPv6 Topology Prefix NLRI | Identifies an IPv6 prefix originated by a node |
-| `65000-65535` | Private Use | Carries a 4-octet Private Enterprise Number (PEN) |
+| Type          | Name                      | Notes                                                           |
+| :------------ | :------------------------ | :-------------------------------------------------------------- |
+| `0`           | Reserved                  | Invalid for origination                                         |
+| `1`           | Node NLRI                 | Identifies a router or pseudonode                               |
+| `2`           | Link NLRI                 | Identifies a unidirectional link between local and remote nodes |
+| `3`           | IPv4 Topology Prefix NLRI | Identifies an IPv4 prefix originated by a node                  |
+| `4`           | IPv6 Topology Prefix NLRI | Identifies an IPv6 prefix originated by a node                  |
+| `65000-65535` | Private Use               | Carries a 4-octet Private Enterprise Number (PEN)               |
 
 Unknown NLRI types MUST be preserved and propagated as opaque data (an explicit deviation from RFC 7606 Section 5.4).
 

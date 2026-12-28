@@ -1395,10 +1395,8 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
     let in_shard = std::env::var("ATLAS_EMBED_CACHE_IN_SHARD")
         .map(|v| !v.is_empty() && v != "0")
         .unwrap_or(false);
-    let mut cli_embedder = CliEmbedder::new(
-        atlas_core::DEFAULT_MODEL.to_string(),
-        EmbedderChoice::Auto,
-    );
+    let mut cli_embedder =
+        CliEmbedder::new(atlas_core::DEFAULT_MODEL.to_string(), EmbedderChoice::Auto);
     if in_shard && let Some(spec) = &settings.shards {
         let ceiling = serve_discovery_ceiling(&settings.clients);
         let store_set = open_from_spec_with_options(spec, ceiling, &settings.vec_table, true)

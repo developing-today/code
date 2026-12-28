@@ -53,8 +53,8 @@ pub use content::{
     ContentStore, ContentStores, content_store_name, discover_content_stores,
     parse_content_store_name,
 };
-pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
 pub use embed_store::ShardEmbeddingStore;
+pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
 pub use scan::{
     FANOUT_CANCELLED, FanoutBranch, FanoutQuery, FanoutResult, MergeProof, MultiFanoutQuery,
     ShardHit, ShardPage, ShardProof, ShardedBackend, fanout_scan, fanout_scan_multi,

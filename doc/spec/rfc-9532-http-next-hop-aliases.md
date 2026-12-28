@@ -63,6 +63,6 @@ Proxy-Status: ExampleProxy; next-hop-aliases=""
 
 IANA has registered the following entry in the `HTTP Proxy-Status Parameters` registry (`https://www.iana.org/assignments/http-proxy-status`):
 
-| Name | Description | Reference |
-| --- | --- | --- |
-| `next-hop-aliases` | List of DNS aliases encountered when resolving the next hop | RFC 9532 |
+| Name               | Description                                                 | Reference |
+| ------------------ | ----------------------------------------------------------- | --------- |
+| `next-hop-aliases` | List of DNS aliases encountered when resolving the next hop | RFC 9532  |

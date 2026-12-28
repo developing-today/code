@@ -43,15 +43,13 @@ on:
         type: string
         default: github-backup
   schedule:
-# >>> MANAGED SCHEDULE — DO NOT EDIT DIRECTLY >>>
-# This cron is owned by the github-backup manager in developing-today/code
-# (infra/github-backup/schedules.json). Change the schedule there; the
-# manager rewrites the line between these banners. Direct edits will be
-# overwritten and flagged by the weekly check.
-
+    # >>> MANAGED SCHEDULE — DO NOT EDIT DIRECTLY >>>
+    # This cron is owned by the github-backup manager in developing-today/code
+    # (infra/github-backup/schedules.json). Change the schedule there; the
+    # manager rewrites the line between these banners. Direct edits will be
+    # overwritten and flagged by the weekly check.
 
     - cron: "47 5 * * 1"
-
 
 # <<< MANAGED SCHEDULE — DO NOT EDIT DIRECTLY <<<
 

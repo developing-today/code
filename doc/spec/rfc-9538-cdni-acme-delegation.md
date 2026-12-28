@@ -24,13 +24,9 @@ A dCDN advertises support for ACME delegation to a uCDN via the FCI `FCI.Metadat
     {
       "capability-type": "FCI.Metadata",
       "capability-value": {
-        "metadata": [
-          "ACMEDelegationMethod"
-        ]
+        "metadata": ["ACMEDelegationMethod"]
       },
-      "footprints": [
-        "Footprint objects"
-      ]
+      "footprints": ["Footprint objects"]
     }
   ]
 }
@@ -40,12 +36,12 @@ A dCDN advertises support for ACME delegation to a uCDN via the FCI `FCI.Metadat
 
 The uCDN bootstraps delegation for a dCDN by publishing a `MI.ACMEDelegationMethod` generic metadata object. The dCDN distinguishes STAR vs. non-STAR delegation solely by the **presence or absence of the `lifetime` property**.
 
-| Property | Type | Mandatory | Semantics |
-| --- | --- | --- | --- |
-| `acme-delegation` | String (HTTPS URL) | Yes | URL pointing to an ACME delegation object (RFC 9115 Section 2.3.1.3) for the dCDN account on the uCDN ACME server. MUST use the `https` scheme. |
-| `time-window` | `TimeWindow` (RFC 8006 Sec 4.3.4) | Yes | Validity window (`start`, `end` Unix timestamps). For STAR: certificate `start-date` and `end-date`. For non-STAR: certificate `notBefore` and `notAfter`. |
-| `lifetime` | Integer | Conditional (Yes for STAR; omitted for non-STAR) | STAR certificate lifetime per RFC 8739 Section 3.1.1. Its presence explicitly selects STAR delegation. |
-| `lifetime-adjust` | Integer | No | Optional STAR `lifetime-adjust` attribute per RFC 8739 Section 3.1.1. |
+| Property          | Type                              | Mandatory                                        | Semantics                                                                                                                                                  |
+| ----------------- | --------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `acme-delegation` | String (HTTPS URL)                | Yes                                              | URL pointing to an ACME delegation object (RFC 9115 Section 2.3.1.3) for the dCDN account on the uCDN ACME server. MUST use the `https` scheme.            |
+| `time-window`     | `TimeWindow` (RFC 8006 Sec 4.3.4) | Yes                                              | Validity window (`start`, `end` Unix timestamps). For STAR: certificate `start-date` and `end-date`. For non-STAR: certificate `notBefore` and `notAfter`. |
+| `lifetime`        | Integer                           | Conditional (Yes for STAR; omitted for non-STAR) | STAR certificate lifetime per RFC 8739 Section 3.1.1. Its presence explicitly selects STAR delegation.                                                     |
+| `lifetime-adjust` | Integer                           | No                                               | Optional STAR `lifetime-adjust` attribute per RFC 8739 Section 3.1.1.                                                                                      |
 
 ### 3.1 STAR Delegation Example
 
@@ -93,6 +89,6 @@ Per RFC 9115 Section 2.3.1.3, the underlying ACME delegation object currently ex
 
 Registered in the IANA `CDNI Payload Types` registry:
 
-| Payload Type | Interface | Reference |
-| --- | --- | --- |
-| `MI.ACMEDelegationMethod` | `MI/FCI` | RFC 9538 |
+| Payload Type              | Interface | Reference |
+| ------------------------- | --------- | --------- |
+| `MI.ACMEDelegationMethod` | `MI/FCI`  | RFC 9538  |

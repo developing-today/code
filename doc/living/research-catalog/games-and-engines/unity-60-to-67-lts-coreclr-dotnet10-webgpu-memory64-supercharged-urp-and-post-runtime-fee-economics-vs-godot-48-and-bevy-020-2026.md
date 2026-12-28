@@ -38,15 +38,15 @@ Following the **September 12, 2024 Runtime Fee cancellation**, Unity reverted to
 
 ## Release Progression & Architecture (`6.0` → `6.7 LTS` → `6.8`/`7.0`)
 
-| Release | Date / Support Window | Headline Architectural Changes |
-| :--- | :--- | :--- |
-| **Unity `6.0` (`6000.0`)** | Oct 17, 2024 (`6000.0.38f1` Feb 14, 2025) | Initial Unity 6 baseline; optional Personal splash screen; Android 16 KB page-size support landed in `6000.0.38f1` and `6000.1+`. |
-| **Unity `6.3 LTS` (`6000.3`)** | Dec 4, 2025 (supported to Dec 2027) | Production LTS baseline for 2026–2027 commercial shipping titles. |
-| **Unity `6.4` (`6000.4`)** | Mar 19, 2026 | **Render Graph only** in URP (`URP_COMPATIBILITY_MODE` removed); Burst job support on Web targets. |
-| **Unity `6.5`** | Mid-2026 | Built-in Render Pipeline (BiRP) formally deprecated (supported through `6.7 LTS` to end of 2028/late 2029); CoreCLR lifecycle API introduced. |
-| **Unity `6.6` (`6000.6`)** | Aug 31 / Sept 1, 2026 | **WebGPU** graduated from experimental; **Wasm 64-bit (`4 GB → 16 GB`)**; fast Enter Play Mode default; PSO caching + DXE compiler (Unity-cited up to 50% faster builds). |
-| **Unity `6.7 LTS`** | Dec 2026 (2 yr Personal/Pro to late 2028; 3 yr Enterprise/Industry to late 2029) | **Supercharged URP** unifying URP + HDRP; **Surface Cache GI (SCGI)** real-time GI without lightmap UVs + mobile-scalable SSR; **Experimental CoreCLR desktop player** (`.NET 10.0.15` in beta); progressive Web asset loading; `MethodReload`; `Project Auditor`; **Unity CLI + official AI agent skills** (Claude Code/Codex/Grok). |
-| **Unity `6.8` / `7.0`** | Beta Dec 2026; GA targeted Q1 2027 | **Mono completely removed**; CoreCLR (`.NET 10` / C# 14) becomes the sole JIT/desktop scripting runtime; dynamic incremental code reloads; no breaking project rewrite from `6.x`. |
+| Release                        | Date / Support Window                                                            | Headline Architectural Changes                                                                                                                                                                                                                                                                                                        |
+| :----------------------------- | :------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Unity `6.0` (`6000.0`)**     | Oct 17, 2024 (`6000.0.38f1` Feb 14, 2025)                                        | Initial Unity 6 baseline; optional Personal splash screen; Android 16 KB page-size support landed in `6000.0.38f1` and `6000.1+`.                                                                                                                                                                                                     |
+| **Unity `6.3 LTS` (`6000.3`)** | Dec 4, 2025 (supported to Dec 2027)                                              | Production LTS baseline for 2026–2027 commercial shipping titles.                                                                                                                                                                                                                                                                     |
+| **Unity `6.4` (`6000.4`)**     | Mar 19, 2026                                                                     | **Render Graph only** in URP (`URP_COMPATIBILITY_MODE` removed); Burst job support on Web targets.                                                                                                                                                                                                                                    |
+| **Unity `6.5`**                | Mid-2026                                                                         | Built-in Render Pipeline (BiRP) formally deprecated (supported through `6.7 LTS` to end of 2028/late 2029); CoreCLR lifecycle API introduced.                                                                                                                                                                                         |
+| **Unity `6.6` (`6000.6`)**     | Aug 31 / Sept 1, 2026                                                            | **WebGPU** graduated from experimental; **Wasm 64-bit (`4 GB → 16 GB`)**; fast Enter Play Mode default; PSO caching + DXE compiler (Unity-cited up to 50% faster builds).                                                                                                                                                             |
+| **Unity `6.7 LTS`**            | Dec 2026 (2 yr Personal/Pro to late 2028; 3 yr Enterprise/Industry to late 2029) | **Supercharged URP** unifying URP + HDRP; **Surface Cache GI (SCGI)** real-time GI without lightmap UVs + mobile-scalable SSR; **Experimental CoreCLR desktop player** (`.NET 10.0.15` in beta); progressive Web asset loading; `MethodReload`; `Project Auditor`; **Unity CLI + official AI agent skills** (Claude Code/Codex/Grok). |
+| **Unity `6.8` / `7.0`**        | Beta Dec 2026; GA targeted Q1 2027                                               | **Mono completely removed**; CoreCLR (`.NET 10` / C# 14) becomes the sole JIT/desktop scripting runtime; dynamic incremental code reloads; no breaking project rewrite from `6.x`.                                                                                                                                                    |
 
 ## Deep Dive: CoreCLR Transition & Subtle Runtime Hazards
 
@@ -68,6 +68,7 @@ Unity's official **[Path to CoreCLR (2026 Upgrade Guide)](https://discussions.un
 ## Licensing, Pricing & Terms Governance (Post-Runtime-Fee)
 
 On **September 12, 2024**, Unity CEO Matt Bromberg [canceled the Runtime Fee](https://unity.com/blog/unity-is-canceling-the-runtime-fee) for games customers, followed by updated **[Editor Software Terms](https://unity.com/blog/terms-update-runtime-fee-cancellation)** on October 10, 2024:
+
 - **Unity Personal**: Free up to **\$200,000 USD** annual revenue/funding (doubled from \$100K; splash screen removable in Unity 6).
 - **Unity Pro**: **\$2,200 USD/year per seat** (+8%), required above \$200,000 USD revenue/funding.
 - **Unity Enterprise**: +25% seat increase, required above \$25M USD revenue/funding (minimum seat commitments may apply).
@@ -81,13 +82,13 @@ On **September 12, 2024**, Unity CEO Matt Bromberg [canceled the Runtime Fee](ht
 
 ## Engine Matrix: Unity `6.7 LTS` vs. Godot `4.8`, Bevy `0.20` & Defold `1.12`
 
-| Dimension | Unity `6.7 LTS` (`6.8` CoreCLR) | Godot `4.8` (Dec 2026) | Bevy `0.20` (Rust) | Defold `1.12` (2026) |
-| :--- | :--- | :--- | :--- | :--- |
-| **License & Cost** | Proprietary; Personal free `<`\$200K; Pro \$2,200/seat/yr | MIT (100% free, zero royalties) | MIT / Apache-2.0 | Defold License (source-available, \$0 royalty) |
-| **Scripting / Runtime** | CoreCLR (`.NET 10` / C# 14) desktop; **IL2CPP + Boehm GC** mobile/Web | GDScript + C# (.NET) + GDExtension (Rust/C++/Zig) | Pure Rust ECS (zero GC) | LuaJIT / Lua + native C/C++ extensions |
-| **Web / Wasm Footprint** | Heavy (WebGPU GA in `6.6`, Memory64 16 GB, iOS RAM caution) | Medium (Wasm SIMD, single/multi-threaded trade-offs) | Compact-to-medium (Rust `wgpu`/WebGPU) | Ultra-tiny (**1.06 MB** Wasm HTML5, WebGPU backend) |
-| **Android 16 KB Support** | Engine ready (`6000.0.38f1+`); 3P `.so` plugins are main trap | Native (`4.5`–`4.8` + individual export templates) | Native via `cargo-ndk` / `wgpu` | Native C/C++ runtime |
-| **Hermetic Nix / Roc Fit** | Poor (proprietary Editor/Hub, seat auth) | Strong (open source, `libgodot` embedding) | Excellent (native Cargo/Nix/Roc ABI) | Good (Bob CLI headless builds) |
+| Dimension                  | Unity `6.7 LTS` (`6.8` CoreCLR)                                       | Godot `4.8` (Dec 2026)                               | Bevy `0.20` (Rust)                     | Defold `1.12` (2026)                                |
+| :------------------------- | :-------------------------------------------------------------------- | :--------------------------------------------------- | :------------------------------------- | :-------------------------------------------------- |
+| **License & Cost**         | Proprietary; Personal free `<`\$200K; Pro \$2,200/seat/yr             | MIT (100% free, zero royalties)                      | MIT / Apache-2.0                       | Defold License (source-available, \$0 royalty)      |
+| **Scripting / Runtime**    | CoreCLR (`.NET 10` / C# 14) desktop; **IL2CPP + Boehm GC** mobile/Web | GDScript + C# (.NET) + GDExtension (Rust/C++/Zig)    | Pure Rust ECS (zero GC)                | LuaJIT / Lua + native C/C++ extensions              |
+| **Web / Wasm Footprint**   | Heavy (WebGPU GA in `6.6`, Memory64 16 GB, iOS RAM caution)           | Medium (Wasm SIMD, single/multi-threaded trade-offs) | Compact-to-medium (Rust `wgpu`/WebGPU) | Ultra-tiny (**1.06 MB** Wasm HTML5, WebGPU backend) |
+| **Android 16 KB Support**  | Engine ready (`6000.0.38f1+`); 3P `.so` plugins are main trap         | Native (`4.5`–`4.8` + individual export templates)   | Native via `cargo-ndk` / `wgpu`        | Native C/C++ runtime                                |
+| **Hermetic Nix / Roc Fit** | Poor (proprietary Editor/Hub, seat auth)                              | Strong (open source, `libgodot` embedding)           | Excellent (native Cargo/Nix/Roc ABI)   | Good (Bob CLI headless builds)                      |
 
 ## Concrete Relevance to `developing-today/code` & ROC Arcade (`#28437`)
 
