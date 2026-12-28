@@ -208,7 +208,7 @@ proptest! {
         };
 
         let out = search.outcome();
-        prop_assert_eq!(out.results, expected_results);
+        prop_assert_eq!(out.results.clone(), expected_results);
         prop_assert_eq!(out.local_not_found, local_ids.is_empty());
         prop_assert_eq!(out.pending.clone(), None);
         prop_assert_eq!(out.stopped, Some(stop_reason));
@@ -261,7 +261,7 @@ proptest! {
         prop_assert!(search.is_stopped());
 
         let out = search.outcome();
-        prop_assert_eq!(out.failed_at, vec!["p0".to_owned()]);
+        prop_assert_eq!(out.failed_at.clone(), vec!["p0".to_owned()]);
         prop_assert_eq!(out.pending.clone(), None);
         prop_assert_eq!(out.not_asked.len(), peer_count - 1);
         prop_assert!(out.has_gaps());
