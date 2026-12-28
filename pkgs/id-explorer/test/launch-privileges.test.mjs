@@ -631,3 +631,60 @@ test("review scans bounded pages and refuses a foreign cursor or damaged approva
   await assert.rejects(reader.policy.revokeSaved("peer", "app-1", page.grants[1].id), /standing-unavailable/);
   assert.deepEqual(reader.runs, []);
 });
+
+// Browser-facing view only. The private journal and cursor stay in Node.
+test("a fresh wallet page can withdraw a signed grant without running its app",
+  { skip: !process.env.CHROME_BIN, timeout: 60000 }, async t => {
+    const { chromium } = await import("playwright-core");
+    const { build } = await import("esbuild");
+    const script = (await build({ entryPoints: ["player/isolation/grant-view.mjs"],
+      bundle: true, format: "esm", write: false })).outputFiles[0].contents;
+    const d = device(t), first = d.open(), current = d.open();
+    for (let i = 0; i < 9; ++i)
+      assert.ok((await first.open(await signed(zones(), { app: "store-" + i }))).ok);
+    first.close();
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 820 }, hasTouch: true });
+    await page.route("**/*", route => {
+      const url = route.request().url();
+      if (url === "https://wallet.test/") return route.fulfill({ contentType: "text/html",
+        body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
+      if (url === "https://wallet.test/grants.mjs")
+        return route.fulfill({ contentType: "text/javascript", body: Buffer.from(script) });
+      return route.abort();
+    });
+    let cursor;
+    await page.exposeFunction("reviewPage", async more => {
+      const result = await current.policy.saved(more ? cursor : null);
+      cursor = result.next;
+      return { grants: result.grants, next: !!cursor };
+    });
+    await page.exposeFunction("withdrawGrant", current.policy.revokeSaved);
+    await page.goto("https://wallet.test/");
+    await page.evaluate(async () => {
+      const { showLaunchGrants } = await import("./grants.mjs");
+      const region = document.querySelector("main");
+      const controller = window.walletSession = new AbortController();
+      const policy = { list: () => [], subscribe() {}, saved: window.reviewPage, revokeSaved: window.withdrawGrant };
+      showLaunchGrants(region, policy, controller.signal);
+    });
+    const more = page.getByRole("button", { name: "Next saved permissions" });
+    await more.waitFor();
+    assert.equal(await page.locator("article").count(), 8);
+    await more.tap();
+    const button = page.getByRole("button", { name: "Revoke access for store-8 by peer" });
+    await button.waitFor();
+    assert.equal(await page.locator("article").count(), 1);
+    assert.match(await page.locator("article").innerText(), /Receive clock ticks/);
+    await button.evaluate(element => element.click());
+    assert.equal(current.journal.length, 0);
+    await button.tap();
+    await page.getByText("Grant revoked.", { exact: true }).waitFor();
+    const event = JSON.parse(current.journal[0].record);
+    assert.equal(event.app, "store-8");
+    assert.equal(event.decision, "revoke");
+    assert.deepEqual(current.runs, []);
+    await page.evaluate(() => window.walletSession.abort());
+    assert.equal(await page.locator("main").innerText(), "");
+  });
