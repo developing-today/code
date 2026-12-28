@@ -24,13 +24,17 @@ fn schedule_recurrence_validator_enforces_pairing_horizon_and_count_bounds() -> 
     // One-shot and boundary recurring pairs succeed.
     validate_schedule_recurrence(None, None)?;
     validate_schedule_recurrence(Some(1), Some(2))?;
-    validate_schedule_recurrence(Some(MAX_SCHEDULE_HORIZON_MS), Some(MAX_SCHEDULE_RECURRENCES))?;
+    validate_schedule_recurrence(
+        Some(MAX_SCHEDULE_HORIZON_MS),
+        Some(MAX_SCHEDULE_RECURRENCES),
+    )?;
 
     let Err(err) = validate_schedule_recurrence(None, Some(2)) else {
         return Err("expected count without interval_ms to fail".into());
     };
     assert!(
-        err.to_string().contains("schedule count requires interval_ms"),
+        err.to_string()
+            .contains("schedule count requires interval_ms"),
         "unexpected diagnostic: {err}"
     );
 
@@ -48,8 +52,9 @@ fn schedule_recurrence_validator_enforces_pairing_horizon_and_count_bounds() -> 
             return Err(format!("expected interval_ms={bad_interval} to fail").into());
         };
         assert!(
-            err.to_string()
-                .contains(&format!("schedule interval_ms must be 1 to {MAX_SCHEDULE_HORIZON_MS}")),
+            err.to_string().contains(&format!(
+                "schedule interval_ms must be 1 to {MAX_SCHEDULE_HORIZON_MS}"
+            )),
             "unexpected diagnostic for interval_ms={bad_interval}: {err}"
         );
     }
@@ -59,8 +64,9 @@ fn schedule_recurrence_validator_enforces_pairing_horizon_and_count_bounds() -> 
             return Err(format!("expected count={bad_count} to fail").into());
         };
         assert!(
-            err.to_string()
-                .contains(&format!("schedule count must be 2 to {MAX_SCHEDULE_RECURRENCES}")),
+            err.to_string().contains(&format!(
+                "schedule count must be 2 to {MAX_SCHEDULE_RECURRENCES}"
+            )),
             "unexpected diagnostic for count={bad_count}: {err}"
         );
     }
@@ -80,8 +86,9 @@ fn schedule_id_validator_enforces_exact_length_and_printable_ascii_edges() -> Te
             return Err(format!("expected schedule id len {} to fail", bad_len.len()).into());
         };
         assert!(
-            err.to_string()
-                .contains(&format!("schedule id must be 1 to {MAX_SCHEDULE_ID_BYTES} bytes")),
+            err.to_string().contains(&format!(
+                "schedule id must be 1 to {MAX_SCHEDULE_ID_BYTES} bytes"
+            )),
             "unexpected length diagnostic: {err}"
         );
     }
@@ -149,8 +156,9 @@ fn blob_hash_validator_enforces_exact_64_lowercase_hex_chars() -> TestResult {
             return Err(format!("expected blob hash len {} to fail", bad_len.len()).into());
         };
         assert!(
-            err.to_string()
-                .contains(&format!("blob hash must be {MAX_BLOB_ID_BYTES} hex characters")),
+            err.to_string().contains(&format!(
+                "blob hash must be {MAX_BLOB_ID_BYTES} hex characters"
+            )),
             "unexpected length diagnostic: {err}"
         );
     }

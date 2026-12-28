@@ -9,9 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use id_core::graph::board_view::{
-    AcceptedEntry, project_board, project_board_with_tombstones,
-};
+use id_core::graph::board_view::{AcceptedEntry, project_board, project_board_with_tombstones};
 use id_core::graph::social::{SocialObject, SocialObjectKind};
 use id_core::graph::social_envelope::SOCIAL_SCHEMA_VERSION;
 use id_core::graph::term::ObjectRef;
@@ -111,7 +109,10 @@ fn spec_table_tombstones_promote_descendants_and_flag_orphans() {
 #[test]
 fn spec_table_parent_cycle_renders_back_reference_without_dropping() {
     let board = oid(1);
-    let topics = vec![accepted(1, social_obj(10, SocialObjectKind::Topic, Some(1)))];
+    let topics = vec![accepted(
+        1,
+        social_obj(10, SocialObjectKind::Topic, Some(1)),
+    )];
     let comments = HashMap::from([(
         oid(10),
         vec![

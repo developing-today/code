@@ -120,8 +120,18 @@ fn lifecycle_reserve_idempotency_conflict_and_settlement_accounting() -> Result<
 fn trapped_and_not_started_outcomes_and_over_reserve_refusal() -> Result<(), BudgetRefusal> {
     let mut ledger = FuelLedger::new();
     ledger.issue(root_grant("root"), 100)?;
-    ledger.reserve("inv-trap", "root", &sample_quote("q-trap", 40, 20, 15), NOW_MS)?;
-    ledger.reserve("inv-skip", "root", &sample_quote("q-skip", 30, 10, 5), NOW_MS)?;
+    ledger.reserve(
+        "inv-trap",
+        "root",
+        &sample_quote("q-trap", 40, 20, 15),
+        NOW_MS,
+    )?;
+    ledger.reserve(
+        "inv-skip",
+        "root",
+        &sample_quote("q-skip", 30, 10, 5),
+        NOW_MS,
+    )?;
     assert!(ledger.balance("root").is_some_and(|bal| bal.is_exhausted()));
 
     // Over-reserve debit is refused without mutating state.
@@ -131,7 +141,10 @@ fn trapped_and_not_started_outcomes_and_over_reserve_refusal() -> Result<(), Bud
         host_units: 0,
         effect_receipts: Vec::new(),
     };
-    assert_eq!(ledger.settle("inv-trap", &over), Err(BudgetRefusal::OverReserve));
+    assert_eq!(
+        ledger.settle("inv-trap", &over),
+        Err(BudgetRefusal::OverReserve)
+    );
 
     // Trap bills quoted trap_guest_charge (15), ignoring measured guest_units (39).
     let trapped = Measurement {

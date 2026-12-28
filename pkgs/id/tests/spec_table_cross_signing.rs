@@ -72,7 +72,10 @@ fn spec_table_challenge_symmetry_roundtrip_and_bounds() {
 
     assert_eq!(c_ab.keys(), (&key_low, &key_high));
     assert_eq!(c_ab, c_ba);
-    assert_eq!(c_ab.challenge_bytes().unwrap(), c_ba.challenge_bytes().unwrap());
+    assert_eq!(
+        c_ab.challenge_bytes().unwrap(),
+        c_ba.challenge_bytes().unwrap()
+    );
     assert_eq!(c_ab.id().unwrap(), c_ba.id().unwrap());
 
     let encoded = c_ab.challenge_bytes().unwrap();
@@ -88,14 +91,7 @@ fn spec_table_challenge_symmetry_roundtrip_and_bounds() {
     let long_nonce = vec![0xAA; MAX_NONCE_BYTES + 1];
 
     assert_eq!(
-        LinkChallenge::new(
-            key_low,
-            key_low,
-            "same-owner",
-            scope.clone(),
-            vec![1],
-            100,
-        ),
+        LinkChallenge::new(key_low, key_low, "same-owner", scope.clone(), vec![1], 100,),
         Err(LinkError::SameKey)
     );
     assert!(matches!(

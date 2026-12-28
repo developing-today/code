@@ -96,7 +96,8 @@ fn fan_snapshot() -> Value {
     for i in 0..30 {
         let spoke = format!("s{i:02}");
         nodes.push(json!({"id": spoke, "kind": "note", "created_at": 101 + i}));
-        edges.push(json!({"kind": "references", "from": spoke, "to": "hub", "created_at": 200 + i}));
+        edges
+            .push(json!({"kind": "references", "from": spoke, "to": "hub", "created_at": 200 + i}));
     }
     for i in 0..5 {
         edges.push(json!({"kind": "references", "from": "hub", "to": format!("s{i:02}"), "created_at": 300 + i}));

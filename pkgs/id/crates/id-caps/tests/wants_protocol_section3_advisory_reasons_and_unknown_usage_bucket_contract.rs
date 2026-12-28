@@ -90,11 +90,7 @@ fn all_six_custom_with_constructors_emit_reason_and_plain_constructors_omit_reas
         (CapError::bad_args_with("b"), "bad_args", "b"),
         (CapError::failed_with("f"), "failed", "f"),
         (CapError::actor_denied_with("a"), "actor_denied", "a"),
-        (
-            CapError::outside_ceiling_with("o"),
-            "outside_ceiling",
-            "o",
-        ),
+        (CapError::outside_ceiling_with("o"), "outside_ceiling", "o"),
     ];
 
     for (err, expected_code, expected_reason) in with_cases {

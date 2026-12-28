@@ -64,8 +64,8 @@ fn gate_policy_filters_domains_and_clamps_payload_budget() {
     assert!(!default_policy.admits_domain("bad domain"));
     assert!(!default_policy.admits_domain("bad\tdomain"));
 
-    let narrowed = GatePolicy::admitting(["alpha".to_owned(), "beta".to_owned()])
-        .with_max_payload_bytes(1024);
+    let narrowed =
+        GatePolicy::admitting(["alpha".to_owned(), "beta".to_owned()]).with_max_payload_bytes(1024);
     assert_eq!(narrowed.max_payload_bytes(), 1024);
     assert!(narrowed.admits_domain("alpha"));
     assert!(narrowed.admits_domain("beta"));

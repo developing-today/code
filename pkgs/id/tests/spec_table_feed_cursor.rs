@@ -47,13 +47,7 @@ fn spec_table_append_idempotency_and_sequence_exhaustion() {
     assert_eq!(ledger.high_water(), 2);
     assert_eq!(ledger.entries().len(), 2);
 
-    let mut maxed = FeedLedger::new(
-        "srv-1".to_owned(),
-        "ten-1".to_owned(),
-        QUERY_A,
-        1,
-        u64::MAX,
-    );
+    let mut maxed = FeedLedger::new("srv-1".to_owned(), "ten-1".to_owned(), QUERY_A, 1, u64::MAX);
     assert_eq!(
         maxed.append("auth-a".to_owned(), 1, 1, "obj-max".to_owned()),
         Err(LedgerError::SequenceExhausted)

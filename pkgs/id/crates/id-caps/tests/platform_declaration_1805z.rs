@@ -86,7 +86,10 @@ fn signature_verification_rejects_tampered_fields_and_wrong_key() {
     assert_eq!(signed.verify_signature(), Ok(()));
 
     signed.declaration.epoch = 3;
-    assert_eq!(signed.verify_signature(), Err(PlatformRefusal::BadSignature));
+    assert_eq!(
+        signed.verify_signature(),
+        Err(PlatformRefusal::BadSignature)
+    );
 
     let wrong_signer = SignedPlatformDeclaration::sign(decl, &key_b);
     assert_eq!(
