@@ -344,7 +344,7 @@ proptest! {
             match ms {
                 Some(lifetime) => {
                     prop_assert!(line.starts_with(host.as_str()));
-                    prop_assert!(line.contains(&format!("{lifetime} ms")));
+                    prop_assert!(line.contains(&format!("{} ms", lifetime)));
                 }
                 None => prop_assert_eq!(line, host),
             }
