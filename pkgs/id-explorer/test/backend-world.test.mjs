@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { tag, cost } from "./backend/fixture.mjs";
-import { player, request, version, worlds } from "./backend/world-fixture.mjs";
+import { caller as backendCaller, player, request, version, worlds } from "./backend/world-fixture.mjs";
 
 test("workerd: two clients rejoin after idle and bounded pure chunks match a continuous reference", async t => {
   const { install, turn, inspect, restart, send } = await worlds(t);
@@ -90,6 +90,7 @@ test("workerd: interruption charges the turn, preserves the checkpoint and permi
 test("workerd: exact caller scopes, host placement, disclosure, compatible rollout and rollback", async t => {
   const { install, turn, inspect, control, send } = await worlds(t, [
     version(1, { effects: ["clock"] }), version(2), version(3, { codec: "other" }),
+    version(8, { backend: "grove", artifact: tag(93) }),
   ]);
   const west = { instance: "a2" };
   assert.equal(await install(9), "refused");
@@ -101,7 +102,8 @@ test("workerd: exact caller scopes, host placement, disclosure, compatible rollo
   await turn("join", { ack: tag(1) });
   await turn("join", { ack: tag(1) }, 0, west);
   assert.equal((await send("report")).backends[0].recent.distinct, 1);
-  const caller = { actor: { kind: "backend", id: tag(54), artifact: tag(93) } };
+  await install(8, null, 0, { instance: "b1" });
+  const caller = backendCaller();
   assert.equal(await turn("call", request(1), 0, { ...caller, deny: "call" }), "refused");
   assert.equal((await turn("call", request(1), 0, caller)).status, "call");
   const checkpoint = (await inspect()).checkpoint;
@@ -112,6 +114,9 @@ test("workerd: exact caller scopes, host placement, disclosure, compatible rollo
   assert.equal((await inspect()).checkpoint, checkpoint);
   assert.equal(await turn("call", request(1)), "refused");
   assert.equal((await install(1, 2)).generation, 3);
+  assert.equal(await turn("call", request(1), 0, caller), "refused");
+  caller.link.target.generation = 3;
+  caller.link.id = tag(201);
   assert.equal((await turn("call", request(1), 0, caller)).status, "duplicate");
   assert.equal((await inspect()).checkpoint, checkpoint);
   await control("revoke", 3, 0);
