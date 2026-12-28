@@ -54,6 +54,7 @@ public final class OfflineBundleTest {
             visit(assets, path, visited);
         }
         assertTrue(visited.contains("try/graph/ordered-reads.mjs"));
+        assertTrue(visited.contains("try/graph/ordered-cache.mjs"));
         assertTrue(visited.contains("try/graph/cache-summary.mjs"));
         assertTrue(visited.contains("try/graph/blake3.mjs"));
         assertTrue(visited.contains("try/player/graph-stream.mjs"));
@@ -67,7 +68,7 @@ public final class OfflineBundleTest {
     @Test public void graphModulesAreOnlyExactLocalSubresources() {
         // Oracle: only packaged dependencies, never a graph API or a navigation.
         String origin = "https://appassets.androidplatform.net/";
-        for (String file : new String[]{"android-ordered", "ordered-reads", "batch", "bundle-manifest",
+        for (String file : new String[]{"android-ordered", "ordered-reads", "ordered-cache", "batch", "bundle-manifest",
                 "cache-summary", "read-pull", "chunks", "pack", "blake3"}) {
             String path = "try/graph/" + file + ".mjs";
             String url = origin + path;
