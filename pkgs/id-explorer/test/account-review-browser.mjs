@@ -763,7 +763,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       assert.equal(await decision.locator('option[value="finding"]').count(), 0);
     }
     await open(pm);
-    await pm.getByLabel("Target", { exact: true }).selectOption("1");
+    await pm.getByRole("combobox", { name: "Target", exact: true }).selectOption("1");
     await find(pm, "bad-faith");
     assert.deepEqual((await send(operator, "inspect", { target: proof(161) })).takedowns, []);
     assert.ok((await send(operator, "inspect", { target: proof(77) })).takedowns.length);
