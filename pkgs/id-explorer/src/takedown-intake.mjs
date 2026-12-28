@@ -5,6 +5,7 @@ import { snapshotControl, verifyControl } from "./namespace-control-signatures.m
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
+import { appendReview, assessReview, initializeCounters, notices, reviewSource, validateReview } from "./takedown-counters.mjs";
 import { appendDecision, assessDecision, decisionCase, indexFiling,
   initializeDecisions, validateDecision } from "./takedown-decisions.mjs";
 
@@ -13,11 +14,12 @@ const hex = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const key = pin => crypto.subtle.importKey("raw", Uint8Array.from(pin.match(/../g), h => parseInt(h, 16)),
   "Ed25519", false, ["verify"]);
-const requestId = signed => graphRecord({ schema: signed.event.operation === "decide-takedown" ?
+const requestId = signed => graphRecord({ schema: signed.event.operation === "review-takedown" ?
+  "id.takedown.review/v1" : signed.event.operation !== "request-takedown" ?
   "id.takedown.operator/v1" : "id.takedown.request/v1", signed }).id;
 const reviewId = review => graphRecord({ schema: "id.takedown.assessment/v1", review }).id;
 const eventId = (signed, review, receipt) =>
-  graphRecord({ schema: review.decision ? "id.takedown.decision/v1" : "id.takedown.filing/v1", signed, review, receipt }).id;
+  graphRecord({ schema: review.workflow ? "id.takedown.review-event/v1" : review.decision ? "id.takedown.decision/v1" : "id.takedown.filing/v1", signed, review, receipt }).id;
 const ladder = Object.freeze(["provenance", "first-publish", "statement", "ownership"]);
 
 function check(ok) {
@@ -80,6 +82,7 @@ export class TakedownIntake {
     for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_filing_${op}
       BEFORE ${op} ON takedown_filings BEGIN SELECT RAISE(ABORT,'immutable filing'); END`);
     initializeDecisions(this.#authority);
+    initializeCounters(sql);
   }
 
   #session(session) {
@@ -154,16 +157,22 @@ export class TakedownIntake {
   }
 
   file(request, input) {
-    return this.#record(request, input, false);
+    return this.#record(request, input, "file");
   }
 
   decide(request, input) {
-    return this.#record(request, input, true);
+    return this.#record(request, input, "decide");
   }
 
-  async #record(request, input, decision) {
+  review(request, input) {
+    return this.#record(request, input, "review");
+  }
+
+  async #record(request, input, mode) {
+    const decision = mode === "decide", workflow = mode === "review";
     const signed = snapshotControl(input), { event } = signed;
-    if (decision) validateDecision(event);
+    if (workflow) validateReview(event);
+    else if (decision) validateDecision(event);
     else validate(event);
     const session = await this.#authenticated(request);
     const { sql, atomic } = this.#authority;
@@ -173,12 +182,15 @@ export class TakedownIntake {
     check(hex(pin) && await verifyControl(await key(pin), signed));
     const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
     check(hex(home));
-    const assess = () => decision ? assessDecision(sql, this.#trust, event, this.#operator(session)) :
+    const assess = () => workflow ? assessReview(sql, this.#trust, event) :
+      decision ? assessDecision(sql, this.#trust, event, this.#operator(session)) :
       this.#assessment(event);
     const previous = () => {
       this.#identity(session, event, pin, home);
+      if (workflow) reviewSource(sql, this.#trust, event);
       if (decision) decisionCase(sql, event.data.filing, this.#operator(session));
       const row = sql(`SELECT id,signed FROM takedown_filings WHERE actor=?1 AND nonce=?2
+        UNION ALL SELECT id,signed FROM takedown_review_events WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_decisions WHERE actor=?1 AND nonce=?2`, actor, nonce)[0];
       if (!row) return null;
       check(JSON.stringify(signed) === row.signed);
@@ -203,6 +215,10 @@ export class TakedownIntake {
       const result = previous();
       if (result) return result;
       check(Date.now() >= at && same(assess(), review));
+      if (workflow) {
+        appendReview(sql, this.#trust, id, signed, review, receipt);
+        return { id };
+      }
       if (decision) {
         appendDecision(sql, id, signed, review, receipt);
         return { id };
@@ -242,26 +258,45 @@ export class TakedownIntake {
     });
   }
 
+  async notices(request, { pending = false, after = 0, limit = 16 } = {}) {
+    const session = await this.#authenticated(request);
+    check(typeof pending === "boolean" && Number.isSafeInteger(after) && after >= 0 &&
+      Number.isInteger(limit) && limit > 0 && limit <= 64);
+    const { sql, atomic } = this.#authority;
+    return atomic(() => {
+      if (pending) this.#operator(session);
+      return notices(sql, this.#trust, this.#session(session), pending, after, limit);
+    });
+  }
+
   reports(request, caseId, page) {
-    return this.#history(request, caseId, false, page);
+    return this.#history(request, caseId, "file", page);
   }
 
   decisions(request, filing, page) {
-    return this.#history(request, filing, true, page);
+    return this.#history(request, filing, "decide", page);
   }
 
-  async #history(request, subject, decision, { after = 0, limit = 8 } = {}) {
+  reviews(request, decision, page) {
+    return this.#history(request, decision, "review", page);
+  }
+
+  async #history(request, subject, mode, { after = 0, limit = 8 } = {}) {
+    const decision = mode === "decide", workflow = mode === "review";
     const session = await this.#authenticated(request);
     check(graph(subject) && Number.isSafeInteger(after) && after >= 0 &&
       Number.isInteger(limit) && limit > 0 && limit <= 16);
     const { sql, atomic } = this.#authority;
     const read = () => atomic(() => {
       const ceiling = this.#operator(session);
-      const caseId = decision ? decisionCase(sql, subject, ceiling).case_id : subject;
+      const caseId = workflow ? JSON.parse(sql("SELECT review FROM takedown_decisions WHERE id=?", subject)[0]?.review ?? "{}").caseId :
+        decision ? decisionCase(sql, subject, ceiling).case_id : subject;
+      check(graph(caseId));
       const row = sql("SELECT matter,classification FROM takedown_cases WHERE id=?", caseId)[0];
       check(row && canReadNamespace(row.classification, ceiling));
       const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
-      const query = decision ? "SELECT * FROM takedown_decisions WHERE filing=?" :
+      const query = workflow ? "SELECT * FROM takedown_review_events WHERE decision=?" :
+        decision ? "SELECT * FROM takedown_decisions WHERE filing=?" :
         "SELECT * FROM takedown_filings WHERE case_id=?";
       const filings = sql(query + " AND seq>? ORDER BY seq LIMIT ?", subject, after, limit);
       return { home, caseId, ...row, filings };
@@ -271,7 +306,11 @@ export class TakedownIntake {
     for (const row of state.filings) {
       const signed = snapshotControl(JSON.parse(row.signed));
       const review = JSON.parse(row.review), receipt = JSON.parse(row.receipt), stamp = receipt.event;
-      if (decision) {
+      if (workflow) {
+        validateReview(signed.event);
+        check(signed.event.data.decision === subject && review.workflow === true &&
+          review.decision === subject && review.caseId === state.caseId);
+      } else if (decision) {
         validateDecision(signed.event);
         const { filing, item, state: effect, rationale } = signed.event.data;
         check(filing === subject && row.item === item && row.state === effect && row.rationale === rationale &&
@@ -287,12 +326,14 @@ export class TakedownIntake {
         stamp.member === null && stamp.underDispute === undefined &&
         stamp.chain === reviewId(review) && stamp.timestamp >= signed.event.at &&
         await verifyActionReceipt(receipt, state.home) && await verifyControl(await key(stamp.key), signed));
-      const role = decision ? { operator: row.actor } : { accuser: row.actor };
+      const role = workflow ? { actor: row.actor, dispute: row.dispute, effect: row.effect, reconsidered: row.reconsidered } :
+        decision ? { operator: row.actor } : { accuser: row.actor };
       reports.push({ ...role, seq: row.seq, id: row.id, review, signed, receipt });
     }
     // Includes an operator, ceiling and active session recheck. A report
     // merging a private target while the page was checked seals the case.
     check(same(read(), state));
+    if (workflow) return { caseId: state.caseId, reviews: reports };
     return decision ? { caseId: state.caseId, decisions: reports } : { caseId: state.caseId, ladder, reports };
   }
 }

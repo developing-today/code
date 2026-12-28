@@ -1,6 +1,7 @@
 // #32530. Actor authentication, operator permission, ceiling checks,
 // countersigning and transaction boundaries live in TakedownIntake.
 // No remote notice or unsigned input can write the private decision log.
+import { noticeOwner, queueNotice } from "./takedown-counters.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { stableId } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot } from "./namespace-state.mjs";
@@ -57,7 +58,8 @@ export function initializeDecisions({ sql, atomic }) {
 
 export function validateDecision(event) {
   const { data } = event;
-  check(event.operation === "decide-takedown" &&
+  check((event.operation === "decide-takedown" ||
+    (event.operation === "grant-takedown" && data.state === "suspended")) &&
     Object.keys(data).join() === "filing,item,prior,rationale,reason,state");
   const { filing, item, prior, rationale, reason, state } = data;
   check(graph(filing) && Number.isInteger(item) && item >= 0 && item < 16 && (prior === null || graph(prior)));
@@ -82,10 +84,13 @@ export function assessDecision(sql, trust, event, ceiling) {
   const row = decisionCase(sql, filing, ceiling);
   const source = JSON.parse(row.signed).event, review = JSON.parse(row.review);
   const target = source.data.targets[item], proof = review.subjects[item];
-  const last = sql(`SELECT id,state,receipt FROM takedown_decisions
+  const last = sql(`SELECT id,state,receipt,signed FROM takedown_decisions
     WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1`, filing, item)[0];
+  if (last) check(!sql("SELECT 1 FROM takedown_notices WHERE decision=? AND dispute IS NOT NULL", last.id).length);
   const current = last?.state ?? (review.credible ? "annotated" : "clear");
-  check(target && proof && prior === (last?.id ?? null) && current !== state &&
+  const confirm = event.operation === "grant-takedown" && current === "suspended" &&
+    JSON.parse(last.signed).event.operation === "decide-takedown";
+  check(target && proof && prior === (last?.id ?? null) && (current !== state || confirm) &&
     event.at >= JSON.parse(last?.receipt ?? row.receipt).event.timestamp);
   const result = { decision: true, classification: row.classification, caseId: row.case_id,
     target, from: current, basis: "operator-call", evidence: null };
@@ -98,6 +103,7 @@ export function assessDecision(sql, trust, event, ceiling) {
   if (target.namespace) check(root && root.era === proof.era && canReadNamespace(root.classification, ceiling));
   if (ref.classification === "private" || root?.classification === "private") result.classification = "private";
   if (state === "annotated") return result;
+  result.owner = noticeOwner(trust, target, root);
   const { type } = source.data;
   if (type === "T3") {
     check(activeAccount(sql, source.actor) && review.tier === "ownership" &&
@@ -125,4 +131,5 @@ export function appendDecision(sql, id, signed, review, receipt) {
   sql(`INSERT INTO takedown_decisions(id,filing,item,actor,nonce,state,rationale,signed,review,receipt)
     VALUES(?,?,?,?,?,?,?,?,?,?)`, id, filing, item, actor, nonce, state, rationale,
   JSON.stringify(signed), JSON.stringify(review), JSON.stringify(receipt));
+  if (state === "suspended") queueNotice(sql, id, review, receipt.event.timestamp);
 }
