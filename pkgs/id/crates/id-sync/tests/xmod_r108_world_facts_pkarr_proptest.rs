@@ -21,13 +21,18 @@ use proptest::prelude::*;
 const ISSUED: u64 = 1_763_700_000;
 
 fn build_announcement(world_key: &SigningKey, name: String) -> Announcement {
-    let node = SigningKey::from_bytes(&[9_u8; 32]);
+    // The endpoint node key must differ from the world key (Publisher
+    // refuses a packet whose endpoint node_id is the world key), so
+    // derive the node id from the world key with a flipped first byte
+    // instead of a fixed seed that can collide with the world seed.
+    let mut node_id = world_key.verifying_key().to_bytes();
+    node_id[0] ^= 0xFF;
     Announcement {
         world_id: world_key.verifying_key().to_bytes(),
         name,
         description: "proptest world".to_owned(),
         subject: Subject::Endpoint {
-            node_id: node.verifying_key().to_bytes(),
+            node_id,
             relay: None,
         },
         occupancy: Occupancy::HasRoom,

@@ -5,7 +5,7 @@
 //! observability summaries, and B05 signer-binding/validation error paths.
 
 use ed25519_dalek::SigningKey;
-use id_sync::federation::slices::b05_signer_binding::{BindingError, BindingRegistry};
+use id_sync::federation::slices::b05_signer_binding::{BindingError, BindingRegistry, key_fingerprint};
 use id_sync::federation::slices::b27_claim_log::{
     CLAIM_DOMAIN, ClaimError, ClaimLog, EventBody, EventId, EventKind, MAX_STATEMENT_BYTES,
     SignedEvent, sign_event,
@@ -325,7 +325,9 @@ proptest! {
             Err(ClaimError::UnknownTarget(missing_id))
         );
 
-        // Unbound identity fails closed before signature acceptance
+        // Unbound key fails closed before signature acceptance: the
+        // registry resolves the key first, so an empty registry reports
+        // UnboundKey (b05 verify_bound_signature check order).
         let valid_claim = sign_event(
             &make_body(
                 claim_id,
@@ -345,7 +347,9 @@ proptest! {
         let empty_registry = BindingRegistry::new();
         prop_assert_eq!(
             log.append(&empty_registry, &valid_claim),
-            Err(ClaimError::Binding(BindingError::UnknownIdentity(author.clone())))
+            Err(ClaimError::Binding(BindingError::UnboundKey {
+                key_fingerprint: key_fingerprint(&pub_bytes)
+            }))
         );
 
         // Tampered signature byte fails with BadSignature
