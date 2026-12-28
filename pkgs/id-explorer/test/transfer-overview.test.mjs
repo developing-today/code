@@ -69,3 +69,25 @@ test("overview checks scope and access at both ends and distinguishes dropped, o
   assert.deepEqual(summary.rates.bloom, { n: 2, overflow: true, numerator: null, denominator: null, ratio: null });
   assert.deepEqual(summary.metrics.latencyMs, { n: 0, p50: null, p90: null, p99: null });
 });
+
+test("assembly time and input size stay paired with the observed load range across report pages", async t => {
+  const call = await sqliteMeter(t, tags);
+  const rows = Array.from({ length: 100 }, (_, i) => ({
+    load: i % 2 ? 0.9 : 1, assemblyMs: 100 - i, assembledBytes: 1000 + i,
+  }));
+  rows.push({ load: 0, assemblyMs: 0, assembledBytes: 50 },
+    { load: 0.099, assemblyMs: 1, assembledBytes: 10 },
+    { load: 0.1, assemblyMs: 8976, assembledBytes: 9999 });
+  assert.deepEqual(await call("append", rows, write), Array(rows.length).fill(true));
+  const summary = await call("summary", [1000], view);
+  assert.deepEqual(summary.assemblyByLoad, [
+    { band: 0, assemblyMs: { n: 2, p50: 0, p90: null, p99: null },
+      assembledBytes: { n: 2, p50: 10, p90: null, p99: null } },
+    { band: 1, assemblyMs: { n: 1, p50: null, p90: null, p99: null },
+      assembledBytes: { n: 1, p50: null, p90: null, p99: null } },
+    { band: 9, assemblyMs: { n: 100, p50: 50, p90: 90, p99: 99 },
+      assembledBytes: { n: 100, p50: 1049, p90: 1089, p99: 1098 } },
+  ]);
+  const later = await call("summary", [1000], { ...view, at: 5000 });
+  assert.deepEqual(later.assemblyByLoad, []);
+});

@@ -9,6 +9,7 @@ import { chromium } from "playwright-core";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 import { sqliteMeter } from "./run-meter-fixture.mjs";
+import { transferOverview } from "../src/transfer-overview.mjs";
 import { loadBatch, serveBatch } from "../graph/batch.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { matchRunParent, measureRunStage, newRunSpan } from "../player/run-trace.mjs";
@@ -194,6 +195,8 @@ try {
       show([failed], lease.signal);
     };
     window.reopen = () => show(variants, lease.signal);
+    window.transferOnly = tuning => show([{ variantHash: control.variantHash,
+      tuning: { unknown: () => tuning } }], lease.signal);
     window.fromStore = (report, views, tuning) => show([{ ...variants[0], cold: () => report,
       views: { cold: () => views }, tuning: tuning && { cold: () => tuning } }, variants[1]], lease.signal);
     // The private harness supplies the channel and the approved parent
@@ -336,6 +339,26 @@ try {
   await select("Cache").selectOption("cold");
   await page.evaluate(args => window.fromStore(...args), [persisted, views,
     { ...tuning, tags: { ...tags, variantHash: "2".repeat(64) } }]);
+  assert.equal(await region.innerText(), "Run metrics unavailable");
+  // The control partition has transfer observations but no run handle.
+  // Keep its synthetic load curve separate from the recorded transport.
+  const curve = {
+    tags: { ...proof.control, source: tags.source, cache: "unknown" },
+    since: tuning.since, through: tuning.through, lifetimeLoss: { dropped: 0, overwritten: 0 },
+    ...transferOverview([[0.3, 2, 14], [0.39, 3, 12], [1, 42, 1]].map(([load, assemblyMs, assembledBytes]) =>
+      ({ data: JSON.stringify({ load, assemblyMs, assembledBytes }) })), () => false),
+  };
+  await page.evaluate(value => window.transferOnly(value), curve);
+  assert.equal(await select("Cache").inputValue(), "unknown");
+  assert.match(await status.innerText(), /No run meter connected/);
+  assert.deepEqual(await row("All runs by variant", "V1 · Unknown"), Array(5).fill("Missing"));
+  assert.deepEqual(await row("Assembly by server load", "30% to under 40%"), ["2", "12", "2", "Too few", "Too few"]);
+  assert.deepEqual(await row("Assembly by server load", "90% to 100%"), ["1", "Too few", "Too few", "Too few", "Too few"]);
+  await select("Pass").selectOption("run");
+  assert.equal(await region.getByRole("table", { name: "Assembly by server load" }).count(), 0);
+  await select("Pass").selectOption("all");
+  assert.equal(await region.getByRole("table", { name: "Assembly by server load" }).count(), 1);
+  await page.evaluate(value => window.transferOnly(value), { ...curve, tags: { ...curve.tags, cache: "cold" } });
   assert.equal(await region.innerText(), "Run metrics unavailable");
   await page.evaluate(args => window.fromStore(...args), [persisted, views, tuning]);
   const rank = label => row("Stage timings (ms)", label);
