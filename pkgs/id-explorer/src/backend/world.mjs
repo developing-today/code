@@ -16,7 +16,9 @@ function checkpoint(value, bound) {
   return value;
 }
 
-export function hostedWorld({ storage, pool, instance, now = Date.now, authority, executor }) {
+export function hostedWorld({ storage, pool, instance, now = Date.now, authority, executor,
+  retryLeaseMs = 30000 }) {
+  check(positive(retryLeaseMs) && retryLeaseMs <= 300000);
   const { backend, shard } = pool.reservation(instance);
   const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
   sql(`CREATE TABLE IF NOT EXISTS backend_worlds(
@@ -91,6 +93,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
           checkpoint: checkpoint(executor.initial(m), m.maxStateBytes), clients: [], history: [],
           lastActive: null, lastWake: null, through: at, turns: 0 };
       }
+      state.waiting = null;
       state.cancelled = false;
       state.version = version;
       state.status = "ready";
@@ -122,7 +125,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         state.cancelled = true;
       }
       if (action !== "resume") state.due = null;
-      if (action === "pause" || action === "revoke") state.clients = [];
+      if (action === "pause" || action === "revoke") {
+        state.waiting = null;
+        state.clients = [];
+      }
       state.generation++;
       append(state, action, at);
       save(text, state, at);
@@ -180,11 +186,17 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     if (actor === null) permit(action, m.version);
     const who = actor && actor.kind + ":" + actor.id + ":" + actor.artifact;
     const online = state.clients.includes(who);
+    const owner = who && digest(new TextEncoder().encode(who));
+    if (state.waiting && state.waiting.expires <= at) {
+      state.waiting = null;
+      append(state, "input-expired", at);
+    }
     if (action === "join" && m.effects.length && input.ack !== m.version)
       return { status: "disclose", version: m.version, effects: m.effects };
     if (action === "leave") {
       check(online);
       state.clients = state.clients.filter(id => id !== who);
+      if (state.waiting?.owner === owner) state.waiting = null;
       state.lastActive = at;
       append(state, "leave", at, actor.artifact);
       storage.transactionSync(() => save(text, state, at));
@@ -204,10 +216,18 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       check(input.sequence === (client?.sequence ?? 0) + 1);
     }
     if (action === "join" && !online) check(state.clients.length < 128);
-    const frozen = m.idle === "freeze" && !state.clients.length;
-    const backlog = frozen ? 0 : Math.floor((at - state.through) / m.stepMs);
+    // An input can span several pure catch-up chunks. Reserve its place
+    // and original simulation time, without storing the untrusted bytes.
+    // A competing caller or alarm must not overtake the pending input.
+    if (state.waiting) {
+      if (action !== "call" || state.waiting.owner !== owner) return { status: "backpressure" };
+      check(state.waiting.sequence === input.sequence && state.waiting.payload === payload);
+    }
+    const target = state.waiting?.target ?? at;
+    const frozen = m.idle === "freeze" && !state.clients.length && !state.waiting;
+    const backlog = frozen ? 0 : Math.floor((target - state.through) / m.stepMs);
     const steps = Math.min(backlog, m.maxSteps);
-    const through = frozen ? at : state.through + steps * m.stepMs;
+    const through = frozen ? target : state.through + steps * m.stepMs;
     const catching = backlog > steps;
     const event = catching || action === "join" ? null : action === "wake" ?
       { op: "interval", due: state.due } : { op: "input", payload: input.payload };
@@ -230,6 +250,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       state.turns++;
     }
     state.through = through;
+    if (action === "call") {
+      if (catching) state.waiting ??= { owner, sequence: input.sequence, payload, target, expires: at + retryLeaseMs };
+      else state.waiting = null;
+    }
     if (action === "wake") {
       // Every committed wake consumes this interval, including a pure
       // catch-up chunk. Never let duplicate delivery accelerate a schedule.
@@ -258,10 +282,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
   }
 
   function inspect() {
-    const { state } = load();
+    const { state, at } = load();
     permit("inspect", state.version);
-    const { clients, ...snapshot } = state;
-    return { ...snapshot, online: clients.length, timer: timer(state) };
+    const { clients, waiting, ...snapshot } = state;
+    return { ...snapshot, online: clients.length, timer: timer(state), waiting: !!waiting && waiting.expires > at };
   }
   return Object.freeze({ install, control, turn, inspect });
 }
