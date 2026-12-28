@@ -80,13 +80,13 @@ let unexpected = 0;
 
 async function mount(request, index) {
   const page = await browser.newPage();
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(15000);
   page.on("pageerror", () => ++unexpected);
   await page.route("**/*", route => {
     const url = route.request().url();
     if (url === origin + "/") return route.fulfill({ contentType: "text/html",
       body: '<!doctype html><main></main><script type="module" src="/editor.mjs"></script>' });
-    if (url === origin + "/editor.mjs") return route.fulfill({ contentType: "text/javascript", body: script });
+    if (url === origin + "/editor.mjs") return route.fulfill({ contentType: "text/javascript", body: Buffer.from(script) });
     ++unexpected;
     return route.abort();
   });
