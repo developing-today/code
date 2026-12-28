@@ -380,7 +380,10 @@ fn waiting_queue_cap_enforces_max_waiting_and_rejects_overflow() {
     assert_eq!(verifier.waiting(), MAX_WAITING);
 
     // Re-checking an already-queued record remains Wait even at capacity.
-    assert_eq!(verifier.check(first_future.as_ref().unwrap()), Verdict::Wait);
+    assert_eq!(
+        verifier.check(first_future.as_ref().unwrap()),
+        Verdict::Wait
+    );
     assert_eq!(verifier.waiting(), MAX_WAITING);
 
     // One more distinct future-epoch record beyond MAX_WAITING is rejected.

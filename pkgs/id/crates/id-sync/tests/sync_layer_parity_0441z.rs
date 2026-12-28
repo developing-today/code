@@ -40,7 +40,10 @@ fn plan_fetch_partitions_snapshot_exactly_under_object_and_byte_caps() {
                 cursor = next;
             }
             None => {
-                assert!(page.resume_from.is_some(), "capped page must carry resume_from");
+                assert!(
+                    page.resume_from.is_some(),
+                    "capped page must carry resume_from"
+                );
                 break;
             }
         }
@@ -56,9 +59,15 @@ fn plan_fetch_partitions_snapshot_exactly_under_object_and_byte_caps() {
 #[test]
 fn effective_limits_clamp_to_platform_ceilings_and_rate_limiter_resets_after_window() {
     let ceilings = ShareServingLimits::v1_defaults();
-    assert_eq!(ceilings.max_objects_per_fetch, DEFAULT_MAX_OBJECTS_PER_FETCH);
+    assert_eq!(
+        ceilings.max_objects_per_fetch,
+        DEFAULT_MAX_OBJECTS_PER_FETCH
+    );
     assert_eq!(ceilings.max_bytes_per_fetch, DEFAULT_MAX_BYTES_PER_FETCH);
-    assert_eq!(ceilings.max_requests_per_minute, DEFAULT_MAX_REQUESTS_PER_MINUTE);
+    assert_eq!(
+        ceilings.max_requests_per_minute,
+        DEFAULT_MAX_REQUESTS_PER_MINUTE
+    );
 
     let owner_attempt = ShareServingLimits {
         max_objects_per_fetch: DEFAULT_MAX_OBJECTS_PER_FETCH * 2,
@@ -78,7 +87,11 @@ fn effective_limits_clamp_to_platform_ceilings_and_rate_limiter_resets_after_win
 
     // After RATE_WINDOW_MS elapses, the same reader is admitted again.
     let next_window = 1_000 + RATE_WINDOW_MS;
-    assert!(limiter.check("share-a", "reader-1", &eff, next_window).is_ok());
+    assert!(
+        limiter
+            .check("share-a", "reader-1", &eff, next_window)
+            .is_ok()
+    );
 
     // Pruning after window expiry clears idle state.
     limiter.prune(next_window + RATE_WINDOW_MS);

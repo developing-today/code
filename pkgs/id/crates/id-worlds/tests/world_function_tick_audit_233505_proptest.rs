@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use id_worlds::sandbox::SandboxLimits;
-use id_worlds::world_function_host::{FunctionHost, rotation_start};
+use id_worlds::world_function_host::FunctionHost;
 use id_worlds::world_function_tick::{
     BindingRecord, DEFAULT_STRIKE_LIMIT, FunctionTickDriver, FunctionTickDriverCheckpoint,
     FunctionTickDriverCheckpointError, OutcomeRow, TickIntent,
@@ -83,7 +83,11 @@ proptest! {
         }
 
         let mut expected_order: Vec<(String, String)> = unique.into_iter().collect();
-        let start = rotation_start(tick, expected_order.len());
+        let start = u64::try_from(expected_order.len())
+            .ok()
+            .filter(|len| *len > 0)
+            .and_then(|len| usize::try_from(tick % len).ok())
+            .unwrap_or(0);
         expected_order.rotate_left(start);
 
         let mut asked = Vec::new();
@@ -173,12 +177,13 @@ proptest! {
         let dup_cp: FunctionTickDriverCheckpoint = serde_json::from_value(json_value)
             .map_err(|err| TestCaseError::fail(format!("decode dup checkpoint failed: {err}")))?;
         let dup_res = FunctionTickDriver::from_checkpoint(SandboxLimits::default(), dup_cp, |_| None);
-        prop_assert!(matches!(
+        let is_expected_dup = matches!(
             dup_res,
             Err(FunctionTickDriverCheckpointError::DuplicateBinding {
                 user: err_user,
                 name: err_name,
             }) if err_user == user && err_name == name
-        ));
+        );
+        prop_assert!(is_expected_dup);
     }
 }

@@ -60,3 +60,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/paper-size-ref/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Host Wants**: `app.toml` declares `purity = "pure"` and
+  `permissions = []`, matching `core/App.roc:32-33` (`wants = |_model| "{}"`; no
+  host subscriptions or outbound requests) per
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).

@@ -17,6 +17,7 @@ const transfers = {
   dependencyBytes: "Dependency bytes", bootPackReads: "Boot pack reads", bootPackBytes: "Boot pack bytes",
   syncs: "Syncs", syncBytes: "Sync bytes", cacheHits: "Cache hits", cacheBytes: "Bytes from cache",
 };
+const stageCounters = ["requests", "transferredBytes", "cacheHits", "cacheBytes"];
 const resources = {
   fuel: "Fuel", memoryBytes: "Memory bytes", moduleBytes: "Module bytes", inputBytes: "Input bytes",
   outputBytes: "Output bytes", bandwidthBytes: "Bandwidth bytes", effects: "Effects", pulls: "Graph pulls",
@@ -33,6 +34,9 @@ function number(value) {
 function percentile(metric, rank) {
   if (!metric.n) return "Missing";
   return metric[rank] === null ? "Too few" : number(metric[rank]);
+}
+function ranks(metric) {
+  return ["p50", "p90", "p99"].map(rank => percentile(metric, rank));
 }
 function total(report, key) {
   if (!report.metrics[key].n) return "Missing";
@@ -121,8 +125,7 @@ export function showRunDashboard(region, options) {
     for (const [key, label] of Object.entries(rows)) {
       const metric = report.metrics[key];
       if (!metric) continue; // frames are independent of an individual demo pass
-      insert(label, [...(showTotals ? [total(report, key)] : []), number(metric.n),
-        ...["p50", "p90", "p99"].map(rank => percentile(metric, rank))]);
+      insert(label, [...(showTotals ? [total(report, key)] : []), number(metric.n), ...ranks(metric)]);
     }
   }
   function control(parent, label, choices, change = () => render(false)) {
@@ -191,23 +194,36 @@ export function showRunDashboard(region, options) {
     if (truncated) add(detail, "p", "Incomplete window due to overwritten spans.", "run-warning");
     add(detail, "p", "Meter lifetime losses · Dropped spans " + number(lost.droppedSpans) +
       " · Overwritten spans " + number(lost.overwrittenSpans), "run-note");
-    const labels = views.map(viewLabel);
-    const select = control(detail, "Stage view", labels, () => {
+    const select = control(detail, "Stage view", views.map(viewLabel), redraw);
+    const content = add(detail, "div");
+    const filters = add(detail, "div");
+    const measure = control(filters, "Transfer measure",
+      Object.fromEntries(stageCounters.map(key => [key, transfers[key]])), redraw);
+    const breakdown = add(filters, "div");
+    function redraw() {
       if (!content.isConnected || mounted.get(region) !== clear) return;
       try { draw(); } catch { clear(); }
-    });
-    const content = add(detail, "div");
+    }
     function draw() {
       content.replaceChildren();
+      breakdown.replaceChildren();
       const view = views[select.selectedIndex];
+      filters.hidden = !view.n;
       if (!view.n) return add(content, "p", "No stages observed");
       const insert = table(content, "Stage costs", ["Component · stage", "Samples", "Failed",
         "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
+      const key = measure.value;
+      if (!stageCounters.includes(key)) throw Error("unknown transfer measure");
+      const counter = table(breakdown, "Stage transfers · " + transfers[key],
+        ["Component · stage", "Total", "Samples", "p50", "p90", "p99"]);
       for (const series of view.series) {
-        const { metrics } = series;
-        insert(stageLabel(series), [number(metrics.elapsedMs.n), number(series.failed),
-          ...["p50", "p90", "p99"].map(rank => percentile(metrics.elapsedMs, rank)),
-          ...["requests", "transferredBytes", "cacheHits", "cacheBytes"].map(key => total(series, key))]);
+        const { elapsedMs, [key]: metric } = series.metrics;
+        const label = stageLabel(series);
+        insert(label, [number(elapsedMs.n), number(series.failed), ...ranks(elapsedMs),
+          ...stageCounters.map(name => total(series, name))]);
+        // A span can finish without reporting any transfer counters.
+        // Each counter has its own sample count and rank thresholds.
+        counter(label, [total(series, key), number(metric.n), ...ranks(metric)]);
       }
     }
     draw();
@@ -227,13 +243,13 @@ export function showRunDashboard(region, options) {
     }, window);
     if (window.assemblyByLoad?.length) {
       const addBand = table(detail, "Assembly by server load",
-        ["Load", "Samples", "Input p50 (bytes)", "Time p50 (ms)", "Time p90 (ms)", "Time p99 (ms)"]);
+        ["Load", "Samples", "Input p50 (bytes)", "Input p90 (bytes)", "Input p99 (bytes)",
+          "Time p50 (ms)", "Time p90 (ms)", "Time p99 (ms)"]);
       for (const { band, assemblyMs, assembledBytes } of window.assemblyByLoad) {
         if (!Number.isInteger(band) || band < 0 || band > 9 || assemblyMs.n !== assembledBytes.n)
           throw Error("invalid load band");
         const label = band * 10 + "% to " + (band === 9 ? "100%" : "under " + (band + 1) * 10 + "%");
-        addBand(label, [number(assemblyMs.n), percentile(assembledBytes, "p50"),
-          ...["p50", "p90", "p99"].map(rank => percentile(assemblyMs, rank))]);
+        addBand(label, [number(assemblyMs.n), ...ranks(assembledBytes), ...ranks(assemblyMs)]);
       }
     }
     const insert = table(detail, "Transfer ratios", ["Measure", "Samples", "Numerator", "Denominator", "Ratio"]);

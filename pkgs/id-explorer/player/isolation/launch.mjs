@@ -432,23 +432,35 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
   }
 
   function display({ publisher, app, declared, limited, selected, expires, uses, lastUsed, id, usage }, at) {
-    return { publisher, app, selected: [...selected], expires, uses, lastUsed, id,
-      ...(declared.bounds && { limits: labels(declared, limited) }),
-      ...(usage && { capability: usage.capability, lastRecord: usage.id, scopeUses: { ...usage.totals } }),
+    // Scope deadlines can precede the signed decision's expiry, including
+    // when that decision is open-ended. Project live access without editing
+    // the selection used for revocation, audit or the next launch diff.
+    const end = key => declared.bounds?.[key]?.expires ?? Infinity;
+    const current = selected.filter(key => at < end(key));
+    if (!current.length) return null;
+    const deadlines = current.map(end);
+    const first = Math.min(...deadlines), last = Math.max(...deadlines);
+    const visible = values => Object.fromEntries(current.filter(key => Object.hasOwn(values, key))
+      .map(key => [key, values[key]]));
+    return { publisher, app, selected: current, expires, uses, lastUsed, id,
+      ...(first < (expires ?? Infinity) && { refreshInMs: first - at }),
+      ...(last < (expires ?? Infinity) && { activeUntil: last }),
+      ...(declared.bounds && { limits: visible(labels(declared, limited)) }),
+      ...(usage && { capability: usage.capability, lastRecord: usage.id, scopeUses: visible(usage.totals) }),
       noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at };
   }
 
   function list() {
     const at = now();
     return [...standing.values()].filter(grant => !grant.once && grant.selected.length && live(grant, at) &&
-      (!grant.source || grant.source.authorized(grant.id))).map(grant => display(grant, at));
+      (!grant.source || grant.source.authorized(grant.id))).map(grant => display(grant, at)).filter(Boolean);
   }
 
   async function saved(cursor) {
     const { grants, next } = await journal.saved(cursor, now);
     const at = now(), visible = new Set(list().map(grant => grant.id));
     return { next, grants: grants.filter(grant => !visible.has(grant.id) && live(grant, at))
-      .map(grant => display(grant, at)) };
+      .map(grant => display(grant, at)).filter(Boolean) };
   }
 
   async function revokeSaved(publisher, app, expectedId) {

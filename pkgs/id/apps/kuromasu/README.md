@@ -147,3 +147,10 @@ Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Gam
 - **[`stdio/main.roc`](stdio/main.roc) ([`roc-stdio`](../../examples/roc-stdio/README.md)):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` ([`game/Game.roc`](game/Game.roc) lines 56–61). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/kuromasu-stdio`.
 - **Wants & capabilities:** [`game/Game.roc`](game/Game.roc) line 720 implements `wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
 - **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`, backed by 23 inline `expect` tests in [`game/Game.roc`](game/Game.roc).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `kuromasu` Roc Plaza puzzle app (`pkgs/id/apps/kuromasu`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

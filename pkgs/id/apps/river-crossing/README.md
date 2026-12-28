@@ -44,3 +44,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/river-crossing/program/build.s
 nix develop ./pkgs/id --command bash pkgs/id/apps/river-crossing/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/river-crossing/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:42`).
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`; built by `web/build.sh` to `web/river-crossing-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` and `../../../packages/id-midway-kit/package.roc` with `program = Inspect.stdio(Game.program)`.
+- **ABI Callbacks & Capabilities:** `wants` (`game/Game.roc:382`) calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress", 500)` (`time.tick:500` while a crossing is active), matching `app.toml` `purity = "impure"` and `permissions = ["time.tick"]`; `layout` (`game/Game.roc:440`) delegates to `view(m)`; `records` (`game/Game.roc:443`), `snapshot` (`game/Game.roc:466`), and `restore` (`game/Game.roc:488`) implement the completion record and `RC1` tape hooks.

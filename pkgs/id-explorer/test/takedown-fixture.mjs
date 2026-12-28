@@ -222,6 +222,7 @@ export async function fixture(t, { circles = false, outlet, channel } = {}) {
               contacts: authority.sql("SELECT count(*) AS n FROM takedown_contacts")[0].n,
               reads: authority.sql("SELECT count(*) AS n FROM takedown_contact_reads")[0].n });
             else if (op === "official") return Response.json(await this.intake.file(request, value.signed, value.contact));
+            else if (op === "circle-choices") return Response.json(await this.circles.choices(request, value));
             else if (op === "circle-topics") return Response.json(await this.circles.topics(request, value));
             else if (op === "circle-open")
               return Response.json(await this.circles.open(request, this.intake.notifications, value));

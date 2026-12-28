@@ -7,7 +7,10 @@ use id_render::translatability::{
 #[test]
 fn platform_family_roundtrips_all_seven_targets_with_dense_indices() {
     assert_eq!(PlatformFamily::ALL.len(), PlatformFamily::COUNT);
-    assert_eq!(PORTABLE_KIND_COUNT * PlatformFamily::COUNT, TOTAL_CELL_COUNT);
+    assert_eq!(
+        PORTABLE_KIND_COUNT * PlatformFamily::COUNT,
+        TOTAL_CELL_COUNT
+    );
 
     for (expected_idx, platform) in PlatformFamily::ALL.iter().copied().enumerate() {
         assert_eq!(platform.index(), expected_idx);

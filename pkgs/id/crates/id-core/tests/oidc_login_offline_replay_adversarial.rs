@@ -223,8 +223,14 @@ fn offline_replay_clock_skew_saturating_boundaries_and_non_integer_timestamps_fa
     at_exp["exp"] = json!(NOW);
     let tok_at_exp = issuer.sign_json(&header, &at_exp)?;
     assert_eq!(
-        validate_id_token(&tok_at_exp, &jwks, &strict_policy, "nonce-replay-guard", NOW)
-            .map(|_| ()),
+        validate_id_token(
+            &tok_at_exp,
+            &jwks,
+            &strict_policy,
+            "nonce-replay-guard",
+            NOW
+        )
+        .map(|_| ()),
         Err(OidcError::Claim("exp"))
     );
 

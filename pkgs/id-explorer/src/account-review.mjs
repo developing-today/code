@@ -715,6 +715,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     .map(({ id, label }) => ({ id, label }));
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(host.circleFollows === true ? [["circles", "Circle follows"]] : []),
     ...(candidates.length ? [["report", "Report an account"]] : []),
     ...(preferences ? [["transactions", "Transaction settings"]] : []),
     ...(host.storage === true ? [["storage", "Storage"]] : []),
@@ -757,6 +758,7 @@ export function mountAccountReview(root, { app, host, signal }) {
       await settingsPanel.ready;
     } else if (admin) await administration();
     else if (name === "inbox" || name === "priority") await refresh();
+    else if (name === "circles") await showCircles();
     else if (name === "peers") await showPeerNotices();
     else if (name === "outbox") await showOutbox({ list, detail, element, labelled, button, call, commit });
     else await showCounters(name === "operator", {
@@ -776,8 +778,41 @@ export function mountAccountReview(root, { app, host, signal }) {
     followControls.replaceChildren();
     followControls.remove();
   }
-  async function showFollows() {
-    const topics = host.topics.map(({ kind, subject, label }) => ({ kind, subject, label }));
+  async function showCircles(room = null, before = null) {
+    clearFollows();
+    clearDetail();
+    list.replaceChildren();
+    const read = input => call("circle-choices", { owner: actor, ...input });
+    if (!room) {
+      const { rooms } = await read({});
+      if (!rooms.length) {
+        list.append(element("p", "No available circles."));
+        return;
+      }
+      const choices = select(rooms.map(({ name, id }, i) => [String(i), name + " · " + id.slice(-6)]));
+      list.append(labelled("Choose a circle", choices),
+        button("Show discussions", () => showCircles(rooms[choices.selectedIndex])));
+      return;
+    }
+    const { posts, next } = await read({ circle: room.id, before });
+    const discussion = select([["", "Room activity only"], ...posts.map(({ id, created }, i) =>
+      [String(i), id.slice(-8) + " · " + new Date(created).toLocaleString()])]);
+    async function loadTopics() {
+      clearFollows();
+      const post = discussion.value ? posts[Number(discussion.value)].id : null;
+      const topics = await call("circle-topics", { owner: actor, circle: room.id, post });
+      await showFollows(topics, detail, loadTopics);
+    }
+    discussion.addEventListener("change", clearFollows);
+    list.append(element("h2", room.name), element("p", "Match the post ID shown beside its time in Circles."),
+      labelled("Choose a discussion", discussion), button("Show follow options", loadTopics));
+    if (next) list.append(button("Older discussions", () => showCircles(room, next)));
+    if (before) list.append(button("Newest discussions", () => showCircles(room)));
+    list.append(button("Other circles", () => showCircles()));
+    await loadTopics();
+  }
+  async function showFollows(supplied = host.topics, container = bar, reload = () => refresh()) {
+    const topics = supplied.map(({ kind, subject, label }) => ({ kind, subject, label }));
     const visible = [];
     for (let start = 0; start < topics.length; start += 64) {
       const batch = topics.slice(start, start + 64);
@@ -797,7 +832,7 @@ export function mountAccountReview(root, { app, host, signal }) {
       const enabled = !wasFollowing;
       clearFollows();
       await notify({ op: "follow", kind, subject, enabled });
-      await refresh();
+      await reload();
       if (selectedTopic?.kind === kind && selectedTopic.subject === subject && selectedTopic.enabled === enabled)
         return enabled ? "Following." : "Stopped following.";
     });
@@ -808,7 +843,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     choices.addEventListener("change", update);
     update();
     followControls.append(labelled("Follow activity", choices), toggle);
-    bar.append(followControls);
+    container.append(followControls);
   }
   return run(() => refresh());
 }

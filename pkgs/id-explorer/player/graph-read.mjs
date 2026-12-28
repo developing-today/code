@@ -273,6 +273,8 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
         await keep(key, { binding });
         return binding;
       } catch (error) {
+        // Only the resolver's private marker can confirm a name miss.
+        if (error.code === "not_found") continue;
         if (error.code === "unavailable") away = true;
         problem = error.code ? error : refusal("bad_content", "The graph sent an invalid answer.");
       }
@@ -281,7 +283,7 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     // answer says so, because the name may have moved since.
     const last = away && staleAllowed ? (await kept(key))?.binding : null;
     if (last && REF.test(last.target)) return { ...last, via: "kept" };
-    throw problem ?? refusal("not_found", "No known graph has this name.");
+    throw problem ?? refusal("unavailable", "No upstream could resolve this name.");
   }
 
   /** Answer one validated request. Rejects with a stable `code`. */
@@ -291,7 +293,12 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     const label = requested ? null : await join(JSON.stringify([name, version]), () => resolve(name, version));
     if (!requested && !label) throw refusal("not_found", "The authority has no such name.");
     const target = requested ?? label.target;
-    const { ref, bytes } = await join(target, () => find(target));
+    // Named and exact requests can share the same download. Missing bytes
+    // do not disprove a binding, so translate the outcome per caller.
+    const { ref, bytes } = await join(target, () => find(target)).catch(error => {
+      if (label && error.code === "not_found") throw refusal("unavailable", "The named object is unavailable.");
+      throw error;
+    });
     return {
       ref, size: bytes.length, ...encode(bytes),
       ...(label ? { name, version: label.version, via: label.via } : {}),

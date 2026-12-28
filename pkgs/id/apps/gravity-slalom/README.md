@@ -128,3 +128,10 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `name = "Gravity Slalom"`, `ver
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:75`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program` (`game/Game.roc:81`).
 - **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:769-770` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise).
 - **Build scripts & outputs:** `program/build.sh` (`program/gravity-slalom.wasm`), `web/build.sh` (`web/gravity-slalom-web.wasm`, checked via `wasm_size_budget gravity-slalom gravity-slalom-web.wasm`), and `stdio/build.sh` (`stdio/gravity-slalom-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `gravity-slalom` Roc Plaza arcade app (`pkgs/id/apps/gravity-slalom`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

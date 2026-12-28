@@ -7,6 +7,9 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21542`, `#21503`, `#21453`, `#20627`, `#10697`, `#13744`, `#6284–#6286`) and `pkgs/id/crates/id-sync/src/federation/record_store.rs:87`, `pkgs/id/crates/id-caps/src/world_limits.rs:29`, `pkgs/id/crates/id-worlds/src/host_drill.rs:18`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+
+> **Status update (`2026-12-27`, commit `79fde9953b`)**: Two packet items have landed on `main`: (1) Packet S5-A (`IDEA-0186`): `pkgs/id/crates/id-sync/src/federation/record_store.rs` now exposes `StoredReplica::expire_reports` (with restart-persistence coverage in `expired_reports_stay_expired_across_a_restart`); and (2) Packet S5-C (`IDEA-0168`, `#22982` / `#13744`): `pkgs/id/crates/id-worlds/src/host_drill_schedule.rs` implements restore-drill scheduling cadence (`DrillCadence`, `DueReason`, `ScheduledDrill`, `DrillPlan`, `next_run_at_secs`, `alarm_count`, `has_alarms`, `plan_drills`). Remaining Packet S5-A (`IDEA-0182` save reservations), Packet S5-B (`IDEA-0173`, `IDEA-0160`, `IDEA-0180`), Packet S5-C (`IDEA-0183` 302-surface depth pass, cross-host adoption), and Packet S5-D (`IDEA-0155`) remain open.
+
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                                                                        | Target Packet / Existing Issue / Reason                                                                                                                               |
@@ -62,15 +65,3 @@
 - **Dedupe evidence**: `#21549` adds `[platforms.transport]` to `app.toml` and `#21498` adds `[storage.needs]`; the base `app.toml` v1 folder/adapter packaging validator itself is un-issued.
 - **Acceptance sketch**:
   1. Validate `app.toml` v1 schema and `pkgs/id/apps/` layout in `id-cli` with conformance fixtures for both adapter and direct-for-web paths.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0031` | 2 | **Flagged: broad architectural thesis** | High-level thesis ("Roc-defined multiplayer worlds") already decomposed across active `id-worlds` issues (`#21542`, `#21503`, `#21453`). |
-     | `IDEA-0155` | 3 | **Clustered -> Packet S5-D** | App packaging: `app.toml` v1 manifest schema and `pkgs/id/apps/` folder layout with general+adapter / direct-for-web paths. |
-     | `IDEA-0160` | 3 | **Clustered -> Packet S5-B** | Builder and moderator authority through authorised world-session frames with audit journal records and defined denial codes (`#835`). |
-     | `IDEA-0162` | 3 | **Deduped / already tracked (`#10697`, `#6284–#6286`, `#20627`, `#13744–#13748`)** | Dynamic hosting remainder is explicitly tracked by `#10697`, hosted-worlds v2–v4 (`#6284–#6286`, `#20627`), and `#13744–#13748`. |
-     | `IDEA-0168` | 3 | **Clustered -> Packet S5-C** | Host restore-drill scheduling cadence and cross-host adoption of a drilled world (`host_drill.rs:18`, follow-up on `#13744`). |
-     | `IDEA-0173` | 3 | **Clustered -> Packet S5-B** | Later-phase charge sites for per-world memory budget (runtime growth, program, transient-peak beyond Phase-2 restore/open in `world_limits.rs:29`). |
-     | `IDEA-0180` | 3 | **Clustered -> Packet S5-B** | Release promotion evidence per stage (dependency-digest closure, module digest/runtime profile, semantic fixture comparison, staging/activation/journal crash tests). |
-     | `IDEA-0182` | 3 | **Clustered -> Packet S5-A** | In-flight save reservations serializing two concurrent writers of one file instead of racing the store. |
-     | `IDEA-0183` | 3 | **Clustered -> Packet S5-C** | Surface ledger depth pass over the 302-surface inventory (client frame/phase state machines, store failure semantics, deployed-help verification). |
-     | `IDEA-0186` | 3 | **Clustered -> Packet S5-A** | Wire `ConflictStore::expire` into persisted federation `Replica` (`record_store.rs:87`). |
