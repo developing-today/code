@@ -14,3 +14,9 @@ A peer miss continues the search. Verified authoritative absence, retraction or 
 ## Exercise the adapter
 
 Run `node --test test/ordered-reads.test.mjs test/ordered-read-matrix.mjs` from `pkgs/id-explorer` in Fleet with the project dependencies and Chromium installed. The same four phases run in memory, across IndexedDB page loads and across SQLite Durable Object requests in workerd. A separate loopback HTTP test drops the peer, reads retained data, reports a missing object and reconnects to the original endpoint. All identities and endpoint decisions in these fixtures are synthetic. These tests do not establish native or Android parity or a live hosted deployment.
+
+## Reuse a verified boot
+
+Pass a handle from `retainedMedia(delivery, rows)` as `held`. Select only intended scalar media descriptors from the verified plan and use its original boot reader as the delivery. Both object IDs and content hashes remain subject to the reader's account, classification, policy and live release checks. A failed check on a retained member stops the lookup before contacting peers. No second persistent copy is created.
+
+Other verified immutable peer answers use a per-reader memory cache of at most 128 scalar answers. Memory hits still require current classification. Drop the reader on sign-out and on policy or eligibility changes. Mutable names never use this fast path.
