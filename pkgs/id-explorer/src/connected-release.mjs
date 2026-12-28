@@ -77,8 +77,9 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
     const controls = {
       ...host, status: active, releaseSignal: lease.signal, openPermissions: undefined,
       // Only retain the sandbox's private, verified copy, never a caller's view.
-      acceptRelease(verified) {
-        if (!refresh()) return false;
+      acceptRelease(verified, commit) {
+        // Commit the wallet evidence before this artifact becomes a cache hit.
+        if (!refresh() || (commit && !commit())) return false;
         cached = verified;
         return true;
       },

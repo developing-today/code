@@ -1,5 +1,6 @@
 // Private host only. The authenticated account service owns the SQLite
 // handle and controls the current head. Local copies are never authority.
+import { launchLedger, withCapability } from "./launch-ledger.mjs";
 import { narrower } from "./currency-scope.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
 
@@ -38,7 +39,7 @@ async function unpack(publicKey, proof) {
 
 // A signed usage snapshot commits to the original signed launch selection.
 // Neither a host-provided lastUsed nor a caller's proposed allow list counts.
-async function grantFrom(head, publicKey) {
+async function grantFrom(head, publicKey, ledger, delegate) {
   const { user, publisher, app, id, proof, lastUsed, uses } = head;
   const event = await unpack(publicKey, proof);
   const { buildSha256, admission, declared, selected, once, expires, decision, at, previous } = event;
@@ -48,8 +49,9 @@ async function grantFrom(head, publicKey) {
     Object.keys(limited).length > 0 && Object.entries(limited).every(([key, value]) =>
       Array.isArray(selected) && selected.includes(key) && (narrower(declared?.bounds?.[key], value) ||
         (positive(value) && positive(declared?.bounds?.[key]?.maxUses) && value < declared.bounds[key].maxUses))));
-  requireValid(same(event, { schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256,
-    admission, declared, selected, once, expires, ...(narrowed && { limited }), decision, at, previous }) &&
+  const expected = await withCapability({ schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256,
+    admission, declared, selected, once, expires, ...(narrowed && { limited }), decision, at, previous }, publicKey);
+  requireValid(same(event, expected) &&
     hash(buildSha256) && hash(admission) && (previous === null || hash(previous)) &&
     once === false && positive(at) && positive(expires) && positive(lastUsed) && positive(uses) &&
     at <= lastUsed && lastUsed < expires && Array.isArray(declared?.eligible) &&
@@ -58,8 +60,13 @@ async function grantFrom(head, publicKey) {
       declared.asked.includes(key) && (index === 0 || selected[index - 1] < key)) &&
     decision === (!narrowed && selected.length === declared.asked.length ? "grant" : "narrow") &&
     await digest(proof.record) === id);
-  return { publisher, app, buildSha256, admission, declared, selected, once, expires, limited,
+  const grant = { publisher, app, buildSha256, admission, declared, selected, once, expires, limited,
     lastUsed, uses, id, proof };
+  if (ledger && expected.capability) {
+    grant.capability = expected.capability;
+    grant.usage = await ledger.restore(grant, head.usage, delegate);
+  }
+  return grant;
 }
 
 export function standingJournal({ storage, provider, active, user, keys, signal }) {
@@ -72,6 +79,7 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     catch { return false; }
   };
   requireValid(valid(null));
+  const ledger = launchLedger(rows, user, provider);
   rows(`CREATE TABLE IF NOT EXISTS wallet_launch_heads(
     user TEXT NOT NULL, publisher TEXT NOT NULL, app TEXT NOT NULL, revision INTEGER NOT NULL,
     proof TEXT NOT NULL, PRIMARY KEY(user,publisher,app))`);
@@ -91,19 +99,22 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     signal.addEventListener("abort", () => peers.delete(invalidate), { once: true });
   }
 
-  async function open({ publisher, app }, host, run) {
+  async function open({ publisher, app }, host, run, recipient) {
     requireValid(token(publisher) && token(app) && !run.aborted && valid(null));
     const scope = [user, publisher, app];
     const key = host.authority;
     const issuer = hex(new Uint8Array(await crypto.subtle.exportKey("raw", key)));
     requireValid(hash(issuer) && key.algorithm.name === "Ed25519");
-    const graph = host.publicGraph?.policy ?? null, appKey = host.escalation?.appKey ?? null;
-    requireValid((graph === null || token(graph)) && (appKey === null || hash(appKey)));
+    // A broker-backed grant names the app genesis in the signed declaration.
+    // A rotation invalidates the connection but leaves that identity intact.
+    const keyPin = () => recipient ? host.launchDelegate?.binding.app : host.escalation?.appKey ?? null;
+    const graph = host.publicGraph?.policy ?? null, appKey = keyPin();
+    requireValid((graph === null || token(graph)) && (recipient ? appKey === recipient.app : appKey === null || hash(appKey)));
     const row = rows("SELECT revision,proof FROM wallet_launch_heads WHERE user=? AND publisher=? AND app=?", ...scope)[0];
     let revision = row?.revision ?? 0;
     let decision = null, grant, reason, sameProvider = false, approved = false;
     const current = () => valid(null) && key === host.authority && (host.publicGraph?.policy ?? null) === graph &&
-      (host.escalation?.appKey ?? null) === appKey &&
+      keyPin() === appKey &&
       (rows("SELECT revision FROM wallet_launch_heads WHERE user=? AND publisher=? AND app=?", ...scope)[0]?.revision ?? 0) === revision;
     if (row?.proof === "") reason = "withdrawn";
     else if (row) {
@@ -120,14 +131,15 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
         approved = true;
         if (!sameProvider) reason = "changed";
         else if (!valid(decision)) reason = "withdrawn";
-        else grant = await grantFrom(head, keys.publicKey);
+        else grant = await grantFrom(head, keys.publicKey, ledger, host.launchDelegate);
       }
     }
     requireValid(!run.aborted && current());
     const authorized = id => current() && valid(id);
-    function update(next, id, proof, use) {
+    function update(next, id, proof, use, evidence) {
       storage.transactionSync(() => {
         requireValid(revision + 1 === next && current() && (!use || (!run.aborted && valid(id))));
+        evidence?.write();
         rows(`INSERT INTO wallet_launch_heads(user,publisher,app,revision,proof) VALUES(?,?,?,?,?)
           ON CONFLICT(user,publisher,app) DO UPDATE SET revision=excluded.revision,proof=excluded.proof`,
         ...scope, next, proof);
@@ -137,7 +149,7 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       for (const notify of peers) if (notify !== invalidate) notify(...scope);
       return true;
     }
-    async function prepare(id, status, use) {
+    async function prepare(id, status, use, evidence) {
       requireValid(hash(id) && current());
       const next = revision + 1;
       requireValid(positive(next));
@@ -146,17 +158,28 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       if (use) {
         requireValid(!run.aborted && valid(id));
         Object.assign(head, { proof: use.proof, lastUsed: use.lastUsed, uses: use.uses });
+        if (evidence) head.usage = evidence.usage.id;
         await grantFrom(head, keys.publicKey);
       }
       const proof = JSON.stringify(envelope(await signDecision(keys, head)));
       requireValid(proof.length <= 524288);
       // Keep the signed candidate private. Commit synchronously at delivery,
       // after a successful worker reply and the host's final checks.
-      return () => update(next, id, proof, use);
+      return () => update(next, id, proof, use, evidence);
     }
     return {
       grant, reason, current, authorized, sameProvider, approved, get id() { return decision; },
-      prepareUse: grant => prepare(grant.id, "approved", grant),
+      prepareUse: (grant, evidence) => prepare(grant.id, "approved", grant, evidence),
+      async effects(grant, release, attempts, count, durable) {
+        const evidence = await ledger.prepare(grant, host.launchDelegate, release, attempts, count);
+        const commit = durable ? await prepare(grant.id, "approved", grant, evidence) :
+          () => storage.transactionSync(() => {
+            requireValid(!run.aborted && authorized(grant.id));
+            evidence.write();
+            return true;
+          });
+        return { commit, usage: evidence.usage };
+      },
       async stop(id, reason = "withdrawn") {
         // Retire the old positive proof before awaiting a signature. A crash
         // or key failure here leaves no approval that could be restored.
@@ -177,7 +200,7 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       head.app === app && head.revision === revision && hash(head.id) &&
       Array.isArray(head.provider) && head.provider.length === 4);
     if (head.status !== "approved" || head.provider[0] !== provider) return null;
-    const grant = await grantFrom(head, keys.publicKey);
+    const grant = await grantFrom(head, keys.publicKey, ledger);
     if (grant.expires <= now() || !valid(head.id)) return null;
     return { grant, revision, provider: head.provider };
   }
@@ -232,7 +255,14 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
     return view.grant;
   }
 
-  const journal = Object.freeze({ watch, open, saved, withdrawSaved });
+  async function retain(proof) {
+    const copy = { ...proof };
+    const event = await unpack(keys.publicKey, copy);
+    requireValid(valid(null) && event.schema === "id.roc.launch-decision/v1" &&
+      event.user === user && event.declared?.recipient);
+    ledger.retain(copy);
+  }
+  const journal = Object.freeze({ watch, open, saved, withdrawSaved, retain });
   journals.set(journal, { user, key: keys.publicKey });
   return journal;
 }

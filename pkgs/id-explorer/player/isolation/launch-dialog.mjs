@@ -29,6 +29,10 @@ export function launchDialog(surface) {
       model.reason === "withdrawn" ? "Previous access withdrawn" :
       model.reason === "changed" ? "Permissions changed" : "Review permissions again");
     add(dialog, "p", "App " + model.app + " · Publisher " + model.publisher);
+    if (model.recipient) {
+      add(dialog, "p", "App identity " + model.recipient.app);
+      add(dialog, "p", "World " + model.recipient.world + " · Path /" + model.recipient.path.join("/"));
+    }
     add(dialog, "small", "Verified build " + model.buildSha256);
     if (model.explanation) {
       const quote = add(dialog, "aside");

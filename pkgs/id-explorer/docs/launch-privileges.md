@@ -31,8 +31,8 @@ the selection and interrupts an active run or prompt before logging.
 
 Without a trusted wallet journal, grants last only for this wallet session.
 Signed receipts provide audit evidence and cannot authorize a guest on
-their own. Durable Meadowcap graph grants and graph-backed usage
-accounting remain dependencies of #32570.
+their own. A private app broker and authenticated wallet journal can
+also issue and account for the signed capabilities described below.
 
 Pass the authenticated wallet's optional [ride-along policy](ride-conditions.md)
 as `rideAlong` when creating the launch policy. The signed asked-for set stays
@@ -98,13 +98,52 @@ It shows the publisher, app, exact selected scopes, additional-request rule,
 expiration, successful launches and last successful launch. The counters
 cover successful launches under the current decision, including verified
 prior uses if the wallet restored the decision.
-They do not count individual effects. Denials and one-off decisions stay
-out of the list.
+Broker-backed selections also show the recorded operation counts
+below. Denials and one-off decisions stay out of the list.
 
 A trusted click calls `policy.revoke(publisher, app, decisionId)`. A stale
 row cannot revoke a replacement grant. Authority is withdrawn and any
 running guest is interrupted before the signed revocation is stored. A
 storage failure leaves the grant withdrawn and displays a local warning.
+
+## Signed capabilities for admitted apps
+
+When the private admission broker connects an app through
+`admitAppRelease`, it supplies the checked app genesis, publisher
+namespace, world, path and active signing binding. The wallet prompt
+shows that recipient. The user signs one root Meadowcap with no
+delegation depth. It binds the selected clock and public graph
+operations, exact objects, namespace and path patterns, narrowed
+per-run maxima, expiry and lifetime. Use still requires the current
+host ceiling, publication and binding. A key rotation ends the old
+connection. The same app identity can restore the bounded selection
+through a fresh admission. A different world or recipient cannot.
+
+The private authenticated standing journal retains signed decisions
+as immutable graph records with the `id.wallet.launch-selection/v1`
+label. The descriptor ID of this signed decision identifies the
+capability. Revocation names it directly. Denial grants no scope.
+Explicit once and open-ended choices are recorded without making
+them restorable.
+
+For an accepted launch the trusted worker reports counts for the
+original grant's operations. The host checks the signed limits and
+effect budget. The bound app signs a commitment to the run's build,
+admission, replay flag, per-scope attempts, cumulative totals and prior
+record. The delegated actor names the capability and chain commitment.
+The private `id.wallet.launch-usage/v1` record and the signed wallet
+head commit together before the host caches the artifact or delivers
+the result. On restore, the wallet checks both signatures, the graph
+references, the current release and the historical binding. The saved
+inventory can verify the wallet-signed head before connecting the app.
+
+The view shows per-scope attempts across successful launches and both
+record IDs. Failed launches never advance these counters. A failed
+read whose refusal reaches a successful run counts as an attempt.
+A replay counts as a launch and is marked in its record. Payment grants
+and settlements stay in the ledger. These counters confer no spending,
+publication or private-read authority. The journal and graph bytes
+remain inside the authenticated wallet service.
 
 ## Restoring bounded launch grants
 
