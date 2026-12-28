@@ -12,7 +12,7 @@ import { build } from "esbuild";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { signNamespaceAction, verifyNamespaceAction } from "../src/namespace-signatures.mjs";
 import { approveHome } from "../src/namespace-global.mjs";
-import { primaryGenesis, verifyActionReceipt } from "../src/namespace-registry.mjs";
+import { graphRecord, primaryGenesis, verifyActionReceipt } from "../src/namespace-registry.mjs";
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -37,7 +37,8 @@ async function fixture(t, federationConfig = null) {
       import { GlobalRegistry, registerLocal } from "./src/namespace-global.mjs";
       import { NamespaceFederation } from "./src/namespace-federation.mjs";
       import { NamespaceDelegates } from "./src/namespace-delegates.mjs";
-      import { NamespaceWeights } from "./src/namespace-weights.mjs";
+      import { NamespaceWeights, readPublishedWeights, weightsPath } from "./src/namespace-weights.mjs";
+      import launchpad from "./src/public.ts";
       import { NamespaceOverrides } from "./src/namespace-overrides.mjs";
       import { OverridePolicies, signOverridePolicy } from "./src/namespace-override-policy.mjs";
       import { NamespaceSearch } from "./src/namespace-search.mjs";
@@ -67,6 +68,8 @@ async function fixture(t, federationConfig = null) {
           });
         }
         async fetch(request) {
+          if (new URL(request.url).pathname.startsWith(weightsPath))
+            return readPublishedWeights(request, this.accounts.namespaces);
           if (new URL(request.url).pathname === "/try/store/auth") return this.accounts.handle(request);
           const user = await this.accounts.sessionInfo(request);
           if (!user) return new Response(null, { status: 401 });
@@ -226,7 +229,11 @@ async function fixture(t, federationConfig = null) {
         }
       }
       export default {
-        fetch(request, env) { return env.STORE.get(env.STORE.idFromName("catalog")).fetch(request); },
+        fetch(request, env) {
+          const path = new URL(request.url).pathname;
+          if (path.startsWith(weightsPath) || path === "/.well-known/id-graph") return launchpad.fetch(request, env);
+          return env.STORE.get(env.STORE.idFromName("catalog")).fetch(request);
+        },
       };
     ` },
     bundle: true, format: "esm", write: false, external: ["*.wasm", "node:*", "cloudflare:*"],
@@ -328,6 +335,15 @@ test("operator signs two canonical answers across workerd device sessions and re
   assert.equal(ranked.winner.target, current.target);
   assert.equal(ranked.trace.mode, "live");
   assert.equal(ranked.weights.kind, "text");
+  // A different reader can follow the version in a real typed search
+  // after a restart. No login or personalized trace accompanies the GET.
+  const cold = await restart();
+  const discovery = await (await cold.dispatchFetch(origin + "/.well-known/id-graph")).json();
+  const response = await cold.dispatchFetch(discovery.rankingWeights + ranked.trace.weights);
+  assert.equal(response.status, 200);
+  const document = await response.json();
+  assert.deepEqual(document, ranked.weights);
+  assert.equal(graphRecord(document).id, ranked.trace.weights);
   assert.equal(ranked.chosen.trace.policy, ranked.version);
   assert.equal(ranked.chosen.trace.via, "server-canonical");
   assert.equal(ranked.chosen.target, current.target);
