@@ -58,9 +58,18 @@ its own iroh (or paired-node) transport.
 - `tests/hw_shell_contract.rs`: contract check on `CONTRACT_NAME`,
   `CONTRACT_VERSION`, `capability_statement()`, initial `HwShell`
   state, and `join_frame()` / `resume_frame()` behavior;
+- `tests/capability_error_0329z.rs`: capability statement frame and
+  named-exclusion pins plus `HwError` classification/formatting
+  invariants;
 - `tests/hw_shell_contract_1142z.rs`: capability-statement frame and
   exclusion pins (`join`/`form_result`, empty `providers_declared`,
   the four named exclusions) and `HwError::is_exclusion()` checks;
+- `tests/hw_shell_parity_0243z.rs` (#10929, #27689, #28004):
+  `WireProfile::Thin` single-room occupancy, atomic presence-delta
+  rollback, and display-strip budget parity checks;
+- `tests/hw_shell_parity_1245z.rs` (#10929): wake/join/fold
+  lifecycle, confirm-without-choice refusal, and free-text exclusion
+  parity checks;
 - `tests/hw_shell_parity_1530z.rs`: capability-statement exclusion
   parity, `HwError` classification, and `ThinClient` initial-state
   parity checks;
