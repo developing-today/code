@@ -14,9 +14,10 @@ if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
 # The pinned compiler can generate different guest sizes from a warm cache.
-"$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output=power-cost-web.wasm
-# Short function indices keep this guest within its existing delivery budget.
-$WASM_OPT -Os -Oz --reorder-functions --all-features power-cost-web.wasm -o power-cost-web.wasm.opt
+"$ROC" build --no-cache --opt=size main.roc --target=wasm32 --wasm-memory=8454144 --output=power-cost-web.wasm
+# Restrict optimizer output to the metered browser profile. Short function
+# indices and size optimization keep the existing delivery ceiling.
+$WASM_OPT -Os -Oz --reorder-functions --enable-simd --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-multivalue --enable-mutable-globals power-cost-web.wasm -o power-cost-web.wasm.opt
 mv power-cost-web.wasm.opt power-cost-web.wasm
 $WASM_TOOLS strip power-cost-web.wasm -o power-cost-web.wasm.stripped
 mv power-cost-web.wasm.stripped power-cost-web.wasm
