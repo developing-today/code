@@ -444,3 +444,68 @@ test("a disappeared ask cannot receive a staged result and group presentation re
   assert.equal(shown, 2);
   assert.deepEqual(stopped.trace.entries, []);
 });
+
+test("a signed later scope needs live inventory and warns before exceeding a declared limit", async () => {
+  const expires = Date.now() + 60_000;
+  const scope = { ...read, namespace: "team-*", path: "images/*", expires, maxUses: 2 };
+  for (const mode of ["inside", "wrong-home", "off-path", "deep", "absent", "late", "over", "withdrawn"]) {
+    const before = request(read, { maxUses: mode === "over" ? 3 : 2, expires: mode === "late" ? expires + 1 : expires });
+    const warned = mode === "over" || mode === "late";
+    const allow = mode === "inside" || mode === "withdrawn" || warned;
+    const h = await fixture({ before, after: allow ? graph() : {}, priv: { canAskFor: [scope] } });
+    let path = mode === "off-path" ? "art/1" : mode === "deep" ? "images/1/2" : "images/1";
+    h.host.publicGraph = { policy: "public", scopeFor: ({ ref }) => mode === "absent" || ref !== read.ref ?
+      undefined : { namespace: mode === "wrong-home" ? "other" : "team-a", path },
+    resolve() {
+      if (mode === "withdrawn") path = "private/1";
+      return { visibility: "public" };
+    } };
+    if (mode === "withdrawn") await refusal(h.run([effects, effects]));
+    else if (allow) {
+      const ok = await h.run([effects, effects]);
+      assert.equal(ok.ok, true, ok.reason);
+      assert.deepEqual(ok.events[0].bytes, blob);
+      assert.equal(Boolean(h.trace.prompts[0].requests[0].warning), warned);
+      const envelope = JSON.parse(new TextDecoder().decode(h.trace.entries[0].bytes));
+      assert.equal(JSON.parse(envelope.record).outOfCeiling, warned);
+    } else {
+      const outcome = await h.run([effects, records]);
+      assert.deepEqual(outcome.results, [await expected(h.input.bytes, result({ status: "deny" }))]);
+      assert.deepEqual(h.trace.prompts, []);
+      assert.deepEqual(h.trace.entries, []);
+    }
+  }
+});
+
+test("a signed launch scope charges reads before delivery, including replay and a changed live binding", async () => {
+  const scope = { ...read, namespace: "studio", path: "art/**", maxUses: 1 };
+  const h = await fixture({ before: graph(), after: graph(), priv: { askedFor: [scope], canAskFor: [] } });
+  const policy = createLaunchPolicy({ user: "fixture", keys: wallet,
+    prompt: model => ({ selected: model.added }), append: () => true });
+  const inventory = { namespace: "studio", path: "art/graphic" };
+  h.host.publicGraph = { policy: "public", scopeFor: () => inventory, resolve: () => ({ visibility: "public" }) };
+  const open = (actions, replay) => policy.open({ ...h.input, actions, replay }, h.host);
+  const first = await open([effects]);
+  assert.equal(first.ok, true, first.reason);
+  assert.deepEqual(first.events[0].bytes, blob);
+  await refusal(open([effects, effects]));
+  await refusal(open([effects, effects], [...first.events, ...first.events]));
+  h.host.publicGraph.resolve = () => {
+    inventory.path = "other/graphic";
+    return { visibility: "public" };
+  };
+  await refusal(open([effects]));
+});
+
+test("no-additional blocks a larger request for the same initial key before grouping or prompting", async () => {
+  const before = request(tick, { maxUses: 2 });
+  const h = await fixture({ before, priv: { askedFor: [{ ...tick, maxUses: 1 }],
+    canAskFor: [], noAdditional: true } });
+  let consulted = false;
+  h.extra.classify = () => { consulted = true; return "share"; };
+  const outcome = await h.run([effects, records]);
+  assert.equal(consulted, false);
+  assert.deepEqual(h.trace.prompts, []);
+  assert.deepEqual(h.trace.entries, []);
+  assert.deepEqual(outcome.results, [await expected(h.input.bytes, result({ status: "deny" }))]);
+});

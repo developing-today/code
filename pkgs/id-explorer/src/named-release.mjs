@@ -137,6 +137,7 @@ async function provenance(host, manifest, claim) {
     recipe.source === manifest.source && recipe.compiler === claim.compiler &&
     recipe.app === claim.app && recipe.publisher === claim.publisher && recipe.abi === claim.abi &&
     recipe.options[3] === path &&
+    JSON.stringify(recipe.priv ?? { askedFor: [], canAskFor: [], noAdditional: true }) === JSON.stringify(claim.priv) &&
     recipe.inputs.some(input => input.id === recipe.source && input.path === path && input.sha256 === claim.source) &&
     result.id === manifest.artifact && result.sha256 === claim.buildSha256);
   return path;
