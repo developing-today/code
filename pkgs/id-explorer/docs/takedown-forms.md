@@ -17,6 +17,20 @@ target with the user when signing. A signed packet carries the contact
 commitment. The name and address travel separately in the private request.
 Do not log request bodies or forward them to guest code.
 
+A report can list up to 16 exact targets and 32 distinct evidence
+records, including official claim and ownership references. Use the
+narrowest scope for each target. On the official track, a single blank
+target can be resolved from claim evidence. If adding targets, give
+each one explicitly. The signed report keeps their order so an operator
+can decide each item independently.
+
+Review the category, reason, every scope, target and namespace, and
+each typed evidence reference before signing. Cancelling keeps the
+draft editable without signing it. A successful submission clears
+the extra rows and all input values. Switching accounts discards the
+form. The catalog repeats structural checks and verifies authorization,
+evidence and the identity independently of this browser view.
+
 The host binds claim evidence to the claimant, each target, claim record
 and ownership record. It supplies the normalized identity, current claim
 evidence and collision check consumed by `claimDecision`. The intake checks
