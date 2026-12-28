@@ -118,7 +118,7 @@ proptest! {
         );
 
         collector
-            .record_answer("peer-a", remote_vals, "sig-a".to_owned(), None, deadline)
+            .record_answer("peer-a", remote_vals, "sig-a".to_owned(), None, deadline - 1)
             .map_err(|err| TestCaseError::fail(err.to_string()))?;
         collector
             .record_status("peer-b", exclusion, 50)
