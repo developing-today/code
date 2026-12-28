@@ -31,9 +31,9 @@ Encounter : {
 
 ActiveMode : [
     Explore,
-    ForestFight(Encounter),
-    MasterDuel(Combat.DuelState),
-    DragonFight(Combat.BossFight),
+    ForestFight(Box(Encounter)),
+    MasterDuel(Box(Combat.DuelState)),
+    DragonFight(Box(Combat.BossFight)),
 ]
 
 ShopItem : {
@@ -43,8 +43,9 @@ ShopItem : {
     def : Inventory.ItemDef,
 }
 
-# Share the equipment record across turns that only change
-# a notice, map location or log. Saves still contain the DI1 command tape.
+# Keep a small mode tag on the turn state and share each immutable
+# encounter and the loadout across turns. Only the changing combat
+# branch needs a new record. Saves still contain the DI1 command tape.
 exploring : ActiveMode -> Bool
 exploring = |mode| match mode {
     Explore => Bool.True
@@ -1322,7 +1323,7 @@ cmd_forest = |m| {
                     location: Forest,
                     rng: picked.rng,
                     fights_left: m.fights_left - 1,
-                    mode: ForestFight(enc),
+                    mode: ForestFight(Box.box(enc)),
                     notice: "A ${enc.name} ambushes you! (HP ${enc.hp.to_str()}/${enc.max_hp.to_str()}) Type 'attack', 'heal', or 'flee'.",
                 }
             }
@@ -1334,9 +1335,9 @@ cmd_forest = |m| {
 cmd_attack : Model -> Model
 cmd_attack = |m| match m.mode {
     Explore => { ..m, notice: "Nothing to attack here. Type 'forest' to hunt or 'dragon' for the boss." }
-    ForestFight(enc) => resolve_forest_attack(m, enc)
-    MasterDuel(duel) => resolve_duel_attack(m, duel)
-    DragonFight(fight) => resolve_dragon_attack(m, fight)
+    ForestFight(stored) => resolve_forest_attack(m, Box.unbox(stored))
+    MasterDuel(stored) => resolve_duel_attack(m, Box.unbox(stored))
+    DragonFight(stored) => resolve_dragon_attack(m, Box.unbox(stored))
 }
 
 resolve_forest_attack : Model, Encounter -> Model
@@ -1359,7 +1360,7 @@ resolve_forest_attack = |m, enc| {
         next_enc = { ..enc, hp: enc.hp - dmg }
         foe_dmg = Combat.compute_damage(enc.attack, hero_defense(m), 100)
         hit = Health.apply_damage(m.hero_hp, foe_dmg)
-        updated = { ..m, hero_hp: hit.state, mode: ForestFight(next_enc) }
+        updated = { ..m, hero_hp: hit.state, mode: ForestFight(Box.box(next_enc)) }
         if hit.died {
             apply_death_penalty(updated, enc.name)
         } else {
@@ -1382,7 +1383,7 @@ resolve_duel_attack = |m, duel| {
                     last = List.last(next_duel.history) ?? { round: next_duel.round, first: Challenger, first_damage: 0, second_damage: 0 }
                     {
                         ..synced,
-                        mode: MasterDuel(next_duel),
+                        mode: MasterDuel(Box.box(next_duel)),
                         notice: "Duel R${last.round.to_str()}: You ${next_duel.challenger.health.hp.to_str()} HP, Turgon ${next_duel.opponent.health.hp.to_str()} HP. ('attack', 'heal', 'flee')",
                     }
                 }
@@ -1509,7 +1510,7 @@ resolve_dragon_attack = |m, fight| {
                             }
                             {
                                 ..after_claw.model,
-                                mode: DragonFight(after_claw.fight),
+                                mode: DragonFight(Box.box(after_claw.fight)),
                                 rng: after_claw.fight.seed,
                                 notice: "You deal ${res1.damage.to_str()} to Vermithrax (${after_claw.fight.boss.health.hp.to_str()}/${after_claw.fight.boss.health.max_hp.to_str()})${phase_note}.${after_claw.msg}${tele_note}",
                             }
@@ -1547,11 +1548,13 @@ cmd_heal = |m| {
                 drink_tonic(m)
             }
         }
-        ForestFight(enc) => {
+        ForestFight(stored) => {
+            enc = Box.unbox(stored)
             after = drink_tonic(m)
-            { ..after, mode: ForestFight(enc) }
+            { ..after, mode: ForestFight(Box.box(enc)) }
         }
-        MasterDuel(duel) => {
+        MasterDuel(stored) => {
+            duel = Box.unbox(stored)
             if duel.challenger.health.hp >= duel.challenger.health.max_hp {
                 { ..m, notice: "You are already at full HP; tonic saved." }
             } else if tonic_count(m) == 0 {
@@ -1567,12 +1570,13 @@ cmd_heal = |m| {
                     ..m,
                     inv: Box.box(next_inv),
                     hero_hp: healed.state,
-                    mode: MasterDuel(next_duel),
+                    mode: MasterDuel(Box.box(next_duel)),
                     notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP) during the duel!",
                 }
             }
         }
-        DragonFight(fight) => {
+        DragonFight(stored) => {
+            fight = Box.unbox(stored)
             if m.hero_hp.hp >= m.hero_hp.max_hp {
                 { ..m, notice: "You are already at full HP; tonic saved." }
             } else if tonic_count(m) == 0 {
@@ -1592,7 +1596,7 @@ cmd_heal = |m| {
                     ..m,
                     inv: Box.box(next_inv),
                     hero_hp: healed.state,
-                    mode: DragonFight(next_fight),
+                    mode: DragonFight(Box.box(next_fight)),
                     notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP) facing the dragon!",
                 }
             }
@@ -1624,10 +1628,12 @@ drink_tonic = |m| {
 cmd_flee : Model -> Model
 cmd_flee = |m| match m.mode {
     Explore => { ..m, notice: "You are not in combat." }
-    ForestFight(enc) => {
+    ForestFight(stored) => {
+        enc = Box.unbox(stored)
         { ..m, mode: Explore, location: Inn, notice: "You flee from ${enc.name} back to the Red Dragon Inn." }
     }
-    MasterDuel(duel) => {
+    MasterDuel(stored) => {
+        duel = Box.unbox(stored)
         _ = Combat.duel_forfeit(duel, Challenger)
         { ..m, mode: Explore, location: Inn, notice: "You forfeit the duel with Master Turgon and return to the Inn." }
     }
@@ -1899,7 +1905,7 @@ cmd_challenge = |m| {
                         Ok(active) => {
                             ..m,
                             location: Master,
-                            mode: MasterDuel(active),
+                            mode: MasterDuel(Box.box(active)),
                             notice: "Duel begun vs Master Turgon (HP ${master_c.health.hp.to_str()})! Type 'attack', 'heal', or 'flee'.",
                         }
                         Err(_) => { ..m, location: Master, notice: "Master Turgon is not ready." }
@@ -1923,7 +1929,7 @@ cmd_dragon = |m| {
         {
             ..m,
             location: DragonLair,
-            mode: DragonFight(fight),
+            mode: DragonFight(Box.box(fight)),
             notice: "Vermithrax the Red roars! (HP ${fight.boss.health.hp.to_str()}/${fight.boss.health.max_hp.to_str()}, Phase 1) Type 'attack', 'heal', or 'flee'.",
         }
     }
@@ -2033,7 +2039,8 @@ hint_text = |m| {
         "This hero's tale has ended. Type 'next' for a new hero on day 1 (prestige and wins carry over), or 'reset'."
     } else {
         match m.mode {
-            ForestFight(enc) => {
+            ForestFight(stored) => {
+                enc = Box.unbox(stored)
                 if m.hero_hp.hp * 4 <= m.hero_hp.max_hp and tonic_count(m) > 0 {
                     "Objective: survive ${enc.name} (${enc.hp.to_str()} HP) - 'heal' now, then 'attack'."
                 } else if m.hero_hp.hp * 4 <= m.hero_hp.max_hp {
@@ -2043,7 +2050,8 @@ hint_text = |m| {
                 }
             }
             MasterDuel(_) => "Objective: beat Master Turgon with 'attack' ('heal' if hurt, 'flee' to forfeit) to reach level ${(m.level + 1).to_str()}."
-            DragonFight(fight) => {
+            DragonFight(stored) => {
+                fight = Box.unbox(stored)
                 tele = match fight.telegraph {
                     Charging(t) => " ${t.attack_name} lands in ${t.remaining_ticks.to_str()} tick(s) - 'heal' or finish it fast!"
                     None => ""
@@ -2134,14 +2142,16 @@ danger_line = |m| {
         w2
     }
     w3 = match m.mode {
-        ForestFight(enc) => {
+        ForestFight(stored) => {
+            enc = Box.unbox(stored)
             if Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp {
                 List.append(w2b, "${enc.name}'s next hit can kill you")
             } else {
                 w2b
             }
         }
-        DragonFight(fight) => {
+        DragonFight(stored) => {
+            fight = Box.unbox(stored)
             tele_w = match fight.telegraph {
                 Charging(t) => List.append(w2b, "${t.attack_name} lands in ${t.remaining_ticks.to_str()} tick(s)")
                 None => w2b
@@ -2165,8 +2175,8 @@ danger_line = |m| {
         w4
     }
     severe_mode = match m.mode {
-        DragonFight(fight) => fight.enraged or fight.telegraph != None
-        ForestFight(enc) => Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp
+        DragonFight(stored) => Box.unbox(stored).enraged or Box.unbox(stored).telegraph != None
+        ForestFight(stored) => Combat.compute_damage(Box.unbox(stored).attack, hero_defense(m), 100) >= m.hero_hp.hp
         _ => Bool.False
     }
     severe = m.phase == "lost" or
@@ -2309,13 +2319,16 @@ view_main : Model -> Str
 view_main = |m| {
     header = status_header(m)
     body = match m.mode {
-        ForestFight(enc) => {
+        ForestFight(stored) => {
+            enc = Box.unbox(stored)
             "--- FOREST ENCOUNTER ---\nFoe: ${enc.name}  HP ${enc.hp.to_str()}/${enc.max_hp.to_str()}  ATK ${enc.attack.to_str()}  DEF ${enc.defense.to_str()}\nYour ATK ${hero_attack(m).to_str()} | DEF ${hero_defense(m).to_str()} | Tonics ${tonic_count(m).to_str()}\nActions: attack (a) | heal (h) | flee"
         }
-        MasterDuel(duel) => {
+        MasterDuel(stored) => {
+            duel = Box.unbox(stored)
             "--- TRAINING YARD DUEL (Round ${duel.round.to_str()}/${duel.max_rounds.to_str()}) ---\nHero HP ${duel.challenger.health.hp.to_str()}/${duel.challenger.health.max_hp.to_str()} vs Turgon HP ${duel.opponent.health.hp.to_str()}/${duel.opponent.health.max_hp.to_str()}\nActions: attack (a) | heal (h) | flee"
         }
-        DragonFight(fight) => {
+        DragonFight(stored) => {
+            fight = Box.unbox(stored)
             p_name = match Combat.current_boss_phase(fight) {
                 Phase(p) => p.name
                 None => "Wyrm"
@@ -2797,7 +2810,7 @@ expect {
 expect {
     s = update(init(0), 1, "dragon")
     match s.mode {
-        DragonFight(f) => f.status == Active and List.len(f.phases) == 3 and f.boss.health.hp == 140
+        DragonFight(stored) => Box.unbox(stored).status == Active and List.len(Box.unbox(stored).phases) == 3 and Box.unbox(stored).boss.health.hp == 140
         _ => Bool.False
     }
 }
@@ -2965,7 +2978,7 @@ expect {
     n1 = update(won, 1, "next")
     lair = update(n1, 1, "dragon")
     harder = match lair.mode {
-        DragonFight(f) => f.boss.health.hp == 180 and f.boss.attack == 23
+        DragonFight(stored) => Box.unbox(stored).boss.health.hp == 180 and Box.unbox(stored).boss.attack == 23
         _ => Bool.False
     }
     lost = play(init(0), List.repeat("nextday", 31))
