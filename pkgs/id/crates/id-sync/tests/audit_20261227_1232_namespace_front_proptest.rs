@@ -54,7 +54,7 @@ proptest! {
 
         let completion = front.complete(&key, Fetched::Found { value, ttl_ms }, now);
         prop_assert_eq!(completion.waiters, expected_waiters);
-        prop_assert_eq!(completion.answer, Answer::Found(value));
+        prop_assert_eq!(&completion.answer, &Answer::Found(value));
         prop_assert!(is_current(&completion.answer));
         prop_assert_eq!(front.in_flight(), 0);
         prop_assert_eq!(front.bindings(), 1);
@@ -78,7 +78,7 @@ proptest! {
 
         prop_assert_eq!(front.lookup(&key, now), Lookup::Fetch { serve: None });
         let completion = front.complete(&key, Fetched::NotFound { ttl_ms }, now);
-        prop_assert_eq!(completion.answer, Answer::NotFound);
+        prop_assert_eq!(&completion.answer, &Answer::NotFound);
         prop_assert!(is_current(&completion.answer));
         prop_assert_eq!(front.bindings(), 0);
 
@@ -105,7 +105,7 @@ proptest! {
         // Cold Unavailable -> Answer::Unknown (not current).
         prop_assert_eq!(front.lookup(&key, now), Lookup::Fetch { serve: None });
         let cold = front.complete(&key, Fetched::Unavailable, now);
-        prop_assert_eq!(cold.answer, Answer::Unknown);
+        prop_assert_eq!(&cold.answer, &Answer::Unknown);
         prop_assert!(!is_current(&cold.answer));
 
         // Populate a verified binding.
