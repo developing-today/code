@@ -249,7 +249,8 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       if (!reserved.ok) return { status: "capacity", reason: reserved.reason, metric: reserved.metric };
       let settled = false;
       try {
-        const result = await executor.run(m, { checkpoint: state.checkpoint, steps, through, event });
+        const result = await executor.run(m, { checkpoint: state.checkpoint, steps, through, event },
+          { instance, generation: state.generation, sequence });
         check(result.receipt?.outcome === "complete" && result.receipt.partial === false);
         if (action === "view") {
           check(result.checkpoint === state.checkpoint && typeof result.view === "string" &&
@@ -260,7 +261,8 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         pool.settle(instance, sequence, result.receipt);
         settled = true;
       } finally {
-        if (!settled) pool.settle(instance, sequence);
+        // A lost operator reply is not evidence that work has stopped.
+        if (!settled && !executor.held?.(instance, sequence)) pool.settle(instance, sequence);
       }
       state.turns++;
     }

@@ -9,6 +9,7 @@ import { hostedWorld } from "../../src/backend/world.mjs";
 import { rocBackendArchive } from "../../src/backend/roc-archive.mjs";
 import { catalogDb } from "../catalog-db.mjs";
 import { all, cost, tag } from "./fixture.mjs";
+import { placement } from "./placement.mjs";
 import { worker } from "./publisher-fixture.mjs";
 import { request } from "./world-fixture.mjs";
 
@@ -147,6 +148,36 @@ export async function verifyChecklistBackend({ source, service, hit, authority }
     ] }, { ...sandbox(), budget: { source: "continuous", timeMs: 15000 } });
     assert.ok(reference.ok, reference.reason);
     assert.deepEqual(reference.results, [shown.view, checkpoint]);
+    // Repeat the same model on the operator binding with a real workerd
+    // custody actor. No executable or authority travels in the request.
+    const cleanup = [];
+    try {
+      const remote = await placement({ after: fn => cleanup.push(fn) }, { config, initial, instance: "west",
+        manifest: server.admitted(backend, version), admitted: server.admitted, executor: server.executor });
+      await remote.install();
+      const peer = { who: 2 };
+      await remote.turn("join");
+      await remote.turn("join", {}, peer);
+      assert.equal((await remote.turn("call", request(1, add))).status, "call");
+      assert.match((await remote.turn("view", {}, peer)).view, /Bread/);
+      remote.control.drop = "after";
+      assert.equal(await remote.turn("call", request(1, mark), peer), "refused");
+      delete remote.control.drop;
+      await remote.restart();
+      assert.equal((await remote.turn("call", request(1, mark), peer)).status, "backpressure");
+      assert.equal(await remote.drain(), true);
+      assert.equal((await remote.turn("call", request(1, mark), peer)).status, "call");
+      assert.equal((await remote.turn("call", request(1, mark), peer)).status, "duplicate");
+      assert.equal((await remote.turn("view")).view, shown.view);
+      assert.equal((await remote.inspect()).checkpoint, checkpoint);
+      const measured = (await remote.send("report")).backends[0];
+      assert.equal(measured.recent.distinct, 2);
+      assert.equal(remote.control.launches, 5);
+      console.log("Verified workerd Checklist placement", { turns: (await remote.inspect()).turns,
+        launches: remote.control.launches, charged: measured.used, checkpoint: sha(checkpoint) });
+    } finally {
+      for (const fn of cleanup.reverse()) await fn();
+    }
     withdrawn = true;
     await assert.rejects(world.turn("view"));
     assert.equal(inspect(world).checkpoint, checkpoint);
