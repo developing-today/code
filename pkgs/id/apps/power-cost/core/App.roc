@@ -1,6 +1,7 @@
 import kit.Campaign
 import kit.Commands
 import kit.Panel
+import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceModes
@@ -94,8 +95,8 @@ panel = |model| { app_id, title, lines: display_lines(model), message: model.mes
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
-    body = Panel.with_actions(panel(model), "Buttons send the exact commands shown below; the text box and terminal accept the same commands.", panel_actions(model))
-    "${body}\n${goal_line(model)}\n${buttons_row(model)}"
+    data = Panel.append_line(panel(model), goal_line(model))
+    Panel.with_actions(data, "Try an example", panel_actions(model))
 }
 
 ## State-aware deck: every token in the Buttons row (and every Panel
@@ -1158,6 +1159,20 @@ expect lines(update(example(init(0)), 1, "power bad")) == []
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("drive 12:00 1 1 1") == init(0)
 expect snapshot(update(example(init(0)), 1, "reset")) == ""
+semantic_view_ok : Model, Str -> Bool
+semantic_view_ok = |m, expected| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get(doc, "kind") == Ok(RocJson.String("semantic")) and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_view_ok(init(0), "Goal: clear 8 power jobs")
+expect semantic_view_ok(example(init(0)), "kWh")
+expect semantic_view_ok(update(init(0), 1, "challenge"), "GOAL: exact cost")
+expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Buttons:")
+
 expect Str.contains(view(example(init(0))), "Power Cost")
 expect Str.contains(records(example(init(0))), "$29.70")
 expect Str.contains(stdio_view(example(init(0))), "6.000 kWh")
