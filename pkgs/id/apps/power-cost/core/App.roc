@@ -690,9 +690,21 @@ grade_for = |score, banked, status| {
     }
 }
 
+## Format changing campaign counters through one loop. Repeating separate
+## decimal conversion at each interpolation creates large Wasm bodies.
+hud_numbers : Model -> List(Str)
+hud_numbers = |m| List.map([
+    m.game_level, m.game_score, m.game_lives, m.game_tries, m.game_streak,
+    m.game_hints, m.game_pick, miss_penalty(m.game_level), hint_cost(m.game_level),
+], |number| number.to_str())
+
+hud_at : List(Str), U64 -> Str
+hud_at = |texts, index| List.get(texts, index) ?? ""
+
 score_text : Model -> Str
 score_text = |m| if m.game_status == 1 {
-    "Score: ${m.game_score.to_str()}  Job: ${m.game_level.to_str()}/8  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}"
+    hud = hud_numbers(m)
+    "Score: ${hud_at(hud, 1)}  Job: ${hud_at(hud, 0)}/8  Lives: ${hud_at(hud, 2)}  Tries: ${hud_at(hud, 3)}  Streak: ${hud_at(hud, 4)}"
 } else if m.game_status == 2 {
     "YOU WIN! Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked, m.game_status)}). Type next for a harder set with the score banked, or challenge to restart."
 } else if m.game_status == 3 {
@@ -962,10 +974,11 @@ game_lines : Model -> List(Str)
 game_lines = |m| {
     if m.game_status == 1 {
         set_part = if m.game_set == 0 { "" } else { " (set ${(m.game_set + 1).to_str()})" }
+        hud = hud_numbers(m)
         head = [
-            "Job ${m.game_level.to_str()}/8${set_part}  Score: ${m.game_score.to_str()}  Lives: ${m.game_lives.to_str()}  Tries: ${m.game_tries.to_str()}  Streak: ${m.game_streak.to_str()}  Hints: ${m.game_hints.to_str()}/3",
+            "Job ${hud_at(hud, 0)}/8${set_part}  Score: ${hud_at(hud, 1)}  Lives: ${hud_at(hud, 2)}  Tries: ${hud_at(hud, 3)}  Streak: ${hud_at(hud, 4)}  Hints: ${hud_at(hud, 5)}/3",
             job_prompt(m.game_level, m.game_set, m.game_seed),
-            "Pick: ${m.game_pick.to_str()} ${job_unit(m.game_level)}. Answer the exact count! Misses cost ${miss_penalty(m.game_level).to_str()}, hints ${hint_cost(m.game_level).to_str()} each.",
+            "Pick: ${hud_at(hud, 6)} ${job_unit(m.game_level)}. Answer the exact count! Misses cost ${hud_at(hud, 7)}, hints ${hud_at(hud, 8)} each.",
         ]
         if m.game_tries == 1 and m.game_lives == 1 {
             List.append(head, "DANGER: last life and last try - a miss ends the campaign.")
@@ -1539,4 +1552,11 @@ expect {
         and grade_for(100, 0, 2) == "F" and grade_for(1500, 0, 3) == "D"
         and grade_for(500, 0, 3) == "E" and grade_for(0, 0, 3) == "F"
         and grade_for(3960, 1980, 2) == "S"
+}
+
+
+expect {
+    m = update(init(0), 1, "challenge")
+    score_text(m) == "Score: 0  Job: 1/8  Lives: 3  Tries: 3  Streak: 0"
+    and Commands.arg(game_lines(m), 0) == "Job 1/8  Score: 0  Lives: 3  Tries: 3  Streak: 0  Hints: 0/3"
 }
