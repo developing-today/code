@@ -389,7 +389,7 @@ proptest! {
         };
         let insp_self = inspect(&signed, &ctx_self);
         prop_assert_eq!(
-            insp_self.evidence,
+            insp_self.evidence.clone(),
             EvidenceStanding::Passed(EvidenceBasis::SelfReported)
         );
         prop_assert!(insp_self.verified_by.is_empty());
