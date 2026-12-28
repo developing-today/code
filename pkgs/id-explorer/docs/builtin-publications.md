@@ -295,3 +295,11 @@ A comma-separated list of catalog IDs selects a subset. The test exercises
 the original form jobs and checks the demo against a signed test release,
 then reads the retained object with its source disconnected. It uses
 temporary test authorities and does not publish anything publicly.
+
+Each selected build also opens its signed boot pack twice against the
+same private fixture store, first empty and then populated. The test
+reports nearest ranks across the selected builds for each cache state,
+including fetch, verification, first guest view and the three offline
+passes. An unobserved phase has zero samples. Insufficient ranks stay
+null. These are local test-host timings in milliseconds. They exclude
+screen paint, human interaction and network latency on a deployed site.

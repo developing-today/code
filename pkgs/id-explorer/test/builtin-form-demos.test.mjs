@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
+import { distribution } from "../player/run-metering.mjs";
 import { tools } from "../player/touch/tools.mjs";
 import { captureFormDemo, formDemo } from "../scripts/builtin-form-demos.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
@@ -48,6 +49,71 @@ test("catalog metadata cannot replace admission or the selected artifact", async
   await assert.rejects(captureFormDemo(entry, { ...release, bytes: altered }, f.host), /artifact/);
 });
 
+// Fresh openings of one signed binding. Reset only the fixture's boot store.
+async function paired(f) {
+  const { binding, manifest: target, version } = f.first;
+  const rows = [];
+  f.store.clear();
+  for (const cache of ["cold", "warm"]) {
+    const report = Promise.withResolvers();
+    const release = await f.open({ version, pin: { binding, target } }, {
+      openBoot: f.host.names.openBoot, observeReleaseSession: report.resolve,
+    });
+    let timer;
+    try {
+      const checked = await release.checkDemo(f.demo.id);
+      assert.ok(checked.summary.replayed && checked.summary.restored);
+      timer = setTimeout(() => report.reject(Error("missing release session")), 10000);
+      const row = await report.promise;
+      assert.equal(row.cache, cache);
+      assert.equal(row.appId, release.app);
+      assert.equal(row.buildSha256, release.buildSha256);
+      assert.equal(row.variantHash, f.pack.plan.variant.variantHash);
+      assert.equal(row.transfer.requests, Number(cache === "cold"));
+      assert.equal(row.transfer.transferredBytes, cache === "cold" ? f.pack.bundle.bytes.length : 0);
+      assert.equal(row.startup.fetchMs === null, cache === "warm");
+      assert.equal(row.startup.packVerificationMs === null, cache === "warm");
+      assert.equal(row.demo.graphPulls, 0);
+      assert.equal(row.demo.graphBytes, 0);
+      assert.equal(row.demo.passes.length, 3);
+      assert.ok(Number.isFinite(row.startup.firstViewMs));
+      rows.push(row);
+    } finally {
+      clearTimeout(timer);
+      release.disconnect();
+    }
+  }
+  return rows;
+}
+
+function profile(rows, cache) {
+  const sample = rows.filter(s => s.cache === cache);
+  const ranks = value => distribution(sample.map(value).filter(Number.isFinite));
+  return { cache, builds: sample.length,
+    requests: ranks(s => s.transfer.requests),
+    bootBytes: ranks(s => s.transfer.transferredBytes),
+    moduleBytes: ranks(s => s.sizes.compiledBytes),
+    bootMs: ranks(s => s.startup.bootMs),
+    fetchMs: ranks(s => s.startup.fetchMs),
+    packVerificationMs: ranks(s => s.startup.packVerificationMs),
+    workerVerificationMs: ranks(s => s.startup.workerVerificationMs),
+    instantiateMs: ranks(s => s.startup.instantiateMs),
+    initMs: ranks(s => s.startup.initMs),
+    firstViewMs: ranks(s => s.startup.firstViewMs),
+    demoMs: ranks(s => s.demo.passes[0].elapsedMs),
+    reloadMs: ranks(s => s.demo.passes[1].elapsedMs),
+    replayMs: ranks(s => s.demo.passes[2].elapsedMs) };
+}
+
+test("each opening contributes once and absent warm fetches have no timing samples", async t => {
+  const rows = await paired(await builtIn(t, { actions: formDemo("bill-split").actions }));
+  assert.equal(profile(rows, "cold").fetchMs.n, 1);
+  const warm = profile(rows, "warm");
+  assert.deepEqual(warm.fetchMs, { n: 0, p50: null, p90: null, p99: null });
+  assert.deepEqual(warm.bootBytes, { n: 1, p50: null, p90: null, p99: null });
+});
+
+const samples = [];
 // Explicit opt-in for the isolated Fleet build of our own sources only.
 const requested = process.env.ID_FORM_DEMOS;
 if (requested) for (const id of requested === "all" ? Object.keys(tools) : requested.split(",")) {
@@ -69,5 +135,15 @@ if (requested) for (const id of requested === "all" ? Object.keys(tools) : reque
     assert.equal(readback.evidence, proof.evidence);
     assert.deepEqual((await readback.read(object.id)).bytes, object.bytes);
     assert.ok((await f.first.checkDemo(object.id)).summary.replayed);
+    const rows = await paired(f);
+    samples.push(...rows);
+    t.diagnostic(JSON.stringify({ id, build: entry.wasmSha256, demo: object.id, variant: rows[0].variantHash }));
   });
 }
+
+if (requested) test("report complete build pairs separately for each cache state", t => {
+  const ids = requested === "all" ? Object.keys(tools) : requested.split(",");
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(samples.length, ids.length * 2);
+  for (const cache of ["cold", "warm"]) t.diagnostic(JSON.stringify(profile(samples, cache)));
+});
