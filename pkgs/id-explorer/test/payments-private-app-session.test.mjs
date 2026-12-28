@@ -3,14 +3,14 @@ import test from "node:test";
 import { MessageChannel } from "node:worker_threads";
 import { fixture } from "./connected-listing-fixture.mjs";
 import { identityFixture } from "./release-identity-fixture.mjs";
-import { openApp, publisherApp } from "./private-app-fixture.mjs";
+import { openApp, publisherApp } from "./payments-private-app-fixture.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { owner, sha } from "./release-fixture.mjs";
 import { signer } from "./payments/conformance.mjs";
 import { sign, verifies } from "../src/payments/signing.mjs";
 import { verifyAppAction } from "../src/payments/app-actions.mjs";
-import { controlPublisherApp } from "../src/private-app-session.mjs";
+import { controlPublisherApp } from "../src/payments/private-app-session.mjs";
 import { graphRecord } from "../src/namespace-registry.mjs";
 
 async function setup(t) {

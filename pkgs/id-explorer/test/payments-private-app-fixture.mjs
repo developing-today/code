@@ -1,6 +1,6 @@
 import { MessageChannel } from "node:worker_threads";
 import { openConnectedRelease } from "../player/isolation/release-client.mjs";
-import { admitPublisherApp } from "../src/private-app-session.mjs";
+import { admitPublisherApp } from "../src/payments/private-app-session.mjs";
 
 export async function publisherApp(t, f, options) {
   const host = f.runtimeHost ?? f.host;

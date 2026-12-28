@@ -1,6 +1,6 @@
 # Private app identity and operations
 
-Use `admitPublisherApp(query, host)` from `src/private-app-session.mjs` in the
+Use `admitPublisherApp(query, host)` from `src/payments/private-app-session.mjs` in the
 trusted publisher process for a verified named release. Keep its return
 value and the result of `serve` outside any guest, browser message or URL.
 No public route or production service is enabled here.

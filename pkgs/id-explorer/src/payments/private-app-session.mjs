@@ -1,15 +1,15 @@
 // #32555. The private publisher host owns this object. A viewer gets only
 // the other end of a read-only release port. No guest can admit an app,
 // choose a signing key, rotate a binding or redeem a host challenge.
-import { appGenesis } from "./payments/app-admission.mjs";
-import { graphId } from "./payments/evidence.mjs";
-import { identifier } from "./payments/stage.mjs";
-import { activeAccount, catalogRoot } from "./namespace-state.mjs";
-import { decode } from "./namespace-delegates.mjs";
-import { admitNamedRelease } from "./named-release.mjs";
-import { serveAdmittedRelease } from "./release-service.mjs";
-import { releaseCurrency, releaseCurrencyEffects } from "./payments/release-currency.mjs";
-import { performAppAction } from "./payments/app-actions.mjs";
+import { appGenesis } from "./app-admission.mjs";
+import { graphId } from "./evidence.mjs";
+import { identifier } from "./stage.mjs";
+import { activeAccount, catalogRoot } from "../namespace-state.mjs";
+import { decode } from "../namespace-delegates.mjs";
+import { admitNamedRelease } from "../named-release.mjs";
+import { serveAdmittedRelease } from "../release-service.mjs";
+import { releaseCurrency, releaseCurrencyEffects } from "./release-currency.mjs";
+import { performAppAction } from "./app-actions.mjs";
 
 function check(ok) {
   if (!ok) throw Error("App session unavailable");
