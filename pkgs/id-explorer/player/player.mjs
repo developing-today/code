@@ -3971,7 +3971,13 @@ async function start() {
        replay ? "Starting link · Save manually" : challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
   if (cabinet) $("status").textContent="* Offline · Cached copy · "+$("status").textContent;
-  const cache = createLocalRunStore({ ownerId: () => locked ? null : recoveryOwner || "local" });
+  const cache = createLocalRunStore({
+    ownerId: () => locked ? null : recoveryOwner || "local",
+    // The original device ID uses local recovery slots. Backups use its
+    // account ID. Directed and unverified sessions own neither namespace.
+    activityScope: scope.split(".")[0],
+    guestProgress: recoveryOwner === null,
+  });
   runStore = {
     ...cache,
     async putRun(record) {
