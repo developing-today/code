@@ -154,4 +154,4 @@ prefixes, verifies WASM-4's fixed caps and CHIP-8's constants against
 Recurring CI checks for `pkgs/id` platforms are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`60` min).
