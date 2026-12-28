@@ -6,6 +6,7 @@ import { graphId, natural } from "../graph/read-pull.mjs";
 import { checkedGraphFile, observeGraphFile, reviewObservations } from "./graph-provenance.mjs";
 import { isNamedRelease, releaseBindingEvidence } from "./named-release.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
+import { privateChunks, retainTree, verifyTree } from "./closure-tree.mjs";
 
 const schema = "id.graph.public-closure/v1";
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -39,10 +40,20 @@ export function closureArchive(bucket, scope) {
     requireProof(bytes.length === row.size, "closure-archive");
     const { objects, blobs } = unpack(bytes);
     const file = objects.get(id);
-    requireProof(objects.size === 1 && file?.kind === "file" && blobs.size === 1, "closure-archive");
+    requireProof(objects.size === 1 && file?.kind === "file", "closure-archive");
+    if (file.label === "id.chunked/v1" && !blobs.size)
+      return { id, file, chunks: privateChunks(bucket, scope, () => {}) };
+    requireProof(blobs.size === 1, "closure-archive");
     return checkedGraphFile(id, { file, bytes: blobs.get(file.hash) }, MAX_PACK);
   }
-  return Object.freeze({ scope, read, async retain(item) {
+  return Object.freeze({ scope, read, async retain(item, fresh) {
+    if (item.streamed) {
+      await retainTree(item, bucket, scope, fresh);
+      const data = pack({ objects: new Map([[item.id, item.file]]), blobs: new Map() });
+      fresh();
+      await bucket.put(key(item.id), data, { onlyIf: { etagDoesNotMatch: "*" } });
+      return;
+    }
     const { id, file, bytes } = checkedGraphFile(item.id, item, MAX_PACK);
     const data = pack({ objects: new Map([[id, file]]), blobs: new Map([[file.hash, bytes]]) }, true);
     await bucket.put(key(id), data, { onlyIf: { etagDoesNotMatch: "*" } });
@@ -132,7 +143,11 @@ async function walk(release, host, restore) {
     requireProof(item && item.status !== "missing", "closure-missing");
     requireProof(!item.status, item.status === "denied" ? "closure-denied" : "closure-unavailable");
     requireProof(item.file?.size <= remaining, "closure-budget");
-    const exact = checkedGraphFile(id, item, Math.min(remaining, policy.maxBytes));
+    const ceiling = Math.min(remaining, policy.maxBytes);
+    requireProof(Boolean(item.chunks) === (item.file.label === "id.chunked/v1"), "closure-format");
+    if (item.chunks) requireProof(roles.every(role => ["dependency", "effect"].includes(role)) &&
+      item.file.label === "id.chunked/v1", "closure-stream-role");
+    const exact = item.chunks ? await verifyTree(id, item, ceiling, fresh) : checkedGraphFile(id, item, ceiling);
     const { hash, size } = exact.file;
     remaining -= size;
     const subject = { object: id, hash, scope };
@@ -159,18 +174,22 @@ async function walk(release, host, restore) {
     if (boot?.bundle === id) {
       requireProof(hash === boot.bytes, "closure-boot");
     }
-    const sha = await sha256(exact.bytes);
+    // Chunked inputs are identified by the descriptor and whole BLAKE3
+    // digest. Builds and validators still require their additional SHA-256.
+    const sha = exact.streamed ? null : await sha256(exact.bytes);
     if (roles.includes("build")) requireProof(sha === release.buildSha256, "closure-build");
     if (roles.includes("validator")) requireProof(sha === plan.validatorSha256, "closure-validator");
     fresh();
-    if (absent) await archive.retain(exact);
+    if (absent) await archive.retain(exact, fresh);
     fresh();
     // Reopen through the actual verifier adapter even after a successful
     // write. A signed hold never substitutes for this independent read.
     const verified = await host.verifier.read(id);
     fresh();
     requireProof(verified, "closure-unavailable");
-    const held = checkedGraphFile(id, verified, policy.maxBytes);
+    requireProof(Boolean(verified.chunks) === Boolean(exact.streamed), "closure-format");
+    const held = verified.chunks ? await verifyTree(id, verified, ceiling, fresh) :
+      checkedGraphFile(id, verified, ceiling);
     let hold;
     if (restore) {
       hold = restore.get(id);
@@ -229,6 +248,7 @@ export async function verifyClosure(release, id, host) {
       const item = await host.verifier.read(object);
       fresh();
       requireProof(item, "closure-missing");
+      if (item.chunks) return verifyTree(object, item, host.policy.maxBytes, fresh);
       return checkedGraphFile(object, item, host.policy.maxBytes);
     } });
 }

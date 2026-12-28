@@ -5,6 +5,7 @@ import { observationStore, observeGraphFile } from "../src/graph-provenance.mjs"
 import { closureArchive, stageClosure, verifyClosure } from "../src/public-closure.mjs";
 import { encode, file, key, setup, owner, sha } from "./release-fixture.mjs";
 import { prepareBootRelease } from "../src/release-boot.mjs";
+import { CDC, storeChunkedObject } from "../graph/chunks.mjs";
 import { publishedAppSearch } from "../src/release-search.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
@@ -215,8 +216,9 @@ test("the pinned boot plan, exact wire bytes and all members survive a verified 
   await assert.rejects(verifyClosure(release, evidence.id, f.host), /closure-boot/);
 });
 
-async function publicationIndex(t) {
+async function publicationIndex(t, prepare) {
   const f = await scenario(t);
+  if (prepare) await prepare(f);
   f.plan.purpose = "publish";
   const { id } = await f.stage();
   const authority = new NamespaceAuthority(f.db);
@@ -263,4 +265,61 @@ test("retraction and access changes invalidate app ranking, including while soci
   f.scope.onScore = () => { f.scope.current = false; };
   await assert.rejects(f.resolve(), { code: "stale" });
   assert.equal((await f.resolve()).winner, null);
+});
+
+async function streamDependency(f, size) {
+  const data = new Map();
+  const chunks = {
+    putNode(id, file, bytes) { data.set(id, bytes.slice()); },
+    putChunk(id, bytes) { data.set(id, bytes.slice()); },
+    getNode: id => data.get(id), getChunk: id => data.get(id),
+  };
+  function* input() {
+    const page = new Uint8Array(64 << 10).fill(31);
+    for (let at = 0; at < size; at += page.length) yield page.subarray(0, Math.min(size - at, page.length));
+  }
+  const { id, file } = await storeChunkedObject(input(), chunks, { maxBytes: size });
+  f.host.policy.maxBytes = Math.max(size, f.host.policy.maxBytes);
+  f.host.policy.observe = (object, operation) => object === id && operation === "upload";
+  await f.add({ id, file, chunks }, ["dependency"]);
+  f.rows.get(f.shared.id).dependencies.push(id);
+  return { id, data };
+}
+
+test("a dependency above the pack limit survives peer loss with bounded reads and verified search", async t => {
+  const size = (16 << 20) + 199;
+  let tree;
+  const f = await publicationIndex(t, async ctx => { tree = await streamDependency(ctx, size); });
+  tree.data.clear();
+  f.host.obtain = () => assert.fail("peer offline");
+  assert.equal((await f.resolve()).winner.target, f.manifest.id);
+  const root = [...f.bucket.data.keys()].find(k => k.endsWith(tree.id.slice(-64)));
+  assert.ok(f.bucket.data.get(root).length < 1024);
+  const bodies = [...f.bucket.data.keys()].filter(k => k.includes("/body/"));
+  assert.ok(bodies.length > 0 && bodies.every(k => f.bucket.data.get(k).length <= CDC.max));
+  f.bucket.data.get(bodies[0])[0] ^= 1;
+  await assert.rejects(f.resolve(), /chunk|digest/i);
+});
+
+test("workerd R2 serves only the requested range, stops on revocation and requires every chunk", async t => {
+  const mf = await worker(t);
+  const bucket = await mf.getR2Bucket("GRAPH_BLOBS");
+  const f = await scenario(t, bucket);
+  const size = CDC.max * 2 + 19;
+  const tree = await streamDependency(f, size);
+  const claim = await f.stage();
+  tree.data.clear();
+  const item = await claim.read(tree.id);
+  assert.equal(item.bytes, undefined);
+  assert.equal(item.chunks, undefined);
+  const out = [];
+  for await (const part of item.range({ start: CDC.max - 4, end: CDC.max + 7 })) out.push(...part);
+  assert.deepEqual(out, new Array(11).fill(31));
+  const iterator = item.range();
+  assert.ok((await iterator.next()).value.length <= CDC.max);
+  const body = (await bucket.list({ prefix: "id-private/closure-chunks/" })).objects.find(x => x.key.includes("/body/"));
+  await bucket.delete(body.key);
+  await assert.rejects(verifyClosure(f.release, claim.id, f.host), /closure-tree/);
+  f.stop();
+  await assert.rejects(iterator.next(), /closure-stale/);
 });

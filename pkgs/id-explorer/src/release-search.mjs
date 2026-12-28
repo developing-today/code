@@ -29,10 +29,10 @@ export function publishedAppSearch(authority, trust, lookup) {
       const effects = doc.objects.filter(row => row.roles.includes("effect")).map(row => row.id);
       for (const row of doc.objects) {
         if ((remaining -= row.size) < 0) throw Error("release-search-budget");
-        const { file, bytes } = await closure.read(row.id);
+        const { file, bytes, streamed } = await closure.read(row.id);
         const root = row.id === base.target;
         objects.set(row.id, {
-          file, bytes, status: "verified", complete: true, retained: true, expires: release.expires,
+          file, bytes, streamed, status: "verified", complete: true, retained: true, expires: release.expires,
           classification: "public", authority: base.binding, provenance: row.upload,
           custody: row.hold, verifier: id, kind: root ? "app" : "data", signature: null,
           executable: root, approved: root, build: root ? release.artifact : null,

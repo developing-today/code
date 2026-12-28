@@ -3,6 +3,7 @@
 // It is neither a namespace grant nor a promise of present availability.
 import { descriptor, digest } from "../graph/pack.mjs";
 import { graphId, natural } from "../graph/read-pull.mjs";
+import { verifiedTree, verifyTree } from "./closure-tree.mjs";
 
 const utf8 = new TextEncoder();
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -61,7 +62,17 @@ async function verified(bytes, id, subject, policy) {
 // Call only on a completed host action. Do not expose to the guest. An
 // uploader signs its own upload. A server can only sign its own operation.
 export async function observeGraphFile(item, operation, previous, signer, policy) {
-  const { id: object, file: { hash } } = checkedGraphFile(item.id, item, policy.maxBytes);
+  const object = item.id;
+  let exact;
+  if (item.chunks) {
+    const checkAccess = () => check(policy.observe?.(object, operation) === true);
+    exact = await verifyTree(object, item, policy.maxBytes, checkAccess);
+    checkAccess();
+  } else if (verifiedTree(item.streamed, object)) {
+    check(descriptor(item.file) === object && item.file.size <= policy.maxBytes);
+    exact = item;
+  } else exact = checkedGraphFile(object, item, policy.maxBytes);
+  const { hash } = exact.file;
   const { actor, grant, scope, key } = signer;
   check(Array.isArray(previous) && previous.length <= 8);
   const record = canonical({ operation, actor, grant, scope, object, hash, at: Date.now(),
