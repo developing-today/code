@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/graph.rs`, `pkgs/id/crates/id-cli/src/commands/graph_journal.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/src/graph/mod.rs` and `pkgs/id/crates/id-core/src/portable_graph.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 28 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, `journal` groups the journal maintenance subcommands, `fork` groups signed lineage operations, and `document-fork` projects two signed note heads for review. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
+`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 29 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, `journal` groups the journal maintenance subcommands, `fork` groups signed lineage operations, `document-fork` projects two signed note heads for review, and `document-merge` handles private signed decisions. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
 
 The discipline is host-selected scope: a store represents one caller-authorized scope, and a graph plan can add descriptors within it but cannot select a store, read a file or fetch bytes. Only the host supplies paths to the separate transfer methods. Pure evaluation (`eval`, `snapshot`) needs no store at all.
 
@@ -17,11 +17,12 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `--store`  | `DIR`    | none    | Private graph collection directory. Commands other than pure evaluation use the directory named here. |
 | `--inline` | `BYTES`  | `4096`  | Inline payload threshold in bytes. Zero stores nonempty files in the bucket.                          |
 
-## The 28 commands
+## The 29 commands
 
 | Command                              | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `document-fork <DOC> <LEFT> <RIGHT>` | Review a private document with the pinned editor. Requires `--note-owner`, `--editor-build` and `--authority`.                                                                                                                                                                                                                                                                                                                                         |
+| `document-merge <DOC> <LEFT> <RIGHT>` | Preview, confirm or verify a private signed Explorer decision from stdin. See the owner workflow below.                                                                                                                                                                                                                                                                                                                                               |
 | `fork --binding <ID> <ACTION>`       | Manage signed branches of one exact owner binding in this collection (`start`, `inspect`, `compare`, `create`, `update`, `merge`, `pin`, `follow`, `replay`). No operation rebinds a name.                                                                                                                                                                                                                                                             |
 | `eval`                               | Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.                                                                                                                                                                                                                                                                                                                                                                  |
 | `apply`                              | Apply an app proposal from stdin as a single transaction.                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -80,6 +81,57 @@ id graph --store "$PRIVATE_COLLECTION" document-fork "$DOC" "$LEFT" "$RIGHT" \
 The first command verifies the shared ancestor, note witnesses and signed batches from `collab.redb`. Its output contains private content. Keep the pipe local. The editor replays the changes and shows the original and both revisions, exact heads, per-step ranges and any conflicts. For each overlap, append `--left "$CONFLICT_ID"` or `--right "$CONFLICT_ID"` to the editor invocation and rerun the same pipeline. An unmappable step requires a branch edit. A stale or duplicate choice fails.
 
 A clean review includes the proposed ProseMirror document and transformed steps. Neither command signs, publishes, updates a name or changes either head. The publishing host must recheck access, pins and the selected merge against the current catalog.
+
+### Confirm an Explorer decision on the owner device
+
+The authenticated private Explorer host obtains the exact signed catalog
+record from `GraphForks.documentDecision` and shows the owner its ID.
+Only a local trusted host may supply the options below. Resolve the
+owner account, public keys, namespace era, historical batch grant and
+current merge authorization from approved local state on **each** new
+admission. Keep the authorized collection and decision file private.
+A saved record alone cannot establish any of these permissions.
+
+Build the reviewed editor with the pinned web dependencies under
+`pkgs/id/web` using
+`bun build scripts/admit-document-fork.ts --target=node --outfile=dist/graph-fork-admit.mjs`.
+The host pins that bundle's exact raw content ID independently of the
+decision, and provides an absolute path to its trusted Node 24 runtime.
+This executable pin and the document's historical editor build ID serve
+different checks. Never take executable paths or approved pins from a
+guest or from an imported decision.
+
+Run from the authorized owner's private working directory. This example
+uses Bash. Replace the values with the host's approved pins.
+
+```sh
+merge=(id graph --store "$PRIVATE_COLLECTION" document-merge "$DOC" "$LEFT" "$RIGHT"
+  --note-owner "$NOTE_KEY" --editor-build "$EDITOR_BUILD" --authority "$GRANT"
+  --home "$HOME_PUBLIC_KEY" --actor "$ACCOUNT" --era "$NAMESPACE_ERA"
+  --signer "$ACCOUNT_PUBLIC_KEY" --authorization "$CURRENT_MERGE_GRANT"
+  --catalog "$DECISION_ID" --node "$NODE" --editor "$BUNDLE" --editor-pin "$BUNDLE_ID")
+"${merge[@]}" < "$PRIVATE_DECISION"
+```
+
+Check the proposed document, both parents, conflict choices and catalog ID.
+The selected namespace comes from the authorized document descriptor.
+Only after the owner confirms the preview and the host refreshes its
+authorization may it repeat the same command with
+`--review "$REVIEW_ID"`, using the returned `review` value. The command
+expects the existing local note key. It verifies the signed decision and
+editor proof again inside the write transaction. Both parents must still
+be the complete head set and the signed changelog must still be at the
+reviewed position. A successful write appends a signed merge change,
+returns the new note head and leaves names, visibility and original
+checkpoints untouched.
+
+Keep the signed decision to audit a saved head. Supply independently
+trusted historical pins and use `--verify "$SAVED_HEAD"` with the same
+input to recheck both signatures, both paths, the transform, signed
+witness and changelog without opening a signing key. This command
+supports the first divergent pair under one private namespace owner and
+one historical editor grant. It cannot authorize groups, mixed grants or
+later divergence through a previous merge.
 
 ## Fork lineage subcommands (`id graph fork`)
 

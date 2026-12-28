@@ -6704,6 +6704,48 @@ mod structured_logging_tests {
 }
 
 #[test]
+fn test_graph_document_merge_requires_host_pins_and_distinct_modes() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "document-merge", "--help"], root.path());
+    let mut args = vec![
+        "graph",
+        "--store",
+        "private",
+        "document-merge",
+        "doc",
+        "left",
+        "right",
+    ];
+    let required = [
+        "--note-owner",
+        "--editor-build",
+        "--authority",
+        "--home",
+        "--actor",
+        "--era",
+        "--signer",
+        "--authorization",
+        "--catalog",
+        "--node",
+        "--editor",
+        "--editor-pin",
+    ];
+    for flag in required {
+        assert!(help.contains(flag));
+        args.extend([flag, "approved"]);
+    }
+    let missing = run_cmd(&args[..args.len() - 2], root.path());
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--editor-pin"));
+    args.extend(["--review", "approval", "--verify", "head"]);
+    let mixed = run_cmd(&args, root.path());
+    assert_eq!(mixed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&mixed.stderr).contains("--verify"));
+    assert!(!root.path().join("private").exists());
+    assert!(!root.path().join(id_core::KEY_FILE).exists());
+}
+
+#[test]
 fn test_graph_fetch_pin_option() {
     let root = TempDir::new().unwrap();
     let help = run_cmd_success_stdout(&["graph", "fetch", "--help"], root.path());

@@ -40,13 +40,17 @@ impl Fixture {
     }
 
     fn with_text(path: &std::path::Path, text: &str) -> Result<Self> {
+        Self::with_namespace(path, text, &graph("d"))
+    }
+
+    fn with_namespace(path: &std::path::Path, text: &str, namespace: &str) -> Result<Self> {
         let log = DocumentLog::open(path)?;
         let key = SigningKey::from_bytes(&[9; 32]);
         let owner = *key.verifying_key().as_bytes();
         let template = Descriptor::new(
             &"0".repeat(64),
             "namespace",
-            &graph("d"),
+            namespace,
             "rich",
             &graph("e"),
             "private",
@@ -245,7 +249,15 @@ fn missing_steps_duplicate_operations_and_criss_cross_bases_refuse_review() -> R
 }
 
 fn color_fork(path: &std::path::Path, offline: bool) -> Result<(Fixture, [String; 2])> {
-    let mut f = Fixture::with_text(path, "a brown cat")?;
+    color_fork_at(path, offline, &graph("d"))
+}
+
+fn color_fork_at(
+    path: &std::path::Path,
+    offline: bool,
+    namespace: &str,
+) -> Result<(Fixture, [String; 2])> {
+    let mut f = Fixture::with_namespace(path, "a brown cat", namespace)?;
     let peer_path = path.with_extension("peer.redb");
     let peer = if offline {
         let log = DocumentLog::open(&peer_path)?;
@@ -335,11 +347,19 @@ fn expected(base: &str) -> ReviewedMerge {
 // The optional Fleet run sends only synthetic projections and public
 // receipts across the browser boundary. Never serialize a signing key.
 fn browser(projection: &Divergence) -> Result<String> {
+    browser_at(projection, None)
+}
+
+fn browser_at(projection: &Divergence, catalog: Option<&std::path::Path>) -> Result<String> {
     let dir = tempfile::tempdir()?;
     let input = dir.path().join("projection.json");
     let output = dir.path().join("decision.json");
     std::fs::write(&input, serde_json::to_vec(projection)?)?;
-    let status = std::process::Command::new("node")
+    let mut command = std::process::Command::new("node");
+    if let Some(db) = catalog {
+        command.env("ID_GRAPH_DOCUMENT_CATALOG", db);
+    }
+    let status = command
         .current_dir("../../../id-explorer")
         .arg("test/fork-view-browser.mjs")
         .env("ID_GRAPH_DOCUMENT_FORK", "1")
@@ -962,5 +982,187 @@ fn native_document_review() -> Result<()> {
     assert_eq!(source.stdout, original.stdout);
     let log = DocumentLog::open_existing(path)?;
     assert!(log.latest(&doc, "private").is_err());
+    Ok(())
+}
+
+// The production command receives only the signed record on stdin. Test
+// host pins are returned separately by the private Chromium-side fixture.
+#[test]
+#[ignore = "requires the built id CLI, pinned browser and private replay bundle"]
+fn native_document_owner_confirmation() -> Result<()> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+
+    let binary = std::env::var("ID_GRAPH_DOCUMENT_CLI")?;
+    let node = std::env::var("ID_GRAPH_DOCUMENT_NODE")?;
+    let bundle = std::env::var("ID_GRAPH_DOCUMENT_BUNDLE")?;
+    let bytes = std::fs::read(&bundle)?;
+    let pin = format!("content/raw-blake3-256.{}", blake3::hash(&bytes));
+    let dir = tempfile::tempdir()?;
+    let catalog = dir.path().join("catalog.db");
+    let namespace = Command::new(&node)
+        .current_dir("../../../id-explorer")
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+            import {catalogDb} from "./test/catalog-db.mjs";
+            import {NamespaceAuthority} from "./src/namespace-registry.mjs";
+            const db = catalogDb(process.argv[1]);
+            const row = await new NamespaceAuthority(db).primary("u-" + "a".repeat(64));
+            process.stdout.write(row.genesis.id);
+            db.close();
+        "#,
+        ])
+        .arg(&catalog)
+        .output()?;
+    ensure!(namespace.status.success(), "catalog initialization");
+    let path = dir.path().join("collab.redb");
+    let (f, heads) = color_fork_at(&path, true, std::str::from_utf8(&namespace.stdout)?)?;
+    let owner = hex::encode(f.owner);
+    let projection = f.log.verified_divergence(
+        &f.doc,
+        [&heads[0], &heads[1]],
+        f.owner,
+        "private",
+        &graph("e"),
+        |_| true,
+    )?;
+    let host: Value = serde_json::from_str(&browser_at(&projection, Some(&catalog))?)?;
+    let field = |name: &str| host["authority"][name].as_str().context("missing host pin");
+    let decision = host["decision"].as_str().context("missing decision")?;
+    let doc = f.doc.clone();
+    let session = f.session("disconnected", &f.d.origin);
+    let through = f.log.batches(&session, "private")?[0].0.through();
+    let account = f.owner;
+    drop(f);
+
+    let run = |editor_pin: &str, grant: &str, input: &str, options: &[&str]| -> Result<_> {
+        let mut child = Command::new(&binary)
+            .current_dir(dir.path())
+            .args([
+                "graph",
+                "--store",
+                ".",
+                "document-merge",
+                &doc,
+                &heads[0],
+                &heads[1],
+                "--note-owner",
+                &owner,
+                "--editor-build",
+                &graph("e"),
+                "--authority",
+                &graph("c"),
+                "--home",
+                field("home")?,
+                "--actor",
+                field("actor")?,
+                "--era",
+                field("era")?,
+                "--signer",
+                field("signer")?,
+                "--authorization",
+                grant,
+                "--catalog",
+                host["record"]["id"].as_str().context("catalog id")?,
+                "--node",
+                &node,
+                "--editor",
+                &bundle,
+                "--editor-pin",
+                editor_pin,
+            ])
+            .args(options)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .context("stdin")?
+            .write_all(input.as_bytes())?;
+        Ok(child.wait_with_output()?)
+    };
+    let grant = field("authorization")?;
+    let accept = |extra: &[&str]| -> Result<Value> {
+        let output = run(&pin, grant, decision, extra)?;
+        ensure!(
+            output.status.success(),
+            "document merge failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    let refuse = |output: std::process::Output| {
+        assert!(!output.status.success() && output.stdout.is_empty());
+    };
+    let key = dir.path().join(id_core::KEY_FILE);
+    let first = accept(&[])?;
+    let obsolete = first["review"].as_str().context("review")?;
+    assert_eq!(first["preview"]["parents"], json!(heads));
+    assert_eq!(first["preview"]["base"]["pm"], pm("a brown cat"));
+    assert_eq!(first["preview"]["left"]["pm"], pm("a blue cat"));
+    assert_eq!(first["preview"]["right"]["pm"], pm("a green cat!"));
+    assert_eq!(first["preview"]["result"]["pm"], pm("a blue cat!"));
+    refuse(run(&graph("0"), grant, decision, &[])?);
+    refuse(run(&pin, &graph("0"), decision, &[])?);
+    refuse(run(
+        &pin,
+        grant,
+        &decision.replace(field("signer")?, &"0".repeat(64)),
+        &[],
+    )?);
+    refuse(run(&pin, grant, decision, &["--review", obsolete])?);
+    assert!(!key.exists());
+    {
+        // Advance the signed changelog while leaving the document pins alone.
+        let log = DocumentLog::open_existing(&path)?;
+        assert!(log.latest(&doc, "private").is_err());
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        log.close_session(
+            &session,
+            &signer,
+            SessionClose {
+                participants: &[account],
+                opened_at: 1,
+                closed_at: 2,
+                ceiling: "private",
+                expected_head: None,
+                expected_through: Some(&through),
+            },
+            |_, _, _| true,
+        )?;
+    }
+    let updated = accept(&[])?;
+    let review = updated["review"].as_str().context("fresh review")?;
+    assert_ne!(review, obsolete);
+    std::fs::write(&key, [8_u8; 32])?;
+    refuse(run(&pin, grant, decision, &["--review", review])?);
+    std::fs::write(&key, [9_u8; 32])?;
+    refuse(run(&pin, grant, decision, &["--review", obsolete])?);
+    let committed = accept(&["--review", review])?;
+    assert_eq!(committed["parents"], json!(heads));
+    assert_eq!(committed["result"], first["preview"]["result"]);
+    let head = committed["head"].as_str().context("merge head")?;
+    refuse(run(&pin, grant, decision, &["--review", review])?);
+    std::fs::remove_file(&key)?;
+    let replay = accept(&["--verify", head])?;
+    assert_eq!(replay["verified"], head);
+    assert_eq!(replay["result"], committed["result"]);
+    refuse(run(&pin, grant, decision, &["--verify", &heads[0]])?);
+    assert!(!key.exists());
+    let log = DocumentLog::open_existing(&path)?;
+    assert_eq!(log.latest(&doc, "private")?.0.head, head);
+    for original in &heads {
+        log.verified_snapshot(&doc, Some(original), account, "private")?;
+    }
+    let chain = log.document_changelog(&doc, "private")?;
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[1].signed().kind(), ChangeKind::Merge);
+    println!(
+        "PASS owner-only CLI confirmation, stale review rejection, signed history and cold replay"
+    );
     Ok(())
 }
