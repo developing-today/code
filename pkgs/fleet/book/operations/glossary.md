@@ -24,6 +24,8 @@ One-to-three sentence definitions, alphabetised. Chapters use these terms in the
 
 **rung** — One step of the `fleet agent next` intake ladder, tried in order: push (a bridge command addressed to the agent), queue (a queue claim), shortlist (the local file), priority (GitHub). A rung that is _down_ is skipped and recorded; a rung that is _empty_ is a different fact.
 
+**schedule registry** — The canonical cross-surface inventory of recurring fleet jobs (Muse cron, laptop `systemd` timers, GitHub Actions `on.schedule` workflows, launchd jobs, PM-stack process intervals, Cloudflare Worker crons, and Codex/OpenClaw tasks) maintained in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md).
+
 **seat** — One enrolled agent installation: a sandbox, a laptop, or another host running a fleet binary with its own identity, config, and token files. Rollout is verified per seat, because seats run whatever binary they were last given.
 
 **shortlist** — The local file of candidate work an agent seat keeps for itself, managed by `fleet agent shortlist`. It is the one intake rung that is always available, because it needs no network, broker, or token.
