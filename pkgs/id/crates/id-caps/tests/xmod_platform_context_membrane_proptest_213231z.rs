@@ -77,7 +77,7 @@ proptest! {
             targets: vec![missing_target],
         };
         let bad_v = check_library(&bad_manifest, &table);
-        prop_assert!(bad_v.iter().any(|v| matches!(v, CeilingViolation::UnknownTarget { .. })));
+        prop_assert!(bad_v.iter().any(|v| matches!(v, CeilingViolation::UnknownTarget { .. })), "expected UnknownTarget");
     }
 
     #[test]
