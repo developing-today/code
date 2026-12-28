@@ -546,11 +546,11 @@ fn id_leg_stamps_only_the_admitted_author_and_resolves_the_published_session() {
     let tx = corpus.transaction().expect("transaction");
     tx.execute_batch(
         "CREATE TABLE sessions (id TEXT PRIMARY KEY, client TEXT, title TEXT, created_at TEXT);
-         CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT);
+         CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, text TEXT);
          CREATE TABLE chunks (id INTEGER PRIMARY KEY, message_id TEXT, chunk_idx INTEGER,
                               text TEXT, sensitivity TEXT);
          INSERT INTO sessions(id, client) VALUES ('sa','id'), ('sb','id'), ('sc','id'), ('sd','id');
-         INSERT INTO messages VALUES ('side', 'sb', 'user');",
+         INSERT INTO messages VALUES ('side', 'sb', 'user', 'other');",
     )
     .expect("publish schema");
     for (i, key, session) in [
@@ -559,14 +559,19 @@ fn id_leg_stamps_only_the_admitted_author_and_resolves_the_published_session() {
         (3, legacy, "sc"),
         (4, blob_ref("shared"), "sd"),
     ] {
+        let text: String = stage
+            .query_row("SELECT text FROM items WHERE source = ?1", [&key], |row| {
+                row.get(0)
+            })
+            .expect("staged content");
         tx.execute(
-            "INSERT INTO messages VALUES (?1, ?2, 'user')",
-            [key.as_str(), session],
+            "INSERT INTO messages VALUES (?1, ?2, 'user', ?3)",
+            [key.as_str(), session, text.as_str()],
         )
         .expect("message");
         tx.execute(
-            "INSERT INTO chunks VALUES (?1, ?2, 0, 'private', 'local-only')",
-            rusqlite::params![i, key],
+            "INSERT INTO chunks VALUES (?1, ?2, 0, ?3, 'local-only')",
+            rusqlite::params![i, key, text],
         )
         .expect("chunk");
     }
@@ -575,43 +580,103 @@ fn id_leg_stamps_only_the_admitted_author_and_resolves_the_published_session() {
     assert_eq!(stamps[0].session_id, "sa");
     assert_eq!(stamps[0].dimension, OWNER_DIMENSION);
     assert_eq!(stamps[0].values, [alice.clone()]);
-    tx.execute("UPDATE sessions SET client = 'other' WHERE id = 'sa'", [])
-        .expect("different client");
-    let other = staged_owner_labels(&stage, unit, &tx).expect("other");
-    assert!(other.is_empty());
-    tx.execute("UPDATE sessions SET client = 'id' WHERE id = 'sa'", [])
-        .expect("restore");
+    // A stale or partially rebuilt content store must not transfer an
+    // old event's owner to another message, session or chunk.
+    for edit in [
+        "UPDATE sessions SET client = 'other' WHERE id = 'sa'",
+        "UPDATE messages SET session_id = 'sb' WHERE session_id = 'sa'",
+        "UPDATE messages SET session_id = 'missing' WHERE session_id = 'sa'",
+        "UPDATE messages SET text = 'another event' WHERE session_id = 'sa'",
+        "UPDATE chunks SET text = 'stale' WHERE id = 1",
+        "UPDATE chunks SET chunk_idx = 1 WHERE id = 1",
+        "DELETE FROM chunks WHERE id = 1",
+        "INSERT INTO messages VALUES (NULL, 'sa', 'user', 'other')",
+    ] {
+        tx.execute_batch("SAVEPOINT edit").expect("save");
+        tx.execute(edit, []).expect("change mapping");
+        let refused = staged_owner_labels(&stage, unit, &tx).expect("project edit");
+        assert!(refused.is_empty(), "{edit}");
+        tx.execute_batch("ROLLBACK TO edit; RELEASE edit")
+            .expect("restore");
+    }
+
+    // Embed-time splits may change the number of chunks, preserving
+    // their exact sequence and contents.
+    tx.execute_batch(
+        "INSERT INTO chunks SELECT 5, message_id, 1, substr(text, 5), sensitivity
+             FROM chunks WHERE id = 1;
+         UPDATE chunks SET text = substr(text, 1, 4) WHERE id = 1;",
+    )
+    .expect("split event");
+    let split = staged_owner_labels(&stage, unit, &tx).expect("project split");
+    assert_eq!(split, stamps);
     let mut dims = builtin_manifest().dimensions;
     dims.push(owner_dimension());
-    publish_manifest_local(&tx, &Manifest::sealed(1, dims), &stamps).expect("publish");
+    publish_manifest_local(&tx, &Manifest::sealed(1, dims), &split).expect("publish");
     tx.commit().expect("commit");
 
     let backend =
         LocalBackend::open_publish_file(path.to_str().expect("path"), "vec").expect("open");
-    let owners = backend.chunk_owners(&[1, 2, 3, 4]).expect("owner read");
-    assert_eq!(owners.len(), 1);
+    let owners = backend.chunk_owners(&[1, 2, 3, 4, 5]).expect("owner read");
+    assert_eq!(owners.len(), 2);
     assert_eq!(owners[&1], [alice.clone()]);
+    assert_eq!(owners[&5], owners[&1]);
     let read = |id, actor: &str| {
         let scope = LaunchpadScope::new(actor).expect("scope");
         run_get_chunk_scoped(&backend, id, &scope, Sensitivity::Private)
     };
     assert_eq!(read(1, &alice).expect("own")["session_id"], "sa");
+    assert_eq!(read(5, &alice).expect("own split")["session_id"], "sa");
     assert!(read(1, &bob).is_err());
+    assert!(read(5, &bob).is_err());
     for id in [2, 3, 4] {
         assert!(read(id, &alice).is_err());
         assert!(read(id, &bob).is_err());
     }
     drop(backend);
     let tx = corpus.transaction().expect("second transaction");
-    stage
-        .execute(
-            "UPDATE items SET meta = json_set(meta, '$.extras.generic_labels.owner[0]', ?1)
-             WHERE source = ?2",
-            [&bob, &a],
-        )
-        .expect("mismatched staged author");
-    let mismatch = staged_owner_labels(&stage, unit, &tx).expect("mismatch");
-    assert!(mismatch.is_empty());
+    for field in [
+        "$.extras.generic_labels.owner[0]",
+        "$.fields.identity",
+        "$.fields.content_hash",
+    ] {
+        stage.execute_batch("SAVEPOINT edit").expect("save stage");
+        let replacement = if field.starts_with("$.fields.") {
+            format!("sha256:{bob}")
+        } else {
+            bob.clone()
+        };
+        stage
+            .execute(
+                "UPDATE items SET meta = json_set(meta, ?1, ?2) WHERE source = ?3",
+                [field, replacement.as_str(), a.as_str()],
+            )
+            .expect("mismatched metadata");
+        let mismatch = staged_owner_labels(&stage, unit, &tx).expect("mismatch");
+        assert!(mismatch.is_empty(), "{field}");
+        stage
+            .execute_batch("ROLLBACK TO edit; RELEASE edit")
+            .expect("restore stage");
+    }
+    assert_eq!(
+        staged_owner_labels(&stage, unit, &tx).expect("restored"),
+        stamps
+    );
+    // A different producer can use the same source key under another
+    // content address. Promotion maps both sources to one message ID.
+    crate::stage::stage_sweep_item(
+        &stage,
+        unit,
+        SourceClass::CodeRepo.name(),
+        &a,
+        "another-address",
+        "different content",
+        Tier::Internal,
+        "t2",
+    )
+    .expect("colliding source");
+    let ambiguous = staged_owner_labels(&stage, unit, &tx).expect("ambiguous");
+    assert!(ambiguous.is_empty());
     tx.rollback().expect("rollback");
     drop(corpus);
     drop(stage);
