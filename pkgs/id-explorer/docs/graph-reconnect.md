@@ -2,9 +2,10 @@
 
 The host can queue one bounded page of work from #32443 using
 `queueReconnect(host, { outgoing, incoming })` and resume the same job with
-`drainReconnect(host)`. The module has no public route, guest capability or
-background scheduler. The host selects eligible private work, applies the
-sync opt-out, and retains its job IDs across restart.
+`drainReconnect(host)`. The optional foreground and service worker
+adapters below discover pending jobs across restart. The trusted host
+selects eligible private work and supplies the user's sync preference.
+No guest capability or public route is registered.
 
 ## Durability and authority
 
@@ -60,3 +61,91 @@ after an interrupted upload, a lost progress acknowledgement and an interrupted
 download. It compares the complete private stores, graph heads, progress history
 and successful chunk ranges against a continuous drain. The fixture fixes the
 creation time and revision UUID in the two independent progress databases.
+
+## Continuous foreground and worker recovery
+
+Use [startReconnect](../graph/reconnect-client.mjs) in the authenticated
+foreground host with the same transport, account, authorization, policy,
+store and checkpoint adapters. Its optional second argument is the
+foreground event target. Sync is on by default. Supply one live
+`enabled()` predicate for the user's durable opt-out and call `wake()`
+when that choice changes. Every checkpoint and object gate checks the
+current account and preference. Abort the host signal immediately on
+sign-out or access withdrawal. Close the controller before switching
+accounts.
+
+- `started` is the first drain. An empty queue needs no connection.
+  `queue(job, intent)` verifies and persists eligible new work immediately
+  and requests a wake. It finishes after local persistence. A remote
+  acknowledgement requires a successful drain. Jobs queued while a pass
+  completes trigger a trailing pass.
+- Online, page show and resume events wake the foreground client.
+  Offline events interrupt the active pass. A lost response leaves the
+  checkpoint pending and schedules a retry after 500 ms, doubling to a
+  maximum of 30 seconds. A new wake can retry sooner. Stop the controller
+  with `close()` when leaving the account session.
+- A host with a service worker may pass its registration's `sync`
+  manager as `background`. Register `listenReconnect(self, resolve)`
+  synchronously in that worker. For the opaque tag, resolve the current
+  authenticated host or return null after sign-out. Only a matching
+  active account and policy can drain. The worker calls `waitUntil`,
+  asks the browser to retry interrupted work and releases any per-event
+  adapter via `closeReconnect()`. A browser can decline or delay
+  Background Sync. The next available client still discovers the work.
+- An observer sees only state, completed count and blocked count.
+  Withdrawn or quarantined jobs cannot hold unrelated eligible jobs
+  behind them. A conflicting remote head surfaces as `unresolved`.
+  Its original local payload and base remain pending. A damaged
+  checkpoint or unavailable account key blocks recovery and does not
+  trigger a tight network retry. No wake or transfer grants permission
+  to publish a private record.
+
+The SQLite adapter discovers pending jobs with a partial index over the
+same checkpoint rows, including older queued work. Discovery is scoped to
+an owner and policy and reads up to 16 jobs per page. The client keeps
+paging until no more eligible work remains. The browser uses Web Locks
+across windows and workers along with the same conditional checkpoint
+transition.
+
+[Browser storage](../graph/reconnect-browser.mjs) supplies both a private
+graph staging store and checkpoints. The trusted host supplies a live
+account guard, policy, signal and nonextractable 256-bit AES-GCM account
+key independently to each authorized client. Never store that key in the
+checkpoint database or pass it to a guest. Only encrypted payloads,
+opaque scope and object keys, revision, order and pending metadata enter
+IndexedDB. A job's pending index and encrypted state commit together.
+An opt-out stops transfers without deleting user saves or queued work.
+
+## Evidence
+
+[Native lifecycle checks](../test/reconnect-client.test.mjs) cover
+bounded discovery, a denied job, late enqueue, opt-out, account changes,
+automatic retries and worker acknowledgement. The
+[Chromium proof](../test/reconnect-browser.test.mjs) uses loopback HTTP,
+real IndexedDB, Web Locks, a foreground online event and a registered
+service worker. The test reports whether Chromium accepts Background Sync
+registration. The default Fleet headless shell explicitly disables it.
+The test uses Chromium's debugging protocol to deliver a controlled
+SyncEvent after the foreground client closes. The server sees a single
+logical edit after an intentionally lost acknowledgement and a worker
+retry. A second edit survives registration refusal and drains on the next
+foreground start. Set `CHROME_BIN` for the browser case. No public endpoint
+or deployed service worker is changed.
+
+## Private sync measurement
+
+The trusted client may pass a `reconnectTrace` with the active run’s
+`parent` and an authorized meter writer as `observe`. A fresh worker
+uses a fresh context unless the host supplies a verified parent.
+Checkpoints and protocol messages contain no trace material.
+
+Each attempted object push or pull and each descriptor batch gets a
+separate sync span. Push and pull count fragment requests at the local
+adapter and actual returned payload bytes, including metadata. A failed
+request does not count a reserved length as bytes transferred. The push
+receipt and transport envelopes are outside this count. On a completed
+pull, cache counters cover verified reused chunks and their bytes.
+Batch counters come from the parser and include its framing. A failed
+batch with no completed measurement leaves its counters absent.
+A completed checkpoint has no further transfers to report. Meter loss
+does not change the checkpoint or retry decision.

@@ -3,6 +3,7 @@
 import { createLaunchPolicy } from "./launch.mjs";
 import { conditionSettings } from "./condition-store.mjs";
 import { denialJournal } from "./denial-store.mjs";
+import { keptGrants } from "./kept-grants.mjs";
 import { standingJournal } from "./standing-journal.mjs";
 import { connectedRelease } from "../../src/connected-release.mjs";
 import { showLaunchGrants } from "./grant-view.mjs";
@@ -19,6 +20,7 @@ export async function conditionWallet(input) {
   const bind = denialJournal({ actor: user, publicKey, signal: snapshot.signal,
     store: options.denialStore, report: options.report });
   const journal = options.standing ? standingJournal({ ...options.standing, user, keys, signal: snapshot.signal }) : undefined;
+  const kept = journal && keptGrants({ ...options.standing, user, keys, now, signal: snapshot.signal, blocked: bind.blocked });
   const launchPolicy = createLaunchPolicy({ user, keys, prompt, append, now, windowMs,
     rideAlong: snapshot.rideAlong, launchBlocks: bind.launchBlocks, journal });
   function live() {
@@ -29,7 +31,7 @@ export async function conditionWallet(input) {
     settings,
     show(region) {
       live();
-      return showLaunchGrants(region, launchPolicy, options.signal, settings, snapshot.signal);
+      return showLaunchGrants(region, launchPolicy, options.signal, settings, snapshot.signal, kept);
     },
     connect(catalog, identity, host) {
       live();
@@ -40,7 +42,13 @@ export async function conditionWallet(input) {
       if (controls.escalation) {
         const extra = { ...controls.escalation };
         const { appKey, prompt, retain } = extra;
-        controls.escalation = { ...extra, ...bind({ publisher, app, appKey, prompt, retain }) };
+        const authority = async () => {
+          const raw = new Uint8Array(await crypto.subtle.exportKey("raw", controls.authority));
+          return Array.from(raw, b => b.toString(16).padStart(2, "0")).join("");
+        };
+        const graph = controls.publicGraph?.policy ?? null;
+        controls.escalation = { ...extra, ...bind({ publisher, app, appKey, prompt, retain }),
+          kept: kept?.bind({ publisher, app, appKey, graph, authority }) };
       }
       return connectedRelease(catalog, { publisher, app, buildSha256 }, { ...controls, launchPolicy, releaseSignal });
     },

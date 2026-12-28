@@ -1,0 +1,288 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { createHash } from "node:crypto";
+import { mkdtemp,readFile,rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { buildOfflineShell,publicOfflineRoots } from "../offline-shell-build.mjs";
+import { PublisherAccounts } from "../src/identity.mjs";
+import { privateOfflineService } from "../src/offline-private-service.mjs";
+import { fixture } from "./offline-install-fixture.mjs";
+import { key,owner,hex,encode } from "./release-fixture.mjs";
+import { owned } from "./owned-checklist-fixture.mjs";
+
+const exported = async key=>[...new Uint8Array(await crypto.subtle.exportKey("raw",key))];
+const sha256 = data=>createHash("sha256").update(data).digest("hex");
+
+async function setup(t,bytes) {
+  const f = await fixture(t,bytes && { bytes,actions:[
+    { op:"input",text:"add a Milk",participant:1 },{ op:"touch",text:"check a",participant:1 },
+  ] });
+  const { host,record,db } = f;
+  const signer = await key();
+  const roots = publicOfflineRoots({ home:host.home,admission:await exported(host.authority),
+    issuer:await exported(f.trust.key),permit:await exported(signer.publicKey),
+    deviceBytes:4<<20,checkMs:5000 });
+  const accounts = new PublisherAccounts(db);
+  const access = { expires:Date.now()+60000,
+    policy:{ host:{ label:"pilot",settings:{ pin:true,allowStale:true,retainMs:60000 } } } };
+  const state = { access,status:"active" };
+  const service = privateOfflineService({
+    storage:db,accounts,home:host.home,authority:host.authority,signingKey:signer.privateKey,
+    archive:{
+      read:(_,id)=>state.manifest??host.read(id),admission:(_,id)=>host.admission(id),
+      status:()=>state.status,
+    },
+    entry:{ ...record,title:"Checklist" },
+    policy:{ eligible:()=>f.status.eligible,access:()=>state.access },
+    pack:async (_,id,signal,transfer)=>{
+      if (transfer) await state.wait?.();
+      const pack = f.pack(id);
+      return state.blocked===id ? { ...pack,authorize:()=>false } : pack;
+    },
+  });
+  return { ...f,state,roots,accounts,service };
+}
+
+test("signed session required for plans and every pack, including after an async account change",async t=>{
+  const { accounts,record,service,state,boot,source,hide,roots } = await setup(t);
+  const base = "https://private.test";
+  const request = (path,body,cookie="",origin=base)=>new Request(base+path,{ method:"POST",
+    headers:{ "content-type":"application/json",origin,cookie },body:JSON.stringify(body) });
+  async function authenticate() {
+    const pair = await key();
+    const auth = body=>accounts.handle(request("/try/store/auth",body));
+    const { options,ticket } = await (await auth({ op:"key" })).json();
+    const signature = hex(await crypto.subtle.sign("Ed25519",pair.privateKey,encode(options.challenge)));
+    const id = hex(await crypto.subtle.exportKey("raw",pair.publicKey));
+    const result = await auth({ op:"finish",ticket,response:{ id,signature } });
+    assert.equal(result.status,200);
+    return result.headers.get("set-cookie").split(";")[0];
+  }
+  const epoch = crypto.randomUUID();
+  const query = (op,params,cookie,origin)=>service(request("/private-install/",{ op,epoch,...params },cookie,origin));
+  assert.equal((await query("catalog")).status,401);
+  const cookie = await authenticate();
+  assert.equal((await query("catalog",{},cookie,"https://wrong.test")).status,403);
+  assert.equal((await query("catalog",{ reader:owner },cookie)).status,400);
+  const response = await query("catalog",{},cookie);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("cache-control"),/private, no-store/);
+  const body = await response.json();
+  assert.equal(body.grant.plan.id,record.id);
+  assert.ok(!JSON.stringify(body).includes("sessionHash"));
+  assert.ok(!JSON.stringify(body).includes("privateKey"));
+  const keyPin = await crypto.subtle.importKey("raw",new Uint8Array(roots.permit),"Ed25519",false,["verify"]);
+  const verify = grant=>crypto.subtle.verify("Ed25519",keyPin,new Uint8Array(body.proof),encode(JSON.stringify(grant)));
+  assert.ok(await verify(body.grant));
+  assert.equal(await verify({ ...body.grant,owner }),false);
+  const { session,approval } = body.grant;
+  const check = { session,approval };
+  assert.equal((await query("status",check,cookie)).status,204);
+  assert.equal((await query("status",check,await authenticate())).status,401);
+  assert.equal((await query("status",{ ...check,epoch:crypto.randomUUID() },cookie)).status,401);
+  const pack = { ...check,id:boot.id,members:boot.plan.rows.map(row=>row.object) };
+  assert.equal((await query("pack",{ ...pack,members:[source.id] },cookie)).status,400);
+  assert.equal((await query("pack",pack,cookie)).status,200);
+  const initial = state.access;
+  state.access = null;
+  assert.equal((await query("status",check,cookie)).status,410);
+  state.access = { ...initial,policy:{ host:{ label:"changed",settings:{ allowStale:false } } } };
+  assert.equal((await query("status",check,cookie)).status,410);
+  state.access = initial;
+  state.blocked = record.late[0];
+  assert.equal((await query("status",check,cookie)).status,410);
+  assert.equal((await query("pack",pack,cookie)).status,410);
+  state.blocked = null;
+  state.manifest = { status:"denied" };
+  assert.equal((await query("status",check,cookie)).status,410);
+  state.manifest = { status:"unavailable" };
+  assert.equal((await query("status",check,cookie)).status,503);
+  state.manifest = null;
+  state.status = "unavailable";
+  assert.equal((await query("status",check,cookie)).status,503);
+  state.status = "revoked";
+  assert.equal((await query("status",check,cookie)).status,410);
+  state.status = "active";
+  hide();
+  hide(false);
+  assert.equal((await query("status",check,cookie)).status,410);
+  const next = (await (await query("catalog",{},cookie)).json()).grant;
+  state.wait = ()=>accounts.handle(request("/try/store/auth",{ op:"logout" },cookie));
+  assert.equal((await query("pack",{ ...pack,approval:next.approval },cookie)).status,401);
+});
+
+test("signed-in Store installation survives real shutdown and withdrawal ends cold play",
+  { skip:!process.env.CHROME_BIN || !process.env.ID_OWNED_PLAYER,timeout:120000 },async t=>{
+    const { wasm } = await owned();
+    const f = await setup(t,wasm.bytes);
+    const { host,record,db,accounts,service,roots } = f;
+    db.transactionSync(()=>host.catalog.write({ id:owner },{ op:"publish",
+      listing:{ namespace:owner,name:"test",version:"1",title:"Checklist",description:"Private installation",
+        shards:1,kind:"app",category:"tool",platforms:["Web"],tags:[] },
+      filename:"checklist.wasm",sha256:record.variant.buildSha256,bytes:wasm.bytes.slice().buffer }));
+    const decoder = await readFile("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
+    const decoderPin = sha256(decoder);
+    const { files,client } = await buildOfflineShell({ privateHost:{ ...roots,ignored:"private-sentinel" },decoder,decoderPin });
+    for (const { bytes } of files.values()) assert.equal(Buffer.from(bytes).includes("private-sentinel"),false);
+    assert.equal(Buffer.from(client).includes("private-sentinel"),false);
+    const errors = [], transfers = [], responses = [];
+    const path = "/private-offline/";
+    let origin;
+    const server = createServer(async (req,res)=>{
+      const url = new URL(req.url,origin);
+      const send = (code,headers,data)=>{ res.writeHead(code,headers); res.end(data); };
+      const reply = (data,type="text/html")=>send(200,{ "content-type":type,"cache-control":"private, no-store" },data);
+      const json = value=>reply(JSON.stringify(value),"application/json");
+      const forward = async response=>send(response.status,Object.fromEntries(response.headers),
+        Buffer.from(await response.arrayBuffer()));
+      try {
+        if (url.pathname.startsWith(path)) {
+          const file = files.get(req.url.slice(path.length)||"./");
+          if (file) return send(200,file.headers,file.bytes);
+        }
+        const request = new Request(url,{ method:req.method,headers:req.headers,
+          ...(req.method==="POST"?{ body:req,duplex:"half" }:{}) });
+        if (url.pathname==="/try/store/auth") return await forward(await accounts.handle(request));
+        if (url.pathname==="/try/player/profile") return json({ id:(await accounts.sessionInfo(request))?.id??null });
+        if (url.pathname==="/try/store/api") return json(host.catalog.read(await accounts.actor(request)));
+        if (url.pathname==="/private-install/") {
+          const { op,id } = await request.clone().json();
+          if (op==="pack") transfers.push(id);
+          const response = await service(request);
+          responses.push([op,response.status]);
+          return await forward(response);
+        }
+        if (url.pathname==="/login") {
+          if (await accounts.sessionInfo(request))
+            return send(303,{ location:"/try/store/?id="+f.app,"cache-control":"no-store" });
+          return reply('<dialog id="modal"><div id="form"></div></dialog><script type="module">'+
+            'import {accountDialog} from "/try/store/account.mjs";accountDialog();</script>');
+        }
+        if (url.pathname==="/logout")
+          return reply('<button>Sign out</button><script type="module">import {signOut} from "/try/store/account.mjs";'+
+            'document.querySelector("button").onclick=signOut;</script>');
+        if (url.pathname==="/private.mjs") return reply(client,"text/javascript");
+        if (url.pathname==="/try/store/" || url.pathname==="/try/super/") {
+          const html = await readFile(url.pathname.slice(5)+"index.html","utf8");
+          return reply(html.replace("<body>","<body data-private-offline>")+
+            '<aside data-offline-status></aside><script type="module" src="/private.mjs"></script>');
+        }
+        if (url.pathname==="/try/store/launchpad.wasm") return reply(
+          await readFile(join(process.env.ID_OWNED_PLAYER,"apps/launchpad-web.wasm")),"application/wasm");
+        if (/^\/try\/(store|player|super|community|platforms|services)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(url.pathname)) {
+          const file = url.pathname;
+          const source = ["/try/store/runtime.mjs","/try/player/midway.mjs"].includes(file) ?
+            "../id/examples/roc-web-wasm/web/"+file.split("/").at(-1) : file.slice(5);
+          const type = file.endsWith(".mjs")?"text/javascript":file.endsWith(".css")?"text/css":"image/svg+xml";
+          try { return reply(await readFile(source),type); }
+          catch { if (file.endsWith(".mjs")) errors.push("missing "+file); }
+        }
+        send(404,{},"");
+      } catch (error) { errors.push(error.name); res.destroy(); }
+    });
+    async function start(port) {
+      server.listen(port,"127.0.0.1");
+      await once(server,"listening");
+      origin = "http://localhost:"+server.address().port;
+    }
+    async function stop() {
+      if (!server.listening) return;
+      const closed = once(server,"close");
+      server.close();
+      server.closeAllConnections();
+      await closed;
+    }
+    await start(0);
+    const port = server.address().port;
+    const profile = await mkdtemp(join(tmpdir(),"private-install-"));
+    let context;
+    async function launch() {
+      context = await chromium.launchPersistentContext(profile,{ executablePath:process.env.CHROME_BIN,
+        headless:true,viewport:{ width:390,height:844 },hasTouch:true });
+      context.setDefaultTimeout(10000);
+      await context.routeWebSocket("**/*",socket=>socket.close());
+      const page = context.pages()[0]??await context.newPage();
+      page.on("pageerror",error=>errors.push(error.name));
+      return page;
+    }
+    t.after(async()=>{
+      if (errors.length || t.passed===false) t.diagnostic(JSON.stringify({ errors,responses:responses.slice(-12) }));
+      await context?.close();
+      await stop();
+      await rm(profile,{ recursive:true,force:true });
+    });
+    const first = await launch();
+    const authenticator = await context.newCDPSession(first);
+    await authenticator.send("WebAuthn.enable");
+    await authenticator.send("WebAuthn.addVirtualAuthenticator",{ options:{ protocol:"ctap2",transport:"internal",
+      hasResidentKey:true,hasUserVerification:true,isUserVerified:true,automaticPresenceSimulation:true } });
+    const tap = (page,name)=>page.getByRole("button",{ name,exact:true }).tap();
+    await first.goto(origin+"/login");
+    await tap(first,"Create a publisher ID");
+    await first.waitForURL(url=>url.pathname==="/try/store/");
+    const card = first.getByRole("region",{ name:"Offline copy" });
+    await card.getByRole("button",{ name:"Keep offline" }).waitFor();
+    assert.equal(transfers.length,0);
+    await tap(first,"Keep offline");
+    await card.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.deepEqual(transfers,[record.boot,...record.late]);
+    await tap(first,"Open offline");
+    await card.getByText(/Offline play/).waitFor();
+    const home = origin+path;
+    await first.goto(origin+"/try/super/");
+    const link = first.getByRole("link",{ name:"Open offline library" });
+    await link.waitFor({ state:"attached" });
+    assert.equal(await link.getAttribute("href"),"/private-offline/");
+    await first.locator("#menu").tap();
+    await tap(first,"Offline apps");
+    await tap(first,"Checklist · 1 · Last used");
+    await first.getByText("Ready offline.",{ exact:true }).waitFor();
+    // No connected visit to the offline page. Store prepared the shell.
+    assert.equal(await first.evaluate(async url=>(await navigator.serviceWorker.getRegistration(url))?.scope,home),home);
+    await context.close();
+    context = null;
+    await stop();
+
+    const cold = await launch();
+    assert.ok((await cold.goto(home)).fromServiceWorker());
+    await tap(cold,"Unlock offline apps");
+    await tap(cold,"Checklist · 1 · Last used");
+    await tap(cold,"Open offline");
+    await cold.getByText(/Offline play.*last-known permission/).waitFor();
+    await tap(cold,"Start app");
+    await cold.getByText("Ready",{ exact:true }).waitFor();
+    await cold.getByLabel("App command").fill("add a Milk");
+    await tap(cold,"Send command");
+    await cold.getByLabel("App view").filter({ hasText:"Milk" }).waitFor();
+    const previous = await cold.getByLabel("App view").elementHandle();
+    await context.setOffline(true);
+    f.hide();
+    await start(port);
+    await context.setOffline(false);
+    await cold.getByText(/withdrawn. Opening is blocked/).waitFor();
+    assert.ok(responses.some(([op,code])=>op==="status" && code===410));
+    assert.equal(await previous.textContent(),"");
+    assert.equal(await cold.getByLabel("App command").count(),0);
+    assert.deepEqual(transfers,[record.boot,...record.late]);
+    // A new unlock while disconnected must honor the prior ruling.
+    await tap(cold,"Lock library");
+    await context.setOffline(true);
+    await tap(cold,"Unlock offline apps");
+    await tap(cold,"Checklist · 1 · Last used");
+    await cold.getByText(/withdrawn. Opening is blocked/).waitFor();
+    assert.equal(await cold.getByRole("button",{ name:"Open offline" }).count(),0);
+    await context.setOffline(false);
+    const other = await context.newPage();
+    await other.goto(origin+"/logout");
+    await tap(other,"Sign out");
+    await cold.getByText(/^Locked/).waitFor();
+    await tap(cold,"Unlock offline apps");
+    await cold.getByText(/Cannot unlock/).waitFor();
+    assert.doesNotMatch(await cold.locator("body").innerText(),/Checklist|Milk/);
+    assert.deepEqual(errors,[]);
+    t.diagnostic("Store passkey sign-in, consent, two authenticated packs, Super, cold command, persistent hide and cross-tab sign-out.");
+  });

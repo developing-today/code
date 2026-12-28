@@ -3,7 +3,7 @@
 import { serveBatch, loadBatch } from "./batch.mjs";
 import { assembleBundle, extractBundle, serveBundle } from "./bundle.mjs";
 import { checkBundleManifest } from "./bundle-manifest.mjs";
-import { cacheMembership } from "./cache-summary.mjs";
+import { cacheMembership, takeBloomObservation } from "./cache-summary.mjs";
 import { readChunkManifest, readChunkGroup } from "./chunks.mjs";
 import { descriptor, digest } from "./pack.mjs";
 import { partialStore, syncPartial, PARTIAL_DISCREPANCY } from "./partial.mjs";
@@ -89,7 +89,10 @@ async function difference(ctx, row, index) {
 }
 
 async function negotiate(ctx, host) {
-  const held = host.summary === undefined ? () => false : await cacheMembership(host.summary, host.cache);
+  const { summary } = host;
+  const measure = takeBloomObservation(summary);
+  const trials = measure ? new Map() : null;
+  const held = summary === undefined ? () => false : await cacheMembership(summary, host.cache);
   const misses = [];
   for (const row of ctx.rows.values()) {
     await ctx.permit(row);
@@ -97,7 +100,9 @@ async function negotiate(ctx, host) {
     if (chunked(row)) check(!await ctx.store.get(PARTIAL_DISCREPANCY + object + ":" + file.hash), "discrepancy");
     // False positives, evictions and corruption all join the exact delta.
     // A chunked hit additionally needs its committed tree to be reproducible.
-    if (held(file.hash) && chunked(row)) {
+    const suggested = held(file.hash);
+    trials?.set(file.hash, suggested);
+    if (suggested && chunked(row)) {
       try {
         await syncPartial({ ...pin(row), signal: ctx.signal, store: ctx.store, report: host.report,
           maxObjectBytes: ctx.budget.maxObjectBytes, authorize: async () => { await ctx.permit(row); return true; } });
@@ -105,14 +110,14 @@ async function negotiate(ctx, host) {
       } catch (error) {
         if (error.code !== "not-held") throw error;
       }
-    } else if (held(file.hash) && valid(await ctx.store.get(file.hash), file.size, file.hash)) {
+    } else if (suggested && valid(await ctx.store.get(file.hash), file.size, file.hash)) {
       await ctx.permit(row);
       await ctx.store.set(object, { file: structuredClone(file) });
       continue;
     }
     misses.push(row);
   }
-  return misses;
+  return { misses, measure, trials };
 }
 
 function bundleBudget(ctx) {
@@ -266,7 +271,7 @@ async function bundled(ctx, host, misses, candidate, decision) {
 
 export async function deliverTransfer(host) {
   const ctx = context(host);
-  const misses = await negotiate(ctx, host);
+  const { misses, measure, trials } = await negotiate(ctx, host);
   const candidate = await candidateFor(ctx, misses, host.candidate);
   const { parallel, overheadMs, latencyMs, bandwidth, load, assemblyMs, bundleRatio } = host.inputs;
   const inputs = { parallel, overheadMs, latencyMs, bandwidth, load, assemblyMs, bundleRatio,
@@ -275,7 +280,7 @@ export async function deliverTransfer(host) {
   if (misses.length === 1 && chunked(misses[0])) Object.assign(inputs, await difference(ctx, misses[0], host.tree));
   const { policy, expectedVersion, authority } = host;
   const choice = decideTransfer({ policy, expectedVersion, authority, inputs });
-  let completed = false, decision, observed = false;
+  let completed = false, decision, observed = false, bloom;
   try {
     const delivered = new Set(misses);
     if (choice.strategy === "reusable") {
@@ -286,12 +291,15 @@ export async function deliverTransfer(host) {
     if (choice.strategy === "individual") await individual(ctx, host, misses, choice.policy);
     else if (choice.strategy === "partial") await partial(ctx, host, misses[0]);
     else if (choice.strategy !== "none") await bundled(ctx, host, misses, candidate, choice);
+    if (measure) bloom = await measure(trials);
     for (const row of ctx.rows.values()) await ctx.permit(row);
     completed = true;
   } finally {
     decision = { ...choice, actualBytes: ctx.actualBytes, completed };
-    try { observed = await ctx.meter.observe({ decision: structuredClone(decision), ...ctx.evidence }) === true; }
-    catch { /* Preserve the transfer outcome if telemetry is unavailable. */ }
+    try {
+      const evidence = { decision: structuredClone(decision), ...ctx.evidence, ...(completed && bloom) };
+      observed = await ctx.meter.observe(evidence) === true;
+    } catch { /* Preserve the transfer outcome if telemetry is unavailable. */ }
     if (!observed || ctx.counterFailed) {
       try { await host.onMeasurementFailure?.({ completed, actualBytes: ctx.actualBytes }); } catch {}
     }

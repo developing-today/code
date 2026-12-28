@@ -1,5 +1,6 @@
 // Trusted, internal release tooling. The catalog pins the result alongside
 // the release. No guest-supplied key, resolver, scope, worker or input log.
+import { assertBootCacheAccess, manageBoot } from "./boot-cache.mjs";
 import { bootMembers, descriptor, digest } from "./pack.mjs";
 import { assembleBundle, checkBundleSet, extractBundle, localBundleMember, serveBundle } from "./bundle.mjs";
 import { graphId, natural, requireRead as check } from "./read-pull.mjs";
@@ -114,8 +115,16 @@ async function receive(response, expected, limit, signal) {
 
 export async function loadBootPack(options) {
   const start = performance.now();
+  options = { ...options };
+  if (options.cache !== undefined) assertBootCacheAccess(options.cache);
+  const plan = await pinned(options);
+  if (options.cache !== undefined)
+    return manageBoot({ ...options, plan }, plan, checked => loadVerified(checked, plan, start));
+  return loadVerified(options,plan,start);
+}
+
+async function loadVerified(options, { rows, hash }, start) {
   const { request, store, local, signal } = options;
-  const { rows, hash } = await pinned(options);
   const missing = [];
   let cacheBytes = 0;
   const sources = [id => store.get(id)];

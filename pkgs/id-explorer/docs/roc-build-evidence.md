@@ -99,9 +99,14 @@ reported for reproducibility investigation. Re-reading verifies every file,
 the signature, the recipe and the result before issuing a short-lived
 admission. The status provider must approve the exact result and build ID.
 
-The returned `bytes`, `record` and `signature` feed `runIsolated`. The initial
-profile requests no effects. The runtime still checks admission, pins,
-revocation, ABI and resource use. The admission's build digest identifies
+The returned `bytes`, `record` and `signature` feed `runIsolated`. Omitting
+`service.priv` preserves the original recipe and its empty permission sets
+with additional requests blocked. A trusted publisher may supply a
+[scoped declaration](launch-privileges.md). It is copied into the recipe
+before the authorization walk. Both the isolated builder and the service
+sign the declaration, so a changed request needs a fresh proof and cannot
+reuse a cached build. The named player checks agreement with the archive.
+The runtime still checks admission, pins, revocation, ABI and resource use. The admission's build digest identifies
 the signed evidence descriptor in the pack. Historical packs stay private
 when names move. Publication, named versions, demo replays and source views
 remain separate, gated work.

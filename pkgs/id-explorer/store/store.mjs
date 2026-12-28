@@ -142,8 +142,11 @@ function report(error) {
 }
 const community = new URL(location.href).searchParams.get("community") === "1";
 let accounts = false, hasCommunity = false;
-async function api(command, signal) {
-  const res = await fetch(community ? "./api?community=1" : "./api", command ? {
+async function api(command, signal, query = windowQuery) {
+  const params = new URLSearchParams(!command && data?.window ? query : {});
+  if (community) params.set("community", "1");
+  const url = params.size ? "./api?" + params : "./api";
+  const res = await fetch(url, command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave" || command.op === "open",
   } : {cache:"no-store",signal});
@@ -158,6 +161,9 @@ async function api(command, signal) {
   const response = await res.json();
   if (!command && res.headers.get("x-private-publication-allowances") === "1") {
     response.privateAllowances = true;
+  }
+  if (!command && res.headers.get("x-launchpad-publication-allowances") === "1") {
+    response.publicAllowances = true;
   }
   return response;
 }
@@ -2399,6 +2405,10 @@ if ($("#directory-tag")) {
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
+  if (data.window) {
+    visitWindow(namespace ? {mode:"publisher",publisher:namespace} : {}).catch(report);
+    return;
+  }
   publisher = namespace;
   tab = "all";
   activeMood = "";
@@ -3279,7 +3289,8 @@ function browse(prefer = app.snapshot()) {
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + String(x.title ?? "").replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
-  $("#all-apps").textContent = "All apps · "+entries().length;
+  $("#all-apps").textContent = data.window ? "Apps on this page" : "All apps · "+entries().length;
+  windowStatus?.();
   $("#all-apps").disabled = $("#games").disabled = false;
   if ($("#random-app")) $("#random-app").disabled = visible.length === 0;
   $("#count").hidden = visible.length === entries().length;
@@ -3292,7 +3303,8 @@ function browse(prefer = app.snapshot()) {
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
-    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
+    const caption = privateChecklist(x) ? "Private preview" :
+      x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       isOfficialPlatformListing(x) ? "Browser platform" :
       isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
       isOfficialFixtureSubsetListing(x) ? "Fixture preview" : category(x);
@@ -3443,7 +3455,32 @@ function modeGuide(x) {
   return panel;
 }
 
-function launchGuide(x) {
+// Only a separately provisioned top-level host imports the private player.
+// Nothing in the URL, listing or API response supplies a connection.
+const privateChecklistHost = document.body.hasAttribute("data-private-checklist") &&
+  window === top && !community && !hasOverride(new URL(location.href).searchParams);
+let checklistStage, selectedChecklist;
+function privateChecklist(x) {
+  return checklistStage && x.namespace !== "id" && !data.actor.guest && !x.hidden &&
+    checklistStage.reader === data.actor.id && checklistStage.matches(x);
+}
+export function attachPrivateChecklist(stage) {
+  if (!privateChecklistHost || checklistStage || !(stage.signal instanceof AbortSignal) ||
+      stage.signal.aborted) throw Error("private-store-required");
+  checklistStage = stage;
+  const detach = () => {
+    if (checklistStage !== stage) return;
+    stage.signal.removeEventListener("abort",detach);
+    checklistStage = undefined;
+    selectedChecklist?.abort();
+    if (app && data && visible) browse();
+  };
+  stage.signal.addEventListener("abort",detach,{ once:true });
+  if (app && data && visible) browse();
+  return detach;
+}
+
+function launchGuide(x, privatePreview) {
   const panel = el("section",null,"launch-guide");
   panel.setAttribute("aria-label","How to run");
   const builtIn = x.namespace==="id";
@@ -3455,6 +3492,11 @@ function launchGuide(x) {
   const cartridgeMachine = isOfficialCartridgeMachineListing(x);
   const fixturePreview = isOfficialFixtureSubsetListing(x);
   const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
+  if (privatePreview) {
+    panel.append(el("strong","Private Checklist preview","edition"),
+      el("p","Open the signed build here while connected. The downloaded file runs separately."));
+    return panel;
+  }
   const edition = !builtIn ? (launchUrl ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
@@ -3525,13 +3567,36 @@ function launchGuide(x) {
   return panel;
 }
 
+// Only a trusted, separately provisioned top-level Store can attach
+// private offline controls. No catalog response or URL can enable this.
+let offlineLibrary, closeOffline;
+export function attachOfflineStore(library) {
+  if (window !== top || !document.body.hasAttribute("data-private-offline") ||
+      offlineLibrary || !(library.signal instanceof AbortSignal) || library.signal.aborted)
+    throw Error("private-store-required");
+  offlineLibrary = library;
+  const detach = () => {
+    if (offlineLibrary !== library) return;
+    offlineLibrary = undefined;
+    closeOffline?.();
+    closeOffline = undefined;
+  };
+  library.signal.addEventListener("abort",detach,{ once:true });
+  if (app && data && visible) show();
+  return detach;
+}
+
 function show() {
+  closeOffline?.();
+  closeOffline = undefined;
   const x = selected(), root = $("#detail");
   for (const b of $("#cards").children) {
     const current = b.dataset.id === x?.id;
     b.setAttribute("aria-current",String(current));
     b.tabIndex = current ? 0 : -1;
   }
+  selectedChecklist?.abort();
+  selectedChecklist = undefined;
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -3671,11 +3736,12 @@ function show() {
     });
     actions.append(collection);
   }
+  const privatePreview = privateChecklist(x);
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
   if (x.filename && !x.hidden) {
     const downloads = builtIn && validLaunch && x.filename.endsWith(".wasm") ? tools : actions;
-    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch ? "" : "primary"));
+    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch || privatePreview ? "" : "primary"));
   }
   if (!builtIn && !validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
@@ -3709,6 +3775,12 @@ function show() {
     }
   }
   body.append(actions);
+  if (privatePreview) {
+    selectedChecklist = new AbortController();
+    const preview = el("div");
+    body.append(preview);
+    checklistStage.listing(preview,selectedChecklist.signal);
+  }
   const usageStrip = el("section", null, "usage-stats");
   usageStrip.setAttribute("aria-label", "Usage statistics");
   usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
@@ -3802,7 +3874,7 @@ function show() {
     };
     body.insertBefore(form,actions);
   }
-  if (!x.hidden && !named) body.append(launchGuide(x));
+  if (!x.hidden && !named) body.append(launchGuide(x,privatePreview));
   body.append(social);
   info.append(names);
   info.append(el("h2","Compatibility"));
@@ -3862,21 +3934,118 @@ function show() {
   }
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) (builtIn ? info : body).append(curation(x));
+  const privateCopy = offlineLibrary && !community && !data.actor.guest &&
+    offlineLibrary.owner === data.actor.id && !x.hidden && x.sha256 ? el("div") : null;
+  if (privateCopy) actions.after(privateCopy);
   if (compact) root.append(body);
   else {
     const poster = artwork(x);
     root.append(poster,body);
     if (isGame(x)) showScreens(x,poster,meta,guide);
   }
+  if (privateCopy) {
+    try {
+      closeOffline = offlineLibrary.listing(privateCopy,{ id:x.id, sha256:x.sha256, version:x.version });
+    } catch { privateCopy.remove(); }
+  }
 }
 
 let updates, refreshing = 0;
-async function refresh(id = app.snapshot()) {
+// The selected host supplies the window. Keep community curation on its
+// own binding throughout paging, refreshing and publication.
+let windowQuery = {}, windowBack = [], windowStatus;
+function installCatalogWindow() {
+  if (!data.window) return;
+  const bar = el("section", null, "catalog-window");
+  bar.setAttribute("aria-label","Server catalog");
+  const controls = el("form");
+  const words = el("input");
+  words.type = "search";
+  words.placeholder = "Up to six exact words";
+  words.maxLength = 128;
+  words.setAttribute("aria-label","Search all published listings");
+  const field = (label, choices) => {
+    const input = el("input"), options = el("datalist");
+    input.placeholder = label;
+    input.setAttribute("aria-label",label);
+    input.maxLength = 64;
+    input.pattern = "[a-z0-9][a-z0-9\\-]{0,63}";
+    options.id = "catalog-" + label.toLowerCase();
+    input.setAttribute("list",options.id);
+    for (const value of choices) options.append(new Option(value,value));
+    controls.append(input,options);
+    return input;
+  };
+  controls.append(words);
+  const genre = field("Genre",GENRE_CATALOG);
+  const categories = new Set(data.listings.map(x=>x.category));
+  categories.add("community");
+  const category = field("Category",[...categories].sort());
+  const search = el("button","Search server");
+  search.type = "submit";
+  controls.append(search);
+  const back = button("Previous page",()=>visitWindow(windowBack.at(-1),windowBack.slice(0,-1)));
+  const next = button("Next page",()=>visitWindow(
+    { ...windowQuery, cursor:data.window.nextCursor },[...windowBack,windowQuery].slice(-64)));
+  const reset = button("Catalog home",()=>{
+    words.value = genre.value = category.value = "";
+    return visitWindow({});
+  });
+  controls.append(back,next,reset);
+  if (!data.actor.guest) controls.append(button("My bookmarks",()=>visitWindow({mode:"saved"})),
+    button("My publications",()=>visitWindow({mode:"publisher",publisher:data.actor.id})));
+  if (data.actor.admin) controls.append(button("Moderate releases",()=>visitWindow({mode:"moderate"})));
+  controls.onsubmit = event => {
+    event.preventDefault();
+    visitWindow({q:words.value.trim(),category:category.value,genre:genre.value}).catch(report);
+  };
+  const status = el("small");
+  status.role = "status";
+  bar.append(controls,status);
+  $(".tools").before(bar);
+  $("#search").placeholder = "Filter this page or enter id:";
+  $("#search").setAttribute("aria-label","Filter current catalog page");
+  $("#directory-title").textContent = "Apps on this page";
+  windowStatus = () => {
+    const { counts, mode, nextCursor } = data.window;
+    back.hidden = !windowBack.length;
+    next.hidden = !nextCursor;
+    if (counts) {
+      const { apps, versions, variants } = counts.atLeast;
+      const query = Object.entries(counts.query).filter(([,v])=>v).map(([k,v])=>k+"="+v).join(", ");
+      status.textContent = "This server · " + (query || "all published listings") + " · at least " +
+        apps + " published apps, " + versions + " versions, " + variants + " variants as of " +
+        counts.observedAt + ". Filters and library tabs below apply to this page.";
+    } else {
+      status.textContent = (mode === "moderate" ? "Admin view including hidden releases." : "Your visible bookmarks.") +
+        " Filters below apply to this page.";
+    }
+    if (!data.listings.length && nextCursor) status.textContent += " No matches here. Continue to the next page.";
+  };
+  windowStatus();
+}
+
+async function visitWindow(query, history = []) {
+  if (!data.window || !query) return;
+  await refresh(null,query,()=>{
+    windowBack = history;
+    publisher = query.publisher || "";
+    tab = "all";
+    activeMood = activeGenre = activeTopic = activeTag = activeMechanic = "";
+    $("#search").value = $("#platform").value = "";
+    for (const selector of ["#directory-genre","#directory-topic","#directory-tag"]) {
+      if ($(selector)) $(selector).value = "";
+    }
+    syncTaxonomyUrl();
+  });
+}
+
+async function refresh(id = app.snapshot(), query = windowQuery, onApply) {
   updates?.defer();
   const request = ++generation;
   refreshing++;
   let latest;
-  try { latest = await api(); }
+  try { latest = await api(undefined,undefined,query); }
   finally { refreshing--; }
   if (generation !== request) return;
   if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
@@ -3884,6 +4053,8 @@ async function refresh(id = app.snapshot()) {
     return;
   }
   data = latest;
+  windowQuery = query;
+  onApply?.();
   cancelSemanticSearch();
   libraryState();
   platformOptions();
@@ -3901,7 +4072,10 @@ async function refresh(id = app.snapshot()) {
 }
 async function curate(command) {
   await api(command);
-  await refresh();
+  if (data.window && command.op === "hide") {
+    const query = command.hidden ? { mode:"moderate", id:command.id } : { id:command.id };
+    await refresh(command.id,query,()=>{ windowBack = []; });
+  } else await refresh();
 }
 // A feature change or catalog refresh may redraw this listing while
 // the administrator is typing. Keep only the alias for this release.
@@ -3978,7 +4152,7 @@ function allowanceEditor() {
   return section;
 }
 
-function groups() {
+function groups(page = data) {
   const box = $("#form"), group = el("input"), member = el("input");
   group.id = "group"; member.id = "member";
   group.placeholder = "g-studio"; member.placeholder = "u-…";
@@ -3992,8 +4166,13 @@ function groups() {
   box.replaceChildren(el("h2","Group publishers"),
     el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
     a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
-  if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
-  for (const team of data.groups) {
+  if ((data.privateAllowances || data.publicAllowances) && data.actor.admin) box.append(allowanceEditor());
+  if (page !== data) box.append(button("First grants",()=>groups()));
+  if (page.grantCursor) box.append(button("Next grants",async ()=>{
+    const result = await api({op:"publisher_grants",cursor:page.grantCursor});
+    if (box.contains(group) && $("#modal").open) groups(result);
+  }));
+  for (const team of page.groups) {
     box.append(el("h3",team.namespace));
     for (const id of team.members) {
       const who = el("small",null,"path");
@@ -4024,7 +4203,8 @@ function publish(existing) {
     $("#search").value = $("#platform").value = "";
     syncTaxonomyUrl();
     $("#modal").close();
-    await refresh(id);
+    if (data.window) await refresh(id,{id},()=>{ windowBack = []; });
+    else await refresh(id);
     $("#title")?.scrollIntoView({block:"center"});
   },existing,async (command)=>{
     const result = await api(command);
@@ -4170,6 +4350,16 @@ async function start() {
     const provider=await import("./device-id.mjs");
     if (await provider.openDeviceSession()) data=await api();
   }
+  if (data.window) {
+    const focus = ["id","namespace","name","alias"].filter(key=>params.has(key));
+    if (focus.length) windowQuery = Object.fromEntries(focus.map(key=>[key,params.get(key)]));
+    else if (params.has("publisher")) windowQuery = { mode:"publisher",publisher:params.get("publisher") };
+    if (Object.keys(windowQuery).length) {
+      try { data = await api(); }
+      catch (error) { windowQuery = {}; report(error); }
+    }
+    installCatalogWindow();
+  }
   libraryState();
   window.addEventListener("id-saves-restored",({detail})=>{
     if (detail?.kind!=="app") return;
@@ -4214,7 +4404,7 @@ async function start() {
     catch { $("#copy").textContent = "Clipboard unavailable"; }
   };
   $("#manage").hidden = !data.actor.admin;
-  $("#manage").onclick = groups;
+  $("#manage").onclick = ()=>groups();
   const sharedAudio = getSharedAudio();
   const audioButton = $("#audio-prefs");
   if (audioButton) {
@@ -4468,7 +4658,7 @@ async function start() {
       const revisions = catalog => catalog.listings
         .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
         .map(item=>[item.id,item.version,item.sha256,item.hidden]);
-      if (resume || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+      if (resume || data.window || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
           JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         const id = app.snapshot();
@@ -4496,7 +4686,7 @@ async function start() {
     },
   });
   if (
-    "serviceWorker" in navigator &&
+    !privateChecklistHost && "serviceWorker" in navigator &&
     /^https?:$/.test(location.protocol) &&
     !hasOverride(new URLSearchParams(location.search))
   ) {

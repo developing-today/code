@@ -424,7 +424,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
   } else {
     field("namespace").value = data.actor.id;
   }
-  if (data.privateAllowances && apiCall) {
+  if ((data.privateAllowances || data.publicAllowances) && apiCall) {
     const usage = document.createElement("p");
     usage.setAttribute("role", "status");
     form.querySelector(".pub-limit").after(usage);

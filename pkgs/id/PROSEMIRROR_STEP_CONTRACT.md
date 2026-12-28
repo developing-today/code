@@ -452,3 +452,34 @@ application in two Chromium processes and types into both editors. Both
 WS and iroh must reject stale admission, replay positions 2 and 3 and a
 lost acknowledgement at 5, resolve concurrent edits signed against the same version, then match both replica logs and the reopened
 host through version 8. Withdrawing the grant must remove each view.
+
+### Hosted session binding check (#34301)
+
+The hosted variant uses the front-door entry point and compatibility date
+from `hosted-worker/wrangler.deploy.toml` inside a private workerd runtime.
+It migrates a temporary D1 registry, provisions two ephemeral callers and
+routes each upgrade through a service binding to a separate Worker. One
+session actor holds the existing `GraphSessionService` and its membership
+grants. Only the harness has the actor stub for issuing or withdrawing
+grants. The browser receives single-use loopback paths from its replica.
+
+Use the Fleet checkout, Chromium, native authority and editor environment
+above. From `pkgs/id`, run
+
+```sh
+(cd hosted-worker && npm install --no-package-lock --include=dev)
+node --test hosted-worker/smoke/graph-binding.test.mjs
+(cd web && bun run build)
+ID_GRAPH_HOSTED=1 ID_GRAPH_PRESENCE=1 node web/scripts/collab-graph-app.mjs
+```
+
+The standalone test checks the unconfigured refusal, authority identity,
+fresh D1 decisions between upgrades, replay, stale membership and withdrawal.
+It echoes messages inside the actor. The browser run connects the actor to
+the native Rust authority and requires ten successful upgrades across five
+join attempts. Revoking one member closes that editor’s live connection.
+The other stays online until the host restarts. The iroh run remains
+independent of the Worker.
+
+These are private checks only. They neither provision a live caller
+directory nor activate a production graph session service.

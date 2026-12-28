@@ -278,8 +278,10 @@ in
             scripts = re.findall("<script[^>]+src=\"([^\"]+\\.js)\"", html)
             assert scripts, f"{unit} served no manifest-referenced JS asset"
             asset = scripts[0]
-            assert not asset.startswith("/"), f"unexpected non-relative asset path: {asset}"
-            client.succeed(f"curl -fsS http://{host}:{port}/{asset}")
+            assert asset.startswith("/assets/") and ".." not in asset.split("/"), (
+                f"unexpected asset path: {asset}"
+            )
+            client.succeed(f"curl -fsS http://{host}:{port}{asset}")
             # Oracle: the normal Host middleware rejects an unlisted host.
             status = client.succeed(
                 f"curl -s -o /dev/null -w '%{{http_code}}' "

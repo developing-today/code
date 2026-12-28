@@ -360,8 +360,13 @@
               bun install --frozen-lockfile --linker=hoisted
           '';
           installPhase = ''
-            mkdir -p $out
+            mkdir -p $out/web/src
             cp -r . $out/
+            # offline-service-worker.spec.ts imports ../../web/src/sw-policy (pure, zero imports).
+            # Bundle it into $out/web/src so id-e2e-runner stays self-contained inside NixOS VMs.
+            cp ${./web/src/sw-policy.ts} $out/web/src/sw-policy.ts
+            substituteInPlace $out/tests/offline-service-worker.spec.ts \
+              --replace-fail '"../../web/src/sw-policy"' '"../web/src/sw-policy"'
           '';
         };
 
@@ -929,6 +934,17 @@
                 buildWebAssets = false;
                 compileRocWorldHost = false;
                 beforeCheck = ''
+                  # The private fork review tests consume the same signed catalog
+                  # implementation as Explorer. Stage its exact import closure
+                  # beside the ID source, keeping unrelated service files out.
+                  mkdir -p ../id-explorer/src
+                  cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
+                  cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
+                  cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
+                  cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
+                  cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
+                  cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
+                  cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json

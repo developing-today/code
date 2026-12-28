@@ -44,11 +44,16 @@ def verify(binary, root):
           all(re.fullmatch("[0-9a-f]{64}", key) for key in (alice, bob, eve)),
           "expected three different Iroh identities")
 
-    def exchange(label, *, content=True, recipient="bob", deny=False, extra=()):
+    def preview():
+        return query("alice", "share", "--owner", alice, "--prefix", "apps")["pin"]
+
+    def exchange(label, *, content=True, recipient="bob", deny=False, extra=(),
+                 stale=None, require_pin=True):
         ticket = root / f"{label}.json"
         flags = ["--content"] if content else []
+        pin = preview()
         offer = cmd("alice", "offer", "--owner", alice, "--prefix", "apps", "--peer", bob,
-                    "--ticket", ticket, "--timeout", "20", *flags)
+                    "--expect-pin", pin, "--ticket", ticket, "--timeout", "20", *flags)
         with subprocess.Popen(offer, cwd=root, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as peer:
             try:
@@ -58,8 +63,21 @@ def verify(binary, root):
                         raise AssertionError(f"listener exited before ticket: {peer.communicate()!r}")
                     check(time.monotonic() < deadline, "listener ticket timed out")
                     time.sleep(0.05)
-                reply = run(cmd(recipient, "fetch", ticket, "--from", alice,
-                                "--timeout", "20", *flags, *extra), fail=deny)
+                fetch = cmd(recipient, "fetch", ticket, "--from", alice,
+                            "--timeout", "20", *flags, *extra)
+                if stale is not None:
+                    check(stale != pin, "expected a different inventory")
+                    before = query(recipient, "snapshot")
+                    wrong = subprocess.run([*fetch, "--expect-pin", stale], cwd=root,
+                                           stdin=subprocess.DEVNULL, capture_output=True,
+                                           text=True, timeout=10)
+                    check(wrong.returncode > 0 and "differs from selected inventory" in wrong.stderr,
+                          "a changed ticket must be refused before connecting")
+                    check(query(recipient, "snapshot") == before, "changed inventory was imported")
+                    check(peer.poll() is None, "a local refusal consumed the offer")
+                if require_pin:
+                    fetch.extend(["--expect-pin", pin])
+                reply = run(fetch, fail=deny)
                 out, err = peer.communicate(timeout=25)
                 check(peer.returncode > 0 if deny else peer.returncode == 0,
                       f"unexpected offer result {peer.returncode}: {out} {err}")
@@ -107,7 +125,7 @@ def verify(binary, root):
     # Oracle: byte counts reflect distinct missing hashes, including a same-size
     # corrupted file. Bob stores Alice's inline bytes in the local bucket.
     check(exchange("hydrate") == len(payload), "aliases transferred redundant bytes")
-    check(exchange("repeat") == 0, "warm cache transferred source bytes")
+    check(exchange("repeat", require_pin=False) == 0, "warm cache transferred source bytes")
     bucket = root / "bob-graph" / "blobs" / objects[first]["hash"].split(".")[-1]
     check(bucket.read_bytes() == payload, "wrong bucket placement")
     bucket.write_bytes(b"!" * len(payload))
@@ -121,9 +139,10 @@ def verify(binary, root):
     local = query("bob", "bind", "apps/chat", alias)
     heads = query("bob", "resolve", "apps/chat", "--owner", bob, "--owner", alice)["heads"]
     check(heads == [local], "first owner's answer was ignored")
+    original_pin = preview()
     changed = query("alice", "bind", "apps/chat", alias)
     check(changed["generation"] > chat["generation"], "generation did not advance")
-    check(exchange("update") == 0, "name-only update resent bytes")
+    check(exchange("update", stale=original_pin) == 0, "name-only update resent bytes")
     check(query("bob", "resolve", "apps/chat", "--owner", alice)["heads"] == [changed],
           "replicated generation did not resolve")
     check(query("bob", "resolve", "apps/chat", "--owner", bob)["heads"] == [local],

@@ -51,7 +51,8 @@ No names, paths, caller IDs or request bodies are included.
 Run the SQLite and access fixtures on Fleet from pkgs/id-explorer with
 `node --test test/transfer-meter.test.mjs`. They run the code on workerd
 with a test-only adapter. The bundle encoder supplies a measured assembly
-and compression sample. Other series use controlled observations.
+and compression sample. The delivery fixture verifies a real Bloom hit
+and miss against SQLite. Other series also have controlled observations.
 
 For strategy replay, keep the separately authorized policy record pinned by
 its version. The decision includes the indices covered by a reusable bundle,
@@ -60,3 +61,29 @@ revealing object names. A fully held set records a zero-byte decision. The
 completed flag distinguishes interrupted transfers from successful deliveries.
 The tests exercise batch delivery inside workerd, retrieve the redacted record
 in a new call and replay against both matching and changed policies.
+
+## Measuring Bloom false positives
+
+On the authorized client, build the per-request summary with
+`createCacheSummary({ ...authority, held, sets, measureBloom: true })`.
+Give the original returned byte array to `deliverTransfer` as `summary`
+along with its existing meter. For the standalone `loadBatch` path,
+also set `transferMeter` to that principal's scoped write handle. The
+upstream still receives just the standard binary summary. No change to
+the cache policy, batch journal or wire format is needed.
+
+The creator retains a one-use local inventory snapshot alongside the
+original array. Keep that array only for the negotiation. Copying the
+array does not copy the snapshot. A transfer cannot reconstruct the
+inventory from a filter or classify all cache repairs as false positives.
+
+The observer checks the original scope and current classification.
+Every distinct authorized, verified payload absent from the creation
+inventory contributes one probe. It contributes a false hit only when
+the actual Bloom result was positive. Complete set members, true hits,
+later evictions, corruption and repeated aliases do not inflate either
+count. A changed or unrecognized summary, an exact list, replay, a
+withdrawn grant, an inconsistent response or a sample with no eligible
+probes produces no rate. The transfer path stores the two counts beside
+the existing redacted decision. Standalone batch delivery emits only
+the two counts. A missing collector cannot change verified delivery.

@@ -139,6 +139,8 @@ export class MarketListings {
       namespace TEXT,classification TEXT,title TEXT,target TEXT UNIQUE REFERENCES market_records(id),
       data TEXT NOT NULL,proof TEXT,UNIQUE(actor,nonce))`);
     this.#sql("CREATE INDEX IF NOT EXISTS market_page ON market_records(kind,classification,seq)");
+    this.#sql(`CREATE INDEX IF NOT EXISTS market_buyer_offer ON market_records(
+      json_extract(data,'$.record.listing'),json_extract(data,'$.record.buyer'),actor,seq) WHERE kind='offer'`);
     this.#sql("CREATE INDEX IF NOT EXISTS market_namespace ON market_records(kind,namespace,classification,seq)");
     for (const op of ["UPDATE", "DELETE"]) this.#sql(`CREATE TRIGGER IF NOT EXISTS keep_market_${op}
       BEFORE ${op} ON market_records BEGIN SELECT RAISE(ABORT,'immutable market event'); END`);
@@ -280,7 +282,7 @@ export class MarketListings {
     return pack("listing", await this.resolve(id, reader));
   }
 
-  async #proposal(value, save) {
+  async #proposal(value, save, selected = () => true) {
     const { record: r, id, signature } = value;
     const source = r.listing === null ? Object.freeze({ id, record: directTerms(r), signature }) :
       await this.#load(r.listing, "listing");
@@ -288,6 +290,7 @@ export class MarketListings {
     check(l.namespace === r.namespace && l.seller === r.seller && l.unit === r.unit &&
       l.at <= r.at && r.valid_until <= l.valid_until);
     const inspect = () => {
+      check(selected());
       this.#available(value);
       return this.#live(source, r.buyer, r);
     };
@@ -306,6 +309,24 @@ export class MarketListings {
 
   async offer(input) {
     return this.#proposal(await verified("offer", input), true);
+  }
+
+  // Only the seller's latest proposal to this buyer can appear as a
+  // catalog checkout. An expired or withdrawn proposal never silently
+  // falls back to a different price.
+  async forBuyer(id, buyer) {
+    check(graph(id) && publicKey(buyer));
+    const listing = await this.resolve(id, buyer);
+    const latest = () => this.#sql(`SELECT id FROM market_records WHERE kind='offer' AND
+      json_extract(data,'$.record.listing')=? AND json_extract(data,'$.record.buyer')=?
+      AND actor=? ORDER BY seq DESC LIMIT 1`, id, buyer, listing.record.seller)[0]?.id;
+    const selected = latest();
+    check(selected);
+    // Repeat selection in the opening transaction. The seller can post
+    // a replacement while the acceptance signature is being verified.
+    const offer = await this.#proposal(await this.#load(selected, "offer"), false, () => latest() === selected);
+    check(offer.record.buyer === buyer && offer.record.actor === listing.record.seller && offer.listing?.id === id);
+    return offer;
   }
 
   async resolveOffer(id) {

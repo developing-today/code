@@ -223,6 +223,36 @@ test("a catalog UUID preserves the exact signed source graph and cannot borrow a
   await assert.rejects(admitRocBuild(source, service), /isolated-build-required/);
 });
 
+test("the signed builder recipe and admission commit to identical privilege zones on fresh and cached runs", async () => {
+  const { source, service, attest, admission } = await fixture();
+  const initial = await prepareRocBuild(source, service);
+  const read = { op: "graph.get", ref: source, namespace: "user-*", path: "apps/**",
+    maxUses: 3, expires: Date.now() + 60_000 };
+  service.priv = { askedFor: [{ op: "time.tick", maxUses: 1 }], canAskFor: [read], noAdditional: false };
+  const plan = await prepareRocBuild(source, service);
+  assert.notEqual(initial.key, plan.key);
+  const proof = await attest();
+  const fresh = await admitRocBuild(source, service, proof);
+  for (const result of [fresh, await admitRocBuild(source, service)]) {
+    assert.deepEqual(JSON.parse(result.record).priv, service.priv);
+    assert.deepEqual(JSON.parse(proof.record).recipe.priv, service.priv);
+    assert.ok(await crypto.subtle.verify("Ed25519", admission.publicKey, result.signature, encode(result.record)));
+    assert.equal(result.build, fresh.build);
+  }
+  read.path = "secret/**";
+  assert.equal(plan.recipe.priv.canAskFor[0].path, "apps/**");
+  await assert.rejects(admitRocBuild(source, service, proof), /build-mismatch/);
+  await assert.rejects(admitRocBuild(source, service), /isolated-build-required/);
+  for (const scope of [{ ...read, path: "../other" }, { ...read, namespace: "a*b" },
+    { ...read, expires: 0 }, { ...read, maxUses: 1.5 }, { ...read, extra: "unknown" },
+    { op: "time.tick", namespace: "a", path: "b" }, { op: "graph.get", path: "**", namespace: "**" }]) {
+    service.priv.canAskFor = [scope];
+    await assert.rejects(prepareRocBuild(source, service), /capability/);
+  }
+  service.priv.canAskFor = [{ op: "time.tick" }];
+  await assert.rejects(prepareRocBuild(source, service), /duplicate-scope/);
+});
+
 test("oracle: independent receipts must reproduce every compiler input without sharing cache authority", async () => {
   async function job(publisher) {
     const { service, source, attest, cache } = await fixture();
