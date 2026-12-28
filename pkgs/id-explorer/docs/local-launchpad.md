@@ -72,10 +72,37 @@ receiver signs its own pull and signs a hold only after checked readback.
 If the readback fails, a local copy may exist without a verified hold.
 Authorization and freshness must be checked anew before use.
 
-The two-instance test sends app bytes across loopback. It passes cleared
-receipts through private test callbacks and reopens the receiver's R2
-store before auditing all four operations. Cross-machine receipt transport
-and production keys are separate work.
+The private [receipt adapter](../src/replica-receipts.mjs) transfers up
+to 32 signed observations over an authenticated HTTPS channel. The
+local command leaves the route disabled. A trusted local host can pass
+`receipts: replicaReceiptService({ session, tip, store, policy, actor, allow })`
+to `launchLocal`. The listener remains on loopback. On a separately
+provisioned private HTTPS transport the same handler accepts POST at
+`/private/replica/receipts`. Keep the public Worker and browser sessions
+separate from this channel.
+
+- Authenticate the channel in `session(request)`. Return a reader whose
+  synchronous `current()` tracks revocation. Use `tip(reader, subject)`
+  to select an already recorded serve for that recipient and exact
+  subject. An evidence request must never create a serve.
+- Check the whole subject and every receipt ID in the synchronous
+  `allow(reader, subject, id)`. The null ID means the whole subject.
+  A hidden ancestor prevents export. An absent ancestor leaves a
+  visible gap. The sender requires an explicit disclosure decision
+  even for records the reader can view locally.
+- Set the receiving source's `receipts` to
+  `replicaReceipts({ origin, dispatch, actor, policy, current, signal })`.
+  The trusted channel supplies authentication in `dispatch(request)`,
+  honors the abort signal and rejects redirects. Pin the sender and
+  origin independently. Use a separate receiver policy and synchronous
+  `current(subject)` check. The receiver verifies the full response
+  before returning the signed packets to the private store.
+
+The two-instance test sends app bytes and signed records through the
+loopback HTTPS listener. It checks a disabled endpoint and withdrawn
+access, then reopens the receiver's R2 store before auditing all four
+operations. It uses a temporary channel for this test. Physical device
+transport and production trust provisioning still need verification.
 
 ## Compare an approved replay across transports
 
