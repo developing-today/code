@@ -85,6 +85,28 @@
   flex: 1 1 14rem;
   margin: 0;
 }
+[data-account-ui] section[aria-label="Storage usage"] dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 0.8rem;
+}
+[data-account-ui] section[aria-label="Storage usage"] dl > div {
+  background: var(--tint);
+  padding: 0.85rem;
+  border-radius: var(--corner);
+}
+[data-account-ui] section[aria-label="Storage usage"] dt {
+  font-weight: 650;
+}
+[data-account-ui] section[aria-label="Storage usage"] dd {
+  margin: 0.3rem 0 0;
+}
+[data-account-ui] section[aria-label="Storage usage"] button {
+  display: inline-block;
+  margin: 0.25rem 0.4rem 0.25rem 0;
+  max-width: 100%;
+  white-space: normal;
+}
 [data-account-ui] .review-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);

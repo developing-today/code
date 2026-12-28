@@ -1,6 +1,7 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
 import { caseReview } from "./account-case-review.mjs";
 import { showOutbox } from "./account-notice-outbox.mjs";
 import { showCounters } from "./account-counter-review.mjs";
@@ -616,8 +617,10 @@ export function mountAccountReview(root, { app, host, signal }) {
   }
 
   const heading = element("h1", "Notifications");
+  let storage;
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(host.storage === true ? [["storage", "Storage"]] : []),
     ...(host.administration === true ? [
       ...(host.peerNotices === true ? [["peers", "Peer notices"]] : []),
       ["priority", "Priority review"], ["outbox", "Notice outbox"], ["operator", "Counter review"], ["admin", "Administration"],
@@ -626,6 +629,8 @@ export function mountAccountReview(root, { app, host, signal }) {
   const navigation = new Map();
   let view = "inbox";
   async function display(name, decision = null) {
+    storage?.close();
+    storage = undefined;
     view = name;
     heading.textContent = views.get(name);
     for (const [key, control] of navigation) control.hidden = name === key;
@@ -633,7 +638,20 @@ export function mountAccountReview(root, { app, host, signal }) {
     list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
     if (followControls) followControls.hidden = name !== "inbox";
-    if (admin) await administration();
+    if (name === "storage") {
+      list.replaceChildren();
+      detail.replaceChildren();
+      if (host.storage !== true || !actor) throw Error("Storage unavailable");
+      // The service, never the host navigation flags, chooses the role.
+      storage = mountPrivateStorage(list, {
+        signal, expectedActor: actor,
+        current() {
+          live();
+          return view === "storage" && host.storage === true;
+        },
+      });
+      await storage.ready;
+    } else if (admin) await administration();
     else if (name === "inbox" || name === "priority") await refresh();
     else if (name === "peers") await showPeerNotices();
     else if (name === "outbox") await showOutbox({ list, detail, element, labelled, button, call, commit });

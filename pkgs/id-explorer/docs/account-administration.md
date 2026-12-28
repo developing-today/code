@@ -35,6 +35,26 @@ rules. It preserves the other strategy settings and uses the verified
 signed-record ladder. The resolver continues to enforce all privilege
 and eligibility checks.
 
+## Storage
+
+In either private account host, enable `host.storage` only when the
+same-origin `/private/storage` handler uses the authenticated catalog.
+The handler verifies the session, role and current operator. The panel
+compares that identity with the active review account before opening a
+report. The navigation flag never grants permission. Abort the host signal
+when changing identities or leaving the account surface.
+
+Publishers can read their own limits and select a group they publish for.
+Open the group before reading one of its namespaces. Every request checks
+current membership. **View account** returns to personal usage. Operators
+can review differences before signing an override or restoring defaults.
+A service restart requires opening a new view. Leaving storage closes the
+view and cancels pending requests.
+
+Run `node --experimental-transform-types test/storage-view-browser.mjs`
+with the private Fleet Chromium setup. This uses two isolated device
+accounts and signed allowances without changing a deployed policy.
+
 ## Verification
 
 Run `node --experimental-transform-types --test test/account-administration.test.mjs`
