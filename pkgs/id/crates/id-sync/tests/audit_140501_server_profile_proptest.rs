@@ -129,21 +129,19 @@ proptest! {
     /// rejects arbitrary trailing bytes.
     #[test]
     fn chunk_header_canonical_round_trip(
-        transfer_id in any::<u64>(),
+        stream_id in any::<u64>(),
         chunk_index in 0_u32..=100_u32,
         extra_chunks in 1_u32..=100_u32,
-        total_len in 1_u64..=1_000_000_u64,
-        total_blake3 in prop::array::uniform32(any::<u8>()),
-        chunk_blake3 in prop::array::uniform32(any::<u8>()),
+        total_bytes in 1_u64..=1_000_000_u64,
+        full_blake3 in prop::array::uniform32(any::<u8>()),
         trailing in prop::collection::vec(any::<u8>(), 1..=16),
     ) {
         let hdr = ChunkHeader {
-            transfer_id,
+            stream_id,
             chunk_index,
             total_chunks: chunk_index.saturating_add(extra_chunks),
-            total_len,
-            total_blake3,
-            chunk_blake3,
+            total_bytes,
+            full_blake3,
         };
         let encoded = hdr.encode_canonical().unwrap();
         let decoded = ChunkHeader::decode_canonical(&encoded).unwrap();
