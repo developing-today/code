@@ -198,3 +198,18 @@ export function orderedReads({
       structuredClone(result) : stop(denied);
   };
 }
+// Wire the same batch exchange to an explicit host-approved direct peer.
+// The guest never specifies a destination. Identity and visibility checks
+// still run in orderedReads and the peer's own resolver.
+export function orderedHttp({ id, endpoint, forward = false, transport = fetch }) {
+  const url = new URL(endpoint);
+  check((url.protocol === "https:" || (url.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) &&
+    !url.username && !url.password && !url.hash && !url.search && token(id) &&
+    typeof forward === "boolean" && typeof transport === "function", "upstream");
+  return { id, forward, send: (batch, signal, path) => transport(url.href, {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/octet-stream" },
+    credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+    signal, body: JSON.stringify({ batch, path }),
+  }) };
+}
