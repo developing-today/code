@@ -5,6 +5,16 @@ import { storeCatalog } from "./store.mjs";
 import { hasAppAdmission, releaseNames, releaseQuery, resolveRelease } from "./named-release.mjs";
 import { NamespaceDelegates } from "./namespace-delegates.mjs";
 
+const sessions = new WeakMap();
+
+// Private host revalidation for mediated actions. No session hash or
+// browser credential crosses the release channel.
+export async function releaseReader(service, appRelease) {
+  const read = sessions.get(service);
+  requireLive(read);
+  return read(appRelease);
+}
+
 function requireLive(value) {
   if (!value) throw Error("release-unavailable");
 }
@@ -36,6 +46,7 @@ function connect(port, request, {
   const lifetime = new AbortController();
   const live = lifetime.signal;
   let account, release, signed, proofId, timer, busy = false, channel, serial = 0;
+  let ready = false;
   let remaining = 64 << 20;
   function close(reason = "disconnected") {
     if (live.aborted) return;
@@ -175,6 +186,7 @@ function connect(port, request, {
       }
       requireLive(!live.aborted && authorized() && release.current());
       port.postMessage({ channel, seq, value });
+      ready = true;
       arm();
     } catch { close("revoked"); }
     finally { busy = false; }
@@ -194,5 +206,17 @@ function connect(port, request, {
   }
   if (signal?.aborted || live.aborted) close();
   else port.start();
-  return Object.freeze({ signal: live, disconnect: off });
+  const service = Object.freeze({ signal: live, disconnect: off });
+  if (bound) sessions.set(service, async expected => {
+    requireLive(ready && release && !live.aborted && appRelease === expected);
+    try {
+      await refresh();
+      requireLive(permitted() && release.current());
+      return account.id;
+    } catch {
+      close("revoked");
+      throw Error("release-unavailable");
+    }
+  });
+  return service;
 }
