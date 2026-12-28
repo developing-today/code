@@ -103,7 +103,7 @@ proptest! {
         )
         .unwrap();
 
-        prop_assert_eq!(agr_a.active_specializations, vec!["spec-a", "spec-z"]);
+        prop_assert_eq!(agr_a.active_specializations.clone(), vec!["spec-a", "spec-z"]);
         prop_assert_eq!(agr_a.agreement_hash, agr_b.agreement_hash);
         prop_assert_eq!(agr_a.agreement_hash_hex().len(), 64);
         prop_assert!(agr_a.verify_integrity().is_ok());

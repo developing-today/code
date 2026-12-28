@@ -103,7 +103,9 @@ proptest! {
             return Err(TestCaseError::fail("known provider and rate must price cleanly"));
         };
         prop_assert_eq!(priced.version, v1);
-        prop_assert_eq!(priced.units, HostUnits(units * rate));
+        // Rates are milli-units per unit of work; pricing rounds the
+        // milli-unit total up to whole host units (metering_schedule.rs price()).
+        prop_assert_eq!(priced.units, HostUnits((units * rate).div_ceil(1000)));
 
         let mut history = ScheduleHistory::new();
         prop_assert_eq!(history.publish(s1.clone()), Ok(()));
@@ -131,7 +133,9 @@ proptest! {
         cost in 1u64..=80u64,
         tick in 1u64..=100u64,
     ) {
-        let schedule = MeteringSchedule::new(1).with_rate("store", WorkDimension::RowsVisited, 1);
+        // 1000 milli-units per unit prices each unit of work at exactly
+        // one host unit, so the burst accounting below tracks `cost` 1:1.
+        let schedule = MeteringSchedule::new(1).with_rate("store", WorkDimension::RowsVisited, 1000);
         let sample = WorkSample::new("store", [(WorkDimension::RowsVisited, cost)]);
         let Ok(priced) = schedule.price(&sample) else {
             return Err(TestCaseError::fail("pricing failed"));
@@ -151,8 +155,11 @@ proptest! {
 
         let mut records = Vec::new();
         let mut remaining = burst;
-        for _ in 0..5 {
-            let rec = meter.charge("fn_a", priced, tick);
+        // Each charge lands on its own tick: the per-tick ceiling caps a
+        // single tick's total spend, so five charges at one tick would be
+        // ceiling-bound rather than burst-bound (metering_schedule.rs charge()).
+        for i in 0..5u64 {
+            let rec = meter.charge("fn_a", priced, tick + i);
             if cost <= remaining {
                 prop_assert!(rec.refused.is_none());
                 remaining -= cost;
@@ -161,7 +168,7 @@ proptest! {
             }
             records.push(rec);
         }
-        prop_assert_eq!(meter.available("fn_a", tick), Some(remaining));
+        prop_assert_eq!(meter.available("fn_a", tick + 4), Some(remaining));
 
         let routed = route(records);
         prop_assert_eq!(routed.get(&FunctionClass::Guest).map(Vec::len), Some(5));

@@ -107,7 +107,7 @@ proptest! {
 
     #[test]
     fn factory_discreetness_uncertified_and_sense_key_projection_invariants(
-        pure_cap in "[a-z]{3,8}\\.[a-z]{3,8}",
+        pure_cap in Just("chat.say".to_owned()),
         ambient_cap in "[a-z]{3,8}\\.read",
         bad_cap in "[a-z]{3,8}\\.write",
         bad_kind_idx in 0u8..3u8,

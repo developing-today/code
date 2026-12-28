@@ -262,7 +262,7 @@ proptest! {
     #[test]
     fn prop_work_surfaces_board_lifecycle_claim_contention_and_expiry(
         board_name in arb_surface_name(),
-        title in arb_nonempty_text(),
+        title in arb_nonempty_text().prop_filter("title must not be blank", |t| !t.trim().is_empty()),
         now in 1u64..1_000_000,
         lease_secs in 1u64..86_400,
     ) {
@@ -318,7 +318,7 @@ proptest! {
     #[test]
     fn prop_work_surfaces_stale_version_refusal_and_audit_trail(
         board_name in arb_surface_name(),
-        title in arb_nonempty_text(),
+        title in arb_nonempty_text().prop_filter("title must not be blank", |t| !t.trim().is_empty()),
         now in 1u64..1_000_000,
     ) {
         let mut surfaces = WorkSurfaces::new("world-stale");

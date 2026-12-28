@@ -311,7 +311,7 @@ proptest! {
         if let ApprovalDecision::RequireExplicitConsent { triggers, .. } = widen_decision {
             prop_assert!(triggers.contains(&ConsentTrigger::CapabilityAdded {
                 cap: String::from("http.fetch"),
-            }));
+            }), "expected CapabilityAdded trigger for http.fetch");
         } else {
             return Err(TestCaseError::fail("expected RequireExplicitConsent on widening"));
         }
@@ -322,7 +322,7 @@ proptest! {
         let bad_decision = evaluate_approval_policy(&base, &tampered, None, None, None, &policy);
         prop_assert!(!bad_decision.is_auto_approved());
         if let ApprovalDecision::RequireExplicitConsent { triggers, .. } = bad_decision {
-            prop_assert!(triggers.contains(&ConsentTrigger::IntegrityInvalid { side: "candidate" }));
+            prop_assert!(triggers.contains(&ConsentTrigger::IntegrityInvalid { side: "candidate" }), "expected IntegrityInvalid trigger for candidate");
         } else {
             return Err(TestCaseError::fail("expected RequireExplicitConsent on tampered candidate"));
         }
