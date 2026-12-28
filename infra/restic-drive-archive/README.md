@@ -56,3 +56,34 @@ bytes transferred, or authorize discarding anything on inventory drift.
    manifest for any final delta, and confirm new backups cover the handoff.
    Keep source data if any selected scope is unverified. Separately prove
    seat identity before redirecting a live writer or bootstrap.
+
+## Protected profile rehearsal follow-up
+
+No production rehearsal workflow is installed: the dedicated GitHub environment
+`hatch-home-archive-rehearsal` and protected leaf grants have not been verified.
+A workflow reference alone can auto-create an unprotected environment. The
+[repository owner must precreate and protect it](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments):
+require an independent reviewer, prevent self-review and admin bypass, and
+select exactly the `main` branch, not a tag. Check environment/branch-policy
+GET metadata with `check_profile_gate.py`, and inspect bypass and grants
+separately. Do not enable the job using repo-level or long-lived R2 secrets.
+
+After those checks, wire a reviewed workflow on protected main with manual
+dispatch only, contents read only, an ordinary GitHub-hosted Linux runner,
+a single non-canceling archive writer group, short deadline, and no artifacts,
+cache uploads, or paid fallback. The copy child receives only the temporary
+prefix-scoped R2 read session (including session token), the private
+passwords, and a reviewed leaf grant for the already-initialized pinned Drive
+archive. Rclone root-folder parameters are path constraints, not auth
+boundaries. No initialization, R2 mutation, retention, or seat bootstrap.
+Confirm budgets and sufficiently long remaining lease lifetime before copying.
+
+Seal exactly one or two approved full snapshot IDs in a private profile
+manifest. The profile may resume only these IDs and must stop if the archive
+contains any others. Capture fresh configs/catalogs before and after, attempt
+only a nonempty backlog, and re-enter using fresh Drive readback so the retry
+is a zero-write no-op or copies only outstanding IDs. Measure actual elapsed
+time and bytes if observable; don't extrapolate total costs from packed
+additions. Verify a representative scratch restore before larger batches.
+The synthetic Fleet test exercises two small generated repositories only;
+it is not a production permission, archive restore, or spend proof.
