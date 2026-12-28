@@ -21,8 +21,7 @@ fn any_numeric_value() -> impl Strategy<Value = NumericValue> {
             NumericValue::decimal(&BigInt::from_i64(c), &BigInt::from_i64(e))
         }),
         (any::<bool>(), any::<u64>(), -1000i64..=1000i64).prop_map(|(neg, sig, exp)| {
-            NumericValue::binary_float(neg, &BigInt::from_u64(sig), &BigInt::from_i64(exp))
-                .unwrap()
+            NumericValue::binary_float(neg, &BigInt::from_u64(sig), &BigInt::from_i64(exp)).unwrap()
         }),
     ]
 }

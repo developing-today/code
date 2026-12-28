@@ -76,9 +76,8 @@ fn sign_inline_entry(
     epoch: u64,
     label: &str,
 ) -> OpenedJournalEntry {
-    let payload = JournalPayload::InlineCbor(
-        encode_canonical(&Value::Text(label.to_owned())).unwrap(),
-    );
+    let payload =
+        JournalPayload::InlineCbor(encode_canonical(&Value::Text(label.to_owned())).unwrap());
     JournalEntry {
         journal_id: genesis.id,
         seq,
@@ -175,8 +174,20 @@ fn fork_reconcile_is_idempotent_fences_equivocator_and_survives_reopen() {
     // Inspection is read-only and must not mutate fences or resolutions.
     let insp = store.maintenance().inspect_fork(&genesis.id).unwrap();
     assert_eq!(insp.report.common_ancestor_seq, 2);
-    assert!(store.maintenance().list_writer_fences(&genesis.id).unwrap().is_empty());
-    assert!(store.maintenance().list_fork_resolutions(&genesis.id).unwrap().is_empty());
+    assert!(
+        store
+            .maintenance()
+            .list_writer_fences(&genesis.id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .maintenance()
+            .list_fork_resolutions(&genesis.id)
+            .unwrap()
+            .is_empty()
+    );
 
     let (res, pol) = sign_resolution(
         &genesis,
@@ -368,6 +379,18 @@ fn reintegration_entries_require_replacement_writer_set_and_unfenced_signer() {
     ));
 
     // Failed reconciliations must leave zero committed resolutions or fences.
-    assert!(store.maintenance().list_fork_resolutions(&genesis.id).unwrap().is_empty());
-    assert!(store.maintenance().list_writer_fences(&genesis.id).unwrap().is_empty());
+    assert!(
+        store
+            .maintenance()
+            .list_fork_resolutions(&genesis.id)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .maintenance()
+            .list_writer_fences(&genesis.id)
+            .unwrap()
+            .is_empty()
+    );
 }

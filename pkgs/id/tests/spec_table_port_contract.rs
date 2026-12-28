@@ -31,11 +31,23 @@ fn port_constants_kinds_classifications_and_error_codes_table() {
 
     let cap_rows: &[(CapabilityId, &str, &str)] = &[
         (CapabilityId::ORDERED_STREAM, "stream.ordered", "stream"),
-        (CapabilityId::IDEMPOTENT_APPEND, "stream.idempotent-append", "stream"),
-        (CapabilityId::ATOMIC_OUTBOX, "commit.atomic-outbox", "commit"),
+        (
+            CapabilityId::IDEMPOTENT_APPEND,
+            "stream.idempotent-append",
+            "stream",
+        ),
+        (
+            CapabilityId::ATOMIC_OUTBOX,
+            "commit.atomic-outbox",
+            "commit",
+        ),
         (CapabilityId::RANGE_READ, "blob.range-read", "blob"),
         (CapabilityId::SCAN, "store.scan", "store"),
-        (CapabilityId::SIGNED_RECEIPTS, "transport.signed-receipts", "transport"),
+        (
+            CapabilityId::SIGNED_RECEIPTS,
+            "transport.signed-receipts",
+            "transport",
+        ),
         (CapabilityId("custom"), "custom", "custom"),
     ];
     for &(cap, exp_str, exp_family) in cap_rows {

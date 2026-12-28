@@ -142,7 +142,12 @@ fn predicate_query(graph: [u8; 32], pred: &str) -> Query {
     }
 }
 
-fn valid_register_frame(graph: [u8; 32], pred: &str, cap_proof: &[u8], page_rows: u32) -> ClientFrame {
+fn valid_register_frame(
+    graph: [u8; 32],
+    pred: &str,
+    cap_proof: &[u8],
+    page_rows: u32,
+) -> ClientFrame {
     let qir = SubQuerySpec::new(predicate_query(graph, pred))
         .encode()
         .unwrap();

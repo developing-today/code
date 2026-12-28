@@ -79,7 +79,16 @@ fn offline_cbor_roundtrip_preserves_snapshot_id_head_and_view() {
     let key = signing_key(11);
     let subj = subject(b"subject-roundtrip");
     let view0 = sample_view(&[("title", "Genesis"), ("status", "draft")]);
-    let snap0 = build_signed_snapshot(subj, NAMESPACE_A, TENANT_A, 0, None, 1_700_000_000_000, &view0, &key);
+    let snap0 = build_signed_snapshot(
+        subj,
+        NAMESPACE_A,
+        TENANT_A,
+        0,
+        None,
+        1_700_000_000_000,
+        &view0,
+        &key,
+    );
     let head0 = SidecarHeadV1::genesis(&snap0, &key).expect("genesis head");
 
     let snap_bytes = snap0.canonical_bytes().expect("encode envelope");
@@ -196,8 +205,16 @@ fn genesis_and_advance_reject_generation_skips_rewinds_and_forged_parents() {
 
     // Genesis with a parent rejected.
     let fake_parent = bad_gen0.snapshot_id().expect("fake parent id");
-    let bad_parent0 =
-        build_signed_snapshot(subj, NAMESPACE_A, TENANT_A, 0, Some(fake_parent), 100, &view, &key);
+    let bad_parent0 = build_signed_snapshot(
+        subj,
+        NAMESPACE_A,
+        TENANT_A,
+        0,
+        Some(fake_parent),
+        100,
+        &view,
+        &key,
+    );
     assert_eq!(
         SidecarHeadV1::genesis(&bad_parent0, &key),
         Err(SidecarError::ParentMismatch)
@@ -238,24 +255,48 @@ fn advance_rejects_cross_subject_cross_namespace_and_cross_tenant_splices() {
     let head0 = SidecarHeadV1::genesis(&snap0, &key).expect("genesis");
     let id0 = snap0.snapshot_id().expect("id0");
 
-    let wrong_subject =
-        build_signed_snapshot(subj_b, NAMESPACE_A, TENANT_A, 1, Some(id0), 200, &view, &key);
+    let wrong_subject = build_signed_snapshot(
+        subj_b,
+        NAMESPACE_A,
+        TENANT_A,
+        1,
+        Some(id0),
+        200,
+        &view,
+        &key,
+    );
     let err_subj = head0
         .advance(&snap0, &wrong_subject, &key)
         .expect_err("cross-subject splice rejected");
     assert_eq!(err_subj, SidecarError::SubjectMismatch);
     assert_eq!(err_subj.class(), "subject_mismatch");
 
-    let wrong_ns =
-        build_signed_snapshot(subj_a, NAMESPACE_B, TENANT_A, 1, Some(id0), 200, &view, &key);
+    let wrong_ns = build_signed_snapshot(
+        subj_a,
+        NAMESPACE_B,
+        TENANT_A,
+        1,
+        Some(id0),
+        200,
+        &view,
+        &key,
+    );
     let err_ns = head0
         .advance(&snap0, &wrong_ns, &key)
         .expect_err("cross-namespace splice rejected");
     assert_eq!(err_ns, SidecarError::ScopeMismatch);
     assert_eq!(err_ns.class(), "scope_mismatch");
 
-    let wrong_tenant =
-        build_signed_snapshot(subj_a, NAMESPACE_A, TENANT_B, 1, Some(id0), 200, &view, &key);
+    let wrong_tenant = build_signed_snapshot(
+        subj_a,
+        NAMESPACE_A,
+        TENANT_B,
+        1,
+        Some(id0),
+        200,
+        &view,
+        &key,
+    );
     let err_tenant = head0
         .advance(&snap0, &wrong_tenant, &key)
         .expect_err("cross-tenant splice rejected");
@@ -290,7 +331,10 @@ fn tampered_payload_length_digest_signature_and_head_fail_closed() {
     // 3. Detached signature bit flip -> BadSignature
     let mut sig_tampered = snap.clone();
     sig_tampered.signature[0] ^= 0x01;
-    assert_eq!(sig_tampered.verify(&dispatch), Err(SidecarError::BadSignature));
+    assert_eq!(
+        sig_tampered.verify(&dispatch),
+        Err(SidecarError::BadSignature)
+    );
 
     // 4. Body domain_context mutation after signing -> BadSignature
     let mut domain_tampered = snap.clone();
@@ -359,7 +403,8 @@ fn strict_cbor_rejects_unknown_critical_fields_bad_versions_and_non_map_views() 
     );
 
     // Distinct created_at values yield distinct digest-derived filenames (never timestamp-named).
-    let snap_later = build_signed_snapshot(subj, NAMESPACE_A, TENANT_A, 0, None, 999_999, &view, &key);
+    let snap_later =
+        build_signed_snapshot(subj, NAMESPACE_A, TENANT_A, 0, None, 999_999, &view, &key);
     let name_a = snapshot_file_name(&snap.snapshot_id().expect("id a"));
     let name_b = snapshot_file_name(&snap_later.snapshot_id().expect("id b"));
     assert_ne!(name_a, name_b);

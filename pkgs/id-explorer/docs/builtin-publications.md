@@ -146,6 +146,10 @@ classification and review.
 The inventory includes the registry manifest `app.toml`, the first-party Roc
 headers, capitalized package modules, web recipe, shared helpers, linked host,
 its Zig sources and the generated gallery inputs where applicable.
+For packaged apps it also binds `examples/roc-web-wasm/build-apps.sh`
+to the entry. This driver controls the Roc cache for each build attempt.
+Use it when reproducing a catalog build. The Notes Wall tutorial runs
+its own recipe outside that driver.
 It includes sibling modules conservatively. Review their visibility too.
 The reader rejects unknown package paths, missing exposed modules, symlinks
 and cyclic package references. It never executes these files. Independent

@@ -51,7 +51,10 @@ impl HtmlAppDriver for SuperRocDriver {
 fn multi_app_registry_maintains_sorted_ids_and_idempotent_reregistration() {
     let state = HtmlPlatformState::new();
     state.register("super-web", Arc::new(SuperRocDriver::new("Web", 1)));
-    state.register("android-bridge", Arc::new(SuperRocDriver::new("Android", 2)));
+    state.register(
+        "android-bridge",
+        Arc::new(SuperRocDriver::new("Android", 2)),
+    );
     state.register("cli-mirror", Arc::new(SuperRocDriver::new("CLI", 3)));
 
     assert_eq!(state.len(), 3);

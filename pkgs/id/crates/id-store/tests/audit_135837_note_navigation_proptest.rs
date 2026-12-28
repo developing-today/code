@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use id_core::graph::navigation::{
-    Bounds, NodeId, NodeKind, Request, threads_for_object,
-};
+use id_core::graph::navigation::{Bounds, NodeId, NodeKind, Request, threads_for_object};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::waiting::AuthorKey;
 use id_store::documents::DocumentRef;

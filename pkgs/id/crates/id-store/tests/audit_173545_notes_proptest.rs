@@ -35,10 +35,8 @@ fn principal_strategy() -> impl Strategy<Value = NotePrincipal> {
 }
 
 fn grant_strategy() -> impl Strategy<Value = NoteGrant> {
-    (principal_strategy(), role_strategy()).prop_map(|(principal, role)| NoteGrant {
-        principal,
-        role,
-    })
+    (principal_strategy(), role_strategy())
+        .prop_map(|(principal, role)| NoteGrant { principal, role })
 }
 
 fn scoped_access_strategy() -> impl Strategy<Value = NoteAccess> {
@@ -63,7 +61,10 @@ fn note_kind_constants_and_classifier_are_consistent() {
     assert!(is_note_kind(SET_ACCESS_KIND));
     assert!(!is_note_kind("note.delete"));
     assert!(!is_note_kind("document.put"));
-    assert_eq!(NoteAccess::Public.restrictive_merge(&NoteAccess::Public), NoteAccess::Public);
+    assert_eq!(
+        NoteAccess::Public.restrictive_merge(&NoteAccess::Public),
+        NoteAccess::Public
+    );
 }
 
 proptest! {

@@ -23,9 +23,7 @@
 
 use std::collections::BTreeMap;
 
-use id_core::json_unique::{
-    from_slice_without_duplicate_keys, parse_json_without_duplicate_keys,
-};
+use id_core::json_unique::{from_slice_without_duplicate_keys, parse_json_without_duplicate_keys};
 
 #[test]
 fn json_unique_valid_documents_table() {
@@ -97,10 +95,9 @@ fn json_unique_from_slice_typed_and_utf8_table() {
     assert_eq!(parsed.get("alpha"), Some(&1));
     assert_eq!(parsed.get("beta"), Some(&-2));
 
-    let dup_err = from_slice_without_duplicate_keys::<BTreeMap<String, i64>>(
-        br#"{"alpha":1,"alpha":2}"#,
-    )
-    .expect_err("duplicate key must fail typed slice decode");
+    let dup_err =
+        from_slice_without_duplicate_keys::<BTreeMap<String, i64>>(br#"{"alpha":1,"alpha":2}"#)
+            .expect_err("duplicate key must fail typed slice decode");
     assert!(dup_err.to_string().contains("alpha"));
 
     assert!(
