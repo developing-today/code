@@ -27,7 +27,9 @@ export function privateMarket({ env, market, listings, accounts, origin, walletF
       if (pages.size >= 128) pages.delete(pages.keys().next().value);
       pages.set(next, { session, after: result.next });
     }
-    return { listings: result.listings, next };
+    // This checkout issues entitlements. A currency listing requires
+    // the paired exchange service and signatures over both legs.
+    return { listings: result.listings.filter(item => item.record.purpose !== "currency"), next };
   }
 
   async function review(id, buyer) {
