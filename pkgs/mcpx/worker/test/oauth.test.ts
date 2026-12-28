@@ -179,6 +179,7 @@ describe("OAuth discovery", () => {
         "fleet:pr:write",
         "fleet:pr:merge",
         "launchpad:catalog:read",
+        "id:nav:read",
       ]);
     }
   });
