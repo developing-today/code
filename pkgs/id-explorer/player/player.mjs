@@ -49,7 +49,7 @@ import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
-import { canDeliverGraph, validGraphRequest } from "./graph-read.mjs";
+import { canDeliverGraph, localGraphFields, resolveGraphRead, validGraphRequest, verifyLocalGraph } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -511,6 +511,7 @@ function activeRunConsent() {
 async function persistLocalRun(finalized = false) {
   if (!runStore || !runSession || pair?.live) return;
   const bundle = runSession.exportBundle();
+  const graphFields = localGraphFields(runSession);
   const runId = bundle.header.runId;
   await trackLocalWrite(runId, async () => {
     const READ_FAILED = Symbol("read-failed");
@@ -540,6 +541,7 @@ async function persistLocalRun(finalized = false) {
       header: bundle.header,
       frames: bundle.frames,
       summary: bundle.summary,
+      ...graphFields,
     };
     if (verifyDone) record.verifyDone = true;
     if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
@@ -917,6 +919,7 @@ function archiveDetachedSession(prevSession, reason) {
     try { prevSession.end({ reason, seat: player }); } catch {}
   }
   const bundle = prevSession.exportBundle();
+  const graphFields = localGraphFields(prevSession);
   const prevAcked = runAckedSeq;
   const prevStarted = runStartedRemote;
   if (runStore && bundle.frames.length) {
@@ -949,6 +952,7 @@ function archiveDetachedSession(prevSession, reason) {
         header: bundle.header,
         frames: bundle.frames,
         summary: bundle.summary,
+        ...graphFields,
       };
       if (verifyDone) record.verifyDone = true;
       if (verifyAttempts > 0 || prev?.verifyAttempts !== undefined) record.verifyAttempts = verifyAttempts;
@@ -2165,13 +2169,13 @@ function schedule(id,at) {
 // The hashing module loads only for an app that reads the graph.
 let graphReader;
 const graphAnswers = [];
-function askGraph(args) {
+function askGraph(args, onBinding) {
   // The installed player has an APK-only HTTPS origin. Do not try a
   // hosted graph endpoint when its local adapter or a dependency is absent.
   graphReader ??= location.origin === "https://appassets.androidplatform.net"
     ? import(new URL("../graph/android-ordered.mjs", location.href).href).then(m => m.androidGraphReader())
     : import("../graph/browser-ordered.mjs").then(m => m.browserGraphReader({ offline: Boolean(edition) }));
-  return graphReader.then(read => read(args));
+  return graphReader.then(read => read(args, onBinding));
 }
 // Hand each request to the graph and carry on. The recorder keeps the exact
 // answer with the run, so replaying or checking it needs no graph at all.
@@ -2183,8 +2187,10 @@ function readGraph() {
     Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) && left-- > 0);
   for (const call of calls) {
     const { args } = call.request;
-    void (validGraphRequest(args) ? askGraph(args) : Promise.reject({ code: "bad_args" })).then(
-      value => ({ value }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
+    let binding;
+    const ask = validGraphRequest(args) ? askGraph(args, row => { binding = row; }) : Promise.reject({ code: "bad_args" });
+    void ask.then(
+      value => ({ value, binding }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
     ).then(answer => {
       graphAnswers.push({ session, call, ...answer });
       deliverGraph();
@@ -2194,7 +2200,7 @@ function readGraph() {
 function deliverGraph() {
   // Hold answers while a replay or an older save is on screen.
   if (replayActive || restoring) return;
-  for (const { session, call, value, error } of graphAnswers.splice(0)) {
+  for (const { session, call, value, binding, error } of graphAnswers.splice(0)) {
     // The app may have restarted or withdrawn its request since it asked.
     if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
     if (!canDeliverGraph(meta.permissions, call.request, app.wants().requests,
@@ -2203,7 +2209,7 @@ function deliverGraph() {
       const before = suppressAppHook;
       suppressAppHook = true;
       try {
-        if (value) call.resolve(value);
+        if (value) resolveGraphRead(session, call, value, binding, liveSessionApi);
         else call.reject({ error });
       } finally {
         suppressAppHook = before;
@@ -4018,6 +4024,7 @@ async function start() {
     hosted: isRunHosted(),
     canSync: () => isRunHosted() && Boolean(verifiedRunSyncOwner()),
     getActiveBundle: () => runSession?.exportBundle() ?? null,
+    checkLocalRecord: record => verifyLocalGraph(record, liveSessionApi),
     getCreateGuest: (header) => (currentWasmBytes && header?.appId === id ? (s) => WebWasmApp.instantiate(currentWasmBytes, s) : null),
     getWasmBytes: (header) => header?.appId === id ? currentWasmBytes : null,
     getExpectedBuildSha256: (header) => (header?.appId === id ? currentBuildSha256 : null),
@@ -4071,6 +4078,7 @@ async function start() {
         if (appId!==id || !owner || owner!==current()) return false;
         const record=await runStore.getRun(runId);
         if (owner!==current() || !cabinetHistoryRow(record,id,owner)?.replayable) return false;
+        verifyLocalGraph(record, liveSessionApi);
         replayPanel.details.open=true;
         await replayPanel.openBundle({format:"id.run/v1",header:record.header,frames:record.frames,summary:record.summary});
         return replayPanel.isReplaying();

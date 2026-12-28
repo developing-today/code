@@ -31,6 +31,26 @@ export function validGraphRequest(args) {
     (args.version === undefined || (typeof args.version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(args.version)));
 }
 
+// The scalar reader and the batch host keep the same bounded projection.
+// Historical offline entries may lack a sequence or a registry claim.
+export function graphBinding(binding, requestedVersion) {
+  const { target, version = null, via, seq, created, namespaceId, claimId } = binding;
+  const id = x => typeof x === "string" && REF.test(x);
+  if (!id(target) || !["newest", "version", "kept"].includes(via) ||
+      !(version === null || typeof version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(version)) ||
+      ![seq, created].every(n => n === undefined || Number.isSafeInteger(n) && n >= 0) ||
+      ![namespaceId, claimId].every(x => x === undefined || id(x))) return null;
+  if (requestedVersion !== undefined) {
+    const rank = s => (s + ".0.0").split(".").slice(0, 3).map(Number).join(".");
+    if (via === "newest" || version === null || rank(version) !== rank(requestedVersion)) return null;
+  } else if (via === "version") return null;
+  const row = { target, version, via };
+  for (const [k, v] of Object.entries({ seq, created, namespaceId, claimId })) {
+    if (v !== undefined) row[k] = v;
+  }
+  return row;
+}
+
 /** Anonymous public objects only. Never use this shared store for account or private reads. */
 export function browserObjects(idb = globalThis.indexedDB) {
   let opening;
@@ -313,8 +333,8 @@ export function createGraphReader({ digest, descriptor, objects, upstreams, time
           return null;
         }
         if (!found) continue;
-        if (typeof found.target !== "string" || !REF.test(found.target)) throw refusal("bad_content", "Invalid graph name.");
-        const binding = { target: found.target, version: found.version ?? null, via: version === undefined ? "newest" : "version" };
+        const binding = graphBinding({ ...found, via: version === undefined ? "newest" : "version" }, version);
+        if (!binding) throw refusal("bad_content", "Invalid graph name.");
         await keep(key, { binding });
         return binding;
       } catch (error) {
@@ -327,12 +347,15 @@ export function createGraphReader({ digest, descriptor, objects, upstreams, time
     // Without a connection, keep using what this name last meant here. The
     // answer says so, because the name may have moved since.
     const last = away && staleAllowed ? (await kept(key))?.binding : null;
-    if (last && REF.test(last.target)) return { ...last, via: "kept" };
+    if (last) {
+      const binding = graphBinding({ ...last, via: "kept" }, version);
+      if (binding) return binding;
+    }
     throw problem ?? refusal("unavailable", "No upstream could resolve this name.");
   }
 
   /** Answer one validated request. Rejects with a stable `code`. */
-  return async function read(args) {
+  return async function read(args, onBinding) {
     if (!validGraphRequest(args)) throw refusal("bad_args", "Ask for one exact hash, or a name and version.");
     const { name, version, ref: requested } = args;
     const label = requested ? null : await join(JSON.stringify([name, version]), () => resolve(name, version));
@@ -344,10 +367,14 @@ export function createGraphReader({ digest, descriptor, objects, upstreams, time
       if (label && error.code === "not_found") throw refusal("unavailable", "The named object is unavailable.");
       throw error;
     });
-    return {
+    const answer = {
       ref, size: bytes.length, ...encode(bytes),
       ...(label ? { name, version: label.version, via: label.via } : {}),
     };
+    // Give each host call its own copy, even for joined downloads. No
+    // resolver metadata extends the guest ABI or the host event byte cap.
+    if (label && typeof onBinding === "function") onBinding({ ...label });
+    return answer;
   };
 }
 
@@ -357,4 +384,55 @@ export function canDeliverGraph(permissions, request, pending, canonical) {
   if (!permissions?.includes("graph.get") || request.cap !== "graph.get") return false;
   const expected = canonical(request);
   return pending.some(r => r?.id === request.id && canonical(r) === expected);
+}
+
+// A binding belongs to the run that actually delivered the answer. Keep
+// it outside id.run/v1, whose events may be exported, ranked or uploaded.
+const journals = new WeakMap();
+
+function checksum(api, runId, request, frame, binding) {
+  return api.sha256HexSync(api.canonicalRunJson([runId, request, frame, binding]));
+}
+
+export function resolveGraphRead(session, call, value, binding, api) {
+  const frame = call.resolve(value);
+  if (!frame || !binding || session.truncated) return;
+  if (!journals.has(session)) journals.set(session, []);
+  journals.get(session).push({ completion: frame.seq, binding,
+    sha256: checksum(api, session.runId, call.request, frame, binding) });
+}
+
+// Snapshot with exportBundle(), before the local write joins its queue.
+// Truncated transcripts may have already dropped the issuing checkpoint.
+export function localGraphFields(session) {
+  const entries = journals.get(session);
+  return entries && !session.truncated ? { graphBindings: entries.slice() } : {};
+}
+
+// Check accidental corruption and mismatched runs without consulting a
+// resolver. This checksum cannot confer authority or ranking eligibility.
+export function verifyLocalGraph(record, api) {
+  const entries = record.graphBindings;
+  if (entries === undefined) return; // Older runs contain just the guest answer.
+  const invalid = () => { throw Error("The saved graph binding does not match this replay."); };
+  if (record.runId !== record.header.runId || !Array.isArray(entries) || !entries.length) invalid();
+  const pending = new Map();
+  let index = 0;
+  for (const frame of record.frames) {
+    const { effect, event } = frame.payload ?? {};
+    if (effect?.stream !== "graph.get") continue;
+    if (effect.op === "issue") {
+      pending.set(effect.id, effect.request);
+      continue;
+    }
+    const request = pending.get(effect.id);
+    pending.delete(effect.id);
+    if (effect.op !== "resolve" || !request?.args?.name) continue;
+    const row = entries[index++];
+    if (row?.completion !== frame.seq || !row.binding ||
+        row.sha256 !== checksum(api, record.runId, request, frame, row.binding) ||
+        event?.value?.name !== request.args.name || event.value.version !== row.binding.version ||
+        event.value.via !== row.binding.via) invalid();
+  }
+  if (index !== entries.length) invalid();
 }

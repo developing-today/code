@@ -1497,6 +1497,7 @@ export function mountReplayPanel({
   canSync = () => false,
   historyOwner = () => null,
   getActiveBundle = null,
+  checkLocalRecord = null,
   getCreateGuest = null,
   getWasmBytes = null,
   getExpectedBuildSha256 = null,
@@ -2308,6 +2309,7 @@ export function mountReplayPanel({
         return await inspectChoice(getActiveBundle());
       }
       if (choice.kind === "local" && choice.record) {
+        checkLocalRecord?.(choice.record);
         return await inspectChoice({
           format: choice.record.format || "id.run/v1",
           header: choice.record.header,

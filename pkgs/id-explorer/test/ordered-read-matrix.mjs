@@ -12,9 +12,9 @@ import { capacity, expectations, probe } from "./ordered-read-fixture.mjs";
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 
-async function harness(contents) {
+async function harness(contents, external = []) {
   const { outputFiles } = await build({ stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)),
-    contents }, bundle: true, format: "esm", platform: "browser", write: false });
+    contents }, external, bundle: true, format: "esm", platform: "browser", write: false });
   return outputFiles[0].text;
 }
 
@@ -208,8 +208,19 @@ test("IndexedDB adopts prior public entries once and rolls back interrupted evic
 test("the hosted player retires only a confirmed name miss, even after an offline reload", async t => {
   const js = await harness(`
     export { browserGraphReader } from "./graph/browser-ordered.mjs";
-    export { browserObjects } from "./player/graph-read.mjs";
-  `);
+    export { browserObjects, localGraphFields, resolveGraphRead, verifyLocalGraph } from "./player/graph-read.mjs";
+    export { createLocalRunStore } from "./player/replay-viewer.mjs";
+    export * as api from "../id/examples/roc-web-wasm/web/live-session.mjs";
+    export function guest(name) {
+      let data = null;
+      return {
+        reset() { data = null; }, update() {},
+        sendHostEvent(event) { data = event.value.data; },
+        wants: () => ({ requests: data ? [] : [{ id: "art", cap: "graph.get", args: { name } }] }),
+        snapshot: () => JSON.stringify({ data }), records: () => ({ data }),
+      };
+    }
+  `, ["./runtime.mjs", "./renderer.mjs", "./live-session.mjs"]);
   const { digest } = await import("../graph/pack.mjs");
   const bytes = new TextEncoder().encode("saved drawing"), ref = digest(bytes);
   const name = "u-" + "d".repeat(64) + "/drawing";
@@ -232,7 +243,7 @@ test("the hosted player retires only a confirmed name miss, even after an offlin
     if (mode === "offline") return route.abort();
     if (mode === "page") return route.fulfill({ status: 404, body: "Gateway page" });
     if (mode === "missing") return route.fulfill({ status: 404, json: { error: "Unknown graph name" } });
-    return route.fulfill({ json: { name, target: ref, version: "1.0", via: "newest" } });
+    return route.fulfill({ json: { name, target: ref, version: "1.0", via: "newest", seq: 37 } });
   });
   const ask = async offline => {
     await page.goto("https://host.test/");
@@ -251,6 +262,21 @@ test("the hosted player retires only a confirmed name miss, even after an offlin
   assert.deepEqual([lookups, downloads], [1, 1]);
   for (mode of ["offline", "page"]) assert.deepEqual(await ask(false), [kept, kept]);
   assert.deepEqual(await ask(true), [kept, kept]);
+  // Record a warm, disconnected answer in the profile store. Retire the
+  // anonymous name, reload and verify with only that run's saved frames.
+  const runId = await page.evaluate(async name => {
+    const { api, guest, browserGraphReader, localGraphFields, resolveGraphRead, createLocalRunStore } = await import("./run.mjs");
+    const run = new api.RunSession({ appId: "art", guest: guest(name), clock: () => 100 });
+    run.start();
+    const [call] = run.issueEffects(r => r.cap === "graph.get");
+    let binding;
+    const value = await browserGraphReader({ offline: true })(call.request.args, row => { binding = row; });
+    resolveGraphRead(run, call, value, binding, api);
+    run.end();
+    const record = { runId: run.runId, ...run.exportBundle(), ...localGraphFields(run) };
+    if (!(await createLocalRunStore().putRun(record)).stored) throw Error("run was not saved");
+    return run.runId;
+  }, name);
   mode = "missing";
   assert.deepEqual(await ask(false), ["not_found", "not_found"]);
   // The confirmed miss retires the binding. It is not a durable negative.
@@ -260,6 +286,16 @@ test("the hosted player retires only a confirmed name miss, even after an offlin
     const { browserGraphReader } = await import("./run.mjs");
     return (await browserGraphReader({ offline: true })({ ref })).data;
   }, ref), "saved drawing");
+  assert.deepEqual(await page.evaluate(async ({ runId, name }) => {
+    const { api, guest, verifyLocalGraph, createLocalRunStore } = await import("./run.mjs");
+    const saved = await createLocalRunStore().getRun(runId);
+    verifyLocalGraph(saved, api);
+    const { header, frames, summary } = saved;
+    const replay = await api.verifyRunTranscript({ format: "id.run/v1", header, frames, summary },
+      { createGuest: () => guest(name), requireEffects: true, yieldAsync: false, yieldStride: 1 });
+    return [replay.ok, saved.graphBindings[0].binding];
+  }, { runId, name }), [true, { target: ref, version: "1.0", via: "kept", seq: 37 }]);
+  assert.deepEqual([lookups, downloads], [4, 1]);
   // Upgrade an older origin without discarding its existing offline copy.
   await page.evaluate(async ({ name, ref }) => {
     const { browserObjects } = await import("./run.mjs");

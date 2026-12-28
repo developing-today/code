@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
-import { canDeliverGraph, createGraphReader, httpUpstream, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
-import { canonicalRunJson, exportRunJson, reimportRunBundle, RunSession, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { createLocalRunStore } from "../player/replay-viewer.mjs";
+import { canDeliverGraph, createGraphReader, httpUpstream, localGraphFields, MAX_ANSWER,
+  resolveGraphRead, validGraphRequest, verifyLocalGraph } from "../player/graph-read.mjs";
+import { canonicalRunJson, exportRunJson, reimportRunBundle, RunSession, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 
 const utf8 = new TextEncoder();
 const bytes = utf8.encode("a small red hat"), ref = digest(bytes);
@@ -143,6 +145,77 @@ test("a recorded run replays the graph answer without asking the graph", async t
   const checked = await verifyRunTranscript(bundle, { createGuest: guest, requireEffects: true, yieldAsync: false, yieldStride: 1 });
   assert.equal(checked.ok, true, JSON.stringify(checked));
   assert.equal(online.calls.length, asked);
+});
+
+test("same bytes, version and name retain each delivered binding only in the owner's local run", async t => {
+  const api = { canonicalRunJson, sha256HexSync };
+  const objects = memory(), namespaceId = digest(utf8.encode("owner")), claimId = digest(utf8.encode("claim"));
+  let owner = "local", now = 100;
+  const store = createLocalRunStore({ idb: null, ownerId: () => owner });
+  let current = { target: objectId, version: "1.0", seq: 3, created: 42, namespaceId, claimId };
+  const online = reader([upstream({ name: async () => ({ ...current, unrelated: "ignore" }) })], objects);
+  async function save(read, via) {
+    const run = new RunSession({ appId: "hats", guest: guest(), clock: () => now++ });
+    run.start();
+    const [call] = run.issueEffects(r => r.cap === "graph.get");
+    let binding;
+    const answer = await read(call.request.args, row => { binding = row; });
+    assert.deepEqual(answer, { ref, size: bytes.length, encoding: "utf8", data: "a small red hat", name, version: "1.0", via });
+    assert.deepEqual(localGraphFields(run), {}, "reading alone must never journal a reply");
+    assert.equal(canDeliverGraph([], call.request, [call.request], canonicalRunJson), false);
+    resolveGraphRead(run, call, answer, binding, api);
+    run.end();
+    const bundle = run.exportBundle(), fields = localGraphFields(run);
+    assert.equal(fields.graphBindings.length, 1);
+    assert.deepEqual(fields.graphBindings[0].binding, { ...current, via });
+    assert.doesNotMatch(exportRunJson(bundle), /graphBindings|claimId|namespaceId|unrelated/);
+    assert.equal((await store.putRun({ runId: run.runId, ...bundle, ...fields })).stored, true);
+    return run.runId;
+  }
+  const first = await save(online, "newest");
+  current = { ...current, seq: 4 };
+  await save(online, "newest");
+  current = { ...current, target: ref, seq: 5 };
+  await save(online, "newest");
+  t.mock.method(globalThis, "fetch", () => assert.fail("network on replay"));
+  await save(reader([], objects), "kept");
+  const record = await store.getRun(first);
+  assert.deepEqual([record.graphBindings[0].binding.seq, record.graphBindings[0].binding.target], [3, objectId]);
+  assert.doesNotThrow(() => verifyLocalGraph(record, api));
+  assert.doesNotThrow(() => verifyLocalGraph({ ...record, graphBindings: undefined }, api));
+  const { header, frames, summary } = record;
+  const replay = await verifyRunTranscript({ format: "id.run/v1", header, frames, summary },
+    { createGuest: guest, requireEffects: true, yieldAsync: false, yieldStride: 1 });
+  assert.equal(replay.ok, true, JSON.stringify(replay));
+  for (const alter of [
+    r => r.graphBindings[0].binding.seq++, r => { r.graphBindings[0].binding.target = ref; },
+    r => r.graphBindings.push(r.graphBindings[0]), r => r.graphBindings.pop(),
+    r => { r.frames.find(f => f.payload.effect?.op === "issue").payload.effect.request.args.version = "1"; },
+    r => { r.frames.find(f => f.payload.effect?.op === "resolve").payload.event.value.data = "changed"; },
+  ]) {
+    const corrupt = structuredClone(record);
+    alter(corrupt);
+    assert.throws(() => verifyLocalGraph(corrupt, api), /saved graph binding/);
+  }
+  owner = "other";
+  assert.equal(await store.getRun(first), null);
+});
+
+test("only checked named results can supply private evidence, including a historical offline hit", async () => {
+  const objects = memory(), seen = [], note = row => seen.push(row);
+  const args = { name, version: "1" };
+  for (const bad of [{ seq: -1 }, { version: "2" }, { claimId: "x" }, { created: "0" }]) {
+    const peer = upstream({ name: async () => ({ target: objectId, version: "1.0", ...bad }) });
+    await assert.rejects(reader([peer], objects)(args, note), refused("bad_content"));
+    assert.equal(objects.map.size, 0);
+  }
+  const invalid = upstream({ object: async () => utf8.encode("other") });
+  await assert.rejects(reader([invalid], objects)(args, note), refused("bad_content"));
+  await reader([upstream()], objects)({ ref }, note);
+  assert.deepEqual(seen, []);
+  objects.map.set("name:" + name + "@1", { binding: { target: ref, version: "1.0" } });
+  await reader([], objects)(args, note);
+  assert.deepEqual(seen, [{ target: ref, version: "1.0", via: "kept" }]);
 });
 
 test("old and new name refusals replay exactly without a live lookup", async t => {
