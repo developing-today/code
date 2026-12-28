@@ -1,4 +1,9 @@
 //! Run 37 property-based tests for `discovery_client` and `host` (Refs #4406).
+//!
+//! ABI.md drift audit (20261228-052309, base `9cb51103d89b`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 use std::collections::BTreeSet;
 
