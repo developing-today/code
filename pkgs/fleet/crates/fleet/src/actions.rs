@@ -495,6 +495,61 @@ fn exec_start(config: &Config, args: &[String]) -> i32 {
     start_session(config, args, |_| {})
 }
 
+// Discovery and runner registration race each other. The broker exposes
+// a live run only after verifying the agent's workflow and run claims.
+fn run_pair(row: &Value) -> Option<(i64, i64)> {
+    let id = row.get("run_id")?.as_i64()?;
+    let attempt = row.get("run_attempt")?.as_i64()?;
+    (id > 0 && attempt > 0).then_some((id, attempt))
+}
+
+fn listed_run(runs: &Value, title: &str) -> Option<(i64, i64)> {
+    runs.get("workflow_runs")?
+        .as_array()?
+        .iter()
+        .find_map(|run| {
+            if run.get("display_title")?.as_str()? != title {
+                return None;
+            }
+            let id = run.get("id")?.as_i64()?;
+            let attempt = run.get("run_attempt")?.as_i64()?;
+            (id > 0 && attempt > 0).then_some((id, attempt))
+        })
+}
+
+fn registered_run(stream: &Value, handle: &str, repo: &str, workflow: &str) -> Option<(i64, i64)> {
+    let session = stream.get("session")?;
+    if session.get("handle")?.as_str()? != handle
+        || session.get("host_repo")?.as_str()? != repo
+        || session.get("workflow")?.as_str()? != workflow
+        || session.get("state")?.as_str()? != "live"
+    {
+        return None;
+    }
+    run_pair(session)
+}
+
+fn delayed_handoff(handle: &str, repo: &str) -> String {
+    format!(
+        "dispatched session {handle} on {repo}, but discovery timed out after 120s. \
+         Run `fleet actions exec watch {handle}` to check the original job. \
+         When the runner registers and the session is live, use \
+         `fleet actions exec run {handle} -- <command>`. No second dispatch is required."
+    )
+}
+
+fn confirmed_bind(
+    response: &Value,
+    expected: (i64, i64),
+    registered: impl FnOnce() -> Option<(i64, i64)>,
+) -> bool {
+    match response.get("bound").and_then(Value::as_bool) {
+        Some(true) => run_pair(response) == Some(expected),
+        Some(false) => registered() == Some(expected),
+        None => false,
+    }
+}
+
 // Hand the exact bound handle to 'once'. The store can change concurrently
 // and a failed store write must never redirect the command to another row.
 fn start_session(config: &Config, args: &[String], bound: impl FnOnce(&str)) -> i32 {
@@ -624,39 +679,33 @@ fn start_session(config: &Config, args: &[String], bound: impl FnOnce(&str)) -> 
             ),
             None,
         ) {
-            if let Some(list) = runs.get("workflow_runs").and_then(|v| v.as_array()) {
-                for run in list {
-                    if run.get("display_title").and_then(|v| v.as_str())
-                        == Some(want_title.as_str())
-                    {
-                        if let (Some(id), Some(att)) = (
-                            run.get("id").and_then(|v| v.as_i64()),
-                            run.get("run_attempt").and_then(|v| v.as_i64()),
-                        ) {
-                            found = Some((id, att));
-                            break;
-                        }
-                    }
-                }
-            }
+            found = listed_run(&runs, &want_title);
         }
         if found.is_some() {
             break;
         }
         std::thread::sleep(Duration::from_secs(5));
     }
-    let Some((run_id, run_attempt)) = found else {
-        return fail_out(
-            EXIT_ERROR,
-            "dispatched but the run did not appear within 120s; the session row stays open at the broker — check the workflow runs and bind by hand",
-        );
+    let registered = || {
+        fleet_queue::client::actions_exec::ae_stream(&handle, 0, None)
+            .and_then(check_envelope)
+            .ok()
+            .and_then(|s| registered_run(&s, &handle, &host_repo, &workflow))
     };
-    match fleet_queue::client::actions_exec::ae_bind(&handle, run_id, run_attempt)
-        .and_then(check_envelope)
-    {
-        Ok(_) => {}
-        Err((c, m)) => return fail_out(c, &format!("bind run: {m}")),
-    }
+    let (run_id, run_attempt) = if let Some(pair) = found {
+        match fleet_queue::client::actions_exec::ae_bind(&handle, pair.0, pair.1)
+            .and_then(check_envelope)
+        {
+            Ok(v) if confirmed_bind(&v, pair, registered) => pair,
+            Ok(_) => return fail_out(EXIT_ERROR, &format!("run handoff refused for {handle}")),
+            Err((c, m)) => return fail_out(c, &format!("bind run for {handle}: {m}")),
+        }
+    } else if let Some(pair) = registered() {
+        // A late runner already bound itself. Do not try to bind it again.
+        pair
+    } else {
+        return fail_out(EXIT_ERROR, &delayed_handoff(&handle, &host_repo));
+    };
 
     let record = json!({
         "handle": handle,
@@ -1845,6 +1894,59 @@ fn r2_put(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exec_discovers_only_the_exact_dispatch() {
+        let runs = json!({"workflow_runs": [
+            {"display_title":"Fleet exec session fx-123", "id":87, "run_attempt":1},
+            {"display_title":"Fleet exec session fx-12", "id":88, "run_attempt":0},
+            {"display_title":"Fleet exec session fx-12", "id":89, "run_attempt":2}
+        ]});
+        assert_eq!(listed_run(&runs, "Fleet exec session fx-1"), None);
+        assert_eq!(listed_run(&runs, "Fleet exec session fx-12"), Some((89, 2)));
+        let ok = json!({"bound":true, "run_id":89, "run_attempt":2});
+        assert!(confirmed_bind(&ok, (89, 2), || panic!("early bind")));
+        assert!(!confirmed_bind(&ok, (89, 1), || panic!("wrong attempt")));
+    }
+
+    #[test]
+    fn exec_recovers_the_same_verified_runner_after_delayed_registration() {
+        let row = json!({"session": {
+            "handle":"fx-12","host_repo":"a/b","workflow":"test.yml",
+            "state":"live","run_id":89,"run_attempt":2
+        }});
+        let recover = |v| registered_run(v, "fx-12", "a/b", "test.yml");
+        assert_eq!(recover(&row), Some((89, 2)));
+        for (field, value) in [
+            ("state", json!("open")),
+            ("state", json!("closed")),
+            ("state", json!("expired")),
+            ("host_repo", json!("a/c")),
+            ("handle", json!("fx-123")),
+            ("workflow", json!("other.yml")),
+            ("run_id", json!(0)),
+            ("run_attempt", Value::Null),
+        ] {
+            let mut bad = row.clone();
+            bad["session"][field] = value;
+            assert_eq!(recover(&bad), None);
+        }
+        let race = json!({"bound":false});
+        assert!(confirmed_bind(&race, (89, 2), || recover(&row)));
+        assert!(!confirmed_bind(&race, (87, 2), || recover(&row)));
+        assert!(!confirmed_bind(&race, (89, 1), || recover(&row)));
+        assert!(!confirmed_bind(&race, (89, 2), || None));
+        assert!(!confirmed_bind(&json!({}), (89, 2), || recover(&row)));
+    }
+
+    #[test]
+    fn exec_timeout_retains_the_original_handle() {
+        let msg = delayed_handoff("fx-12", "a/b");
+        assert!(msg.contains("a/b"));
+        assert!(msg.contains("exec watch fx-12"));
+        assert!(msg.contains("exec run fx-12 --"));
+        assert!(!msg.contains("bind by hand"));
+    }
 
     // Oracle: run the exact broker text with the agent's Bash -c
     // invocation. Clear the environment and use only synthetic data.
