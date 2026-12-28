@@ -1946,8 +1946,10 @@ mod placement_coord_tests {
         let now = now_iso();
         {
             let conn = db.lock().unwrap();
+            // OR REPLACE: the refused claim above already created
+            // the owner row (the verb ensures it before the gate).
             conn.execute(
-                "INSERT INTO placement_owner_state \
+                "INSERT OR REPLACE INTO placement_owner_state \
                  (owner, cap, gh_running, gh_queued, claims_active, updated_at) \
                  VALUES ('developing-today', 20, 0, 0, 1, ?1)",
                 rusqlite::params![now],
