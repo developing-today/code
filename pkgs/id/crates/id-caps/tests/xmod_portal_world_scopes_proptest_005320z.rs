@@ -105,10 +105,10 @@ proptest! {
                         prop_assert_eq!(verdict, Err(expected_refusal.clone()));
                         let audit = audit_for_refusal(
                             PORTAL_SEND_ACTION,
+                            &expected_refusal,
                             &from_world,
                             &to_world,
                             message_bytes,
-                            &expected_refusal,
                         );
                         prop_assert_eq!(audit.action, PORTAL_SEND_ACTION);
                         prop_assert_eq!(audit.outcome, "refused");
@@ -143,7 +143,7 @@ proptest! {
         let inside_ts = t0 + PORTAL_RATE_WINDOW_MS - 1;
         let refused = window.admit(inside_ts);
         prop_assert_eq!(
-            refused,
+            refused.clone(),
             Err(PortalRefusal::RateLimited {
                 limit: PORTAL_RATE_LIMIT,
                 window_ms: PORTAL_RATE_WINDOW_MS,
