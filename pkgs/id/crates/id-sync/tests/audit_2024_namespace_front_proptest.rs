@@ -77,7 +77,7 @@ proptest! {
         }
 
         let completion = front.complete(&key, Fetched::Found { value, ttl_ms }, now);
-        prop_assert_eq!(completion.answer, Answer::Found(value));
+        prop_assert_eq!(&completion.answer, &Answer::Found(value));
         prop_assert!(is_current(&completion.answer));
         prop_assert_eq!(completion.waiters, expected_waiters);
         prop_assert_eq!(front.in_flight(), 0);
@@ -134,7 +134,7 @@ proptest! {
 
         prop_assert_eq!(front.lookup(&key, now), Lookup::Fetch { serve: None });
         let comp = front.complete(&key, Fetched::NotFound { ttl_ms: neg_ttl_ms }, now);
-        prop_assert_eq!(comp.answer, Answer::NotFound);
+        prop_assert_eq!(&comp.answer, &Answer::NotFound);
         prop_assert!(is_current(&comp.answer));
 
         // Immediately after negative caching, lookup must return Absent.
@@ -162,7 +162,7 @@ proptest! {
         // Uncached unavailable -> Unknown (not current).
         let _ = front.lookup(&key, verified_at);
         let unknown = front.complete(&key, Fetched::Unavailable, verified_at);
-        prop_assert_eq!(unknown.answer, Answer::Unknown);
+        prop_assert_eq!(&unknown.answer, &Answer::Unknown);
         prop_assert!(!is_current(&unknown.answer));
 
         // Populate verified binding.
@@ -173,8 +173,8 @@ proptest! {
         let within_t = verified_at.saturating_add(ttl_ms / 2);
         let within_comp = front.complete(&key, Fetched::Unavailable, within_t);
         prop_assert_eq!(
-            within_comp.answer,
-            Answer::Offline(OfflineAnswer {
+            &within_comp.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::WithinLease {
                     age_ms: within_t.saturating_sub(verified_at),
@@ -187,8 +187,8 @@ proptest! {
         let stale_t = verified_at.saturating_add(ttl_ms).saturating_add(1);
         let stale_comp = front.complete(&key, Fetched::Unavailable, stale_t);
         prop_assert_eq!(
-            stale_comp.answer,
-            Answer::Offline(OfflineAnswer {
+            &stale_comp.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::Stale {
                     age_ms: stale_t.saturating_sub(verified_at),
