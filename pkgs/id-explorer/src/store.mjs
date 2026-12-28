@@ -2016,6 +2016,7 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], error: "Method not allowed" }, { status: 405, headers: privateHeaders });
   }
 
+  const native = request.method === "POST" && request.headers.get("accept") === "application/vnd.launchpad.atlas+json";
   const reqUrl = new URL(request.url);
   if (request.method === "POST") {
     const originHeader = request.headers.get("origin");
@@ -2074,6 +2075,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     if (!isPlainObject(parsedBody)) {
       return Response.json({ results: [], error: "Expected JSON object" }, { status: 400, headers: privateHeaders });
     }
+    // The native viewer expects this actor. Never forward a stale query on
+    // behalf of a new account. The session alone sets the upstream scope.
+    if (native && parsedBody.launchpad_user !== launchpadUser) {
+      return Response.json({ results: [], error: "account_changed" }, { status: 409, headers: privateHeaders });
+    }
     if (parsedBody.q !== undefined && parsedBody.q !== null && typeof parsedBody.q !== "string") {
       return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
     }
@@ -2085,6 +2091,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   }
 
   if (!query) {
+    if (native) {
+      return Response.json({ results: [], error: "Expected non-empty query" }, { status: 400, headers: privateHeaders });
+    }
     return Response.json({ results: [], source: "atlas-live" }, { status: 200, headers: privateHeaders });
   }
 
@@ -2138,6 +2147,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
 
+    if (native && !Array.isArray(atlasGroup.results)) {
+      return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
+    }
     const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
     const results = [];
     for (const row of rawRows) {
@@ -2166,6 +2178,14 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       if (results.length >= perSource) break;
     }
 
+    if (native) {
+      // Preserve the verified upstream echo and only the sanitized Atlas
+      // results. Other clients continue to receive the flat Store response.
+      return Response.json({
+        launchpadUser: body.launchpadUser,
+        groups: [{ source: atlasGroup.source, status: atlasGroup.status, results }],
+      }, { headers: privateHeaders });
+    }
     return Response.json({ results, source: "atlas-live" }, { status: 200, headers: privateHeaders });
   } catch {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });

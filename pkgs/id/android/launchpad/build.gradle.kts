@@ -50,14 +50,14 @@ val seedCatalog by tasks.registering(Sync::class) {
 
 // Offline modules live only in the app-private store. The packaged catalog
 // remains the allowlist, and each module is downloaded before offline playback.
-// Atlas search door (#30921): the pm-search door URL and its
-// launchpad-scoped caller token, supplied at build time. Empty
-// (the default) leaves the feature unconfigured in the build —
-// the client reports not-configured and never calls out. The
-// token is a low-value app token, the same credential class as
-// the PM app's; it is never a source literal.
-val atlasDoorUrl = providers.gradleProperty("launchpadAtlasDoorUrl").orNull ?: ""
-val atlasDoorToken = providers.gradleProperty("launchpadAtlasDoorToken").orNull ?: ""
+// Preserve the existing default-off release gate. Only the first-party
+// Store proxy contacts the search door. No URL or credential enters the APK.
+val atlasEnabled = when (providers.gradleProperty("launchpadAtlasSearchEnabled").orNull) {
+    "true" -> true
+    null -> providers.gradleProperty("launchpadAtlasDoorUrl").orNull?.isNotEmpty() == true &&
+        providers.gradleProperty("launchpadAtlasDoorToken").orNull?.isNotEmpty() == true
+    else -> false
+}
 
 val requestedSlot = providers.gradleProperty("launchpadDebugSlot").orNull
 val slot = requestedSlot
@@ -91,8 +91,7 @@ android {
         applicationId = "today.developing.id.launchpad"
         minSdk = 26
         buildConfigField("boolean", "PRIVATE_MODULES", "true")
-        buildConfigField("String", "ATLAS_DOOR_URL", "\"$atlasDoorUrl\"")
-        buildConfigField("String", "ATLAS_DOOR_TOKEN", "\"$atlasDoorToken\"")
+        buildConfigField("boolean", "ATLAS_SEARCH_ENABLED", atlasEnabled.toString())
         targetSdk = 35
         versionCode = releaseIdentity.getProperty("versionCode").toInt()
         versionName = releaseIdentity.getProperty("versionName")

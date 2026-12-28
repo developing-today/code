@@ -27,24 +27,18 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
  * and the answer's results; the pre-search and refusal states
  * render as states, not errors, per AtlasSearchScreen.
  *
- * The identity stated to the door is the signed-in user's graph
- * identity: passed in by LaunchpadActivity from its account
- * badge when it has one, otherwise resolved here with the same
- * AppSession check the badge runs. Enforcement — public GitHub
- * data, graph-internal data, the user's own data, group messages
- * unlisted for non-admins, the secret tier never — lives in the
- * Atlas search path and at the door, not in this screen.
+ * Resolve the current account at every resume. Identity never comes from
+ * an Intent, and pausing discards the query, results and pending callbacks.
  */
 public final class AtlasSearchActivity extends Activity {
     private static final int NIGHT = 0xff101922, PANEL = 0xff1b2936;
     private static final int INK = 0xfff2f6fa, MUTED = 0xffaec2d4, MINT = 0xff70e1c2, BLUE = 0xff99caff;
-    static final String EXTRA_USER_ID = "atlasUserId";
 
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private EditText query;
     private TextView status;
     private LinearLayout resultsBox;
-    private String userId;
+    private volatile long generation;
     private AppSession session;
     private AtlasSearchScreen.State state = AtlasSearchScreen.State.CHECKING;
 
@@ -66,6 +60,7 @@ public final class AtlasSearchActivity extends Activity {
 
         query = new EditText(this);
         query.setSingleLine(true);
+        query.setSaveEnabled(false);
         query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         query.setHint("Search Atlas");
         query.setTextSize(15);
@@ -99,47 +94,64 @@ public final class AtlasSearchActivity extends Activity {
         scroll.addView(resultsBox);
         root.addView(scroll, fill());
         NativeAppearance.apply(this);
+    }
 
-        String extra = getIntent().getStringExtra(EXTRA_USER_ID);
-        if (AppSession.isValidUserId(extra)) {
-            userId = extra;
-            showInitial();
-        } else {
-            showState(AtlasSearchScreen.State.CHECKING);
-            resolveSession();
+    @Override protected void onResume() {
+        super.onResume();
+        resolveSession();
+    }
+
+    @Override protected void onPause() {
+        generation++;
+        forgetAccount();
+        super.onPause();
+    }
+
+    private void forgetAccount() {
+        session = null;
+        query.setText("");
+        resultsBox.removeAllViews();
+        showState(AtlasSearchScreen.State.SIGNED_OUT);
+    }
+
+    private static String currentSession() {
+        try {
+            return GoogleSignIn.session();
+        } catch (RuntimeException unavailable) {
+            return "";
         }
     }
 
-    /** Resolve the sign-in session the badge way: the stored
-     * session cookie, checked against the profile endpoint. */
+    private boolean active(long request) {
+        return generation == request && !isDestroyed() && !isFinishing();
+    }
+
     private void resolveSession() {
+        long request = ++generation;
+        if (!AtlasSearch.isConfigured()) {
+            showState(AtlasSearchScreen.State.NOT_CONFIGURED);
+            return;
+        }
+        String submitted = currentSession();
+        if (!AppSession.isValidSessionToken(submitted)) {
+            forgetAccount();
+            return;
+        }
+        showState(AtlasSearchScreen.State.CHECKING);
         io.execute(() -> {
-            AppSession resolved;
-            try {
-                resolved = AppSession.check(GoogleSignIn.session());
-            } catch (RuntimeException unavailable) {
-                resolved = AppSession.UNVERIFIED;
-            }
-            AppSession settled = resolved;
+            if (generation != request) return;
+            AppSession settled = AtlasSearch.resolveProfile(submitted, AppSession::check);
             runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                session = settled;
-                userId = settled.userId();
-                showInitial();
+                if (!active(request)) return;
+                if (!submitted.equals(currentSession())) {
+                    forgetAccount();
+                    return;
+                }
+                if (settled.signedIn) session = settled;
+                else forgetAccount();
+                showState(AtlasSearchScreen.initial(true, settled));
             });
         });
-    }
-
-    private void showInitial() {
-        AtlasSearchScreen.State initial;
-        if (userId != null) {
-            initial = AtlasSearch.isConfigured()
-                    ? AtlasSearchScreen.State.READY
-                    : AtlasSearchScreen.State.NOT_CONFIGURED;
-        } else {
-            initial = AtlasSearchScreen.initial(AtlasSearch.isConfigured(), session);
-        }
-        showState(initial);
     }
 
     private void showState(AtlasSearchScreen.State next) {
@@ -154,9 +166,9 @@ public final class AtlasSearchActivity extends Activity {
             showState(AtlasSearchScreen.State.NOT_CONFIGURED);
             return;
         }
-        if (userId == null) {
-            showInitial();
-            if (session == null) resolveSession();
+        if (state == AtlasSearchScreen.State.CHECKING || state == AtlasSearchScreen.State.SEARCHING) return;
+        if (session == null || !session.signedIn) {
+            resolveSession();
             return;
         }
         String text = query.getText().toString().trim();
@@ -166,18 +178,25 @@ public final class AtlasSearchActivity extends Activity {
         }
         showState(AtlasSearchScreen.State.SEARCHING);
         resultsBox.removeAllViews();
-        String id = userId;
+        long request = ++generation;
+        String id = session.userId();
+        String submitted = currentSession();
         io.execute(() -> {
-            AtlasSearch.Outcome outcome = AtlasSearch.search(text, id);
+            if (generation != request) return;
+            AtlasSearch.Outcome outcome = AppSession.isValidSessionToken(submitted) && submitted.equals(currentSession())
+                    ? AtlasSearch.search(text, id) : AtlasSearch.Outcome.signedOut();
             runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                render(text, outcome);
+                if (!active(request)) return;
+                render(text, AtlasSearchScreen.forDisplay(outcome, submitted, currentSession()));
             });
         });
     }
 
     private void render(String text, AtlasSearch.Outcome outcome) {
         AtlasSearchScreen.State next = AtlasSearchScreen.afterSearch(outcome);
+        if (next == AtlasSearchScreen.State.SIGNED_OUT || next == AtlasSearchScreen.State.UNVERIFIED) {
+            forgetAccount();
+        }
         showState(next);
         if (next == AtlasSearchScreen.State.FAILED) {
             status.setText("Atlas search failed: " + outcome.error);
