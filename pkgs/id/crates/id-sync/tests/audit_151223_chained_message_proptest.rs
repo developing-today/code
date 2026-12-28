@@ -12,8 +12,16 @@ use id_sync::chained_message::{
     MAX_INLINE_CONTENT_BYTES, MAX_PREDECESSORS, MAX_TEXT_BYTES, RelayRefusal, RelayedMessage,
     chain_contains_relay, check_hop_chain, relay_refusal,
 };
-use id_sync::hex::hex_encode;
+use std::fmt::Write as _;
 use proptest::prelude::*;
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
 
 fn signing_key(seed: u8) -> SigningKey {
     let mut bytes = [0_u8; 32];

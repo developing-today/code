@@ -11,8 +11,16 @@ use id_sync::envelope::{Envelope, EnvelopeKind};
 use id_sync::envelope_outbox::{
     Finish, MAX_ATTEMPTS, MAX_FINISHED_ENTRIES, Outbox, Outcome, Payload, check_target,
 };
-use id_sync::hex::hex_encode;
+use std::fmt::Write as _;
 use proptest::prelude::*;
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use tempfile::tempdir;
