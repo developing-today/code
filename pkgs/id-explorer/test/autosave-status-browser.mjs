@@ -8,11 +8,20 @@ if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE=process.env.ID_BRO
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
   const page=await browser.newPage();
-  await page.route("https://id.test/**",async route=>{
-    const name=new URL(route.request().url()).pathname.slice(1);
-    if (["progress.mjs","saves.mjs"].includes(name))
-      return route.fulfill({body:await readFile("player/"+name),contentType:"text/javascript"});
-    if (name) return route.abort();
+  // Serve the real modules from their deployed paths so relative player
+  // and community imports resolve without opening any network access.
+  const modules=new Map([
+    ["/try/player/progress.mjs","player/progress.mjs"],
+    ["/try/player/saves.mjs","player/saves.mjs"],
+    ["/try/player/club/identity.mjs","player/club/identity.mjs"],
+    ["/try/community/portraits.mjs","community/portraits.mjs"],
+  ]);
+  await page.route("**/*",async route=>{
+    const url=new URL(route.request().url());
+    if (url.origin!=="https://id.test" || route.request().method()!=="GET") return route.abort();
+    const module=modules.get(url.pathname);
+    if (module) return route.fulfill({body:await readFile(module),contentType:"text/javascript"});
+    if (url.pathname!=="/") return route.abort();
     const ids=["note","cloud","resume","previous","forget","private","keep","refresh","clear","history","description"];
     return route.fulfill({contentType:"text/html",body:
       '<main id="autosave">'+ids.map(id=>'<button id="auto-'+id+'"></button>').join("")+'</main>'});
@@ -20,7 +29,7 @@ try {
   await page.goto("https://id.test/");
   const note=page.locator("#auto-note");
   await page.evaluate(async()=>{
-    const {installProgress}=await import("/progress.mjs");
+    const {installProgress}=await import("/try/player/progress.mjs");
     window.frame=0;
     window.progressTest=installProgress({id:"pacifism",version:"fixture"},{
       hosted:false,capture:()=>({state:JSON.stringify({frame:window.frame})}),
@@ -37,13 +46,30 @@ try {
       };
     });
   });
-  await page.waitForFunction(()=>document.querySelector("#auto-note").textContent==="On this device");
+  await page.waitForFunction(()=>document.querySelector("#auto-note").textContent==="Cached locally");
+  assert.equal(await page.locator("#auto-resume").isDisabled(),true);
   assert.equal(await page.evaluate(()=>{window.progressTest.changed();return document.querySelector("#auto-note").textContent;}),"Saving on device…");
-  await page.waitForFunction(()=>document.querySelector("#auto-note").textContent==="Saved on device");
+  await page.waitForFunction(()=>
+    document.querySelector("#auto-note").textContent==="Cached locally" &&
+    !document.querySelector("#auto-resume").disabled);
+  const firstPayload=await page.evaluate(()=>window.readCheckpoint());
+  assert.equal(JSON.parse(JSON.parse(firstPayload).state).frame,0,"first checkpoint is durable");
   await page.evaluate(()=>{
     window.statusChanges=[];
     const note=document.querySelector("#auto-note");
-    new MutationObserver(()=>window.statusChanges.push(note.textContent)).observe(note,{childList:true,subtree:true});
+    // Count text transitions, not replacement of a text node with the
+    // same words. Inspect each added node so a short-lived label is not
+    // lost if Chromium delivers several mutations in one observation.
+    let previous=note.textContent;
+    new MutationObserver(records=>{
+      for (const record of records) {
+        for (const added of record.addedNodes) {
+          const next=added.textContent;
+          if (next!==previous) window.statusChanges.push(next);
+          previous=next;
+        }
+      }
+    }).observe(note,{childList:true,subtree:true});
   });
   for (const frame of [1,2,3]) {
     await page.evaluate(frame=>{window.frame=frame;window.progressTest.changed(true);},frame);
@@ -58,7 +84,7 @@ try {
     assert.equal(actual,frame,"expected committed frame "+frame);
   }
   assert.deepEqual(await page.evaluate(()=>window.statusChanges),[],"live ticks must not flash the save indicator");
-  assert.equal(await note.textContent(),"Saved on device");
+  assert.equal(await note.textContent(),"Cached locally");
 
   // The stale tab must still surface a real write failure immediately.
   await page.evaluate(()=>new Promise((resolve,reject)=>{
