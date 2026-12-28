@@ -7,7 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use ed25519_dalek::SigningKey;
-use id_caps::provider::ProviderIdentity;
+use id_caps::declaration::ProviderIdentity;
 use id_caps::world_facts::{
     FACTS_HASH_ALGORITHM, PersistencePolicy, SignedWorldFacts, WORLD_FACTS_FORMAT_VERSION,
     WorldFacts,
@@ -194,7 +194,7 @@ proptest! {
         let unbound_ann = make_announcement(world_seed, Visibility::Listed, subject.clone(), 1, None);
         let listing = verify_listing(&unbound_ann, None, source, NOW).unwrap();
         prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(listing.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         let record = make_facts(operator_seed, 1);
