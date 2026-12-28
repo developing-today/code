@@ -19,7 +19,7 @@ use proptest::prelude::*;
 
 fn make_query(
     origin_key: &SigningKey,
-    nonce: [u8; 16],
+    nonce: [u8; 32],
     query_digest: [u8; 32],
     issued_at: u64,
     ttl: u64,
@@ -41,7 +41,7 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
         relay_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         q_digest in any::<[u8; 32]>(),
         outcome in any::<[u8; 32]>(),
         issued_at in 0u64..10_000,
@@ -61,7 +61,7 @@ proptest! {
 
         // First direct arrival runs.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(first.clone(), Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
@@ -123,8 +123,8 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
         peer_b_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
-        other_nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
+        other_nonce in any::<[u8; 32]>(),
         q_digest in any::<[u8; 32]>(),
         issued_at in 0u64..10_000,
         ttl in 10u64..5_000,
@@ -183,7 +183,7 @@ proptest! {
         origin_seed in any::<[u8; 32]>(),
         peer_a_seed in any::<[u8; 32]>(),
         peer_b_seed in any::<[u8; 32]>(),
-        nonce in any::<[u8; 16]>(),
+        nonce in any::<[u8; 32]>(),
         q_digest in any::<[u8; 32]>(),
         issued_at in 0u64..10_000,
         ttl in 10u64..5_000,
@@ -200,19 +200,19 @@ proptest! {
 
         // Unaddressed direct arrival -> NotAddressed.
         let unaddressed = informer_a.arrive(&query, &[], false, issued_at + 1);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(unaddressed.clone(), Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(unaddressed.notice().is_none());
 
         // Self-grant A -> A -> SelfGrant.
         let self_grant = RelayGrant::issue(&peer_a_key, &query, None, peer_a, issued_at + ttl);
         let self_res = informer_a.arrive(&query, &[self_grant], false, issued_at + 1);
-        prop_assert_eq!(self_res, Arrival::Refused(Refusal::SelfGrant));
+        prop_assert_eq!(self_res.clone(), Arrival::Refused(Refusal::SelfGrant));
         prop_assert!(self_res.notice().is_none());
 
         // Grant addressed to B arriving at A -> NotAddressed.
         let for_b = RelayGrant::issue(&peer_b_key, &query, None, peer_b, issued_at + ttl);
         let wrong_holder = informer_a.arrive(&query, &[for_b], false, issued_at + 1);
-        prop_assert_eq!(wrong_holder, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(wrong_holder.clone(), Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(wrong_holder.notice().is_none());
 
         // Expired query -> Refused(Chain(_)).
