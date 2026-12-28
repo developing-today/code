@@ -13,7 +13,7 @@ A peer miss continues the search. Verified authoritative absence, retraction or 
 
 ## Exercise the adapter
 
-Run `node --test test/ordered-reads.test.mjs test/ordered-read-matrix.mjs` from `pkgs/id-explorer` in Fleet with the project dependencies and Chromium installed. The same four phases run in memory, across IndexedDB page loads and across SQLite Durable Object requests in workerd. A separate loopback HTTP test drops the peer, reads retained data, reports a missing object and reconnects to the original endpoint. All identities and endpoint decisions in these fixtures are synthetic. These tests do not establish native or Android parity or a live hosted deployment.
+Run `node --test test/ordered-reads.test.mjs test/ordered-read-matrix.mjs` from `pkgs/id-explorer` in Fleet with the project dependencies and Chromium installed. The same eight phases run in memory, across IndexedDB page loads and across SQLite Durable Object requests in workerd. A separate loopback HTTP test drops the peer, reads retained data, reports a missing object and reconnects to the original endpoint. All identities and endpoint decisions in these fixtures are synthetic. These tests do not establish native or Android parity or a live hosted deployment.
 
 ## Reuse a verified boot
 
@@ -73,3 +73,27 @@ Supply the service's own `node`, `policy` and these trusted callbacks.
 The client rejects all redirects. A failed transport never supplies an
 authoritative negative. The workerd matrix exercises joined requests,
 hop limits, withdrawal and refusal across two independent Workers.
+
+## Browser, Android and Worker public storage
+
+Use `publicOrderedCache({ store, scope, bytes })` with `browserObjects()`
+or a dedicated SQLite Durable Object storage handle. Keep all writers for
+a partition on this adapter. The scope, current identity check and byte
+allowance belong to the host. The offline Android player uses the existing
+pack limit as its default allocation for anonymous scalar reads. The
+adapter has no authority over private packs, installation or execution.
+
+The public cache shares the native key and value limits, FIFO eviction,
+explicit keep and exact remove. The byte allowance counts UTF-8 keys and
+tagged payloads. It excludes the index and database overhead. Browser
+upgrades account for prior rows in the same public partition on the
+first mutation. A rejected keep, failed storage write or quota conflict
+leaves prior data and its index together. Close readers after removal.
+An origin cleared by its user or operating system still needs recovery.
+
+The shared probe now imports an actual pack, keeps its descriptor and
+content, reduces the budget after reopening, checks a refused write,
+evicts ordinary bytes and proves explicit removal survives reopening.
+Run the Android proof with the same disposable unsigned app as before.
+The JVM and Chromium checks exercise packaged assets and player behavior.
+Physical Android storage pressure requires a separate device check.
