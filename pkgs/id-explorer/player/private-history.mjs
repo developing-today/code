@@ -129,7 +129,12 @@ export function mountOwnerHistory(root, { item, current, render, download, activ
           (play ? play.playId === seat.playId : action === "start")) {
         if (!play) {
           active(true);
-          timer = setTimeout(close, 300_000);
+          timer = setTimeout(() => {
+            if (busy) return close();
+            discard(play);
+            forget();
+            status.textContent = "The private session expired. Start again to keep playing.";
+          }, 300_000);
         }
         play = seat;
         choice.hidden = true;

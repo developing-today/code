@@ -1891,8 +1891,8 @@ export function mountReplayPanel({
         const mine = canSync();
         const owner = historyOwner();
         const res = await syncClient.listRuns({ appId, mine, limit: 20 });
-        if (owner !== historyOwner()) return clearHistory();
         if (rev !== listRevision) return;
+        if (owner !== historyOwner()) return clearHistory();
         for (const r of res.items || []) {
           const archive = mine && owner && r.owner === owner && r.appId === appId &&
             /^[a-zA-Z0-9_-]{8,128}$/.test(r.runId) && typeof r.historyGeneration === "string" ? r : null;
@@ -2186,7 +2186,7 @@ export function mountReplayPanel({
     }
   }
 
-  exitBtn.onclick = () => exitReplay();
+  exitBtn.onclick = () => { exitReplay(); void updateHistory(); };
   playBtn.onclick = () => {
     if (!controller) return;
     if (controller.playing) controller.pause();
@@ -2213,12 +2213,21 @@ export function mountReplayPanel({
     }
     const choice = availableRuns.find((o) => o.id === id);
     if (!choice) return;
+    // Keep the archive actions available after inspecting the selected
+    // run. File imports and peer bundles never supply this selection.
+    const inspectChoice = async bundle => {
+      const result = await openBundle(bundle);
+      if (choice.archive && bundle === activeViewerBundle && sourceSelect.value === choice.id &&
+          bundle.header?.runId === choice.id && bundle.header.buildSha256 === choice.archive.buildSha256)
+        await updateHistory();
+      return result;
+    };
     try {
       if (choice.kind === "live" && getActiveBundle) {
-        return await openBundle(getActiveBundle());
+        return await inspectChoice(getActiveBundle());
       }
       if (choice.kind === "local" && choice.record) {
-        return await openBundle({
+        return await inspectChoice({
           format: choice.record.format || "id.run/v1",
           header: choice.record.header,
           frames: choice.record.frames,
@@ -2227,7 +2236,7 @@ export function mountReplayPanel({
       }
       if (choice.kind === "remote" && syncClient) {
         const bundle = await syncClient.fetchRun(choice.id);
-        return await openBundle(bundle);
+        return await inspectChoice(bundle);
       }
     } catch (err) {
       if (!controller) statusEl.dataset.verifyState = "error";
