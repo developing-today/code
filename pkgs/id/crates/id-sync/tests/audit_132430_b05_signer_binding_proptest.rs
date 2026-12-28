@@ -123,7 +123,7 @@ proptest! {
 
         let mut reg = BindingRegistry::new();
         let unknown = verify_bound_signature(&reg, &id_a, &vk_a, &payload, &sig_a).unwrap_err();
-        prop_assert_eq!(unknown.label(), "unknown_identity");
+        prop_assert_eq!(unknown.label(), "unbound_key");
         prop_assert!(unknown.is_identity_failure());
 
         reg.bind(&id_a, vk_a).unwrap();

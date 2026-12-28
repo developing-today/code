@@ -212,7 +212,7 @@ proptest! {
             scope.clone(),
             ScopePolicy::Disclose(Disclose {
                 recipients: authorized.clone(),
-                fields: BTreeSet::from([Field::Terms, Field::Scope, Field::Limit, Field::Deadline]),
+                fields: BTreeSet::from(Field::ALL),
                 retention_secs,
                 relay: false,
                 decision: Decision::Accepted,
@@ -299,7 +299,7 @@ proptest! {
             scope.clone(),
             ScopePolicy::Disclose(Disclose {
                 recipients: BTreeSet::from([auth_peer]),
-                fields: BTreeSet::from(Field::REQUIRED),
+                fields: BTreeSet::from(Field::ALL),
                 retention_secs: 60,
                 relay: false,
                 decision: Decision::Accepted,

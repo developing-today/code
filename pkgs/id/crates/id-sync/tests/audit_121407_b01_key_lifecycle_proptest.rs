@@ -93,25 +93,33 @@ proptest! {
         let sig_a = sk_a.sign(&msg_a).to_bytes();
         let sig_b = sk_b.sign(&msg_b).to_bytes();
 
-        // Gen 1 remains valid at enroll_at and at exact overlap_end.
+        // Gen 1 remains valid at enroll_at and at the last covered
+        // instant of its half-open overlap window [enroll_at, overlap_end).
         let Ok(attr_start) = lineage.verify_at(&vk_a, &msg_a, &sig_a, enroll_at) else {
             prop_assert!(false, "gen 1 must verify at enroll_at");
             unreachable!();
         };
         prop_assert_eq!(attr_start.generation, 1);
 
-        let Ok(attr_end) = lineage.verify_at(&vk_a, &msg_a, &sig_a, overlap_end) else {
-            prop_assert!(false, "gen 1 must verify at exact overlap_end");
+        let Ok(attr_end) = lineage.verify_at(&vk_a, &msg_a, &sig_a, overlap_end - 1) else {
+            prop_assert!(false, "gen 1 must verify at overlap_end - 1");
             unreachable!();
         };
         prop_assert_eq!(attr_end.generation, 1);
 
-        // Gen 1 fails strictly before enroll_at and strictly after overlap_end.
+        // Gen 1 fails strictly before enroll_at and from overlap_end on.
         prop_assert_eq!(
             lineage.verify_at(&vk_a, &msg_a, &sig_a, enroll_at - 1),
             Err(LifecycleError::KeyNotValidAtTime {
                 generation: 1,
                 at: enroll_at - 1,
+            })
+        );
+        prop_assert_eq!(
+            lineage.verify_at(&vk_a, &msg_a, &sig_a, overlap_end),
+            Err(LifecycleError::KeyNotValidAtTime {
+                generation: 1,
+                at: overlap_end,
             })
         );
         prop_assert_eq!(
@@ -136,13 +144,19 @@ proptest! {
         };
         prop_assert_eq!(attr_b.generation, 2);
 
-        // Active generations at rot_at include both 1 and 2.
+        // Active generations at rot_at: gen 2, plus gen 1 while its
+        // overlap window is open (overlap > 0).
         let active = lineage.active_generations_at(rot_at);
-        prop_assert_eq!(active, vec![1, 2]);
         let snap = lineage.snapshot_at(rot_at);
         prop_assert_eq!(snap.total_generations, 2);
-        prop_assert_eq!(snap.active_at_count, 2);
         prop_assert_eq!(snap.current_generation, Some(2));
+        if overlap > 0 {
+            prop_assert_eq!(active, vec![1, 2]);
+            prop_assert_eq!(snap.active_at_count, 2);
+        } else {
+            prop_assert_eq!(active, vec![2]);
+            prop_assert_eq!(snap.active_at_count, 1);
+        }
     }
 
     #[test]
