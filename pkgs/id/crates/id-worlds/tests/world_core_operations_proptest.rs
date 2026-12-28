@@ -75,9 +75,12 @@ proptest! {
         prop_assert!(core.is_ok());
         let Ok(mut core) = core else { return Ok(()) };
 
+        // Current contract: WorldScopes::attenuate requires the delegating
+        // capability to hold DELEGATE, so the parent (and the child, which
+        // itself delegates to the grandchild) are issued with it.
         let parent = core.issue_capability(
             &parent_name,
-            WorldScopes::JOIN.union(WorldScopes::CHAT),
+            WorldScopes::JOIN.union(WorldScopes::CHAT).union(WorldScopes::DELEGATE),
             CapabilityBounds::default(),
         );
         prop_assert!(parent.is_ok());
@@ -96,7 +99,7 @@ proptest! {
 
         let child = core.attenuate(
             &parent_tok,
-            WorldScopes::JOIN.union(WorldScopes::CHAT),
+            WorldScopes::JOIN.union(WorldScopes::CHAT).union(WorldScopes::DELEGATE),
             CapabilityBounds::default(),
             &child_name,
         );
