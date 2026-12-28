@@ -217,7 +217,7 @@ proptest! {
                 prop_assert_eq!(err.code(), "cap_later_expiry");
             }
         } else if candidate_seq > ceiling_seq {
-            prop_assert_eq!(att, Err(CeilingAttenuateError::RaisedCeiling));
+            prop_assert_eq!(att.clone(), Err(CeilingAttenuateError::RaisedCeiling));
             if let Err(err) = att {
                 prop_assert_eq!(err.code(), "cap_raised_ceiling");
             }
@@ -234,7 +234,7 @@ proptest! {
         let other_frontier = frontier_for("other_feed", 0);
         prop_assert!(!cap.admits(&other_frontier));
         let incomp = cap.attenuate(expires_at, other_frontier);
-        prop_assert_eq!(incomp, Err(CeilingAttenuateError::IncomparableCeiling));
+        prop_assert_eq!(incomp.clone(), Err(CeilingAttenuateError::IncomparableCeiling));
         if let Err(err) = incomp {
             prop_assert_eq!(err.code(), "cap_incomparable_ceiling");
         }
