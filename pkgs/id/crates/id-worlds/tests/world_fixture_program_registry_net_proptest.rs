@@ -203,7 +203,7 @@ proptest! {
         prop_assert_eq!(div.key.as_str(), "alpha");
         let rendered = div.to_string();
         prop_assert!(rendered.contains("alpha"));
-        prop_assert!(rendered.contains(&format!("sequence {}", div.sequence)));
+        prop_assert!(rendered.contains(&format!("sequence {}", div.sequence)), "rendered must contain the sequence");
 
         // Extra trailing step in second is detected at the extra step's sequence.
         let mut extended = first.clone();
