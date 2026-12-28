@@ -12,6 +12,12 @@ encoding and no body bytes. Even when the digest is known, the host must
 establish availability and authority. Empty content, a missing object and
 a rejected read remain distinct journal outcomes.
 
+The database adapter can also bind zero-byte buffers as SQL NULL, which
+normally marks external storage. Write empty values with zeroblob(0).
+An existing zero-size blob row with NULL data can represent the same
+empty body after the size and digest checks. A descriptor with no blob
+row still fails the availability check.
+
 Half-open graph ranges with equal endpoints have a separate protocol. The
 host verifies the chunk manifest and returns a single terminal event with
 the requested offset and zero data. No data chunk is requested. The
