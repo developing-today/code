@@ -86,7 +86,7 @@ proptest! {
         let decision = contracts.decide(&from_world, &pos, now);
         prop_assert!(decision.is_served());
         if let FreshnessDecision::Serve(read_pos) = decision {
-            prop_assert_eq!(read_pos.namespace, from_world);
+            prop_assert_eq!(&read_pos.namespace, &from_world);
             prop_assert_eq!(read_pos.confirmed_at, Some(confirmed_at));
             prop_assert_eq!(read_pos.age_secs, Some(age));
             prop_assert!(!read_pos.describe().is_empty());
