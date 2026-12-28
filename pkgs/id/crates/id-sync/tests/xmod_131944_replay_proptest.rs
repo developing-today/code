@@ -169,7 +169,7 @@ proptest! {
             let again = graph
                 .put(wire.as_bytes(), Some(&ev.id))
                 .map_err(to_prop_err)?;
-            prop_assert_eq!(again.id, ev.id);
+            prop_assert_eq!(&again.id, &ev.id);
 
             prev = Some(ev.id.clone());
             pinned_ids.insert(ev.id);
