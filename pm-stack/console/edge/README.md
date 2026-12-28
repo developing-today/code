@@ -708,8 +708,15 @@ open nothing.
   waiting for whichever side is first. The app says which of the three
   each one is ("either", "machine", "asked"), the Machines screen shows
   it, and the health answer counts them.
-- The storage is one Durable Object. A section larger than one stored
-  value is kept in pieces.
+- Edge state lives in one SQLite-backed Durable Object (`PM` / `PmEdge`);
+  a section larger than one stored value is kept in pieces. Alongside it,
+  both `wrangler.jsonc` and `cloudflare.config.ts` bind the Cloudflare D1
+  database `LEDGER_DB` (`fleet-platform`,
+  `57d15925-b0b8-4466-a92c-c200a6af4c45`, #14968), which backs the hosted
+  ledger pages (`LEDGER_PAGES = "on"`, `LEDGER_STORE = "d1"`) and `/dns`
+  reader (`DNS_PAGES = "on"`) in `src/worker.ts` (with the Turso
+  `PM_LEDGER_DB_URL` / `PM_LEDGER_DB_TOKEN` read path kept beside it as
+  rollback).
 
 ## Schedule & CI registry alignment
 
