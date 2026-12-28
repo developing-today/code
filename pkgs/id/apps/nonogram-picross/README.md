@@ -122,3 +122,12 @@ Build outputs, verification, and adapter entrypoints:
 - `test-web.mjs` instantiates `web/nonogram-picross-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs`, solves deals from clues with an independent line solver via pointer clicks, and verifies snapshot round-trips, illegal-move rejection, and hidden-picture secrecy until won.
 - All three build scripts reject extra arguments (`exit 2`), and `test-web.mjs` throws on unexpected CLI arguments.
 - All game rules live in `game/Game.roc`; `program/main.roc` and `web/main.roc` export `Game.program`, while `stdio/main.roc` exports `Game.stdio_program`.
+
+## Host ABI & Platform Contract
+
+This app binds to the three canonical Roc host platforms via thin entrypoints:
+
+- **Native world host (`program/main.roc` -> `Game.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Browser WASM host (`web/main.roc` -> `Game.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/nonogram-picross-web.wasm` for route `/nonogram-picross` (`[interfaces.web] mode = "adapter"`).
+- **Stdio host (`stdio/main.roc` -> `Game.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants`:** `game/Game.roc` (line 924) returns `wants = |_model| "{}"`, matching `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "text"`, `line_mode = true`).

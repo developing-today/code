@@ -462,3 +462,69 @@ test("idle maintenance follows the persisted deadline through bursts, access cha
   assert.equal(await call("frame", [12], { ...mode, at: base + 3000 }), true);
   assert.equal((await inspect()).deadline, base + 5000);
 });
+
+test("workerd builds redacted deployment, instance and query views from one authorized window", async t => {
+  const call = await sqliteMeter(t, tags);
+  const site = (deployment, instance) => ({ deployment: sha(deployment), instance: sha(instance) });
+  const sites = [site("one", "a"), site("one", "b"), site("two", "a"), site("retired", "c")];
+  const trace = newRunSpan();
+  const add = (i, query, elapsedMs, outcome = "complete") =>
+    call("span", [{ component: "peer", ...sites[i] }, { query, elapsedMs, stage: "sync",
+      outcome, trace: newRunSpan(trace), ...(outcome === "complete" && { requests: 1, transferredBytes: elapsedMs }) }],
+    { roles: ["write", "span"] });
+  for (const event of [[0, "pull", 11], [0, "push", 1], [2, "pull", 5, "failed"], [1, "pull", 3]])
+    assert.equal(await add(...event), true);
+  const args = [1000, sites], reader = { roles: ["aggregate"], at: 4100 };
+  for (const roles of [[], ["receipts"], ["write", "span"]])
+    assert.equal(await call("views", args, { roles }), "refused");
+  for (const bad of [[sites[0], sites[0]], [{ ...sites[1], deployment: "private" }], Array(17).fill(sites[0])])
+    assert.equal(await call("views", [1000, bad], reader), "refused");
+  assert.equal(await call("views", args, { ...reader, tags: { ...tags, cache: "warm" } }), "refused");
+  assert.equal(await call("views", args, { ...reader, scope: sha("other") }), "refused");
+  const result = await call("views", args, reader);
+  assert.deepEqual([result.tags, result.since, result.through], [tags, 3100, 4100]);
+  for (const secret of [trace.traceId, "spanId", "traceId", "private", ...sites.flatMap(Object.values)])
+    assert.equal(JSON.stringify(result).includes(secret), false);
+  const [app, first, a, b, second, otherA, retired, c, pull, push] = result.views;
+  assert.deepEqual(result.views.map(view => view.n), [4, 3, 2, 1, 1, 1, 0, 0, 3, 1]);
+  assert.deepEqual([app.level, first.level, a.level, b.instanceNumber, second.deploymentNumber,
+    otherA.instanceNumber, retired.level, c.level, pull.query, push.query],
+  ["app", "deployment", "instance", 2, 2, 3, "deployment", "instance", "pull", "push"]);
+  assert.deepEqual(app.series[0].metrics.elapsedMs, { n: 4, p50: 3, p90: null, p99: null });
+  assert.equal(pull.series[0].failed, 1);
+  assert.equal(pull.series[0].totals.transferredBytes, 14);
+  assert.equal(otherA.series[0].totals.transferredBytes, null);
+  assert.equal(a.series[0].totals.transferredBytes, 12);
+  assert.equal((await call("views", args, { ...reader, at: 5000 })).views.every(view => view.n === 0), true);
+});
+
+// Browser samples use a separate grant. The durable actor owns all tags,
+// persistence, ingestion times and lifetime. This is a private fixture.
+test("listing actor accepts only the admitted epoch and measured fields across restarts", async t => {
+  const send = await sqliteMeter(t, tags);
+  const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 8 };
+  const mode = { at: null, durable: true, roles: ["write", "listing"], options };
+  const row = { elapsedMs: 9.5, partial: false, outcome: "complete", fuel: 321, firstInteractiveMs: 10,
+    fetchMs: 3, requests: 1, transferredBytes: 700, initMs: 2.5 };
+  assert.equal(await send("listing", [tags, row], mode), true);
+  for (const override of [{ appId: "other" }, { source: "other" }, { cache: "warm" },
+    { buildSha256: sha("other") }, { variantHash: sha("other") }, { browser: "private" }]) {
+    assert.equal(await send("listing", [{ ...tags, ...override }, row], mode), false);
+  }
+  for (const extra of [{ action: "private" }, { at: 42 }, { traceId: "a".repeat(32) },
+    { elapsedMs: -1 }, { partial: true }, { requests: -1 }, { fetchMs: 99 }]) {
+    assert.equal(await send("listing", [tags, { ...row, ...extra }], mode), false);
+  }
+  for (const roles of [["write"], ["listing"], []]) {
+    assert.equal(await send("listing", [tags, row], { ...mode, roles }), false);
+  }
+  assert.equal(await send("report", [], mode), "refused");
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.equal(report.n, 1);
+  assert.equal(report.metrics.firstInteractiveMs.n, 1);
+  assert.equal(report.totals.transferredBytes, 700);
+  assert.equal(report.outcomes.complete, 1);
+  const stats = await send("inspect", [], mode);
+  assert.equal(stats.rows, 1);
+  assert.ok(stats.deadline >= stats.oldest);
+});

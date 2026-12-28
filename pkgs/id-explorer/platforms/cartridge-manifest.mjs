@@ -7,6 +7,13 @@ export const CARTRIDGE_MANIFEST_SCHEMA = "id.cartridge-manifest/v1";
 const KEBAB_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CARTRIDGE_ID_RE = /^([a-z0-9]+(?:-[a-z0-9]+)*)\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
+const COMMIT_SHA40_RE = /^[0-9a-f]{40}$/;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+const GITHUB_COMMIT_PATH_RE = /^\/[^/]+\/[^/]+\/(?:tree|blob|commit)\/([0-9a-f]{40})(?:\/.*)?$/;
+const RAW_GITHUB_SHA_RE = /^\/[^/]+\/[^/]+\/([0-9a-f]{40})\/.+$/;
+const URL_SHA_SEGMENT_RE = /\/([0-9a-f]{40})(?:\/|$)/;
+const FORBIDDEN_VENDOR_REF_RE =
+  /\/refs\/(?:heads|tags)\/|(?:^|\/)(?:tree|blob|raw|commits)\/(?:main|master|HEAD|v?\d+\.\d+(?:\.\d+)?)(?:\/|$)/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DEEP_LINK_RE =
   /^\/try\/system\/([a-z0-9]+(?:-[a-z0-9]+)*)\/cart\/([a-z0-9]+(?:-[a-z0-9]+)*)\/\?sha256=([0-9a-f]{8,64})$/;
@@ -35,15 +42,62 @@ export const OPTIONAL_KEYS = Object.freeze([
   "runtimeKind",
   "rocAppPlatform",
   "compatibilityScope",
+  "vendorUrl",
+  "vendorRevision",
+  "licenseState",
 ]);
 
 const ALLOWED_MANIFEST_RUNTIME_KINDS = new Set(["cartridge-machine", "fixture-subset"]);
+const ALLOWED_LICENSE_STATES = new Set(["declared", "detected", "disagreement", "unknown"]);
+const SHIPPABLE_LICENSE_STATES = new Set(["declared", "detected"]);
 const ALLOWED_KEY_SET = new Set([...REQUIRED_KEYS, ...OPTIONAL_KEYS]);
 const DANGEROUS_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const isNonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
 
 const MAX_MANIFEST_NODES = 1024;
 const MAX_MANIFEST_SLOTS = 4096;
+
+function hasUnsafeUrlPathSegments(rawUrl, pathname) {
+  const pathsToCheck = [pathname];
+  if (typeof rawUrl === "string") {
+    const schemeIdx = rawUrl.indexOf("://");
+    if (schemeIdx >= 0) {
+      const rest = rawUrl.slice(schemeIdx + 3);
+      const pathStart = rest.search(/[/?#\\]/);
+      if (pathStart >= 0 && rest[pathStart] !== "?" && rest[pathStart] !== "#") {
+        const afterHost = rest.slice(pathStart);
+        const endIdx = afterHost.search(/[?#]/);
+        const rawPath = endIdx >= 0 ? afterHost.slice(0, endIdx) : afterHost;
+        if (rawPath.includes("\\")) return true;
+        pathsToCheck.push(rawPath);
+      }
+    }
+  }
+  for (const p of pathsToCheck) {
+    for (const seg of p.split("/")) {
+      let decoded = seg;
+      try {
+        decoded = decodeURIComponent(seg);
+      } catch {}
+      let decodedTwice = decoded;
+      try {
+        decodedTwice = decodeURIComponent(decoded);
+      } catch {}
+      for (const candidate of [seg, decoded, decodedTwice]) {
+        if (
+          candidate === "." ||
+          candidate === ".." ||
+          candidate.includes("/") ||
+          candidate.includes("\\") ||
+          CONTROL_CHAR_RE.test(candidate)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 
 function isPlainRecord(value) {
   if (value === null || typeof value !== "object" || Array.isArray(value) || ArrayBuffer.isView(value)) {
@@ -319,15 +373,60 @@ function validateSnapshottedManifest(m, systemDescriptor = null) {
     }
   }
 
+  const isOriginalInRepo =
+    m.upstreamRevision === "original" &&
+    m.upstreamUrl === "https://github.com/developing-today/code";
+  const upstreamRevValid =
+    typeof m.upstreamRevision === "string" && COMMIT_SHA40_RE.test(m.upstreamRevision);
+
+  if (isNonEmptyString(m.upstreamRevision) && !isOriginalInRepo && !upstreamRevValid) {
+    errors.push(
+      "upstreamRevision must be a 40-character lowercase hex commit SHA (or 'original' for in-repo developing-today/code fixtures)"
+    );
+  }
+
   if (isNonEmptyString(m.upstreamUrl)) {
-    let parsedUrl = null;
-    try {
-      parsedUrl = new URL(m.upstreamUrl);
-    } catch {
-      parsedUrl = null;
-    }
-    if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
-      errors.push("upstreamUrl must be a valid http:// or https:// URL");
+    if (CONTROL_CHAR_RE.test(m.upstreamUrl)) {
+      errors.push("upstreamUrl must not contain control characters");
+    } else {
+      let parsedUrl = null;
+      try {
+        parsedUrl = new URL(m.upstreamUrl);
+      } catch {
+        parsedUrl = null;
+      }
+      if (!parsedUrl || (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:")) {
+        errors.push("upstreamUrl must be a valid http:// or https:// URL");
+      } else if (parsedUrl.username || parsedUrl.password) {
+        errors.push("upstreamUrl must not contain userinfo");
+      } else if (parsedUrl.hostname.endsWith(".")) {
+        errors.push("upstreamUrl hostname must not end with a trailing dot");
+      } else if (hasUnsafeUrlPathSegments(m.upstreamUrl, parsedUrl.pathname)) {
+        errors.push("upstreamUrl must not contain dot or encoded separator path segments");
+      } else if (!isOriginalInRepo) {
+        if (FORBIDDEN_VENDOR_REF_RE.test(parsedUrl.pathname)) {
+          errors.push(
+            "upstreamUrl must not use branch or tag refs (/refs/heads/, /refs/tags/, or branch/tag path segments)"
+          );
+        } else {
+          const host = parsedUrl.hostname.toLowerCase();
+          let shaMatch = null;
+          if (host === "github.com" || host === "www.github.com") {
+            shaMatch = GITHUB_COMMIT_PATH_RE.exec(parsedUrl.pathname);
+          } else if (host === "raw.githubusercontent.com") {
+            shaMatch = RAW_GITHUB_SHA_RE.exec(parsedUrl.pathname);
+          } else {
+            shaMatch = URL_SHA_SEGMENT_RE.exec(parsedUrl.pathname);
+          }
+          if (!shaMatch) {
+            errors.push("upstreamUrl must be pinned to a 40-character lowercase hex commit SHA");
+          } else if (upstreamRevValid && shaMatch[1] !== m.upstreamRevision) {
+            errors.push(
+              `upstreamUrl commit SHA '${shaMatch[1]}' does not match upstreamRevision '${m.upstreamRevision}'`
+            );
+          }
+        }
+      }
     }
   }
 
@@ -407,6 +506,78 @@ function validateSnapshottedManifest(m, systemDescriptor = null) {
     (!isNonEmptyString(m.compatibilityScope) || m.compatibilityScope.length > 512)
   ) {
     errors.push("compatibilityScope must be a non-empty string (<= 512 chars)");
+  }
+
+  // Optional vendor mirror & license ingest state fields (Interface Contract #2).
+  const hasVendorUrl = Object.prototype.hasOwnProperty.call(m, "vendorUrl");
+  const hasVendorRevision = Object.prototype.hasOwnProperty.call(m, "vendorRevision");
+  const hasLicenseState = Object.prototype.hasOwnProperty.call(m, "licenseState");
+
+  const vendorRevValid =
+    hasVendorRevision && typeof m.vendorRevision === "string" && COMMIT_SHA40_RE.test(m.vendorRevision);
+  if (hasVendorRevision && !vendorRevValid) {
+    errors.push("vendorRevision must be a 40-character lowercase hex commit SHA");
+  }
+
+  if (hasVendorUrl) {
+    if (!hasVendorRevision) {
+      errors.push("vendorUrl requires a matching 40-character lowercase hex vendorRevision");
+    }
+    if (typeof m.vendorUrl === "string" && CONTROL_CHAR_RE.test(m.vendorUrl)) {
+      errors.push("vendorUrl must not contain control characters");
+    } else {
+      let parsedVendorUrl = null;
+      if (isNonEmptyString(m.vendorUrl)) {
+        try {
+          parsedVendorUrl = new URL(m.vendorUrl);
+        } catch {
+          parsedVendorUrl = null;
+        }
+      }
+      if (
+        !parsedVendorUrl ||
+        (parsedVendorUrl.protocol !== "https:" && parsedVendorUrl.protocol !== "http:")
+      ) {
+        errors.push("vendorUrl must be a valid http:// or https:// URL");
+      } else if (parsedVendorUrl.username || parsedVendorUrl.password) {
+        errors.push("vendorUrl must not contain userinfo");
+      } else if (parsedVendorUrl.hostname.endsWith(".")) {
+        errors.push("vendorUrl hostname must not end with a trailing dot");
+      } else if (hasUnsafeUrlPathSegments(m.vendorUrl, parsedVendorUrl.pathname)) {
+        errors.push("vendorUrl must not contain dot or encoded separator path segments");
+      } else if (FORBIDDEN_VENDOR_REF_RE.test(parsedVendorUrl.pathname)) {
+        errors.push(
+          "vendorUrl must not use branch or tag refs (/refs/heads/, /refs/tags/, or branch/tag path segments)"
+        );
+      } else {
+        const host = parsedVendorUrl.hostname.toLowerCase();
+        let shaMatch = null;
+        if (host === "github.com" || host === "www.github.com") {
+          shaMatch = GITHUB_COMMIT_PATH_RE.exec(parsedVendorUrl.pathname);
+        } else if (host === "raw.githubusercontent.com") {
+          shaMatch = RAW_GITHUB_SHA_RE.exec(parsedVendorUrl.pathname);
+        } else {
+          shaMatch = URL_SHA_SEGMENT_RE.exec(parsedVendorUrl.pathname);
+        }
+        if (!shaMatch) {
+          errors.push("vendorUrl must be pinned to a 40-character lowercase hex commit SHA");
+        } else if (vendorRevValid && shaMatch[1] !== m.vendorRevision) {
+          errors.push(
+            `vendorUrl commit SHA '${shaMatch[1]}' does not match vendorRevision '${m.vendorRevision}'`
+          );
+        }
+      }
+    }
+  }
+
+  if (hasLicenseState) {
+    if (typeof m.licenseState !== "string" || !ALLOWED_LICENSE_STATES.has(m.licenseState)) {
+      errors.push("licenseState must be one of 'declared', 'detected', 'disagreement', 'unknown'");
+    } else if (!SHIPPABLE_LICENSE_STATES.has(m.licenseState)) {
+      errors.push(
+        `licenseState '${m.licenseState}' is not shippable; resolve disagreement/unknown before admitting to cartridge manifests`
+      );
+    }
   }
 
   if (sys) {

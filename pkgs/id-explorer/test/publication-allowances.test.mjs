@@ -153,3 +153,111 @@ test("an admin can raise the default, freeze a namespace and restore defaults wi
   assert.equal(get(alice.id).usage.uploadsPerMinute,65);
   assert.equal(get(alice.id).overridden,false);
 });
+
+test("private HTTP publication crosses both shared ceilings while public admission stays bounded", async t => {
+  const db = catalogDb();
+  t.after(db.close);
+  const api = (actor, body, privatePages = true) => storeResponse(new Request("https://demo.test/try/store/api",
+    body ? { method:"POST",headers:{origin:"https://demo.test","content-type":"application/json"},
+      body:JSON.stringify(body) } : {}), db,actor,null,null,{privatePages});
+  const body = (actor,name) => ({ op:"publish", filename:"app.bin", base64:"YWJj",
+    listing:{...listing(actor.id,name),pages:Array.from({length:4},()=>({title:"Notes",markdown:"a".repeat(4800)}))} });
+  const exec = db.sql.exec.bind(db.sql);
+  db.sql.exec = (sql,...args) => {
+    assert.doesNotMatch(sql,/count\(\*\) AS total,[\s\S]+FROM releases/i);
+    return exec(sql,...args);
+  };
+  for (let i=0;i<15;i++) {
+    const actor = { id:"u-"+i.toString(16).padStart(64,"0") };
+    for (let j=0;j<20;j++) {
+      const response = await api(actor,body(actor,"Drawing "+j));
+      assert.equal(response.status,200);
+    }
+  }
+  const added = await api(alice,body(alice,"Independent"));
+  assert.equal(added.status,200);
+  const id = (await added.json()).id;
+  assert.equal((await (await api(alice,body(alice,"Independent"))).json()).id,id);
+  const stats = exec("SELECT count(*) AS n,sum(length(CAST(manifest AS BLOB))) AS bytes FROM releases").toArray()[0];
+  assert.equal(stats.n,301);
+  assert.ok(stats.bytes>4*MiB);
+  const window = await (await api(alice)).json();
+  assert.equal(window.listings.filter(row=>row.namespace !== "id").length,40);
+  const visible = await (await api(alice,{op:"allowance",namespace:alice.id})).json();
+  assert.equal(visible.usage.apps,1);
+  assert.equal(visible.usage.storageBytes,3);
+  const indexed = await storeResponse(new Request("https://demo.test/try/store/api?page=1&q=independent"),
+    db,alice,null,null,{privatePages:true});
+  assert.equal((await indexed.json()).listings[0].id,id);
+  // Even a reused test storage handle must never carry the private switch
+  // into a public request. The production bindings remain separate.
+  db.sql.exec = exec;
+  assert.equal((await api(bob,body(bob,"Public"),false)).status,409);
+  assert.equal((await api(bob,body(bob,"Private"))).status,200);
+});
+
+test("scoped metadata and rollback stay bounded after removing the shared app limit", t => {
+  const { catalog, db, save } = fixture(t);
+  const large = (name,size) => db.transactionSync(()=>{
+    const command = project(alice.id,name,1);
+    command.listing.description = "x".repeat(size);
+    return catalog.write(alice,command,now);
+  });
+  const {id} = large("Original",50000);
+  const seq = catalog.releases(alice,id).versions[0].seq;
+  save(alice,"Original",1);
+  for (let i=0;i<10;i++) large("Large "+i,48000);
+  assert.throws(()=>large("Additional",48000),{status:409});
+  assert.throws(()=>large("Huge",65536),{status:413});
+  assert.throws(()=>db.transactionSync(()=>catalog.rollback(alice,{id,seq},now)),{status:409});
+  assert.equal(catalog.lookup(id).description,"Drawing");
+  assert.ok(save(bob,"New namespace",1).id);
+});
+
+test("private grants page safely beyond 4096 total memberships and bound each individual list", async t => {
+  const { db, catalog, save, grant } = fixture(t);
+  const call = (actor, cursor, privatePages = true) => storeResponse(new Request("https://demo.test/try/store/api",
+    { method:"POST",headers:{origin:"https://demo.test","content-type":"application/json"},
+      body:JSON.stringify({op:"publisher_grants",cursor}) }), db,actor,null,null,{privatePages});
+  db.transactionSync(()=>catalog.rows(`WITH RECURSIVE items(n) AS (
+    VALUES(0) UNION ALL SELECT n+1 FROM items WHERE n<4095)
+    INSERT INTO publishers(namespace,member)
+      SELECT 'g-one',printf('u-%064x',n) FROM items`));
+  grant(alice);
+  grant(alice);
+  grant(bob);
+  assert.ok(save(alice,"Group app",1,group).id);
+  assert.equal(catalog.one("SELECT count(*) AS n FROM publishers").n,4098);
+  const first = catalog.storeWindow(admin);
+  assert.equal(first.groups.length,1);
+  assert.equal(first.groups[0].members.length,40);
+  assert.ok(first.grantCursor);
+  const second = await (await call(admin,first.grantCursor)).json();
+  assert.equal(second.groups[0].members[0],"u-"+"28".padStart(64,"0"));
+  assert.equal(second.groups[0].members.length,40);
+  const members = new Set(first.groups[0].members);
+  let cursor = first.grantCursor;
+  while (cursor) {
+    const page = catalog.publisherGrants(admin,cursor);
+    const rows = page.groups.flatMap(g=>g.members);
+    assert.ok(rows.length<=40);
+    for (const member of rows) members.add(member);
+    cursor = page.grantCursor;
+  }
+  assert.equal(members.size,4098);
+  assert.equal((await call(alice,first.grantCursor)).status,403);
+  assert.equal((await call(admin,first.grantCursor,false)).status,403);
+  assert.equal((await call({...admin,guest:true},first.grantCursor)).status,403);
+  assert.equal((await call({...admin,apiToken:true},first.grantCursor)).status,403);
+  assert.equal((await call(admin,"!")).status,400);
+  assert.equal((await call(admin,btoa(JSON.stringify(["g-a",bob.id,"extra"])))).status,400);
+  const another = {id:"u-"+"f".repeat(64)};
+  db.transactionSync(()=>catalog.rows(`WITH RECURSIVE items(n) AS (
+    VALUES(0) UNION ALL SELECT n+1 FROM items WHERE n<4095)
+    INSERT INTO publishers(namespace,member)
+      SELECT printf('g-membership-%d',n),? FROM items`,another.id));
+  assert.throws(()=>grant(another),{status:409});
+  grant(admin);
+  assert.deepEqual(catalog.storeWindow(bob).namespaces,[bob.id,group]);
+  assert.deepEqual(catalog.storeWindow(bob).groups,[]);
+});

@@ -201,23 +201,32 @@ fn rebase_only_a_concurrent_author_on_the_same_frontier() -> Result<()> {
     let fork = log.sign(&session, &alice, &graph("c"), &frame)?;
     let rival = log.sign(&session, &bob, &graph("b"), &frame)?;
     let winner = log.accept(&session, &first, |_| true, |_| Ok(()))?;
+    let folded = std::cell::Cell::new(false);
     let check = |signed, allowed| {
         log.accept(
             &session,
             signed,
             |_| allowed,
-            |_| panic!("must not fold a conflict"),
+            |_| {
+                folded.set(true);
+                bail!("must not fold a conflict")
+            },
         )
     };
     assert_eq!(check(&first, true)?, winner);
-    assert!(!check(&rival, false).unwrap_err().is::<DocumentConflict>());
+    let Err(error) = check(&rival, false) else {
+        bail!("expected unauthorized rival to be rejected");
+    };
+    assert!(!error.is::<DocumentConflict>());
     for (request, expected) in [(&rival, Some(0)), (&fork, None)] {
-        let error = check(request, true).unwrap_err();
+        let Err(error) = check(request, true) else {
+            bail!("expected conflict error for signed document operation");
+        };
         assert_eq!(error.to_string(), "conflicting signed document operation");
-        assert_eq!(
-            error.downcast_ref::<DocumentConflict>().unwrap().rebase_at,
-            expected
-        );
+        let conflict = error
+            .downcast_ref::<DocumentConflict>()
+            .context("expected DocumentConflict")?;
+        assert_eq!(conflict.rebase_at, expected);
     }
     assert_eq!(
         log.batches(&session, "private")?,
@@ -228,14 +237,14 @@ fn rebase_only_a_concurrent_author_on_the_same_frontier() -> Result<()> {
     let accepted = log.accept(&session, &next, |_| true, |_| Ok(()))?;
     assert_eq!((accepted.sequence, accepted.author_sequence), (1, 0));
     // A stale competing header is now an author fork.
-    assert_eq!(
-        check(&rival, true)
-            .unwrap_err()
-            .downcast_ref::<DocumentConflict>()
-            .unwrap()
-            .rebase_at,
-        None
-    );
+    let Err(error) = check(&rival, true) else {
+        bail!("expected stale competing header to conflict");
+    };
+    let conflict = error
+        .downcast_ref::<DocumentConflict>()
+        .context("expected DocumentConflict")?;
+    assert_eq!(conflict.rebase_at, None);
+    assert!(!folded.get(), "must not fold a conflict");
     Ok(())
 }
 

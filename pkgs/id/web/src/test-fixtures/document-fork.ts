@@ -3,6 +3,8 @@
 import { Packr } from "msgpackr";
 import { graphDocumentMerge, graphDocumentRevision } from "../collab-graph-fork";
 import { type GraphDivergence } from "../collab-graph-merge";
+import { graphProjection } from "../collab-graph-native";
+export { graphProjection } from "../collab-graph-native";
 
 const id = (n: number) => n.toString(16).padStart(64, "0");
 const document = "content/raw-blake3-256." + id(7);
@@ -16,22 +18,6 @@ const replace = (from: number, to: number, text: string) => ({
 const wire = new Packr({ useRecords: false, structuredClone: false });
 function batch(n: number, ...steps: ReturnType<typeof replace>[]) {
   return { operation: id(n), baseVersion: 0, frame: new Uint8Array(wire.pack([1, 0, steps, n])) };
-}
-
-export function graphProjection(input: GraphDivergence) {
-  const path = structuredClone(input);
-  for (const side of [path.left, path.right]) {
-    for (const batch of side.batches) {
-      if (
-        !Array.isArray(batch.frame) ||
-        batch.frame.length > 1024 * 1024 ||
-        !batch.frame.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
-      )
-        throw Error("Bad native frame");
-      batch.frame = new Uint8Array(batch.frame);
-    }
-  }
-  return path;
 }
 
 export function documentFork(actor: string, native?: GraphDivergence) {

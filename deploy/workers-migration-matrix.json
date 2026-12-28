@@ -145,7 +145,7 @@
       "protected_environments": ["atlas-search-production"],
       "health_url": "https://atlas-search.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2",
+      "last_deployed_commit": "7b344b881b6bca719e01d33efcb82d72ccba81e8",
       "baseline_missing": false,
       "secrets_referenced": [
         "ACCESS_CLIENT_ID",
@@ -447,7 +447,7 @@
       "protected_environments": [],
       "health_url": "https://fleet-hosted.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "5d0a5ce70c4eed035d54944af39462011371ccfc",
+      "last_deployed_commit": "7b344b881b6bca719e01d33efcb82d72ccba81e8",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",

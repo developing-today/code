@@ -37,6 +37,7 @@ set -e
 WORK="$TMP/work"
 mkdir -p "$WORK/host/src"
 cp "$TARGET" "$WORK/build-native.sh"
+cp "$SCRIPT_DIR/../roc-native-archive.sh" "$TMP/"
 printf '// stub\n' >"$WORK/host/src/native_worker.zig"
 
 # 3. Fails cleanly when MUSL_PIECES is missing one of the four required files
@@ -48,6 +49,20 @@ ZIG_LOG="$TMP/zig.log"
 cat >"$FAKE_ZIG" <<EOF
 #!/bin/sh
 printf '%s\n' "\$*" >>"$ZIG_LOG"
+if [ "\$1" = ar ]; then
+  case "\$2" in
+    t) printf '/build/abc/clone.o\\n/build/def/clone.o\\n/build/ghi/worker.o\\n' ;;
+    x) printf 'last' >clone.o; printf 'end' >worker.o ;;
+    pP) case "\$4" in
+      /build/abc/clone.o) printf 'first' ;;
+      /build/def/clone.o) printf 'last' ;;
+      *) exit 12 ;;
+    esac ;;
+    qcDs) dest=\$3; shift 3; cat "\$@" >"\$dest" ;;
+    *) exit 13 ;;
+  esac
+  exit 0
+fi
 for arg in "\$@"; do
   case "\$arg" in
     -femit-bin=*)
@@ -96,6 +111,12 @@ grep -q '^build-lib ' "$ZIG_LOG" || {
   echo "FAIL: expected non-empty libhost.a" >&2
   exit 1
 }
+
+# Oracle: both distinct clone.o members survive in their original order.
+[[ $(cat "$WORK/targets/x64musl/libhost.a") == firstlastend ]]
+for f in crt1.o libc.a libzigc.a libcompiler_rt.a; do
+  cmp "$GOOD_PIECES/$f" "$WORK/targets/x64musl/$f"
+done
 
 # 5. Fails if zig build-lib exits 0 without producing non-empty libhost.a
 EMPTY_ZIG="$TMP/empty-zig"

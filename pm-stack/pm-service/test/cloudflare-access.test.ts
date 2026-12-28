@@ -99,6 +99,13 @@ class FakeTenancyDb implements D1DatabaseLike {
           }
           return { success: true, results: [] as T[] };
         }
+        if (sql.includes("FROM binding")) {
+          const [bindingId] = bound;
+          if (bindingId === OWNER_BINDING && db.accountId) {
+            return { success: true, results: [{ account_id: db.accountId }] as T[] };
+          }
+          return { success: true, results: [] as T[] };
+        }
         return { success: true, results: [] as T[] };
       },
     };
@@ -427,7 +434,9 @@ describe("authenticateCloudflareAccess", () => {
     );
 
     // Invalid signature
-    await checkRejected(reqWithJwt(await signJwt(wrongKey.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims())));
+    await checkRejected(
+      reqWithJwt(await signJwt(wrongKey.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims())),
+    );
 
     // Wrong algorithms: none, HS256
     const algNone = `${b64urlJson({ alg: "none", kid: "kid-1" })}.${b64urlJson(validClaims())}.`;
@@ -437,32 +446,55 @@ describe("authenticateCloudflareAccess", () => {
 
     // Wrong iss & aud
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ iss: "https://evil.cloudflareaccess.com" }))),
+      reqWithJwt(
+        await signJwt(
+          key1.pair.privateKey,
+          { alg: "RS256", kid: "kid-1" },
+          validClaims({ iss: "https://evil.cloudflareaccess.com" }),
+        ),
+      ),
     );
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ aud: "other-aud" }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ aud: "other-aud" })),
+      ),
     );
 
     // Expired exp & future nbf
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ exp: NOW_SEC - 120 }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ exp: NOW_SEC - 120 })),
+      ),
     );
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ nbf: NOW_SEC + 120 }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ nbf: NOW_SEC + 120 })),
+      ),
     );
 
     // email_verified: false & non-owner email
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ email_verified: false }))),
+      reqWithJwt(
+        await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ email_verified: false })),
+      ),
     );
     await checkRejected(
-      reqWithJwt(await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims({ email: "stranger@example.com" }))),
+      reqWithJwt(
+        await signJwt(
+          key1.pair.privateKey,
+          { alg: "RS256", kid: "kid-1" },
+          validClaims({ email: "stranger@example.com" }),
+        ),
+      ),
     );
 
     // Missing required Access config vars
     const validJwt = await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims());
     await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_TEAM_DOMAIN: undefined }));
-    await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_TEAM_DOMAIN: "https://snowy-sun-58a9.cloudflareaccess.com" }));
+    await checkRejected(
+      reqWithJwt(validJwt),
+      baseEnv(tenancy, { ACCESS_TEAM_DOMAIN: "https://snowy-sun-58a9.cloudflareaccess.com" }),
+    );
     await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_AUD: "" }));
     await checkRejected(reqWithJwt(validJwt), baseEnv(tenancy, { ACCESS_OWNER_EMAILS: "" }));
 
@@ -625,5 +657,37 @@ describe("pm-service worker Access JWT integration", () => {
       oauthOpts,
     );
     expect(credApiRes.status).toBe(401);
+  });
+
+  test("resolves active owner binding from TENANCY_DB when PM_MCPX_OWNER_* and Google link are unset", async () => {
+    const key = await generateRsaKey("kid-fallback");
+    const { fetchImpl } = jwksFetch({ keys: [key.publicJwk] });
+    const jwt = await signJwt(key.pair.privateKey, { alg: "RS256", kid: "kid-fallback", typ: "JWT" }, validClaims());
+    const tenancy = new FakeTenancyDb();
+    const env = baseEnv(tenancy, {
+      PM_MCPX_MANAGEMENT: undefined,
+      PM_MCPX_OWNER_ACCOUNT: undefined,
+      PM_MCPX_OWNER_BINDING: undefined,
+      PM_MCPX_OWNER_SUB: undefined,
+    });
+    const oauthOpts = { fetchImpl, now: () => NOW_MS };
+
+    // Live /agent-credentials serves 200 directly via verified Access JWT (no redirect to Google OAuth).
+    const credPage = await handlePmServiceFetch(
+      new Request(`${ORIGIN}/agent-credentials`, { headers: { "cf-access-jwt-assertion": jwt } }),
+      env,
+      oauthOpts,
+    );
+    expect(credPage.status).toBe(200);
+
+    // Non-owner role is still denied (falls back to redirect).
+    tenancy.roles = ["read-only"];
+    const denied = await handlePmServiceFetch(
+      new Request(`${ORIGIN}/agent-credentials`, { headers: { "cf-access-jwt-assertion": jwt } }),
+      env,
+      oauthOpts,
+    );
+    expect(denied.status).toBe(302);
+    expect(denied.headers.get("location")).toBe("/login?next=%2Fagent-credentials");
   });
 });

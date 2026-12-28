@@ -53,9 +53,7 @@ class RewriteCron(unittest.TestCase):
     def test_replaces_only_the_banner_cron_line(self):
         out = ma.rewrite_cron(CALLER, "47 5 * * 1", "caller.yml")
         changed = [
-            (a, b)
-            for a, b in zip(CALLER.splitlines(), out.splitlines())
-            if a != b
+            (a, b) for a, b in zip(CALLER.splitlines(), out.splitlines()) if a != b
         ]
         self.assertEqual(
             changed, [('    - cron: "13 6 * * 0"', '    - cron: "47 5 * * 1"')]
@@ -63,7 +61,9 @@ class RewriteCron(unittest.TestCase):
 
     def test_missing_banners_fail_loudly(self):
         with self.assertRaises(ValueError):
-            ma.rewrite_cron('on:\n  schedule:\n    - cron: "1 1 * * *"\n', "0 0 * * *", "x.yml")
+            ma.rewrite_cron(
+                'on:\n  schedule:\n    - cron: "1 1 * * *"\n', "0 0 * * *", "x.yml"
+            )
 
     def test_no_cron_line_between_banners_fails(self):
         text = "# >>> MANAGED SCHEDULE — x\n\n# <<< MANAGED SCHEDULE — x\n"

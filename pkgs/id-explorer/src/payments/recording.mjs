@@ -530,7 +530,11 @@ export async function verifyRecording(object, { unit, tx_id, authority, operator
         for (const phase of record.phases) {
           const leg = record.legs.find(item => item.kind === "release" && item.hold_id === phase.hold_id);
           const prior = await fetchProof(lookup, unit, phase.previous);
-          const event = prior?.receipts?.find(item => item.account === leg.from)?.evidence;
+          if (!prior) {
+            elements.outputs = "missing";
+            return report;
+          }
+          const event = prior.receipts?.find(item => item.account === leg.from)?.evidence;
           check(event?.hash === phase.after && prior.record.unit === unit &&
             prior.record.tx_id === phase.previous && prior.record.authority === authority &&
             prior.record.status === "settled" && prior.record.receipt.class === "B" &&

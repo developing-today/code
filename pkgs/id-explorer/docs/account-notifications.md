@@ -1,0 +1,41 @@
+# Private account notifications
+
+The account catalog owns one inbox per active ID. PM and ID can use the
+same `AccountNotifications.handle(request, command)` interface. Each
+command includes the active ID in `owner`. Reads, marks and follows
+require an authenticated same-origin POST. Changing an active identity
+invalidates a request issued for the previous one.
+
+- `follow` takes a `kind` of `user`, `thread` or `chatroom`, its stable
+  `subject` ID and a Boolean `enabled`. The host checks current visibility.
+  A user uses an ID account key. Threads and chatrooms use graph IDs.
+- `inbox` returns a page in descending delivery order. Pass the last
+  visible item ID as `before` for another page. The maximum page size is 64.
+- `mark` takes the item `id` and Boolean `read` value. A mark changes
+  only this account's state. The same authorization applies as for reads.
+
+An activity can match more than one follow but appears once. A new follow
+starts at the current event sequence and time. Unfollowing hides an item
+if no other follow still matches. A later follow does not replay the gap.
+Existing publisher and league follows remain independent opt-ins.
+Reading always checks the current topic permission, event permission,
+operator role, classification and any later increase in case sensitivity.
+
+## Trusted sources
+
+Only the owning host calls `recordSource(ref)`. It resolves a trusted
+projection from `notificationSource(ref)`. The community projection
+contains activity or comment IDs and permitted routing keys. A user
+review or permanently retained delivery contributes an opaque review
+reference only. The host checks current visibility with `canFollow`,
+`canReadActivity` and `canReadReview`. No notice carries a reporter's
+identity, message body, private claim details or evidence.
+
+Takedown intake records content, namespace, regular copyright and official
+DMCA form notifications in the filing transaction. Held reports enter
+screening. The same notification opens the case once approved. Existing
+account reviews use the user category. Retained DMCA receipts use the
+priority destination. The isolated fixture provides synthetic references
+only. The #32560 coexistence proposal remains under review. This integration
+does not consume mail, send notifications outside the catalog or mount a
+public route. The shared admin interface is tracked in #32553.

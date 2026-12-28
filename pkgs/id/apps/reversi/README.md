@@ -34,8 +34,9 @@ suggestion (the `hint` command is a no-op). Commands accepted by `update`
 
 ## Records, Wants & Snapshots
 
-`wants` returns `"{}"` (no host capabilities requested, matching `purity = "pure"`
-and `permissions = []` in `app.toml`).
+`wants` (`game/Game.roc:214-215`) returns `"{}"` (no host capabilities requested,
+matching `purity = "pure"` and `permissions = []` in `app.toml`; see
+[WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 Records are published as JSON with keys `choices` (array of legal cell indices
 for touch hosts), `board`, `turn`, `plays`, `winner`, `cpu`, `round`, `score`
@@ -63,7 +64,13 @@ invalid suffix) restores a new game (`init(0)`).
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`,
 `wasm_bundle = "web/reversi-web.wasm"`, `purity = "pure"`, `permissions = []`;
-`game/Game.roc:215` emits `wants = |_model| "{}"`). `game/Game.roc` contains 47 `expect` tests and
+`game/Game.roc:214-215` emits `wants = |_model| "{}"`). See
+[ABI.md](../../examples/roc-world/ABI.md) and
+[WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) for the host ABI and
+capability-request contracts. `stdio/main.roc` wraps `Game.program` via
+`Inspect.stdio_turns(Game.program, "reversi", summary, seat)` (`READY`/`OK`/`ERR:`/`RESET`/`BYE`
+line protocol with `records`/`state`, `reset`, and `quit`), and `web/build.sh` enforces
+a zero-argument guard (`exit 2`) and `wasm_size_budget`. `game/Game.roc` contains 47 `expect` tests and
 `stdio/main.roc` contains 6 `expect` tests (53 total). Run from
 `pkgs/id/apps/reversi/` inside `nix develop ./pkgs/id`:
 
@@ -92,3 +99,17 @@ id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/rever
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 3233  (plays row 2, column 3)
 ```
+
+## Host ABI & Platform Contracts
+
+`reversi` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/reversi"`, `wasm_bundle = "web/reversi-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and text protocol adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/reversi`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio_turns(Game.program, "reversi", summary, seat)` via `id-midway-kit`): Bridges the shared `Game.program` contract to line-mode stdio inspection and CLI play.
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` (`game/Game.roc:214-215`)**: `wants = |_model| "{}"` emits an empty capability request object on every state, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

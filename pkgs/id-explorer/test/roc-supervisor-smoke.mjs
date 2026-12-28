@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { checklistPublication } from "./roc-supervisor-release.mjs";
 import { compileAuthorized } from "../scripts/roc-builder.mjs";
 import { admitRocBuild } from "../src/roc-build.mjs";
@@ -89,5 +90,6 @@ async function compileAndReplay() {
   assert.deepEqual(hit.bytes, proof.bytes);
   assert.equal(cache.size, 1);
   await publication.verify({ source, hit, proof, archive: cache.values().next().value,
-    authority: admission.publicKey });
+    authority: admission.publicKey, openArchive: access => rocReleaseArchive(source, service, access) });
+  assert.equal(cache.size, 1);
 }

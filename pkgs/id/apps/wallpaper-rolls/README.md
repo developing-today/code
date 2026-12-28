@@ -44,7 +44,7 @@ Fourth pass (lane ZN tranche IJ): a wrong answer now costs 25 points as well as 
 - **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/wallpaper-rolls"`, `wasm_bundle = "web/wallpaper-rolls-web.wasm"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
-- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `core/App.roc:90` (`wants = |_model| "{}"`).
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `core/App.roc:89-90` (`wants : Model -> Str` / `wants = |_model| "{}"`; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
 - **Verification commands (from repo root):**
   - `nix develop ./pkgs/id --command roc test pkgs/id/apps/wallpaper-rolls/core/main.roc` (42 inline `expect` checks in `core/App.roc`)
   - `nix develop ./pkgs/id --command bash pkgs/id/apps/wallpaper-rolls/program/build.sh`
@@ -54,7 +54,9 @@ Fourth pass (lane ZN tranche IJ): a wrong answer now costs 25 points as well as 
 
 ## Host ABI & Platform Contracts
 
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program` (`Panel.keep_status` over `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). Built by standalone `program/build.sh` to `program/wallpaper-rolls.wasm`.
-- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`. Built by standalone `web/build.sh` to `web/wallpaper-rolls-web.wasm`, matching `app.toml` `wasm_bundle`.
-- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:44`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/wallpaper-rolls-stdio`.
+See [ABI.md](../../examples/roc-world/ABI.md) and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) for the shared host ABI and capability-request contracts. All three standalone `build.sh` scripts reject arguments with exit `2`.
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program` (`Panel.keep_status` over `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). Built by standalone `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`) to `program/wallpaper-rolls.wasm`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`. Built by standalone `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`, and `wasm_size_budget`) to `web/wallpaper-rolls-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:39-48`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/wallpaper-rolls-stdio`.
 - **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.

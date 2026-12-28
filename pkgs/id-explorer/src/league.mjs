@@ -1,3 +1,4 @@
+import { boardTrust, isBoardReceipt, scoreHost } from "./score-host.mjs";
 import { competitionKey } from "../player/club/competition.mjs";
 // Public leaderboards (`id.leaderboard/v1`) and legacy Midway / Pacifism / Wake Rush boards.
 // Strict trust provenance: client score claims are ALWAYS `self_reported` (or `offline`).
@@ -181,8 +182,21 @@ export function compareLeaderboardRows(a, b) {
   return cmpStr(String(a?.scope ?? ""), String(b?.scope ?? ""));
 }
 
+// A combined browse page can contain multiple signed Bricks rulesets. A
+// score on a different board must not consume a rank, even across shards.
+function bricksBoard(row) {
+  return row?.receipt?.appId === "bricks" && (row.trust === "audited" || row.trust === "verified")
+    ? competitionKey(row.receipt, row.cohort) : null;
+}
+
 function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
+  const boards = new Map();
   for (let i = 0; i < rows.length; i++) {
+    const board = bricksBoard(rows[i]);
+    if (board !== null) {
+      if (!boards.has(board)) boards.set(board, []);
+      boards.get(board).push(rows[i]);
+    }
     const prev = i > 0 ? rows[i - 1] : null;
     const tied = prev && prev.score === rows[i].score && (
       !groupByTrust || (
@@ -193,6 +207,15 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
       )
     );
     rows[i].rank = tied ? prev.rank : i + 1;
+  }
+  // Browse order prioritizes evidence tiers. Within a signed competition
+  // the high score wins whether it was live-witnessed or replay-verified.
+  for (const group of boards.values()) {
+    group.sort((a,b) => b.score - a.score);
+    for (let i = 0; i < group.length; ++i) {
+      const previous = group[i - 1];
+      group[i].rank = previous && previous.score === group[i].score ? previous.rank : i + 1;
+    }
   }
   return rows;
 }
@@ -463,6 +486,8 @@ function withdrawPlayer(query, viewer) {
   query("DELETE FROM wake_proofs WHERE id=?", viewer);
   query("DELETE FROM league_scores WHERE id=?", viewer);
   query("DELETE FROM league_entries WHERE id=?", viewer);
+  if (tableExists(query, "private_board_receipts"))
+    query("DELETE FROM private_board_receipts WHERE owner=?", viewer);
   query("DELETE FROM league_players WHERE id=?", viewer);
   query(
     `INSERT INTO league_optout(id, withdrawn_at) VALUES(?,?)
@@ -843,6 +868,8 @@ async function officialProof(row, env) {
         claims.buildSha256 !== row.build_sha256 || claims.finalStateHash !== row.final_state_hash ||
         resultId !== sha256HexSync(canonicalRunJson(claims)) ||
         !await env.verifyRunReceipt(canonicalRunJson(signed), signature)) return null;
+    if (claims.appId === "bricks" && claims.scoringPolicy !== undefined &&
+        !validPoints("bricks", claims.score, claims.scoringPolicy)) return null;
     const installed = release && claims.buildSha256 === release.buildSha256 &&
       claims.validatorSha256 === release.validatorSha256;
     if (!installed && !await historicalBuild(env, claims)) return null;
@@ -1019,6 +1046,81 @@ function enrichIdentity(query, buckets) {
   }
 }
 
+// The operator-selected board replaces all other sources for this scope.
+// Reapply withdrawals and moderation after the asynchronous signature pass.
+function boardSnapshot(query, host, viewer, opts, id) {
+  const { scope, filter, trustFilter, build, revision, since, until } = opts;
+  const optout = loadOptout(query), cutoffs = loadOptoutWatermarks(query);
+  const moderation = loadModeration(query, scope);
+  const visible = filter === "friends" ? resolveFriendsSet(query, viewer) : filter === "mine" ? new Set([viewer]) : null;
+  const candidates = [];
+  for (const row of host.list(scope, id)) {
+    const { owner, run_id, result_id, updated_at } = row;
+    if (!publisher(owner) || optout.has(owner) || moderation.isBlocked(owner, run_id) ||
+        visible && !visible.has(owner)) continue;
+    let r;
+    try { r = JSON.parse(row.proof); } catch { continue; }
+    if (!isBoardReceipt(r) || r.playerId !== owner || r.runId !== run_id || r.resultId !== result_id ||
+        r.issuer !== host.issuer || r.appId !== scope || r.board?.id !== id ||
+        ![r.startedAt, r.receivedAt, r.elapsedMs, updated_at].every(validRunTimestamp) ||
+        trustFilter !== "verified_tier" && boardTrust(r) !== trustFilter ||
+        build && build !== r.buildSha256 || revision && revision !== r.revision ||
+        since !== null && r.receivedAt < since || until !== null && r.receivedAt > until) continue;
+    if (host.inputSetup({ owner, runId: run_id, appId: scope, buildSha256: r.buildSha256 }) !== r.board.input)
+      continue;
+    const cutoff = cutoffs.get(owner);
+    if (cutoff !== undefined && !(r.startedAt > cutoff && r.receivedAt > cutoff &&
+        r.startedAt + r.elapsedMs > cutoff && updated_at > cutoff)) continue;
+    candidates.push(row);
+  }
+  return candidates;
+}
+
+async function privateStandings(query, host, env, viewer, opts, id, target) {
+  const { scope, cohort, filter, includeOffline, trustFilter, mode, offset, limit, aroundViewer } = opts;
+  const snapshot = boardSnapshot(query, host, viewer, opts, id);
+  const proofs = snapshot.map(row => JSON.parse(row.proof));
+  const ranked = await host.competition.standings(env, proofs, scope, id, target);
+  check(scoreHost(env, scope) === host &&
+    JSON.stringify(snapshot) === JSON.stringify(boardSnapshot(query, host, viewer, opts, id)),
+    "Standings changed. Please retry.", 503);
+  const results = new Map(proofs.map(r => [r.resultId, r]));
+  const full = ranked.rows.map(row => {
+    const r = results.get(row.resultId);
+    // The board is public to readers of this private host. The owner's
+    // evidence, settings, bindings, inputs and full receipt stay private.
+    return { ...row, runId: r.runId, trust: boardTrust(r), metric: r.metric, cohort: id,
+      source: "competition", buildSha256: r.buildSha256, revision: r.revision, receivedAt: r.receivedAt,
+      recordedOffline: r.recordedOffline, ...(r.scoringPolicy ? { scoringPolicy: r.scoringPolicy } : {}),
+      nextTickAssisted: false, adjusted: false, replayed: true };
+  });
+  const totalPlayers = full.length;
+  const rows = full.slice(offset, offset + limit);
+  const hasMore = offset + rows.length < totalPlayers;
+  const index = viewer ? full.findIndex(r => r.playerId === viewer) : -1;
+  const mine = full[index];
+  const viewerWindow = aroundViewer && mine ?
+    full.slice(Math.max(0, index - VIEWER_WINDOW_RADIUS), index + VIEWER_WINDOW_RADIUS + 1) : [];
+  enrichIdentity(query, [rows, viewerWindow, mine ? [mine] : []]);
+  return {
+    format: "id.leaderboard/v1", board: id, scope, cohort, filter, includeOffline, trustFilter, mode, viewer,
+    disabled: false, sources: { competition: true, runsPublic: false, entries: false, legacy: false },
+    totalPlayers, offset, hasMore, nextCursor: hasMore ? String(offset + rows.length) : null,
+    viewerRank: mine ? { rank: mine.rank, totalPlayers, score: mine.score, runId: mine.runId,
+      trust: mine.trust, row: mine } : null,
+    ...(aroundViewer ? { viewerWindow } : {}), rows, selfReportedRows: [], stepAssistedRows: [], offlineRows: [],
+    ...(target ? { eligible: ranked.eligible } : {}),
+  };
+}
+
+export async function privateBoardRank(env, host, viewer, receipt) {
+  const opts = parseGeneralizedParams(new URLSearchParams({ scope: receipt.appId }));
+  const query = database(host.storage);
+  checkPageAccess(query, opts.scope, viewer, false);
+  const result = await privateStandings(query, host, env, viewer, opts, receipt.board.id, receipt.resultId);
+  return { rank: result.viewerRank?.rank ?? null, totalPlayers: result.totalPlayers, eligible: result.eligible };
+}
+
 async function generalizedStandings(query, env, viewer, opts) {
   const { scope, cohort, filter, includeOffline, trustFilter, mode, modeParam } = opts;
   const limit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
@@ -1061,6 +1163,10 @@ async function generalizedStandings(query, env, viewer, opts) {
       // exact proof. A smaller witnessed result cannot hide a larger replay.
       if (trustFilter === "audited" && row.trust !== "audited" ||
           trustFilter === "verified" && row.trust !== "verified") return;
+      // Older Bricks builds are opt-in. A revision or build filter still
+      // requires the exact historical release proof above.
+      if (scope === "bricks" && !opts.build && !opts.revision &&
+          row.receipt.buildSha256 !== env.RUN_VALIDATORS?.bricks?.buildSha256) return;
       const key = replayKey(row.playerId, row.receipt, row.cohort);
       const prev = verifiedMap.get(key);
       if (betterReplay(row, prev)) verifiedMap.set(key, row);
@@ -1419,10 +1525,13 @@ async function generalizedStandings(query, env, viewer, opts) {
 
   const viewerIdx = viewer ? fullRows.findIndex(r => r.playerId === viewer) : -1;
   const viewerRow = viewerIdx >= 0 ? { ...fullRows[viewerIdx] } : null;
+  const board = bricksBoard(viewerRow);
+  const peers = board === null ? fullRows : fullRows.filter(row => bricksBoard(row) === board);
+  const peerIdx = board === null ? viewerIdx : peers.findIndex(row => row.playerId === viewer);
   const viewerWindow = aroundViewer
-    ? (viewerIdx >= 0
-        ? fullRows
-            .slice(Math.max(0, viewerIdx - VIEWER_WINDOW_RADIUS), Math.min(totalPlayers, viewerIdx + VIEWER_WINDOW_RADIUS + 1))
+    ? (peerIdx >= 0
+        ? peers
+            .slice(Math.max(0, peerIdx - VIEWER_WINDOW_RADIUS), peerIdx + VIEWER_WINDOW_RADIUS + 1)
             .map(r => ({ ...r }))
         : [])
     : undefined;
@@ -1435,7 +1544,7 @@ async function generalizedStandings(query, env, viewer, opts) {
   const viewerRank = viewerRow
     ? {
         rank: viewerRow.rank,
-        totalPlayers,
+        totalPlayers: peers.length,
         score: viewerRow.score,
         runId: viewerRow.runId ?? null,
         trust: viewerRow.trust,
@@ -1625,12 +1734,35 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     check(!(hasScope && hasGame), "Choose either game or scope, not both.");
 
     if (hasScope) {
+      const host = scoreHost(env, params.get("scope"));
+      const challenge = host && !write ? request.headers.get("x-id-standings") : null;
+      let boardId;
+      if (host) {
+        check(host.storage === storage && host.issuer === origin, "Board host mismatch.", 403);
+        boardId = params.get("board") ?? host.defaults.get(params.get("scope"));
+        check(params.getAll("board").length <= 1 && /^[a-f0-9]{64}$/.test(boardId), "Invalid board.");
+        params.delete("board");
+        if (challenge !== null) {
+          check(/^[a-f0-9]{32}$/.test(challenge), "Invalid standings challenge.");
+          // The scorebook requests all tiers by default. Only independently
+          // verified results exist here, including eligible offline replays.
+          if (params.get("trust") === "all" && params.get("includeOffline") === "1") {
+            check(params.getAll("trust").length === 1 && params.getAll("includeOffline").length === 1,
+              "Repeated trust filter.");
+            params.set("trust", "verified_tier");
+            params.delete("includeOffline");
+          }
+        }
+      }
       const opts = parseGeneralizedParams(params);
+      if (host) check(["all", "default"].includes(opts.cohort) && opts.mode === "continuous" &&
+        ["verified_tier", "verified", "audited"].includes(opts.trustFilter) && !opts.includeOffline,
+        "Select one verified board.");
       check(!write || !opts.windowed, "Release filters apply only to standings.");
       if (opts.filter === "friends" || opts.filter === "mine") {
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
-      const canUseBoardCache = !write && opts.filter === "global" && viewer === null && !opts.aroundViewer && !PAGE_SCOPE_RE.test(opts.scope);
+      const canUseBoardCache = !host && !write && opts.filter === "global" && viewer === null && !opts.aroundViewer && !PAGE_SCOPE_RE.test(opts.scope);
       const db = env?.GRAPH ?? null;
       const cacheKey = canUseBoardCache ? boardCacheKey(opts, env, env?.RUN_VALIDATORS?.[opts.scope]) : null;
       if (canUseBoardCache) {
@@ -1645,11 +1777,35 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         check(admit(viewer), "Too many updates. Try again in a minute.", 429);
         checkPageAccess(query, opts.scope, viewer, true);
         const message = await command(request, GENERALIZED_BODY_LIMIT);
+        check(!host || ["profile", "follow", "withdraw"].includes(message.action),
+          "Only verified runs can enter this board.");
         await applyGeneralizedPost(storage, query, env, viewer, opts, message);
         invalidateLeagueCache(storage);
         committed = true;
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
+      }
+      if (host) {
+        try {
+          const standings = () => privateStandings(query, host, env, viewer, opts, boardId);
+          const board = await standings();
+          if (challenge === null) return Response.json(board, { headers });
+          // Sign only the public projection. Bind the full selection,
+          // positions, viewer window and page to this one browser request.
+          const { pathname, search } = new URL(request.url);
+          const digest = obj => sha256HexSync(canonicalRunJson(obj));
+          const claims = { format: "id.score.page/v1", issuer: host.issuer, challenge,
+            request: pathname + search, evidenceSha256: digest(board) };
+          const signed = { ...claims, resultId: digest(claims) };
+          const signature = await env.signRunReceipt(canonicalRunJson(signed));
+          check(digest(await standings()) === claims.evidenceSha256,
+            "Standings changed. Please retry.", 503);
+          return Response.json({ ...board, pageProof: { ...signed, signature } }, { headers });
+        } catch (error) {
+          if (!committed) throw error;
+          return Response.json({ format: "id.leaderboard/v1", ok: true, standingsUnavailable: true,
+            board: boardId, scope: opts.scope, rows: [], viewerRank: null }, { headers });
+        }
       }
       if (committed) {
         try {

@@ -1190,12 +1190,21 @@ pub async fn cmd_world(command: WorldCommand) -> Result<()> {
                     if !addrs.is_empty() || no_relay {
                         bail!("--addr and --no-relay apply to --via iroh only");
                     }
-                    // The SSH gateway binds the join to its active
-                    // module itself; a given module is still named.
-                    let join = join::join_frame(&capability, after, given.as_ref());
-                    let first = id_worlds::world_net::route_frame(&join, world.as_deref());
-                    join_over_ssh(&node, ssh_host_key, &first, command_mode, json, &capability)
-                        .await
+                    // Unlike the interactive SSH shell gateway, the `exec`
+                    // frame channel carries client frames verbatim, so admission
+                    // still requires expected module identity (`require_expected_module: true`).
+                    // Query `info` on the opened stream when no module was given.
+                    join_over_ssh(SshJoinRequest {
+                        target: &node,
+                        ssh_host_key,
+                        world: world.as_deref(),
+                        after,
+                        given,
+                        command_mode,
+                        json,
+                        capability: &capability,
+                    })
+                    .await
                 }
             }
         }
@@ -1321,16 +1330,31 @@ fn fork_world_on_disk(
     }
 }
 
-/// `id world join --via ssh`: the frame session over an SSH exec channel.
-#[cfg(feature = "ssh")]
-async fn join_over_ssh(
-    target: &str,
+/// Parameters for [`join_over_ssh`].
+struct SshJoinRequest<'a> {
+    target: &'a str,
     ssh_host_key: Option<String>,
-    first: &str,
+    world: Option<&'a str>,
+    after: Option<u64>,
+    given: Option<join::JoinModule>,
     command_mode: bool,
     json: bool,
-    capability: &str,
-) -> Result<()> {
+    capability: &'a str,
+}
+
+/// `id world join --via ssh`: the frame session over an SSH exec channel.
+#[cfg(feature = "ssh")]
+async fn join_over_ssh(request: SshJoinRequest<'_>) -> Result<()> {
+    let SshJoinRequest {
+        target,
+        ssh_host_key,
+        world,
+        after,
+        given,
+        command_mode,
+        json,
+        capability,
+    } = request;
     use id_worlds::world_ssh::{HostKeyCheck, SshTarget, connect_frames};
     let target: SshTarget = target.parse()?;
     let check = match ssh_host_key {
@@ -1346,13 +1370,39 @@ async fn join_over_ssh(
         }
     };
     let (_connection, stream) = connect_frames(&target, check).await?;
-    let (recv, send) = tokio::io::split(stream);
+    let (mut recv, mut send) = tokio::io::split(stream);
+    let module = match given {
+        Some(module) => Some(module),
+        None => {
+            let info_req = id_worlds::world_net::route_frame(
+                &serde_json::json!({
+                    "type": "info",
+                    "capability": capability,
+                }),
+                world,
+            );
+            write_frame_to(&mut send, info_req.as_bytes())
+                .await
+                .context("send info request over ssh")?;
+            let reply = read_frame_from(&mut recv)
+                .await
+                .context("read info reply over ssh")?
+                .context("ssh host closed without replying to info")?;
+            let reply: serde_json::Value =
+                serde_json::from_slice(&reply).context("parse info reply over ssh")?;
+            let info = WorldClient::parse_module_info_reply(&reply)
+                .context("ask the host which module the world runs")?;
+            join::module_from_info(&info)
+        }
+    };
+    let join = join::join_frame(capability, after, module.as_ref());
+    let first = id_worlds::world_net::route_frame(&join, world);
     let (replay, presenter) = terminal_probe(command_mode).await;
     let presenter = if json { None } else { presenter };
     pump(
         recv,
         send,
-        first,
+        &first,
         command_mode,
         json,
         capability,
@@ -1438,14 +1488,7 @@ async fn ssh_tunnel(
 }
 
 #[cfg(not(feature = "ssh"))]
-async fn join_over_ssh(
-    _target: &str,
-    _ssh_host_key: Option<String>,
-    _first: &str,
-    _command_mode: bool,
-    _json: bool,
-    _capability: &str,
-) -> Result<()> {
+async fn join_over_ssh(_request: SshJoinRequest<'_>) -> Result<()> {
     bail!("this build of id has no SSH support (cargo feature `ssh`)")
 }
 

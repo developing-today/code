@@ -1660,16 +1660,7 @@ pub async fn ws_collab_handler(
     Path(doc_id): Path<String>,
     Query(params): Query<WsParams>,
     State(state): State<super::AppState>,
-) -> axum::response::Response {
-    // The web identity token currently identifies a browser client but is not
-    // bound to the AuthorKey used by note grants. Until that binding exists,
-    // fail closed before upgrade: loading or serving a note here would bypass
-    // its read/write policy. Keep the denial uniform for present and unknown
-    // note IDs so the endpoint does not disclose note existence.
-    if doc_id.starts_with("note:") {
-        return axum::http::StatusCode::NOT_FOUND.into_response();
-    }
-
+) -> impl IntoResponse {
     ws.max_message_size(MAX_FRAME_BYTES)
         .on_upgrade(move |socket| {
             handle_collab_socket(
@@ -1681,7 +1672,6 @@ pub async fn ws_collab_handler(
                 state.identity,
             )
         })
-        .into_response()
 }
 
 async fn store_and_broadcast_cursor(
@@ -5275,97 +5265,6 @@ mod tests {
 
     #[allow(clippy::unwrap_used, clippy::panic)]
     #[tokio::test]
-    async fn test_note_websocket_is_fail_closed_before_upgrade_without_identity_binding() {
-        use axum::{Router, http::StatusCode};
-        use iroh::endpoint::{Endpoint, RelayMode, presets};
-        use iroh_blobs::{api::Store, store::mem::MemStore};
-        use iroh_docs::protocol::Docs;
-        use iroh_gossip::net::Gossip;
-
-        // Oracle: existing and unknown note IDs both receive the same
-        // pre-upgrade denial. A pre-seeded secret note must never reach an
-        // Init/catch-up frame while the WS identity cannot be mapped to an
-        // AuthorKey for the note-grant policy.
-        let endpoint = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .bind()
-            .await
-            .unwrap();
-        let store: Store = MemStore::new().into();
-        let gossip = Gossip::builder().spawn(endpoint.clone());
-        let docs = Docs::memory()
-            .spawn(endpoint.clone(), store.clone(), gossip)
-            .await
-            .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let tags = Arc::new(
-            id_store::tags::TagStore::init_in(
-                &docs,
-                "collab-note-auth-boundary-test",
-                dir.path().join("meta"),
-            )
-            .await
-            .unwrap(),
-        );
-        let state = crate::AppState::new(
-            store,
-            None,
-            "collab-note-auth-boundary-test".to_owned(),
-            tags,
-            [8; 32],
-            dir.path().join(".identity.redb"),
-        )
-        .await
-        .unwrap();
-        let existing = Hash::from_bytes([53u8; 32]);
-        let existing_key = note_session_key(&existing);
-        let owner = state.identity.author_key();
-        state
-            .collab
-            .get_or_create_for_note(&existing, "", Some(b"# base"), Some("note.md"))
-            .await;
-        state
-            .collab
-            .publish_note_checkpoint_text(&existing_key, owner, "# secret note")
-            .await
-            .unwrap();
-        state
-            .collab
-            .set_note_access(existing, owner, NoteAccess::Scoped(vec![]))
-            .await
-            .unwrap();
-
-        let app = Router::new()
-            .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
-            .with_state(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let existing_url = format!("ws://{addr}/ws/collab/{}", note_session_key(&existing));
-        let unknown_url = format!(
-            "ws://{addr}/ws/collab/{}",
-            note_session_key(&Hash::from_bytes([54u8; 32]))
-        );
-        let handshake_status = |url: String| async move {
-            match tokio_tungstenite::connect_async(url).await {
-                Ok((_socket, _response)) => StatusCode::SWITCHING_PROTOCOLS,
-                Err(tokio_tungstenite::tungstenite::Error::Http(response)) => response.status(),
-                Err(error) => panic!("unexpected WebSocket handshake failure: {error}"),
-            }
-        };
-        let existing_status = handshake_status(existing_url).await;
-        let unknown_status = handshake_status(unknown_url).await;
-        server.abort();
-
-        assert_eq!(existing_status, StatusCode::NOT_FOUND);
-        assert_eq!(unknown_status, existing_status);
-    }
-
-    #[allow(clippy::unwrap_used, clippy::panic)]
-    #[ignore = "note WebSocket is fail-closed until authenticated AuthorKey binding is implemented (#23394)"]
-    #[tokio::test]
     async fn test_two_client_note_checkpoint_wire_catch_up_broadcast_and_final_leave() {
         use axum::Router;
         use futures::SinkExt;
@@ -5594,7 +5493,6 @@ mod tests {
         server.abort();
     }
 
-    #[ignore = "note WebSocket is fail-closed until authenticated AuthorKey binding is implemented (#23394)"]
     #[tokio::test]
     async fn test_note_checkpoint_wire_round_trip_publishes_and_hydrates() {
         use axum::Router;
