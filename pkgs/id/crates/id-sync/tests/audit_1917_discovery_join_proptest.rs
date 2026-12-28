@@ -110,7 +110,7 @@ proptest! {
         // Absent when no facts supplied, regardless of whether announcement binds a hash.
         let ann_bound = make_announcement(Some(digest));
         let absent_bound = facts_state(&ann_bound, None);
-        prop_assert_eq!(absent_bound, FactsState::Absent);
+        prop_assert_eq!(absent_bound.clone(), FactsState::Absent);
         prop_assert!(!absent_bound.is_verified());
         prop_assert_eq!(absent_bound.disclosure(), FACTS_ABSENT_DISCLOSURE);
 
