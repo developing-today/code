@@ -15,13 +15,16 @@ task-8938 design delta on #3706 (comment 6623964166).
   constants (2 s minimum gap, 300 creations/hour budget), marker
   format, and metrics (pending depth, oldest pending age, attempts,
   last failure class, circuit state).
-- **Storage + broker API** (`turso_queue.rs`): table
-  `creation_outbox` in the fleet-queue Turso database (created by
-  `ensure_schema`, beside the queue tables) with
-  `UNIQUE(repo, dedup_key)`, a due-work index, and the persisted
-  circuit row (`creation_outbox_circuit`). Verbs:
-  `/outbox-enqueue`, `/outbox-claim`, `/outbox-resolve`,
-  `/outbox-list`, `/outbox-metrics`.
+- **Storage + broker API** (`turso_queue/core.rs` and
+  `turso_queue/stacks_outbox.rs`): table `creation_outbox` in the
+  `fleet-queue` database (live backend is now Cloudflare D1
+  `c17186b0-e27f-4b0b-9429-54c1ecf2f4fb` via `d1-gateway` after the
+  2026-12-24 Turso `fleet-queue` deletion, #22556; created by
+  `ensure_schema` in `turso_queue/core.rs`, beside the queue tables)
+  with `UNIQUE(repo, dedup_key)`, a due-work index, and the persisted
+  circuit row (`creation_outbox_circuit`). Verbs (dispatched in
+  `turso_queue/stacks_outbox.rs`): `/outbox-enqueue`, `/outbox-claim`,
+  `/outbox-resolve`, `/outbox-list`, `/outbox-metrics`.
 - **Client + drainer** (`client.rs`, `fleet queue outbox …`):
   `enqueue | list | metrics | claim | resolve | drain`. The drainer
   is serial: claim the oldest due entry, submit through `gh` with

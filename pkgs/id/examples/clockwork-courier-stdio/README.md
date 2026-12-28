@@ -34,8 +34,18 @@ The preview respects walls, gates and charges and does not change the game.
 It shows no gameplay moves after delivery or at the turn limit.
 
 Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
-[`smoke.py`](smoke.py): `scores` prints `SCORES causeway=<n|-> sluice=<n|-> viaduct=<n|->`,
-and `moves` prints `MOVES <csv>` or `MOVES none`.
+[`smoke.py`](smoke.py): each frame prints four lines — `COURIER <route> turns=<T>`,
+the rendered route (`@` player, `S`, `.`, `~`, `=`, `K` cleared to `.` once
+collected, `G`), `dash=<ready|remaining> pulse=<ready|remaining> gate=<W>
+parcel=<yes|no>`, and the reply line. `scores` prints `SCORES causeway=<n|->
+sluice=<n|-> viaduct=<n|->`, and `moves` prints `MOVES <comma-space list>` or
+`MOVES none`. Startup prints `Collect K and deliver it to G. Type help.`, and
+replies include `MOVED`, `PARCEL collected`, `DELIVERED`, `PULSE opened the
+gates briefly.`, `WAIT`, `BLOCKED: no turn used.`, `Dash is recharging.`,
+`Pulse is recharging.`, `Delivery complete. Choose a board or restart.`, `Turn
+budget reached. Restart the board.`, `UNDONE`, `Nothing to undo.`, `CHECKPOINT
+restored`, `Invalid checkpoint. Current run unchanged.`, and `Unknown command.
+Type help.`.
 
 ## Host ABI & Platform Contract
 
@@ -43,7 +53,11 @@ and `moves` prints `MOVES <csv>` or `MOVES none`.
   [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc) (`roc_init`,
   `roc_update`, `roc_view`), driven by
   [`../roc-stdio/host/src/stdio_host.zig`](../roc-stdio/host/src/stdio_host.zig)
-  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)).
+  (see [`../roc-stdio/README.md`](../roc-stdio/README.md)). `init : U64 -> Model`
+  ignores the host `U64` seed and always starts on `Causeway`.
 - Distinct from the Wasm host contracts in
   [`../roc-world/ABI.md`](../roc-world/ABI.md) (Plaza ABI v1) and
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1).
+  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (Web Wasm ABI v1): the
+  3-callback `roc-stdio` platform omits `layout`, `records`, `wants` (see
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  `snapshot`, and `restore`.
