@@ -117,6 +117,20 @@ ID_EXCHANGE_REPLAY=local node test/local-launchpad-exchange.mjs
 ID_EXCHANGE_REPLAY=cloudflare node test/local-launchpad-exchange.mjs
 ```
 
+The default pin always means the historical 184,139-byte release.
+For the 185,295-byte first-party build with an isolated compiler cache
+verified on Fleet at `a741ccb750ef`, stage that module and select its
+exact digest locally before starting the exchange.
+
+```sh
+ID_EXCHANGE_REPLAY_SHA256=70040c3eb6339248501986413d9ed0bab31d0a3e8458c4d758b9b5d9b2f6fbab \
+  ID_EXCHANGE_REPLAY=local node test/local-launchpad-exchange.mjs
+```
+
+Only those two fixture digests are recognized. A mismatched local file
+or remote catalog fails the test. A digest cannot be chosen by a peer
+or inferred from downloaded bytes. Each build has a separate demo ID.
+
 Both modes exercise disk, direct HTTPS, receiver restart with the sender
 absent and sender rejoin. They compare the board with the app's recorded
 opening, verify one content-addressed demo, and check fuel, memory,
