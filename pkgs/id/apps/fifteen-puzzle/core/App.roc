@@ -158,7 +158,7 @@ slid = |tiles, cell| {
 }
 
 gap_of : List(U64) -> U64
-gap_of = |tiles| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == 0 { i } else { found })
+gap_of = |tiles| cell_of(tiles, 0)
 
 cell_of : List(U64), U64 -> U64
 cell_of = |tiles, tile| List.fold(RocList.indices(cell_count), 99, |found, i| if at(tiles, i) == tile { i } else { found })
@@ -190,31 +190,19 @@ update = |model, _pid, raw| {
     cmd = Line.parse_line(raw)
     result = match cmd.command {
         "" => model
-        "move" => handle_move(model, cmd.args)
-        "m" => handle_move(model, cmd.args)
-        "up" => handle_direction(model, "up")
-        "u" => handle_direction(model, "up")
-        "down" => handle_direction(model, "down")
-        "d" => handle_direction(model, "down")
-        "left" => handle_direction(model, "left")
-        "l" => handle_direction(model, "left")
-        "right" => handle_direction(model, "right")
-        "r" => handle_direction(model, "right")
+        "move" | "m" => handle_move(model, cmd.args)
+        "up" | "u" => handle_direction(model, "up")
+        "down" | "d" => handle_direction(model, "down")
+        "left" | "l" => handle_direction(model, "left")
+        "right" | "r" => handle_direction(model, "right")
         "new" => handle_new(model, cmd.args)
-        "hint" => handle_hint(model)
-        "tip" => handle_hint(model)
-        "undo" => handle_undo(model)
-        "back" => handle_undo(model)
+        "hint" | "tip" => handle_hint(model)
+        "undo" | "back" => handle_undo(model)
         "next" => handle_next(model)
-        "restart" => restarted(model)
-        "reset" => restarted(model)
-        "retry" => restarted(model)
-        "status" => { ..model, last_msg: status_text(model) }
-        "score" => { ..model, last_msg: status_text(model) }
-        "help" => { ..model, last_msg: help_text }
-        "?" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE fifteen-puzzle" }
-        "q" => { ..model, last_msg: "BYE fifteen-puzzle" }
+        "restart" | "reset" | "retry" => restarted(model)
+        "status" | "score" => { ..model, last_msg: status_text(model) }
+        "help" | "?" => { ..model, last_msg: help_text }
+        "quit" | "q" => { ..model, last_msg: "BYE fifteen-puzzle" }
         _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
     }
     if cmd.command == "" { result } else { { ..result, steps: result.steps + 1 } }
@@ -466,50 +454,67 @@ status_line = |model| {
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
+## The browser needs a fixed semantic/1 tree. Emit just this shape without
+## linking recursive support for the entire UI vocabulary. The reference
+## renderer below checks the exact wire bytes, including empty lists.
+quoted_text : Str -> Str
+quoted_text = |text| Line.json_quote(Line.sanitize(text))
+
+panel_json : Str, Str, List(Str) -> Str
+panel_json = |title, kind, items| {
+    children = if List.is_empty(items) {
+        ""
+    } else {
+        entries = List.map(items, |text| "{\"kind\":\"item\",\"text\":${quoted_text(text)}}")
+        ",\"children\":[${Str.join_with(entries, ",")}]"
+    }
+    list_json = "{\"kind\":\"list\",\"attrs\":{\"kind\":${quoted_text(kind)}}${children}}"
+    "{\"kind\":\"panel\",\"attrs\":{\"title\":${quoted_text(title)}},\"children\":[${list_json}]}"
+}
+
 layout : Model, U64, U64 -> Str
 layout = |model, width_px, height| {
     w = if width_px == 0 { 80 } else { width_px }
     h = if height == 0 { 24 } else { height }
-    n = List.len(model.journal)
-    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
     level = if Str.starts_with(model.last_msg, "ERROR") { "error" } else { "info" }
-    root = Ui.document([
-        Ui.page("Fifteen Puzzle", [
-            Ui.heading(1, "Fifteen Puzzle deal ${U64.to_str(model.seed)}"),
-            Ui.alert(level, model.last_msg),
-            Ui.panel("Frame", [Ui.list("unordered", List.map(rows_text(model.tiles), Ui.item_text))]),
-            Ui.panel("Goal", [Ui.list("unordered", [
-                Ui.item_text("Solve within par ${U64.to_str(par(model))} for grade A (S at ${U64.to_str(par(model) * 3 / 4)}); budget ${U64.to_str(move_budget(model))} moves, ${U64.to_str(moves_left(model))} left"),
-                Ui.item_text(if warning_text(model) == "" { "distance ${U64.to_str(manhattan(model.tiles))}, ${U64.to_str(in_place(model))}/15 home" } else { warning_text(model) }),
-            ])]),
-            Ui.panel("Journal", [Ui.list("ordered", journal)]),
-            Ui.status_bar_text("fifteen-puzzle", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+    goal = par(model)
+    warning = warning_text(model)
+    status = "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"
+    nodes = [
+        "{\"kind\":\"heading\",\"attrs\":{\"level\":1},\"text\":\"Fifteen Puzzle deal ${U64.to_str(model.seed)}\"}",
+        "{\"kind\":\"alert\",\"attrs\":{\"kind\":\"${level}\"},\"text\":${quoted_text(model.last_msg)}}",
+        panel_json("Frame", "unordered", rows_text(model.tiles)),
+        panel_json("Goal", "unordered", [
+            "Solve within par ${U64.to_str(goal)} for grade A (S at ${U64.to_str(goal * 3 / 4)}); budget ${U64.to_str(move_budget(model))} moves, ${U64.to_str(moves_left(model))} left",
+            if warning == "" { "distance ${U64.to_str(manhattan(model.tiles))}, ${U64.to_str(in_place(model))}/15 home" } else { warning },
         ]),
-    ])
-    # One button per tile that can slide right now, plus the standing row
-    # (restart and status were missing from it). No slide buttons once the
-    # deal is solved or failed, when sliding is refused anyway.
+        panel_json("Journal", "ordered", List.take_last(model.journal, 12)),
+        "{\"kind\":\"status-bar\",\"attrs\":{\"title\":\"fifteen-puzzle\"},\"text\":${quoted_text(status)}}",
+    ]
+    page = "{\"kind\":\"page\",\"attrs\":{\"title\":\"Fifteen Puzzle\"},\"children\":[${Str.join_with(nodes, ",")}]}"
+    root = "{\"kind\":\"document\",\"attrs\":{\"version\":\"1\"},\"children\":[${page}]}"
     slides = if solved(model) or failed(model) {
         []
     } else {
         List.map(neighbours(gap_of(model.tiles)), |cell| {
-            tile = at(model.tiles, cell)
-            Ui.action("move-${U64.to_str(tile)}", "move ${U64.to_str(tile)}", "Slide ${U64.to_str(tile)}")
+            tile = U64.to_str(at(model.tiles, cell))
+            "{\"id\":\"move-${tile}\",\"action\":\"move ${tile}\",\"label\":\"Slide ${tile}\"}"
         })
     }
-    Ui.render_json(Ui.doc("Fifteen Puzzle", root, List.concat(slides, [
-        Ui.action("up", "up", "Up"),
-        Ui.action("down", "down", "Down"),
-        Ui.action("left", "left", "Left"),
-        Ui.action("right", "right", "Right"),
-        Ui.action("hint", "hint", "Hint"),
-        Ui.action("undo", "undo", "Undo"),
-        Ui.action("status", "status", "Status"),
-        Ui.action("next", "next", "Next deal"),
-        Ui.action("new", "new", "New deal"),
-        Ui.action("restart", "restart", "Restart"),
-        Ui.action("help", "help", "Help"),
-    ])))
+    actions = Str.join_with(List.concat(slides, [
+        "{\"id\":\"up\",\"action\":\"up\",\"label\":\"Up\"}",
+        "{\"id\":\"down\",\"action\":\"down\",\"label\":\"Down\"}",
+        "{\"id\":\"left\",\"action\":\"left\",\"label\":\"Left\"}",
+        "{\"id\":\"right\",\"action\":\"right\",\"label\":\"Right\"}",
+        "{\"id\":\"hint\",\"action\":\"hint\",\"label\":\"Hint\"}",
+        "{\"id\":\"undo\",\"action\":\"undo\",\"label\":\"Undo\"}",
+        "{\"id\":\"status\",\"action\":\"status\",\"label\":\"Status\"}",
+        "{\"id\":\"next\",\"action\":\"next\",\"label\":\"Next deal\"}",
+        "{\"id\":\"new\",\"action\":\"new\",\"label\":\"New deal\"}",
+        "{\"id\":\"restart\",\"action\":\"restart\",\"label\":\"Restart\"}",
+        "{\"id\":\"help\",\"action\":\"help\",\"label\":\"Help\"}",
+    ]), ",")
+    "{\"kind\":\"semantic\",\"version\":1,\"title\":\"Fifteen Puzzle\",\"root\":${root},\"actions\":[${actions}]}"
 }
 
 stdio_view : Model -> Str
@@ -856,4 +861,71 @@ expect {
     r.moves == 7 and r.hints == 2 and r.undos == 1 and r.level == 2
     and List.len(r.past) == 1 and par(r) == 96 and move_budget(r) == 288
     and !failed(r) and restore(snapshot(r)) == r
+}
+
+# Test-only oracle: the general semantic renderer for this screen.
+reference_layout : Model, U64, U64 -> Str
+reference_layout = |model, width_px, height| {
+    w = if width_px == 0 { 80 } else { width_px }
+    h = if height == 0 { 24 } else { height }
+    n = List.len(model.journal)
+    journal = List.map(List.drop_first(model.journal, if n > 12 { n - 12 } else { 0 }), Ui.item_text)
+    level = if Str.starts_with(model.last_msg, "ERROR") { "error" } else { "info" }
+    root = Ui.document([
+        Ui.page("Fifteen Puzzle", [
+            Ui.heading(1, "Fifteen Puzzle deal ${U64.to_str(model.seed)}"),
+            Ui.alert(level, model.last_msg),
+            Ui.panel("Frame", [Ui.list("unordered", List.map(rows_text(model.tiles), Ui.item_text))]),
+            Ui.panel("Goal", [Ui.list("unordered", [
+                Ui.item_text("Solve within par ${U64.to_str(par(model))} for grade A (S at ${U64.to_str(par(model) * 3 / 4)}); budget ${U64.to_str(move_budget(model))} moves, ${U64.to_str(moves_left(model))} left"),
+                Ui.item_text(if warning_text(model) == "" { "distance ${U64.to_str(manhattan(model.tiles))}, ${U64.to_str(in_place(model))}/15 home" } else { warning_text(model) }),
+            ])]),
+            Ui.panel("Journal", [Ui.list("ordered", journal)]),
+            Ui.status_bar_text("fifteen-puzzle", "${status_line(model)} vp=${U64.to_str(w)}x${U64.to_str(h)}"),
+        ]),
+    ])
+    # One button per tile that can slide right now, plus the standing row
+    # (restart and status were missing from it). No slide buttons once the
+    # deal is solved or failed, when sliding is refused anyway.
+    slides = if solved(model) or failed(model) {
+        []
+    } else {
+        List.map(neighbours(gap_of(model.tiles)), |cell| {
+            tile = at(model.tiles, cell)
+            Ui.action("move-${U64.to_str(tile)}", "move ${U64.to_str(tile)}", "Slide ${U64.to_str(tile)}")
+        })
+    }
+    Ui.render_json(Ui.doc("Fifteen Puzzle", root, List.concat(slides, [
+        Ui.action("up", "up", "Up"),
+        Ui.action("down", "down", "Down"),
+        Ui.action("left", "left", "Left"),
+        Ui.action("right", "right", "Right"),
+        Ui.action("hint", "hint", "Hint"),
+        Ui.action("undo", "undo", "Undo"),
+        Ui.action("status", "status", "Status"),
+        Ui.action("next", "next", "Next deal"),
+        Ui.action("new", "new", "New deal"),
+        Ui.action("restart", "restart", "Restart"),
+        Ui.action("help", "help", "Help"),
+    ])))
+}
+
+expect {
+    m = init(1)
+    escaped = restore(snapshot({ ..m, journal: ["say \"hi\"", "left\\right"], last_msg: "ERROR: \"bad\" \\ ✓" }))
+    states = [
+        m,
+        play(m, ["move 9", "hint", "undo", "status"]),
+        { ..m, journal: [] },
+        { ..m, journal: List.append(List.repeat("old", 12), "recent") },
+        escaped,
+        { ..m, moves: 182 },
+        { ..m, moves: 192 },
+        { ..m, tiles: solved_tiles },
+    ]
+    List.all(states, |state| {
+        view(state) == reference_layout(state, 80, 24)
+        and layout(state, 0, 0) == view(state)
+        and layout(state, 41, 17) == reference_layout(state, 41, 17)
+    })
 }
