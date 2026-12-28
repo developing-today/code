@@ -24,14 +24,16 @@ export function promotion(ctx, packet) {
   const { build, artifact, record } = packet;
   const { buildSha256, app, publisher } = JSON.parse(record);
   const facts = { schema: "id.roc.group-promotion/v1", app, publisher, namespace, owner, era, path,
-    actor, member, grant, lineage, scope, build, artifact, buildSha256, listing: JSON.parse(draft.metadata) };
-  return () => {
-    check(eligibility.current());
+    actor, member, grant, lineage, scope, build, artifact, buildSha256, listing: structuredClone(ctx.listing) };
+  return (selected, listing, sha256) => {
+    check(selected === draft && sha256 === buildSha256 &&
+      JSON.stringify(listing) === JSON.stringify(facts.listing) && eligibility.current());
     catalog.rows(`CREATE TABLE IF NOT EXISTS roc_group_promotions(
       app TEXT PRIMARY KEY, publisher TEXT NOT NULL, actor TEXT NOT NULL,
       record TEXT NOT NULL, promoted INTEGER NOT NULL)`);
     catalog.rows("INSERT INTO roc_group_promotions VALUES(?,?,?,?,?)",
       app, publisher, actor, JSON.stringify(facts), Date.now());
+    return true;
   };
 }
 

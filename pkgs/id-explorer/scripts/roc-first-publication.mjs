@@ -22,10 +22,9 @@ export async function publishFirstRoc({ actor, listing, draft, catalog, profile 
   const { buildSha256: sha256 } = JSON.parse(record);
   const command = { listing, filename: profile.sourceRoot + ".wasm", sha256 };
   if (bytes.length <= (1 << 20)) {
-    return storage.transactionSync(() => {
-      beforeCommit?.();
-      return catalog.publish(actor, { ...command, bytes: bytes.slice().buffer }, undefined, Date.now(), draft);
-    });
+    return storage.transactionSync(() => catalog.publish(actor, {
+      ...command, bytes: bytes.slice().buffer,
+    }, undefined, Date.now(), draft, beforeCommit));
   }
   if (!bucket) throw Error("large-package-unavailable");
   const { upload } = storage.transactionSync(() => reserve(catalog, actor, { ...command, size: bytes.length }));

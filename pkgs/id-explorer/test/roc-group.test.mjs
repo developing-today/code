@@ -112,6 +112,10 @@ test("promotion transaction oracle: record exact actor, group, member and grant,
   const { catalog, draft: item, host, warm, submit, authority, ledger, publisher, actor, limits } = await draft(t);
   const built = await warm();
   const { publishFirst } = await submit();
+  assert.throws(() => host.storage.transactionSync(() => catalog.publish(actor, {
+    listing: JSON.parse(item.metadata), filename: "test.wasm", bytes: built.bytes.slice().buffer,
+    sha256: JSON.parse(built.record).buildSha256,
+  }, undefined, Date.now(), item)), /Missing group promotion grant/);
   limits({ apps: 0 });
   await assert.rejects(publishFirst(), /count allowance/);
   assert.equal(catalog.one("SELECT count(*) AS n FROM releases").n, 0);
