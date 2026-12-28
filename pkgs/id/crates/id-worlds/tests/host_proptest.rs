@@ -82,12 +82,17 @@ proptest! {
             let jpath = dir.path().join(w).join(JOURNAL_FILE);
             let (_j, _) = FileJournal::open(&jpath, w).unwrap();
         }
+        // Current contract: HostLifecycle::open rebuilds the host file from
+        // disk when none exists, registering every journal world it finds —
+        // the three worlds above are already in the host file, and an
+        // explicit adopt() of any of them now fails as a duplicate.
         let host = HostLifecycle::open(dir.path()).unwrap();
-        host.adopt(&coord, "admin").unwrap();
-        host.adopt(&shard_same, "admin").unwrap();
-        host.adopt(&shard_other, "admin").unwrap();
+        prop_assert!(host.adopt(&coord, "admin").is_err());
 
         let mut file = host.snapshot();
+        prop_assert!(file.worlds.contains_key(&coord));
+        prop_assert!(file.worlds.contains_key(&shard_same));
+        prop_assert!(file.worlds.contains_key(&shard_other));
         prop_assert_eq!(file.version, HOST_FILE_VERSION);
 
         // Jurisdiction binding: idempotent on repeat, refuses reassignment.
@@ -122,10 +127,12 @@ proptest! {
         let dir = tempfile::tempdir().unwrap();
         let jpath = dir.path().join(&world).join(JOURNAL_FILE);
         let (_j, _) = FileJournal::open(&jpath, &world).unwrap();
+        // As above: open()'s rebuild already registered the journal world.
         let host = HostLifecycle::open(dir.path()).unwrap();
-        host.adopt(&world, "admin").unwrap();
+        prop_assert!(host.adopt(&world, "admin").is_err());
 
         let mut file = host.snapshot();
+        prop_assert!(file.worlds.contains_key(&world));
         prop_assert_eq!(HostFile::path_for(dir.path()), dir.path().join(HOST_FILE_NAME));
         prop_assert_eq!(file.snapshot_root(dir.path()), dir.path().join(SNAPSHOT_DIR_NAME));
 
