@@ -104,3 +104,20 @@ operator-managed placements. The transport adapter must authenticate
 each origin independently and map it to the approved principal. No test
 establishes a tunnel, delegates a network capability to a guest or
 changes the existing graph and peer transport implementation.
+
+## Input ordering across catch-up chunks
+
+The first committed catch-up chunk for a player or backend input reserves
+that input's position and original simulation time. The actor persists
+the caller commitment, sequence, payload digest and deadline alongside
+the checkpoint. A retry must repeat the same authenticated input. Later
+inputs and alarms receive backpressure while the reservation is active.
+Only the last chunk applies the input. The inspected state exposes a
+waiting flag without the pending payload or caller commitment.
+
+A caller leaving the world releases its position. Pause, revocation and
+replacement also clear a pending position. To prevent an abandoned input
+from indefinitely delaying other users, the private host defaults to a
+30-second retry lease, configurable up to five minutes. A retry never
+extends it. Expiry releases the position without executing the abandoned
+input. Its caller can submit the still-unused sequence as a new request.
