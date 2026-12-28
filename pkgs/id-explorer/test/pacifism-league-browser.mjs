@@ -76,7 +76,9 @@ try {
       assert.equal(JSON.parse(await page.textContent("#records")).phase,"over");
       await host.getByText(/^My scores ·/).tap();
       const history=host.getByRole("combobox",{name:"Personal score history"});
-      const rows=host.locator("details").filter({has:history}).locator("strong");
+      const historyPanel=host.locator("details").filter({has:page.getByRole("combobox",{name:"Personal score history"})});
+      await history.waitFor();
+      const rows=historyPanel.locator("strong");
       await rows.first().waitFor();
       assert.equal(await rows.count(),1);
       await history.selectOption("top");
