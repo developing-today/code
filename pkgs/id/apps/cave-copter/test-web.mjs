@@ -12,8 +12,11 @@ const app = await WebWasmApp.instantiate(bytes);
 
 // The seed-0 Normal winning route pinned in Game.roc's expect checks:
 // x toggles the engine, each dot is one beat.
-const route =
-  "xx....x.............x................x.............x.............x............x..........x..........x......x.........x............x.......x.......x.......x..........x.........x.........x.........x.........x................x.........x......x.......x.......x..........";
+// Read the reviewed winning script itself so the two platform oracles
+// cannot drift. The completion, score and replay assertions stay separate.
+const game = await readFile(new URL("./game/Game.roc", import.meta.url), "utf8");
+const route = /^route_zero = "([x.]+)"$/m.exec(game)?.[1];
+assert.ok(route, "missing seed-0 winning route in Game.roc");
 const events = [...route].map((key) => (key === "." ? "tick" : key));
 
 app.reset(0);
