@@ -76,3 +76,70 @@ test("ordered read matrix across workerd SQLite requests", async t => {
     return response.json();
   });
 });
+
+test("direct Worker peers exchange one verified batch, recheck access and refuse redirects", async t => {
+  const shared = `
+    import { digest, descriptor } from "./graph/pack.mjs";
+    const bytes = new TextEncoder().encode("portable drawing");
+    const file = { kind: "file", format: "text", label: "example", size: bytes.length,
+      sources: [], hash: digest(bytes) };
+    const object = descriptor(file);
+  `;
+  const sender = await harness(shared + `
+    import { orderedPeer } from "./src/ordered-peer.mjs";
+    export default { fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === "/redirect") return Response.redirect("https://other.invalid/", 307);
+      let live = true;
+      return orderedPeer({
+        node: "home", policy: "public", maxHops: 2,
+        session: () => path === "/unknown" ? null : { node: "client", current: () => live },
+        authorize: (_, row) => row.args.ref === object && path !== "/withheld",
+        resolve(_, args, route) {
+          if (args.ref !== object || route.left !== 2 || route.visited.join(",") !== "client")
+            throw Error("path mismatch");
+          return { status: "ok", object, file };
+        },
+        source() {
+          if (path === "/withdraw") live = false;
+          return bytes;
+        },
+      })(request);
+    } };
+  `);
+  const receiver = await harness(shared + `
+    import { orderedHttp, orderedReads } from "./graph/ordered-reads.mjs";
+    export default { async fetch(request, env) {
+      const path = new URL(request.url).pathname;
+      let calls = 0, http = null;
+      const peer = orderedHttp({ id: "home", forward: true, endpoint: "https://peer.internal" + path,
+        async transport(url, init) {
+          calls++;
+          if (path === "/cycle") {
+            const body = JSON.parse(init.body);
+            body.path.visited.push("home");
+            init.body = JSON.stringify(body);
+          }
+          const res = await env.PEER.fetch(new Request(url, init));
+          http = res.status;
+          return res;
+        } });
+      const read = orderedReads({ node: "client", scope: "anon", policy: "public", cache: new Map(),
+        current: () => true, authorize: () => true, authority: () => "home", verify: () => true,
+        upstreams: [peer], canForward: () => true });
+      const [a, b] = await Promise.all([read({ ref: object }), read({ ref: object })]);
+      return Response.json([a.status, b.status, a.value?.data ?? null, calls, http]);
+    } };
+  `);
+  const mod = (name, contents) => ({ name, compatibilityDate: "2026-10-01",
+    modules: [{ type: "ESModule", path: name + ".mjs", contents }] });
+  const options = { workers: [{ ...mod("client", receiver), serviceBindings: { PEER: "home" } }, mod("home", sender)] };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  const read = async path => (await mf.dispatchFetch("https://client.test/" + path)).json();
+  assert.deepEqual(await read("ok"), ["ok", "ok", "portable drawing", 1, 200]);
+  for (const path of ["unknown", "cycle", "redirect"])
+    assert.deepEqual(await read(path), ["unavailable", "unavailable", null, 1, path === "redirect" ? 307 : 403]);
+  for (const path of ["withdraw", "withheld"])
+    assert.deepEqual(await read(path), ["denied-by-classification", "denied-by-classification", null, 1, 200]);
+});

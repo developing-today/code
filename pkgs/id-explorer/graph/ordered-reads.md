@@ -50,3 +50,26 @@ Set `ID_ORDERED_CACHE` to the built executable and run
 `node --test test/ordered-native-matrix.mjs test/ordered-reads.test.mjs`
 in Fleet from `pkgs/id-explorer`. Each phase of the same shared probe
 opens a new process on the same database.
+
+## Direct private Worker requests
+
+Use `orderedPeer` in `src/ordered-peer.mjs` on a dedicated, authenticated
+HTTPS service binding selected by the host. No public route is installed.
+The handler accepts a single ordered scalar request. It rejects browser
+sessions and requires the actual sender among the visited nodes.
+
+Supply the service's own `node`, `policy` and these trusted callbacks.
+
+- `session(request, signal)` authenticates the transport and returns
+  the immediate peer's node and a synchronous `current()` check.
+- `authorize(reader, row)` checks export before lookup and during delivery.
+- `resolve(reader, args, route, signal)` supplies the batch resolver's
+  verified local result. For recursive reads pass the route unchanged to
+  the local ordered reader with the same node ID. Forwarding defaults to
+  zero hops. A higher server allowance can only reduce the received limit.
+- `source(reader, row, signal)` provides only the selected object's bytes.
+  Both storage callbacks must honor cancellation and current eligibility.
+
+The client rejects all redirects. A failed transport never supplies an
+authoritative negative. The workerd matrix exercises joined requests,
+hop limits, withdrawal and refusal across two independent Workers.
