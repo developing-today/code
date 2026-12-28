@@ -99,3 +99,22 @@ The private Chromium exercise uses an in-memory account, ephemeral keys
 and a signed test profile requesting optional clock access. It verifies
 both wallet choices, the real Store and worker, replay, live withdrawal
 and host cleanup without contacting a deployed service.
+
+### Private Checklist dashboard
+
+The authenticated host can pass `mountMetrics: checklistMetrics({ signal,
+allowed, publish })` from `store/checklist-metrics.mjs` to `installChecklist`.
+The host owns a separate abort signal for permission to measure. Abort it
+on withdrawal, sign-out or a change of account. The synchronous `allowed`
+callback checks eligibility for the admitted app, build, variant and
+budget source before display and collection. A page with no measurement
+permission can run with the observer omitted.
+
+This view measures warm interactions with the already verified module.
+It reports worker outcomes and first interactivity for this session. The
+startup download belongs to the boot report. The local window defaults
+to 15 minutes. An optional trusted `publish(tags, row, signal)` callback
+receives only the checked measurements, outcome and scope. Honor its
+abort signal during delivery. Use a separately authenticated private
+collector and apply its own access checks. Collector failure cannot
+unlock a grant or interrupt the app. No public upload is configured.

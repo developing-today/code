@@ -26,6 +26,7 @@ const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
 const host = await bundle({
   stdin: { resolveDir: process.cwd(), contents: [
     'export { installChecklist } from "./store/private-checklist.mjs";',
+    'export { checklistMetrics } from "./store/checklist-metrics.mjs";',
     'export { verifyDecision } from "./player/isolation/launch.mjs";',
   ].join("\n") },
   // Share the page's actual Store instance. Bundle only the private host.
@@ -117,7 +118,7 @@ try {
     });
     if (errors.length) throw Error(errors.join(", "));
     await page.evaluate(async ({ pub, ...config }) => {
-      const { installChecklist, verifyDecision } = await import("./private.mjs");
+      const { installChecklist, verifyDecision, checklistMetrics } = await import("./private.mjs");
       const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
       const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
       const ports = new Map();
@@ -125,6 +126,9 @@ try {
         value?.octets ? Uint8Array.from(atob(value.octets), c => c.charCodeAt(0)) :
           Array.isArray(value?.entries) ? new Map(value.entries) : value));
       const state = window.testState = { decisions: [], started: [], outcomes: [], closed: 0 };
+      window.measurementGrant = new AbortController();
+      window.measurements = [];
+      window.stopped = 0;
       let stage;
       window.install = mode => {
         stage?.abort();
@@ -147,7 +151,15 @@ try {
             channel.port2.onmessage = event => window.sendPacket(id, event.data);
             return channel.port1;
           },
-          mountMetrics: mode === "no-metrics" ? undefined : ({ record, signal, region, budget }) => {
+          mountMetrics: mode === "measured" ? checklistMetrics({
+            signal: window.measurementGrant.signal,
+            allowed: tags => tags.appId === config.app && tags.source === config.budget.source,
+            publish(tags, row, signal) {
+              window.measurements.push({ tags, row });
+              signal.addEventListener("abort", () => window.stopped++, { once: true });
+              throw Error("collector offline");
+            },
+          }) : mode === "no-metrics" ? undefined : ({ record, signal, region, budget }) => {
             const claim = JSON.parse(record);
             state.started.push([claim.app, claim.buildSha256, budget.source, region.isConnected]);
             region.textContent = "Private measurement panel";
@@ -259,6 +271,41 @@ try {
   assert.equal((await state()).started.length, 2);
   await player.getByRole("button", { name: "End session" }).tap();
   await player.waitFor({ state: "detached" });
+  // Withdrawing the measurement grant leaves play available.
+  await install("measured");
+  await open.tap();
+  const dashboard = detail.getByRole("region", { name: "Run metrics" });
+  await dashboard.waitFor();
+  await start.tap();
+  await prompt.getByRole("button", { name: "Open without access" }).tap();
+  await ready();
+  await input.fill("add one Milk");
+  await input.press("Enter");
+  await ready();
+  const warm = dashboard.getByRole("row", { name: /V1 · Warm/ });
+  assert.equal(await warm.locator("td").first().textContent(), "2");
+  const samples = await page.evaluate(() => window.measurements);
+  assert.equal(samples.length, 2);
+  for (const { tags, row } of samples) {
+    assert.equal(tags.appId, f.app);
+    assert.equal(tags.buildSha256, sha(bytes));
+    assert.equal(tags.source, f.runtime.budget.source);
+    assert.equal(tags.cache, "warm");
+    assert.ok(row.fuel > 0);
+    assert.equal(row.outcome, "complete");
+  }
+  assert.ok(samples[0].row.firstInteractiveMs > 0);
+  assert.doesNotMatch(JSON.stringify(samples) + await dashboard.innerText(), /Milk|sessionHash|privateKey|https:/);
+  await page.evaluate(() => window.measurementGrant.abort());
+  await dashboard.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.stopped), 2);
+  await input.fill("add one Bread");
+  await input.press("Enter");
+  await ready();
+  assert.match(await view.innerText(), /Bread/);
+  assert.equal(await page.evaluate(() => window.measurements.length), 2);
+  await player.getByRole("button", { name: "End session" }).tap();
+  await player.waitFor({ state: "detached" });
   await open.tap();
   await start.waitFor();
   await choose(copy);
@@ -266,7 +313,7 @@ try {
   assert.equal(await open.count(), 0);
   assert.deepEqual(errors, []);
   console.log("PASS private Store Checklist", JSON.stringify({ build: sha(bytes), bytes: bytes.length,
-    workers, signedChoices: 2, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
+    workers, signedChoices: 3, measured: samples.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
 } finally {
   await browser.close();
   for (const close of clean.reverse()) close();
