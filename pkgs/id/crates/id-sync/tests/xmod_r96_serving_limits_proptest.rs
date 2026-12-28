@@ -34,7 +34,13 @@ proptest! {
             max_requests_per_minute: ceil_rpm,
         };
         prop_assert!(ceilings.validate().is_ok());
-        prop_assert_eq!(ShareServingLimits::effective(None, &ceilings), ceilings);
+        let defaults = ShareServingLimits::v1_defaults();
+        let expected = ShareServingLimits {
+            max_objects_per_fetch: defaults.max_objects_per_fetch.min(ceilings.max_objects_per_fetch),
+            max_bytes_per_fetch: defaults.max_bytes_per_fetch.min(ceilings.max_bytes_per_fetch),
+            max_requests_per_minute: defaults.max_requests_per_minute.min(ceilings.max_requests_per_minute),
+        };
+        prop_assert_eq!(ShareServingLimits::effective(None, &ceilings), expected);
 
         let tuned = ShareServingLimits {
             max_objects_per_fetch: owner_objs,
