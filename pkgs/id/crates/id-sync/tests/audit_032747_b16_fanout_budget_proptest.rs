@@ -226,7 +226,7 @@ proptest! {
         let child_grant = alloc.allocate("peer-1", child_vec.clone(), now).unwrap();
         prop_assert_eq!(child_grant.request_id, grant.request_id);
         prop_assert_eq!(child_grant.deadline, grant.deadline);
-        prop_assert_eq!(child_grant.vector, child_vec);
+        prop_assert_eq!(child_grant.vector.clone(), child_vec.clone());
         prop_assert_eq!(alloc.children().len(), 1);
         prop_assert_eq!(alloc.remaining().get(&Dimension::PeerSlots).copied(), Some(0));
         prop_assert!(!alloc.can_forward(now));
