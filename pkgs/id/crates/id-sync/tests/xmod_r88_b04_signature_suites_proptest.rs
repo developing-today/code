@@ -168,8 +168,8 @@ proptest! {
         let retired = SuiteRegistry::with_allowlist(&[]);
         let retired_err = retired.verify(&envelope_bytes, &pk);
         prop_assert_eq!(
-            retired_err,
-            Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
+            &retired_err,
+            &Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
         );
         if let Err(err) = retired_err {
             prop_assert!(err.is_policy_rejection());
