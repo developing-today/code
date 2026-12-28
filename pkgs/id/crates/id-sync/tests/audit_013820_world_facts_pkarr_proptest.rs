@@ -180,7 +180,6 @@ proptest! {
         let dup_pkt = announcement_pkarr::txt_packet_multi(
             &world_vk,
             &[
-                (announcement_pkarr::RECORD_LABEL, ann_bytes.as_slice()),
                 (FACTS_RECORD_LABEL, valid_bytes.as_slice()),
                 (FACTS_RECORD_LABEL, valid_bytes.as_slice()),
             ],
