@@ -8,6 +8,14 @@ are distinct. Two service entries have no browser module and are excluded.
 This measures a staged candidate. Public release verification belongs to
 [#32290](https://github.com/developing-today/code/issues/32290).
 
+**Correction to the weight column.** The original scanner could read
+vector operands as instructions. The weights below and in the TSV are
+historical readings from that version. Do not use them for current capacity
+decisions. Recompute from the exact module bytes with the corrected
+`functionWeight` in [#34667](https://github.com/developing-today/code/issues/34667).
+The recorded digests, byte sizes and interactive checks do not depend
+on the scanner's count.
+
 ## Module sizes
 
 | Bytes        |       Total |  Median |     p90 |     p95 |       p99 |
