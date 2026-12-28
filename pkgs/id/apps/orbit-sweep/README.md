@@ -30,7 +30,7 @@ Replays store at most 36 resolved moves, including those the pilot chose, in the
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/orbit-sweep/app.toml` (`id = "orbit-sweep"`, `name = "Orbit Sweep"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/orbit-sweep"`)
+- **Manifest:** `pkgs/id/apps/orbit-sweep/app.toml` (`id = "orbit-sweep"`, `name = "Orbit Sweep"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/orbit-sweep"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/orbit-sweep-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` uses `RocCap.beat_subscription` at 720 ms Easy / 540 ms Normal / 420 ms Hard while `m.turns > 0 and m.phase == "in_progress"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (91 `expect` checks via `roc test pkgs/id/apps/orbit-sweep/game/main.roc`)

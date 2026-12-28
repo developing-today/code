@@ -62,12 +62,22 @@ function pattern(s) {
   };
 }
 
+// Admission selectors use exactly the same bounded segment grammar as
+// user policy. Inventory entries must be concrete canonical paths.
+export function scopePattern(value) {
+  const match = pattern(value);
+  return actual => {
+    segments(actual);
+    return !actual.includes("*") && match(actual);
+  };
+}
+
 // Unknown is distinct from false. In particular, negating an unknown
 // currency or cap must never turn it into evidence for sharing a prompt.
 // Both wallet grouping and payment grants use this bounded three-valued
 // predicate language. Each caller supplies its own trusted attributes and
 // interprets a match. Payment fields do not extend the prompt vocabulary.
-export function conditionPredicates({ strings = [], quantities = [] } = {}) {
+export function conditionPredicates({ strings = [], quantities = [], sets = [] } = {}) {
   let remaining = 256;
   function predicate(node, depth) {
     required(depth <= 8 && --remaining >= 0);
@@ -96,7 +106,8 @@ export function conditionPredicates({ strings = [], quantities = [] } = {}) {
     }
     const { field } = node;
     required(keys.length === 2 && keys.includes("field") &&
-      (extra.includes(field) || fixed.includes(field) || strings.includes(field) || quantities.includes(field)));
+      (extra.includes(field) || fixed.includes(field) || strings.includes(field) ||
+        quantities.includes(field) || sets.includes(field)));
     const op = keys.find(k => k !== "field"), value = node[op];
     let match;
     if (numeric.has(field) || quantities.includes(field)) {
@@ -108,7 +119,7 @@ export function conditionPredicates({ strings = [], quantities = [] } = {}) {
       match = op === "like" ? pattern(value) : v => v === value;
     }
     return data => !Object.hasOwn(data, field) ? null :
-      field === "capabilities" ? data[field].some(match) : match(data[field]);
+      field === "capabilities" || sets.includes(field) ? data[field].some(match) : match(data[field]);
   }
   return node => predicate(node, 1);
 }
@@ -147,6 +158,28 @@ export function rideAlongPolicy({ user, rules = [], attributes }) {
           required(text(value));
           if (field === "path") segments(value);
           data[field] = value;
+        }
+      }
+      if (op === "currency.charge" || op === "currency.balance.read") {
+        // These fields are projected by the host from the signed record.
+        required(text(scope.currency));
+        data.currency = scope.currency;
+        if (op === "currency.charge") {
+          if (scope.purpose !== undefined) {
+            // The verified charge scope and any host policy must agree.
+            required(text(scope.purpose) && (data.purpose === undefined || data.purpose === scope.purpose));
+            data.purpose = scope.purpose;
+          }
+          if (scope.rateLimit !== undefined || scope.rateWindowMs !== undefined) {
+            required(Object.hasOwn(data, "rateLimit") === Object.hasOwn(data, "rateWindowMs"));
+            for (const field of numbers) {
+              const value = number(field, scope[field]);
+              required(value > 0n && (data[field] === undefined || data[field] === value));
+              data[field] = value;
+            }
+          }
+          data.cap = number("cap", scope.per_tx);
+          data.cumulativeCap = number("cumulativeCap", scope.total);
         }
       }
       required(Object.hasOwn(data, "rateLimit") === Object.hasOwn(data, "rateWindowMs") &&

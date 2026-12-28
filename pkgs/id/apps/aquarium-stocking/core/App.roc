@@ -1,3 +1,9 @@
+# ABI.md drift-audit note (Run 133, 2026-12-27T18:29:45Z, Refs #20792, Refs #20785).
+# Audited against pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md,
+# and Roc platform bindings (roc-world, roc-web-wasm, roc-stdio).
+# Scope: pure Roc application core (App.program via Panel.keep_status and App.stdio_program);
+# zero low-level FFI exports and zero Roc host ABI shims defined in this module.
+# Drift status: none observed at base commit 5573de5ddbcc31c32f4de5697f1e1aaa8762d8d4.
 import lib.RocNum
 import kit.Commands
 import kit.Panel

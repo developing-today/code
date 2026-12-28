@@ -158,7 +158,7 @@ export async function assembleBundle(options) {
   return { bytes, hash, object: descriptor(file), file, manifest, receipt, cacheControl: ctx.cacheControl };
 }
 
-async function open(ctx, { hash, bytes: input, receipt, trust }) {
+async function open(ctx, { hash, bytes: input, receipt, trust, expectedObjects }) {
   check(input instanceof Uint8Array && input.length >= prefix && input.length <= ctx.limits.wireBytes, "budget");
   const bytes = new Uint8Array(input);
   check(graphId(hash) && digest(bytes) === hash && magic.every((n, i) => bytes[i] === n), "content");
@@ -170,6 +170,10 @@ async function open(ctx, { hash, bytes: input, receipt, trust }) {
   check(parsed.audience === ctx.audience, "forbidden");
   const manifest = checkBundleManifest(parsed.manifest);
   check(Array.isArray(parsed.files) && parsed.files.length === manifest.items.length && parsed.files.length, "manifest");
+  if (expectedObjects !== undefined) {
+    check(Array.isArray(expectedObjects) && expectedObjects.length === manifest.items.length &&
+      manifest.items.every((entry, i) => entry.object === expectedObjects[i]), "membership");
+  }
   const rows = manifest.items.map((entry, i) => {
     const row = member(entry.object, parsed.files[i]);
     check(row.chunkManifest === entry.chunkManifest &&
@@ -215,6 +219,48 @@ async function install(ctx, store, { row, bytes, tree }) {
   await put(row.object, { file: structuredClone(row.file) });
 }
 
+// Telemetry only. A bounded signature groups decoded binary members.
+// This is never a parser, admission check, MIME override or execution hint.
+// Do not inspect a filename, path, caller label or arbitrary payload text.
+function contentClass(format, bytes) {
+  if (format !== "bytes") return format === "text" || format === "json" ? format : "other";
+  const matches = (offset, signature) => {
+    if (offset + signature.length > bytes.length) return false;
+    for (let i = 0; i < signature.length; i++)
+      if (bytes[offset + i] !== signature.charCodeAt(i)) return false;
+    return true;
+  };
+  if (matches(0, "\0asm\x01\0\0\0")) return "wasm";
+  if (matches(0, "\x89PNG\r\n\x1a\n") || matches(0, "\xff\xd8\xff") ||
+      matches(0, "GIF87a") || matches(0, "GIF89a")) return "image";
+  if (matches(0, "RIFF")) {
+    if (matches(8, "WEBP")) return "image";
+    if (matches(8, "WAVE")) return "audio";
+    if (matches(8, "AVI ")) return "video";
+  }
+  if (matches(0, "fLaC")) return "audio";
+  if (matches(4, "ftyp")) {
+    if (matches(8, "M4A ")) return "audio";
+    if (matches(8, "M4V ")) return "video";
+    if (matches(8, "avif")) return "image";
+  }
+  return "other";
+}
+
+function compressionStats(staged, manifest) {
+  const stats = new Map();
+  for (const [i, { row, bytes }] of staged.entries()) {
+    const { codec, length } = manifest.items[i];
+    const type = contentClass(row.file.format, bytes);
+    const key = type + "-" + codec;
+    if (!stats.has(key)) stats.set(key, { type, codec, original: 0, packed: 0 });
+    const entry = stats.get(key);
+    entry.original += bytes.length;
+    entry.packed += length;
+  }
+  return [...stats.values()];
+}
+
 /** Verify and extract everything before any installed descriptor becomes
  * available. The host owns the account-scoped store and its read policy. */
 export async function extractBundle(options) {
@@ -233,7 +279,37 @@ export async function extractBundle(options) {
   }
   await trustRecord(trust, record);
   await preflight(ctx, rows);
+  // Measure before the destination takes ownership of the decoded buffers.
+  const stats = options.measureCompression === true ? compressionStats(staged, manifest) : undefined;
   for (const entry of staged) await install(ctx, store, entry);
   ctx.signal?.throwIfAborted();
-  return { hash: record.hash, manifest, objects: rows.map(row => row.object) };
+  return { hash: record.hash, manifest, objects: rows.map(row => row.object),
+    ...(stats && { compression: stats }) };
+}
+
+// Apply the same verification and CDC reconstruction to host-supplied
+// files and hits in a principal's store as to newly decoded members.
+export async function localBundleMember(options) {
+  const ctx = context(options);
+  const row = member(options.object, options.file);
+  bounds(ctx, [row]);
+  await preflight(ctx, [row]);
+  const input = await options.read(row.file.hash, row.file.size, ctx.signal);
+  if (input == null) return false;
+  if (!(input instanceof Uint8Array) || input.length !== row.file.size) return false;
+  const bytes = new Uint8Array(input);
+  if (digest(bytes) !== row.file.hash) return false;
+  const tree = await verifyMember(row, bytes, ctx.signal);
+  await install(ctx, options.store, { row, bytes, tree });
+  return true;
+}
+
+// Validate the combined local and remote inventory before any body
+// reads. Partial transfers do not get a second decoded-object budget.
+export async function checkBundleSet(items, options) {
+  const ctx = context(options);
+  check(Array.isArray(items) && items.length <= 1000, "membership");
+  const rows = items.map(({ object, file }) => member(object, file));
+  bounds(ctx, rows);
+  await preflight(ctx, rows);
 }

@@ -33,7 +33,7 @@ Deterministic Qix-style area-slicing arcade game in pure Roc across **5 escalati
 | `quit` / `forfeit`          | Forfeit the run: counted loss + 100 pts/debt; `next` then eases the cycle                         |
 | `pause` / `resume` / `p`    | Freeze/unfreeze hazards (`p` toggles; moves and wait blocked while paused)                        |
 | `replay [tick]`             | Toggle replay overlay view or scrub to `tick` (clamp is reported)                                 |
-| `seed <n>`                  | Restart seed `n` (mod `1000000`), preserving cycle + draw mode + debt/hints/quits                |
+| `seed <n>`                  | Restart seed `n` (mod `1000000`), preserving cycle + draw mode + debt/hints/quits                 |
 | `reset` / `restart` / `new` | Retry same setup at Stage 1 (abandoning a started run = quit debt; debt/hints carry)              |
 | `next`                      | After won/lost: seed+1, win escalates / loss eases cycle, hint cap refills, debt carries          |
 | `loop <0-3>`                | Restart current seed at that escalation cycle                                                     |
@@ -52,7 +52,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`game/Game.roc`](game/Gam
 - **Identity**: `id = "stix-slice"`, `name = "Stix Slice"`, `version = "0.2.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "replay-overlay"]`.
 - **Program & web adapter**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/stix-slice"`).
 - **Platforms**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/stix-slice-web.wasm"`.
-- **Capabilities**: `purity = "pure"`, `permissions = []`; `game/Game.roc:1807` exports `wants = |_m| "{}"` and defines 60 inline `expect` checks.
+- **Capabilities**: `purity = "pure"`, `permissions = []`; `game/Game.roc:1807` exports `wants = |_m| "{}"` (per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and defines 60 inline `expect` checks.
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Verification
@@ -62,9 +62,9 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/stix-slice/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stix-slice/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stix-slice/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/stix-slice/stdio/main.roc
-bash pkgs/id/apps/stix-slice/program/build.sh
-bash pkgs/id/apps/stix-slice/web/build.sh
-bash pkgs/id/apps/stix-slice/stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/stix-slice/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/stix-slice/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/stix-slice/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app stix-slice
 ```
 
@@ -130,3 +130,6 @@ ease, grade cap, and forged-debt refusal.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`game/Game.roc:1807`)**: returns `wants = |_m| "{}"`
+  per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching
+  [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).

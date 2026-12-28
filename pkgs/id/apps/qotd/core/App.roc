@@ -450,7 +450,7 @@ guess_index = |model, choice| {
         verdict = if hit {
             "Correct: ${answer.author} (+${points.to_str()})."
         } else if choice == 99 {
-            "Skipped (-25 debt): it was ${answer.author}."
+            "Skipped: +25 debt. It was ${answer.author}."
         } else {
             "Wrong: it was ${answer.author}."
         }
@@ -696,7 +696,7 @@ ch_skip = |model| {
         { ..model, last_msg: "ERROR: no challenge in progress; enter challenge to start - no state changed. ${buttons_row(model)}" }
     } else {
         answer = List.get(model.corpus, model.ch_target) ?? fallback_quote
-        ch_advance(model, "Skipped (-25 debt): it was ${answer.author}.", model.ch_score, model.ch_lives, 0, model.ch_correct, add_debt(model.debt, 25))
+        ch_advance(model, "Skipped: +25 debt. It was ${answer.author}.", model.ch_score, model.ch_lives, 0, model.ch_correct, add_debt(model.debt, 25))
     }
 }
 
@@ -1257,7 +1257,13 @@ restore = |raw| match RocJson.decode(raw) {
                 quiz_target: quiz_target_raw,
                 quiz_choices: if quiz_valid { quiz_choices_raw } else { [] },
                 quiz_hint: RocJson.get_bool_or(obj, "quiz_hint", Bool.False),
-                quiz_seed: clamp_u64(json_u64_or(obj, "quiz_seed", 0), 2000000000),
+                # Before the first quiz this is the original browser clock.
+                # Active rounds use a derived seed and add small offsets.
+                quiz_seed: if quiz_round_raw == 0 {
+                    RocJson.get_number_u64_or(obj, "quiz_seed", 0)
+                } else {
+                    clamp_u64(json_u64_or(obj, "quiz_seed", 0), 2000000000)
+                },
                 ch_round: if ch_valid { ch_round_raw } else { 0 },
                 ch_total: 6,
                 ch_score: clamp_u64(json_u64_or(obj, "ch_score", 0), 1125),
@@ -1836,4 +1842,9 @@ expect {
     and ch_grade(1125, 600, 0, Bool.False) == "F"
     and quiz_grade(2125, 10) == "B"
     and quiz_grade(599, 0) == "F"
+}
+
+expect {
+    saved = snapshot(init(1766560007919))
+    restore(saved).quiz_seed == 1766560007919 and snapshot(restore(saved)) == saved
 }

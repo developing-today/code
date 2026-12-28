@@ -1,4 +1,5 @@
 import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
+import { ID_NAV_SCOPE, ID_NAV_TOOL } from "./id-mcp";
 
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
@@ -43,6 +44,7 @@ export const SCOPES_SUPPORTED = [
   "fleet:pr:write",
   "fleet:pr:merge",
   LAUNCHPAD_CATALOG_SCOPE,
+  ID_NAV_SCOPE,
 ] as const;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
@@ -83,6 +85,8 @@ interface PendingRecord {
 interface CodeRecord {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
   client_id: string;
   redirect_uri: string;
   code_challenge: string;
@@ -101,6 +105,8 @@ interface CodeRecord {
 export interface TokenRecord {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -136,6 +142,8 @@ export interface AgentRecord {
 interface BootstrapRecord {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -343,7 +351,8 @@ function validateInstallations(raw: unknown): { ok: true; installations: string[
 
 function isValidCapability(cap: string): boolean {
   if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
-  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
+  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === ID_NAV_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*")
+    return true;
   if (CAPABILITY_NS_PATTERN.test(cap)) return true;
   if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
   return false;
@@ -355,6 +364,14 @@ function hasLaunchpadGrantPair(scope: string, capabilities: readonly string[]): 
 
 function hasMismatchedLaunchpadGrant(scope: string, capabilities: readonly string[]): boolean {
   return scope.split(/\s+/).includes(LAUNCHPAD_CATALOG_SCOPE) !== capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
+}
+
+function hasIdGrantPair(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(ID_NAV_SCOPE) && capabilities.includes(ID_NAV_TOOL);
+}
+
+function hasMismatchedIdGrant(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(ID_NAV_SCOPE) !== capabilities.includes(ID_NAV_TOOL);
 }
 
 function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] } | { ok: false; error: string } {
@@ -443,9 +460,13 @@ export function authorizationServerMetadata(hasManaged = false): Response {
     revocation_endpoint: `${ISSUER}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
-    grant_types_supported: hasManaged ? ["authorization_code", "refresh_token", "client_credentials"] : ["authorization_code", "refresh_token"],
+    grant_types_supported: hasManaged
+      ? ["authorization_code", "refresh_token", "client_credentials"]
+      : ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: hasManaged ? ["none", "client_secret_basic", "client_secret_post"] : ["none"],
+    token_endpoint_auth_methods_supported: hasManaged
+      ? ["none", "client_secret_basic", "client_secret_post"]
+      : ["none"],
     scopes_supported: [...SCOPES_SUPPORTED],
     resource: RESOURCE,
     service_documentation: "https://github.com/developing-today/code/issues/32235",
@@ -745,6 +766,9 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
     return authorizeErrorPage(400, "Launchpad requires both its exact catalog scope and tool capability.");
   }
+  if (hasMismatchedIdGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return authorizeErrorPage(400, "id.nav requires both its exact nav scope and tool capability.");
+  }
   const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) {
     return authorizeErrorPage(400, ttlResult.error);
@@ -850,6 +874,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
   const code = randomToken(32);
   const record: CodeRecord = {
     ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
+    ...(hasIdGrantPair(pending.scope, pending.capabilities) ? { id_owner_grant: true as const } : {}),
     client_id: pending.client_id,
     redirect_uri: pending.redirect_uri,
     code_challenge: pending.code_challenge,
@@ -874,6 +899,8 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
 interface TokenGrant {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -894,6 +921,9 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
   const baseFields = {
     ...(grant.launchpad_owner_grant === true && hasLaunchpadGrantPair(grant.scope, grant.capabilities)
       ? { launchpad_owner_grant: true as const }
+      : {}),
+    ...(grant.id_owner_grant === true && hasIdGrantPair(grant.scope, grant.capabilities)
+      ? { id_owner_grant: true as const }
       : {}),
     client_id: grant.client_id,
     agent_id: grant.agent_id,
@@ -1025,6 +1055,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       family_id: record.family_id,
       token_ttl_s: record.token_ttl_s,
       launchpad_owner_grant: record.launchpad_owner_grant,
+      id_owner_grant: record.id_owner_grant,
     });
   }
 
@@ -1108,6 +1139,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       resource: record.resource,
       scope: nextScope,
       launchpad_owner_grant: record.launchpad_owner_grant,
+      id_owner_grant: record.id_owner_grant,
       repos: record.repos ?? [],
       installations: record.installations ?? [],
       capabilities: record.capabilities ?? [],
@@ -1251,52 +1283,119 @@ export async function logoutEndpoint(request: Request, env: OAuthEnv & { MACHINE
 // ---------------------------------------------------------------------------
 // Noninteractive CLI bootstrap mint & exchange (F22).
 
-export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
-  const claims = await verifyAccessAssertion(request, env);
-  if (!claims) {
-    return oauthError("access_denied", "owner Cloudflare Access assertion required", 403);
-  }
+export interface BootstrapMintInput {
+  seat: string;
+  scope?: string;
+  repos?: string[];
+  installations?: string[];
+  capabilities?: string[];
+  resource?: string;
+  client_id?: string;
+  agent_id?: string;
+  ttl_seconds?: number;
+  token_ttl_seconds?: number;
+}
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return oauthError("invalid_request", "request body must be a JSON object");
+export type BootstrapMintResult =
+  | {
+      ok: true;
+      status: 201;
+      body: {
+        bootstrap_token: string;
+        expires_at: number;
+        expires_in: number;
+        agent_id: string;
+        seat: string;
+        repos: string[];
+        installations: string[];
+        capabilities: string[];
+        scope: string;
+        resource: string;
+      };
+    }
+  | {
+      ok: false;
+      status: 400 | 500;
+      error: string;
+      error_description: string;
+    };
+
+export async function mintBootstrapFromInput(
+  input: BootstrapMintInput | Record<string, unknown>,
+  env: OAuthEnv,
+): Promise<BootstrapMintResult> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_request",
+      error_description: "request body must be a JSON object",
+    };
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return oauthError("invalid_request", "request body must be a JSON object");
-  }
+  const body = input as Record<string, unknown>;
 
   const seatResult = validateSeat(body.seat, "", true);
-  if (!seatResult.ok) return oauthError("invalid_request", seatResult.error);
+  if (!seatResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: seatResult.error };
+  }
 
   const resourceResult = validateResource(typeof body.resource === "string" ? body.resource : undefined);
-  if (!resourceResult.ok) return oauthError("invalid_target", resourceResult.error);
+  if (!resourceResult.ok) {
+    return { ok: false, status: 400, error: "invalid_target", error_description: resourceResult.error };
+  }
 
   const scopeResult = validateScopes(typeof body.scope === "string" ? body.scope : undefined, true);
-  if (!scopeResult.ok) return oauthError("invalid_scope", scopeResult.error);
+  if (!scopeResult.ok) {
+    return { ok: false, status: 400, error: "invalid_scope", error_description: scopeResult.error };
+  }
 
   const reposResult = validateRepos(body.repos);
-  if (!reposResult.ok) return oauthError("invalid_request", reposResult.error);
+  if (!reposResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: reposResult.error };
+  }
 
   const installationsResult = validateInstallations(body.installations);
-  if (!installationsResult.ok) return oauthError("invalid_request", installationsResult.error);
+  if (!installationsResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: installationsResult.error };
+  }
 
   const capabilitiesResult = validateCapabilities(body.capabilities);
-  if (!capabilitiesResult.ok) return oauthError("invalid_request", capabilitiesResult.error);
+  if (!capabilitiesResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: capabilitiesResult.error };
+  }
 
   const agentIdResult = validateAgentId(body.agent_id);
-  if (!agentIdResult.ok) return oauthError("invalid_request", agentIdResult.error);
+  if (!agentIdResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: agentIdResult.error };
+  }
 
   if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return oauthError("invalid_scope", "Launchpad requires both its exact catalog scope and tool capability.");
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_scope",
+      error_description: "Launchpad requires both its exact catalog scope and tool capability.",
+    };
+  }
+
+  if (hasMismatchedIdGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_scope",
+      error_description: "id.nav requires both its exact nav scope and tool capability.",
+    };
   }
 
   const bootTtlResult = validateTtlSeconds(body.ttl_seconds, BOOTSTRAP_DEFAULT_TTL_S, BOOTSTRAP_MAX_TTL_S);
-  if (!bootTtlResult.ok) return oauthError("invalid_request", bootTtlResult.error);
+  if (!bootTtlResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: bootTtlResult.error };
+  }
 
   const tokenTtlResult = validateTtlSeconds(body.token_ttl_seconds, ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
-  if (!tokenTtlResult.ok) return oauthError("invalid_request", tokenTtlResult.error);
+  if (!tokenTtlResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: tokenTtlResult.error };
+  }
 
   const clientId =
     typeof body.client_id === "string" && body.client_id.trim().length > 0 && body.client_id.trim().length <= 128
@@ -1326,7 +1425,10 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
   const record: BootstrapRecord = {
-    ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities) ? { launchpad_owner_grant: true as const } : {}),
+    ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities)
+      ? { launchpad_owner_grant: true as const }
+      : {}),
+    ...(hasIdGrantPair(scopeResult.scope, capabilitiesResult.capabilities) ? { id_owner_grant: true as const } : {}),
     client_id: clientId,
     agent_id: agentId,
     seat: seatResult.seat,
@@ -1343,8 +1445,10 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   };
   await env.OAUTH_KV.put(`boot:${bootHash}`, JSON.stringify(record), { expirationTtl: bootTtlResult.ttl });
 
-  return json(
-    {
+  return {
+    ok: true,
+    status: 201,
+    body: {
       bootstrap_token: bootstrapToken,
       expires_at: expiresAt,
       expires_in: bootTtlResult.ttl,
@@ -1356,9 +1460,27 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
       scope: scopeResult.scope,
       resource: resourceResult.resource,
     },
-    201,
-    { "cache-control": "no-store" },
-  );
+  };
+}
+
+export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
+  const claims = await verifyAccessAssertion(request, env);
+  if (!claims) {
+    return oauthError("access_denied", "owner Cloudflare Access assertion required", 403);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return oauthError("invalid_request", "request body must be a JSON object");
+  }
+
+  const result = await mintBootstrapFromInput(body, env);
+  if (!result.ok) {
+    return oauthError(result.error, result.error_description, result.status);
+  }
+  return json(result.body, result.status, { "cache-control": "no-store" });
 }
 
 export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
@@ -1438,9 +1560,13 @@ export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv)
   if (record.launchpad_owner_grant === true && clientId !== record.client_id) {
     return oauthError("invalid_grant", "client_id does not match the private bootstrap grant");
   }
+  if (record.id_owner_grant === true && clientId !== record.client_id) {
+    return oauthError("invalid_grant", "client_id does not match the private bootstrap grant");
+  }
   return issueTokens(env, {
     client_id: clientId,
     launchpad_owner_grant: record.launchpad_owner_grant,
+    id_owner_grant: record.id_owner_grant,
     agent_id: record.agent_id,
     seat: record.seat,
     resource: record.resource,

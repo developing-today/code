@@ -20,12 +20,14 @@ fn arb_reply_route() -> impl Strategy<Value = ReplyRouteV1> {
         any::<u8>(),
         prop::option::of(prop::collection::vec(any::<u8>(), 0..32)),
     )
-        .prop_map(|(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
-            adapter,
-            address,
-            min_security_tier,
-            correlation,
-        })
+        .prop_map(
+            |(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
+                adapter,
+                address,
+                min_security_tier,
+                correlation,
+            },
+        )
 }
 
 fn arb_audience() -> impl Strategy<Value = AudienceV1> {
@@ -50,10 +52,8 @@ fn arb_body_kind() -> impl Strategy<Value = BodyKindV1> {
 fn arb_payload() -> impl Strategy<Value = PayloadV1> {
     prop_oneof![
         prop::collection::vec(any::<u8>(), 0..128).prop_map(PayloadV1::Inline),
-        (any::<[u8; 32]>(), any::<u64>()).prop_map(|(blake3, len)| PayloadV1::BlobRef {
-            blake3,
-            len,
-        }),
+        (any::<[u8; 32]>(), any::<u64>())
+            .prop_map(|(blake3, len)| PayloadV1::BlobRef { blake3, len }),
     ]
 }
 

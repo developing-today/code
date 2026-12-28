@@ -3758,3 +3758,28 @@ expect {
     and Str.contains(won.last_msg, "SCORE=1125")
     and Str.contains(won.last_msg, "GRADE=S")
 }
+
+# Public iCalendar input: the omitted spring-forward day is not counted,
+# but the two valid EXDATEs are. Folding, save/restore and canonical export
+# must keep both exclusions without adding an extra day to compensate.
+expect {
+    ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//ID conformance//EN\r\nBEGIN:VEVENT\r\nUID:folded-spring@example.invalid\r\nDTSTAMP:20260101T000000Z\r\nDTSTART;TZID=America/New_York:20260307T023000\r\nDURATION:PT15M\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=America/New_York:20260309T023000,\r\n 20260311T023000\r\nSUMMARY:Folded spring gap\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    first = update(init(0), 1, "import ${ics}")
+    stored = restore(snapshot(first))
+    canonical = export_ics(stored.events)
+    again = update(init(0), 1, "import ${canonical}")
+    from = local_at(2026, 3, 7, 0, 0)
+    through = local_at(2026, 3, 16, 0, 0)
+    expected = [local_at(2026, 3, 7, 7, 30), local_at(2026, 3, 10, 6, 30), local_at(2026, 3, 12, 6, 30)]
+    first.last_msg == "IMPORTED added=1 replaced=0 skipped=0"
+    and export_ics(first.events) == canonical
+    and export_ics(again.events) == canonical
+    and Str.contains(canonical, "RRULE:FREQ=DAILY;COUNT=5\r\n")
+    and Str.contains(canonical, "EXDATE;TZID=America/New_York:20260309T023000,20260311T023000\r\n")
+    and List.all([first, stored, again], |model| {
+        match model.events {
+            [event] => occurrences(event, from, through) == expected
+            _ => Bool.False
+        }
+    })
+}

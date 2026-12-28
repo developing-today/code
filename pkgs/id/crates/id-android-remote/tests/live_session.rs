@@ -257,6 +257,11 @@ async fn translated_drag_and_tap_reach_the_live_host() {
         ),
         "the drag plays nothing and the tap plays the centre cell, with the complete view intact"
     );
+    assert!(
+        played.data.contains("- | - | -\n- | X | -\n- | - | -"),
+        "the rendered grid shows X in the centre cell: {:?}",
+        played.data
+    );
     client_endpoint.close().await;
     // The router owns the host endpoint and closes it on shutdown;
     // closing the endpoint first makes shutdown report an error.

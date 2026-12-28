@@ -126,9 +126,10 @@ cold-store backup-d1                                       # export the D1 manif
 cold-store get-backup d1 d1-<...>-cold-store-manifest-export.sql ./restored.sql
 ```
 
-The `turso/` folder exists (created by `ensure-folders` like the
-others) but has **no filing command yet**: there is no Turso export
-source wired into the reaper, so nothing files there until one exists.
+The `turso/` folder (created by `ensure-folders`) is populated by
+`scripts/export-turso.sh` (invoked as step 3 of `scripts/nightly-backup.sh`),
+which exports each Turso database, rebuilds and integrity-checks it with
+`sqlite3`, and files the gzipped snapshot via `cold-store put-backup turso`.
 
 ### Retention (design section 5)
 
@@ -360,8 +361,9 @@ and truncate-always download modes) run in threads:
 python3 -m unittest discover -s pkgs/cold-store-reaper/tests -v
 ```
 
-Requirements: Python 3.12, the `zstd` CLI, and `curl` (runtime only,
-for the S3 download fallback). Everything else is stdlib.
+Requirements: Python 3.12, the `zstd` CLI, `curl` (runtime only, for the
+S3 download fallback), and the `sqlite3` CLI (used by `scripts/export-turso.sh`
+and its tests via `SQLITE3_BIN`). Everything else is stdlib.
 
 CI runs these suites — plus the worker local proof (`npm test` in
 `worker/`) — on a nightly `schedule` (`17 7 * * *`, 07:17 UTC) and

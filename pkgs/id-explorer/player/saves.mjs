@@ -105,6 +105,58 @@ export async function stageCopy(snapshot, instantiate) {
   return candidate;
 }
 
+// CHIP-8 v1 predates cartridge metadata. The guest already restores v1,
+// but writes v2 afterwards. Project only the exact defaults it adds back
+// out, retaining every historic byte (including 64-bit numeric tokens).
+export async function stageChip8Activity(snapshot, instantiate) {
+  bounded(snapshot);
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  const nope = () => new SaveError("The app could not reopen this exact copy.");
+  if (!candidate.view()) throw nope();
+  if (next === snapshot) return candidate;
+  const oldPrefix = '{"v_ver":1,';
+  const newPrefix = '{"v_ver":2,';
+  if (!snapshot.startsWith(oldPrefix) || !next.startsWith(newPrefix)) throw nope();
+  const rng = /,"rng":(0|[1-9]\d{0,19}),"demo":[0-3],/.exec(next)?.[1];
+  if (rng === undefined) throw nope();
+  const extension = ',"cart_id":"","cart_digest":"","cart_profile":"chip8","cart_rom":"","cart_seed":' +
+    rng + ',"running":false,"tickrate":10';
+  const start = next.indexOf(extension);
+  if (start < 0 || !/^(?:\}|,"chal_phase":)/.test(next.slice(start + extension.length))) throw nope();
+  const without = oldPrefix + next.slice(newPrefix.length, start) + next.slice(start + extension.length);
+  if (without !== snapshot) throw nope();
+  return candidate;
+}
+
+// Subnet Calculator's v0.1.0 workspace predates Panel.keep_status. Let
+// only that exact legacy body acquire the status emitted by the current
+// guest; a reset, different command, schema drift or lost field still fails.
+export async function stageSubnetActivity(snapshot, instantiate) {
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  if (!candidate.view()) throw new SaveError("The app could not reopen this exact copy.");
+  if (next === snapshot) return { candidate, legacyCommand: "" };
+  const marker = "\n#status ";
+  let old;
+  try { old = JSON.parse(snapshot); } catch {}
+  const keys = ["app_id", "command", "pinned", "rev", "schema", "v"];
+  if (!old || Object.keys(old).sort().join(",") !== keys.join(",") ||
+      old.schema !== "id.workspace/v1" || old.v !== 1 || old.app_id !== "subnet-cidr" ||
+      typeof old.command !== "string" || old.command.length > 16384 ||
+      typeof old.pinned !== "boolean" || !Number.isSafeInteger(old.rev) || old.rev < 0 ||
+      !next.startsWith(snapshot + marker) ||
+      !/^[01] [^\r\n]*$/.test(next.slice(snapshot.length + marker.length)))
+    throw new SaveError("The app could not reopen this exact copy.");
+  // The old guest accepted a bare address or the ipv4 alias. The
+  // Network form is written as a "cidr " template; map only these exact
+  // spellings after the restored guest has already validated the bytes.
+  const network = /^(?:(?:ipv4|cidr) )?(\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?)$/i.exec(old.command);
+  return { candidate, legacyCommand: network ? "cidr " + network[1] : old.command };
+}
+
 const moved = "The saved copy changed in another tab. Check the latest copy and try again.";
 
 // Rehearse the original as well as the new session before offering replacement.

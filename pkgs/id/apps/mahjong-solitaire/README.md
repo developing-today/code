@@ -49,7 +49,7 @@ Position ids are 1 to 144, in layer, row and column order.
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | stdio, text | `match <id> <id>` removes a free matching pair                                                                                                                  |
 | stdio, text | `select <id>`; selecting a matching free tile removes the pair, the same tile deselects                                                                         |
-| stdio, text | `deselect`, `hint`, `undo`, `shuffle` (only when no free pair matches), `resign`, `next` (after a win or loss), `reset`, `new <seed>`, `help`                     |
+| stdio, text | `deselect`, `hint`, `undo`, `shuffle` (only when no free pair matches), `resign`, `next` (after a win or loss), `reset`, `new <seed>`, `help`                   |
 | web, world  | Primary click selects the topmost tile under the pointer; secondary click deselects. `x` is the half-tile column (0 to 29) and `y` the half-tile row (0 to 15). |
 
 The text view draws the layout from above in half-tile cells: a tile's
@@ -116,8 +116,9 @@ node pkgs/id/apps/mahjong-solitaire/test-web.mjs
 The build scripts emit `program/mahjong-solitaire.wasm`,
 `web/mahjong-solitaire-web.wasm`, and `stdio/mahjong-solitaire-stdio`. All
 game rules live in `game/Game.roc`; the three entrypoints only expose it.
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:856`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/mahjong-solitaire-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Game.stdio_program`.
+- **Core entrypoint & purity:** [`game/Game.roc`](game/Game.roc) exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:856`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` ([`roc-world`](../../examples/roc-world/ABI.md)) and `web/main.roc` ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/mahjong-solitaire-web.wasm`) bind `Game.program`; `stdio/main.roc` ([`roc-stdio`](../../examples/roc-stdio/README.md)) binds `Game.stdio_program`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/mahjong-solitaire"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `text` surface (`line_mode = true`).

@@ -505,6 +505,7 @@ dashboard paths first and falls through to the API for the rest.
 | `/releases`   | milestone close-out cards with carried-over epics                                   |
 | `/attention`  | open reconcile findings plus the coverage checks over each board's snapshot         |
 | `/quota`      | latest quota projection with source and snapshot freshness; honest absence          |
+| `/events`     | latest captured events snapshot page with source freshness; honest absence          |
 
 GETs only (anything else is a 405), SELECTs only, no token on the
 path. Absence renders as absence: a board with no snapshot says so,
@@ -567,14 +568,40 @@ also checks that:
 cd pm-stack/pm-service && bun test test/reconcile-engine.test.ts
 ```
 
+## MCPX client management & Cloudflare Access fallback
+
+- **Optional MCPX client management** (`src/mcpx-client-ui.ts`,
+  `src/mcpx-client-admin.ts`, `src/mcpx-bootstrap-mint.ts`,
+  `src/mcpx-client-configuration.ts`): serves `GET /settings/mcpx-clients`,
+  `/api/mcpx/clients*`, and `POST /api/mcpx/bootstrap/mint` (backed by the
+  `MCPX` service binding to `mcpx`'s `McpxBootstrapEntrypoint` and
+  `PM_AUTH_DB`). Fails closed with `404` unless `PM_MCPX_MANAGEMENT = "enabled"`,
+  `PM_MCPX_OWNER_ACCOUNT`, `PM_MCPX_OWNER_BINDING`, `PM_MCPX_OWNER_SUB`,
+  `PM_AUTH_DB`, and `PM_OAUTH_ISSUER = "https://accounts.google.com"` are
+  all configured.
+- **Optional Cloudflare Access JWT fallback** (`src/cloudflare-access.ts`):
+  verifies RS256-signed `cf-access-jwt-assertion` (or `CF_Authorization`
+  cookie) against the team domain JWKS, checking issuer, audience,
+  `exp`/`nbf`/`iat` (60s skew), `email_verified`, and lowercase owner email
+  allowlist before resolving the pinned owner principal against live
+  `TENANCY_DB` tables. Never trusts ambient identity headers; fails closed
+  unless `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ACCESS_OWNER_EMAILS`, and the
+  `PM_MCPX_OWNER_*` vars are all set (`wrangler.toml` pins
+  `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` for `pm.security.cab`;
+  `pm-service-deploy.yml` supplies `ACCESS_OWNER_EMAILS` at deploy time).
+
 ## Scheduling, deployment & CI posture
 
 - **Worker bindings & scheduling (`pm-stack/pm-service/wrangler.toml`):**
-  Binds `BOARD_DO` (`BoardDO`) and three D1 databases (`TENANCY_DB` /
+  Binds `BOARD_DO` (`BoardDO`), three D1 databases (`TENANCY_DB` /
   `id-hosted-tenancy`, `PM_AUTH_DB` / `pm-auth`, `PM_TENANT_US_D1` /
-  `pm-service`). No `[triggers]` cron is declared in `wrangler.toml` yet;
-  `pm-stack/platform/workers.json` tracks production adapters for the
-  scheduled collector and quota/event refresh under `#14969` and `#14970`.
+  `pm-service`), and the `MCPX` service binding (`service = "mcpx"`,
+  `entrypoint = "McpxBootstrapEntrypoint"`). Also declares public OAuth
+  metadata, tenant-pin vars (`PM_BROWSER_*`), and Cloudflare Access
+  metadata (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`). No `[triggers]` cron is
+  declared in `wrangler.toml` yet; `pm-stack/platform/workers.json` tracks
+  production adapters for the scheduled collector and quota/event refresh
+  under `#14969` and `#14970`.
 - **Release workflow (`.github/workflows/pm-service-deploy.yml`):**
   Runs on pushes to `main` touching `pm-stack/pm-service/**`,
   `pm-stack/platform/workers.json`, or

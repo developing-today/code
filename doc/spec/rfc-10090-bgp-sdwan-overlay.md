@@ -13,11 +13,11 @@ RFC 10090 describes how a logically centralized BGP control plane -- combining a
 
 ## 2. Three Core SD-WAN Deployment Scenarios (Section 3)
 
-| Scenario | Underlay Mix | Encryption Model | Encapsulation Notes |
-| --- | --- | --- | --- |
-| Homogeneous Encrypted SD-WAN (Sec 3.2) | Private and/or public WANs | All inter-edge client traffic encrypted over IPsec SAs | Inner GRE or VXLAN carries VPN ID inside ESP (IP protocol 50) |
-| Differential Encrypted SD-WAN (Sec 3.3) | Hybrid private VPN + public Internet | Private VPN unencrypted; public Internet encrypted via IPsec SA | Supports asymmetric per-direction underlay selection |
-| Private VPN PE-Based SD-WAN (Sec 3.4) | Existing MPLS L3VPN/EVPN PEs + Internet offload | Internet-offloaded traffic encrypted via IPsec tunnel or transport mode | MPLS-in-IP or MPLS-in-GRE (RFC 4023) inside IPsec; NAT-T UDP 4500, IKE UDP 500, ESP proto 50 |
+| Scenario                                | Underlay Mix                                    | Encryption Model                                                        | Encapsulation Notes                                                                          |
+| --------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Homogeneous Encrypted SD-WAN (Sec 3.2)  | Private and/or public WANs                      | All inter-edge client traffic encrypted over IPsec SAs                  | Inner GRE or VXLAN carries VPN ID inside ESP (IP protocol 50)                                |
+| Differential Encrypted SD-WAN (Sec 3.3) | Hybrid private VPN + public Internet            | Private VPN unencrypted; public Internet encrypted via IPsec SA         | Supports asymmetric per-direction underlay selection                                         |
+| Private VPN PE-Based SD-WAN (Sec 3.4)   | Existing MPLS L3VPN/EVPN PEs + Internet offload | Internet-offloaded traffic encrypted via IPsec tunnel or transport mode | MPLS-in-IP or MPLS-in-GRE (RFC 4023) inside IPsec; NAT-T UDP 4500, IKE UDP 500, ESP proto 50 |
 
 ### 2.1 Homogeneous Encrypted SD-WAN (Section 3.2)
 

@@ -99,7 +99,9 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
         if "=" in arg:
             flag, value = arg.split("=", 1)
             if flag in BOOL_FLAGS:
-                raise UsageError(f"Boolean flag {flag!r} does not accept a value: {arg!r}")
+                raise UsageError(
+                    f"Boolean flag {flag!r} does not accept a value: {arg!r}"
+                )
             if flag not in VALUE_OPTIONS:
                 raise UsageError(f"Unknown option: {arg!r}")
             if value == "":
@@ -111,7 +113,9 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
                 raise UsageError(f"Option {flag!r} requires a value")
             value = argv[i + 1]
             if value.startswith("-") and value != "-":
-                raise UsageError(f"Option {flag!r} requires a value, got flag {value!r}")
+                raise UsageError(
+                    f"Option {flag!r} requires a value, got flag {value!r}"
+                )
             i += 2
         elif arg.startswith("-"):
             raise UsageError(f"Unknown flag: {arg!r}")
@@ -125,7 +129,9 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
         return opts
 
     if not opts["repo"] or not REPO_RE.match(opts["repo"]):
-        raise UsageError(f"Invalid or missing --repo: {opts['repo']!r} (expected OWNER/NAME)")
+        raise UsageError(
+            f"Invalid or missing --repo: {opts['repo']!r} (expected OWNER/NAME)"
+        )
     if not opts["input_json"]:
         raise UsageError("Missing required option --input-json")
     if not opts["dry_run"] and not opts["output_dir"]:
@@ -133,7 +139,9 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
 
     if opts["number"] is not None:
         if not re.fullmatch(r"[1-9]\d*", str(opts["number"])):
-            raise UsageError(f"Invalid --number: {opts['number']!r} (expected positive integer)")
+            raise UsageError(
+                f"Invalid --number: {opts['number']!r} (expected positive integer)"
+            )
         opts["number"] = int(opts["number"])
 
     if opts["visibility"] is not None and opts["visibility"] not in VALID_VISIBILITIES:
@@ -141,7 +149,10 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
             f"Invalid --visibility: {opts['visibility']!r} (expected one of {sorted(VALID_VISIBILITIES)})"
         )
 
-    if opts["completeness"] is not None and opts["completeness"] not in VALID_COMPLETENESS:
+    if (
+        opts["completeness"] is not None
+        and opts["completeness"] not in VALID_COMPLETENESS
+    ):
         raise UsageError(
             f"Invalid --completeness: {opts['completeness']!r} (expected one of {sorted(VALID_COMPLETENESS)})"
         )
@@ -153,13 +164,17 @@ def parse_args(argv: list[str]) -> dict[str, Any]:
     opts["stale_after_seconds"] = int(opts["stale_after_seconds"])
 
     if opts["generated_at"] is None:
-        opts["generated_at"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        opts["generated_at"] = dt.datetime.now(dt.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%S.000Z"
+        )
     else:
         raw_ts = str(opts["generated_at"])
         try:
             dt.datetime.fromisoformat(raw_ts.replace("Z", "+00:00"))
         except ValueError as exc:
-            raise UsageError(f"Invalid --generated-at ISO-8601 timestamp: {raw_ts!r}") from exc
+            raise UsageError(
+                f"Invalid --generated-at ISO-8601 timestamp: {raw_ts!r}"
+            ) from exc
 
     return opts
 
@@ -168,7 +183,11 @@ def is_public_record(obj: dict[str, Any], default_visibility: str | None) -> boo
     vis = obj.get("visibility", default_visibility)
     if vis is not None and vis != "public":
         return False
-    if obj.get("private") is True or obj.get("head_repo_private") is True or obj.get("is_private_fork") is True:
+    if (
+        obj.get("private") is True
+        or obj.get("head_repo_private") is True
+        or obj.get("is_private_fork") is True
+    ):
         return False
     return vis == "public"
 
@@ -202,9 +221,15 @@ def normalize_comment(raw: dict[str, Any]) -> dict[str, Any]:
         item["side"] = raw.get("side")
         item["commit_id"] = raw.get("commit_id")
         item["in_reply_to_id"] = raw.get("in_reply_to_id")
-        item["thread_id"] = str(raw["thread_id"]) if raw.get("thread_id") is not None else None
+        item["thread_id"] = (
+            str(raw["thread_id"]) if raw.get("thread_id") is not None else None
+        )
         resolved = raw.get("thread_resolved")
-        item["thread_resolved"] = bool(resolved) if isinstance(resolved, (bool, int)) and resolved is not None else None
+        item["thread_resolved"] = (
+            bool(resolved)
+            if isinstance(resolved, (bool, int)) and resolved is not None
+            else None
+        )
     return item
 
 
@@ -272,13 +297,23 @@ def build_manifest(
     generated_at: str,
 ) -> dict[str, Any]:
     raw_head_sha = pr_doc.get("head_sha")
-    head_sha = raw_head_sha.lower() if isinstance(raw_head_sha, str) and raw_head_sha else None
+    head_sha = (
+        raw_head_sha.lower() if isinstance(raw_head_sha, str) and raw_head_sha else None
+    )
     completeness = completeness_override or pr_doc.get("completeness") or "complete"
     if completeness not in VALID_COMPLETENESS:
         completeness = "partial"
 
-    comments = [normalize_comment(c) for c in (pr_doc.get("comments") or []) if isinstance(c, dict)]
-    reviews = [normalize_review(r) for r in (pr_doc.get("reviews") or []) if isinstance(r, dict)]
+    comments = [
+        normalize_comment(c)
+        for c in (pr_doc.get("comments") or [])
+        if isinstance(c, dict)
+    ]
+    reviews = [
+        normalize_review(r)
+        for r in (pr_doc.get("reviews") or [])
+        if isinstance(r, dict)
+    ]
     checks: list[dict[str, Any]] = []
     for c in pr_doc.get("checks") or []:
         if not isinstance(c, dict):
@@ -306,7 +341,9 @@ def build_manifest(
 def write_json_atomic(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(payload, indent=2, sort_keys=True) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=str(path.parent))
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".tmp-", suffix=".json", dir=str(path.parent)
+    )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(data)
@@ -334,7 +371,10 @@ def main(argv: list[str] | None = None) -> int:
 
     input_path = Path(opts["input_json"])
     if not input_path.is_file():
-        print(f"export_pr_metadata.py: input file not found: {input_path}", file=sys.stderr)
+        print(
+            f"export_pr_metadata.py: input file not found: {input_path}",
+            file=sys.stderr,
+        )
         return 1
 
     snapshot = json.loads(input_path.read_text(encoding="utf-8"))
@@ -352,7 +392,10 @@ def main(argv: list[str] | None = None) -> int:
     if raw_pulls is None and "number" in snapshot:
         raw_pulls = [snapshot]
     if not isinstance(raw_pulls, list):
-        print("export_pr_metadata.py: input JSON must contain a 'pulls' list or single PR object", file=sys.stderr)
+        print(
+            "export_pr_metadata.py: input JSON must contain a 'pulls' list or single PR object",
+            file=sys.stderr,
+        )
         return 1
 
     exported: list[int] = []

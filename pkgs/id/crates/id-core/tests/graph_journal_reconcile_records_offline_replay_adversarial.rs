@@ -38,7 +38,10 @@ fn key(seed: u8) -> SigningKey {
 }
 
 fn env_id(byte: u8) -> EnvelopeId {
-    EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [byte; DIGEST_BYTES]))
+    EnvelopeId::from_content_id(ContentId::new(
+        HashProfile::RawBlake3_256,
+        [byte; DIGEST_BYTES],
+    ))
 }
 
 struct ReconcileFixture {
@@ -103,12 +106,20 @@ fn build_fixture() -> ReconcileFixture {
         },
     ];
 
-    let digest_a =
-        compute_branch_digest(&journal_id, &proof_digest, ForkBranchSelector::BranchA, &entries_a)
-            .unwrap();
-    let digest_b =
-        compute_branch_digest(&journal_id, &proof_digest, ForkBranchSelector::BranchB, &entries_b)
-            .unwrap();
+    let digest_a = compute_branch_digest(
+        &journal_id,
+        &proof_digest,
+        ForkBranchSelector::BranchA,
+        &entries_a,
+    )
+    .unwrap();
+    let digest_b = compute_branch_digest(
+        &journal_id,
+        &proof_digest,
+        ForkBranchSelector::BranchB,
+        &entries_b,
+    )
+    .unwrap();
 
     let branch_a = BranchSummary {
         selector: ForkBranchSelector::BranchA,

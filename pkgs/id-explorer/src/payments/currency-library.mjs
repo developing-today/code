@@ -2,9 +2,11 @@
 // The wallet, caller tokens, key custody and confirmation UI stay in host code.
 import { paymentAuthority, paymentTokenHash } from "./authority.mjs";
 import { checkProvisionalCall, provisionalService } from "./provisional-gate.mjs";
-import { appPolicy } from "./app-policy.mjs";
+import { appEscrowNonce } from "./app-escrow.mjs";
+import { appPolicy, shopPayment } from "./app-policy.mjs";
 import { appBinding, checkScope } from "./capability-conditions.mjs";
 import { graphId } from "./evidence.mjs";
+import { marketSubmission } from "./market-payment.mjs";
 import { commitment, evaluateCapability, verifies, verifyParties } from "./signing.mjs";
 import { amountOf, identifier, publicKey } from "./stage.mjs";
 
@@ -49,8 +51,9 @@ const clone = value => structuredClone(value);
 
 function intentFor(request, app, caller, op) {
   const { unit, idempotency_key, valid_until } = request;
-  const id = commitment("submission", { app: app.id, world: app.world, caller, unit, idempotency_key });
-  return { unit, caller, idempotency_key, valid_until, submission_id: id.split(".").at(-1), ops: [op] };
+  const submission_id = op.kind === "marketplace-order" ? marketSubmission(op.order_id, idempotency_key) :
+    commitment("submission", { app: app.id, world: app.world, caller, unit, idempotency_key }).split(".").at(-1);
+  return { unit, caller, idempotency_key, valid_until, submission_id, ops: [op] };
 }
 
 function feeFor(amount, { bps, flat } = { bps: 0, flat: "0" }) {
@@ -61,7 +64,7 @@ function feeFor(amount, { bps, flat } = { bps: 0, flat: "0" }) {
 }
 
 export function createCurrencyLibrary(host) {
-  async function current(unit, needsApp = true, needsUser = true) {
+  async function current(unit, needsApp = true, needsUser = true, shop = false) {
     const app = needsApp ? clone(await host.app()) : null;
     const user = needsUser ? await host.user() : null;
     const base = clone(await host.policy(unit));
@@ -76,11 +79,12 @@ export function createCurrencyLibrary(host) {
       check(app?.active === true);
       checkScope(appBinding(policy, app.key), app.id, app.world, app.path);
     }
-    return { app, user, unit, policy, bindings: live.bindings };
+    return { app, user, unit, policy, bindings: live.bindings,
+      ...(shop && { shop: shopPayment(host.env, app.world, unit) }) };
   }
 
   async function refresh(ctx, expiry) {
-    const next = await current(ctx.unit, !!ctx.app, !!ctx.user);
+    const next = await current(ctx.unit, !!ctx.app, !!ctx.user, Object.hasOwn(ctx, "shop"));
     check(same(ctx, next) && (expiry === undefined || Date.now() < expiry));
   }
 
@@ -94,6 +98,8 @@ export function createCurrencyLibrary(host) {
     await refresh(ctx, intent.valid_until);
     const signature = await host.confirm(account, clone(intent), {
       app: ctx.app.id, world: ctx.app.world, role, purpose: intent.ops[0].kind, proposal: clone(proposal),
+      ...(["purchase", "marketplace-order"].includes(intent.ops[0].kind) &&
+        { appKey: ctx.app.key, path: [...ctx.app.path] }),
     });
     check(await verifies(account, signature, "intent", intent));
     return { signer: account, signature };
@@ -149,11 +155,12 @@ export function createCurrencyLibrary(host) {
       const req = input(request, [...mutation, "amount", ...(kind === "charge" ? [] : ["to"]),
         ...(transfer ? [] : ["purpose"])]);
       const { unit, amount, purpose } = req;
-      const ctx = await current(unit, true, !treasury);
+      const ctx = await current(unit, true, !treasury, kind === "charge");
       const { app, user, policy } = ctx;
       const from = treasury ? app.key : user, to = kind === "charge" ? app.key : req.to;
       check(from !== to && !policy.disabled_keys?.includes(to) &&
         (kind === "charge" || !Object.hasOwn(policy.apps, to)));
+      check(!policy.currency_frozen);
       if (policy.provisional_policy) check(kind === "charge");
       const fee = feeFor(amount, policy.fees);
       if (transfer) {
@@ -211,13 +218,20 @@ export function createCurrencyLibrary(host) {
     check(value.unit === unit && graphId(quote_id) && graphId(listing_id) && publicKey(seller) &&
       Number.isSafeInteger(valid_until) && valid_until > Date.now());
     amountOf(amount);
-    return Object.freeze({ unit, quote_id, listing_id, seller, amount, valid_until });
+    const quote = { unit, quote_id, listing_id, seller, amount, valid_until };
+    // A private order quote pins the fee and both parties' acceptance.
+    // A proposal-only adapter has no authority to use this funding path.
+    if (Object.hasOwn(value, "order_id")) {
+      check(value.order_id === quote_id && amountOf(value.fee, true) <= amountOf(amount));
+      return Object.freeze({ ...quote, order_id: quote_id, fee: value.fee });
+    }
+    return Object.freeze(quote);
   }
 
   const quote = expose(async request => {
     const req = input(request, ["unit", "listing_id"]);
     check(graphId(req.listing_id));
-    const ctx = await current(req.unit);
+    const ctx = await current(req.unit, true, true, true);
     const proposal = await propose(ctx, "quote", req);
     const value = publicQuote(await host.marketplace.quote(proposal), req.unit);
     check(value.listing_id === req.listing_id);
@@ -229,23 +243,53 @@ export function createCurrencyLibrary(host) {
     const req = input(request, [...mutation, "quote_id", "mode"]);
     const { unit, quote_id, mode } = req;
     check(graphId(quote_id) && ["direct", "delegated"].includes(mode));
-    const ctx = await current(unit);
-    check(!ctx.policy.provisional_policy); // Requires an admitted order service.
+    const ctx = await current(unit, true, true, true);
+    check(!ctx.policy.currency_frozen);
     const { app, user } = ctx;
-    const item = publicQuote(await host.marketplace.resolve({ ...appRef(app), account: user, unit, quote_id }), unit);
-    check(item.quote_id === quote_id && req.valid_until <= item.valid_until && user !== item.seller);
+    const resolve = async () => publicQuote(await host.marketplace.resolve({
+      ...appRef(app), account: user, unit, quote_id,
+    }), unit);
+    const item = await resolve();
+    check(item.quote_id === quote_id && req.valid_until <= item.valid_until && user !== item.seller &&
+      !ctx.policy.disabled_keys?.includes(item.seller));
+    await refresh(ctx, req.valid_until);
+    const checkout = item.order_id !== undefined;
+    check(checkout || !ctx.policy.provisional_policy);
     const details = { to: item.seller, amount: item.amount };
     const grant = mode === "delegated" ? await access(ctx, user, "purchase", details) : null;
-    const op = { kind: "purchase", from: user, ...details, listing_id: item.listing_id, quote_id,
+    const op = { from: user, ...details, listing_id: item.listing_id,
+      ...(checkout ? { kind: "marketplace-order", order_id: item.order_id, fee: item.fee } :
+        { kind: "purchase", quote_id }),
       actor: grant?.actor ?? direct(user), proposal: appRef(app), path: app.path };
     const intent = intentFor(req, app, user, op);
     const proposal = await appProof(app, "proposal", intent);
     const signatures = grant ? [await appProof(app, "intent", intent)] : [];
     if (!grant || grant.approval) signatures.push(await approve(ctx, user, intent, "payer", proposal));
+    // The order service still admits the exact signed intent atomically.
+    // Never forward an approval if the quote changed while the wallet was open.
+    check(same(item, await resolve()));
     if (grant) check(same(grant, await access(ctx, user, "purchase", details)));
     await refresh(ctx, req.valid_until);
-    const result = await host.marketplace.purchase({ intent, signatures, proposals: [proposal],
-      chains: grant ? [grant.chain] : [] });
+    const proof = { intent, signatures, proposals: [proposal], chains: grant ? [grant.chain] : [] };
+    if (checkout) {
+      // Keep the wallet credential inside call(). The adapter may request
+      // this exact submission, never supply an alternate intent or grant.
+      let started = false, paid = false;
+      const submit = async () => {
+        check(!started);
+        started = true;
+        const status = await call(ctx, user, proof, async () => {
+          check(same(item, await resolve()));
+          if (grant) check(same(grant, await access(ctx, user, "purchase", details)));
+        });
+        paid = status === "success";
+        return status;
+      };
+      const result = await host.marketplace.purchase(clone(proof), submit);
+      check(paid && result.order_id === item.order_id);
+      return Object.freeze({ order_id: item.order_id });
+    }
+    const result = await host.marketplace.purchase(proof);
     check(graphId(result.order_id));
     return Object.freeze({ order_id: result.order_id });
   });
@@ -254,9 +298,22 @@ export function createCurrencyLibrary(host) {
     const req = input(request, [...mutation, "order_id"]);
     check(graphId(req.order_id));
     const ctx = await current(req.unit);
-    check(!ctx.policy.provisional_policy);
+    check(!ctx.policy.provisional_policy && !ctx.policy.currency_frozen);
     const proposal = await propose(ctx, "escrow." + action, req);
-    const result = await host.escrow[action](proposal);
+    // An escrow host can request the selected order's exact funding
+    // only. The caller token and its submit chain stay in call(). Only
+    // the operator can settle a release or refund after signed evidence.
+    const nonce = appEscrowNonce(proposal.request);
+    let started = false;
+    const submit = async signature => {
+      check(action === "open" && !started && Date.now() < req.valid_until);
+      started = true;
+      const intent = host.env.MARKET_ESCROW.funding(req.order_id, nonce);
+      check(intent.unit === ctx.unit && intent.caller === ctx.user);
+      return call(ctx, ctx.user, { intent, signatures: [{ signer: ctx.user, signature }] },
+        async () => check(Date.now() < req.valid_until));
+    };
+    const result = await host.escrow[action](proposal, submit);
     check(graphId(result.request_id));
     return Object.freeze({ request_id: result.request_id });
   });

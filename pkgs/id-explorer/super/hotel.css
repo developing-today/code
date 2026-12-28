@@ -1430,7 +1430,8 @@ html[data-id-theme][data-id-theme]
 #hud-bottom {
   position: fixed;
   z-index: 3;
-  inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+    max(8px, env(safe-area-inset-left));
   display: flex;
   justify-content: center;
   gap: 6px;

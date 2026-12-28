@@ -86,7 +86,9 @@ and submit button from the `input` object and send `set` followed by a
 space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
-Run `roc test tests/package.roc` from the package folder with the pinned compiler.
+Run `roc test tests/package.roc` with the pinned compiler. The consumer suite
+includes `CampaignSave0110z`, which checks save, undo and score text across all
+four campaign statuses.
 
 ## Settings and RunEnvelope
 
@@ -139,3 +141,11 @@ once on a fresh finish with explicit user consent. Do not submit on render,
 replay or restore. A local session identifier must distinguish repeated runs
 even when seed and tick match. The host can attach discussion by trusted app
 ID without sharing results, player names, inputs or snapshots.
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).

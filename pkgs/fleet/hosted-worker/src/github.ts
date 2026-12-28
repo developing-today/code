@@ -1364,10 +1364,11 @@ export class FixtureGitHubWriter
     validateRepoName(repo);
     const cleanPath = normalizeRepoPath(path);
     if (opts.ref !== undefined) validateGitRef(opts.ref);
-    const maxBytes = Math.min(MAX_FILE_CONTENT_BYTES, Math.max(1, Math.floor(opts.maxBytes ?? DEFAULT_FILE_CONTENT_MAX_BYTES)));
-    const found =
-      this.files.get(`${repo}#${opts.ref ?? ""}#${cleanPath}`) ??
-      this.files.get(`${repo}##${cleanPath}`);
+    const maxBytes = Math.min(
+      MAX_FILE_CONTENT_BYTES,
+      Math.max(1, Math.floor(opts.maxBytes ?? DEFAULT_FILE_CONTENT_MAX_BYTES)),
+    );
+    const found = this.files.get(`${repo}#${opts.ref ?? ""}#${cleanPath}`) ?? this.files.get(`${repo}##${cleanPath}`);
     if (!found) return { data: null, meta: this.fixtureMeta() };
     const trunc = truncateUtf8(found.content, maxBytes);
     return {
@@ -1715,11 +1716,7 @@ export class FixtureGitHubWriter
     this.reviewCounter += 1;
     const id = this.reviewCounter;
     const state =
-      input.event === "APPROVE"
-        ? "APPROVED"
-        : input.event === "REQUEST_CHANGES"
-          ? "CHANGES_REQUESTED"
-          : "COMMENTED";
+      input.event === "APPROVE" ? "APPROVED" : input.event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
     const nowIso = new Date().toISOString();
     const review: GitHubPullRequestReview = {
       id,
@@ -3313,9 +3310,7 @@ export class AppRotationGitHubWriter
             additions: rawStats["additions"],
             deletions: rawStats["deletions"],
             total:
-              typeof rawStats["total"] === "number"
-                ? rawStats["total"]
-                : rawStats["additions"] + rawStats["deletions"],
+              typeof rawStats["total"] === "number" ? rawStats["total"] : rawStats["additions"] + rawStats["deletions"],
           }
         : null;
     const rawFiles = Array.isArray(obj["files"]) ? obj["files"] : [];
@@ -3625,8 +3620,7 @@ export class AppRotationGitHubWriter
         // Ignore malformed optional combined status; check-runs remain authoritative.
       }
     }
-    const totalCount =
-      typeof checksRaw["total_count"] === "number" ? checksRaw["total_count"] : checkRuns.length;
+    const totalCount = typeof checksRaw["total_count"] === "number" ? checksRaw["total_count"] : checkRuns.length;
     return {
       data: { ref, combinedState, totalCount, checkRuns, statuses },
       meta: checksRes.meta,
@@ -3647,8 +3641,7 @@ export class AppRotationGitHubWriter
       const obj = entry as Record<string, unknown>;
       if (typeof obj["number"] !== "number") continue;
       const repoObj = obj["repository"] as Record<string, unknown> | undefined;
-      const repo =
-        typeof repoObj?.["full_name"] === "string" ? (repoObj["full_name"] as string) : defaultRepo;
+      const repo = typeof repoObj?.["full_name"] === "string" ? (repoObj["full_name"] as string) : defaultRepo;
       out.push({
         number: obj["number"],
         repo,
@@ -4017,7 +4010,12 @@ export class AppRotationGitHubWriter
     } catch (err) {
       if (
         err instanceof FailClosed &&
-        (err.status === 401 || err.status === 403 || err.status === 405 || err.status === 409 || err.status === 422 || err.status === 429)
+        (err.status === 401 ||
+          err.status === 403 ||
+          err.status === 405 ||
+          err.status === 409 ||
+          err.status === 422 ||
+          err.status === 429)
       ) {
         throw err;
       }
@@ -4141,7 +4139,11 @@ export class AppRotationGitHubWriter
       const jobs = Array.isArray(parsed.jobs) ? parsed.jobs : [];
       const ids: number[] = [];
       for (const entry of jobs) {
-        if (typeof entry === "object" && entry !== null && typeof (entry as Record<string, unknown>)["id"] === "number") {
+        if (
+          typeof entry === "object" &&
+          entry !== null &&
+          typeof (entry as Record<string, unknown>)["id"] === "number"
+        ) {
           ids.push((entry as Record<string, unknown>)["id"] as number);
         }
       }

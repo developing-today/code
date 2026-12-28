@@ -5,23 +5,56 @@ const origin = "https://pm.security.cab";
 const path = "/api/mcpx/clients";
 const id = "mcpx_" + "a".repeat(32);
 const owner: ResolvedPrincipal = {
-  accountId: "owner", bindingId: "team", roles: ["owner"], providerSub: "sub", tokenId: "test-session",
+  accountId: "owner",
+  bindingId: "team",
+  roles: ["owner"],
+  providerSub: "sub",
+  tokenId: "test-session",
   issuer: "https://accounts.google.com",
 };
 const headers = { origin, "x-pm-mcpx-admin": "1", "content-type": "application/json" };
-const view = { clientId: id, revision: 1, createdAt: 1, changedAt: 1, expiresAt: 50, revokedAt: null, policy: { name: "Demo" } };
+const view = {
+  clientId: id,
+  revision: 1,
+  createdAt: 1,
+  changedAt: 1,
+  expiresAt: 50,
+  revokedAt: null,
+  policy: { name: "Demo" },
+};
 function harness() {
   const calls: string[] = [];
   const registry = {
     canManage: (p: ResolvedPrincipal) => p.accountId === owner.accountId && p.roles.includes("owner"),
-    async create() { calls.push("create"); return { client: view, secret: "test-one-time-value" }; },
-    async list() { calls.push("list"); return [view]; },
-    async audit() { calls.push("audit"); return []; },
-    async rotate() { calls.push("rotate"); return { client: { ...view, revision: 2 }, secret: "test-rotated-value" }; },
-    async revoke() { calls.push("revoke"); return { ...view, revision: 3, revokedAt: 42 }; },
-    async replacePolicy() { calls.push("replace"); return { ...view, revision: 2 }; },
+    async create() {
+      calls.push("create");
+      return { client: view, secret: "test-one-time-value" };
+    },
+    async list() {
+      calls.push("list");
+      return [view];
+    },
+    async audit() {
+      calls.push("audit");
+      return [];
+    },
+    async rotate() {
+      calls.push("rotate");
+      return { client: { ...view, revision: 2 }, secret: "test-rotated-value" };
+    },
+    async revoke() {
+      calls.push("revoke");
+      return { ...view, revision: 3, revokedAt: 42 };
+    },
+    async replacePolicy() {
+      calls.push("replace");
+      return { ...view, revision: 2 };
+    },
   };
-  return { calls, run: (request: Request, principal = owner) => handleMcpxClientAdmin(request, principal, registry, origin) };
+  return {
+    calls,
+    run: (request: Request, principal = owner) => handleMcpxClientAdmin(request, principal, registry, origin),
+  };
 }
 
 test("only the same-origin owner reaches private client administration", async () => {

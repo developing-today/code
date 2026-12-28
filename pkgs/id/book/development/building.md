@@ -33,17 +33,17 @@ cargo build --release --features web
 
 The justfile wraps the same builds and tracks which variant was built last, in `target/.build-variant` (debug) and `target/.build-variant-release` (release):
 
-| Recipe                   | What it runs                                                                                       |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `just build`             | `./scripts/build.sh web debug` — the web variant, debug profile. Alias: `build-web`.               |
-| `just build-lib`         | `./scripts/build.sh lib debug` — the library variant: a plain `cargo build` with default features. |
-| `just release`           | `./scripts/build.sh web release`. Aliases: `build-release`, `build-web-release`.                   |
-| `just release-lib`       | `./scripts/build.sh lib release`. Alias: `build-lib-release`.                                                                                |
+| Recipe                   | What it runs                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `just build`             | `./scripts/build.sh web debug` — the web variant, debug profile. Alias: `build-web`.                                                                          |
+| `just build-lib`         | `./scripts/build.sh lib debug` — the library variant: a plain `cargo build` with default features.                                                            |
+| `just release`           | `./scripts/build.sh web release`. Aliases: `build-release`, `build-web-release`.                                                                              |
+| `just release-lib`       | `./scripts/build.sh lib release`. Alias: `build-lib-release`.                                                                                                 |
 | `just build-web-cargo`   | `cargo build --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`). Alias: `build-cargo`. |
-| `just build-lib-cargo`   | `cargo build`.                                                                                                                               |
-| `just release-web-cargo` | `cargo build --release --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`). |
-| `just release-lib-cargo` | `cargo build --release`.                                                                           |
-| `just clean`             | `cargo clean`.                                                                                     |
+| `just build-lib-cargo`   | `cargo build`.                                                                                                                                                |
+| `just release-web-cargo` | `cargo build --release --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`).             |
+| `just release-lib-cargo` | `cargo build --release`.                                                                                                                                      |
+| `just clean`             | `cargo clean`.                                                                                                                                                |
 
 The `-force` recipes (`build-web-force`, `build-lib-force`, `release-web-force`, `release-lib-force`) bypass the build script's freshness checks and rebuild the web assets or the binary directly.
 
@@ -173,7 +173,7 @@ The flake's `checks` set in `pkgs/id/flake.nix` exposes the CI set as individual
 
 Two counts once circulated for this check set and disagreed — disagreement DES-4 in the book's research: `ARCHITECTURE.md` stated 11 CI checks in its build-system section and 27 checks in its testing section, and the justfile's `test-nix` comments also stated 27. All three were wrong. Measured on 2026-11-23 at `06450991e33`, `checks.x86_64-linux` has 50 attributes, from `nix eval '.#checks.x86_64-linux' --apply 'x: builtins.length (builtins.attrNames x)'` in `pkgs/id`; `ARCHITECTURE.md` now records that measurement and its method, and the justfile no longer states a fixed total.
 
-At the repository level, `.github/workflows/id-check.yml` (workflow name `id`) runs nightly and on manual dispatch only; the repository's CI policy has no push or pull-request triggers. Each run checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake and then runs the full `nix flake check`, which covers every check on that list. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml`.
+At the repository level, `.github/workflows/id-check.yml` (workflow name `id`; scheduled `41 8 * * *` UTC + `workflow_dispatch`) runs nightly and on manual dispatch only; the repository's CI policy has no push or pull-request triggers. Each run checks the fast-check list in `.github/scripts/id-pr-checks.txt` against the flake and then runs the full `nix flake check`, which covers every check on that list. The end-to-end browser and NixOS VM checks run in `.github/workflows/id-e2e-nightly.yml` (scheduled `23 7 * * *` UTC + `workflow_dispatch`). Both workflows are cataloged in `doc/fleet-schedule-registry.md`.
 
 ### Test counts are dated measurements
 

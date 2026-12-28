@@ -2,14 +2,24 @@
 // journal. Never edit an output, its signature, or the original entry.
 import { commitment, verifies } from "./signing.mjs";
 import { appPolicy } from "./app-policy.mjs";
+import { transactionRoute } from "./case-routing.mjs";
 import { identifier, publicKey, requireLedger } from "./stage.mjs";
 
 export const graphId = value => typeof value === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(value);
 export const instrument = kind => ["freeze", "reversal", "revocation"].includes(kind);
 
+// Machine-generated settlement slots share the ledger_nonce table with
+// evidence. A receipt or escalation cannot reserve a future settlement.
+export function evidenceNonce(nonce) {
+  requireLedger(identifier(nonce) &&
+    !/^(ctr|cyc|purchase|reverse|marketesc)-[0-9a-f]{64}$/.test(nonce) &&
+    !/^fx-(give|take)-/.test(nonce), "reserved-evidence-nonce");
+}
+
 export function receiptPolicy(ops, at, policy) {
   const unilateral = ops.every(op => instrument(op.kind));
-  const phase = ops.some(op => op.kind === "hold" && op.custodian === "escrow");
+  const phase = ops.some(op => op.contingent === "all" || (op.kind === "hold" && op.custodian === "escrow") ||
+    (op.order_id && op.rationale === "decision"));
   const type = unilateral ? "C" : phase ? "B" : "A";
   const timeout = policy.receipt_ms ?? 86_400_000;
   requireLedger(Number.isSafeInteger(timeout) && timeout > 0 && Number.isSafeInteger(at + timeout),
@@ -92,6 +102,7 @@ export async function attest(ledger, action, body) {
     graphId(record.digest) && identifier(record.idempotency_key) && Number.isSafeInteger(record.valid_until) &&
     !ledger.policy.disabled_keys?.includes(record.account), "bad-proof");
   const { account, tx_id, idempotency_key: nonce } = record;
+  evidenceNonce(nonce);
   const admission = appPolicy(ledger.env, ledger.unit, { account }, at);
   const tx = verification(ledger, tx_id, at);
   requireLedger(tx && record.digest === tx.digest, "wrong-result");
@@ -124,6 +135,10 @@ export async function attest(ledger, action, body) {
   requireLedger(at < record.valid_until, "expired");
   const party = tx.receipts.find(item => item.account === account);
   const detail = { record, signature };
+  const referral = () => {
+    const gate = transactionRoute(ledger, tx_id);
+    return gate?.routes.contestReferral(ledger, tx_id, record.contest_id, gate.world);
+  };
   if (admission.bindings.length) detail.app_bindings = admission.bindings;
   let thaw;
   if (action === "after") {
@@ -135,6 +150,8 @@ export async function attest(ledger, action, body) {
     const contest = tx.contests.find(event => event.hash === record.contest_id);
     requireLedger(action === "appeal" && contest &&
       !tx.appeals.some(event => event.record.detail.record.contest_id === record.contest_id), "bad-appeal");
+    const forwarding = referral();
+    if (forwarding) detail.forwarding = forwarding;
     const target = contest.record.detail.record.account;
     if (record.decision === "upheld" && ledger.account(target).frozen_by === tx_id) {
       thaw = ledger.account(target);
@@ -148,6 +165,7 @@ export async function attest(ledger, action, body) {
   await ledger.schedule(at);
   ledger.storage.transactionSync(() => {
     requireLedger(admission.current(), "app-binding-changed");
+    if (action === "appeal") requireLedger(detail.forwarding === referral(), "reviewer-changed");
     ledger.sql.exec("INSERT INTO ledger_nonce VALUES (?,?,?)", account, nonce, event.hash);
     ledger.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", count + 1, event.hash, JSON.stringify(event));
     ledger.sql.exec("INSERT INTO ledger_evidence VALUES (?,?)", tx_id, count + 1);

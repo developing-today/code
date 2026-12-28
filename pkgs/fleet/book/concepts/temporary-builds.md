@@ -79,6 +79,15 @@ session row (`/actions-exec-bind`). Sessions are recorded in the
 local store under the state dir, so the portable form resolves later,
 from any seat.
 
+If GitHub run discovery times out, the CLI checks the broker for the
+original runner's verified registration. A live match completes the
+handoff. If the job is still queued, the error includes its handle.
+Keep that handle and run `fleet actions exec watch HANDLE`. When the
+session is live, match its run and attempt with the original workflow
+and use `fleet actions exec run HANDLE -- <command>`. A timeout before
+handoff does not enqueue the command supplied to `once`. The portable
+form needs a recorded handoff. A closed or expired job cannot resume.
+
 On the runner side, registration is the mirror image of the bind:
 the broker verifies the agent's OIDC JWT against GitHub's JWKS and
 checks its `repository`, `job_workflow_ref`, `run_id` and

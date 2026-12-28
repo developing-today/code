@@ -10,9 +10,7 @@
 use p2panda_core::Hash;
 
 use id_events::groups::fold::{FoldError, Outcome, Refusal, fold};
-use id_events::groups::{
-    Body, Create, Event, Key, MemberOp, Policy, RemoveMode, Role, Template,
-};
+use id_events::groups::{Body, Create, Event, Key, MemberOp, Policy, RemoveMode, Role, Template};
 
 const OWNER: Key = [0x01; 32];
 const ALICE: Key = [0x02; 32];

@@ -214,7 +214,7 @@ function rankingLed(records, pool, policy, trust, req) {
     if (hard.includes(r) || soft.has(r.event.issuer)) continue;
     soft.set(r.event.issuer, alternative(r, pool, policy, trust, req));
   }
-  const scores = survivors.map(choice => {
+  const prepared = survivors.map(choice => {
     const base = choice.score;
     check(Number.isSafeInteger(base), "ranking");
     const contributions = [];
@@ -227,7 +227,15 @@ function rankingLed(records, pool, policy, trust, req) {
     }
     check(Number.isSafeInteger(total), "ranking");
     return { binding: choice.binding, target: choice.target, base, contributions, total };
-  }).sort((a, b) => b.total - a.total || ascii(a.binding, b.binding) || ascii(a.target, b.target));
+  });
+  const weighted = [...prepared].sort((a, b) =>
+    b.total - a.total || ascii(a.binding, b.binding) || ascii(a.target, b.target));
+  // Raw scores cannot reconstruct a canonical answer, a tie broken by
+  // home, or an explicit head followed by unranked historical bindings.
+  // Without a pin or a winning preference, keep the prepared order.
+  const useDefault = !hard.length && !weighted[0].contributions.some(c => c.points > 0);
+  if (useDefault) check(survivors[0].rank === 0, "unavailable");
+  const scores = useDefault ? prepared : weighted;
   const best = scores[0], choice = survivors.find(c => c.binding === best.binding);
   const support = best.contributions.filter(c => c.points > 0).sort((a, b) => b.points - a.points);
   const rule = hard[0] ?? soft.get(support[0]?.issuer)?.rule ?? null;
@@ -258,6 +266,23 @@ function decide(records, pool, policy, trust, req, fallback) {
 
 export { config as overrideConfig };
 
+// Both a prefiltered ranking and a private selection can contribute
+// marks. Never copy a private report, actor or host label into a trace.
+function traceTakedowns(marks, rows = []) {
+  check(Array.isArray(rows));
+  let blocked = false;
+  for (const { state, scope, rationale } of rows) {
+    check(["annotated", "suspended"].includes(state) &&
+      ["object", "binding", "name", "namespace-resolution"].includes(scope) &&
+      ["impersonation", "misattribution", "fraud-deception", "abusive-content",
+        "not-substantiated", "other-with-note"].includes(rationale));
+    if (state === "suspended") blocked = true;
+    marks.set([scope, state, rationale].join(), { scope, state, rationale,
+      ...(state === "annotated" ? { label: "under takedown review" } : {}) });
+  }
+  return blocked;
+}
+
 function candidates(req, trust, now) {
   const ranking = trust.ranking(req), { trace } = ranking;
   check(Array.isArray(ranking.ranked) && ["live", "snapshot", "deterministic"].includes(trace?.mode) &&
@@ -272,7 +297,9 @@ function candidates(req, trust, now) {
     winner: trace.winner, target: trace.target,
   });
   for (const key of ["state", "weights", "policy"]) check(facts[key] === null || graphId(facts[key]));
-  const pool = [], bindings = new Set();
+  const pool = [], bindings = new Set(), marks = new Map();
+  traceTakedowns(marks, trace.takedowns);
+  let skipped = 0;
   function add(row, rank) {
     if (trust.eligible(row, req) !== true) return;
     const { namespace, binding, target, version, created } = row;
@@ -282,6 +309,16 @@ function candidates(req, trust, now) {
       (req.query.kind && req.query.kind !== row.kind) ||
       (req.query.signature && req.query.signature !== row.signature)) return;
     bindings.add(binding);
+    if (trust.takedown) {
+      const projection = trust.takedown(row, req);
+      const blocked = traceTakedowns(marks, projection.takedowns);
+      check(typeof projection.eligible === "boolean" && (!blocked || !projection.eligible));
+      if (projection.eligible !== true) {
+        if (rank !== null) skipped++;
+        return;
+      }
+      if (rank !== null) rank -= skipped;
+    }
     const score = row.score ?? null;
     check(score === null || Number.isSafeInteger(score));
     pool.push(Object.freeze({ namespace, binding, target, version, created, rank, score }));
@@ -290,12 +327,34 @@ function candidates(req, trust, now) {
   const extra = trust.alternatives ? trust.alternatives(req) : [];
   check(Array.isArray(extra));
   for (const row of extra) add(row, null);
-  return { facts, pool, fallback: pool.find(row => row.rank === 0) ?? null };
+  const fallback = pool.find(row => row.rank === 0) ?? null;
+  const replaced = skipped && facts.winner !== fallback?.binding;
+  return { facts: replaced ? { ...facts, winner: fallback?.binding ?? null, target: fallback?.target ?? null,
+    via: "ranked" } : facts, pool, fallback, marks: [...marks.values()] };
+}
+
+// A hard app pin can be the displayed rule even when the winning score
+// includes a device or server preference. Read the signed proposals
+// so policy changes leave earlier ledgers immutable and replayable.
+export function alteredResolution({ altered, inputs, trace }) {
+  if (altered === true) return true;
+  const applied = new Set();
+  for (const [index, proposal] of trace.proposals.entries()) {
+    // Hard filters constrain every composition, even a later strategy in "first".
+    for (const id of proposal.weighted?.filters ?? []) applied.add(id);
+    if (proposal.target !== trace.target || (trace.combine === "first" && index !== 0)) continue;
+    if (proposal.rule) applied.add(proposal.rule);
+    // Weighted scores are recorded winner first. A zero weight has no effect.
+    for (const item of proposal.weighted?.scores[0].contributions ?? [])
+      if (item.points > 0) applied.add(item.rule);
+  }
+  return inputs.some(({ id, signed: { event } }) => applied.has(id) &&
+    (event.issuer === "user" || event.issuer === "server" || event.mode === "replace"));
 }
 
 function plan(req, trust, prior, keys, now) {
   const policy = config(trust.policy(req.context));
-  const { pool, fallback, facts } = candidates(req, trust, now);
+  const { pool, fallback, facts, marks } = candidates(req, trust, now);
   const exact = exactScope(req);
   const records = req.records.map((signed, index) => {
     const { event } = signed;
@@ -321,24 +380,26 @@ function plan(req, trust, prior, keys, now) {
   const change = ask && previous !== null && previous !== target ?
     { name: req.query.name, context: req.context, previous, target, rule: issuer, reason } : null;
   // Store scoped commitments and signatures, never a full social graph.
+  const inputs = records.map(({ id, key, signed }) => ({ id, key, signed }));
+  const trace = {
+    policy: policy.version, context: req.context, strategy, combine: policy.combine,
+    via: binding === facts.winner && facts.via === "server-canonical" ? "server-canonical" : issuer,
+    mode, reason, rule: issuer, target, binding, ranking: facts,
+    ...(marks.length ? { takedowns: marks } : {}),
+    proposals: proposals.map(p => ({ strategy: p.strategy, rule: p.rule?.id ?? null,
+      binding: p.choice.binding, target: p.choice.target, ...(p.weighted ? { weighted: p.weighted } : {}) })),
+  };
   return frozen({
-    key: trust.key("server", exact), scope: exact, policy, privileged,
-    inputs: records.map(({ id, key, signed }) => ({ id, key, signed })),
+    key: trust.key("server", exact), scope: exact, policy, privileged, inputs,
     candidates: commit("id.namespace.candidates/v1", pool),
     ranking: facts, fallback, change, target, binding, rule: issuer, reason,
-    altered: issuer === "user" || issuer === "server" || mode === "replace",
-    trace: {
-      policy: policy.version, context: req.context, strategy, combine: policy.combine,
-      via: binding === facts.winner && facts.via === "server-canonical" ? "server-canonical" : issuer,
-      mode, reason, rule: issuer, target, binding, ranking: facts,
-      proposals: proposals.map(p => ({ strategy: p.strategy, rule: p.rule?.id ?? null,
-        binding: p.choice.binding, target: p.choice.target, ...(p.weighted ? { weighted: p.weighted } : {}) })),
-    },
+    altered: alteredResolution({ inputs, trace }), trace,
   });
 }
 
 function result(id, receipt) {
-  const { target, binding, rule, reason, altered, previous, trace } = receipt.event;
+  const { target, binding, rule, reason, previous, trace } = receipt.event;
+  const altered = alteredResolution(receipt.event);
   return frozen({ id, ledger: id, target, binding, rule, reason, altered, previous, trace, receipt });
 }
 
@@ -422,7 +483,7 @@ export class NamespaceOverrides {
     const { target, trace, replay } = receipt.event;
     check(replay?.mode === "pin-exact" && replay.target === target && replay.binding === receipt.event.binding &&
       equal(replay.scope, receipt.event.scope), "gap");
-    const status = this.#trust.local(target, id, purpose);
+    const status = this.#trust.local(target, id, purpose, replay);
     check(status?.eligible === true && typeof status.retracted === "boolean", "withheld");
     const { retracted } = status;
     const runnable = status.held === true && status.safe === true &&

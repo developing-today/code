@@ -1152,6 +1152,19 @@ pub enum Command {
     /// ```
     #[command(aliases = ["output", "out"])]
     Cat {
+        /// Read one verified ProseMirror checkpoint from an authorized local graph collection.
+        /// Supply a descriptor ID, or a signed path with --document-owner.
+        #[arg(long, requires = "document_key", conflicts_with_all = ["stdin", "hash", "name_only", "no_relay"])]
+        document_store: Option<PathBuf>,
+        /// Pinned public key of the note owner in this local collection.
+        #[arg(long, requires = "document_store")]
+        document_key: Option<String>,
+        /// Exact signing public key for the bound document name.
+        #[arg(long, requires = "document_store")]
+        document_owner: Option<String>,
+        /// Pin a signed revision. Without a pin there must be exactly one head.
+        #[arg(long, requires = "document_store")]
+        document_head: Option<String>,
         /// Names or hashes to output.
         ///
         /// If first arg is a 64-char hex node ID, content is fetched

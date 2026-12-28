@@ -138,21 +138,21 @@ update = |model, pid, raw| {
 
 apply_json_event : Model, RocJson -> Model
 apply_json_event = |model, doc| {
-    action = json_str_or(doc, "action_id", "")
-    kind = json_str_or(doc, "kind", "")
+    action = RocJson.get_string_or(doc, "action_id", "")
+    kind = RocJson.get_string_or(doc, "kind", "")
     values = json_value_or(doc, "values")
     if action == "add_card" or kind == "add_card" {
-        front = json_str_or(values, "front", "")
-        back = json_str_or(values, "back", "")
+        front = RocJson.get_string_or(values, "front", "")
+        back = RocJson.get_string_or(values, "back", "")
         add_card({ ..model, front_input: front, back_input: back }, front, back)
     } else if action == "import_deck" or kind == "import_deck" {
-        raw = json_str_or(values, "deck", "")
+        raw = RocJson.get_string_or(values, "deck", "")
         import_deck(model, raw)
     } else if action == "restore_progress" or kind == "restore_progress" {
-        raw = json_str_or(values, "progress", "")
+        raw = RocJson.get_string_or(values, "progress", "")
         restore_progress(model, raw)
     } else if action == "answer" or kind == "answer" {
-        guess = json_str_or(values, "guess", "")
+        guess = RocJson.get_string_or(values, "guess", "")
         update_line(model, "answer ${guess}")
     } else if action == "next" or action == "show" or action == "remember" or action == "miss" or action == "deck" or action == "progress"
         or action == "challenge" or action == "quiz" or action == "start" or action == "play" or action == "hint"
@@ -626,9 +626,9 @@ parse_cards = |items, idx, acc, version| {
 
 parse_card : RocJson, U64 -> [Ok(Card), Err(Str)]
 parse_card = |item, version| {
-    id = json_str_or(item, "id", "")
-    front = json_str_or(item, "front", "")
-    back = json_str_or(item, "back", "")
+    id = RocJson.get_string_or(item, "id", "")
+    front = RocJson.get_string_or(item, "front", "")
+    back = RocJson.get_string_or(item, "back", "")
     if version == 1 {
         if !json_has_exact_fields(item, ["id", "front", "back"], []) {
             Err("card_fields")
@@ -641,7 +641,7 @@ parse_card = |item, version| {
         has_mode = match RocJson.get(item, "answer_mode") { Ok(_) => Bool.True, Err(_) => Bool.False }
         has_relation = match RocJson.get(item, "source_relation") { Ok(_) => Bool.True, Err(_) => Bool.False }
         has_back = match RocJson.get(item, "back") { Ok(_) => Bool.True, Err(_) => Bool.False }
-        mode = json_str_or(item, "answer_mode", "reference-only")
+        mode = RocJson.get_string_or(item, "answer_mode", "reference-only")
         fields_ok = if mode == "reference-only" {
             has_relation and !has_back and json_has_exact_fields(item, ["id", "front", "source_relation"], ["answer_mode"])
         } else if mode == "retained-copy" {
@@ -674,21 +674,21 @@ parse_source_relation = |value| {
     source = json_value_or(value, "source")
     selector = json_value_or(value, "selector")
     if !json_has_exact_fields(value, ["format", "citation_format", "source", "provenance_id", "sha256", "selector"], [])
-        or json_str_or(value, "format", "") != "id.study-source-relation.v1"
-        or json_str_or(value, "citation_format", "") != "id.atlas-quote.v1"
+        or RocJson.get_string_or(value, "format", "") != "id.study-source-relation.v1"
+        or RocJson.get_string_or(value, "citation_format", "") != "id.atlas-quote.v1"
         or !json_has_exact_fields(source, ["source_id", "revision_id"], [])
         or !json_has_exact_fields(selector, ["type", "exact_sha256"], ["prefix_sha256", "suffix_sha256"])
-        or json_str_or(selector, "type", "") != "TextQuoteSelector"
+        or RocJson.get_string_or(selector, "type", "") != "TextQuoteSelector"
     {
         Err("source_relation_fields")
     } else {
-        source_id = json_str_or(source, "source_id", "")
-        revision_id = json_str_or(source, "revision_id", "")
-        provenance_id = json_str_or(value, "provenance_id", "")
-        sha256 = json_str_or(value, "sha256", "")
-        exact_hash = json_str_or(selector, "exact_sha256", "")
-        prefix_hash = json_str_or(selector, "prefix_sha256", "")
-        suffix_hash = json_str_or(selector, "suffix_sha256", "")
+        source_id = RocJson.get_string_or(source, "source_id", "")
+        revision_id = RocJson.get_string_or(source, "revision_id", "")
+        provenance_id = RocJson.get_string_or(value, "provenance_id", "")
+        sha256 = RocJson.get_string_or(value, "sha256", "")
+        exact_hash = RocJson.get_string_or(selector, "exact_sha256", "")
+        prefix_hash = RocJson.get_string_or(selector, "prefix_sha256", "")
+        suffix_hash = RocJson.get_string_or(selector, "suffix_sha256", "")
         if !bounded_nonempty(source_id, 1024) or !bounded_nonempty(revision_id, 1024) or !bounded_nonempty(provenance_id, 1024)
             or !valid_sha256(sha256) or !valid_sha256(exact_hash)
             or (prefix_hash != "" and !valid_sha256(prefix_hash)) or (suffix_hash != "" and !valid_sha256(suffix_hash))
@@ -743,7 +743,7 @@ parse_reviews = |items, idx, acc| {
         Ok(acc)
     } else {
         item = List.get(items, idx) ?? RocJson.Null
-        card_id = json_str_or(item, "card_id", "")
+        card_id = RocJson.get_string_or(item, "card_id", "")
         box = json_u64_or(item, "box", max_box + 1.U64)
         due = json_u64_or(item, "due_day", max_day + 1.U64)
         interval = json_u64_or(item, "interval", 15)
@@ -883,9 +883,9 @@ restore = |raw| {
         Ok(doc) => if json_u64_or(doc, "session", 0) != 1 {
             fresh
         } else {
-            match decode_deck(json_str_or(doc, "deck", "")) {
+            match decode_deck(RocJson.get_string_or(doc, "deck", "")) {
                 Err(_) => fresh
-                Ok(cards) => match decode_progress(json_str_or(doc, "progress", "")) {
+                Ok(cards) => match decode_progress(RocJson.get_string_or(doc, "progress", "")) {
                     Err(_) => fresh
                     Ok(progress) => {
                         selected = json_u64_or(doc, "selected", 0)
@@ -916,8 +916,8 @@ restore = |raw| {
                         quiz_correct = json_u64_or(doc, "quiz_correct", 0)
                         quiz_answered = json_bool_or(doc, "quiz_answered", Bool.False)
                         quiz_hint_used = json_bool_or(doc, "quiz_hint_used", Bool.False)
-                        quiz_front = json_str_or(doc, "quiz_front", "")
-                        quiz_back = json_str_or(doc, "quiz_back", "")
+                        quiz_front = RocJson.get_string_or(doc, "quiz_front", "")
+                        quiz_back = RocJson.get_string_or(doc, "quiz_back", "")
                         quiz_deck_cursor = json_u64_or(doc, "quiz_deck_cursor", 0)
                         quiz_use_deck = json_bool_or(doc, "quiz_use_deck", Bool.False)
                         quiz_best = json_u64_or(doc, "quiz_best", 0)
@@ -1184,15 +1184,6 @@ byte_at = |bytes, idx| List.get(bytes, idx) ?? 0.U8
 parse_u64_or : Str, U64 -> U64
 parse_u64_or = |raw, fallback| match U64.from_str(trim_text(raw)) {
     Ok(n) => n
-    Err(_) => fallback
-}
-
-json_str_or : RocJson, Str, Str -> Str
-json_str_or = |doc, key, fallback| match RocJson.get(doc, key) {
-    Ok(value) => match RocJson.as_string(value) {
-        Ok(s) => s
-        Err(_) => fallback
-    }
     Err(_) => fallback
 }
 

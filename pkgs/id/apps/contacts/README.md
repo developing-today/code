@@ -51,13 +51,13 @@ another (150), fingerprint groups (200), clash warnings (250), the
 eight-character verification minimum (300), and why an imported
 verification claim is ignored (400). A streak adds +10 per link.
 
-| Line             | Effect                                                                 |
-| ---------------- | ---------------------------------------------------------------------- |
-| `play`           | Start (or restart) the campaign.                                       |
-| `answer <text>`  | Answer the round (`guess` works too). Three tries per round.           |
-| `hint`           | One hint per round, costing 25 points from that round's award.         |
-| `next`           | Advance after a round is resolved.                                     |
-| `quit`           | Leave the challenge; the book is exactly as it was.                    |
+| Line            | Effect                                                         |
+| --------------- | -------------------------------------------------------------- |
+| `play`          | Start (or restart) the campaign.                               |
+| `answer <text>` | Answer the round (`guess` works too). Three tries per round.   |
+| `hint`          | One hint per round, costing 25 points from that round's award. |
+| `next`          | Advance after a round is resolved.                             |
+| `quit`          | Leave the challenge; the book is exactly as it was.            |
 
 Exhausting a round's tries costs one of three lives and reveals the
 answer; `DANGER` warns on the last try or last life. Finish round six
@@ -99,3 +99,9 @@ and an inactive challenge writes no such object.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc` exports the
+  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (lines 105,
+  969), matching `purity = "pure"` and `permissions = []` in `app.toml` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (verified by 50 inline `expect` tests in `core/App.roc`).

@@ -18,19 +18,19 @@ From `app.toml` and `core/App.roc`:
 
 ## Commands
 
-| Command                                   | Effect                                                                       |
-| ----------------------------------------- | ---------------------------------------------------------------------------- |
-| `ohm` with any two of `v=` `i=` `r=` `p=` | Work out the other two of voltage, current, resistance and power             |
-| `led supply= vf= i= [count=]`             | Size the series resistor for one or more LEDs in series                      |
-| `divider vin= r1= r2= [load=]`            | A divider's output, with an optional load across `r2`; `div` is short for it |
-| `save`                                    | Keep the current result in the saved list (50 at most)                       |
-| `clear`                                   | Forget the current result (`last_msg = "CLEARED"`, keeping saved entries; refuses when empty or during a run) |
-| `challenge`                               | Start a Circuit Bench run, resume a paused one, or replay a finished level on fresh cases |
-| `restart`                                 | Restart an existing run fresh at the current level, on fresh cases (+10 debt if live/paused; refuses with no run) |
-| `answer <ohms>`                           | Answer the bench round (exactly one value); a bare number also answers |
+| Command                                   | Effect                                                                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `ohm` with any two of `v=` `i=` `r=` `p=` | Work out the other two of voltage, current, resistance and power                                                                  |
+| `led supply= vf= i= [count=]`             | Size the series resistor for one or more LEDs in series                                                                           |
+| `divider vin= r1= r2= [load=]`            | A divider's output, with an optional load across `r2`; `div` is short for it                                                      |
+| `save`                                    | Keep the current result in the saved list (50 at most)                                                                            |
+| `clear`                                   | Forget the current result (`last_msg = "CLEARED"`, keeping saved entries; refuses when empty or during a run)                     |
+| `challenge`                               | Start a Circuit Bench run, resume a paused one, or replay a finished level on fresh cases                                         |
+| `restart`                                 | Restart an existing run fresh at the current level, on fresh cases (+10 debt if live/paused; refuses with no run)                 |
+| `answer <ohms>`                           | Answer the bench round (exactly one value); a bare number also answers                                                            |
 | `hint`                                    | Bench hint: the formula and the answer's magnitude, for 30 points once per round (unpaid part is capped debt; refused at the cap) |
-| `next`                                    | After a win, start a harder run; after a loss, retry the same level on fresh cases |
-| `help`, `quit` / `exit`                   | Show the commands; `quit` pauses a live run, quits again to abandon it, leaves a finished run, or ends the session (`BYE ...`) |
+| `next`                                    | After a win, start a harder run; after a loss, retry the same level on fresh cases                                                |
+| `help`, `quit` / `exit`                   | Show the commands; `quit` pauses a live run, quits again to abandon it, leaves a finished run, or ends the session (`BYE ...`)    |
 
 Values take an optional metric prefix (`u`, `m`, `k` or `K`, `M`) and unit (`V`, `A`, `W`, `ohm`, `ohms`, in either case): `15mA`, `6k`, `2.2kohm` and `5V` all read. Commands and parameter keys are case-insensitive (`OHM V=6 R=200` works); values are not (`15mA` differs from `15MA`). Extra words are refused rather than ignored: `quit now`, `hint now`, two answer values, an unknown key such as `ohm v=6 r=200 bogus=1`, or a duplicated key all error and change nothing, not even the step count.
 
@@ -85,12 +85,11 @@ The `program/`, `web/` and `stdio/` adapters each wrap `core/App.roc` and produc
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza guest ABI v1: `plaza_*`, `plaza_abi_version() -> 1`, compiled to `program/ohms-led-divider.wasm`), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser Web Wasm ABI v1: `web_*`), and [roc-stdio/README.md](../../examples/roc-stdio/README.md) (stdio host adapter).
+- **Capabilities (`wants`) protocol**: [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) — `wants` in [core/App.roc](core/App.roc) (`core/App.roc:127-128`, `wants = |_model| "{}"`) returns `"{}"` unconditionally, matching `purity = "pure"` and `permissions = []` in [app.toml](app.toml).
 - **Platform bindings**:
-  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/ohms-led-divider-web.wasm"`).
-  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
-- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
-  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
-  - `purity = "pure"`, `permissions = []`.
-  - `wants` (`core/App.roc:127-128`) returns `"{}"` unconditionally (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - [program/main.roc](program/main.roc) — binds `App.program` to [roc-world/platform.roc](../../examples/roc-world/platform.roc).
+  - [web/main.roc](web/main.roc) — binds `App.program` to [roc-web-wasm/platform.roc](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/ohms-led-divider-web.wasm"`).
+  - [stdio/main.roc](stdio/main.roc) — binds `App.stdio_program` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
+- **Manifest parity ([app.toml](app.toml))**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.

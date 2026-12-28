@@ -332,9 +332,15 @@ fn scoped_ledger_close_expired_reclaims_headroom_and_handles_u64_max_grace() {
     let id2: ReservationId = [2u8; 32];
     let full = make_vec(&[(Dimension::Work, 100)]);
 
-    assert_eq!(ledger.reserve(id1, full.clone(), vec![Scope::Node], 50, 10), Ok(full.clone()));
+    assert_eq!(
+        ledger.reserve(id1, full.clone(), vec![Scope::Node], 50, 10),
+        Ok(full.clone())
+    );
     // At t=50, id1 is expired so reserving id2 reclaims id1 automatically.
-    assert_eq!(ledger.reserve(id2, full.clone(), vec![Scope::Node], 100, 50), Ok(full));
+    assert_eq!(
+        ledger.reserve(id2, full.clone(), vec![Scope::Node], 100, 50),
+        Ok(full)
+    );
     assert!(!ledger.is_open(&id1));
     assert!(ledger.is_open(&id2));
     // u64::MAX grace does not panic on prune.

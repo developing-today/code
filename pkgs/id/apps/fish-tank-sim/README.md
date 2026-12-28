@@ -44,3 +44,14 @@ All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-std
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI & capability specs**: [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` — binds `Game.program` to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/fish-tank-sim-web.wasm"`).
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `purity = "impure"`, `permissions = ["time.tick"]`.
+  - `wants` (`game/Game.roc:339-340`) calls `RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` while active and emitting `"{}"` otherwise — matching `app.toml` with zero runtime ABI drift.

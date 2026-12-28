@@ -66,7 +66,11 @@ fn make_policy(max_ttl: u64, revalidate_after: u64) -> RoutingPolicy {
 
 fn arb_links() -> impl Strategy<Value = BTreeMap<String, LinkStatus>> {
     prop::collection::btree_map(
-        prop_oneof![Just("bob".to_string()), Just("carol".to_string()), Just("dave".to_string())],
+        prop_oneof![
+            Just("bob".to_string()),
+            Just("carol".to_string()),
+            Just("dave".to_string())
+        ],
         prop_oneof![Just(LinkStatus::Reachable), Just(LinkStatus::Unreachable)],
         0..4,
     )

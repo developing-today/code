@@ -303,3 +303,10 @@ client negative caching of dead tiers. Design:
 [`fleet-gh-fallback-chain-design.md`](fleet-gh-fallback-chain-design.md).
 When every tier has failed, the agent last-resort procedure is
 [`runbook-agent-last-resort.md`](runbook-agent-last-resort.md).
+
+## Schedule registry
+
+Recurring credential freshness checks (including `bws-freshness.yml` on
+Surface 4) and scheduled host/Worker jobs that consume broker-managed tokens
+are indexed in the canonical
+[fleet schedule registry](../../../doc/fleet-schedule-registry.md).

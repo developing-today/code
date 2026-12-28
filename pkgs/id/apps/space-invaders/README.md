@@ -74,7 +74,10 @@ id world join HOST_NODE --capability TOKEN       # then: arrow keys / A/D, Space
 ## Verification + artifact
 
 The `id roc game` workflow (`.github/workflows/id-roc-game.yml`,
-#14939) builds the game with the pinned toolchain, runs the Roc
+#14939; `17 7 * * *` daily 07:17 UTC plus `workflow_dispatch`, 5–180 min
+per-job timeouts; see
+[doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md))
+builds the game with the pinned toolchain, runs the Roc
 module tests and inline expects (`roc test game/main.roc` for the 66
 expects in `game/Game.roc` and `roc test stdio/main.roc` for the 9
 expects in `stdio/main.roc`, 75 total — `program/main.roc` is a thin

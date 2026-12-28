@@ -17,8 +17,8 @@ Each tile is a fork channel: a `q` tile joins its `q` and `r` faces, an `r` tile
 ## Layout
 
 - `game/Game.roc` / `game/main.roc`: Pure connection-game model implementing `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, and `restore` (29 inline `expect` tests in `game/Game.roc`).
-- `program/main.roc`: Thin `roc-world` entry point exporting `Game.program` (no standalone `program/build.sh` is checked in yet).
-- `stdio/main.roc`: Thin `roc-stdio` entry point supporting `records` / `state` inspection and `reset` (no standalone `stdio/build.sh` is checked in yet).
+- `program/main.roc` (`program/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-world` wasm32 entry point exporting `Game.program` (`program/harbor-hex.wasm`).
+- `stdio/main.roc` (`stdio/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-stdio` native `x64musl` CLI entry point supporting `records` / `state` inspection and `reset` (`stdio/harbor-hex-stdio`).
 - `web/main.roc` (`web/build.sh`, delegating to `pkgs/id/scripts/build-midway.sh`): Thin `roc-web-wasm` entry point.
 
 ## Commands & Persistence
@@ -34,16 +34,17 @@ Each tile is a fork channel: a `q` tile joins its `q` and `r` faces, an `r` tile
 - **View**: status and mode, a `GOAL:` line, board, live `Route needs:` with level/starter and hints left, `SCORE:` and `GRADE:` lines, a `DANGER:` line when the opponent is one move from completing its route, the last note, and the declared state-aware button row `Buttons: [...]` — `[Next]` only at a result, `[Quit]` only while live, `[Undo]` only when a takeback exists, `[Hint]` only while hints remain and a human is to move, `[Solo]`/`[Hotseat]` by mode (in a restored CPU-turn state `[Solo]` lets the CPU play) — so the host default-controls deck, text box, and terminal drive the same commands, each label working exactly as typed.
 - **Records JSON**: `{"app_id":"harbor-hex","moves":<ply_count>,"turn":"<turn>","result":"<result>","mode":"<solo|hotseat>","cpu":<bool>,"wins_x":<live series>,"wins_o":<live series>,"draws":<live series>,"route_x":<needs or -1 blocked>,"route_o":<needs or -1 blocked>,"danger":<bool>,"round":<level>,"starter":"<X|O>","hints_used":<n>,"hints_left":<n>,"undos":<n>,"grade":"<S|A|B|C|F or empty>","hint_debt":<n>,"forfeited":<bool>,"score":<n>}` — original fields first, the rest additive. Live series counts include the current game's result; it is banked permanently by `next` (or `reset` at a result).
 - **Snapshot format**: `HH3;<cpu 0|1>;<wins_x>;<wins_o>;<draws>;<round>;<starter>;<hints_used>;<undos>;<note or ->;<move1>;...` (max 256 UTF-8 bytes), or `HH4;...;<hints_used>;<undos>;<hint_debt>;<forfeit 0|1>;<note>;<move>;...` when debt or a forfeit must be carried — a fresh/debt-free snapshot stays byte-identical `HH3`. Verified on `restore` by replaying moves and comparing canonical `snapshot` output; header tallies/level are capped, debt is capped at 9 and at least the hints spent, a forfeit flag is only accepted on a live replayed position with its winner derived (never stored), and the note must be one the game itself generates, so forged snapshots restart instead of minting a series, free hints, or a fake forfeit. Legacy `HH2;<cpu>;<wins_x>;<wins_o>;<draws>;<note>;<move>;...` and `HH1;<move1>;...` snapshots still restore as level 1 with `X` starting, and an `HH3` with spent hints migrates them into debt.
+
 ## Host ABI & Platform Contracts
 
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
 
 - **Platform ABI Specs**:
-  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — wasm32 host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`, built to `program/harbor-hex.wasm`).
   - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/harbor-hex-web.wasm` and served via web adapter route `/harbor-hex`.
-  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Inspect.stdio_resettable(Game.program)`.
+  - [**`roc-stdio`**](../../examples/roc-stdio/README.md) — native `x64musl` CLI inspection/REPL entry point in `stdio/main.roc` exporting `Inspect.stdio_resettable(Game.program)` (built to `stdio/harbor-hex-stdio`).
 - **Manifest & Surface Contract (`app.toml`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   - `default_surface = "text"`, `line_mode = true`
   - `purity = "pure"`, `permissions = []`
-- **Host Effect Subscriptions (`wants`)**: `game/Game.roc` defines `wants = |_model| "{}"`, declaring no host subscriptions or outbound requests and matching `purity = "pure"` / `permissions = []` with zero runtime ABI drift.
+- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:639-640` defines `wants = |_model| "{}"`, declaring no host subscriptions or outbound requests per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), matching `purity = "pure"` / `permissions = []` with zero runtime ABI drift.

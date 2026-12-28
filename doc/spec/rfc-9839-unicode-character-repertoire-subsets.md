@@ -22,13 +22,13 @@ Key design boundaries:
 
 Unicode Definition D10a defines seven code point types. RFC 9839 designates three non-character or obsolete subsets as **problematic**:
 
-| Category | Code Point Range(s) | Count | Interoperability Impact |
-| --- | --- | --- | --- |
-| Surrogates | `U+D800`..`U+DFFF` | 2,048 | Valid only as UTF-16 high/low pairs; meaningless and forbidden in UTF-8 (Unicode Section 3.9.3); triggers unpredictable library failures. |
-| Legacy C0 Controls | `U+0000`..`U+0008`, `U+000B`, `U+000C`, `U+000E`..`U+001F` | 29 | Obsolete control codes frequently injected by programming bugs (e.g., NUL `U+0000`). |
-| DEL and C1 Controls | `U+007F`, `U+0080`..`U+009F` | 33 | Legacy pre-Unicode control codes lacking interoperable semantics. |
-| Noncharacters (BMP block) | `U+FDD0`..`U+FDEF` | 32 | Permanently reserved for internal use; not for open interchange. |
-| Noncharacters (Plane ends) | `U+nFFFE`, `U+nFFFF` for planes `n = 0..16` (`U+FFFE`..`U+10FFFF`) | 34 | Last two code points of every Unicode plane; permanently noncharacters. |
+| Category                   | Code Point Range(s)                                                | Count | Interoperability Impact                                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------ | ----- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Surrogates                 | `U+D800`..`U+DFFF`                                                 | 2,048 | Valid only as UTF-16 high/low pairs; meaningless and forbidden in UTF-8 (Unicode Section 3.9.3); triggers unpredictable library failures. |
+| Legacy C0 Controls         | `U+0000`..`U+0008`, `U+000B`, `U+000C`, `U+000E`..`U+001F`         | 29    | Obsolete control codes frequently injected by programming bugs (e.g., NUL `U+0000`).                                                      |
+| DEL and C1 Controls        | `U+007F`, `U+0080`..`U+009F`                                       | 33    | Legacy pre-Unicode control codes lacking interoperable semantics.                                                                         |
+| Noncharacters (BMP block)  | `U+FDD0`..`U+FDEF`                                                 | 32    | Permanently reserved for internal use; not for open interchange.                                                                          |
+| Noncharacters (Plane ends) | `U+nFFFE`, `U+nFFFF` for planes `n = 0..16` (`U+FFFE`..`U+10FFFF`) | 34    | Last two code points of every Unicode plane; permanently noncharacters.                                                                   |
 
 ### 2.1 Useful Controls Retained
 
@@ -108,7 +108,7 @@ unicode-assignable = %x9 / %xA / %xD /      ; useful controls
 
 ## 6. Security and IANA Considerations
 
-- **Security:** References Unicode TR36 (*Unicode Security Considerations*), TR55 (*Unicode Source Code Handling*), and RFC 8264 Section 12. Adopting progressively tighter subsets reduces exposure to parser differentials, ill-formed UTF-8 injection, and display-deception exploits; `Unicode Assignables` eliminates all problematic code point classes defined in Section 2.2.
+- **Security:** References Unicode TR36 (_Unicode Security Considerations_), TR55 (_Unicode Source Code Handling_), and RFC 8264 Section 12. Adopting progressively tighter subsets reduces exposure to parser differentials, ill-formed UTF-8 injection, and display-deception exploits; `Unicode Assignables` eliminates all problematic code point classes defined in Section 2.2.
 - **IANA:** RFC 9839 defines no IANA actions.
 
 ## 7. Implementation Checklist

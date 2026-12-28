@@ -47,17 +47,10 @@ test("world caller context handles 64 concurrent mint and verify operations acro
       expiresAtSeconds: now + WORLD_CALLER_CONTEXT_TTL_SECONDS,
     });
 
-    const verifiedAtEdge = await verifyWorldCallerContext(
-      token,
-      config,
-      now + WORLD_CALLER_CONTEXT_TTL_SECONDS - 1,
-    );
+    const verifiedAtEdge = await verifyWorldCallerContext(token, config, now + WORLD_CALLER_CONTEXT_TTL_SECONDS - 1);
     assert.ok(verifiedAtEdge !== null);
     assert.equal(await verifyWorldCallerContext(token, config, now - 1), null);
-    assert.equal(
-      await verifyWorldCallerContext(token, config, now + WORLD_CALLER_CONTEXT_TTL_SECONDS),
-      null,
-    );
+    assert.equal(await verifyWorldCallerContext(token, config, now + WORLD_CALLER_CONTEXT_TTL_SECONDS), null);
   });
 
   await Promise.all(jobs);
@@ -119,14 +112,8 @@ test("verifyWorldCallerContext rejects malformed tokens and config guardrails th
     () => mintWorldCallerContext(caller, { ...config, secret: new Uint8Array(31) }, now),
     /at least 32 bytes/,
   );
-  await assert.rejects(
-    () => mintWorldCallerContext(caller, { ...config, issuer: "   " }, now),
-    /issuer and audience/,
-  );
-  await assert.rejects(
-    () => mintWorldCallerContext(caller, { ...config, audience: "" }, now),
-    /issuer and audience/,
-  );
+  await assert.rejects(() => mintWorldCallerContext(caller, { ...config, issuer: "   " }, now), /issuer and audience/);
+  await assert.rejects(() => mintWorldCallerContext(caller, { ...config, audience: "" }, now), /issuer and audience/);
   await assert.rejects(
     () => mintWorldCallerContext(caller, config, Number.MAX_SAFE_INTEGER - 10),
     /safe nonnegative integer clock/,
@@ -135,8 +122,5 @@ test("verifyWorldCallerContext rejects malformed tokens and config guardrails th
     () => verifyWorldCallerContext("a.b.c", { ...config, secret: new Uint8Array(8) }, now),
     /at least 32 bytes/,
   );
-  await assert.rejects(
-    () => verifyWorldCallerContext("a.b.c", config, -5),
-    /safe nonnegative integer clock/,
-  );
+  await assert.rejects(() => verifyWorldCallerContext("a.b.c", config, -5), /safe nonnegative integer clock/);
 });

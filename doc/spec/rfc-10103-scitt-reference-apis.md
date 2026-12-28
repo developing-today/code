@@ -9,6 +9,7 @@
 RFC 10103 specifies the SCITT Reference APIs (SCRAPI): a concrete HTTP REST API using CBOR and COSE (RFC 9052) for interoperable interaction with a SCITT Transparency Service as defined in RFC 9943.
 
 Mandatory-to-implement capabilities:
+
 - Discovery of Transparency Service public verification keys (`/.well-known/scitt-keys` and `/{kid_value}`).
 - Synchronous and asynchronous registration of COSE Signed Statements (`POST /entries`).
 - Resolution and refresh of Receipts (`GET` on the `Location` URL).
@@ -24,6 +25,7 @@ Explicitly out of scope: internal Verifiable Data Structure (VDS) mechanics, Reg
 ## 3. Mandatory HTTP Resources
 
 ### 3.1 Transparency Service Keys (`GET /.well-known/scitt-keys`)
+
 - Registered as permanent Well-Known URI suffix `scitt-keys` (RFC 8615).
 - Request MUST include `Accept: application/cbor`.
 - Response (`200 OK`, `Content-Type: application/cbor`) returns a COSE Key Set (RFC 9052 Section 7).
@@ -31,18 +33,21 @@ Explicitly out of scope: internal Verifiable Data Structure (VDS) mechanics, Reg
 - Server MAY send `Expires` or `Cache-Control: max-age` (`max-age` takes precedence); Relying Parties MUST retain verification keys for the lifetime of held Receipts regardless of HTTP cache hints, and may request fresh Receipts if a key is retired early.
 
 ### 3.2 Individual Transparency Service Key (`GET /.well-known/scitt-keys/{kid_value}`)
+
 - Request MUST include `Accept: application/cbor`.
 - Response returns a single COSE Key (`200 OK`, `application/cbor`) or `404 Not Found` (`No such key`) in Concise Problem Details CBOR.
 - Encoding rule: MUST accept unpadded `base64url` (RFC 4648 Section 5 / RFC 7515) for every `kid`; if a `kid` is URI path-segment safe without percent-encoding, MUST also accept the raw `kid` resolving to the same key. A service MUST NOT assign `kid` values where raw and `base64url` forms collide onto different keys.
 - Assigning `kid` via COSE Key Thumbprint (RFC 9679) is RECOMMENDED.
 
 ### 3.3 Register Signed Statement (`POST /entries`)
+
 - Submits a COSE `Sign1` Signed Statement (`Content-Type: application/cose`, `Accept: application/cose` and `application/cbor`). Detached payloads are permitted if the service can obtain the payload to verify the signature under its Registration Policy, which MUST run before further processing.
 - `201 Created`: synchronous completion returning `Location: <receipt-url>` and `Content-Type: application/cose` body containing the Receipt.
 - `202 Accepted`: asynchronous registration running; MUST return `Location: <receipt-url>` (and MAY return `Retry-After`). Both synchronous and asynchronous modes MUST return the same `Location` URL for the same registered Signed Statement.
 - `400 Bad Request`: Concise Problem Details for `Bad Signature Algorithm`, `Confirmation Missing`, `Payload Missing`, or `Rejected` (Registration Policy rejection).
 
 ### 3.4 Resolve Receipt (`GET <Location>`)
+
 - Request includes `Accept: application/cose`.
 - `200 OK`: returns `Location` and the `application/cose` Receipt (also used later to fetch a fresh Receipt).
 - `204 No Content`: registration still in progress; SHOULD include `Cache-Control: no-store` and MAY include `Retry-After`.

@@ -16,7 +16,7 @@ level; `reset`/`retry` replays the same setup.
 ## Manifest and capabilities
 
 `app.toml` declares `id = "cryptogram"`, `name = "Cryptogram"`,
-`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "word"]`,
 `[program]` `kind = "roc-world"` / `source = "program/"`,
 `route = "/cryptogram"` (`mode = "adapter"`),
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
@@ -118,3 +118,11 @@ Build outputs (`program/cryptogram.wasm`, `web/cryptogram-web.wasm`, and
 `stdio/cryptogram-stdio`) are gitignored. All game rules and transitions live
 in `game/Game.roc`; `program/main.roc` and `web/main.roc` expose
 `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.
+
+## Host ABI & Platform Contracts
+
+Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and the living host specifications:
+
+- **Host ABI specifications:** Implements the 8-field `Game.program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) at [`game/Game.roc`](game/Game.roc) lines 31–41 for [`roc-world`](../../examples/roc-world/ABI.md) ([`program/main.roc`](program/main.roc)) and [`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md) ([`web/main.roc`](web/main.roc), bundle `web/cryptogram-web.wasm`), plus the 3-field `Game.stdio_program` adapter at lines 42–47 for [`roc-stdio`](../../examples/roc-stdio/README.md) ([`stdio/main.roc`](stdio/main.roc)).
+- **Wants & capabilities:** [`game/Game.roc`](game/Game.roc) line 456 implements `wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+- **Text-protocol adapters & tests:** The remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the deterministic `text` surface (`line_mode = true`), backed by 36 inline `expect` tests in [`game/Game.roc`](game/Game.roc).

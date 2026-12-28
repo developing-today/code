@@ -92,7 +92,7 @@ The rules use no randomness, so the seed and the command list fix every later st
 
 ## State, wants, and records
 
-- **Manifest & wants:** `app.toml` (`id = "wireworld-lab"`, `name = "Wireworld Lab"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`) declares `roc-world`, `roc-web-wasm` (`[interfaces.web]` `mode = "adapter"`, route `/wireworld-lab`, bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+- **Manifest & wants:** `app.toml` (`id = "wireworld-lab"`, `name = "Wireworld Lab"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program] kind = "roc-world"`, `source = "program/"`) declares `roc-world`, `roc-web-wasm` (`[interfaces.web]` `mode = "adapter"`, route `/wireworld-lab`, bundle `web/wireworld-lab-web.wasm`), `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
 - **Snapshot & restore:** `snapshot` emits JSON with `version` (`3`), `seed`,
   `history`, `tick`, `board`, `hash`, `legacy`, and `notice` (a code from the
   fixed notice list, never free text, since a rejected command leaves no
@@ -151,7 +151,7 @@ replay and restores.
 ## Manifest & Platforms
 
 `app.toml` declares `[app]` (`id = "wireworld-lab"`, `name = "Wireworld Lab"`,
-`version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`),
+`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`),
 `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]`
 (`mode = "adapter"`, `route = "/wireworld-lab"`), and `[platforms]`
 (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher",
@@ -176,3 +176,6 @@ build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) are standal
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
+  [`game/Game.roc`](game/Game.roc) (lines 626–627) implements `wants = |_model| "{}"`,
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).

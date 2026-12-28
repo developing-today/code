@@ -115,7 +115,7 @@ Never feed interpolated pixels back into authoritative simulation state.
 
 ## Seed and run lifecycle (`Seed`, `TickLoop`)
 
-- `Seed` provides deterministic xorshift64 PRNG state (`recovery_seed`, `step_fallback`, `max_json_bytes`, `from_u64`, `reset`, `advance`, `split`, `is_fresh`, `same_stream`), draws (`next_u64`, `next_n`, `next_bool`, `bounded` with `EmptyRange`, `range_u64` with `InvalidRange`, `pick` with `EmptyList`, `chance_bps` with `InvalidBps`), and total JSON serialization (`encode_json`, `decode_json` with `InvalidSeed`) without external imports.
+- `Seed` provides deterministic xorshift64 PRNG state (`recovery_seed`, `step_fallback`, `max_json_bytes`, `from_u64`, `reset`, `advance`, `split`, `is_fresh`, `same_stream`), draws (`next_u64`, `next_n`, `next_bool`, `bounded` with `EmptyRange`, `range_u64` with `InvalidRange`, `pick` with `EmptyList`, `chance_bps` with `InvalidBps`), and total JSON serialization (`encode_json`, `decode_json` with `InvalidSeed`) using only `foundation.Ascii` from `id-foundation`.
 - `TickLoop` manages run lifecycle state (`start`, `pause` with `AlreadyPaused`/`AlreadyEnded`, `resume` with `NotPaused`/`AlreadyEnded`, `toggle_pause` with `AlreadyEnded`, `end` with `AlreadyEnded`, `apply_settings` with `AlreadyEnded`, `mark_offline`, `is_paused`, `is_playing`, `is_ended`, `is_active`, `is_unmodified` and `is_clean_run` (true when no `next_tick_assisted`, `adjusted`, or `offline` flag has been recorded), `is_leaderboard_eligible`, `can_step_play` (`Playing` state), `can_step_next_tick` (`Paused` state), `run_mode_label`, `step_mode_label`), separates continuous `step_play` (`Playing` only) from single-step `step_next_tick` (`Paused` only, both returning `WrongRunMode` otherwise, with `step_next_tick` remaining paused and setting `next_tick_assisted`), preserves settings revisions across `restart` (returning `AlreadyEnded` if ended), and emits `id.run/v1` metadata via `encode_state_json` and `encode_event_json`.
 
 ## Exported Types
@@ -129,3 +129,8 @@ Never feed interpolated pixels back into authoritative simulation state.
 
 Run `roc test packages/id-live/tests/package.roc` from `pkgs/id` on Fleet
 with the pinned compiler to exercise the public contracts.
+
+## Package export boundary and test entry list
+
+- **Exposed package modules (`package.roc`)**: `package [Controls, Frame, Sequence, Interpolate, Seed, TickLoop, FrameBudget] { foundation: "../id-foundation/package.roc" }` (`Seed.roc` imports `foundation.Ascii`; `TickLoop.roc` imports `foundation.JsonString` and `Seed`; all other modules have zero imports).
+- [Consumer tests](tests/package.roc) include `SequenceDeltaConsumer` and `FrameBudgetInterp0110z` for frame budgets and interpolation.

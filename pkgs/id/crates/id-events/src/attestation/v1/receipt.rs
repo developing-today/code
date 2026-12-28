@@ -547,7 +547,10 @@ mod tests {
     fn witness_terms_rejects_unknown_fields() {
         let wt = terms();
         let mut val = serde_json::to_value(&wt).unwrap();
-        assert_eq!(serde_json::from_value::<WitnessTerms>(val.clone()).unwrap(), wt);
+        assert_eq!(
+            serde_json::from_value::<WitnessTerms>(val.clone()).unwrap(),
+            wt
+        );
         val.as_object_mut()
             .unwrap()
             .insert("extra_field".to_owned(), serde_json::json!(true));

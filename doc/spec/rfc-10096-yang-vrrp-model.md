@@ -10,6 +10,7 @@
 RFC 10096 defines a Network Management Datastore Architecture (NMDA, RFC 8342) compliant YANG 1.1 device data model (`ietf-vrrp`) for configuring, managing, monitoring, and receiving notifications from Virtual Router Redundancy Protocol version 2 (IPv4, RFC 3768) and version 3 (IPv4 and IPv6, RFC 9568). It obsoletes RFC 8347 in a single non-backward-compatible revision (`2026-12-09`) to align terminology with RFC 9568 and IETF inclusive language guidelines.
 
 Key schema changes from RFC 8347:
+
 - Inclusive-language renames: `new-master-reason-type` -> `new-active-reason-type`, enum `not-master` -> `not-active`, identity `master` -> `active`, `vrrp-event-master-timeout` -> `vrrp-event-active-timeout`, `vrrp-event-lower-priority-master` -> `vrrp-event-lower-priority-active`, state leaves `master-down-interval` -> `active-down-interval`, `new-master-reason` -> `new-active-reason`, `master-transitions` -> `active-transitions`, notification `vrrp-new-master-event` -> `vrrp-new-active-event`, and notification leaf `master-ip-address` -> `active-ip-address`.
 - New operational leaf `effective-priority` (`uint8` range `1..255`, `config false`) added to `vrrp-state-attributes` reflecting address ownership (always `255` for the owner) or local policy and tracking decrements (clamped to a minimum of `1`, never `0`).
 - New identity `invalid-type-error` derived from `vrrp-error-virtual-router` paired with `invalid-type-pkts-rcvd`.
@@ -19,16 +20,19 @@ Key schema changes from RFC 8347:
 ## 2. Module Imports, Features, and Identities
 
 Imports:
+
 - `ietf-inet-types` (`inet`, RFC 9911)
 - `ietf-yang-types` (`yang`, RFC 9911)
 - `ietf-interfaces` (`if`, RFC 8343)
 - `ietf-ip` (`ip`, RFC 8344)
 
 Optional features:
+
 - `validate-interval-errors`: guards `interval-errors` counter when validating received advertisement intervals against local configuration.
 - `validate-address-list-errors`: guards `address-list-errors` counter when validating received address lists against local virtual addresses.
 
 Identity hierarchies:
+
 - `vrrp-version`: `vrrp-v2`, `vrrp-v3`.
 - `vrrp-state-type`: `initialize`, `backup`, `active`.
 - `vrrp-event-type`: `vrrp-event-none`, `vrrp-event-startup`, `vrrp-event-shutdown`, `vrrp-event-higher-priority-backup`, `vrrp-event-active-timeout`, `vrrp-event-interface-up`, `vrrp-event-interface-down`, `vrrp-event-no-primary-ip-address`, `vrrp-event-primary-ip-address`, `vrrp-event-no-virtual-ip-addresses`, `vrrp-event-virtual-ip-addresses`, `vrrp-event-preempt-hold-timeout`, `vrrp-event-lower-priority-active`, `vrrp-event-owner-preempt`.
@@ -55,10 +59,12 @@ Identity hierarchies:
 ## 4. Notifications and Security
 
 Notifications:
+
 - `vrrp-new-active-event`: mandatory `active-ip-address` and `new-active-reason` (`not-active`, `priority`, `preempted`, `no-response`).
 - `vrrp-protocol-error-event`: mandatory `protocol-error-reason` (`vrrp-error-global`).
 - `vrrp-virtual-router-error-event`: mandatory `interface`, `choice ip-version` (`ipv4/vrid` or `ipv6/vrid` leafref), and `virtual-router-error-reason` (`vrrp-error-virtual-router`).
 
 Security and IANA:
+
 - Access via NETCONF (RFC 6241) or RESTCONF (RFC 8040) MUST use a secure transport (SSH, TLS 1.3, QUIC) with mutual authentication and NACM (RFC 8341) access control on writable/readable `/vrrp:vrrp` and per-interface `vrrp-instance` subtrees.
 - IANA registers XML namespace `urn:ietf:params:xml:ns:yang:ietf-vrrp` and YANG module `ietf-vrrp` referencing RFC 10096.

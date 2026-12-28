@@ -6,8 +6,10 @@
 // config surface and with a first-publish path: a Worker with no
 // deployment yet records a null baseline instead of refusing.
 // Usage: upload-version.mjs [--dry-run]. Uploads require the dedicated
-// mcpx-production environment token and a secrets file
-// holding the bridge-door Access credentials.
+// mcpx-production environment token and a secrets file holding
+// ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET, and MACHINE_BEARER (plus
+// FLEET_HOSTED_BASE and FLEET_HOSTED_SERVICE_TOKEN when staged — see
+// #32235, #32388 — and optional ID_NAV_BASE / ID_NAV_SERVICE_TOKEN).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -42,7 +44,9 @@ requireEnv("CLOUDFLARE_ACCOUNT_ID");
 const uploadToken = dryRun ? undefined : requireEnv("MCPX_WORKER_CF_TOKEN");
 const secretsFile = dryRun ? undefined : requireEnv("MCPX_WORKER_SECRETS_FILE");
 if (!dryRun && !existsSync(secretsFile)) {
-  throw new Error("MCPX_WORKER_SECRETS_FILE does not exist; refusing to upload a version without its bridge credentials");
+  throw new Error(
+    "MCPX_WORKER_SECRETS_FILE does not exist; refusing to upload a version without ACCESS_CLIENT_ID, ACCESS_CLIENT_SECRET, and MACHINE_BEARER (plus FLEET_HOSTED_BASE and FLEET_HOSTED_SERVICE_TOKEN when staged)",
+  );
 }
 
 // The locked toolchain is installed in a separate credential-free

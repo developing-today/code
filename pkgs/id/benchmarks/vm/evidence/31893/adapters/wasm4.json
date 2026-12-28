@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:47Z",
+  "generatedAtUtc": "2026-12-27T16:23:51Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:47Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:51Z"
       },
       "timings": {
-        "coldLaunchMs": 3.388596,
-        "validateMs": 1.299497,
+        "coldLaunchMs": 4.763834,
+        "validateMs": 2.715153,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.307641,
-        "warmFrameP95Ms": 0.781409,
-        "warmFrameP99Ms": 5.285895,
-        "warmFrameMaxMs": 8.996819,
-        "guestMs": 0.166869,
-        "guestP95Ms": 0.29313,
-        "abiMs": 0.001498,
-        "renderMs": 0.291079,
-        "snapshotMs": 7.47283,
-        "restoreMs": 1.379502,
-        "inputToVisibleMs": 0.466096,
+        "warmFrameP50Ms": 0.371074,
+        "warmFrameP95Ms": 1.763109,
+        "warmFrameP99Ms": 5.233554,
+        "warmFrameMaxMs": 7.094533,
+        "guestMs": 0.178213,
+        "guestP95Ms": 0.570191,
+        "abiMs": 0.002228,
+        "renderMs": 0.445729,
+        "snapshotMs": 11.460509,
+        "restoreMs": 2.014477,
+        "inputToVisibleMs": 0.632789,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 65536,
         "fuelUsed": 0,
         "fuelLimit": 1000000,
         "artifactBytes": 722,
-        "firstPlayableMs": 8.844727,
+        "firstPlayableMs": 11.239584,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -82,11 +82,7 @@
         "reasons": []
       },
       "repetitions": 3,
-      "p95SamplesMs": [
-        2.113109,
-        0.569074,
-        0.398107
-      ],
+      "p95SamplesMs": [2.988947, 1.996172, 0.585033],
       "privacy": {
         "sanitized": true,
         "strippedFieldCount": 0

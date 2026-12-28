@@ -144,28 +144,21 @@ lengths choose the earliest start. Fully covered weeks return
   - Constants & civil-time/position helpers: `minutes_per_day` (`1440`), `minutes_per_week` (`10080`), `max_windows` (`64`), `is_valid_time`, `to_week_minute` (`Try(U64, [InvalidTime])`), `from_week_minute` (`Try(Time, [OutOfWeek])`), `shift_time` (`Try(Time, [InvalidTime])`), `is_open`, `is_always`, `minutes_until_change` (`Try(U64, [NoChange])`).
   - Coverage, ranges, & slot queries: `position`, `combined`, `covered_minutes`, `uncovered_minutes`, `is_fully_covered`, `covered_by_day`, `next_slot`, `open_ranges`, `closed_ranges`, `longest_span`, `longest_gap`.
 
-### Package export boundary & sibling modules
+### Rate limits and daily windows
 
-`package.roc` currently exposes only `[Focus, WeekWindow]`, and
-`tests/package.roc` exposes only `[Consumer, WeekConsumer]`. Two additional
-pure Roc modules and three additional test modules exist in this directory but
-are **not yet wired into `package.roc` / `tests/package.roc`**:
+The package exports `Focus`, `WeekWindow`, `RateBucket` and `TimeWindow`.
+The consumer package includes `RateBucket2320z` and `TimeWeekFocus0716z`.
+`ScheduleEdge1925z` covers focus and weekly schedule boundaries.
 
-- **`RateBucket.roc`** (not yet exported by `package.roc`): deterministic
+- **`RateBucket.roc`**: deterministic
   integer token-bucket rate limiter defining `Bucket`
   (`{ capacity, tokens, refill_per_window, window_ms, last_refill_ms }`),
   `make` (`Try(Bucket, [InvalidConfig])`), `refill`, `try_take`
   (`Try(Bucket, [ExceedsCapacity, RateLimited])`), `available`, `is_full`, and
   `ms_until_ready` (`Try(U64, [ExceedsCapacity])`), with inline `expect` tests.
-- **`TimeWindow.roc`** (not yet exported by `package.roc`): half-open daily
+- **`TimeWindow.roc`**: half-open daily
   minute-offset windows `[start_min, end_min)` within `0..1440` defining
-  `MINUTES_PER_DAY` (`1440`), `Window` (`{ start_min, end_min }`), `create`
+  `minutes_per_day` (`1440`), `Window` (`{ start_min, end_min }`), `create`
   (`Try(Window, [InvalidOrder, OutOfDayBounds])`), `duration_min`,
   `contains_minute`, `overlaps`, `intersection` (`Try(Window, [Disjoint])`),
   and `gap_min`, with inline `expect` tests.
-- **Unwired test modules (`tests/`)**: `tests/ScheduleEdge1925z.roc`,
-  `tests/RateBucket2320z.roc` (imports `schedule.RateBucket`), and
-  `tests/TimeWeekFocus0716z.roc` (imports `schedule.TimeWindow`) are not yet
-  listed in `tests/package.roc`, and the latter two require `package.roc` to
-  export `RateBucket` and `TimeWindow` before they can be imported through
-  `schedule`.

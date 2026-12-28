@@ -40,6 +40,12 @@ export function presenceClient(send, {now=Date.now, uuid=()=>globalThis.crypto?.
 const PERSONAL_ID = /^u-[a-f0-9]{64}$/;
 const GUEST_SENTINEL = "u-" + "0".repeat(64);
 
+// An opaque location has no origin to compare, even with another opaque frame.
+function concreteOrigin(origin) {
+  if (origin === "null") return;
+  if (typeof origin === "string" && origin) return origin;
+}
+
 /**
  * Returns true when running inside the Launchpad Store modal iframe (`/try/store/`).
  * Returns false for top-level `/try/player/?app=...`, Android WebView, Super Arcade
@@ -55,13 +61,13 @@ export function isEmbeddedInStore(env = globalThis) {
     return false;
   }
   if (!parent || parent === win) return false;
-  const rawOrigin = win.location?.origin ?? "";
-  const origin = rawOrigin === "null" ? "" : rawOrigin;
+  const origin = concreteOrigin(win.location?.origin);
   try {
-    const rawParentOrigin = parent.location?.origin;
-    const parentOrigin = rawParentOrigin === "null" ? "" : rawParentOrigin;
-    const parentPath = parent.location?.pathname;
-    if (typeof parentPath === "string" && (!origin || !parentOrigin || parentOrigin === origin)) {
+    const location = parent.location;
+    const parentOrigin = concreteOrigin(location?.origin);
+    if (!origin || parentOrigin !== origin) return false;
+    const parentPath = location.pathname;
+    if (typeof parentPath === "string") {
       return parentPath === "/try/store" || parentPath.startsWith("/try/store/");
     }
   } catch {
@@ -70,7 +76,7 @@ export function isEmbeddedInStore(env = globalThis) {
   try {
     const frameId = win.frameElement?.id;
     const parentDoc = parent.document;
-    if (frameId === "session" && parentDoc?.querySelector?.("#player")) {
+    if (origin && frameId === "session" && parentDoc?.querySelector?.("#player")) {
       return true;
     }
   } catch {
@@ -79,8 +85,12 @@ export function isEmbeddedInStore(env = globalThis) {
   const referrer = env?.document?.referrer ?? win.document?.referrer ?? "";
   if (typeof referrer === "string" && referrer) {
     try {
-      const ref = new URL(referrer, win.location?.href || undefined);
-      if ((!origin || ref.origin === origin) &&
+      // A sandboxed player can still compare the referrer with its own
+      // hosted URL to avoid counting the Store launch twice.
+      const href = win.location?.href;
+      const site = origin ?? concreteOrigin(new URL(href).origin);
+      const ref = new URL(referrer, href || undefined);
+      if (site && ref.origin === site &&
           (ref.pathname === "/try/store" || ref.pathname.startsWith("/try/store/"))) {
         return true;
       }

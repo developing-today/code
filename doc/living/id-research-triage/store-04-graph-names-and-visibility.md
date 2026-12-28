@@ -7,8 +7,8 @@
 - **Dedupe evidence**: Checked live GitHub issues (closed `#13880`, closed `#14037`, open `#21519`, `#21508`, `#5683`, `#14790`) and `pkgs/id/crates/id-core/src/boundary.rs:7`, `pkgs/id/crates/id-store/src/grant_authority.rs:27`, `pkgs/id/crates/id-store/src/graph_index.rs:442`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-
 > **Status update (`2026-12-27`, verified at `6b927894a9`)**: Several items triaged above as unlanded have since landed in `pkgs/id/`:
+>
 > - **`IDEA-0637` (Packet S4-A)**: Throttled, resumable expand-contract schema migration landed in `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (831 lines; `MigrationPlan`, `TickBudget`, `Phase`, `Watermark`, `ReadFrom`, `WriteRoute`, `#22947`) and `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (415 lines; `LensMigration`, `RoutedWrite`, `LensRecordError`, `#22023`).
 > - **`IDEA-0177` & `IDEA-0158` (Packet S4-B)**: Durable selective-sharing grant persistence landed in `pkgs/id/crates/id-store/src/grant_store.rs` (462 lines; `GrantStore`, `#14790` / `#22244`), and the shared boundary-enforcement surface adapter landed in `pkgs/id/crates/id-core/src/boundary_surfaces.rs` (969 lines; `Surface`, `FrameworkOutcome`, `EvidenceClass`, `DecisionLogEntry`, `SurfaceCheck`, `check_surface`, `#5683` step 6 / `#7787`). `IDEA-0161` (derived-visibility non-interference reader profiles) remains open.
 > - **`IDEA-0568` (`GraphIndex` path drift)**: The cited `pkgs/id/crates/id-store/src/graph_index.rs` file was refactored into `pkgs/id/crates/id-store/src/graph_index/mod.rs` (1,357 lines; `GraphReadSession`, `scan_type_time`, `scan_author_seq`, `scan_willow_3d`, `is_retracted`) and `pkgs/id/crates/id-store/src/graph_index/secondary.rs` (1,380 lines; secondary covering tables, incremental retractions, and Willow 3D prefix pruning).

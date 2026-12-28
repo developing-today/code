@@ -23,7 +23,7 @@ A multi-writer shared calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `ro
 
 ## Build & Verification
 
-- Pure tests (`20` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `roc test core/main.roc`
+- Pure tests (`21` inline `expect` assertions in `core/App.roc`, including challenge win/lose to completion, level escalation, seed rotation, undo-no-refund, junk-input freeze, forged-snapshot rejection, hint/quit, privacy, and snapshot round-trips): `roc test core/main.roc`
 - Build targets:
   - `bash program/build.sh` → `program/cal-shared.wasm`
   - `bash web/build.sh` → `web/cal-shared-web.wasm`
@@ -63,10 +63,19 @@ Type `play` (or `challenge`) to start six deterministic rounds. Each round asks 
 
 ## Host ABI & Platform Contracts
 
-This app implements the canonical host ABI contracts documented in
-[`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
-[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+This app implements the canonical host ABI and capability contracts documented in
+[`roc-world/ABI.md`](../../examples/roc-world/ABI.md),
+[`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md),
+[`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and
+[`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
 
-- **Entrypoint bindings:** `program/main.roc` wires `App.program` for `roc-world`, `web/main.roc` wires `App.program` for `roc-web-wasm` (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` for `roc-stdio`.
+- **Entrypoint bindings:** `program/main.roc` wires `App.program` (`core/App.roc:154`) against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc), `web/main.roc` wires `App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` (`core/App.roc:161`) against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
-- **Capability subscription (`wants`):** `core/App.roc` defines `wants = |_model| "{}"` (lines 196–197), requesting no host capabilities and matching the pure manifest declaration.
+- **Capability subscription (`wants`):** `core/App.roc:196-197` defines `wants = |_model| "{}"`, requesting no host capabilities under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and matching the pure manifest declaration.
+
+## Scheduled CI & Fleet Registry
+
+Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).

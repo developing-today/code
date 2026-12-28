@@ -13,9 +13,18 @@ only the corresponding aggregate `report` handles to the dashboard.
 
 ```js
 const clear = showRunDashboard(region, {
-  appId, buildSha256, source, windowMs: 600_000, signal: access.signal,
+  appId,
+  buildSha256,
+  source,
+  windowMs: 600_000,
+  signal: access.signal,
   variants: [
-    { variantHash, cold: coldMeter.report, warm: warmMeter.report },
+    {
+      variantHash,
+      cold: coldMeter.report,
+      warm: warmMeter.report,
+      views: { cold: (ms) => coldMeter.views(ms, sites) },
+    },
     { variantHash: otherHash, unknown: otherMeter.report },
   ],
 });
@@ -49,6 +58,26 @@ window, so individual passes omit frame metrics. Transfer counters need
 explicit host observations. Resource units and clocks follow the
 [run-meter contract](roc-build-evidence.md#measuring-isolated-runs).
 
+The optional `views` handles read aggregate stage reports from a private
+[SQLite meter](run-meter-store.md). The authorized host supplies a stable
+list of active sites. Each site contains a deployment and instance digest.
+Site numbers refer to positions in this list. Deployment numbers follow
+first appearance. These numbers have meaning only within this comparison.
+
+Choose **All runs** to inspect the linked stages. **All sites** covers
+the app, build, variant, cache class and budget source in this principal's
+partition. Select a deployment, instance or query class to narrow the
+table. The stage snapshot has its own displayed time bounds and loss
+counters. A failed stage contributes to elapsed time and the failure
+count. Bytes and requests only include explicit observations.
+
+Use **Transfer measure** under **Stage costs** to compare requests,
+transferred bytes, cache hits or bytes from cache across the selected
+components and stages. Each row shows the total, observation count and
+p50, p90 and p99 for that counter. A span without a reported counter
+contributes to elapsed time only. A reported zero counts as a sample.
+Switching site or query updates both tables together.
+
 ## Fleet verification
 
 From `pkgs/id-explorer`, run with the staged Checklist player and Chromium.
@@ -66,3 +95,50 @@ time remains missing. A separate control variant exercises exact ranks,
 truncation and loss counters. The proof also checks mobile overflow,
 keyboard refresh, hidden private inputs, scope mismatches and withdrawal.
 Without `ID_OWNED_PLAYER` it exercises the import-free ABI fixture instead.
+
+The same browser check links a cold launch to the private server's
+verified graph batch. A single sampled trace connects the browser,
+app host, server, graph and a second Chromium tab to three worker receipts.
+The second tab pulls the captured demo over a private BroadcastChannel.
+The test compares the sender's three frame lengths with the receiver's
+verified manifest, group and payload. The browser checks
+a new [SQLite meter](run-meter-store.md) handle's aggregate report.
+The test keeps transfer layers separate. Graph protocol bytes include
+framing. The browser receives only the verified module payload.
+
+## Graph transfer measurements
+
+A trusted host may supply a `tuning` reader for an existing variant and
+cache class. Give its dedicated [transfer meter](transfer-meter.md) a
+synchronous `tagsFor(scope)` lookup into the host's authenticated,
+immutable assignment. Return the approved tags for this partition. If a
+run meter is connected, its tags must agree. Throw for an unassigned,
+expired or mismatched partition.
+Keep the assignment independent of the request and local to the service.
+
+For an in-process reader, add `tuning: { cold: transfer.overview }` to
+the matching variant. Across an actor boundary collect the approved
+snapshot on the server first, then pass a synchronous handle to that
+snapshot for its approved window. Refresh snapshots through authenticated
+host calls. Abort the dashboard lease immediately on loss of access.
+The host must retire a stale handle even when the window has yet to expire.
+
+A variant can supply only `tuning` or `views`, including the unknown cache
+class. Its run comparison cells remain missing. Select **All runs** to
+see the independently authorized tables. Selecting a particular demo pass
+hides them because they summarize the entire window.
+
+The **Assembly by server load** table groups observed bundle assembly
+times by ten percentage points of load. Each occupied group shows p50,
+p90 and p99 for input bytes and elapsed milliseconds over the same
+observations. Compare these distributions before attributing a change
+in cost to load.
+
+The **Graph transfers** section appears under **All runs**. Each read
+covers a single ingestion window in the transfer actor. Its bounds can
+differ from the run and span cutoffs. The summary uses every retained
+observation in the window, including rows after the first report page.
+Counters on different layers can overlap. Missing rates have no positive
+denominator. Overflow hides an unsafe total. Overwritten and dropped counts
+cover this meter's lifetime and can reflect losses before this window.
+No individual decisions, bundle hashes or network addresses are needed.

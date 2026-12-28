@@ -21,20 +21,20 @@ RFC 9814 specifies conventions for using the post-quantum Stateless Hash-Based D
 
 Base NIST arc: `sigAlgs = 2.16.840.1.101.3.4.3` (`{ nistAlgorithms 3 }`). For all twelve SLH-DSA identifiers, the `AlgorithmIdentifier.parameters` field MUST be absent.
 
-| OID Symbol | Arc Leaf | Security Level | Variant | Required CMS `digestAlgorithm` |
-| :--- | :--- | :--- | :--- | :--- |
-| `id-slh-dsa-sha2-128s` | `{ sigAlgs 20 }` | 128-bit | Small, SHA2 | SHA-256 |
-| `id-slh-dsa-sha2-128f` | `{ sigAlgs 21 }` | 128-bit | Fast, SHA2 | SHA-256 |
-| `id-slh-dsa-sha2-192s` | `{ sigAlgs 22 }` | 192-bit | Small, SHA2 | SHA-512 |
-| `id-slh-dsa-sha2-192f` | `{ sigAlgs 23 }` | 192-bit | Fast, SHA2 | SHA-512 |
-| `id-slh-dsa-sha2-256s` | `{ sigAlgs 24 }` | 256-bit | Small, SHA2 | SHA-512 |
-| `id-slh-dsa-sha2-256f` | `{ sigAlgs 25 }` | 256-bit | Fast, SHA2 | SHA-512 |
-| `id-slh-dsa-shake-128s` | `{ sigAlgs 26 }` | 128-bit | Small, SHAKE | SHAKE128 (256-bit output) |
-| `id-slh-dsa-shake-128f` | `{ sigAlgs 27 }` | 128-bit | Fast, SHAKE | SHAKE128 (256-bit output) |
-| `id-slh-dsa-shake-192s` | `{ sigAlgs 28 }` | 192-bit | Small, SHAKE | SHAKE256 (512-bit output) |
-| `id-slh-dsa-shake-192f` | `{ sigAlgs 29 }` | 192-bit | Fast, SHAKE | SHAKE256 (512-bit output) |
-| `id-slh-dsa-shake-256s` | `{ sigAlgs 30 }` | 256-bit | Small, SHAKE | SHAKE256 (512-bit output) |
-| `id-slh-dsa-shake-256f` | `{ sigAlgs 31 }` | 256-bit | Fast, SHAKE | SHAKE256 (512-bit output) |
+| OID Symbol              | Arc Leaf         | Security Level | Variant      | Required CMS `digestAlgorithm` |
+| :---------------------- | :--------------- | :------------- | :----------- | :----------------------------- |
+| `id-slh-dsa-sha2-128s`  | `{ sigAlgs 20 }` | 128-bit        | Small, SHA2  | SHA-256                        |
+| `id-slh-dsa-sha2-128f`  | `{ sigAlgs 21 }` | 128-bit        | Fast, SHA2   | SHA-256                        |
+| `id-slh-dsa-sha2-192s`  | `{ sigAlgs 22 }` | 192-bit        | Small, SHA2  | SHA-512                        |
+| `id-slh-dsa-sha2-192f`  | `{ sigAlgs 23 }` | 192-bit        | Fast, SHA2   | SHA-512                        |
+| `id-slh-dsa-sha2-256s`  | `{ sigAlgs 24 }` | 256-bit        | Small, SHA2  | SHA-512                        |
+| `id-slh-dsa-sha2-256f`  | `{ sigAlgs 25 }` | 256-bit        | Fast, SHA2   | SHA-512                        |
+| `id-slh-dsa-shake-128s` | `{ sigAlgs 26 }` | 128-bit        | Small, SHAKE | SHAKE128 (256-bit output)      |
+| `id-slh-dsa-shake-128f` | `{ sigAlgs 27 }` | 128-bit        | Fast, SHAKE  | SHAKE128 (256-bit output)      |
+| `id-slh-dsa-shake-192s` | `{ sigAlgs 28 }` | 192-bit        | Small, SHAKE | SHAKE256 (512-bit output)      |
+| `id-slh-dsa-shake-192f` | `{ sigAlgs 29 }` | 192-bit        | Fast, SHAKE  | SHAKE256 (512-bit output)      |
+| `id-slh-dsa-shake-256s` | `{ sigAlgs 30 }` | 256-bit        | Small, SHAKE | SHAKE256 (512-bit output)      |
+| `id-slh-dsa-shake-256f` | `{ sigAlgs 31 }` | 256-bit        | Fast, SHAKE  | SHAKE256 (512-bit output)      |
 
 Key encoding and certificate usage rules:
 

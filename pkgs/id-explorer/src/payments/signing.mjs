@@ -149,13 +149,15 @@ const extraFields = {
   issuance: [],
   "purchase-issuance": ["purchase_id", "policy_id", "method"],
   transfer: ["fee", "proposal"],
+  "marketplace-order": ["fee", "order_id", "listing_id", "proposal", "path"],
   grant: ["fee", "path", "purpose"],
   charge: ["fee", "path", "purpose"],
-  hold: ["hold_id", "custodian", "conditions", "expires", "on_expiry", "path"],
-  refund: ["hold_id", "rationale"],
-  release: ["hold_id", "rationale"],
+  conversion: ["hold_id", "purchase_id", "issuance", "exchange_id", "target_unit", "rationale"],
+  hold: ["hold_id", "order_id", "listing_id", "minted", "purchase_id", "issuance", "exchange_id", "custodian", "conditions", "expires", "on_expiry", "path"],
+  refund: ["hold_id", "rationale", "order_id", "listing_id", "fee"],
+  release: ["hold_id", "rationale", "order_id", "listing_id", "fee"],
   freeze: ["rationale"],
-  revocation: ["rationale", "freeze_id"],
+  revocation: ["rationale", "freeze_id", "purchase_id", "issuance"],
   reversal: ["reversal_of", "rationale"],
 };
 
@@ -207,7 +209,10 @@ export async function verifyParties(proposal, policy, now) {
         "unbound-app");
       const root = mode === "app-self" ? policy.apps?.[principal] : principal;
       requireLedger(live(policy, root), "untrusted-root");
-      const approval = await walkGrant(actor, grants.get(chain_hash), root, op, intent, policy, now, use, totals);
+      // A catalog order spends the same purchase grant (including all
+      // conditions and cumulative limits) checked in the currency library.
+      const scope = op.kind === "marketplace-order" ? { ...op, kind: "purchase" } : op;
+      const approval = await walkGrant(actor, grants.get(chain_hash), root, scope, intent, policy, now, use, totals);
       if (approval) {
         requireLedger(signed.has(principal), "approval-required");
         needed.add(principal);
@@ -222,6 +227,7 @@ export async function verifyParties(proposal, policy, now) {
       case "freeze":
       case "revocation":
       case "reversal":
+      case "conversion":
       case "refund":
       case "release":
         // The escrow policy engine (#32540) attests the condition decision.
@@ -230,6 +236,20 @@ export async function verifyParties(proposal, policy, now) {
           capability_id === policy.operator_capability && !policy.revoked_grants?.includes(capability_id) &&
           (identifier(op.rationale) || (op.kind === "revocation" && op.rationale === undefined)), "operator-only");
         if (op.kind === "revocation") requireLedger(policy.revocation === "operator", "revocation-disabled");
+        break;
+      case "marketplace-order":
+        // Acceptance of the seller's offer alone cannot authorize a debit.
+        requireLedger(principal === op.from && intent.caller === principal && live(policy, op.to) &&
+          !Object.hasOwn(policy.apps ?? {}, op.to) && intent.ops.length === 1 &&
+          ((mode === "direct" && capability_id === undefined) ||
+            (mode === "delegated" && op.proposal?.key === signer)), "bad-market-party");
+        if (op.proposal !== undefined) {
+          fields(op.proposal, ["app", "world", "key"]);
+          const { key, app, world } = op.proposal;
+          checkScope(appBinding(policy, key), app, world, op.path);
+          requireLedger(proposers.has(key), "bad-proposal");
+          requiredProposers.add(key);
+        } else requireLedger(op.path === undefined, "bad-market-party");
         break;
       case "transfer":
         requireLedger(policy.transferable !== false, "non-transferable");

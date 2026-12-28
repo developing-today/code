@@ -750,7 +750,13 @@ function makePoolFetch(
     const ex = /\/app\/installations\/(\d+)\/access_tokens$/.exec(url);
     if (ex) {
       const payload = JSON.parse(
-        atob(auth.replace(/^Bearer /, "").split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")),
+        atob(
+          auth
+            .replace(/^Bearer /, "")
+            .split(".")[1]!
+            .replace(/-/g, "+")
+            .replace(/_/g, "/"),
+        ),
       ) as { iss: string };
       const leg = `iss:${payload.iss}:inst:${ex[1]}`;
       const tok = `tok-${leg}`;
@@ -759,7 +765,13 @@ function makePoolFetch(
     }
     const tok = auth.replace(/^Bearer /, "");
     const leg = tokenToLeg.get(tok) ?? (tok === "ghp_personal_test_tok" ? "personal" : "unknown");
-    calls.push({ leg, method: init.method ?? "GET", url, headers, body: typeof init.body === "string" ? init.body : "" });
+    calls.push({
+      leg,
+      method: init.method ?? "GET",
+      url,
+      headers,
+      body: typeof init.body === "string" ? init.body : "",
+    });
     return handler(leg, url, init);
   };
   return { fetchFn, calls };
@@ -890,7 +902,9 @@ test("#32361: extended GitHubMcpSurface reads, graph, artifacts, and mutations",
       return jsonRes(404, { message: "Not enabled" });
     }
     if (url.includes("/issues/7/dependencies/blocking")) {
-      return jsonRes(200, [{ number: 9, title: "Block 9", state: "open", html_url: "https://github.com/o/r/issues/9" }]);
+      return jsonRes(200, [
+        { number: 9, title: "Block 9", state: "open", html_url: "https://github.com/o/r/issues/9" },
+      ]);
     }
     if (url.includes("/issues/7/comments") && init.method === "GET") {
       return jsonRes(200, [
@@ -1133,10 +1147,13 @@ test("#32361: dispatchWorkflow matches real run/jobs or returns honest pending w
 
   // Case 2: run has not appeared — honest pending, never fabricated
   let clock = NOW_MS;
-  const pending = makePoolFetch((_leg, _url, init) => {
-    if (init.method === "POST") return new Response(null, { status: 204 });
-    return jsonRes(200, { workflow_runs: [] });
-  }, () => clock);
+  const pending = makePoolFetch(
+    (_leg, _url, init) => {
+      if (init.method === "POST") return new Response(null, { status: 204 });
+      return jsonRes(200, { workflow_runs: [] });
+    },
+    () => clock,
+  );
   const gh2 = new AppRotationGitHubWriter(config, pending.fetchFn, () => clock, {
     sleepFn: async (ms) => {
       clock += ms;
@@ -1202,4 +1219,3 @@ test("#32361: FixtureGitHubWriter implements extended GitHubMcpSurface with iden
   const graph = await fx.getIssueGraph("o/r", created.number);
   assert.equal(graph.data?.number, created.number);
 });
-

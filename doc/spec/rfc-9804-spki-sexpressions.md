@@ -27,13 +27,13 @@ Outside verbatim octet-strings (which allow arbitrary octets), encodings use US-
 
 ## 3. Octet-String Representation Forms
 
-| Form | Syntax | Rules |
-| --- | --- | --- |
-| Verbatim | `<decimal>:<raw-octets>` | No leading zeros on length (except `0:`); no whitespace; no escape interpretation. |
+| Form          | Syntax                                | Rules                                                                                                                                                                                                                 |
+| ------------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Verbatim      | `<decimal>:<raw-octets>`              | No leading zeros on length (except `0:`); no whitespace; no escape interpretation.                                                                                                                                    |
 | Quoted-string | `[<decimal>]"<printable-or-escaped>"` | Optional length is decoded byte count; C88 escapes (`\a`, `\b`, `\t`, `\v`, `\n`, `\f`, `\r`, `\"`, `\'`, `\?`, `\\`, 3-digit octal `\ooo`, 2-digit hex `\xhh`, plus `\CR`/`\LF`/`\CRLF`/`\LFCR` line continuations). |
-| Token | `<ALPHA|simple-punc><ALPHA|DIGIT|simple-punc>*` | Length >= 1; cannot begin with a digit; case-sensitive. |
-| Hexadecimal | `[<decimal>]#<hex-digits>#` | Even number of hex digits required; internal whitespace ignored. |
-| Base-64 | `[<decimal>]\|<base64>\|` | RFC 4648 Base64; padding `=` **MUST** be emitted on output, **MAY** be omitted on input; internal whitespace ignored. |
+| Token         | `<ALPHA                               | simple-punc><ALPHA                                                                                                                                                                                                    | DIGIT | simple-punc>*` | Length >= 1; cannot begin with a digit; case-sensitive. |
+| Hexadecimal   | `[<decimal>]#<hex-digits>#`           | Even number of hex digits required; internal whitespace ignored.                                                                                                                                                      |
+| Base-64       | `[<decimal>]\|<base64>\|`             | RFC 4648 Base64; padding `=` **MUST** be emitted on output, **MAY** be omitted on input; internal whitespace ignored.                                                                                                 |
 
 ### Display-Hints and Comparison
 

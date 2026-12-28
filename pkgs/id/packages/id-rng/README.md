@@ -95,7 +95,12 @@ does not provide secret randomness or read clocks, files, or the host.
   full `U64` span), returning `Err(EmptyRange)` when `min > max` or
   `Err(RejectionLimit)` if the attempt budget expires.
 
-The [external consumer](tests/Consumer.roc) pins fixed seed and step
-vectors, split replay from a saved state, and a bounded non-repetition
-check. The latter is a sanity check, not a proof of the full period.
+Run with the repository-pinned Roc compiler on Fleet:
+
+    roc test pkgs/id/packages/id-rng/tests/package.roc
+
+The [external consumer](tests/Consumer.roc) (78 `expect` assertions) pins
+fixed seed and step vectors, split replay from a saved state, and a bounded
+non-repetition check. The latter is a sanity check, not a proof of the full
+period. The test manifest also runs `RngInvariants0629z` and `RngScale1533z`.
 This package does not migrate app adapters or change saved formats.

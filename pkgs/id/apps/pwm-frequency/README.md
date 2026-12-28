@@ -19,7 +19,7 @@ Declared in `app.toml`:
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web Interface:** `[interfaces.web] mode = "adapter"`, `route = "/pwm-frequency"`, `wasm_bundle = "web/pwm-frequency-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:67`)
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (`app.toml:22-23`, matching `wants = |_model| "{}"` at `core/App.roc:66-67`)
 
 From the repository root (remote CI is the supported verification path; `core/App.roc` contains 52 inline `expect` tests):
 
@@ -58,8 +58,9 @@ win or loss), so the button deck, text box and terminal all drive the
 same commands. Campaign state rides in a `game ...` snapshot suffix (seed
 last), bounded to reachable states, so older calculator and game
 snapshots restore unchanged.
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:67`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/pwm-frequency-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Core entrypoint & purity:** `core/App.roc` exports `App.program` (`core/App.roc:15-25`) and `App.stdio_program` (`core/App.roc:27-36`) with `wants = |_model| "{}"` (`core/App.roc:66-67`), matching `app.toml:22-23` (`purity = "pure"`, `permissions = []`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), and [`../../examples/roc-web-wasm/ABI.md#capability-protocol`](../../examples/roc-web-wasm/ABI.md#capability-protocol).
+- **Host adapters:** `program/main.roc` binds `App.program` to `roc-world` ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), `plaza_*` v1); `web/main.roc` binds `App.program` to `roc-web-wasm` ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `web_*` v1, bundle `web/pwm-frequency-web.wasm`); `stdio/main.roc` binds `App.stdio_program` to `roc-stdio` ([`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig), `roc_init`/`roc_update`/`roc_view`).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/pwm-frequency"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

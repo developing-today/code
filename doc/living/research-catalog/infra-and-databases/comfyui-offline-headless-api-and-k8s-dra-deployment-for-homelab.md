@@ -89,15 +89,15 @@ A `DeviceClass` selects homelab GPUs using CEL expressions (e.g., matching drive
 
 ## Benchmarks, Performance & Quantization Comparison
 
-| Format | Precision & Mechanism | Loader & Runtime Path | Reported Quality vs. BF16 | Reported Speed & Memory Profile | Primary Trade-Off |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `BF16` (Baseline) | 16-bit bfloat weights/activations | Native `Load Diffusion Model` | Reference (`∞` SNR) | Highest VRAM (`1.0x`); baseline speed | Exceeds 16–24 GB VRAM on large 2026 DiT models |
-| `INT8 ConvRot` | Row-wise INT8 with convolutional rotation outlier suppression | Native `ComfyUI` safetensors | Highest 8-bit native (`24.05 dB` Anima; `25.65 dB` HiDream O1) | ~`0.5x` VRAM; claimed `>2x` faster than GGUF | Requires `ComfyUI` native quantized op support (`cu130+`) |
-| `W6A8` (GS32) | 6-bit weights, 8-bit activations (group size 32) | Native `ComfyUI` safetensors | Intermediate between `INT8 ConvRot` and `W4A8` | ~`0.38x–0.42x` VRAM; native mixed-precision | Narrower pre-quantized checkpoint availability than GGUF |
-| `FP8 Scaled` | Scaled 8-bit floating point | Native `ComfyUI` safetensors | Strong on Ada/Hopper/Blackwell (`22.98 dB` HiDream O1) | ~`0.5x` VRAM; native FP8 tensor cores on Ada+ | Degrades sharply if cast naively (`FP8_Naive`: `14.86 dB`) |
-| `GGUF Q8_0` / `Q4_K_M` | GGML block quantization, F32 non-targeted tensors | `ComfyUI-GGUF` custom node | `Q8_0` strong (`21.98–22.44 dB`); `Q4_K_M` lower (`13.78 dB`) | Flexible VRAM ladder (`Q4` fits 12–16 GB); slower dequant | Custom node dependency + architecture allowlist lag |
+| Format                 | Precision & Mechanism                                         | Loader & Runtime Path         | Reported Quality vs. BF16                                      | Reported Speed & Memory Profile                           | Primary Trade-Off                                          |
+| :--------------------- | :------------------------------------------------------------ | :---------------------------- | :------------------------------------------------------------- | :-------------------------------------------------------- | :--------------------------------------------------------- |
+| `BF16` (Baseline)      | 16-bit bfloat weights/activations                             | Native `Load Diffusion Model` | Reference (`∞` SNR)                                            | Highest VRAM (`1.0x`); baseline speed                     | Exceeds 16–24 GB VRAM on large 2026 DiT models             |
+| `INT8 ConvRot`         | Row-wise INT8 with convolutional rotation outlier suppression | Native `ComfyUI` safetensors  | Highest 8-bit native (`24.05 dB` Anima; `25.65 dB` HiDream O1) | ~`0.5x` VRAM; claimed `>2x` faster than GGUF              | Requires `ComfyUI` native quantized op support (`cu130+`)  |
+| `W6A8` (GS32)          | 6-bit weights, 8-bit activations (group size 32)              | Native `ComfyUI` safetensors  | Intermediate between `INT8 ConvRot` and `W4A8`                 | ~`0.38x–0.42x` VRAM; native mixed-precision               | Narrower pre-quantized checkpoint availability than GGUF   |
+| `FP8 Scaled`           | Scaled 8-bit floating point                                   | Native `ComfyUI` safetensors  | Strong on Ada/Hopper/Blackwell (`22.98 dB` HiDream O1)         | ~`0.5x` VRAM; native FP8 tensor cores on Ada+             | Degrades sharply if cast naively (`FP8_Naive`: `14.86 dB`) |
+| `GGUF Q8_0` / `Q4_K_M` | GGML block quantization, F32 non-targeted tensors             | `ComfyUI-GGUF` custom node    | `Q8_0` strong (`21.98–22.44 dB`); `Q4_K_M` lower (`13.78 dB`)  | Flexible VRAM ladder (`Q4` fits 12–16 GB); slower dequant | Custom node dependency + architecture allowlist lag        |
 
-*Source grounding*: Quality SNR figures from community RTX 3090 / RTX 5060 latent benchmarks ([INT8 in the Age of MXFP8](https://www.reddit.com/r/StableDiffusion/comments/1tazxqz/int8_in_the_age_of_mxfp8_an_investigation_into/)); format descriptions from [Ideogram 4.6 Quantization Notes](https://huggingface.co/realrebelai/Ideogram-4.6-Dev_GGUFs/blob/main/README.md) and [LumaDock GGUF Tutorial](https://lumadock.com/tutorials/comfyui-gguf-16gb-gpu).
+_Source grounding_: Quality SNR figures from community RTX 3090 / RTX 5060 latent benchmarks ([INT8 in the Age of MXFP8](https://www.reddit.com/r/StableDiffusion/comments/1tazxqz/int8_in_the_age_of_mxfp8_an_investigation_into/)); format descriptions from [Ideogram 4.6 Quantization Notes](https://huggingface.co/realrebelai/Ideogram-4.6-Dev_GGUFs/blob/main/README.md) and [LumaDock GGUF Tutorial](https://lumadock.com/tutorials/comfyui-gguf-16gb-gpu).
 
 ## Trade-Offs, Failure Modes & Mitigations
 

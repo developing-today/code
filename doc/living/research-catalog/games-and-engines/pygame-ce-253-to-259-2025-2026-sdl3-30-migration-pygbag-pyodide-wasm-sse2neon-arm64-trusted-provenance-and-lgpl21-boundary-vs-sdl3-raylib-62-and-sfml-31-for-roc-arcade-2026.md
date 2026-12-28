@@ -18,14 +18,14 @@ Four engineering developments across `2.5.3`–`2.5.9` and the in-flight `3.0.0`
 
 ## 1. Release Trajectory & Governance Split (`2.5.3`–`2.5.9`, 2025–2026)
 
-| Release | Date | Python & Runtime Matrix | Headline Technical Changes |
-| --- | --- | --- | --- |
-| `2.5.3` | 2025-02-09 | Drops Python `3.8`; SDL2 `>= 2.0.14` | `Window(utility=True)` (#3226); `Rect.move_ip` +19% / `collidepoint` +17% (#3214); color parsing `>2x` faster (#3297/#3302); stub-driven docs (`#3188`); `dev.py` replacing `setup.py` workflows (#3128) |
-| `2.5.4` | 2025-06-01 | SDL2 `2.32.6`, `SDL2_image 2.8.8`, `SDL2_mixer 2.8.1` | `image.load_animation` for GIF/WebP (#3372); `_sdl2.video` / `Renderer` port from Cython to C (#3317/#3327); GIL status in `print_debug_info` (#3355); WebP asset minification |
-| `2.5.5` | 2025-06-07 | Adds Python `3.14` + PyPy `3.11` wheels (retroactive) | Fixes palettized `transform` regression (#3464) and macOS Briefcase notarization failure caused by non-ASCII tutorial filenames (#3478); multiphase init for `surface` (#3354) |
-| `2.5.6` | 2025-10-19 | Python `3.9`–`3.14` + PyPy `3.11`; SDL `2.32.10` | Lazy `surfarray`/`sndarray` halves import time (`200 ms` -> `100 ms`, #3249); Emscripten `pygbag` + Pyodide Meson support (#3496/#3588); `Texture` C port (#3330); `draw.flood_fill` (#2840); `transform.pixelate` (#2354); `Vector` +30% (#3458); `(F)Rect.inflate` +25–30% via `FASTCALL` (#3518) |
-| `2.5.7` | 2026-03-02 | Python `3.10`–`3.14` (drops `3.9`) | macOS `universal2` wheels (#3625); native **Windows on ARM64** wheels (#2505); `Font.outline` (#3597); mouse `clicks` property (#3712); NixOS `Surface` SDL-idiomatic fixes (#3639) |
-| `2.5.8` | 2026-08-09 | Python `3.10`–`3.15` (#3900) | **`sse2neon` SIMD on Windows ARM64** (#3761); `_audio` and `_sdl3_mixer` SDL3 shims (#3657/#3753/#3814); `Window.handle` (#3219); C unit testing (#3477); GCC 16 `-Werror` fixes (#3784); Briefcase web marked incompatible (#3817) |
+| Release | Date       | Python & Runtime Matrix                                  | Headline Technical Changes                                                                                                                                                                                                                                                                                   |
+| ------- | ---------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `2.5.3` | 2025-02-09 | Drops Python `3.8`; SDL2 `>= 2.0.14`                     | `Window(utility=True)` (#3226); `Rect.move_ip` +19% / `collidepoint` +17% (#3214); color parsing `>2x` faster (#3297/#3302); stub-driven docs (`#3188`); `dev.py` replacing `setup.py` workflows (#3128)                                                                                                     |
+| `2.5.4` | 2025-06-01 | SDL2 `2.32.6`, `SDL2_image 2.8.8`, `SDL2_mixer 2.8.1`    | `image.load_animation` for GIF/WebP (#3372); `_sdl2.video` / `Renderer` port from Cython to C (#3317/#3327); GIL status in `print_debug_info` (#3355); WebP asset minification                                                                                                                               |
+| `2.5.5` | 2025-06-07 | Adds Python `3.14` + PyPy `3.11` wheels (retroactive)    | Fixes palettized `transform` regression (#3464) and macOS Briefcase notarization failure caused by non-ASCII tutorial filenames (#3478); multiphase init for `surface` (#3354)                                                                                                                               |
+| `2.5.6` | 2025-10-19 | Python `3.9`–`3.14` + PyPy `3.11`; SDL `2.32.10`         | Lazy `surfarray`/`sndarray` halves import time (`200 ms` -> `100 ms`, #3249); Emscripten `pygbag` + Pyodide Meson support (#3496/#3588); `Texture` C port (#3330); `draw.flood_fill` (#2840); `transform.pixelate` (#2354); `Vector` +30% (#3458); `(F)Rect.inflate` +25–30% via `FASTCALL` (#3518)          |
+| `2.5.7` | 2026-03-02 | Python `3.10`–`3.14` (drops `3.9`)                       | macOS `universal2` wheels (#3625); native **Windows on ARM64** wheels (#2505); `Font.outline` (#3597); mouse `clicks` property (#3712); NixOS `Surface` SDL-idiomatic fixes (#3639)                                                                                                                          |
+| `2.5.8` | 2026-08-09 | Python `3.10`–`3.15` (#3900)                             | **`sse2neon` SIMD on Windows ARM64** (#3761); `_audio` and `_sdl3_mixer` SDL3 shims (#3657/#3753/#3814); `Window.handle` (#3219); C unit testing (#3477); GCC 16 `-Werror` fixes (#3784); Briefcase web marked incompatible (#3817)                                                                          |
 | `2.5.9` | 2026-12-23 | Python `3.11`–`3.15` + PyPy `3.11` (drops `3.10`, #4009) | Maintenance & security hardening ahead of `3.0`: segfault fixes in huge-surface draw (#3967), `Mask.convolve` (#4016), Linux zero-length `Sound` crash (#4037), `Renderer.from_window` ref leak (#3887); updated SDL2/Brotli/libtiff/freetype; **41/41 artifacts with PyPI Trusted Publishing attestations** |
 
 **Fork detection contract**: Both `pygame` and `pygame-ce` claim the `pygame` import namespace (users must `pip uninstall pygame` before installing `pygame-ce`). Code relying on `pygame-ce`-only APIs such as `FRect` / `get_frect()` or `image.load_animation()` should guard with `getattr(pygame, "IS_CE", False)`.
@@ -49,16 +49,16 @@ Four engineering developments across `2.5.3`–`2.5.9` and the in-flight `3.0.0`
 
 ## 3. Comparative Matrix: `pygame-ce` vs. SDL3, Raylib 6.2, SFML 3.1 & LÖVE 12
 
-| Dimension | `pygame-ce` `2.5.9` (`3.0` dev) | SDL3 (`3.2`–`3.4`) | Raylib `6.2` | SFML `3.1.0` | LÖVE `12` (SDL3) |
-| --- | --- | --- | --- | --- | --- |
-| Primary Language | Python (`3.11`–`3.15`, PyPy `3.11`) + C core | C (universal FFI/ABI) | C99 (universal FFI/ABI) | C++17 | LuaJIT / Lua + C++ |
-| Graphics Backend | SDL2 2D software `Surface` + `_sdl2` `Renderer` (SDL3 in `3.0`) | `SDL_GPU` (Vulkan/D3D12/Metal) + 2D Renderer | OpenGL / software CPU renderer (`Image` parity) | OpenGL / OpenGL ES | SDL3 + OpenGL/Metal/Vulkan |
-| Audio Stack | `SDL2_mixer` (`_sdl3_mixer` shim for `3.0`) | `SDL3_mixer` (track graph) | `miniaudio` | `miniaudio` | OpenAL Soft |
-| Wasm / Web Path | Emscripten via `pygbag` / Pyodide (heavy CPython runtime) | Native Emscripten (`SDL_GPU`/WebGL2) | Native Emscripten (lightweight) | Limited (OpenGL/Wasm friction) | `love.js` (Emscripten) |
-| Android & Mobile | Community/Briefcase gaps (no official PyPI Android wheels) | First-class (`JNI` + `SDL_App` callbacks) | First-class NDK | NDK supported | First-class Android APK |
-| Supply-Chain Provenance | **Full PyPI Trusted Publishing attestations** (`41/41` files) | Signed GitHub releases | GitHub releases | GitHub releases | GitHub releases |
-| License | **`LGPL-2.1-or-later`** | **zlib** | **zlib** | **zlib** | **zlib** |
-| Role for ROC Arcade | Rapid 2D prototyping & headless dummy-driver fixture scripts | Primary low-level host shell candidate | Reference C host & CPU golden-frame testing | C++17 reference comparison | Lua scripting & megasource Nix reference |
+| Dimension               | `pygame-ce` `2.5.9` (`3.0` dev)                                 | SDL3 (`3.2`–`3.4`)                           | Raylib `6.2`                                    | SFML `3.1.0`                   | LÖVE `12` (SDL3)                         |
+| ----------------------- | --------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------- | ------------------------------ | ---------------------------------------- |
+| Primary Language        | Python (`3.11`–`3.15`, PyPy `3.11`) + C core                    | C (universal FFI/ABI)                        | C99 (universal FFI/ABI)                         | C++17                          | LuaJIT / Lua + C++                       |
+| Graphics Backend        | SDL2 2D software `Surface` + `_sdl2` `Renderer` (SDL3 in `3.0`) | `SDL_GPU` (Vulkan/D3D12/Metal) + 2D Renderer | OpenGL / software CPU renderer (`Image` parity) | OpenGL / OpenGL ES             | SDL3 + OpenGL/Metal/Vulkan               |
+| Audio Stack             | `SDL2_mixer` (`_sdl3_mixer` shim for `3.0`)                     | `SDL3_mixer` (track graph)                   | `miniaudio`                                     | `miniaudio`                    | OpenAL Soft                              |
+| Wasm / Web Path         | Emscripten via `pygbag` / Pyodide (heavy CPython runtime)       | Native Emscripten (`SDL_GPU`/WebGL2)         | Native Emscripten (lightweight)                 | Limited (OpenGL/Wasm friction) | `love.js` (Emscripten)                   |
+| Android & Mobile        | Community/Briefcase gaps (no official PyPI Android wheels)      | First-class (`JNI` + `SDL_App` callbacks)    | First-class NDK                                 | NDK supported                  | First-class Android APK                  |
+| Supply-Chain Provenance | **Full PyPI Trusted Publishing attestations** (`41/41` files)   | Signed GitHub releases                       | GitHub releases                                 | GitHub releases                | GitHub releases                          |
+| License                 | **`LGPL-2.1-or-later`**                                         | **zlib**                                     | **zlib**                                        | **zlib**                       | **zlib**                                 |
+| Role for ROC Arcade     | Rapid 2D prototyping & headless dummy-driver fixture scripts    | Primary low-level host shell candidate       | Reference C host & CPU golden-frame testing     | C++17 reference comparison     | Lua scripting & megasource Nix reference |
 
 ## 4. Concrete Relevance to ROC Arcade (`#28437`), `doc/roc-arcade-program/` & `developing-today/code`
 
@@ -81,7 +81,7 @@ Four engineering developments across `2.5.3`–`2.5.9` and the in-flight `3.0.0`
 
 ## 6. Primary Sources
 
-1. `pygame-community/pygame-ce`, *[GitHub Releases (`2.5.3`–`2.5.9`, Feb 2025 – Dec 23, 2026)](https://github.com/pygame-community/pygame-ce/releases)*.
-2. PyPI, *[pygame-ce `2.5.9` Project Metadata, Wheel Matrix, `LGPL-2.1-or-later` License & Trusted Publishing Attestations](https://pypi.org/project/pygame-ce/)* (verified Dec 24, 2026).
-3. `pygame-community/pygame-ce`, *[Milestone #8: `3.0.0` (SDL3 Migration & API Changes)](https://github.com/pygame-community/pygame-ce/milestone/8)* and *[Issue #2331: SDL3 -> pygame-ce 3.0?](https://github.com/pygame-community/pygame-ce/issues/2331)*.
-4. `pygame-community/pygame-ce`, *[Repository & Source](https://github.com/pygame-community/pygame-ce)*.
+1. `pygame-community/pygame-ce`, _[GitHub Releases (`2.5.3`–`2.5.9`, Feb 2025 – Dec 23, 2026)](https://github.com/pygame-community/pygame-ce/releases)_.
+2. PyPI, _[pygame-ce `2.5.9` Project Metadata, Wheel Matrix, `LGPL-2.1-or-later` License & Trusted Publishing Attestations](https://pypi.org/project/pygame-ce/)_ (verified Dec 24, 2026).
+3. `pygame-community/pygame-ce`, _[Milestone #8: `3.0.0` (SDL3 Migration & API Changes)](https://github.com/pygame-community/pygame-ce/milestone/8)_ and _[Issue #2331: SDL3 -> pygame-ce 3.0?](https://github.com/pygame-community/pygame-ce/issues/2331)_.
+4. `pygame-community/pygame-ce`, _[Repository & Source](https://github.com/pygame-community/pygame-ce)_.

@@ -8,7 +8,7 @@ The computer answers each of your shots in the same wind, then the wind changes.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Duel"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`; `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/artillery-wind"`):
+Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Duel"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "strategy"]`; `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/artillery-wind"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/artillery-wind-web.wasm`), `roc-stdio` (`stdio/main.roc`), plus gateway platforms `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:330-331` defines `wants = |_m| "{}"`)
@@ -16,9 +16,9 @@ Declared in `app.toml` (`[app]`: `id = "artillery-wind"`, `name = "Artillery Due
 
 ## Host ABI & Platform Contracts
 
-- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) wraps `Game.program` for `roc-stdio`.
-- **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `game/Game.roc:330-331` returns `"{}"` (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` in `app.toml`.
-- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument wrappers (exiting with status `2` on unexpected arguments) that delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh).
+- **Host ABI & platform bindings:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md), [`platform.roc`](../../examples/roc-world/platform.roc)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md), [`platform.roc`](../../examples/roc-web-wasm/platform.roc)); `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) wraps `Game.program` for `roc-stdio` ([`README.md`](../../examples/roc-stdio/README.md), [`platform.roc`](../../examples/roc-stdio/platform.roc), [`stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)).
+- **Program hooks & capability wants:** `game/Game.roc` exports `program` (`line 48`) with `wants = |_m| "{}"` (`lines 330-331`), `layout` (`lines 391-392`), `records` (`lines 394-395`), `snapshot` (`lines 411-412`), and `restore` (`lines 414-415`) — matching [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol), `purity = "pure"`, and `permissions = []` in `app.toml`.
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument wrappers (exiting with status `2` on unexpected arguments) that delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Build and test
 

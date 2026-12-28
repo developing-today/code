@@ -20,11 +20,11 @@ GET /api/v1/<owner>/<repo>/pulls/<number>
 
 Normalized PR payload now includes:
 
-| Field | Type | Notes |
-|-------|------|-------|
-| `body` | `string \| null` | PR description (public repos only; `null` if unavailable) |
-| `body_available` | `boolean` | Explicit indicator distinguishing empty string `""` from absent body |
-| `visibility` | `"public" \| string \| null` | Repository visibility from manifest |
+| Field            | Type                         | Notes                                                                |
+| ---------------- | ---------------------------- | -------------------------------------------------------------------- |
+| `body`           | `string \| null`             | PR description (public repos only; `null` if unavailable)            |
+| `body_available` | `boolean`                    | Explicit indicator distinguishing empty string `""` from absent body |
+| `visibility`     | `"public" \| string \| null` | Repository visibility from manifest                                  |
 
 Non-public PRs (`visibility !== "public"`, `private: true`, or
 `is_private_fork: true`) are omitted from `GET /api/v1/<owner>/<repo>/pulls`
@@ -81,7 +81,7 @@ GET /api/v1/<owner>/<repo>/pulls/<number>/checks?head_sha=<sha>&cursor=&limit=
   - `requested_head_sha`: requested SHA (lowercased)
   - `checks: []`
   - `next_cursor: null`
-  This prevents check results for SHA A from ever being presented as SHA B.
+    This prevents check results for SHA A from ever being presented as SHA B.
 - Check entries normalize both `check_run` and commit `status` sources:
   `id`, `source`, `name`, `app_slug`, `status`, `conclusion`, `summary`,
   `details_url`, `started_at`, `completed_at`, `updated_at`, `head_sha`.

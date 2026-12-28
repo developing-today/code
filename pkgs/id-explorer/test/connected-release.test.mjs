@@ -1,3 +1,7 @@
+import { AccountAdministration } from "../src/account-administration.mjs";
+import { PublisherAccounts } from "../src/identity.mjs";
+import { signControl } from "../src/namespace-control-signatures.mjs";
+import { origin, signIn } from "./launchpad-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -308,4 +312,92 @@ test("revoke forces a new wallet choice for the same warm connected artifact", a
   assert.equal(hooks.prompts, 2);
   assert.deepEqual(journal.map(r => JSON.parse(r.record).decision), ["grant", "revoke", "deny"]);
   for (const receipt of journal) assert.ok(await verifyDecision(wallet.publicKey, receipt));
+});
+
+test("the run meter retains final wallet refusals and counts interruption separately", async t => {
+  const { input, proof, hooks, release, meter, hide } = await setup(t);
+  denied(await release.run({ ...input, signature: new Uint8Array(64) }), "admission");
+  denied(await release.run(proof), "size");
+  denied(await release.run({ ...input, bytes: Uint8Array.of(0) }), "artifact");
+  assert.deepEqual([hooks.workers, hooks.prompts], [0, 0]);
+  const before = meter.report();
+  assert.deepEqual(before.outcomes, { admission: 1, size: 1, artifact: 1 });
+  assert.equal(before.n, 3);
+  assert.equal(before.partial, 0);
+  assert.equal(before.metrics.elapsedMs.n, 3);
+  for (const key of ["fuel", "memoryBytes", "effects", "bandwidthBytes"]) {
+    assert.equal(before.metrics[key].n, 0, "no worker measurement for " + key);
+  }
+  hooks.prompt = () => {
+    hide();
+    return new Promise(() => {});
+  };
+  denied(await release.run(input), "revoked");
+  const report = meter.report();
+  assert.equal(report.n, 4);
+  assert.equal(report.partial, 1);
+  assert.equal(report.outcomes.revoked, 1);
+  assert.equal(report.lifetimeLoss.droppedRuns, 0);
+  assert.equal(hooks.workers, 0);
+  assert.equal(release.hasArtifact(), false);
+});
+
+test("signed run settings meter a real worker, stop old leases and require fresh admission on restore", async t => {
+  const { db, writer, connect, identity, input, hooks } = await setup(t, "{}");
+  const accounts = new PublisherAccounts(db);
+  const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const { actor, cookie } = await signIn({
+    dispatchFetch: (url, init) => accounts.handle(new Request(url, init)),
+  }, pair);
+  const { genesis, proof } = await accounts.namespaces.primary(actor);
+  const panel = new AccountAdministration(accounts, writer, {
+    authorize: (id, area) => id === actor && area === "runtime",
+    policies: [], key: id => id.slice(2), ceiling: () => "private",
+    release: (_, id) => id === identity.app && { kind: "app", classification: "internal" },
+    runBudget: () => ({ source: "reviewed-ceiling" }),
+  });
+  const manage = cmd => panel.handle(new Request(origin + "/controls", {
+    method: "POST", headers: { cookie, origin },
+  }), { owner: actor, ...cmd });
+  const initial = (await manage({ op: "overview" })).runs[0];
+  async function save(changes, disabled = false) {
+    const { id, kind, expected } = (await manage({ op: "overview" })).runs[0];
+    const signed = await signControl(pair.privateKey, {
+      schema: "id.namespace.control/v1", operation: "set-run-controls", actor,
+      namespace: genesis.id, era: proof.id, at: Date.now(), nonce: crypto.randomUUID(),
+      data: { id, kind, expected, disabled, reason: "Review run", limits: { ...initial.limits, ...changes } },
+    });
+    assert.ok((await manage({ op: "runtime", signed })).id);
+  }
+  const open = () => {
+    const policy = panel.executionPolicy;
+    const budget = policy.bind(identity.app, { source }).budget;
+    const meter = createRunMeter({ appId: identity.app, buildSha256: identity.buildSha256,
+      variantHash: sha("fixture"), source: budget.source, cache: "unknown" });
+    const release = connect(identity, { executionPolicy: policy, observe: meter.observe, launchPolicy: undefined });
+    return { release, meter };
+  };
+  const warm = open();
+  const firstRun = await warm.release.run(input);
+  assert.ok(firstRun.ok, firstRun.reason);
+  assert.deepEqual(warm.meter.report().outcomes, { complete: 1 });
+  await save({ fuel: 0 });
+  assert.equal(warm.release.hasArtifact(), false);
+  denied(await warm.release.run(input), "revoked");
+  const limited = open();
+  denied(await limited.release.run(input), "fuel");
+  assert.deepEqual(limited.meter.report().outcomes, { fuel: 1 });
+  await save({ timeMs: 100 });
+  hooks.status = () => new Promise(() => {});
+  const timed = open();
+  denied(await timed.release.run(input), "time");
+  assert.deepEqual(timed.meter.report().outcomes, { time: 1 });
+  hooks.status = () => "active";
+  await save({}, true);
+  const off = open();
+  denied(await off.release.run(input), "revoked");
+  assert.equal(writer.published(identity.app, identity.publisher, identity.buildSha256), true);
+  await save({});
+  denied(await off.release.run(input), "revoked");
+  assert.ok((await open().release.run(input)).ok);
 });
