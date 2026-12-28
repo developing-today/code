@@ -173,7 +173,8 @@ proptest! {
     #[test]
     fn native_socket_path_contains_tag_pid_and_sock_extension(tag in "[a-zA-Z0-9_-]{1,24}") {
         let path = native_socket_path(&tag);
-        prop_assert_eq!(path.parent(), Some(std::env::temp_dir().as_path()));
+        let temp_dir = std::env::temp_dir();
+        prop_assert_eq!(path.parent(), Some(temp_dir.as_path()));
         let file_name = path
             .file_name()
             .and_then(|s| s.to_str())
