@@ -4354,7 +4354,10 @@ $("leave").onclick = () => {
 };
 // Send one typed command, whether from the command box or a tool's form.
 function typed(text) {
-  if (id === "jira" && /^create\s+\S/i.test(text)) {
+  if (id === "hex-tactics") {
+    // The form accepts the guest's coordinate commands, not Midway key aliases.
+    if (text.trim()) sendCommands([text]);
+  } else if (id === "jira" && /^create\s+\S/i.test(text)) {
     const issues = app.records().issues;
     const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
     input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
