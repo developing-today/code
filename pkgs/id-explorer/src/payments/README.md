@@ -155,3 +155,22 @@ payment reconciliation. It delivers the existing joint decision or
 requests a refund if no decision survived. Neither outcome can switch
 after the decision is signed and saved. Review the order again after a
 lost reply. The wallet does not expose a half-applied exchange.
+
+## Private marketplace
+
+Use `privateMarket({ env, market, listings, accounts, origin, walletFor })`
+for same-origin POST requests to `/private/marketplace` in a private host.
+Pass the registered `marketHost` and its `MarketListings` source. The host
+maps each direct, signed-in publisher session to its own wallet key.
+Catalog pages retain the caller's classification ceiling. An instant
+purchase requires a published seller listing and a current seller offer
+addressed to this buyer. Delayed delivery continues to use escrow.
+
+Mount `mountPrivateMarket` in the trusted wallet with its buyer, operator,
+catalog home signer, trusted currency resolver, session check `current`,
+abort signal and buyer approval callback. The wallet verifies the seller
+and listing evidence and displays terms, price and fees. Separate clicks
+sign the acceptance and the payment. Reopen a completed purchase with
+its order ID. Access to an item still requires a current grant check on
+each use, including after a refund or chargeback. No game RPC or public
+marketplace route is installed.

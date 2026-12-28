@@ -10,7 +10,7 @@ import { purchaseFixture } from "./purchase-fixture.mjs";
 export const origin = "https://example.test";
 export const endpoint = origin + "/private/purchases";
 
-export async function checkoutFixture(t, { exchangeWindow, passkey = false } = {}) {
+export async function checkoutFixture(t, { exchangeWindow, passkey = false, interval = 10_000 } = {}) {
   const f = await purchaseFixture(t, { windows: exchangeWindow === undefined ? {} : { steam: exchangeWindow } });
   const { journal, buyer, state, catalog, policy, env } = f;
   const library = await signer(), credentials = new Map(), grants = new Map();
@@ -73,7 +73,7 @@ export async function checkoutFixture(t, { exchangeWindow, passkey = false } = {
     const host = await privateCheckout(journal, options, { origin, accounts, exchange,
       walletFor: id => id === (passkey ? state.registered : publisher) && state.wallet,
       balanceToken: ({ account, unit }) => buyer.id === account && credentials.get(unit),
-      schedule: { since: "2026-01-01T00:00:00Z", interval: 10_000 } });
+      schedule: { since: "2026-01-01T00:00:00Z", interval } });
     env.PROVISIONAL_UNITS[policy.provisional] = host.projection;
     return host;
   }

@@ -1,48 +1,23 @@
 // #32542. Private trusted-wallet boundary only. No public routing,
 // ambient fetch, payment credentials, guest RPC or provider callbacks.
-import { readBoundedJson } from "../bounded-body.mjs";
-import { validPersonID } from "../linked-ids.mjs";
+import { walletReply as reply, walletRequests } from "./private-wallet.mjs";
 import { graphId } from "./evidence.mjs";
 import { ownerWallet } from "./owner-wallet.mjs";
 import { scheduledPurchases } from "./purchase-alarm.mjs";
 import { walletBalances } from "./wallet-balances.mjs";
-import { publicKey, requireLedger } from "./stage.mjs";
+import { requireLedger } from "./stage.mjs";
 
 const check = ok => requireLedger(ok, "purchase-unavailable");
-const reply = (body, status = 200) => Response.json(body, { status, headers: {
-  "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer",
-  "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin",
-} });
 
-// Bind a direct signed-in principal to the *host's* verified wallet key.
-// A publisher ID is not a payment key. A linked or selected identity,
-// request field or provider reference cannot nominate a different key.
 export async function privateCheckout(storage, options, { accounts, walletFor, origin, schedule, balanceToken, exchange }) {
-  check(new URL(origin).origin === origin && origin.startsWith("https://") &&
-    typeof accounts?.sessionInfo === "function" && typeof accounts.links?.identity === "function" &&
-    typeof walletFor === "function");
+  const authenticate = walletRequests({ origin, accounts, walletFor }, "/private/purchases");
   const host = await scheduledPurchases(storage, options, schedule);
   const { service } = host;
   const wallet = exchange && ownerWallet(storage, host, options, exchange);
 
   async function fetch(request) {
     try {
-      check(request.method === "POST" && request.url === origin + "/private/purchases" &&
-        request.headers.get("origin") === origin &&
-        request.headers.get("content-type")?.split(";")[0] === "application/json");
-      const session = await accounts.sessionInfo(request);
-      check(validPersonID(session?.id) && session.id === session.root);
-      const buyer = walletFor(session.id);
-      const current = () => {
-        const live = accounts.links.identity(session.sessionHash);
-        return !request.signal.aborted && live?.id === session.id && live.root === session.root &&
-          walletFor(session.id) === buyer;
-      };
-      check(publicKey(buyer) && current());
-      const body = await readBoundedJson(request, 8192);
-      check(Object.keys(body).length === 2 && Object.hasOwn(body, "action") &&
-        Object.hasOwn(body, "input") && current());
-      const { action, input } = body;
+      const { buyer, current, action, input } = await authenticate(request);
       let result;
       if (action === "exchange-review") {
         check(wallet && graphId(input));
