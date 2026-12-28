@@ -105,7 +105,7 @@ proptest! {
         prop_assert_eq!(dashboard.built_at_ms, built_at_ms);
         prop_assert!(dashboard.worlds.is_empty());
         prop_assert_eq!(dashboard.totals, DashboardTotals::default());
-        prop_assert_eq!(dashboard.queue, QueueCounts::default());
+        prop_assert_eq!(dashboard.queue.clone(), QueueCounts::default());
 
         let json = dashboard
             .to_json()
