@@ -51,7 +51,7 @@ proptest! {
         prop_assert!(matches!(
             reg.apply_revocation(inverted),
             Err(RevocationError::InvertedInterval { .. })
-        ));
+        ), "expected InvertedInterval");
         prop_assert_eq!(reg.apply_revocation(rec.clone()), Ok(Vec::new()));
         prop_assert_eq!(
             reg.apply_revocation(rec),
@@ -148,13 +148,13 @@ proptest! {
         prop_assert_eq!(affected, vec!["rec-early".to_owned(), "rec-late".to_owned()]);
 
         let early = reg.find_record("rec-early").unwrap();
-        prop_assert!(matches!(early.status, RecordStatus::Flagged { .. }));
+        prop_assert!(matches!(early.status, RecordStatus::Flagged { .. }), "expected Flagged status");
         prop_assert!(early.status.is_releasable());
         prop_assert_eq!(early.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert_eq!(&early.signed_bytes, &bytes);
 
         let late = reg.find_record("rec-late").unwrap();
-        prop_assert!(matches!(late.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(late.status, RecordStatus::Quarantined { .. }), "expected Quarantined status");
         prop_assert!(!late.status.is_releasable());
         prop_assert_eq!(late.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert_eq!(&late.signed_bytes, &bytes);
