@@ -224,7 +224,7 @@ proptest! {
         prop_assert!(exec.resume_ready(exec.grant_position() + 10));
 
         // Fence-to-grant intermediate lease has no holder.
-        prop_assert_eq!(exec.intermediate_lease().holder, None);
+        prop_assert_eq!(exec.intermediate_lease().holder.as_deref(), None);
         prop_assert_eq!(exec.intermediate_lease().epoch, epoch + 1);
 
         // Resulting lease holds successor at grant_epoch with expected expiry.
