@@ -20,11 +20,13 @@ use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;
 
 fn purity_level_strategy() -> impl Strategy<Value = PurityLevel> {
+    // The old 4-level enum (Pure/ReadOnly/Stateful/External) was replaced
+    // by the 7-level lattice; these four keep a monotone spread across it.
     prop_oneof![
-        Just(PurityLevel::Pure),
-        Just(PurityLevel::ReadOnly),
-        Just(PurityLevel::Stateful),
-        Just(PurityLevel::External),
+        Just(PurityLevel::L1Pure),
+        Just(PurityLevel::L3JournalPure),
+        Just(PurityLevel::L4GraphContained),
+        Just(PurityLevel::L5FetchImpure),
     ]
 }
 
@@ -107,10 +109,10 @@ proptest! {
             expires_at_ms: now_ms + 5_000,
             revoked: false,
         };
-        let split_res = ledger.split(child_grant, split_amount);
-        if split_amount == 0 {
-            prop_assert_eq!(split_res, Err(BudgetRefusal::ZeroAmount));
-        } else if split_amount > initial_amount {
+        let split_res = ledger.split(child_grant, split_amount, now_ms);
+        // BudgetRefusal::ZeroAmount was removed: a zero split is now a
+        // successful no-op transfer, covered by the conservation branch.
+        if split_amount > initial_amount {
             prop_assert_eq!(
                 split_res,
                 Err(BudgetRefusal::Insufficient {
@@ -144,7 +146,7 @@ proptest! {
             expires_at_ms: now_ms + 1_000,
         };
         let needed = max_guest + max_host;
-        let res = ledger.reserve("inv-1", "g-root", quote, now_ms);
+        let res = ledger.reserve("inv-1", "g-root", &quote, now_ms);
         if needed > before_bal.available {
             prop_assert_eq!(
                 res,
