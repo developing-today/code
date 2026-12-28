@@ -203,11 +203,13 @@ proptest! {
                     return Ok(());
                 };
                 prop_assert_eq!(hash, expected_hash);
-                prop_assert_eq!(local.get_bytes(hash).as_deref(), Some(payload.as_slice()));
+                let local_bytes = local.get_bytes(hash);
+                prop_assert_eq!(local_bytes.as_deref(), Some(payload.as_slice()));
 
                 let key = tier2_key(hash.as_bytes());
                 prop_assert_eq!(key.len(), 64);
-                prop_assert_eq!(remote.get_raw(&key).as_deref(), Some(payload.as_slice()));
+                let remote_bytes = remote.get_raw(&key);
+                prop_assert_eq!(remote_bytes.as_deref(), Some(payload.as_slice()));
                 prop_assert!(tiers.pending().is_empty());
 
                 let read_res = tiers.read(hash).await;
@@ -351,7 +353,8 @@ proptest! {
             if let Ok(bytes) = first {
                 prop_assert_eq!(bytes.as_deref(), Some(payload.as_slice()));
             }
-            prop_assert_eq!(local.get_bytes(hash).as_deref(), Some(payload.as_slice()));
+            let local_bytes = local.get_bytes(hash);
+            prop_assert_eq!(local_bytes.as_deref(), Some(payload.as_slice()));
             prop_assert_eq!(tiers.stats().promoted, 1);
             prop_assert_eq!(tiers.stats().local_hits, 0);
             prop_assert_eq!(remote.get_calls.load(Ordering::SeqCst), 1);
@@ -485,6 +488,7 @@ proptest! {
             if let Ok(count) = first_flush {
                 prop_assert_eq!(count, expected_ok);
             }
+            let expected_remaining_len = expected_remaining.len();
             prop_assert_eq!(tiers.pending(), expected_remaining);
 
             // Recover failing keys and flush the remainder.
@@ -492,7 +496,7 @@ proptest! {
             let second_flush = tiers.flush().await;
             prop_assert!(second_flush.is_ok());
             if let Ok(count) = second_flush {
-                prop_assert_eq!(count, expected_remaining.len());
+                prop_assert_eq!(count, expected_remaining_len);
             }
             prop_assert!(tiers.pending().is_empty());
             prop_assert_eq!(tiers.stats().uploaded, total_u64);
