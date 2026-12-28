@@ -79,3 +79,4 @@ Living document · Status: shipped (2026-10-20) · Register entry T3 · Tracking
 - Cron: `turso-cloudflare-idea-engine` (under the lab-cluster goal).
 - Tracking epic: developing-today/code#8805.
 - Tracking in the register: NEVER-ISSUED (no GitHub issue).
+- Schedule registry: [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) (Surface 1 — Muse cron, `turso-cloudflare-idea-engine`, `interval@4h`, 6×/day, enabled).

@@ -12,7 +12,7 @@ The recorded score is 500 for a solve plus 25 for every trade under twice the pa
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "mirror-market"`, `version = "0.2.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/mirror-market` (`mode = "adapter"`):
+`app.toml` declares `id = "mirror-market"`, `version = "0.2.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/mirror-market` (`mode = "adapter"`):
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/mirror-market-web.wasm`), `roc-stdio` (`stdio/main.roc`, where sending `records` prints the JSON `records` output), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`)
@@ -38,4 +38,4 @@ All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
 - **Server / multi-surface host (`program/main.roc` -> `Game.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `Game.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
 - **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the `roc-stdio` interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
-- **Host subscriptions & capability requests**: `game/Game.roc` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **Host subscriptions & capability requests**: `game/Game.roc:373-374` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).

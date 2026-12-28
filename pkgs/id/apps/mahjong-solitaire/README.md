@@ -119,6 +119,6 @@ game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:856`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/mahjong-solitaire-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Game.stdio_program`.
+- **Core entrypoint & purity:** [`game/Game.roc`](game/Game.roc) exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:856`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` ([`roc-world`](../../examples/roc-world/ABI.md)) and `web/main.roc` ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/mahjong-solitaire-web.wasm`) bind `Game.program`; `stdio/main.roc` ([`roc-stdio`](../../examples/roc-stdio/README.md)) binds `Game.stdio_program`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/mahjong-solitaire"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `text` surface (`line_mode = true`).

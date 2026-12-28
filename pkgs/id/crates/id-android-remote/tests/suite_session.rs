@@ -33,7 +33,7 @@ use iroh::{Endpoint, EndpointAddr, TransportAddr};
 use iroh_blobs::store::mem::MemStore;
 use serde_json::Value;
 
-const TIC_TAC_TOE: &[u8] = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
+const TIC_TAC_TOE: &[u8] = include_bytes!("../../../tests/fixtures/tic-tac-toe-v1.wasm");
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 fn manifest_dir() -> PathBuf {

@@ -220,3 +220,13 @@ reaction/feedstock points removed, reachable-state snapshot validation
 (legacy 8/9-field SF1 preserved), always-on GOAL/DANGER/GRADE lines, seed
 shapes the layout and advances on New Game+, reset/next/mode preserve
 blueprints, tool, brush and cursor.
+## Host ABI & Platform Contracts
+
+- **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Platform bindings:**
+  - `program/main.roc` binds `Game.program` (`game/Game.roc:153`) to `../../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` (`game/Game.roc:153`) to `../../../examples/roc-web-wasm/platform.roc` (`wasm_bundle = "web/sand-factory-web.wasm"`).
+  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:2327-2328`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (graph blueprint metadata is emitted passively via `records`; 69 inline `expect` checks in `game/Game.roc`).
