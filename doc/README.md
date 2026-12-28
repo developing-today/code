@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [A private native host for graph.get (#32432)](2026-12-28T14-41-39Z_design_native_graph_dispatch/2026-12-28T14-41-39Z_design_native_graph_dispatch.md)
 - [Merging divergent graph document edits (#32509)](2026-12-27T22-06-37Z_feature_graph_transform_merge/2026-12-27T22-06-37Z_feature_graph_transform_merge.md)
 - [A signed session close for a private graph document (#32508)](2026-12-27T21-52-00Z_design_graph_session_close/2026-12-27T21-52-00Z_design_graph_session_close.md)
 - [Verified document ancestry for merge review (#32509)](2026-12-27T22-13-08Z_feature_graph_document_ancestry/2026-12-27T22-13-08Z_feature_graph_document_ancestry.md)
