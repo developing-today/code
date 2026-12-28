@@ -5,6 +5,7 @@ import test from "node:test";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { Worker } from "node:worker_threads";
 import { descriptor, digest, unpack } from "../graph/pack.mjs";
+import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { admitRocBuild, buildStatement, prepareRocBuild } from "../src/roc-build.mjs";
 import { compilerInputs, fixtureArchive, installRebuild, receipt } from "./roc-supervisor-reproduction.mjs";
@@ -353,4 +354,57 @@ test("oracle: independent receipts must reproduce every compiler input without s
     edit(changed);
     assert.notEqual(compilerInputs(changed), sender.item.inputs);
   }
+});
+
+test("oracle: the private builder opens only a verified cache hit and signs a new admission", async () => {
+  const { source, service, files, privileged, cache, visits, lookups, attest, admission } = await fixture();
+  const first = await admitRocBuild(source, service, await attest());
+  const next = await pair();
+  const runner = { get compiler() { assert.fail("a cache hit must not touch the compiler"); } };
+  const build = change => buildOrReuseAuthorized(source, { ...service, admissionKey: next.privateKey, ...change }, runner);
+  visits.length = lookups.length = 0;
+  const { packet, cacheHit, candidate } = await build();
+  assert.equal(cacheHit, true);
+  assert.equal(candidate, undefined);
+  assert.equal(lookups.length, 1);
+  assert.deepEqual(new Set(visits), new Set(files.keys()));
+  assert.equal(packet.artifact, first.artifact);
+  assert.equal(packet.build, first.build);
+  assert.deepEqual(packet.bytes, first.bytes);
+  const verify = key => crypto.subtle.verify("Ed25519", key, packet.signature, encode(packet.record));
+  assert.equal(await verify(next.publicKey), true);
+  assert.equal(await verify(admission.publicKey), false);
+  files.get(privileged).allowed = false;
+  await assert.rejects(build(), /dependency-denied/);
+  assert.equal(lookups.length, 1);
+  files.get(privileged).allowed = true;
+  await assert.rejects(build({ status: () => "revoked" }), /build-inactive/);
+  const packed = cache.values().next().value;
+  packed[packed.length - 1] ^= 1;
+  await assert.rejects(build(), /damaged content/);
+  assert.equal(cache.size, 1);
+});
+
+test("oracle: only an actual authorized miss can reach the isolated runner", async () => {
+  const { source, service, files, dep, cache, lookups } = await fixture();
+  let starts = 0;
+  const runner = { get compiler() { ++starts; throw Error("attempted-compiler"); } };
+  const read = get => buildOrReuseAuthorized(source, { ...service, archive: { get } }, runner);
+  await assert.rejects(read(() => { throw Error("isolated-build-required"); }), /isolated-build-required/);
+  for (const invalid of [false, 0, "", {}, { size: -1 }])
+    await assert.rejects(read(() => invalid), /build-archive/);
+  await assert.rejects(read(() => {
+    files.get(dep).evidence = digest(encode("new authorization after lookup"));
+    return null;
+  }), /dependency-denied/);
+  assert.equal(starts, 0);
+  await assert.rejects(buildOrReuseAuthorized(source, service), /builder-configuration/);
+  await assert.rejects(buildOrReuseAuthorized(source, service, runner), /attempted-compiler/);
+  await assert.rejects(buildOrReuseAuthorized(source, { ...service, scope: digest(encode("different")) }, runner),
+    /attempted-compiler/);
+  assert.equal(starts, 2);
+  assert.equal(lookups.length, 3);
+  assert.equal(lookups[0], lookups[1]);
+  assert.notEqual(lookups[1], lookups[2]);
+  assert.equal(cache.size, 0);
 });
