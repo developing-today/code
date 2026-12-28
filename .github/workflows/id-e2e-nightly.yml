@@ -11,7 +11,7 @@
 # non-aggregate checks in pkgs/id/flake.nix without the 5-6+ hour serial
 # `nix flake check` bottleneck.
 #
-# A `warmup` job builds `pkgs/id#packages.x86_64-linux.id-web` once into
+# A `warmup` job builds `pkgs/id#packages.x86_64-linux.id-web-unchecked` once into
 # magic-nix-cache before the NixOS VM matrix fans out, avoiding a 5x
 # cold-cache thundering herd. The matrix runs on bare `ubuntu-24.04` VMs
 # (not containers) because NixOS VM tests require /dev/kvm, a 16G swapfile,
@@ -78,14 +78,14 @@ jobs:
           echo "Selected checks: $checks"
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
 
-  # Build shared id-web-unchecked package once into magic-nix-cache before the VM
-  # matrix fans out so the 5 nixos-* checks do not race cold on the same
-  # derivation. Best-effort (continue-on-error) so a transient failure here
-  # never suppresses per-check verdicts in the matrix below.
+  # Verify the Cargo workspace manifest once before the heavy matrix fans out
+  # (hard failure: a broken manifest aborts before 7 VMs start) and, when any
+  # nixos-* check is selected, build shared id-web-unchecked once into
+  # magic-nix-cache (best-effort via continue-on-error so transient cache or
+  # warmup failures never suppress per-check verdicts in the matrix below).
   warmup:
-    name: "warmup: pre-populate magic-nix-cache (id-web-unchecked)"
+    name: "warmup: verify Cargo manifest & pre-populate magic-nix-cache (id-web-unchecked)"
     needs: select-checks
-    if: contains(needs.select-checks.outputs.checks, 'nixos-')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -102,20 +102,42 @@ jobs:
             max-jobs = 1
             cores = 0
 
+      - name: Verify Cargo workspace manifest before full compilation
+        run: |
+          set -euo pipefail
+          cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
+          printf '%s\n' "$cargo_json"
+          printf '%s\n' "$cargo_json" | python3 -c '
+          import json
+          import sys
+
+          expected = {"success": "true"}
+          # nix develop runs pkgs/id shellHook before the command, so its
+          # welcome banner precedes cargo verify-project JSON on stdout.
+          lines = [line for line in sys.stdin.read().splitlines() if line.startswith("{")]
+          if not lines:
+              raise SystemExit("cargo verify-project produced no JSON object")
+          actual = json.loads(lines[-1])
+          if actual != expected:
+              raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
+          '
+
       - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        if: contains(needs.select-checks.outputs.checks, 'nixos-')
         continue-on-error: true
         with:
           use-flakehub: false
           use-gha-cache: true
 
       - name: Warm shared id-web-unchecked derivation into magic-nix-cache
+        if: contains(needs.select-checks.outputs.checks, 'nixos-')
         continue-on-error: true
         run: nix build "./pkgs/id#packages.x86_64-linux.id-web-unchecked" --no-link -L
 
   check:
     name: "heavy: ${{ matrix.check }}"
     needs: [select-checks, warmup]
-    if: "!cancelled() && needs.select-checks.result == 'success'"
+    if: "!cancelled() && needs.select-checks.result == 'success' && needs.warmup.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -210,26 +232,6 @@ jobs:
       # only_checks set, each named check runs on its own under a
       # per-check GNU timeout budget and the step ends with a summary
       # naming every failed check.
-      - name: Verify Cargo workspace manifest before full compilation
-        run: |
-          set -euo pipefail
-          cargo_json="$(nix develop ./pkgs/id --command cargo verify-project --frozen --manifest-path pkgs/id/Cargo.toml)"
-          printf '%s\n' "$cargo_json"
-          printf '%s\n' "$cargo_json" | python3 -c '
-          import json
-          import sys
-
-          expected = {"success": "true"}
-          # nix develop runs pkgs/id shellHook before the command, so its
-          # welcome banner precedes cargo verify-project JSON on stdout.
-          lines = [line for line in sys.stdin.read().splitlines() if line.startswith("{")]
-          if not lines:
-              raise SystemExit("cargo verify-project produced no JSON object")
-          actual = json.loads(lines[-1])
-          if actual != expected:
-              raise SystemExit(f"expected cargo verify-project JSON {expected!r}, got {actual!r}")
-          '
-
       - name: Run heavy check ${{ matrix.check }} (watchdog, log capture)
         timeout-minutes: 135
         env:
