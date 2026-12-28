@@ -202,15 +202,14 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       state.turns++;
     }
     state.through = through;
-    if (!catching) {
-      if (action === "wake") {
-        // Coalesce missed intervals. Never deliver a backlog of effects.
-        state.lastWake = at;
-        state.due = at + m.schedule.intervalMs;
-      } else {
-        if (action === "join" && !online) state.clients.push(who);
-        if (actor.kind === "app") state.lastActive = at;
-      }
+    if (action === "wake") {
+      // Every committed wake consumes this interval, including a pure
+      // catch-up chunk. Never let duplicate delivery accelerate a schedule.
+      state.lastWake = at;
+      state.due = at + m.schedule.intervalMs;
+    } else if (!catching) {
+      if (action === "join" && !online) state.clients.push(who);
+      if (actor.kind === "app") state.lastActive = at;
     }
     const operation = catching ? "catch-up" : action;
     const result = storage.transactionSync(() => {
