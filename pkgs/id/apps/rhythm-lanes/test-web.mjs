@@ -78,7 +78,11 @@ function checkResult(m, r, where) {
   assert.equal(r.remaining, m.marks.filter(k => k === 0).length, where);
   assert.equal(r.app_result.outcome, outcome, where);
   assert.equal(r.app_result.score, m.score, where);
-  if (!over(m)) return;
+  if (!over(m)) {
+    const tempo = [50, 42, 35][section(m.t)];
+    assert.deepEqual(app.wants().subscribe, ["time.tick:" + tempo], where);
+    return;
+  }
 
   const result = `Finished: grade ${grade}, ${pct}% accuracy`;
   const expected = cleared(m)
@@ -90,11 +94,20 @@ function checkResult(m, r, where) {
   assert.deepEqual(app.wants().subscribe, [], where);
 }
 
-// A restore keeps the play state, not the last judgement or command outcome.
-const settled = (r) => {
-  const { last, outcome, ...rest } = r;
-  return rest;
-};
+// The browser checkpoint includes both the last judgement and the
+// command outcome. Restoring must reproduce the entire public state.
+function checkCheckpoint(where) {
+  const snap = app.snapshot();
+  const records = app.records();
+  const view = app.view();
+  const wants = app.wants();
+  app.reset(5n);
+  app.restore(snap);
+  assert.equal(app.snapshot(), snap, where);
+  assert.deepEqual(app.records(), records, where);
+  assert.equal(app.view(), view, where);
+  assert.deepEqual(app.wants(), wants, where);
+}
 const keys = ["d", "f", "j", "k"];
 let checked = 0;
 for (const seed of [0, 1, 42, 9001]) {
@@ -128,13 +141,7 @@ for (const seed of [0, 1, 42, 9001]) {
       assert.equal(r.groove, groove(m), where);
       assert.deepEqual([r.perfect, r.good, r.miss], [1, 2, 3].map(k => m.marks.filter(x => x === k).length), where);
       checkResult(m, r, where);
-      if (m.t === 150) {
-        const snap = app.snapshot();
-        const before = settled(app.records());
-        app.reset(5n);
-        app.restore(snap);
-        assert.deepEqual(settled(app.records()), before, where);
-      }
+      if (m.t === 150) checkCheckpoint(where);
       checked++;
     }
   }
@@ -167,6 +174,7 @@ for (const [grade, fraction] of [
   assert.equal(r.groove, 100, where);
   assert.deepEqual([r.perfect, r.good, r.miss], [perfect, m.notes.length - perfect, 0], where);
   checkResult(m, r, where);
+  checkCheckpoint(where);
 }
 
 // Ten perfect hits followed by five to nine misses leave C accuracy
@@ -182,6 +190,25 @@ for (const [grade, fraction] of [
   assert.equal(r.groove, 0);
   assert.equal(r.outcome, "failed");
   checkResult(m, r, "groove depleted with passing accuracy");
+  checkCheckpoint("groove depleted");
+}
+
+// A live chart cannot claim a terminal outcome through a marker.
+{
+  app.reset(0n);
+  const fresh = app.snapshot();
+  const m = init(0);
+  playChart(m, 1, 1);
+  assert.equal(app.records().last, "perfect");
+  app.update(1, "hint");
+  assert.equal(app.records().outcome, "hint");
+  assert.equal(app.records().score, 275);
+  checkCheckpoint("paid hint after a perfect hit");
+  const paid = app.snapshot();
+  const forged = paid.replace("\n#outcome hint\n", "\n#outcome won\n");
+  assert.notEqual(forged, paid);
+  app.restore(forged);
+  assert.equal(app.snapshot(), fresh, "reject a premature win");
 }
 
 console.log("Verified", checked, "ticks of random tap scripts against the JavaScript model");
