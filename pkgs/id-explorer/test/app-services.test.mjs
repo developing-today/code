@@ -47,6 +47,36 @@ test("v1 eligibility requires matching guest, result and host flags",()=>{
   assert.equal(eligibleRun(null,false),false);
 });
 
+test("Asteroids oracle: only an unassisted normal-tier loss qualifies, including a zero score", () => {
+  const loss = {
+    phase:"lost", ticks:556, score:70, lives:0, wave:1, goal_wave:5, run_schema:"id.run/v1",
+    paused:false, next_tick_assisted:false, tier:0, hints:0, steps:0, debt:0,
+    app_result:{app_id:"asteroids", players:["pilot"], result_kind:"score", outcome:"game_over",
+      score:70, leaderboard_eligible:true},
+  };
+  const score = record => soloPoints("asteroids",record);
+  assert.equal(score(loss),70);
+  assert.equal(score({...loss,score:0,app_result:{...loss.app_result,score:0}}),0);
+  for (const field of Object.keys(loss)) {
+    const partial = {...loss};
+    delete partial[field];
+    assert.equal(score(partial),null,field);
+  }
+  for (const patch of [{run_schema:"id.run/v2"},{tier:-1},{tier:1},{debt:5},{steps:1},{hints:1},
+      {lives:1},{paused:true},{next_tick_assisted:true},{ticks:0},{wave:6},{goal_wave:6},{phase:"won"},
+      {ranked:false},{adjusted:true},{offline:true},{cohort:"other"},{settings_rev:1}])
+    assert.equal(score({...loss,...patch}),null,JSON.stringify(patch));
+  for (const patch of [{app_id:"other"},{score:60},{outcome:"won"},{result_kind:"match"},{players:["peer"]},
+      {leaderboard_eligible:false},{leaderboard_eligible:undefined},{excluded_reason:"practice"},{cohort:"other"}])
+    assert.equal(score({...loss,app_result:{...loss.app_result,...patch}}),null,JSON.stringify(patch));
+  assert.equal(score({...loss,score:71,app_result:{...loss.app_result,score:71}}),null);
+  const partial = structuredClone(loss);
+  delete partial.run_schema;
+  delete partial.next_tick_assisted;
+  delete partial.app_result.leaderboard_eligible;
+  assert.equal(score(partial),null);
+});
+
 test("online services require host opt-in, an active session and no transport overrides",async()=>{
   let calls=0;
   const request=()=>{ calls++; };
