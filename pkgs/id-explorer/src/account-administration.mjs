@@ -4,7 +4,8 @@ import { OverridePolicies } from "./namespace-override-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { activeAccount, catalogRoot } from "./namespace-state.mjs";
-import { graphRecord } from "./namespace-registry.mjs";
+import { graphRecord, stableId } from "./namespace-registry.mjs";
+import { validPersonID } from "./linked-ids.mjs";
 
 function check(ok) {
   if (!ok) throw Error("administration-refused");
@@ -44,6 +45,13 @@ export class AccountAdministration {
     sql("CREATE INDEX IF NOT EXISTS release_curations ON account_curations(release,seq)");
     for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_curations_${op}
       BEFORE ${op} ON account_curations BEGIN SELECT RAISE(ABORT,'immutable curation'); END`);
+    sql(`CREATE TABLE IF NOT EXISTS account_login_decisions(
+      seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
+      blocked INTEGER NOT NULL, expires INTEGER, actor TEXT NOT NULL, nonce TEXT NOT NULL,
+      signed TEXT NOT NULL, UNIQUE(actor,nonce))`);
+    sql("CREATE INDEX IF NOT EXISTS login_subject ON account_login_decisions(kind,subject,seq)");
+    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_login_decisions_${op}
+      BEFORE ${op} ON account_login_decisions BEGIN SELECT RAISE(ABORT,'immutable login decision'); END`);
     for (const { context, pin } of trust.policies) {
       check(!this.#policies.has(context));
       this.#policies.set(context, new OverridePolicies(this.#authority, pin));
@@ -107,6 +115,52 @@ export class AccountAdministration {
     };
   }
 
+  #current(kind, id) {
+    const last = this.#authority.sql(`SELECT id,blocked,expires FROM account_login_decisions
+      WHERE kind=? AND subject=? ORDER BY seq DESC LIMIT 1`, kind, id)[0];
+    const blocked = !!last?.blocked && (last.expires === null || last.expires > Date.now());
+    return { prior: last?.id ?? null, blocked, until: blocked ? last.expires : null };
+  }
+
+  // The host maps the verified connection to an opaque, stable identifier.
+  // Never take a source ID from the submitted body, query or proxy headers.
+  // Account identity becomes available only after successful verification.
+  loginAllowed(source, actor = null) {
+    if (typeof source !== "string" || !stableId.test(source) || this.#current("ip", source).blocked) return false;
+    return actor === null || (validPersonID(actor) && !this.#current("user", actor).blocked);
+  }
+
+  #subjects(session) {
+    if (!canReadNamespace("private", this.#trust.ceiling(session.id))) return [];
+    const network = this.#access(session, "network");
+    const accounts = this.#access(session, "accounts");
+    if (!network && !accounts) return [];
+    const result = [];
+    for (const { kind, id, label } of this.#trust.loginSubjects?.(session.id) ?? []) {
+      if (typeof label !== "string" || typeof id !== "string") continue;
+      if (kind === "ip" && network && stableId.test(id) ||
+          kind === "user" && accounts && validPersonID(id) && id !== session.id &&
+          activeAccount(this.#authority.sql, id)) {
+        result.push({ kind, id, label, ...this.#current(kind, id) });
+      }
+    }
+    return result;
+  }
+
+  #applyAccess(session, signed, receipt) {
+    const { actor, nonce, data } = signed.event;
+    const { id, kind, prior, blocked, until } = data;
+    check(Object.keys(data).join() === "blocked,id,kind,prior,reason,until");
+    const current = this.#subjects(session).find(row => row.id === id && row.kind === kind);
+    check(current && current.prior === prior && typeof blocked === "boolean" &&
+      blocked !== current.blocked && (until === null ||
+      (blocked && kind === "ip" && Number.isSafeInteger(until) && until <= 8640000000000000 && until > Date.now())));
+    this.#authority.sql(`INSERT INTO account_login_decisions
+      (id,kind,subject,blocked,expires,actor,nonce,signed) VALUES(?,?,?,?,?,?,?,?)`,
+      receipt, kind, id, Number(blocked), until, actor, nonce, JSON.stringify(signed));
+    return { id: receipt };
+  }
+
   async #overview(session) {
     const contexts = this.#contexts(session);
     const prepared = await Promise.all(contexts.map(({ context }) => this.#prepare(context)));
@@ -114,8 +168,9 @@ export class AccountAdministration {
       check(same(contexts, this.#contexts(session)));
       const policies = contexts.map(({ context, pin }, i) => ({ context, admin: pin, ...prepared[i]() }));
       const releases = this.#releases(session);
-      check(policies.length || this.#access(session, "catalog"));
-      return { releases, policies };
+      const subjects = this.#subjects(session);
+      check(policies.length || subjects.length || this.#access(session, "catalog"));
+      return { releases, policies, ...(subjects.length ? { subjects } : {}) };
     });
   }
 
@@ -137,29 +192,33 @@ export class AccountAdministration {
     return { id: await store.commit(signed) };
   }
 
-  async #curate(session, signed) {
+  async #change(session, signed, op) {
     const { event } = signed, { data, actor, nonce } = event;
-    check(event.operation === "curate-release" && actor === session.id &&
-      Object.keys(data).join() === "expected,field,id,kind,reason,value");
+    const admission = op === "admission";
     const { id, field, value, reason, expected, kind } = data;
-    check(typeof id === "string" && id.length <= 256 && ["featured", "hidden"].includes(field) &&
-      typeof value === "boolean" && typeof reason === "string" && reason.trim() && reason.length <= 512 &&
+    const area = admission ? (kind === "ip" ? "network" : "accounts") : "catalog";
+    check(event.operation === (admission ? "set-login-access" : "curate-release") && actor === session.id);
+    check(typeof id === "string" && id.length <= 256 &&
+      typeof reason === "string" && reason.trim() && reason.length <= 512 &&
       !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(reason));
-    check(this.#access(session, "catalog"));
+    check(this.#access(session, area));
     const pin = this.#trust.key(actor);
     check(await verifyControl(await key(pin), signed));
     const { sql, atomic } = this.#authority;
     return atomic(() => {
-      const [row] = this.#releases(session, id);
-      check(row && row.expected === expected && row.kind === kind && row[field] !== value &&
-        pin === this.#trust.key(actor) && event.at <= Date.now());
+      check(this.#access(session, area) && pin === this.#trust.key(actor) && event.at <= Date.now());
       const primary = sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0];
       check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era);
-      const receipt = graphRecord({ schema: "id.curation/v1", signed }).id;
+      const receipt = graphRecord({ schema: admission ? "id.login-access/v1" : "id.curation/v1", signed }).id;
+      if (admission) return this.#applyAccess(session, signed, receipt);
+      check(Object.keys(data).join() === "expected,field,id,kind,reason,value" &&
+        ["featured", "hidden"].includes(field) && typeof value === "boolean");
+      const [row] = this.#releases(session, id);
+      check(row && row.expected === expected && row.kind === kind && row[field] !== value);
       sql("INSERT INTO account_curations(id,release,actor,nonce,signed) VALUES(?,?,?,?,?)",
         receipt, id, actor, nonce, JSON.stringify(signed));
-      const op = field === "featured" ? "feature" : "hide";
-      this.#catalog.write({ id: actor, admin: true }, { op, id, [field]: value });
+      const action = field === "featured" ? "feature" : "hide";
+      this.#catalog.write({ id: actor, admin: true }, { op: action, id, [field]: value });
       return { id: receipt };
     });
   }
@@ -175,7 +234,7 @@ export class AccountAdministration {
     check(session && command.owner === session.id);
     if (command.op === "overview") return this.#overview(session);
     if (command.op === "policy") return this.#setPolicy(session, command.signed);
-    check(command.op === "curate");
-    return this.#curate(session, snapshotControl(command.signed));
+    check(["curate", "admission"].includes(command.op));
+    return this.#change(session, snapshotControl(command.signed), command.op);
   }
 }

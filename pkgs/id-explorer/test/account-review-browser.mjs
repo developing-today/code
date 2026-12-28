@@ -49,7 +49,7 @@ const assertFits = async page => assert.equal(await page.evaluate(() =>
   [...document.querySelectorAll("button")].every(button => !button.offsetHeight || button.offsetHeight >= 44)), true);
 
 test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 90000 }, async t => {
-  const { a, b, operator, send, form, login } = await fixture(t);
+  const { a, b, operator, send, form, login, signInFrom } = await fixture(t);
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: app },
     bundle: true, write: false, format: "esm", platform: "browser",
@@ -436,6 +436,44 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(id, "Back to inbox").tap();
     await id.getByRole("heading", { name: "Inbox" }).waitFor();
     await Promise.all([pm.close(), id.close(), reader.close()]);
+  });
+  await t.test("private IP timeouts and user sign-in blocks share PM and ID state", async () => {
+    await send(operator, "admin:access", {});
+    await send(a, "admin:person");
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    await button(pm, "Administration").click();
+    await pm.getByLabel("Access reason").fill("Reviewed connection");
+    await button(pm, "Sign block").click();
+    await status(pm, "Choose how long");
+    await pm.getByRole("combobox", { name: "Block duration", exact: true }).selectOption("minutes");
+    await pm.getByLabel("Timeout in minutes").fill("15");
+    await button(pm, "Sign block").click();
+    await status(pm, "Sign-in blocked.");
+    assert.equal((await signInFrom("one", a)).status, 403);
+    assert.equal((await signInFrom("two", a)).status, 200);
+
+    await button(id, "Administration").tap();
+    await id.getByText(/Blocked until /).waitFor();
+    await id.getByLabel("Access reason").fill("Connection cleared");
+    await button(id, "Sign restoration").tap();
+    await status(id, "Sign-in restored.");
+    assert.equal((await signInFrom("one", a)).status, 200);
+    await id.getByRole("combobox", { name: "Sign-in subject", exact: true }).selectOption(a.actor);
+    assert.equal(await id.getByLabel("Block duration").count(), 0);
+    await id.getByLabel("Access reason").fill("Account review");
+    await button(id, "Sign block").tap();
+    await status(id, "Sign-in blocked.");
+    assert.equal((await signInFrom("two", a)).status, 403);
+    await assertFits(id);
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    await pm.getByRole("combobox", { name: "Sign-in subject", exact: true }).selectOption(a.actor);
+    await pm.getByLabel("Access reason").fill("Review complete");
+    await button(pm, "Sign restoration").click();
+    await status(pm, "Sign-in restored.");
+    assert.equal((await signInFrom("two", a)).status, 200);
+    await Promise.all([pm.close(), id.close()]);
   });
   assert.deepEqual(errors, []);
 });
