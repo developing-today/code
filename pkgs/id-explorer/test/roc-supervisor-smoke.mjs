@@ -12,6 +12,7 @@ import { checklistPublication, replayRebuild } from "./roc-supervisor-release.mj
 import { archiveFixture } from "./roc-archive-fixture.mjs";
 import { previewRocEntry, submitRocEntry, reopenSubmittedRoc } from "../scripts/roc-submission.mjs";
 import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
+import { verifyChecklistBackend } from "./backend/checklist.mjs";
 
 const [compiler, mode, file, pin] = process.argv.slice(2);
 const previewing = mode === "--preview";
@@ -174,6 +175,7 @@ async function compileAndReplay() {
     console.log("Durable private archive after SQLite reopen", bytes.length, "uploads", rate.uploads);
   }
   assert.equal(cache.size, 1);
+  if (mode === undefined) await verifyChecklistBackend({ source, service, hit, authority: admission.publicKey });
   if (mode === "--first") assert.equal(typeof reused.publishFirst, "function");
   else assert.equal(reused.publishFirst, undefined);
   const { demo, manifest } = await publication.verify({ source, hit, proof, publishFirst: reused.publishFirst, archive: cache.values().next().value,

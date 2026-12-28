@@ -21,6 +21,7 @@ test("signed Roc provenance admits a private backend and the actual sandbox adva
   assert.equal(manifest.artifact, form.artifact);
   world.install(row.version, null);
   await world.turn("join");
+  await assert.rejects(world.turn("view"));
   await world.turn("call", request(1));
   const checkpoint = world.inspect().checkpoint;
   assert.match(checkpoint, /^IDW1:/);
