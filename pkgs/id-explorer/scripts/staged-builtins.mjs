@@ -44,7 +44,7 @@ export function stagedPlayer(directory, entries) {
 // Private release host. The approved catalog digest, revision and per-app
 // records must come from the independent release authority. Local files
 // cannot assert that a job passed or that an app is eligible to run.
-export async function stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal }) {
+export async function stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal, expectedIds }) {
   const check = ok => { if (!ok) throw Error("builtin-catalog"); };
   check(typeof revision === "string" && /^[a-f0-9]{40}$/.test(revision) &&
     typeof catalogSha256 === "string" && /^[a-f0-9]{64}$/.test(catalogSha256));
@@ -74,6 +74,11 @@ export async function stageCatalog(directory, { revision, catalogSha256, authori
     entries.push(Object.freeze({ id, version, wasmSha256, service }));
   }
   check(entries.length > 0);
+  if (expectedIds !== undefined) {
+    const expected = new Set(expectedIds);
+    check(expected.size === expectedIds.length && expected.size === entries.length &&
+      entries.every(entry => expected.has(entry.id)));
+  }
   const promote = stagedPlayer(directory, entries);
   const targets = new Set(), plans = [];
   // Check all modules before the first append. Retain the approval
