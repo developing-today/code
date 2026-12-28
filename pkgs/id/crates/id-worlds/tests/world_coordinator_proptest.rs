@@ -17,12 +17,19 @@ use proptest::prelude::*;
 /// Build a `WorldRecord` carrying `jurisdiction` through the public
 /// catalog seam (`HostFile::bind_jurisdiction`), as current production
 /// requires for `Coordinator::new_for_world`.
-fn world_with_jurisdiction(jurisdiction: &str) -> WorldRecord {
+fn world_with_jurisdiction(jurisdiction: &str) -> Result<WorldRecord, TestCaseError> {
     let mut host = HostFile::empty(Path::new("/srv/id-worlds"));
     host.worlds
         .insert("arena".to_owned(), WorldRecord::default());
-    host.bind_jurisdiction("arena", jurisdiction).unwrap();
-    host.worlds.remove("arena").unwrap()
+    host.bind_jurisdiction("arena", jurisdiction)
+        .map_err(|err| {
+            TestCaseError::fail(format!(
+                "bind_jurisdiction failed for {jurisdiction}: {err}"
+            ))
+        })?;
+    host.worlds
+        .remove("arena")
+        .ok_or_else(|| TestCaseError::fail("arena world missing after bind_jurisdiction"))
 }
 
 fn arb_id() -> impl Strategy<Value = String> {
@@ -319,7 +326,7 @@ proptest! {
         prop_assume!(world_jurisdiction != other_jurisdiction);
         prop_assume!(source_region != target_region);
 
-        let world = world_with_jurisdiction(&world_jurisdiction);
+        let world = world_with_jurisdiction(&world_jurisdiction)?;
         let Ok(mut coord) = Coordinator::new_for_world(&world, &world_jurisdiction, 1) else {
             return Err(TestCaseError::fail("new_for_world failed"));
         };
