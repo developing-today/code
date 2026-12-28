@@ -55,6 +55,13 @@ export class TakedownPolicy {
     return { resolution, withheld, eligible: !blocked, takedowns: distinct(marks) };
   }
 
+  // Call inside the publishing transaction with the complete authorized
+  // closure. A single withdrawn dependency disqualifies the release.
+  canPublish(closure, admit) {
+    check(Array.isArray(closure) && closure.length > 0 && typeof admit === "function");
+    return closure.every(row => admit(row) === true && this.inspect(row).eligible);
+  }
+
   // rankNamespaces retains authority for visibility, ranking and ordering.
   // Apply this gate before accessing any candidate's scoring signals.
   rank(input, candidates, options) {
@@ -88,9 +95,9 @@ export class TakedownPolicy {
   // The trusted host supplies immutable identifiers for a resolved name.
   batch(body, options) {
     return serveBatch(body, { ...options, authorize: async (row, signal) => {
-      if (await options.authorize(row, signal) !== true) return false;
+      if (await options.authorize(structuredClone(row), signal) !== true) return false;
       if (row.status !== "ok") return true;
-      const { binding, nameId, namespace } = row.args.ref ? {} : options.identify(row);
+      const { binding, nameId, namespace } = row.args.ref ? {} : options.identify(structuredClone(row));
       if (!row.args.ref && ![binding, nameId, namespace].every(graph)) return false;
       return this.inspect({ target: row.object, hash: row.hash, binding, nameId, namespace }).eligible;
     } });

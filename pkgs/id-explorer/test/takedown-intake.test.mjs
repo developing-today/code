@@ -118,6 +118,8 @@ async function fixture(t) {
             else if (op === "history") return Response.json(await this.intake.decisions(request, value.id, value.page));
             else if (op === "pervasive") this.pervasive = value;
             else if (op === "inspect") return Response.json(this.policy.inspect(value));
+            else if (op === "publishable")
+              return Response.json(this.policy.canPublish(value, row => row.denied !== true));
             else if (op === "rank") {
               const { namespace } = value;
               const row = { ...value, kind: "record", name: "notes", version: "1", created: 1, era: proof(9),
@@ -386,6 +388,9 @@ test("workerd: binding, name and owner namespace restrictions compose independen
   const { a, operator, send } = await fixture(t);
   const { id } = await send(a, "file", await submit(a, note(a, "T3", named(a))));
   const row = { target: object.id, namespace: a.id, binding: proof(6), nameId: proof(8) };
+  const direct = { target: row.target };
+  assert.equal(await send(a, "publishable", [direct, row]), true);
+  assert.equal(await send(a, "publishable", [{ ...row, denied: true }]), false);
   const ranked = await send(a, "rank", row);
   assert.equal(ranked.winner.target, object.id);
   assert.equal(ranked.trace.takedowns.length, 3);
@@ -396,6 +401,8 @@ test("workerd: binding, name and owner namespace restrictions compose independen
     current.push(prior);
     assert.equal((await send(a, "inspect", row)).resolution, action);
     assert.equal((await send(a, "rank", row)).winner, null);
+    assert.equal(await send(a, "publishable", [direct, row]), false);
+    assert.equal(await send(a, "publishable", [direct]), true);
     assert.equal((await send(a, "inspect", { target: row.target })).eligible, true);
     const alternate = { ...row, binding: proof(10), nameId: proof(11) };
     assert.equal((await send(a, "inspect", alternate)).eligible, item !== 2);
@@ -409,6 +416,7 @@ test("workerd: binding, name and owner namespace restrictions compose independen
     assert.equal((await send(a, "inspect", row)).eligible, item === 1);
   }
   assert.deepEqual((await send(a, "rank", row)).trace.takedowns, []);
+  assert.equal(await send(a, "publishable", [direct, row]), true);
   assert.deepEqual(await send(a, "model"), { freezes: 0, count: 1 });
 });
 
@@ -465,5 +473,30 @@ test("workerd: competing operator commands, sealed cases and independent filings
     assert.ok((await send(operator, "decide", signed)).id);
     active.delete(id);
     assert.equal((await send(a, "inspect", lookup)).withheld, active.size !== 0);
+  }
+});
+
+test("workerd: generated scope transitions match the maximum effect of independent filings", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const rows = [];
+  for (const actor of [a, b, a]) {
+    const { id } = await send(actor, "file", await submit(actor, note(actor, "T4")));
+    rows.push({ id, prior: null, state: "annotated" });
+  }
+  let seed = 32530;
+  const draw = n => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) % n;
+  const states = ["clear", "annotated", "suspended"];
+  for (let i = 0; i < 36; i++) {
+    const row = rows[draw(rows.length)];
+    const state = states[(states.indexOf(row.state) + 1 + draw(2)) % states.length];
+    const signed = await decision(operator, row.id, 0, { state, prior: row.prior });
+    const saved = await send(operator, "decide", signed);
+    assert.ok(saved.id);
+    row.state = state;
+    row.prior = saved.id;
+    const actual = await send(a, "inspect", { target: object.id });
+    assert.equal(actual.withheld, rows.some(row => row.state === "suspended"));
+    assert.deepEqual(actual.takedowns.map(mark => mark.state).sort(),
+      [...new Set(rows.map(row => row.state).filter(state => state !== "clear"))].sort());
   }
 });
