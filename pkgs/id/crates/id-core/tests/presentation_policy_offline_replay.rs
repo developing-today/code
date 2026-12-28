@@ -222,12 +222,12 @@ fn validation_rejects_oversized_lists_and_control_chars_in_glyphs_and_cell_kinds
 
 #[test]
 fn policy_json_roundtrip_and_admit_ordering_are_deterministic() {
-    let raw = r#"{
+    let raw = r##"{
         "assets": { "user_uploads": "allow", "max_rung": "rich" },
         "filters": { "allowed": ["tint@1", "fx/*"], "denied": ["fx/strobe@1"], "disguise": "deny" },
         "shaders": { "enabled": true, "formats": ["shadertoy.glsl.fragment/v1"] },
         "fallback": { "world_glyphs": { "tree": "#" } }
-    }"#;
+    }"##;
     let parsed = PresentationPolicy::from_json(raw).unwrap();
     let serialized = serde_json::to_string(&parsed).unwrap();
     let reparsed = PresentationPolicy::from_json(&serialized).unwrap();
