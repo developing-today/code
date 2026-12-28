@@ -5,7 +5,7 @@ import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { stableId } from "./namespace-registry.mjs";
 import { initializeEvents, record } from "./account-notification-events.mjs";
-import { deliverTakedowns, takedownOwnerCard } from "./takedown-counters.mjs";
+import { indexSentTakedowns, takedownOwnerCard } from "./takedown-counters.mjs";
 import { deliverPending, ownerNotice } from "./namespace-owner-notices.mjs";
 import { activeAccount, initializeControl } from "./namespace-state.mjs";
 
@@ -199,7 +199,7 @@ export class AccountNotifications {
         check(Object.keys(command).every(key => ["op", "owner", "before", "limit"].includes(key)));
         if (command.op === "inbox" && command.before == null) {
           deliverPending(sql);
-          deliverTakedowns(sql, this.#trust, actor);
+          indexSentTakedowns(sql, this.#trust, actor);
         }
         return this.#inbox(actor, command);
       }

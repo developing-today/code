@@ -315,6 +315,15 @@ export function mountAccountReview(root, { app, host, signal }) {
     list.append(element("h2", priority ? "Retained deliveries" : "Inbox"),
       element("p", rows.filter(row => !row.read).length + " unread on this page"));
     if (priority) list.append(element("p", "Marking a receipt read leaves it in the queue. Open the record to review it."));
+    // Never turn a read or an expired hold into a delivery. Keep an
+    // outstanding notice visible even if its report was already read.
+    if (!priority && host.administration === true) {
+      let due;
+      try { due = await call("notices", { pending: true, bucket: "due", limit: 1 }); }
+      catch { live(); } // Account admins may have no takedown permission.
+      if (due?.length) list.append(element("p", "An owner notice is due."),
+        button("Review due notices", () => display("outbox")));
+    }
     if (!rows.length) list.append(element("p", priority ? "No priority receipts to show." : "No notifications to show."));
     for (const item of rows) {
       const card = element("article", undefined, item.read ? "seen" : "new");
