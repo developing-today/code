@@ -97,7 +97,7 @@ proptest! {
                 let Ok(route) = res else {
                     return Err(TestCaseError::fail("direct-allowed route should succeed"));
                 };
-                prop_assert_eq!(route, JoinRoute::DirectAllowed { relay: r });
+                prop_assert_eq!(&route, &JoinRoute::DirectAllowed { relay: r });
                 prop_assert!(route.opens_direct());
                 prop_assert_eq!(route.disclosure(), DIRECT_DISCLOSURE);
             }
@@ -105,7 +105,7 @@ proptest! {
                 let Ok(route) = res else {
                     return Err(TestCaseError::fail("relay-only with relay should succeed"));
                 };
-                prop_assert_eq!(route, JoinRoute::RelayOnly { relay: r });
+                prop_assert_eq!(&route, &JoinRoute::RelayOnly { relay: r });
                 prop_assert!(!route.opens_direct());
                 prop_assert_eq!(route.disclosure(), RELAY_REQUIRED_DISCLOSURE);
             }
@@ -154,26 +154,26 @@ proptest! {
         );
 
         let absent = facts_state(&bound, None);
-        prop_assert_eq!(absent, FactsState::Absent);
+        prop_assert_eq!(&absent, &FactsState::Absent);
         prop_assert!(!absent.is_verified());
         prop_assert_eq!(absent.disclosure(), FACTS_ABSENT_DISCLOSURE);
 
         let verified = facts_state(&bound, Some(&record));
-        prop_assert_eq!(verified, FactsState::Verified(record.clone()));
+        prop_assert_eq!(&verified, &FactsState::Verified(record.clone()));
         prop_assert!(verified.is_verified());
         prop_assert_eq!(verified.disclosure(), FACTS_VERIFIED_DISCLOSURE);
 
         let unsolicited = facts_state(&unbound, Some(&record));
-        prop_assert_eq!(unsolicited, FactsState::Mismatched(record));
+        prop_assert_eq!(&unsolicited, &FactsState::Mismatched(record));
         prop_assert!(!unsolicited.is_verified());
         prop_assert_eq!(unsolicited.disclosure(), FACTS_MISMATCH_DISCLOSURE);
 
         let wrong_digest = facts_state(&bound, Some(&other));
-        prop_assert_eq!(wrong_digest, FactsState::Mismatched(other));
+        prop_assert_eq!(&wrong_digest, &FactsState::Mismatched(other));
         prop_assert!(!wrong_digest.is_verified());
 
         let wrong_sig = facts_state(&bound, Some(&bad_sig));
-        prop_assert_eq!(wrong_sig, FactsState::Mismatched(bad_sig));
+        prop_assert_eq!(&wrong_sig, &FactsState::Mismatched(bad_sig));
         prop_assert!(!wrong_sig.is_verified());
     }
 
