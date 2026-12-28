@@ -126,3 +126,30 @@ receives only the checked measurements, outcome and scope. Honor its
 abort signal during delivery. Use a separately authenticated private
 collector and apply its own access checks. Collector failure cannot
 unlock a grant or interrupt the app. No public upload is configured.
+
+### Visible frame timing
+
+The private Checklist host calls `listingMeter.trackFrames()` only around
+an admitted command or touch. The meter records intervals in milliseconds
+between consecutive animation callbacks in the visible page. The resulting
+FPS measures browser scheduling during the action. It cannot establish
+guest rendering throughput. Start and restart prompts, hidden periods
+and idle time between commands contribute no interval. An action shorter
+than two animation callbacks can leave the count at zero.
+
+To retain intervals outside the local dashboard provide a separate
+`publishFrames(tags, batch, signal)` callback to `checklistMetrics`.
+Each batch contains one to 256 numbers without wall times, command text,
+viewer identity or release contents. Keep uploads in the private host,
+respect the signal and derive the destination from its authenticated
+assignment. Inside the existing SQLite actor call
+`collectListingFrames(ctx, options, observedTags, batch)`. It requires
+both listing and write grants and the exact assigned release and cache
+tags. It validates the entire batch before writing. A failed observation
+never changes the execution result.
+
+The Fleet Store check spans several Chromium frames during one private
+command, verifies the same intervals in a fresh actor read and withdraws
+measurement permission while Checklist continues running. The test
+intentionally holds a worker response across frames. Treat these results
+as wiring and counting checks, never a performance benchmark.
