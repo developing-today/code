@@ -190,7 +190,7 @@ proptest! {
             return Ok(());
         };
         let budget_end = started.saturating_add(total_budget_ms);
-        prop_assert_eq!(first.transport, "wss");
+        prop_assert_eq!(&first.transport, "wss");
         prop_assert_eq!(
             first.deadline,
             started.saturating_add(probe_deadline_ms).min(budget_end)
