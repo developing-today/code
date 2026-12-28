@@ -67,7 +67,16 @@ async function check(browser,url,mobile) {
     console.log(key,await report())
   }
   async function controls() {
-    for(const selector of ['#world','#talk','#menu',...(mobile?['#act','#jump','#run','#stick']:['#keys'])]) {
+    const touchControls=['#act','#jump','#stick']
+    if(mobile) {
+      const mode=await page.locator('#controls').getAttribute('data-mode')
+      assert.ok(['hold','toggle','edge'].includes(mode), 'Unknown Run mode')
+      if(mode==='edge') {
+        assert.equal(await page.locator('#run').isHidden(),true,'Edge sprint must not show a redundant Run button')
+        assert.match(await page.locator('#stick').getAttribute('aria-label')??'',/outer rim to run/i)
+      } else touchControls.push('#run')
+    }
+    for(const selector of ['#world','#talk','#menu',...(mobile?touchControls:['#keys'])]) {
       const box=await page.locator(selector).boundingBox()
       assert.ok(box && box.width>0 && box.height>0 && box.x+box.width/2>0 && box.y+box.height/2>0 &&
         box.x+box.width/2<page.viewportSize().width && box.y+box.height/2<page.viewportSize().height,selector+' outside viewport')
