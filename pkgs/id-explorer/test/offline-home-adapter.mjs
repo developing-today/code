@@ -16,7 +16,7 @@ export async function unlock({ signal,decodeBrotli,createWorker }) {
   const authority = await verify(device.authority), issuer = await verify(device.issuer);
   const policy = resolveCachePolicy({ user:{ label:"explicit",settings:{ pin:true,allowStale:true } } });
   const cache = createBootCache({ owner,account,policy,key,objects:browserObjects(),deviceBytes:4<<20,
-    upstream:"catalog",signal,allowPin:()=>true,status:()=>device.status,
+    upstream:"catalog",signal,allowPin:()=>true,status:()=>globalThis.testAuthorityStatus(),
     requireFresh:()=>device.fresh,expectedVersion:()=>policy.version });
   return {
     owner,signal,account,cache,authorized:plan=>account()===owner && plan.id===device.approved,
