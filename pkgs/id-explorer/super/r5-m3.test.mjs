@@ -5,7 +5,9 @@ import test from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {cabinetBack, cabinetURL, cabinetView, fetchCabinetScores, isReplayCapable} from './cabinet.mjs'
 import {createSuperBackHandler} from './main.mjs'
-import {createRunSyncClient, isPoolExcludedId, normalizeRunConsent, readRunConsent} from '../player/replay-viewer.mjs'
+import {createRunSyncClient, isPoolExcludedId, localGraphFields, localReplayBundle, normalizeRunConsent, readRunConsent, resolveGraphRead} from '../player/replay-viewer.mjs'
+import {digest} from '../graph/pack.mjs'
+import * as liveSession from '../../id/examples/roc-web-wasm/web/live-session.mjs'
 import {createAppServices} from '../player/club/app-services.mjs'
 import {mountScorebook} from '../player/club/scores.mjs'
 
@@ -1044,6 +1046,32 @@ test('R5-M3 i3 • createSuperBackHandler swallows throwing closeBtn.click() and
   assert.equal(drawerHandler(), true)
 })
 
+// The VM blocks below omit the player's imports. Use the real run journal
+// for both persistence paths so a missing or stubbed import fails this test.
+function namedGraphRun(runId) {
+  const name = 'u-' + 'a'.repeat(64) + '/art/hat'
+  const ref = digest(new TextEncoder().encode('hat'))
+  let data = null
+  const guest = {
+    reset() { data = null },
+    update() {},
+    sendHostEvent(event) { data = event.value.data },
+    wants: () => ({requests: data === null ? [{id: 'art', cap: 'graph.get', args: {name}}] : []}),
+    snapshot: () => JSON.stringify({data}),
+    records: () => ({data}),
+  }
+  const session = new liveSession.RunSession({
+    runId, appId: 'comet-rally', guest, clock: () => 1000,
+    consent: {privateArchive: true, publicGraph: true},
+  })
+  session.start()
+  const [call] = session.issueEffects(r => r.cap === 'graph.get')
+  const value = {name, ref, version: '1.0', via: 'newest', size: 3, encoding: 'utf8', data: 'hat'}
+  const binding = {target: ref, version: value.version, via: value.via, seq: 37}
+  resolveGraphRead(session, call, value, binding, liveSession)
+  return {session, binding}
+}
+
 test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions and persistLocalRun preserves synced/verified/verifyDone/verifyAttempts', async () => {
   const vm = await import('node:vm')
   const playerSrc = read('../player/player.mjs')
@@ -1091,6 +1119,7 @@ test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions
       },
     }
     const ctx = {
+      localGraphFields,
       runStore,
       runSession: {
         lifecycle,
@@ -1227,6 +1256,18 @@ test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions
     assert.equal(h.stored.synced, false)
     assert.equal(h.stored.verified, false)
   }
+  // 5. Replacing the live session while a write is queued cannot replace
+  // the binding paired with the already captured frames.
+  {
+    const {session, binding} = namedGraphRun('run-live-graph')
+    const h = makeHarness({runId: session.runId})
+    h.ctx.runSession = session
+    const writing = h.ctx.persistLocalRun(false)
+    h.ctx.runSession = namedGraphRun('run-replacement').session
+    await writing
+    assert.deepEqual(h.stored.graphBindings[0].binding, binding)
+    assert.deepEqual(localReplayBundle(h.stored, liveSession), session.exportBundle())
+  }
 })
 
 test('R5-M3 i5 • persistLocalRun skips putRun when getRun rejects on ended runs', async () => {
@@ -1268,6 +1309,7 @@ test('R5-M3 i5 • persistLocalRun skips putRun when getRun rejects on ended run
       },
     }
     const ctx = {
+      localGraphFields,
       runStore,
       runSession: {
         lifecycle,
@@ -1410,6 +1452,7 @@ test('R5-M3 i5 • archiveDetachedSession preserves synced/verified/verifyDone/v
       verifyBackoff.set(runId, {attempts: 2, nextAt: Date.now() + 60_000})
     }
     const ctx = {
+      localGraphFields,
       runStore,
       runSync,
       runSyncPromise: Promise.resolve(),
@@ -1561,6 +1604,22 @@ test('R5-M3 i5 • archiveDetachedSession preserves synced/verified/verifyDone/v
     assert.equal(h.stored.synced, true)
     assert.equal(h.stored.verified, false)
     assert.equal(h.stored.verifyAttempts, 2)
+  }
+  // Case F: sync sees just the guest transcript. The metadata update
+  // following the upload must preserve the detached session's private row.
+  {
+    const {session, binding} = namedGraphRun('run-detached-graph')
+    session.end()
+    const h = makeHarness({runId: session.runId, runAckedSeq: 0, runStartedRemote: false})
+    const sent = []
+    h.ctx.runSync.startRun = async header => { sent.push(structuredClone(header)); return {ok: true} }
+    h.ctx.runSync.flushFrames = async (id, frames) => { sent.push(id, structuredClone(frames)); return {ok: true} }
+    h.ctx.archiveDetachedSession(session, 'save_import')
+    await h.wait()
+    assert.deepEqual(sent, [session.header, session.runId, session.frames])
+    assert.equal(h.stored.synced, true)
+    assert.deepEqual(h.stored.graphBindings[0].binding, binding)
+    assert.deepEqual(localReplayBundle(h.stored, liveSession), session.exportBundle())
   }
 })
 
@@ -1793,6 +1852,7 @@ test('R5-M6 i2 • player.mjs inlineVerify maps status properly, enforces Pool g
       verifyRun: async () => { verifyCalls++; return verifyRes },
     }
     const ctx = {
+      localGraphFields,
       runStore,
       runSync,
       runSyncPromise: Promise.resolve(),
