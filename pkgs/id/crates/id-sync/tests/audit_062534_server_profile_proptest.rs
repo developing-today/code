@@ -109,7 +109,7 @@ proptest! {
                 prop_assert!(matches!(
                     res,
                     Err(ServerProfileError::WindowExhausted { stream_id: s, .. }) if s == stream_id
-                ));
+                ), "expected WindowExhausted for the stream");
                 let grant = (max_window - fc.available_credit()).min(step);
                 if grant > 0 {
                     fc.apply_credit(&BackpressureCredit {
@@ -133,7 +133,7 @@ proptest! {
                 pause: false,
             }),
             Err(ServerProfileError::InvalidBackpressure(_))
-        ));
+        ), "expected InvalidBackpressure for wrong stream");
 
         // Pause blocks sends even when credits exist
         fc.apply_credit(&BackpressureCredit {
@@ -146,7 +146,7 @@ proptest! {
         prop_assert!(matches!(
             fc.try_consume(0),
             Err(ServerProfileError::Paused { stream_id: s }) if s == stream_id
-        ));
+        ), "expected Paused for the stream");
     }
 
     #[test]
