@@ -57,9 +57,13 @@ and miss against SQLite. Additional checks use a local workerd cache
 and a loopback HTTP client with a signed bundle and a framed batch.
 
 For strategy replay, keep the separately authorized policy record pinned by
-its version. The decision includes the indices covered by a reusable bundle,
-so a remaining individual request can be costed from the same inputs without
-revealing object names. A fully held set records a zero-byte decision. The
+its version. New planner decisions also retain the seven effective settings,
+the bounded reason code and the estimated costs in milliseconds for each
+available strategy. Unset settings stay null. The reader can compare these
+fields with a replay while policy labels and evidence IDs stay private.
+Older records omit fields the writer did not supply. The decision includes
+the indices covered by a reusable bundle, so a remaining individual request
+can be costed from the same inputs without revealing object names. A fully held set records a zero-byte decision. The
 completed flag distinguishes interrupted transfers from successful deliveries.
 The tests exercise batch delivery inside workerd, retrieve the redacted record
 in a new call and replay against both matching and changed policies.
@@ -75,6 +79,11 @@ decision records and bundle digests stay in the service.
 
 Load, assembly time, assembly input size, client latency, body read rate
 and changed chunk bytes have independent nearest-rank distributions.
+The `assemblyByLoad` rows also group measured assembly times and input sizes
+by server load. Each populated band spans ten percentage points, including
+its lower bound. The last band includes 100%. Each distribution requires
+the same minimum sample counts as its window-wide counterpart. The bands
+serve reporting only and leave planner thresholds unchanged.
 Each ratio combines numerators and denominators over the window before
 division. Edge hits include only bundles currently approved for public
 reporting. The detailed per-bundle counts and paired load and assembly
