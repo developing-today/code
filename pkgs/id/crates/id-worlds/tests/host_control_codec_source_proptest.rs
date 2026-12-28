@@ -97,10 +97,13 @@ proptest! {
         err_msg in proptest::option::of("[a-zA-Z0-9 _:-]{1,32}"),
         body_num in proptest::option::of(any::<i64>()),
     ) {
-        let req_is_list = matches!(req, ControlRequest::List);
         let encoded_req = serde_json::to_string(&req);
         prop_assert!(encoded_req.is_ok());
         if let Ok(json) = encoded_req {
+            let req_is_unit = serde_json::from_str::<serde_json::Value>(&json)
+                .ok()
+                .and_then(|v| v.as_object().map(|obj| obj.len()))
+                == Some(1);
             let decoded: Result<ControlRequest, _> = serde_json::from_str(&json);
             prop_assert!(decoded.is_ok());
             if let Ok(round_tripped) = decoded {
@@ -108,11 +111,13 @@ proptest! {
             }
 
             // Injecting an unknown field must fail due to deny_unknown_fields.
-            // Exempt the unit variant `List`: serde's internally-tagged
-            // deserialization does not apply `deny_unknown_fields` to unit
-            // variants (there are no variant fields to check the extra key
-            // against), so production accepts extra keys on `{"op":"list"}`.
-            if !req_is_list {
+            // Exempt unit variants (List, ReplicaList, ...): serde's
+            // internally-tagged deserialization does not apply
+            // `deny_unknown_fields` to unit variants (there are no variant
+            // fields to check the extra key against), so production
+            // accepts extra keys on e.g. `{"op":"list"}`. A unit variant
+            // serializes to an object holding only the tag key.
+            if !req_is_unit {
                 if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&json) {
                 if let Some(obj) = val.as_object_mut() {
                     obj.insert("unexpected_extra".to_owned(), serde_json::json!(true));
