@@ -1,0 +1,232 @@
+// Private publication/verification host. A reader, peer, browser or run
+// submission cannot supply this authority or select a storage key.
+// Ordinary private or offline play never enters the promotion path.
+import { descriptor, digest, MAX_PACK, pack, unpack } from "../graph/pack.mjs";
+import { graphId, natural } from "../graph/read-pull.mjs";
+import { checkedGraphFile, observeGraphFile, reviewObservations } from "./graph-provenance.mjs";
+import { isNamedRelease, releaseBindingEvidence } from "./named-release.mjs";
+import { digest as sha256 } from "./run-evidence.mjs";
+
+const schema = "id.graph.public-closure/v1";
+const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const encode = value => new TextEncoder().encode(JSON.stringify(value));
+const limit = 256;
+const order = (a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+function requireProof(ok, reason) {
+  if (!ok) throw Object.assign(Error(reason), { code: reason });
+}
+
+function document(value) {
+  const bytes = encode(value);
+  const file = { kind: "file", label: schema, format: "record", size: bytes.length, hash: digest(bytes), sources: [] };
+  return { id: descriptor(file), file, bytes };
+}
+
+// Single-file packs retain the exact descriptor as well as the payload.
+// An absent pack differs from a malformed or inaccessible one. Never
+// overwrite the latter, or substitute bytes from a transient cache.
+export function closureArchive(bucket, scope) {
+  requireProof(graphId(scope), "closure-scope");
+  function key(id) {
+    requireProof(graphId(id), "closure-object");
+    return "id-private/closure/v1/" + scope.slice(-64) + "/" + id.slice(-64);
+  }
+  async function read(id) {
+    const row = await bucket.get(key(id));
+    if (row === null) return null;
+    requireProof(natural(row?.size) && row.size > 0 && row.size <= MAX_PACK, "closure-archive");
+    const bytes = new Uint8Array(await row.arrayBuffer());
+    requireProof(bytes.length === row.size, "closure-archive");
+    const { objects, blobs } = unpack(bytes);
+    const file = objects.get(id);
+    requireProof(objects.size === 1 && file?.kind === "file" && blobs.size === 1, "closure-archive");
+    return checkedGraphFile(id, { file, bytes: blobs.get(file.hash) }, MAX_PACK);
+  }
+  return Object.freeze({ scope, read, async retain(item) {
+    const { id, file, bytes } = checkedGraphFile(item.id, item, MAX_PACK);
+    const data = pack({ objects: new Map([[id, file]]), blobs: new Map([[file.hash, bytes]]) }, true);
+    await bucket.put(key(id), data, { onlyIf: { etagDoesNotMatch: "*" } });
+  } });
+}
+
+function roots(release, plan) {
+  requireProof(graphId(plan?.policy) && ["publish", "rank"].includes(plan.purpose) &&
+    Array.isArray(plan.effects) && plan.effects.length <= limit &&
+    plan.effects.every(graphId) && new Set(plan.effects).size === plan.effects.length,
+  "closure-plan");
+  const ranking = plan.purpose === "rank";
+  if (ranking) requireProof(graphId(plan.validator) && graphId(plan.ledger) &&
+    typeof plan.validatorSha256 === "string" && /^[0-9a-f]{64}$/.test(plan.validatorSha256), "closure-validator");
+  const entries = [
+    [release.manifest, "manifest"], [release.artifact, "build"],
+    ...release.demos.map(id => [id, "demo"]),
+    ...plan.effects.map(id => [id, "effect"]),
+  ];
+  if (ranking) entries.push([plan.validator, "validator"], [plan.ledger, "ledger"]);
+  return entries;
+}
+
+// The policy projection is taken from the trusted host. It includes
+// verified dynamic effect roots and transitive dependency edges. Its
+// revision covers all eligibility, trust, retention and delegation changes.
+async function walk(release, host, restore) {
+  const { archive, store, policy, signer } = host;
+  requireProof(isNamedRelease(release) && release.current(), "closure-release");
+  const { scope } = store;
+  requireProof(graphId(scope) && archive.scope === scope && signer.scope === scope && host.verifier.scope === scope, "closure-scope");
+  const plan = structuredClone(host.plan(release));
+  const start = roots(release, plan);
+  const current = () => release.current() && host.current(plan.policy) === true;
+  const fresh = () => requireProof(current(), "closure-stale");
+  fresh();
+  const pin = { binding: release.binding, target: release.manifest };
+  const binding = await releaseBindingEvidence({ namespace: release.namespace, name: release.name,
+    version: release.version, pin }, host.names);
+  fresh();
+  requireProof(binding.status === "verified" && binding.binding === pin.binding &&
+    host.permitBinding(binding, plan.policy) === true, "closure-binding");
+
+  const pending = new Map(), rows = new Map();
+  function add(id, role) {
+    requireProof(graphId(id), "closure-edge");
+    if (!pending.has(id)) pending.set(id, new Set());
+    pending.get(id).add(role);
+    requireProof(pending.size <= limit, "closure-budget");
+  }
+  for (const [id, role] of start) add(id, role);
+
+  // Preflight *every* edge and every role before even the first upload.
+  // No recursive expansion from user-supplied labels, URLs or JSON.
+  for (const [id] of pending) {
+    const decision = structuredClone(host.describe(id, plan.policy));
+    fresh();
+    requireProof(decision != null, "closure-unknown");
+    requireProof(decision.state !== "retracted", "closure-retracted");
+    requireProof(decision.state === "active" && decision.visibility === "public" &&
+      decision.retain === true && Array.isArray(decision.roles), "closure-denied");
+    const { upload, dependencies } = decision;
+    requireProof(graphId(upload) && Array.isArray(dependencies) && dependencies.length <= 64 &&
+      dependencies.every(graphId) && new Set(dependencies).size === dependencies.length, "closure-edges");
+    for (const dep of dependencies) add(dep, "dependency");
+    rows.set(id, { decision, upload, dependencies: dependencies.sort() });
+  }
+  for (const [id, roles] of pending) {
+    const row = rows.get(id);
+    row.roles = [...roles].sort();
+    requireProof(row.roles.every(role => row.decision.roles.includes(role)), "closure-denied");
+  }
+
+  let remaining = 32 << 20;
+  let boot;
+  const objects = [];
+  for (const [id, { decision, roles, dependencies, upload }] of rows) {
+    fresh();
+    let item = await archive.read(id);
+    fresh();
+    const absent = item === null;
+    if (absent && !restore) {
+      requireProof(decision.transfer === true, "closure-transfer-denied");
+      item = await host.obtain(id, remaining);
+      fresh();
+    }
+    requireProof(item && item.status !== "missing", "closure-missing");
+    requireProof(!item.status, item.status === "denied" ? "closure-denied" : "closure-unavailable");
+    requireProof(item.file?.size <= remaining, "closure-budget");
+    const exact = checkedGraphFile(id, item, Math.min(remaining, policy.maxBytes));
+    const { hash, size } = exact.file;
+    remaining -= size;
+    const subject = { object: id, hash, scope };
+    const evidence = await reviewObservations(subject, [upload], store, policy);
+    fresh();
+    const author = evidence.observations?.[0];
+    requireProof(evidence.status === "verified" && author.operation === "upload" &&
+      author.actor === decision.uploader && author.grant === decision.grant, "closure-upload");
+    if (id === release.manifest) {
+      const manifest = JSON.parse(decode.decode(exact.bytes));
+      requireProof(manifest.artifact === release.artifact && manifest.buildSha256 === release.buildSha256 &&
+        (!manifest.boot || dependencies.includes(decision.bootObject)), "closure-manifest");
+      if (manifest.boot) boot = { id: decision.bootObject, hash: manifest.boot };
+    }
+    if (boot?.id === id) {
+      requireProof(hash === boot.hash, "closure-boot");
+      const [tag, spec] = JSON.parse(decode.decode(exact.bytes));
+      requireProof(tag === "id.boot/v1" && graphId(spec.hash) && Array.isArray(spec.rows) &&
+        spec.rows.length <= limit && spec.rows.every(row => descriptor(row.file) === row.object &&
+          dependencies.includes(row.object)) && dependencies.includes(decision.bundle), "closure-boot");
+      boot.bundle = decision.bundle;
+      boot.bytes = spec.hash;
+    }
+    if (boot?.bundle === id) {
+      requireProof(hash === boot.bytes, "closure-boot");
+    }
+    const sha = await sha256(exact.bytes);
+    if (roles.includes("build")) requireProof(sha === release.buildSha256, "closure-build");
+    if (roles.includes("validator")) requireProof(sha === plan.validatorSha256, "closure-validator");
+    fresh();
+    if (absent) await archive.retain(exact);
+    fresh();
+    // Reopen through the actual verifier adapter even after a successful
+    // write. A signed hold never substitutes for this independent read.
+    const verified = await host.verifier.read(id);
+    fresh();
+    requireProof(verified, "closure-unavailable");
+    const held = checkedGraphFile(id, verified, policy.maxBytes);
+    let hold;
+    if (restore) {
+      hold = restore.get(id);
+      requireProof(graphId(hold), "closure-history");
+      const proof = await reviewObservations(subject, [hold], store, policy);
+      const custody = proof.observations?.[0];
+      requireProof(proof.status === "verified" && custody.operation === "hold" &&
+        custody.actor === signer.actor && custody.previous.length === 1 && custody.previous[0] === upload,
+      "closure-history");
+    } else {
+      const note = await observeGraphFile(held, "hold", [upload], signer, policy);
+      fresh();
+      hold = await store.retain(note, subject, policy);
+    }
+    fresh();
+    objects.push({ id, roles, hash, size, sha256: sha, dependencies, upload, hold });
+  }
+  if (boot) requireProof(boot.bundle && objects.some(row => row.id === boot.bundle && row.hash === boot.bytes),
+    "closure-boot");
+  const result = document({ schema, scope, policy: plan.policy, purpose: plan.purpose,
+    binding: release.binding, manifest: release.manifest, artifact: release.artifact, objects: objects.sort(order) });
+  return { result, current, fresh };
+}
+
+// Staging can leave policy-eligible bytes in private storage. Only the
+// second, read-only walk can return a live evidence handle. The caller
+// still needs its own atomic promotion or score/witness decision.
+export async function stageClosure(release, host) {
+  const { result, fresh } = await walk(release, host);
+  fresh();
+  await host.archive.retain(result);
+  fresh();
+  return verifyClosure(release, result.id, host);
+}
+
+export async function verifyClosure(release, id, host) {
+  requireProof(isNamedRelease(release) && release.current() && graphId(id) &&
+    host.verifier.scope === host.store.scope, "closure-release");
+  const record = await host.verifier.read(id);
+  requireProof(record, "closure-missing");
+  const exact = checkedGraphFile(id, record, 1 << 20);
+  const doc = JSON.parse(decode.decode(exact.bytes));
+  requireProof(doc.schema === schema && doc.manifest === release.manifest &&
+    doc.binding === release.binding && Array.isArray(doc.objects) && doc.objects.length <= limit,
+  "closure-history");
+  const restore = new Map(doc.objects.map(row => [row.id, row.hold]));
+  const { result, current, fresh } = await walk(release, host, restore);
+  requireProof(result.id === id, "closure-history");
+  fresh();
+  return Object.freeze({ id, purpose: doc.purpose, policy: doc.policy, current,
+    async read(object) {
+      fresh();
+      requireProof(restore.has(object), "closure-denied");
+      const item = await host.verifier.read(object);
+      fresh();
+      requireProof(item, "closure-missing");
+      return checkedGraphFile(object, item, host.policy.maxBytes);
+    } });
+}
