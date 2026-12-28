@@ -15,6 +15,7 @@ use redb::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+pub mod audit;
 mod author;
 mod chunks;
 mod close;
