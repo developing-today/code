@@ -227,9 +227,16 @@ export class GraphForks {
       check(output?.id === data.target && !trust.object(data.target, actor) &&
         !sql("SELECT 1 FROM graph_forks WHERE target=? LIMIT 1", data.target).length &&
         !sql("SELECT 1 FROM graph_fork_edges WHERE source=? LIMIT 1", data.target).length);
+      if (objects[0].document)
+        check(output.file.format === "record" && output.file.label === "id.collab.snapshot/v1", "document");
       if (operation === "merge") {
         const plan = this.#merge(objects, data.resolutions, actor, proofs);
         check(!plan.conflicts.length && plan.proof === data.proof && plan.output.id === data.target, "conflict");
+      } else if (objects[0].document) {
+        // A signed namespace command alone cannot manufacture a document head.
+        // Recheck the exact native checkpoint relation before and after signing.
+        check(trust.documentRevision?.(structuredClone({ base: objects[0], output, operation,
+            classification: data.classification }), actor) === true, "document");
       }
     }
     const evidence = { authorization, inputs: objects.map(({ id, proof }) => ({ id, proof })),
@@ -306,6 +313,31 @@ export class GraphForks {
         }
       }
       return { object, revision, parents, children, related, bindings: this.#bindings(id, reader) };
+    });
+  }
+
+  // Only the original actor at a live, private owner namespace may
+  // hand this catalog decision to the local note owner. Replaying the
+  // transform is mandatory even after the catalog write has succeeded.
+  documentDecision(target, expected, actor) {
+    return this.#verified(proofs => {
+      const trust = this.#trust;
+      check(trust.active?.(actor) === true && activeAccount(this.#authority.sql, actor));
+      const output = this.#object(target, actor, proofs);
+      check(output?.document && output.proof === expected && output.classification === "private");
+      const record = proofs.get(expected);
+      check(record && record.signed.event.operation === "merge");
+      const event = record.signed.event, { data } = event;
+      const root = catalogRoot(this.#authority.sql, event.namespace);
+      check(event.actor === actor && root?.owner === actor && root.era === event.era && root.freeze === "none" &&
+        !record.receipt.event.underDispute && trust.key(actor) === record.receipt.event.key &&
+        trust.authorize(structuredClone(event)) === record.evidence.authorization);
+      const parents = inputs(event).map(id => this.#object(id, actor, proofs));
+      check(parents.every((item, i) => item?.document === output.document &&
+        item.proof === record.evidence.inputs[i].proof));
+      const plan = this.#merge(parents, data.resolutions, actor, proofs);
+      check(!plan.conflicts.length && plan.proof === data.proof && plan.output.id === target);
+      return structuredClone(record);
     });
   }
 

@@ -56,7 +56,11 @@ plan from the signed inputs and checks its proof and result at commit.
 For text, use `mergeRevisions` as the synchronous `merge` adapter.
 Resolutions carry a conflict ID, a choice of left, right, base or edit,
 and text for an edit. Document heads must have the same descriptor.
-They use only the trusted `documentMerge` adapter provided by #32509.
+Recording a document fork or update requires a synchronous
+`trust.documentRevision({ base, output, operation, classification }, actor)`
+check against the authenticated parent and child. A signed catalog command
+with arbitrary bytes cannot substitute for a signed document revision.
+Merges use only the trusted `documentMerge` adapter provided by #32509.
 That adapter verifies the step history, transforms and changelog proof
 and exposes unresolved step ranges. If it is absent the operation
 fails closed. The catalog never substitutes a line merge for a document.

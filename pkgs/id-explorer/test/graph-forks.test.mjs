@@ -154,8 +154,20 @@ test("only a resolved merge against the exact shared base can publish a new head
 
 test("doc heads share the fork graph and require a descriptor-scoped document engine receipt", async t => {
   const { origin, fork, forks, trust, sign } = await fixture(t);
-  const document = id(33), base = origin("document checkpoint", "public", document);
-  const left = text("doc A"), right = text("doc B"), output = text("doc AB");
+  const document = id(33), base = origin(documentHead(document, "checkpoint"), "public", document);
+  const left = documentHead(document, "doc A"), right = documentHead(document, "doc B"),
+    output = documentHead(document, "doc AB");
+  await assert.rejects(fork(alice, base, left), { code: "document" });
+  trust.documentRevision = async () => true;
+  await assert.rejects(fork(alice, base, left), { code: "document" });
+  let checks = 0;
+  trust.documentRevision = () => ++checks === 1;
+  await assert.rejects(fork(alice, base, left), { code: "document" });
+  assert.equal((await forks.view(base, alice)).children.length, 0);
+  trust.documentRevision = ({ base: source, output: target }) =>
+    source.id === base && [left.id, right.id].includes(target.id);
+  await assert.rejects(fork(alice, base, output), { code: "document" });
+  await assert.rejects(fork(alice, base, text("plain text")), { code: "document" });
   await fork(alice, base, left);
   await fork(bob, base, right);
   const pair = { base, left: left.id, right: right.id };
@@ -191,6 +203,8 @@ for (const kind of ["text", "document"]) test(kind + " heads retain a pin when t
   const revision = value => document ? documentHead(document, value) : text(value);
   const base = document ? origin(revision("base"), "public", document) : original;
   const one = revision("first candidate"), two = revision("second candidate"), personal = revision("personal");
+  if (document) trust.documentRevision = ({ base: parent, output }) =>
+    parent.id === base && [one.id, two.id, personal.id, revision("private child").id].includes(output.id);
   await fork(alice, base, one, { nominated: true });
   await fork(bob, base, two, { nominated: true });
   await fork(alice, base, personal);
