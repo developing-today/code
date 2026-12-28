@@ -599,9 +599,25 @@ restore_base = |text| if Str.starts_with(text, "power ") { update(init(0), 1, te
 ## never repeat an earlier set's answers. Every answer stays inside
 ## the 1..99999 pick range. Answers come from cost_cents_for, the
 ## calculator's own formula. Seed 0, set 0 is the original ladder.
+empty_job : PowerParams
+empty_job = { watts: 0, hours: 0, days: 0, rate: 0 }
+
+job_baselines : List(PowerParams)
+job_baselines = [
+    empty_job,
+    { watts: 1000, hours: 1000, days: 1, rate: 10000 },
+    { watts: 5000, hours: 200, days: 7, rate: 20000 },
+    { watts: 15000, hours: 400, days: 28, rate: 16500 },
+    { watts: 1000, hours: 2400, days: 30, rate: 20000 },
+    { watts: 7500, hours: 800, days: 30, rate: 16500 },
+    { watts: 600, hours: 500, days: 365, rate: 15000 },
+    { watts: 20000, hours: 300, days: 14, rate: 25000 },
+    { watts: 12000, hours: 650, days: 31, rate: 18500 },
+]
+
 job_params : U64, U64, U64 -> PowerParams
 job_params = |level, set_no, seed| {
-    base = if level == 1 { { watts: 1000, hours: 1000, days: 1, rate: 10000 } } else if level == 2 { { watts: 5000, hours: 200, days: 7, rate: 20000 } } else if level == 3 { { watts: 15000, hours: 400, days: 28, rate: 16500 } } else if level == 4 { { watts: 1000, hours: 2400, days: 30, rate: 20000 } } else if level == 5 { { watts: 7500, hours: 800, days: 30, rate: 16500 } } else if level == 6 { { watts: 600, hours: 500, days: 365, rate: 15000 } } else if level == 7 { { watts: 20000, hours: 300, days: 14, rate: 25000 } } else if level == 8 { { watts: 12000, hours: 650, days: 31, rate: 18500 } } else { { watts: 0, hours: 0, days: 0, rate: 0 } }
+    base = List.get(job_baselines, level) ?? empty_job
     total = set_no + seed % 7
     w_steps = if total <= 4 { total } else { 4 + (total - 4) * 3 % 9 }
     r_steps = if total <= 4 { total } else { 4 + (total - 4) * 5 % 11 }
