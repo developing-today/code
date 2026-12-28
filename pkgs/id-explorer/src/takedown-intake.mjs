@@ -2,7 +2,7 @@
 // catalog supplies session, trust projections and signing authority.
 // Neither a report nor a notice can suspend a target or freeze control.
 import { accountReportRows, appendAccountReport, assessAccountReport, relatedAccountReports,
-  validateAccountReport } from "./account-reports.mjs";
+  validateAccountReport, visibleCaseAccounts } from "./account-reports.mjs";
 import { validateTakedownRequest } from "./takedown-request.mjs";
 import { deliverPeerNotice, receivePeerDelivery } from "./takedown-delivery.mjs";
 import { initializePeerNotices, issuePeerNotice, peerNotices, retainPeerNotice } from "./takedown-peers.mjs";
@@ -445,9 +445,10 @@ export class TakedownIntake {
     return this.#history(request, decision, "review", page);
   }
 
-  async #history(request, subject, mode, { after = 0, limit = 8 } = {}) {
+  async #history(request, subject, mode, { after = 0, limit = 8, includeAccounts = false } = {}) {
     const decision = mode === "decide", workflow = mode === "review";
     const session = await this.#authenticated(request);
+    check(typeof includeAccounts === "boolean" && (!includeAccounts || mode === "file"));
     check(graph(subject) && Number.isSafeInteger(after) && after >= 0 &&
       Number.isInteger(limit) && limit > 0 && limit <= 16);
     const { sql, atomic } = this.#authority;
@@ -463,6 +464,13 @@ export class TakedownIntake {
         decision ? "SELECT * FROM takedown_decisions WHERE filing=?" :
         "SELECT * FROM takedown_filings WHERE case_id=?";
       const filings = sql(query + " AND seq>? ORDER BY seq LIMIT ?", subject, after, limit);
+      // Only the live operator page may opt into a private navigation
+      // reference. Keep it outside signed filings and public projections.
+      if (includeAccounts && filings.length) {
+        const link = visibleCaseAccounts(sql, this.#trust, session, caseId).next().value;
+        if (link) for (const filing of filings)
+          if (this.#trust.canReadReview(session.id, filing.id) === true) filing.accountReview = link;
+      }
       return { home, caseId, ...row, filings };
     });
     const state = read();
@@ -491,7 +499,8 @@ export class TakedownIntake {
         stamp.chain === reviewId(review) && stamp.timestamp >= signed.event.at &&
         await verifyActionReceipt(receipt, state.home) && await verifyControl(await key(stamp.key), signed));
       const role = workflow ? { actor: row.actor, dispute: row.dispute, effect: row.effect, reconsidered: row.reconsidered } :
-        decision ? { operator: row.actor } : { accuser: row.actor };
+        decision ? { operator: row.actor } : { accuser: row.actor,
+          ...(row.accountReview && { accountReview: row.accountReview }) };
       reports.push({ ...role, seq: row.seq, id: row.id, review, signed, receipt });
     }
     // Includes an operator, ceiling and active session recheck. A report

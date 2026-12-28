@@ -51,6 +51,25 @@ export function accountReportRows(sql, trust, session, id) {
   return rows;
 }
 
+// Do not let a graph case, a cursor or an unrelated report grant
+// personal review rights. Consult the same ordered, filtered list from
+// either side of a mixed case. A hidden report leaves no count or offset.
+export function* visibleCaseAccounts(sql, trust, session, caseId, seq = 0, except = "") {
+  const actor = session.id;
+  if (session.root !== actor || trust.operator(actor) !== true ||
+      !canReadNamespace("private", trust.ceiling(actor))) return;
+  for (;;) {
+    const rows = sql(`SELECT id,seq FROM account_reports WHERE report IS NULL
+      AND json_extract(review,'$.caseId')=? AND seq>? AND id<>? ORDER BY seq LIMIT 16`,
+    caseId, seq, except);
+    for (const row of rows) {
+      seq = row.seq;
+      if (trust.canReadReview?.(actor, row.id) === true) yield row.id;
+    }
+    if (rows.length < 16) return;
+  }
+}
+
 // Return only authorized report IDs from the same attested matter. The
 // cursor is itself an authorized filing, never a hidden row or count.
 export function relatedAccountReports(sql, trust, session, report, after) {
@@ -68,18 +87,11 @@ export function relatedAccountReports(sql, trust, session, report, after) {
     seq = anchor.seq;
   }
   const items = [];
-  for (;;) {
-    const rows = sql(`SELECT id,seq FROM account_reports WHERE report IS NULL
-      AND json_extract(review,'$.caseId')=? AND seq>? AND id<>? ORDER BY seq LIMIT 16`,
-    caseId, seq, report.id);
-    for (const row of rows) {
-      seq = row.seq;
-      if (trust.canReadReview(session.id, row.id) !== true) continue;
-      if (items.length === 8) return { caseId, items, next: items.at(-1)[0].id };
-      items.push(accountReportRows(sql, trust, session, row.id));
-    }
-    if (rows.length < 16) return { caseId, items, next: null };
+  for (const id of visibleCaseAccounts(sql, trust, session, caseId, seq, report.id)) {
+    if (items.length === 8) return { caseId, items, next: items.at(-1)[0].id };
+    items.push(accountReportRows(sql, trust, session, id));
   }
+  return { caseId, items, next: null };
 }
 
 // A trusted projection resolves a current, accessible account. Never

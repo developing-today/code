@@ -1357,7 +1357,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     }
     const first = await file(a, b, "Earlier statement");
     const second = await file(b, a, "Related private statement");
-    await send(a, "file", await submit(a, note(a, "T4")));
+    const graph = await send(a, "file", await submit(a, note(a, "T4")));
     const id = await surface(operator, "id", "/account", true, undefined, null, kit);
     await button(card(id, "Account report").last(), "Review report").tap();
     await status(id, "verified private report");
@@ -1387,8 +1387,22 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(id, "Open graph report").tap();
     await id.getByRole("heading", { name: "Content report" }).waitFor();
     await id.getByRole("list", { name: "Evidence checklist" }).waitFor();
+    assert.ok(!(await id.locator("main").innerText()).includes("Earlier statement"));
+    await button(id, "View account reports in this case").tap();
+    await id.getByText("Earlier statement", { exact: true }).waitFor();
+    assert.equal(await related.count(), 0);
     await assertFits(id);
-    await id.close();
+    // PM loses access to the graph filing while the separate personal
+    // read is in flight. The stale link must not reveal either statement.
+    const pm = await surface(operator, "pm", "/account", false, async op => {
+      if (op === "accountReport") await send(operator, "revoke", graph.id);
+    }, null, kit);
+    await button(card(pm, "Content report"), "Review report").click();
+    await button(pm, "View account reports in this case").click();
+    await status(pm, "Could not confirm");
+    assert.ok(!(await pm.locator("main").innerText()).includes("Earlier statement"));
+    assert.ok(!(await pm.locator("main").innerText()).includes("Related private statement"));
+    await Promise.all([id.close(), pm.close()]);
   });
   assert.deepEqual(errors, []);
 });

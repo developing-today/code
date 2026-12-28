@@ -161,3 +161,41 @@ test("workerd: private case pagination skips hidden siblings and rechecks the cu
   await send(operator, "restrict", true);
   assert.deepEqual(await read(), denied);
 });
+
+test("workerd: graph review links only the first authorized account filing in the same matter", async t => {
+  const { a, b, operator, send, restart } = await fixture(t);
+  const graph = await send(a, "file", await submit(a, note(a, "T4")));
+  const [{ id }] = await send(operator, "queue");
+  const pages = (actor, includeAccounts) => send(actor, "reports", { id, page: { includeAccounts } });
+  const before = await pages(operator);
+  assert.equal(before.reports[0].id, graph.id);
+  assert.deepEqual(await pages(operator, true), before);
+  const separate = await send(b, "reportUser", await file(b, a, { evidence: [] }));
+  assert.ok(separate.id);
+  assert.deepEqual(await pages(operator, true), before);
+  const first = await send(b, "reportUser", await file(b, a));
+  const next = await send(a, "reportUser", await file(a, b));
+  assert.ok(first.id && next.id);
+  await restart();
+  assert.deepEqual(await pages(a, true), denied);
+  assert.deepEqual(await pages(operator, "true"), denied);
+  assert.deepEqual(await pages(operator), before);
+  const linked = await pages(operator, true);
+  const { accountReview, ...unchanged } = linked.reports[0];
+  assert.equal(accountReview, first.id);
+  assert.deepEqual(unchanged, before.reports[0]);
+  for (const secret of [separate.id, next.id, b.actor, "Private report"])
+    assert.ok(!JSON.stringify(linked).includes(secret));
+  const { related } = await send(operator, "accountReport", { id: accountReview });
+  assert.equal(related.caseId, id);
+  assert.equal(related.graphCase, true);
+  assert.deepEqual(related.reports.map(row => row.id), [next.id]);
+  await send(operator, "revoke", first.id);
+  assert.equal((await pages(operator, true)).reports[0].accountReview, next.id);
+  await send(operator, "revoke", graph.id);
+  assert.deepEqual(await pages(operator, true), before);
+  await send(operator, "revoke", null);
+  await send(operator, "restrict", true);
+  assert.deepEqual(await pages(operator, true), before);
+  assert.deepEqual((await send(null, "log")).cases, []);
+});
