@@ -71,11 +71,7 @@ async fn bind_route(protocol: Option<&[u8]>, relay: bool, operator: bool) -> Res
 
 /// Advertise direct interface addresses by default. Include loopback
 /// for two local processes on a machine with no external interface.
-pub(super) async fn listen(
-    pin: &str,
-    relay: bool,
-    operator: bool,
-) -> Result<(Endpoint, Value)> {
+pub(super) async fn listen(pin: &str, relay: bool, operator: bool) -> Result<(Endpoint, Value)> {
     digest(pin)?;
     let endpoint = bind_route(Some(ALPN), relay, operator).await?;
     let addr = address(&endpoint, relay || operator)?;
