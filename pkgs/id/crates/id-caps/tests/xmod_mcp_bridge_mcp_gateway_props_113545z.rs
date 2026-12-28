@@ -189,7 +189,8 @@ proptest! {
 
         let alias = alias_for(&target);
         for tool in &bridge_tools {
-            let routed_name = format!("{alias}__{tool}");
+            // Gateway tool names join alias and tool with a single underscore (mcp_gateway.rs).
+            let routed_name = format!("{alias}_{tool}");
             let route = gw.route(&routed_name);
             prop_assert!(route.is_some());
             prop_assert_eq!(route.unwrap().original, tool.as_str());

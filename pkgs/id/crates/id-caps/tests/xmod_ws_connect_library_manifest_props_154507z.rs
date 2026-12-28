@@ -28,10 +28,11 @@ proptest! {
         msg in "[a-zA-Z0-9 _-]{1,64}",
     ) {
         let wss_url = format!("wss://{host_label}.example.com/{path_seg}");
-        let entry = format!("wss://{host_label}.example.com/");
+        // ws entries use the host form, same as http.fetch entries (ws_entry_admits delegates to http_fetch_entry_admits).
+        let entry = format!("{host_label}.example.com");
         prop_assert!(validate_ws_url(&wss_url).is_some());
         prop_assert!(ws_entry_admits(&entry, &wss_url));
-        prop_assert!(!ws_entry_admits("wss://other.example.com/", &wss_url));
+        prop_assert!(!ws_entry_admits("other.example.com", &wss_url));
         let https_url = format!("https://{host_label}.example.com/{path_seg}");
         prop_assert!(validate_ws_url(&https_url).is_none());
 
@@ -63,7 +64,8 @@ proptest! {
     #[test]
     fn library_manifest_parse_purity_pinning_and_ws_connect_declaration(
         lib_name in "[a-z][a-z0-9-]{1,12}",
-        pin_ver in 1u32..=9u32,
+        // The catalog carries ws.connect at version 1; parse refuses pins that disagree with the catalog.
+        pin_ver in Just(1u32),
         include_ws in any::<bool>(),
     ) {
         let manifest_text = if include_ws {

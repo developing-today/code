@@ -156,11 +156,11 @@ proptest! {
         prop_assert!(freshness_narrows(
             FreshnessContract::RequireFreshProof { max_age_ms: 1_000 },
             FreshnessContract::ServeAndName,
-        ));
+        ), "RequireFreshProof must narrow ServeAndName");
         prop_assert!(!freshness_narrows(
             FreshnessContract::ServeAndName,
-            FreshnessContract::Confirmed,
-        ));
+            FreshnessContract::RequireFreshProof { max_age_ms: 1_000 },
+        ), "ServeAndName must not narrow RequireFreshProof");
 
         let (snapshot, q) = make_snapshot_and_query(graph_byte);
         let cap = QueryCap::issue_for_snapshot(
@@ -179,7 +179,7 @@ proptest! {
         let narrowed = live_terms
             .attenuate(Narrowing {
                 expires_at: Some(expires_at - narrow_delta),
-                freshness: Some(FreshnessContract::Confirmed),
+                freshness: Some(FreshnessContract::RequireFreshProof { max_age_ms: 1_000 }),
                 mode: Some(ReadMode::OneShot),
             })
             .unwrap();

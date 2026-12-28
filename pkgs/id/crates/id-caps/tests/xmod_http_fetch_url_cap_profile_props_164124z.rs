@@ -28,14 +28,16 @@ proptest! {
         let upper_host = host.to_uppercase();
         prop_assert_eq!(normalize_http_fetch_host(&upper_host), host.as_str());
 
-        let entry = format!("https://{host}/api/");
+        // Entries are host-form (optional :port), never URLs (http_fetch_url.rs #18746).
+        let entry = host.clone();
         let normalized_entry = validate_http_fetch_entry(&entry).unwrap();
         let url = format!("https://{host}/api/{path_seg}");
         prop_assert!(validate_http_fetch_url(&url).is_ok());
         prop_assert!(http_fetch_entry_admits(&normalized_entry, &url));
         prop_assert!(!http_fetch_entry_admits(&normalized_entry, "https://other.example.com/api/x"));
         let http_url = format!("http://{host}/api/{path_seg}");
-        prop_assert!(!http_fetch_entry_admits(&normalized_entry, &http_url));
+        // Admission is host+port only; scheme refusal lives in validate_http_fetch_url.
+        prop_assert!(http_fetch_entry_admits(&normalized_entry, &http_url));
         let ftp_url = format!("ftp://{host}/api/{path_seg}");
         prop_assert!(validate_http_fetch_url(&ftp_url).is_err());
         prop_assert!(MAX_HTTP_FETCH_SOURCES >= 16);
@@ -48,7 +50,7 @@ proptest! {
         bogus_suffix in "[a-z]{3,8}",
     ) {
         let host = format!("{host_label}.example.com");
-        let entry = validate_http_fetch_entry(&format!("https://{host}/v1/")).unwrap();
+        let entry = validate_http_fetch_entry(&host).unwrap();
 
         let optional = if include_optional_tick {
             vec![OptionalClause {

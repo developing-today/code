@@ -146,7 +146,7 @@ proptest! {
             .unwrap();
 
         let record = delegation.assignment(BOARD, item_id).unwrap();
-        prop_assert_eq!(&record.assignee, assignee);
+        prop_assert_eq!(&record.assignee, &assignee);
         prop_assert!(!delegation.events().is_empty());
     }
 
