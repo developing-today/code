@@ -168,7 +168,9 @@ proptest! {
 
         for &(idx, hash_byte) in &items {
             let tag = make_tag(names[usize::from(idx)], hash_byte);
-            lower_finder.push(tag.clone()).expect("push lower");
+            lower_finder
+                .push(make_tag(names[usize::from(idx)], hash_byte))
+                .expect("push lower");
             upper_finder.push(tag).expect("push upper");
         }
 
@@ -202,9 +204,15 @@ proptest! {
 
         for &(idx, hash_byte) in &items {
             let tag = make_tag(names[usize::from(idx)], hash_byte);
-            unbounded.push(tag.clone()).expect("push unbounded");
-            count_only.push(tag.clone()).expect("push count");
-            first_zero.push(tag.clone()).expect("push first0");
+            unbounded
+                .push(make_tag(names[usize::from(idx)], hash_byte))
+                .expect("push unbounded");
+            count_only
+                .push(make_tag(names[usize::from(idx)], hash_byte))
+                .expect("push count");
+            first_zero
+                .push(make_tag(names[usize::from(idx)], hash_byte))
+                .expect("push first0");
             last_zero.push(tag).expect("push last0");
         }
 
