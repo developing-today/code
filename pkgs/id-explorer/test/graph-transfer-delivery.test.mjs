@@ -140,7 +140,7 @@ test("a cold signed container covers authorized members and a residual batch car
 test("a slow link dispatches an actual scoped Brotli bundle and records its measured size", async () => {
   const rows = [item(4), item(5)];
   const { host, evidence, observed, sent } = fixture(rows.map(row => ({ ...row, compressed: false })));
-  host.candidate = { ...await candidate(rows), load: assert.fail };
+  host.candidate = { ...await candidate(rows), load: assert.fail, edge: { cache: { match: assert.fail } } };
   host.bundle = { signer, trust, scope: "private-session", target: "web" };
   host.inputs.bandwidth = 1;
   await deliverTransfer(host);
@@ -252,9 +252,11 @@ test("oracle: withdrawn grants, invalid cache entries and interrupted transfers 
   const rows = [item(3), item(4), item(5)];
   const signed = await candidate(rows);
   const key = "https://cache.test/private-key";
-  for (const mode of ["ineligible", "redacted", "no-cache", "truncated", "oversized", "corrupt", "withdrawn", "aborted"]) {
+  for (const mode of ["ineligible", "redacted", "no-cache", "truncated", "oversized", "corrupt",
+    "withdrawn", "lost-hit", "aborted", "budget"]) {
     const { host, observed, evidence } = fixture(rows);
-    let valid = true, loaded = 0, lookups = 0;
+    let valid = true, loaded = 0, lookups = 0, cancelled = 0;
+    if (mode === "budget") host.budget = { bandwidthBytes: signed.bytes.length - 1 };
     host.publicBundle = () => {
       if (mode === "redacted") throw Error("unavailable");
       return mode !== "ineligible";
@@ -266,6 +268,12 @@ test("oracle: withdrawn grants, invalid cache entries and interrupted transfers 
       lookups++;
       assert.equal(url, key);
       if (mode === "withdrawn") { valid = false; return; }
+      if (mode === "lost-hit") {
+        valid = false;
+        return new Response(new ReadableStream({
+          pull: assert.fail, cancel() { cancelled++; },
+        }, { highWaterMark: 0 }));
+      }
       if (mode === "aborted") { controller.abort(); return; }
       const bytes = signed.bytes.slice();
       if (mode === "truncated") return new Response(bytes.slice(1));
@@ -275,14 +283,17 @@ test("oracle: withdrawn grants, invalid cache entries and interrupted transfers 
     } };
     host.candidate = { ...signed, load: () => { loaded++; return signed.bytes; },
       edge: mode === "no-cache" ? undefined : { cache, key } };
-    const unavailable = ["truncated", "oversized", "corrupt", "withdrawn", "aborted"].includes(mode);
+    const errors = { truncated: "content", oversized: "content", corrupt: "content",
+      withdrawn: "forbidden", "lost-hit": "forbidden", budget: "budget" };
+    const unavailable = mode === "aborted" || mode in errors;
     if (unavailable) {
       await assert.rejects(deliverTransfer(host), mode === "aborted" ? { name: "AbortError" } :
-        { code: mode === "withdrawn" ? "forbidden" : "content" });
+        { code: errors[mode] });
       assert.equal(host.store.size, 0);
     } else await deliverTransfer(host);
     assert.equal(observed("reusable", !unavailable).actualBytes, unavailable ? 0 : signed.bytes.length);
-    assert.equal(lookups, mode === "no-cache" ? 0 : 1);
+    assert.equal(lookups, ["no-cache", "budget"].includes(mode) ? 0 : 1);
+    assert.equal(cancelled, mode === "lost-hit" ? 1 : 0);
     assert.equal(loaded, mode === "no-cache" ? 1 : 0);
     assert.equal(evidence[0].edgeHit, undefined);
     assert.equal(evidence[0].bundle, undefined);

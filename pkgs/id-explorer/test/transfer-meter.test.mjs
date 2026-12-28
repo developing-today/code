@@ -344,6 +344,9 @@ test("oracle: workerd edge lookups override both wrong predictions and persist o
     assert.equal(result.decision.strategy, "reusable");
     assert.equal(result.decision.actualBytes, signed.bytes.length);
     assert.equal(reads, 1);
+    const page = await call("read", { after: edgeHot ? 0 : 1, limit: 1 }, mode);
+    const expected = edgeHot ? 0 : 1;
+    assert.deepEqual(page.series.edge, [{ bundle: id, hits: expected, n: 1, rate: expected }]);
     for (const item of items) assert.deepEqual(store.get(item.file.hash), item.bytes);
     // This isolated test owns admission and population. Delivery only reads.
     if (edgeHot) await cache.put(key, new EdgeResponse(signed.bytes,
@@ -353,6 +356,8 @@ test("oracle: workerd edge lookups override both wrong predictions and persist o
   assert.equal(report.n, 2);
   assert.deepEqual(report.series.edge, [{ bundle: id, hits: 1, n: 2, rate: 0.5 }]);
   assert.deepEqual(report.decisions.map(row => row.inputs.edgeHot), [true, false]);
+  t.diagnostic(JSON.stringify({ observedEdgeHits: report.series.edge[0].hits, attempts: report.series.edge[0].n,
+    verifiedBundleBytes: signed.bytes.length, originLoads: reads }));
   assert.deepEqual(report.series.network, []);
   for (const decision of report.decisions) assert.equal(replayTransfer({ policy, decision }).strategy, "reusable");
   assert.doesNotMatch(JSON.stringify(report), /private-|fixture|meter.test|signature|raw-blake3/);
@@ -398,6 +403,7 @@ test("oracle: a real loopback client measures a framed batch through SQLite with
   assert.ok(Number.isFinite(bandwidth) && bandwidth > 0 && Number.isFinite(latencyMs) && latencyMs >= 0);
   const report = await call("read", {}, mode);
   assert.deepEqual(report.series.network, [[bandwidth, latencyMs]]);
+  t.diagnostic(JSON.stringify({ wireBytes: wire.length, bytesPerMs: bandwidth, latencyMs }));
   assert.doesNotMatch(JSON.stringify([sent, report]), /private-|127\.0\.0\.1|raw-blake3/);
   assert.equal(await call("read", {}, { ...mode, permissions: [] }), "refused");
 });
