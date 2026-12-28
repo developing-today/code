@@ -18,7 +18,8 @@ function checkpoint(value, bound) {
 }
 
 export function hostedWorld({ storage, pool, instance, now = Date.now, authority, executor,
-  retryLeaseMs = 30000 }) {
+  retryLeaseMs = 30000, clientLeaseMs = 300000 }) {
+  check(positive(clientLeaseMs) && clientLeaseMs >= 1000 && clientLeaseMs <= 3600000);
   check(positive(retryLeaseMs) && retryLeaseMs <= 300000);
   const { backend, shard } = pool.reservation(instance);
   const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
@@ -63,7 +64,26 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     check(text);
     const state = JSON.parse(text), at = clock();
     check(state.instance === instance && at >= state.updated);
-    return { text, state, at };
+    // A lost connection may never send leave. A client is present only
+    // until its last authenticated turn expires. Older checkpoints stored
+    // plain identities with no deadline, so require a fresh join for them.
+    let expiredInput = false;
+    const count = state.clients.length;
+    state.clients = state.clients.filter(entry => {
+      const legacy = typeof entry === "string";
+      if (!legacy && natural(entry?.at) && natural(entry.expires) &&
+          entry.at <= at && at < deadline(entry)) return true;
+      if (state.waiting && (legacy ? digest(new TextEncoder().encode(entry)) : entry?.owner) === state.waiting.owner) {
+        state.waiting = null;
+        expiredInput = true;
+      }
+      return false;
+    });
+    return { text, state, at, expired: count !== state.clients.length, expiredInput };
+  }
+  function deadline(entry) {
+    // A later policy change may shorten an existing lease, never extend it.
+    return Math.min(entry.expires, entry.at + clientLeaseMs);
   }
   function append(state, action, at, actor = null, link = null) {
     state.history.push({ action, at, version: state.version, generation: state.generation, actor,
@@ -182,7 +202,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
   // same exact actor, version, authority and unchanged durable predecessor.
   async function turn(action, input = {}) {
     input = structuredClone(input);
-    const { text, state, at } = load();
+    const { text, state, at, expired, expiredInput } = load();
     check(["join", "leave", "call", "view", "wake"].includes(action));
     if (action === "wake" && (state.due === null || state.due > at || state.due !== input.due ||
         state.generation !== input.generation || state.version !== input.version)) return { status: "stale" };
@@ -191,9 +211,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const actor = action === "wake" ? null : principal(m, action, state, input);
     if (actor === null) permit(action, m.version);
     const who = actor && actor.kind + ":" + actor.id + ":" + actor.artifact;
-    const online = state.clients.includes(who);
     const owner = who && digest(new TextEncoder().encode(who));
-    if (state.waiting && state.waiting.expires <= at) {
+    const online = state.clients.find(entry => entry.owner === owner);
+    if (expired) append(state, "clients-expired", at);
+    if (expiredInput || state.waiting && state.waiting.expires <= at) {
       state.waiting = null;
       append(state, "input-expired", at);
     }
@@ -201,7 +222,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       return { status: "disclose", version: m.version, effects: m.effects };
     if (action === "leave") {
       check(online);
-      state.clients = state.clients.filter(id => id !== who);
+      state.clients = state.clients.filter(entry => entry !== online);
       if (state.waiting?.owner === owner) state.waiting = null;
       state.lastActive = at;
       append(state, "leave", at, actor.artifact);
@@ -277,14 +298,24 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       state.lastWake = at;
       state.due = at + m.schedule.intervalMs;
     } else if (!catching) {
-      if (action === "join" && !online) state.clients.push(who);
-      if (actor.kind === "app") state.lastActive = at;
+      if (actor.kind === "app") {
+        const lease = { owner, at, expires: at + clientLeaseMs };
+        if (online) state.clients[state.clients.indexOf(online)] = lease;
+        else state.clients.push(lease);
+        state.lastActive = at;
+      }
     }
     const operation = catching ? "catch-up" : action;
     const result = storage.transactionSync(() => {
       check(JSON.stringify(m) === JSON.stringify(resolve(state.version)));
       if (actor === null) permit(action, state.version);
       else check(JSON.stringify(principal(m, action, state, input)) === JSON.stringify(actor));
+      // An operator reply can arrive after a client has timed out. Charge
+      // completed work but retain the prior checkpoint and retry position.
+      if (actor?.kind === "app") {
+        const finished = clock();
+        check(finished >= at && finished < (action === "join" ? at + clientLeaseMs : deadline(online)));
+      }
       if (!catching && action === "call") sql(`INSERT OR REPLACE INTO backend_world_callers
         VALUES(?,?,?,?,?,?)`, backend, shard, who, input.sequence, payload, state.turns);
       append(state, operation, at, actor?.artifact ?? m.schedule.review, actor?.link);
