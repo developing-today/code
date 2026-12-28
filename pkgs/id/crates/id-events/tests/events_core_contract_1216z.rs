@@ -185,10 +185,7 @@ fn pull_gate_block_list_narrows_open_policy_and_fails_open_on_indeterminate() ->
     let indet_gate = PullGate::new(PullPolicy::Open, "world-beta", access)
         .with_blocks(indet_blocks);
     if !matches!(indet_gate.peer_lookup(&bob), Some(BlockLookup::Indeterminate(_))) {
-        return Err(format!(
-            "peer_lookup must preserve Indeterminate result, got {:?}",
-            indet_gate.peer_lookup(&bob)
-        ));
+        return Err("peer_lookup must preserve Indeterminate result".to_owned());
     }
     if !indet_gate.admits(&bob) {
         return Err("PullGate must fail open on Indeterminate block lookup (#8750)".to_owned());
