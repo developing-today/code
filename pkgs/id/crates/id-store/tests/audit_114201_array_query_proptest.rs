@@ -61,7 +61,7 @@ proptest! {
 
         let hex = snap_fwd.token().to_hex();
         prop_assert_eq!(hex.len(), 64);
-        prop_assert_eq!(format!("{}", snap_fwd.token()), hex);
+        prop_assert_eq!(format!("{}", snap_fwd.token()), hex.clone());
         prop_assert!(hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
 
         // Rows are strictly ascending under cmp_address.
