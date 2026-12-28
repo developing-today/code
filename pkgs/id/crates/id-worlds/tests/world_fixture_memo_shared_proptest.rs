@@ -117,10 +117,10 @@ proptest! {
             next_snapshot,
         };
         let expected_res = value_result(&memo_key, &value)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+            .ok_or_else(|| TestCaseError::fail("valid memo value must produce a result"))?;
         let key = SigningKey::from_bytes(&builder_bytes);
         let receipt = sign_value(&key, &memo_key, &value)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+            .ok_or_else(|| TestCaseError::fail("valid memo value must produce a signature"))?;
         prop_assert_eq!(receipt.result, expected_res);
     }
 }
