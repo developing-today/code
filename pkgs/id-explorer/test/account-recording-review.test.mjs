@@ -109,6 +109,23 @@ test("workerd: a private review binds one signed transfer and leaves all public 
     fake.transaction = id => ({ ...host.transaction(id), ...delta });
     await assert.rejects(recordingRequest(fake, sale.tx_id));
   }
+  for (const phase of ["review", "approve", "confirm"]) {
+    let changed = false, signed = 0, reads = 0;
+    fake.transaction = id => changed ? { ...host.transaction(id), signature: "0".repeat(128) } : host.transaction(id);
+    await assert.rejects(reviewedVisibility(fake, sale.tx_id, {
+      async review(req) {
+        const receipt = await decision(req);
+        if (++reads === 1 ? phase === "review" : phase === "confirm") changed = true;
+        return receipt;
+      },
+      async approve(record, id) {
+        ++signed;
+        if (phase === "approve") changed = true;
+        return approve(record, id);
+      },
+    }), /Recording review unavailable/);
+    assert.equal(signed, phase === "review" ? 0 : 1);
+  }
   fake.transaction = id => host.transaction(id);
   await assert.rejects(reviewedVisibility(fake, sale.tx_id, { review: decision, async approve(record, id) {
     fake.read = () => ({ present: 1 });
