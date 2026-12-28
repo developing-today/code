@@ -2,38 +2,9 @@
 // does not authorize a new exchange or replace the authority's live trace.
 import { graphId } from "./evidence.mjs";
 import { isProvisionalPolicy, provisionalWindow } from "./provisional-policy.mjs";
-import { verifyPublicPayment } from "./public-verification.mjs";
+import { readPurchasePayment as payment } from "./public-purchase.mjs";
 import { verifies } from "./signing.mjs";
 import { amountOf, publicKey } from "./stage.mjs";
-
-// Capture the same exact bytes the public verifier checked. Never read
-// the object a second time to decide which leg or amount it represents.
-async function payment(unit, tx_id, { lookup, resolveName, readBlob }, policy) {
-  let id, bytes;
-  const report = await verifyPublicPayment({
-    operator: policy.owner, unit, tx_id,
-    async lookup(name, tx) {
-      const proof = structuredClone(await lookup(name, tx));
-      if (tx === tx_id && unit === name) id = proof?.recording;
-      return proof;
-    },
-    async resolveName(name) {
-      const row = structuredClone(await resolveName(name));
-      return row?.namespaceId === policy.namespace ? row : null;
-    },
-    async readBlob(ref) {
-      const raw = await readBlob(ref);
-      if (raw instanceof Uint8Array && raw.length <= 512 << 10 && ref === id) {
-        bytes = new Uint8Array(raw);
-        return bytes;
-      }
-      return raw;
-    },
-  });
-  if (!report.verified || report.elements.amounts !== "verified") return { report };
-  const { record } = JSON.parse(new TextDecoder().decode(bytes));
-  return { id, report, record };
-}
 
 function movement(record, kind, debit, credit, amount) {
   const [from, to] = record.postings;
