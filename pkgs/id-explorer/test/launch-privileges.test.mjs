@@ -734,3 +734,12 @@ test("a fresh wallet page can withdraw a signed grant without running its app",
     await page.evaluate(() => window.walletSession.abort());
     assert.equal(await page.locator("main").innerText(), "");
   });
+
+test("a host without a verified app binding cannot persist an open-ended wallet selection", async t => {
+  const d = device(t), session = d.open({ duration: "wallet-until-revoked" });
+  await assert.rejects(session.open(await signed()), /outside-request/);
+  assert.equal(session.prompts[0].walletLifetime, false);
+  assert.equal(session.journal.length, 0);
+  assert.equal(d.row(), undefined);
+  assert.deepEqual(session.runs, []);
+});

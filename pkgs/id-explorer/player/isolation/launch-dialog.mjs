@@ -113,7 +113,9 @@ export function launchDialog(surface) {
     add(period, "option", days + (days === 1 ? " day" : " days")).value = "default";
     if (days > 1) add(period, "option", "1 day").value = String(day);
     add(period, "option", "Only this run").value = "once";
-    add(period, "option", "Until I revoke").value = "until-revoked";
+    if (model.walletLifetime)
+      add(period, "option", "Until I revoke on this wallet").value = "wallet-until-revoked";
+    else add(period, "option", "Until I revoke or sign out").value = "until-revoked";
     if (!boxes.size) label.hidden = true;
     const actions = add(dialog, "p");
     const deny = add(actions, "button", "Open without access");

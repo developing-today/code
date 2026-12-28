@@ -123,8 +123,9 @@ The private authenticated standing journal retains signed decisions
 as immutable graph records with the `id.wallet.launch-selection/v1`
 label. The descriptor ID of this signed decision identifies the
 capability. Revocation names it directly. Denial grants no scope.
-Explicit once and open-ended choices are recorded without making
-them restorable.
+Run-only and session choices are recorded and expire with their session.
+Only the explicit wallet choice below can restore a grant without a fixed
+expiry.
 
 For an accepted launch the trusted worker reports counts for the
 original grant's operations. The host checks the signed limits and
@@ -145,7 +146,7 @@ and settlements stay in the ledger. These counters confer no spending,
 publication or private-read authority. The journal and graph bytes
 remain inside the authenticated wallet service.
 
-## Restoring bounded launch grants
+## Restoring signed launch grants
 
 An authenticated host can opt in to the [standing grant journal](../player/isolation/standing-journal.mjs)
 with `conditionWallet({ ...options, standing: { storage, provider, active } })`.
@@ -173,9 +174,17 @@ The journal stores at most one head per user, publisher and app. A
 successful launch commits its start time and increments the signed use
 count when the worker result is accepted. A failed run never refreshes
 recency. The original expiry remains fixed. Run-only choices, denials
-and open-ended selections supply no restorable approval. Open-ended
-choices remain available within their original session. Restoration
-is lazy, so the grants view lists restored grants after the app opens.
+and legacy `until-revoked` selections supply no restorable approval.
+
+For a broker-backed app requesting only public graph reads or clock
+ticks at launch, the private dialog offers **Until I revoke on this
+wallet**. The trusted prompt must return `duration: "wallet-until-revoked"`
+to record this choice. The signed selection includes `walletLifetime: true`.
+The wallet still rechecks the current app, scope limits, user and provider
+on every open and asks again after inactivity or a permission change.
+No existing selection inherits this lifetime. The default remains 30 days.
+Payment selections cannot use this option. The grants view lets the user
+review and revoke a saved grant before reopening the app.
 
 Withdrawal invalidates the previous head synchronously before awaiting
 the signed record. An interruption can leave an empty head which

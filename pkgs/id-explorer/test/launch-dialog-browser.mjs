@@ -28,7 +28,7 @@ try {
     window.controller = new AbortController();
     window.answer = display({
       app: "list", publisher: "peer", buildSha256: "a".repeat(64), reason: "changed",
-      recipient: { app: removed, world: retained, path: ["album", "review"] },
+      walletLifetime: true, recipient: { app: removed, world: retained, path: ["album", "review"] },
       windowMs: 30 * 86_400_000, added: ["time.tick"], removed: [removed], retained: [retained],
       limits: { "time.tick": "At most 2 uses per run" },
       uses: { "time.tick": { max: 2, value: 2 } },
@@ -82,6 +82,12 @@ try {
   assert.deepEqual(await answer(), { selected: ["time.tick", retained], uses: { "time.tick": 1 }, duration: "once" });
   await restored();
   await show();
+  assert.equal(await dialog.locator("select").inputValue(), "default");
+  await dialog.locator("select").selectOption({ label: "Until I revoke on this wallet" });
+  await dialog.getByRole("button", { name: "Open with selected access" }).tap();
+  assert.deepEqual(await answer(), { selected: [retained], duration: "wallet-until-revoked" });
+  await restored();
+  await show();
   await dialog.getByRole("button", { name: "Open without access" }).tap();
   assert.equal(await answer(), null);
   await restored();
@@ -105,6 +111,7 @@ try {
         limits: { [retained]: "At most 3 uses per run" },
       }, new AbortController().signal);
     }, { blocked, retained });
+    assert.equal(await dialog.locator('option[value="wallet-until-revoked"]').count(), 0);
     const text = await dialog.innerText();
     assert.match(text, /These changes do not grant access/);
     assert.match(text, blocked ? /can no longer ask/ : /can now ask/);
