@@ -38,23 +38,22 @@ The puzzle has no hidden information. Records carry the deal number, the tiles, 
 
 A snapshot (`FIFTEEN1`, unchanged) holds the seed, tiles, moves, hints, undos, level, the undo history (`past`), the journal, steps and the last message. Par, budget, grade and failure derive from those fields, so older snapshots restore as-is — one saved past its budget restores as failed, recoverable by undo or restart. A restore refuses a frame that does not hold each tile and the gap exactly once, or that cannot be solved, and starts deal 1 instead.
 
-## Manifest (`app.toml`)
+## Host ABI & Platform Contracts
 
-- **App**: `id = "fifteen-puzzle"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
-- **Program**: `kind = "roc-world"`, `source = "program/"`
-- **Web Interface**: `mode = "adapter"`, `route = "/fifteen-puzzle"`, `wasm_bundle = "web/fifteen-puzzle-web.wasm"`
-- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_model| "{}"` and 23 inline `expect` tests)
-- **Living Specifications & Stdio**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `App.stdio_program`
+`app.toml` declares `id = "fifteen-puzzle"`, `name = "Fifteen Puzzle"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/fifteen-puzzle"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/fifteen-puzzle-web.wasm"`, `purity = "pure"`, `permissions = []`).
+
+- **Host ABI & WANTS Protocol**: `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `core/App.roc:184` declaring `wants = |_model| "{}"` (matching `purity = "pure"`, `permissions = []`) and 23 inline `expect` tests.
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = App.program` (building `program/fifteen-puzzle.wasm` and `web/fifteen-puzzle-web.wasm`), while `stdio/main.roc` exports `program = App.stdio_program` (building `stdio/fifteen-puzzle-stdio`).
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test apps/fifteen-puzzle/core/main.roc
-bash apps/fifteen-puzzle/program/build.sh
-bash apps/fifteen-puzzle/web/build.sh
-bash apps/fifteen-puzzle/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/fifteen-puzzle/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/fifteen-puzzle/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/fifteen-puzzle/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/fifteen-puzzle/stdio/build.sh
 ```
 
 The layout follows the other games here: the game lives in `core/App.roc` (`purity = "pure"`, `permissions = []`), the `program/`, `web/` (`web/fifteen-puzzle-web.wasm`) and `stdio/` adapters each wrap it, and `line_mode = true` (`default_surface = "semantic"`) exposes it across `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
