@@ -138,7 +138,7 @@ proptest! {
         match (actual, expected_idx) {
             (None, None) => {}
             (Some(matched), Some(idx)) => {
-                prop_assert_eq!(matched.authority, labels[idx]);
+                prop_assert_eq!(matched.authority, labels[idx].clone());
                 prop_assert_eq!(matched.candidates, expected_cands);
             }
             (a, e) => prop_assert!(false, "priority mismatch: actual={a:?}, expected_idx={e:?}"),
@@ -209,7 +209,7 @@ proptest! {
         match (actual, oracle) {
             (None, None) => {}
             (Some(matched), Some((expected_target, expected_idxs))) => {
-                prop_assert_eq!(matched.target, expected_target);
+                prop_assert_eq!(matched.target.clone(), expected_target);
                 let expected_auths: Vec<String> = expected_idxs
                     .iter()
                     .map(|&i| labels[i].clone())
