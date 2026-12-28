@@ -78,7 +78,7 @@ test("whole-catalog selection covers every guest once and rejects incomplete sta
   assert.deepEqual(selectCatalog("@catalog", registry, stage), ["lounge", "notes-wall", "reversi"]);
   assert.deepEqual(selectCatalog("@catalog:0/2", registry, stage), ["lounge", "reversi"]);
   assert.deepEqual(selectCatalog("@catalog:1/2", registry), ["notes-wall"]);
-  assert.throws(() => selectCatalog("@catalog:0/2", registry, [stage[0], stage[2]]), /staged preview roster/);
+  assert.throws(() => selectCatalog("@catalog:1/2", registry, [stage[0], stage[2]]), /staged preview roster/);
   assert.throws(() => selectCatalog("@catalog", registry, [...stage, stage[0]]), /builtin-preview-entry/);
   assert.throws(() => selectCatalog("@catalog", [{ id: "unlisted-app", service: false }]), /missing publisher/);
   for (const invalid of ["@catalog:1/1", "@catalog:0/4", "@catalog:1/0", "@catalog:01/2", "@catalog:0/2x"])
@@ -103,8 +103,10 @@ async function stagedReader(root, pin) {
 }
 
 const requested = process.env.ID_LISTING_DEMOS;
-const staged = requested && process.env.ID_LISTING_STAGE &&
-  await stagedReader(process.env.ID_LISTING_STAGE, process.env.ID_LISTING_CATALOG_SHA256);
+const { ID_LISTING_STAGE: root, ID_LISTING_CATALOG_SHA256: pin } = process.env;
+if (requested && (root !== undefined || pin !== undefined))
+  assert.ok(root && /^[0-9a-f]{64}$/.test(pin), "select a staged directory and its independent SHA-256 together");
+const staged = requested && root && await stagedReader(root, pin);
 const ids = requested?.startsWith("@catalog")
   ? selectCatalog(requested, JSON.parse(await readFile("src/packaged.json")), staged?.entries)
   : requested === "all" ? listingIds : requested ? requested.split(",") : [];

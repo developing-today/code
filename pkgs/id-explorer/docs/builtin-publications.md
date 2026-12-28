@@ -408,7 +408,9 @@ For four Fleet jobs, select `@catalog:0/4` through `@catalog:3/4` on the
 same revision and stage. The check sorts all executable IDs, excludes
 services and assigns each ID to exactly one job. It refuses a missing
 preview or a different staged roster before splitting the work. This
-includes the Notes Wall tutorial in its actual source directory. The
+includes the Notes Wall tutorial in its actual source directory. Set the
+directory and its digest together, or omit both for local builds. Each job
+checks the bytes it selects. A complete result needs all jobs. The
 existing `all` selection still checks just the individual listings.
 
 ### Measure paired demo openings
