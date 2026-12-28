@@ -1,0 +1,91 @@
+name: Vendor Sync & Cartridge Auto-Discovery
+
+on:
+  schedule:
+    # Weekly Sunday 06:17 UTC (off-minute to avoid top-of-hour pileups; #4988)
+    - cron: "17 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Sync mode: check (offline), sync (upstream discovery + lock update), mirror-and-sync (mirror to developing-today-vendored)"
+        type: choice
+        required: true
+        default: "check"
+        options:
+          - check
+          - sync
+          - mirror-and-sync
+      source:
+        description: "Optional single sourceId from pkgs/id/scripts/vendor_sources.json"
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: "Run without mutating GitHub mirrors or writing vendor_lock.json"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && github.run_id || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  vendor-sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.VENDOR_ORG_TOKEN || secrets.GH_TOKEN || github.token }}
+      VENDOR_MODE: ${{ github.event_name == 'schedule' && 'sync' || inputs.mode }}
+      VENDOR_SOURCE: ${{ inputs.source }}
+      VENDOR_DRY_RUN: ${{ github.event_name == 'schedule' && 'true' || inputs.dry_run }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Run license & vendor unit tests
+        run: |
+          python3 -I -m unittest discover -s pkgs/id/scripts -p 'test_check_licenses.py' -v
+          python3 -I -m unittest discover -s pkgs/id/scripts -p 'test_vendor_sync.py' -v
+
+      - name: Validate platform license notices
+        run: |
+          python3 -I pkgs/id/scripts/check_licenses.py --check
+
+      - name: Run vendor sync / zero-loss check
+        run: |
+          set -euo pipefail
+          args=()
+          case "${VENDOR_MODE}" in
+            check)
+              args+=(--check)
+              ;;
+            sync)
+              args+=(--sync)
+              ;;
+            mirror-and-sync)
+              args+=(--mirror)
+              ;;
+            *)
+              echo "Unsupported mode: ${VENDOR_MODE}" >&2
+              exit 2
+              ;;
+          esac
+          if [ -n "${VENDOR_SOURCE}" ]; then
+            args+=(--source "${VENDOR_SOURCE}")
+          fi
+          if [ "${VENDOR_DRY_RUN}" = "true" ] && [ "${VENDOR_MODE}" != "check" ]; then
+            args+=(--dry-run)
+          fi
+          args+=(--json)
+          python3 -I pkgs/id/scripts/vendor_sync.py "${args[@]}"

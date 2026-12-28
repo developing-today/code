@@ -32,6 +32,7 @@ import {rally} from './rally.mjs'
 import {defaultAlias} from '../player/club/identity.mjs'
 import {createGraphRecorder} from './graph-sync.mjs'
 import {buildRegistryFallbackNotices,loadNotices,renderNoticesDom} from '../platforms/notices-panel.mjs'
+import {isFirstLoadNoticeHidden,setFirstLoadNoticeHidden,showSuperFirstLoadNotice} from '../platforms/first-load-notice.mjs'
 
 export {CHAT_CHANNELS,parseChatChannel,canHearMessage}
 
@@ -1172,6 +1173,30 @@ if (HAS_DOM) {
       api.layout.apply()
       walker.cancel();wake()
     })
+    const prefsRoot=$('content')?.querySelector('.control-prefs')||$('content')
+    if(prefsRoot){
+      const heading=document.createElement('h3')
+      heading.textContent='Notices'
+      const label=document.createElement('label')
+      label.className='notice-pref-toggle'
+      label.setAttribute('data-first-load-notice-toggle','')
+      const cb=document.createElement('input')
+      cb.type='checkbox'
+      cb.id='pref-hide-first-load-notice'
+      cb.checked=isFirstLoadNoticeHidden()
+      cb.onchange=()=>{
+        setFirstLoadNoticeHidden(cb.checked)
+        log('settings',{key:'hideFirstLoadNotice',value:cb.checked})
+      }
+      label.append(cb,document.createTextNode(' Hide first-load copyright & license notices'))
+      const actionBar=prefsRoot.lastElementChild
+      if(actionBar&&actionBar.tagName==='DIV'){
+        prefsRoot.insertBefore(heading,actionBar)
+        prefsRoot.insertBefore(label,actionBar)
+      }else{
+        prefsRoot.append(heading,label)
+      }
+    }
   }
   function say(text){notice=text;till=performance.now()+2700;wake()}
   function release(){
@@ -1336,6 +1361,77 @@ if (HAS_DOM) {
     travel.stand();player.emote=value;emoteUntil=ttl?performance.now()+ttl:0
     log('input',{action:'gesture',value});close();api.pose();wake()
   }
+  function safeNoticeHttpUrl(value){
+    if(typeof value!=='string')return null
+    const s=value.trim()
+    if(!s||/[\u0000-\u001f\u007f\\\s"'<>]/.test(s))return null
+    try{
+      const parsed=new URL(s)
+      if((parsed.protocol!=='https:'&&parsed.protocol!=='http:')||parsed.username||parsed.password)return null
+      return s
+    }catch{return null}
+  }
+  function appendGameSourceLinks(parent,game){
+    if(!parent||!game)return null
+    const sec=document.createElement('section')
+    sec.className='cabinet-source-info'
+    sec.setAttribute('data-source-license','')
+    const h=document.createElement('h3')
+    h.textContent=(game.title||game.id||'Cabinet')+' — License & Source'
+    sec.appendChild(h)
+    const license=game.license||'MIT OR Apache-2.0'
+    const author=game.author||'developing.today LLC & contributors'
+    const copyright=game.copyright||'Copyright developing.today LLC & contributors to the project.'
+    const metaP=document.createElement('p')
+    metaP.textContent='License: '+license+' · Author: '+author
+    sec.appendChild(metaP)
+    const copyP=document.createElement('p')
+    copyP.textContent=copyright
+    sec.appendChild(copyP)
+    const trueUrl=safeNoticeHttpUrl(game.upstreamSourceUrl)||safeNoticeHttpUrl(game.sourceUrl)
+    const vendorUrl=safeNoticeHttpUrl(game.vendorUrl)
+    if(trueUrl||vendorUrl){
+      const links=document.createElement('div')
+      links.className='source-links'
+      links.setAttribute('data-source-links','')
+      if(trueUrl){
+        const p=document.createElement('p')
+        p.setAttribute('data-link-role','true-source')
+        p.appendChild(document.createTextNode('True Source: '))
+        const a=document.createElement('a')
+        a.href=trueUrl;a.target='_blank';a.rel='noopener noreferrer'
+        a.setAttribute('data-notice-link','true-source')
+        a.textContent=trueUrl
+        p.appendChild(a);links.appendChild(p)
+      }
+      if(vendorUrl){
+        const p=document.createElement('p')
+        p.setAttribute('data-link-role','vendor-mirror')
+        p.appendChild(document.createTextNode('Vendor Mirror: '))
+        const a=document.createElement('a')
+        a.href=vendorUrl;a.target='_blank';a.rel='noopener noreferrer'
+        a.setAttribute('data-notice-link','vendor-mirror')
+        a.textContent=vendorUrl
+        p.appendChild(a);links.appendChild(p)
+      }
+      sec.appendChild(links)
+    }
+    parent.appendChild(sec)
+    return sec
+  }
+  function mountCabinetNotice(game){
+    const handle=showSuperFirstLoadNotice({
+      container:dialog,
+      title:game.title||game.id,
+      license:game.license||'MIT OR Apache-2.0',
+      author:game.author||'developing.today LLC & contributors',
+      copyright:game.copyright||'Copyright developing.today LLC & contributors to the project.',
+      sourceUrl:safeNoticeHttpUrl(game.upstreamSourceUrl)||safeNoticeHttpUrl(game.sourceUrl)||undefined,
+      vendorUrl:safeNoticeHttpUrl(game.vendorUrl)||undefined,
+      autoDismissMs:1200,
+    })
+    if(handle&&typeof handle.dismiss==='function')api.onClose(handle.dismiss)
+  }
   function launch(game,watch=false){
     if(!game)return
     if(activeGoto&&game.id&&String(game.id).toLowerCase()===activeGoto.gameId.toLowerCase())clearGoto()
@@ -1345,6 +1441,7 @@ if (HAS_DOM) {
       if(game.id==='lanterns')lanterns(api,game.mirror)
       else rally(api,watch,game.seed)
       cabinetView(api,dialog,null,preferences)
+      mountCabinetNotice(game)
       api.onClose(()=>{if(api.currentGame===game)api.currentGame=null})
       return
     }
@@ -1359,16 +1456,33 @@ if (HAS_DOM) {
     const actions=url?dialog.querySelector('header'):root
     const forums=button(actions,game.title+' forums',()=>openForums(api,{scope:game.id,title:game.title+' forums',author:player.name}))
     const chatButton=button(actions,'Cabinet chat',()=>{chatChannel='cabinet';close();$('talk').click()})
+    let sourceDrawer=null
+    const toggleSourceDrawer=()=>{
+      if(sourceDrawer&&sourceDrawer.isConnected){sourceDrawer.remove();sourceDrawer=null;return}
+      sourceDrawer=document.createElement('div')
+      sourceDrawer.className='cabinet-source-drawer'
+      sourceDrawer.setAttribute('role','region')
+      sourceDrawer.setAttribute('aria-label','Cabinet source and license')
+      sourceDrawer.style.cssText='position:fixed;top:52px;right:16px;z-index:9400;max-width:420px;padding:12px 14px;border-radius:10px;background:rgba(11,20,34,0.96);color:#ecf5ff;border:1px solid rgba(124,247,214,0.35);box-shadow:0 10px 28px rgba(0,0,0,0.45);'
+      appendGameSourceLinks(sourceDrawer,game)
+      const closeBtn=document.createElement('button')
+      closeBtn.type='button';closeBtn.textContent='Close'
+      closeBtn.onclick=()=>{sourceDrawer?.remove();sourceDrawer=null}
+      sourceDrawer.appendChild(closeBtn)
+      dialog.appendChild(sourceDrawer)
+    }
+    const sourceButton=button(actions,'Source',toggleSourceDrawer)
     if(url){
       forums.setAttribute('aria-label',forums.textContent)
       forums.textContent='Forums'
-      api.onClose(()=>{forums.remove();chatButton.remove()})
+      api.onClose(()=>{forums.remove();chatButton.remove();sourceButton.remove();sourceDrawer?.remove();sourceDrawer=null})
     }
     if(!url){api.currentGame=null;add(root,'p','This machine is unavailable.');return}
     player.game=game.id;api.pose()
     const frame=add(root,'iframe','')
     frame.title=game.title;frame.allow='fullscreen; gamepad';frame.src=url.href
     cabinetView(api,dialog,frame,preferences)
+    mountCabinetNotice(game)
     api.onClose(()=>{if(api.currentGame===game)api.currentGame=null;log('end',{game:game.id});player.game='';player.view='';api.pose()})
   }
   function readRoom(){openRoomText(api,()=>({nearby,active,seated:!!travel.seat(),riding:tube.riding()}))}
@@ -1437,11 +1551,23 @@ if (HAS_DOM) {
     link(root,'System consoles','/try/system/wasm4/')
     button(root,'Credits & Licenses',()=>{
       const rootPanel=panel('Third-Party Credits & License Notices')
+      if(api.currentGame)appendGameSourceLinks(rootPanel,api.currentGame)
+      const noticeOpts=api.currentGame?{appNotice:api.currentGame}:{}
       const mount=add(rootPanel,'div','')
-      mount.append(renderNoticesDom(buildRegistryFallbackNotices(),document))
+      mount.append(renderNoticesDom(buildRegistryFallbackNotices(),document,noticeOpts))
       void loadNotices('/try/platforms/notices/').then(entries=>{
-        if(mount.isConnected)mount.replaceChildren(renderNoticesDom(entries,document))
+        if(mount.isConnected)mount.replaceChildren(renderNoticesDom(entries,document,noticeOpts))
       }).catch(()=>{})
+      const sourced=api.catalog.filter(g=>safeNoticeHttpUrl(g.upstreamSourceUrl)||safeNoticeHttpUrl(g.sourceUrl))
+      if(sourced.length){
+        const details=document.createElement('details')
+        details.className='cabinet-source-directory'
+        const summary=document.createElement('summary')
+        summary.textContent='Cabinet Source & License Directory ('+sourced.length+')'
+        details.appendChild(summary)
+        for(const g of sourced)appendGameSourceLinks(details,g)
+        rootPanel.appendChild(details)
+      }
     })
     link(root,'Launchpad ↗','/try/store/')
     add(root,'h3',(place?'In the room · ':'In the hotel · ')+(api.people().length+1))
@@ -2156,14 +2282,33 @@ if (HAS_DOM) {
     const listings=store?.listings?.filter(x=>x.namespace==='id'&&!x.hidden).map(({
       id,title,launch,namespace,featured,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     })=>({
       id,title,launch,namespace,featured:featured===true,category,surface,primaryGenre,qualityTier,qualityScore,
       verified,playable,degraded,hasReplayOverlay,hasProgression,graphIntegrated,cabinetIcon,screenshot,
+      license,licenseSource,author,copyright,sourcePath,sourceCommit,sourceUrl,
+      upstreamSourceUrl,upstreamRevision,vendorUrl,vendorRevision,
     }))
     if(listings?.length)save('catalog',listings)
     const available=listings?.length?listings:local('catalog',[])
+    const provenanceById=new Map(available.map(o=>[o.id,o]))
     api.catalog=catalog(available.filter(o=>o.id!=='lanterns'))
     api.catalog.push({id:'lanterns',title:'Lanterns'})
+    for(const entry of api.catalog){
+      const meta=provenanceById.get(entry.id)
+      entry.license=meta?.license||entry.license||'MIT OR Apache-2.0'
+      entry.licenseSource=meta?.licenseSource||entry.licenseSource||'repo-default'
+      entry.author=meta?.author||entry.author||'developing.today LLC & contributors'
+      entry.copyright=meta?.copyright||entry.copyright||'Copyright developing.today LLC & contributors to the project.'
+      if(meta?.sourcePath)entry.sourcePath=meta.sourcePath
+      if(meta?.sourceCommit)entry.sourceCommit=meta.sourceCommit
+      if(meta?.sourceUrl)entry.sourceUrl=meta.sourceUrl
+      if(meta?.upstreamSourceUrl)entry.upstreamSourceUrl=meta.upstreamSourceUrl
+      if(meta?.upstreamRevision)entry.upstreamRevision=meta.upstreamRevision
+      if(meta?.vendorUrl)entry.vendorUrl=meta.vendorUrl
+      if(meta?.vendorRevision)entry.vendorRevision=meta.vendorRevision
+    }
     const id=scope==='guest'?local('seed','u-'+crypto.randomUUID().replaceAll('-','').repeat(2)):scope
     save('seed',id)
     const n=parseInt(id.slice(-6),16)||101
