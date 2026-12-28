@@ -71,22 +71,21 @@ capability-request contracts. `stdio/main.roc` wraps `Game.program` via
 `Inspect.stdio_turns(Game.program, "reversi", summary, seat)` (`READY`/`OK`/`ERR:`/`RESET`/`BYE`
 line protocol with `records`/`state`, `reset`, and `quit`), and `web/build.sh` enforces
 a zero-argument guard (`exit 2`) and `wasm_size_budget`. `game/Game.roc` contains 47 `expect` tests and
-`stdio/main.roc` contains 6 `expect` tests (53 total). Run from
-`pkgs/id/apps/reversi/` inside `nix develop ./pkgs/id`:
+`stdio/main.roc` contains 6 `expect` tests (53 total). Run from the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
 # Unit tests (47 expects in game/Game.roc + 6 expects in stdio/main.roc)
-roc test game/main.roc
-roc test stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/reversi/stdio/main.roc
 
 # roc-world module (program/reversi.wasm)
-bash program/build.sh
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reversi && bash program/build.sh'
 
 # roc-web-wasm bundle (web/reversi-web.wasm)
-bash web/build.sh
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reversi && bash web/build.sh'
 
 # native roc-stdio binary (stdio/reversi-stdio)
-bash stdio/build.sh
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/reversi && bash stdio/build.sh'
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

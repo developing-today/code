@@ -250,6 +250,13 @@ and `world.info`. `platform.roc` exposes 9 platform modules (`Screen`, `Key`,
 `package.roc` exposes all 14 shared modules (adding `RocList`, `RocNum`,
 `RocApart`, `Viewer`, and `Pointer`).
 
+The private scalar graph launcher also uses opcode `9` for a participant-zero
+result event (up to 64 KiB). It returns the immediate view and commits one
+update. The view and save are pure projections of the same pending state and
+event under one call deadline. This keeps the transient preview out of public
+records and saved state. Rebuild the worker and the native app for this path.
+Older workers reject the extension. Ordinary world sessions use opcodes 1–8.
+
 ### Repeating an exact native build
 
 Run `bash examples/roc-world/build-native.sh` from pkgs/id with the

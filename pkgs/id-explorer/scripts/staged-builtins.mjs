@@ -44,8 +44,11 @@ export function stagedPlayer(directory, entries) {
 // Private release host. The approved catalog digest, revision and per-app
 // records must come from the independent release authority. Local files
 // cannot assert that a job passed or that an app is eligible to run.
-export async function stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal, expectedIds }) {
-  const check = ok => { if (!ok) throw Error("builtin-catalog"); };
+function check(ok) {
+  if (!ok) throw Error("builtin-catalog");
+}
+
+export async function readStagedCatalog(directory, { revision, catalogSha256, authorized, signal, expectedIds }) {
   check(typeof revision === "string" && /^[a-f0-9]{40}$/.test(revision) &&
     typeof catalogSha256 === "string" && /^[a-f0-9]{64}$/.test(catalogSha256));
   const scope = Object.freeze({ revision, catalogSha256 });
@@ -79,6 +82,16 @@ export async function stageCatalog(directory, { revision, catalogSha256, authori
     check(expected.size === expectedIds.length && expected.size === entries.length &&
       entries.every(entry => expected.has(entry.id)));
   }
+  const readModule = (entry, length) => {
+    check(entries.includes(entry));
+    return read(join(directory, "apps", entry.id + "-web.wasm"), length);
+  };
+  return { scope, active, load, entries: Object.freeze(entries), services: ids.size - entries.length, readModule };
+}
+
+export async function stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal, expectedIds }) {
+  const { scope, active, load, entries, services, readModule } = await readStagedCatalog(directory,
+    { revision, catalogSha256, authorized, signal, expectedIds });
   const promote = stagedPlayer(directory, entries);
   const targets = new Set(), plans = [];
   // Check all modules before the first append. Retain the approval
@@ -92,7 +105,7 @@ export async function stageCatalog(directory, { revision, catalogSha256, authori
       active();
       return host.approveStage(item) === true;
     } };
-    const bytes = await read(join(directory, "apps", entry.id + "-web.wasm"), release.compiledBytes);
+    const bytes = await readModule(entry, release.compiledBytes);
     const { selection, approved } = await index.checkStaged(release, guarded, { revision, entry, bytes, previous });
     const key = JSON.stringify([selection.scope, selection.namespace, selection.name]);
     check(!targets.has(key));
@@ -121,5 +134,5 @@ export async function stageCatalog(directory, { revision, catalogSha256, authori
     } catch { return false; }
   };
   check(current());
-  return Object.freeze({ ...scope, services: ids.size - entries.length, entries: Object.freeze(receipts), current });
+  return Object.freeze({ ...scope, services, entries: Object.freeze(receipts), current });
 }

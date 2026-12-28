@@ -13,8 +13,8 @@ Routes:
   `getContainer(env.HELLO_CONTAINER, name)` with URL-decoded `<name>`
   (returns HTTP 400 `{"error":"malformed percent-encoding in name"}`
   on malformed percent-encoding; `#2720`)
-- `/lite` — HelloLite (official image, instance_type "lite")
-- `/probe` — CrawlerProbe: the Lab Ops Hub crawler image inside a fresh
+- `/lite` — `HelloLite` via `env.HELLO_LITE` (official image, `instance_type` `"lite"`)
+- `/probe` — `CrawlerProbe` via `env.CRAWLER_PROBE`: the Lab Ops Hub crawler image inside a fresh
   container application (the isolation probe that split "our image" from
   "their platform" from "the wedged Oct-20 application")
 - `/worker-marker` — plain Worker response, to tell Worker-served from

@@ -413,7 +413,56 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
+const CATALOG_META_FIELDS = ['namespace','kind','vmFamily','systemId','origin','isVmHost','runtimeKind','programKind','package','placement','cabinetPlacement','surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
+const SAME_ORIGIN_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers|store|warehouse-sim)\/|#[a-z0-9-]+$|$)/
+const UNSAFE_LAUNCH_CHARS_RE = /[\s\u0000-\u001f\u007f\\]/
+const EXPLICIT_LAUNCH_CREDS_RE = /^https?:\/\/[^/?#]*@/i
+const SAFE_SYSTEM_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
+
+function resolveCatalogLaunch(o){
+  const raw=typeof o?.launch==='string'?o.launch:''
+  if(raw){
+    if(raw.length>2048||UNSAFE_LAUNCH_CHARS_RE.test(raw)||raw.startsWith('//')||EXPLICIT_LAUNCH_CREDS_RE.test(raw))return null
+    if(raw.startsWith('/')){
+      const rawPath=raw.split(/[?#]/,1)[0]
+      if(rawPath.includes('..'))return null
+      let decodedRaw=rawPath
+      for(let pass=0;pass<2;pass++){
+        let next
+        try{next=decodeURIComponent(decodedRaw)}catch{return null}
+        if(next.includes('..')||UNSAFE_LAUNCH_CHARS_RE.test(next)||next.includes('//'))return null
+        if(next===decodedRaw)break
+        decodedRaw=next
+      }
+      let u
+      try{
+        u=new URL(raw,'https://example.invalid')
+      }catch{return null}
+      if(u.origin!=='https://example.invalid'||u.username||u.password)return null
+      let decodedPath
+      try{decodedPath=decodeURIComponent(u.pathname)}catch{return null}
+      if(UNSAFE_LAUNCH_CHARS_RE.test(decodedPath)||decodedPath.includes('..'))return null
+      if(SAME_ORIGIN_LAUNCH_RE.test(u.pathname))return raw
+      return null
+    }
+    const isWebPublished=(typeof o.namespace==='string'&&o.namespace!==''&&o.namespace!=='id')||o.origin==='web'
+    if(isWebPublished&&/^https:\/\//i.test(raw)){
+      try{
+        const u=new URL(raw)
+        if(u.protocol==='https:'&&!u.username&&!u.password&&Boolean(u.hostname))return raw
+      }catch{return null}
+    }
+    return null
+  }
+  if(o?.kind==='cartridge'&&typeof o.systemId==='string'&&SAFE_SYSTEM_ID_RE.test(o.systemId)){
+    const slug=typeof o.cartridgeSlug==='string'&&o.cartridgeSlug.trim()?o.cartridgeSlug.trim():o.id
+    return `/try/system/?system=${encodeURIComponent(o.systemId)}&cartridge=${encodeURIComponent(slug)}`
+  }
+  if(o?.package===true&&typeof o.id==='string'&&o.id){
+    return `/try/store/?app=${encodeURIComponent(o.id)}`
+  }
+  return null
+}
 const CATEGORY_PRIMARY_GENRE = Object.freeze({
   game: 'arcade',
   tool: 'productivity',
@@ -486,19 +535,32 @@ function derivePrimaryGenre(o){
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
   const items=new Map([['rally',{id:'rally',title:'Rally',...fallbackMeta('rally')}]])
-  for(const o of listings){
-    if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch)){
-      const item={id:o.id,title:o.title,launch:o.launch}
-      for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
-      if(typeof item.primaryGenre!=='string'||!item.primaryGenre.trim()) item.primaryGenre=derivePrimaryGenre(o)
-      items.set(o.id,item)
-    }
+  for(const o of listings??[]){
+    if(!o||typeof o!=='object'||o.hidden||typeof o.id!=='string'||!o.id||o.id==='rally'||o.id==='super')continue
+    const launch=resolveCatalogLaunch(o)
+    if(!launch)continue
+    const item={id:o.id,title:o.title,launch}
+    for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
+    if(typeof item.primaryGenre!=='string'||!item.primaryGenre.trim()) item.primaryGenre=derivePrimaryGenre(o)
+    items.set(o.id,item)
   }
   if(items.size===1)for(const id of first.slice(1)){
     const place={driftline:'live','aurora-reach':'reach','sky-courier':'haven'}[id]
     items.set(id,{id,title:id.replaceAll('-',' '),launch:place?'/try/'+place+'/':'/try/player/?app='+id,...fallbackMeta(id)})
   }
-  // Immutable pinned order keeps every existing cabinet at its permanent coordinates.
-  const extras=[...items.keys()].filter(id=>!CABINET_REGISTRY.includes(id))
-  return [...new Set([...first,...CABINET_REGISTRY,...extras])].map(id=>items.get(id)).filter(Boolean)
+  // Immutable pinned order keeps every existing cabinet's registryIndex stable
+  // even when other apps are added, hidden, or removed (no .filter(Boolean) index shift).
+  const pinnedOrder=[...new Set([...first,...CABINET_REGISTRY])]
+  const pinnedSet=new Set(pinnedOrder)
+  const extras=[...items.keys()].filter(id=>!pinnedSet.has(id))
+  const out=[]
+  for(let i=0;i<pinnedOrder.length;i++){
+    const entry=items.get(pinnedOrder[i])
+    if(entry)out.push({...entry,registryIndex:i})
+  }
+  for(let j=0;j<extras.length;j++){
+    const entry=items.get(extras[j])
+    if(entry)out.push({...entry,registryIndex:pinnedOrder.length+j})
+  }
+  return out
 }

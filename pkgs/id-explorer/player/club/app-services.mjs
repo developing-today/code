@@ -4,6 +4,16 @@ import { matchesRunIssuer, readRunKeys, publicLiveHeader, publicLiveFrame, previ
   verifyScoreReceipt, verifyCompetitionPage, verifyCompetitionReceipt } from "./score-proof.mjs";
 import { hasOverride } from "../../community/target.mjs";
 
+export function pacifismLevel(records) {
+  const {walls,curve}=records?.initial ?? {}, mode=records?.mode;
+  if (!["pacifism","shepard"].includes(mode) || !["classic","safe"].includes(walls) ||
+      (curve!==undefined && curve!=="ramp-v1")) return null;
+  return 21+(walls==="safe"?1:0)+(curve===undefined?2:0)+(mode==="shepard"?4:0);
+}
+export function isPacifismRuleset(value) {
+  return Number.isInteger(value) && value>=21 && value<=28;
+}
+
 function yachtComplete(record) {
   const fields=["ones","twos","threes","fours","fives","sixes","three_kind","four_kind",
     "full_house","small_straight","large_straight","yacht","chance"];
@@ -264,12 +274,16 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
           build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
           [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
           since>until) throw Error("Invalid release or date filter.");
+      const ruleset=filters.ruleset;
+      if (ruleset!==undefined && (id!=="pacifism" || !isPacifismRuleset(ruleset)))
+        throw Error("Invalid Pacifism ruleset.");
       const selection=filters.board;
       if (selection!==undefined && (typeof selection!=="string" || !/^[a-f0-9]{64}$/.test(selection)))
         throw Error("Invalid board ID.");
       const safeOffset=Number.isSafeInteger(offset) && offset>=0 ? offset : 0;
       const safeLimit=Number.isSafeInteger(limit) && limit>0 ? Math.min(250,limit) : undefined;
       const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});
+      if (ruleset!==undefined) query.set("ruleset",String(ruleset));
       if (aroundViewer) query.set("aroundViewer","1");
       if (safeLimit!==undefined) query.set("limit",String(safeLimit));
       if (safeOffset>0) query.set("offset",String(safeOffset));
@@ -282,7 +296,8 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       const path="/try/league/api?"+query;
       const challenge=globalThis.crypto?.randomUUID?.().replaceAll("-","");
       const board=await send(path,undefined,undefined,challenge);
-      if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows))
+      if (board.format!=="id.leaderboard/v1" || board.scope!==id || board.disabled || !Array.isArray(board.rows) ||
+          (ruleset!==undefined && board.ruleset!==ruleset))
         throw Error("Verified standings unavailable on this host.");
       const keys=await readRunKeys(send).catch(()=>null);
       const supported=matchesRunIssuer(keys?.issuer,globalThis.location?.origin) &&

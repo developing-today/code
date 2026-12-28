@@ -12,7 +12,7 @@ fn support(namespace: &str, start: u64, end: u64) -> SchemaSupport {
 }
 
 #[test]
-fn schema_version_reader_outcome_and_hint_table() {
+fn schema_version_reader_outcome_and_hint_table() -> Result<(), String> {
     let sup = support("notes", 2, 5);
 
     for v in 2..=5 {
@@ -80,13 +80,16 @@ fn schema_version_reader_outcome_and_hint_table() {
                 );
                 assert_eq!(res.retry(), expected_hint, "{label}: retry hint");
             }
-            ReadOutcome::Resolved { .. } => panic!("{label}: expected Unresolved"),
+            ReadOutcome::Resolved { .. } => {
+                return Err(format!("{label}: expected Unresolved"));
+            }
         }
     }
+    Ok(())
 }
 
 #[test]
-fn schema_version_reader_unresolved_set_dedup_and_retry_table() {
+fn schema_version_reader_unresolved_set_dedup_and_retry_table() -> Result<(), String> {
     let initial = support("notes", 1, 2);
     let mut set = UnresolvedSet::new();
     assert!(set.is_empty());
@@ -104,7 +107,7 @@ fn schema_version_reader_unresolved_set_dedup_and_retry_table() {
         if let ReadOutcome::Unresolved(res) = read_resource(ns, ver, bytes, &initial) {
             set.keep(res);
         } else {
-            panic!("expected unresolved for {ns}@{ver}");
+            return Err(format!("expected unresolved for {ns}@{ver}"));
         }
     }
     assert_eq!(set.len(), 4);
@@ -131,4 +134,5 @@ fn schema_version_reader_unresolved_set_dedup_and_retry_table() {
     let wave3 = set.retry(&support("chat", 1, 1));
     assert_eq!(wave3, vec![(1, b"payload-chat-1".to_vec())]);
     assert!(set.is_empty());
+    Ok(())
 }

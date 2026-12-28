@@ -212,7 +212,9 @@ test("verifyProof and restoreVerifiedBridgePeer reject transcript-breaking bindi
 
   // restoreVerifiedBridgePeer rejects empty receiptId, newline bindingId, invalid topic, and non-64-hex persisted nonce.
   const storeRestore = fakeMetaStore();
-  const emptySig = bytesToHex(await key.sign(authTranscript(BINDING, "not-hex-nonce", "ws", bodyHashHex(new Uint8Array(0)))));
+  const emptySig = bytesToHex(
+    await key.sign(authTranscript(BINDING, "not-hex-nonce", "ws", bodyHashHex(new Uint8Array(0)))),
+  );
   storeRestore.metaSet(
     "bridge:verified-peer:bad-nonce",
     JSON.stringify({

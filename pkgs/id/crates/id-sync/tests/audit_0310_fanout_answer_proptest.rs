@@ -5,9 +5,7 @@
 //! enforcement, policy-exclusion completeness semantics, and `FanoutAnswer`
 //! JSON round-trips including local-only v1 compatibility.
 
-use id_sync::fanout_answer::{
-    Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus,
-};
+use id_sync::fanout_answer::{Completeness, FanoutAnswer, FanoutCollector, FanoutError, HopStatus};
 use proptest::prelude::*;
 
 fn arb_hop_status() -> impl Strategy<Value = HopStatus> {

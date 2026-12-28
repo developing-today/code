@@ -2,7 +2,7 @@
 // worker, the admission key, the grants, the budget or the status provider.
 import { paymentOp } from "./currency-scope.mjs";
 import { descriptor } from "../../graph/pack.mjs";
-import { pageArgs, pageReaders } from "../graph-pages.mjs";
+import { pageReaders, retainedPageBinding } from "../graph-pages.mjs";
 import { workerPolicy } from "./reads.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
@@ -131,11 +131,8 @@ function boundedInput(input, budget) {
         entry.error = error;
       }
       if (binding?.schema === "id.graph.page/v1") {
-        const { schema, query, limit, snapshot, policy, position } = binding;
-        check(Object.keys(binding).length === 6 && token(policy) && offset === 0 && data.length <= MAX_ANSWER &&
-          pageArgs({ query, limit, ref: snapshot, cursor: position === null ? null :
-            { context: snapshot, position } }), "replay");
-        entry.binding = { schema, query, limit, snapshot, policy, position };
+        entry.binding = retainedPageBinding(binding);
+        check(entry.binding && offset === 0 && data.length <= MAX_ANSWER, "replay");
         entry.offset = 0;
       } else if (binding !== undefined) {
         const { schema, object, content, start, end, policy } = binding ?? {};
@@ -248,7 +245,7 @@ function publicReads(host, admission, signal, replay, permissions, budget) {
         error?.code === "interrupted" ? "interrupted" : "unavailable" });
     }
   };
-  return { port1, port2, policy, replayRef: replay && ref(replayRef) ? replayRef : null };
+  return { port1, port2, policy, replayRef };
 }
 
 /** One bounded run. No guest callback or synchronous guest work on the UI thread. */
@@ -307,6 +304,10 @@ export async function runIsolated(input, host) {
           // Otherwise transfer ownership and avoid a second copy.
           if (host.acceptRelease) releaseBytes = payload.bytes;
           const transfer = releaseBytes ? [] : [payload.bytes.buffer];
+          // Never downgrade a pinned run to live access if its journal was
+          // lost. Reject before opening either the permission or graph port.
+          const pin = host.publicGraph?.replayRef;
+          if (pin !== undefined) check(payload.replay !== undefined && ref(pin), "replay");
           // Replay never opens a live decision channel. One channel and
           // one use table live only for the existing, timed worker run.
           if (host.openPermissions && payload.replay === undefined) {

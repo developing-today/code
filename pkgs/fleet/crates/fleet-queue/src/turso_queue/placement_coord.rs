@@ -81,6 +81,10 @@ struct SurfaceSpec {
     owner: String,
     kind: String,
     cap: i64,
+    /// Read only by the claim verb's Blacksmith budget reserve,
+    /// commented out in the 2026-12-28 Blacksmith disable; still
+    /// derived from the registry so a re-enable needs no plumbing.
+    #[allow(dead_code)]
     budget_minutes: f64,
 }
 
@@ -141,6 +145,10 @@ fn surface_spec(registry: &Value, id: &str) -> Result<SurfaceSpec, String> {
 }
 
 /// This month's budget bucket (`YYYY-MM`, UTC).
+/// Retained for a Blacksmith re-enable: its only caller was the
+/// claim verb's budget reserve, commented out in the 2026-12-28
+/// Blacksmith disable.
+#[allow(dead_code)]
 fn budget_month() -> String {
     now_iso()[..7].to_string()
 }
@@ -176,6 +184,10 @@ fn ensure_owner(t: &TursoBackend, owner: &str, cap: i64) -> Result<(), TErr> {
 
 /// Seed the month's budget row if absent, then re-sync the budget
 /// from the registry.
+/// Retained for a Blacksmith re-enable: its only caller was the
+/// claim verb's budget reserve, commented out in the 2026-12-28
+/// Blacksmith disable.
+#[allow(dead_code)]
 fn ensure_budget(t: &TursoBackend, month: &str, surface: &str, budget: f64) -> Result<(), TErr> {
     let now = now_iso();
     t.exec(
@@ -317,33 +329,51 @@ pub(crate) fn verb_placement_claim(t: &TursoBackend, req: &Value) -> Value {
         // fleet-wide budget — one conditional UPDATE, so two seats
         // racing for the last free minute cannot both win. A spent
         // budget refuses terminally: no claim row, nothing to poll.
+        //
+        // DISABLED 2026-12-28 (Drew's order; Blacksmith backed out
+        // org-wide): every Blacksmith claim is refused terminally
+        // with reason "blacksmith-disabled", whatever the budget —
+        // no claim row, nothing to poll; the seat re-decides with
+        // Blacksmith removed (classify_claim: Refused). This gate is
+        // the fleet-wide backstop: even a stale seat binary whose
+        // cascade still offers Blacksmith cannot claim it. The
+        // budget reserve that ran here is commented out below;
+        // confirm/release accounting for claims taken out before
+        // the disable is unchanged.
         let month;
         if spec.kind == "blacksmith" {
-            month = budget_month();
-            ensure_budget(t, &month, &surface, spec.budget_minutes)?;
-            let reserve = t.exec(
-                "UPDATE placement_budgets \
-                SET reserved_minutes = reserved_minutes + ?, updated_at = ? \
-                WHERE month = ? AND surface = ? \
-                AND used_minutes + reserved_minutes + ? <= budget_minutes + ?",
-                &[
-                    Arg::Float(est),
-                    Arg::Text(now.clone()),
-                    Arg::Text(month.clone()),
-                    Arg::Text(surface.clone()),
-                    Arg::Float(est),
-                    Arg::Float(allow_paid),
-                ],
-            )?;
-            if reserve.affected == 0 {
-                return Ok(json!({
-                    "handle": handle,
-                    "status": "refused",
-                    "reason": "budget-exhausted",
-                    "surface": surface,
-                    "owner": spec.owner,
-                }));
-            }
+            return Ok(json!({
+                "handle": handle,
+                "status": "refused",
+                "reason": "blacksmith-disabled",
+                "surface": surface,
+                "owner": spec.owner,
+            }));
+            // month = budget_month();
+            // ensure_budget(t, &month, &surface, spec.budget_minutes)?;
+            // let reserve = t.exec(
+            //     "UPDATE placement_budgets \
+            //     SET reserved_minutes = reserved_minutes + ?, updated_at = ? \
+            //     WHERE month = ? AND surface = ? \
+            //     AND used_minutes + reserved_minutes + ? <= budget_minutes + ?",
+            //     &[
+            //         Arg::Float(est),
+            //         Arg::Text(now.clone()),
+            //         Arg::Text(month.clone()),
+            //         Arg::Text(surface.clone()),
+            //         Arg::Float(est),
+            //         Arg::Float(allow_paid),
+            //     ],
+            // )?;
+            // if reserve.affected == 0 {
+            //     return Ok(json!({
+            //         "handle": handle,
+            //         "status": "refused",
+            //         "reason": "budget-exhausted",
+            //         "surface": surface,
+            //         "owner": spec.owner,
+            //     }));
+            // }
         } else {
             month = String::new();
         }
@@ -1574,6 +1604,13 @@ mod placement_coord_tests {
     use std::sync::{Arc, Mutex};
 
     fn fake_backend() -> TursoBackend {
+        fake_backend_with_db().0
+    }
+
+    /// Same fake backend, plus the shared connection — for tests
+    /// that must seed rows the verbs themselves would no longer
+    /// write (e.g. claims taken out before the Blacksmith disable).
+    fn fake_backend_with_db() -> (TursoBackend, Arc<Mutex<rusqlite::Connection>>) {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         for ddl in SCHEMA {
             conn.execute_batch(ddl).unwrap();
@@ -1590,7 +1627,7 @@ mod placement_coord_tests {
                 std::thread::spawn(move || handle_conn(sock, db_conn));
             }
         });
-        TursoBackend::new(base, "test".to_string(), ureq::agent())
+        (TursoBackend::new(base, "test".to_string(), ureq::agent()), db)
     }
 
     fn handle_conn(mut sock: std::net::TcpStream, db: Arc<Mutex<rusqlite::Connection>>) {
@@ -1869,53 +1906,89 @@ mod placement_coord_tests {
         assert_eq!(dt["occupancy"], 20, "{load}");
     }
 
-    /// Test 2: the Blacksmith budget refuses terminally once spent,
-    /// and settling converts a reservation to use. Budget is 3000
-    /// free min/mo: reserve 2000, a second 2000 refuses with no
-    /// claim row; settling the first at 500 actual frees the rest
-    /// so a 2500 estimate fits exactly (500 + 2500 <= 3000) while
-    /// 2600 does not.
+    /// Test 2 (rewritten 2026-12-28 for the Blacksmith disable):
+    /// new Blacksmith claims refuse terminally with reason
+    /// "blacksmith-disabled" — whatever the estimate, whatever the
+    /// paid allowance, and with no claim row — while a claim taken
+    /// out before the disable (seeded directly, exactly as the
+    /// pre-disable claim verb wrote it: 2000 of the 3000 free
+    /// min/mo reserved) still confirms and settles, converting its
+    /// reservation to 500 used minutes. Oracle: the claim verb's
+    /// refusal shape, the claim-status verb, and the budget row's
+    /// reserved/used counters read back over SQL.
     #[test]
-    fn budget_refuse_and_settle() {
-        let t = fake_backend();
+    fn blacksmith_claims_refused_disabled_predisable_claim_still_settles() {
+        let (t, db) = fake_backend_with_db();
         let a = claim(
             &t,
             "bs-a",
             "fleet-org-blacksmith",
             json!({"est_minutes": 2000.0, "allow_paid": 0.0}),
         );
-        assert_eq!(a["status"], "claimed", "{a}");
+        assert_eq!(a["status"], "refused", "{a}");
+        assert_eq!(a["reason"], "blacksmith-disabled", "{a}");
+        // A paid allowance does not reopen the surface.
         let b = claim(
             &t,
             "bs-b",
             "fleet-org-blacksmith",
-            json!({"est_minutes": 2000.0, "allow_paid": 0.0}),
+            json!({"est_minutes": 10.0, "allow_paid": 500.0}),
         );
         assert_eq!(b["status"], "refused", "{b}");
-        assert_eq!(b["reason"], "budget-exhausted", "{b}");
-        let st = verb_placement_claim_status(&t, &json!({"handle": "bs-b"}));
+        assert_eq!(b["reason"], "blacksmith-disabled", "{b}");
+        let st = verb_placement_claim_status(&t, &json!({"handle": "bs-a"}));
         assert_eq!(st["found"], false, "{st}");
+
+        // Seed a pre-disable claim: owner row holding one slot, the
+        // month's budget row with 2000 reserved, and the claim row
+        // itself in state `claimed`.
+        let month = budget_month();
+        let now = now_iso();
+        {
+            let conn = db.lock().unwrap();
+            // OR REPLACE: the refused claim above already created
+            // the owner row (the verb ensures it before the gate).
+            conn.execute(
+                "INSERT OR REPLACE INTO placement_owner_state \
+                 (owner, cap, gh_running, gh_queued, claims_active, updated_at) \
+                 VALUES ('developing-today', 20, 0, 0, 1, ?1)",
+                rusqlite::params![now],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO placement_budgets \
+                 (month, surface, budget_minutes, reserved_minutes, used_minutes, updated_at) \
+                 VALUES (?1, 'fleet-org-blacksmith', 3000.0, 2000.0, 0.0, ?2)",
+                rusqlite::params![month, now],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO placement_claims \
+                 (handle, owner, surface, kind, seat, state, run_id, est_minutes, \
+                 budget_month, created_at, expires_at, updated_at) \
+                 VALUES ('bs-old', 'developing-today', 'fleet-org-blacksmith', \
+                 'blacksmith', 'seat-1', 'claimed', NULL, 2000.0, ?1, ?2, NULL, ?2)",
+                rusqlite::params![month, now],
+            )
+            .unwrap();
+        }
         // Confirm then settle at 500 actual minutes.
-        let c = verb_placement_confirm(&t, &json!({"handle": "bs-a", "run_id": 7}));
+        let c = verb_placement_confirm(&t, &json!({"handle": "bs-old", "run_id": 7}));
         assert_eq!(c["confirmed"], true, "{c}");
-        let r = verb_placement_release(&t, &json!({"handle": "bs-a", "actual_minutes": 500.0}));
+        let r = verb_placement_release(&t, &json!({"handle": "bs-old", "actual_minutes": 500.0}));
         assert_eq!(r["state"], "settled", "{r}");
         assert_eq!(r["actual_minutes"], 500.0, "{r}");
-        // 500 used + 2500 estimate fits; 2600 does not.
-        let d = claim(
-            &t,
-            "bs-d",
-            "fleet-org-blacksmith",
-            json!({"est_minutes": 2500.0, "allow_paid": 0.0}),
-        );
-        assert_eq!(d["status"], "claimed", "{d}");
-        let e = claim(
-            &t,
-            "bs-e",
-            "fleet-org-blacksmith",
-            json!({"est_minutes": 2600.0, "allow_paid": 0.0}),
-        );
-        assert_eq!(e["status"], "refused", "{e}");
+        // The reservation converted to use: reserved 0, used 500.
+        let conn = db.lock().unwrap();
+        let (reserved, used): (f64, f64) = conn
+            .query_row(
+                "SELECT reserved_minutes, used_minutes FROM placement_budgets \
+                 WHERE month = ?1 AND surface = 'fleet-org-blacksmith'",
+                rusqlite::params![month],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((reserved, used), (0.0, 500.0));
     }
 
     /// Proof-bar test 2 (#15594/2): the sweep refreshes the true

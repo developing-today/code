@@ -1,0 +1,173 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T03:47:35.898Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "vircon32",
+  "executionTier": "browser-js-interpreter",
+  "backend": "js",
+  "fixture": "beacon.v32",
+  "fixtureSha256": "10d3222d134f5d0ff5115e744e4d2e6da895ba783b4bbe2a479b3e059e5a084f",
+  "golden": {
+    "framesRun": 10,
+    "frameWidth": 640,
+    "frameHeight": 360,
+    "rgbaSha256": "1a44d91ba4cb90893143e87e4f3f1d84ef6fecb1c0318b964731c554f3704150",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "pc",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": false,
+      "frameCount": 10,
+      "cycles": 810,
+      "pc": 164,
+      "stepMode": "instruction",
+      "instructionStep": true,
+      "memBytes": 1114848,
+      "lastErrorCode": null,
+      "fuelUsed": 31484
+    },
+    "debugStateShape": {
+      "pc": 164,
+      "sp": 262144,
+      "halted": false,
+      "flags": {
+        "halted": false,
+        "waitingForFrame": true,
+        "paused": false
+      },
+      "registersKeys": [
+        "BP",
+        "IP",
+        "R0",
+        "R1",
+        "R10",
+        "R11",
+        "R12",
+        "R13",
+        "R14",
+        "R15",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9",
+        "SP",
+        "gpuColor"
+      ],
+      "registers": {
+        "R0": 336,
+        "R1": 188,
+        "R2": 18,
+        "R3": 18,
+        "R4": 10,
+        "R5": 0,
+        "R6": 188,
+        "R7": 0,
+        "R8": 344,
+        "R9": 0,
+        "R10": 0,
+        "R11": 0,
+        "R12": 0,
+        "R13": 0,
+        "R14": 0,
+        "R15": 0,
+        "IP": 164,
+        "SP": 262144,
+        "BP": 262144,
+        "gpuColor": 1156513791
+      },
+      "memorySize": 1048576,
+      "vramSize": 921600,
+      "memoryRegions": [
+        "ram"
+      ]
+    },
+    "audioEvents": [
+      {
+        "frame": 1,
+        "channel": 0,
+        "soundId": 1,
+        "volume": 192
+      },
+      {
+        "frame": 3,
+        "channel": 0,
+        "soundId": 1,
+        "volume": 192
+      },
+      {
+        "frame": 5,
+        "channel": 0,
+        "soundId": 1,
+        "volume": 192
+      },
+      {
+        "frame": 7,
+        "channel": 0,
+        "soundId": 1,
+        "volume": 192
+      },
+      {
+        "frame": 9,
+        "channel": 0,
+        "soundId": 1,
+        "volume": 192
+      }
+    ],
+    "memoryCardHead": [
+      10,
+      336,
+      188,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "timing": {
+    "workload": "beacon.v32 (20 warmup + 200 measured frames)",
+    "warmupRuns": 20,
+    "measuredRuns": 200,
+    "loadMs": 0.126756,
+    "samples": 200,
+    "meanMs": 0.13919,
+    "medianMs": 0.122574,
+    "p95Ms": 0.254944,
+    "minMs": 0.055874,
+    "maxMs": 0.808606,
+    "throughputOpsPerSec": 7184.43,
+    "throughputUnit": "frames/sec"
+  }
+}

@@ -216,3 +216,11 @@ acknowledgement).
 See [Bridge reference](../reference/bridge.md) for the full flag and
 exit-code contract (`0` ok, `2` usage, `3` transport/credentials, `4`
 bridge HTTP error).
+## Scheduled bridge maintenance
+
+The `message-bridge` Worker runs a daily `message-bridge state backup` cron
+trigger (`17 8 * * *` UTC, live since `#14951`) that snapshots the
+MessageStore Durable Object SQLite tables to backup Google Drive. For the
+authoritative list of bridge-adjacent Worker cron triggers, Muse cron jobs,
+OpenCode/laptop timers, and GitHub Actions schedules, see the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).
