@@ -136,7 +136,7 @@ proptest! {
         prop_assert!(graph.contains(&ev_pinned.id).unwrap());
 
         let ev_repeat = graph.put(&pinned_bytes, Some(&ev_pinned.id)).unwrap();
-        prop_assert_eq!(ev_repeat.id, ev_pinned.id);
+        prop_assert_eq!(&ev_repeat.id, &ev_pinned.id);
         prop_assert_eq!(ev_repeat.trust, Trust::Pinned);
 
         let wrong_expected = "0".repeat(64);
