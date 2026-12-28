@@ -20,3 +20,33 @@ Run `node --test test/ordered-reads.test.mjs test/ordered-read-matrix.mjs` from 
 Pass a handle from `retainedMedia(delivery, rows)` as `held`. Select only intended scalar media descriptors from the verified plan and use its original boot reader as the delivery. Both object IDs and content hashes remain subject to the reader's account, classification, policy and live release checks. A failed check on a retained member stops the lookup before contacting peers. No second persistent copy is created.
 
 Other verified immutable peer answers use a per-reader memory cache of at most 128 scalar answers. Memory hits still require current classification. Drop the reader on sign-out and on policy or eligibility changes. Mutable names never use this fast path.
+
+## Native public cache
+
+Build the host helper with `cargo build --locked -p id-store --bin id-ordered-cache`
+from `pkgs/id`. In a trusted Node host, open `nativePublicCache` from
+`graph/native-ordered-cache.mjs` with the absolute executable and redb
+file paths, a `bytes` budget and the reader's `scope`. Use a private
+per-host directory. Pass this adapter as `cache` to `orderedReads`
+with the same scope and the literal policy `public`. No guest selects a
+path, executable, remote or scope. Use a different store for private data.
+
+A single process serializes updates. The logical budget counts UTF-8 keys
+and encoded value bytes, separate from redb file overhead. The cache holds
+up to 2,048 rows of at most 128 KiB per value. An ordinary write replaces
+or evicts the oldest unkept rows. A quota refusal rolls back all evictions.
+A live verified response can still succeed even when its cache write fails.
+
+For an explicit keep, pass `cache.keep([object, hash])` the exact descriptor
+and content IDs of each selected file. The host rechecks the selection
+and commits the keep together or refuses the request. Do not pass names,
+mutable journal keys or a partial file. The limit is 256 IDs per operation.
+Use `cache.remove(id)` only for explicit removal of that exact row.
+A shared hash can serve multiple descriptors. Close the handle and drop
+the reader when changing accounts, eligibility or retained sets. The
+native filesystem is local, so remote withdrawal still needs contact.
+
+Set `ID_ORDERED_CACHE` to the built executable and run
+`node --test test/ordered-native-matrix.mjs test/ordered-reads.test.mjs`
+in Fleet from `pkgs/id-explorer`. Each phase of the same shared probe
+opens a new process on the same database.
