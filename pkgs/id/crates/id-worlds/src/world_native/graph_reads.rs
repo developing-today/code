@@ -707,6 +707,27 @@ mod tests {
             })
         }
 
+        fn empty() -> Result<Self> {
+            // Keep the underlying store populated. Only the empty root is
+            // reachable and a read must never ask it for a group or chunk.
+            let mut fixture = Self::new()?;
+            let mut root: Manifest = serde_json::from_slice(&fixture.root.1)?;
+            root.hash = cid(&[]);
+            root.size = 0;
+            root.count = 0;
+            root.groups.clear();
+            fixture.root = node(MANIFEST, serde_json::to_vec(&root)?)?;
+            fixture.file = file(
+                &root.hash,
+                0,
+                "id.chunked/v1",
+                &[format!("id:chunks/v1/{}", fixture.root.0)],
+                "bytes",
+            )?;
+            fixture.object = validate(&fixture.file)?;
+            Ok(fixture)
+        }
+
         fn grant(&self) -> Grant<'_> {
             Grant {
                 object: &self.object,
@@ -870,6 +891,51 @@ mod tests {
     }
 
     #[test]
+    fn test_zero_length_read_checks_manifest_and_replays_one_terminal_event() -> Result<()> {
+        let full = Fixture::new()?;
+        let empty = Fixture::empty()?;
+        for (fixture, offset) in [(&empty, 0), (&full, 0), (&full, 7), (&full, SIZE)] {
+            let mut grant = fixture.grant();
+            grant.limits.output = 0;
+            grant.limits.effects = 1;
+            let mut guest = fixture.guest(offset, offset);
+            let journal = read(&mut guest, &grant, &mut |q| {
+                assert_eq!(q.kind, "manifest");
+                fixture.pull(q)
+            })?;
+            assert_eq!(journal.pulls, 1);
+            assert_eq!(journal.verified_chunks, 0);
+            assert_eq!(journal.bandwidth, fixture.root.1.len());
+            assert_eq!(guest.events.len(), 1);
+            assert_eq!(
+                serde_json::from_str::<Value>(&guest.events[0])?,
+                json!({"cap":"result","ok":true,"id":"read0","value":{
+                    "object":fixture.object,"ref":fixture.file["hash"],"offset":offset,
+                    "size":0,"encoding":"base64","data":"","done":true
+                }})
+            );
+            let mut offline = fixture.guest(offset, offset);
+            grant.limits.bandwidth = 0;
+            let reference = journal.reference()?;
+            replay(&mut offline, &grant, &journal, &reference)?;
+            assert_eq!(offline.events, guest.events);
+            grant.active = &|| false;
+            let mut denied = fixture.guest(offset, offset);
+            assert!(replay(&mut denied, &grant, &journal, &reference).is_err());
+            assert!(denied.events.is_empty());
+        }
+        let mut denied = empty.guest(0, 0);
+        let bad = read(&mut denied, &empty.grant(), &mut |q| {
+            let mut frame = empty.pull(q)?;
+            frame.bytes[0] ^= 1;
+            Ok(frame)
+        });
+        assert!(bad.is_err());
+        assert!(denied.events.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn test_range_fetches_only_the_covering_chunk_and_honors_exact_authority() -> Result<()> {
         let fixture = Fixture::new()?;
         let mut guest = fixture.guest(7, 26);
@@ -980,7 +1046,14 @@ mod tests {
         let web: Value = serde_json::from_slice(&output.stdout)?;
         let fixture = Fixture::new()?;
         assert_eq!(web["object"], fixture.object);
-        for (label, start, end) in [("full", 0, SIZE), ("range", 7, 26)] {
+        let empty = Fixture::empty()?;
+        for (fixture, label, start, end) in [
+            (&fixture, "full", 0, SIZE),
+            (&fixture, "range", 7, 26),
+            (&fixture, "eof", SIZE, SIZE),
+            (&fixture, "point", 7, 7),
+            (&empty, "empty", 0, 0),
+        ] {
             let mut guest = fixture.guest(start, end);
             let journal = read(&mut guest, &fixture.grant(), &mut |q| fixture.pull(q))?;
             let hashes: Vec<_> = guest
@@ -998,6 +1071,38 @@ mod tests {
                 journal.verified_chunks,
                 journal.bandwidth
             );
+        }
+        Ok(())
+    }
+
+    #[cfg(all(feature = "sandbox-exec", target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires the compiled x64musl Roc fixture and Linux Landlock"]
+    fn test_roc_native_worker_zero_length_and_offline_replay() -> Result<()> {
+        use crate::world_native::{NativeLimits, NativeProgram};
+
+        let path = std::env::var_os("ID_GRAPH_NATIVE_GUEST").context("missing native fixture")?;
+        for (fixture, offset) in [(Fixture::empty()?, 0), (Fixture::new()?, SIZE)] {
+            let oracle = fixture.guest(offset, offset);
+            let start = || {
+                NativeProgram::new(
+                    Path::new(&path),
+                    13,
+                    NativeLimits::default(),
+                    Some(&oracle.wants),
+                )
+            };
+            let mut guest = start()?;
+            let grant = fixture.grant();
+            let journal = read(&mut guest, &grant, &mut |q| fixture.pull(q))?;
+            let recorded = guest.records()?.context("missing final frame")?;
+            let value = serde_json::from_str::<Value>(&recorded)?;
+            assert_eq!(value["value"]["size"], 0);
+            assert_eq!(value["value"]["done"], true);
+            assert_eq!(value["value"]["offset"], offset);
+            let mut offline = start()?;
+            replay(&mut offline, &grant, &journal, &journal.reference()?)?;
+            assert_eq!(offline.records()?, Some(recorded));
         }
         Ok(())
     }
