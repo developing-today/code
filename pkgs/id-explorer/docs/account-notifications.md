@@ -71,8 +71,30 @@ route or production credentials are needed.
   activity, account review or retained delivery requires a host that
   independently checks current access to the referenced record.
 - A reviewer must explicitly reveal restricted contact, choose a decision
-  and supply a reason. Sending a private owner notice is a separate
-  signed action. No transport outside the local fixture is exercised.
+  and supply a reason. Operators can sign an immediate delivery or sign
+  one bounded delay backed by current evidence of ongoing fraud.
+  No transport outside the local fixture is exercised.
+
+## Private takedown notices
+
+A signed grant or suspension creates a due notice in the private operator
+outbox. Only an operator's signed **Send owner notice** action delivers
+it to the affected owner. The action deposits one account notification
+and records its receipt in the same transaction. Older signed sends can
+be indexed on an authenticated inbox read. Reading never sends a notice.
+
+Operators see a reminder for due notices on the shared inbox, even after
+the original report is marked read. A signed delay for ongoing fraud
+takes the notice out of the due queue. Expiry, loss of fraud evidence
+or supersession makes it due again. These state changes cannot replace
+the operator's signed send. There is no timer, mail or external push.
+
+Both ID and PM recheck the affected owner or group representative and the
+current case classification on each read. Opening the card resolves the
+exact decision again, even if it has moved off the first page. Screening,
+extensions, lift decisions and outcomes surface separately without exposing
+the report, evidence, private reasons or accuser to the owner. A counter or
+appeal keeps the current restriction until a signed ruling changes it.
 
 This covers the notifications and takedown slice of #32553. The harness
 uses synthetic account review and retained-delivery references. Real host

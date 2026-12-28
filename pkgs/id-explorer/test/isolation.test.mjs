@@ -112,9 +112,24 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
     0x41,0, 0x41,0, 0xfd,0x09,2,0xa8,0x1f, // load32_splat offset=4008
     0xfd,0x58,0,0xff,0x12,3, // store8_lane offset=2431, lane byte resembles loop
   ];
-  const run = await runIsolated(await fixture(body(...copy)), host());
-  assert.equal(run.ok, true, run.reason);
-  await refused("fuel", await fixture(body(...copy, 3,0x40,0x0c,0,0x0b)),
+  // Each form consumes its own exact operands. Compare the fuel delta
+  // to the number of opcodes, independent of immediate or LEB width.
+  const v = [0x20,1];
+  const pairs = [0x23,0x28,0x2c,0x4f,0x66,0x86,0xce,0xd6,0xd8,0xd9];
+  const forms = [
+    [3, [0x41,1, 0xfd,0x0f, 0x1a]],
+    [3, [0x41,0, ...v, 0xfd,0x5b,3,0x80,1,1]],
+    ...pairs.map(op => [4, [...v, ...v, 0xfd,op,...(op < 128 ? [] : [1]),0x1a]]),
+    ...[0x53,0x89,0xa9,0xc9].map(op => [3, [...v, 0xfd,op,...(op < 128 ? [] : [1]),0x1a]]),
+    ...[0x6b,0x6c].map(op => [4, [...v, 0x41,1, 0xfd,op,0x1a]]),
+  ];
+  const extra = forms.flatMap(([, bytes]) => bytes);
+  const base = await runIsolated(await fixture(body(...copy)), host());
+  assert.ok(base.ok, base.reason);
+  const run = await runIsolated(await fixture(body(...copy, ...extra)), host());
+  assert.ok(run.ok, run.reason);
+  assert.equal(run.metering.fuel - base.metering.fuel, forms.reduce((n, [cost]) => n + cost, 0));
+  await refused("fuel", await fixture(body(...copy, ...extra, 3,0x40,0x0c,0,0x0b)),
     host({}, { budget: { fuel: 1000 } }));
   await refused("profile", await fixture(body(0x20,1, 0xfd,0x4d, 0x1a))); // v128.not
 });

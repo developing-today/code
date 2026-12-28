@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
 import { cloudflareLedger } from "../src/payments/ledger-core.mjs";
-import { commitment, hex } from "../src/payments/signing.mjs";
+import { recordingRequest, reviewedVisibility } from "../src/payments/recording-review.mjs";
+import { commitment, hex, sign, verifies } from "../src/payments/signing.mjs";
 import { makeSuperWorldCtx } from "./e2e-teamwork/helpers/doubles.mjs";
 import { proposal, signer } from "./payments/conformance.mjs";
 import { fixture, proof, submit } from "./takedown-fixture.mjs";
@@ -28,7 +29,7 @@ async function setup(t) {
 }
 
 test("workerd: a private review binds one signed transfer and leaves all public outputs available", async t => {
-  const { manage, overview, access, seed, review, restart } = await setup(t);
+  const { manage, overview, access, seed, review, restart, send, operator } = await setup(t);
   const { ctx, db } = makeSuperWorldCtx();
   t.after(() => db.close());
   const [issuer, authority, buyer, seller] = await Promise.all(Array.from({ length: 4 }, signer));
@@ -54,6 +55,7 @@ test("workerd: a private review binds one signed transfer and leaves all public 
   assert.equal(before.digest, commitment("outputs", before.record));
   const first = { unit, operator: issuer.id, tx_id: sale.tx_id, digest: before.digest,
     kind: "transfer", visibility: "withheld" };
+  assert.deepEqual(await recordingRequest(host, sale.tx_id), first);
   await seed([first, projection(2)]);
   await access({ role: "recordings" });
   const { recordings } = await overview();
@@ -62,7 +64,8 @@ test("workerd: a private review binds one signed transfer and leaves all public 
   for (const field of ["outputs", "amount", "reason", "signature", "approval"])
     assert.equal(Object.hasOwn(recordings[0], field), false);
   const approval = await review(recordings[0]);
-  assert.ok((await manage(approval)).id);
+  const approvalId = (await manage(approval)).id;
+  assert.ok(approvalId);
   assert.deepEqual(await manage(approval), refused);
   assert.deepEqual(await manage(await review(recordings[0], { decision: "reject" })), refused);
   assert.deepEqual((await overview()).recordings.map(row => row.decision), ["approve", null]);
@@ -71,6 +74,46 @@ test("workerd: a private review binds one signed transfer and leaves all public 
   assert.ok((await manage(await review(recordings[1], { decision: "reject" }))).id);
   await restart();
   assert.deepEqual((await overview()).recordings.map(row => row.decision), ["approve", "reject"]);
+  // The second signer is independent of the panel. The only output from
+  // the private review authority is the immutable receipt ID.
+  const decision = req => send(operator, "admin:recording-proof", req).then(row => row.id);
+  const approve = (record, id) => {
+    assert.equal(id, approvalId);
+    return sign(issuer.key, "recording-visibility", record);
+  };
+  const prepare = (overrides = {}) => reviewedVisibility(host, sale.tx_id, { review: decision, approve, ...overrides });
+  for (const req of [projection(2), { ...first, digest: proof(99) }, { ...first, unit: "different" },
+    { ...first, operator: seller.id }, { ...first, kind: "grant" }]) assert.equal(await decision(req), undefined);
+  await assert.rejects(prepare({ approve: body => sign(buyer.key, "recording-visibility", body) }));
+  const approved = await prepare();
+  assert.deepEqual(Object.keys(approved), ["record", "signature"]);
+  const { kind, ...expected } = first;
+  assert.deepEqual(approved.record, expected);
+  assert.ok(await verifies(issuer.id, approved.signature, "recording-visibility", expected));
+  assert.equal((await prepare()).signature, approved.signature);
+  await assert.rejects(prepare({ async approve(record, id) {
+    await access({ role: "runtime" });
+    return approve(record, id);
+  } }));
+  await access({ role: "recordings" });
+  await assert.rejects(prepare({ async approve(record, id) {
+    await seed([]);
+    return approve(record, id);
+  } }));
+  await seed([first, projection(2)]);
+  await assert.rejects(recordingRequest(host, funded.tx_id));
+  await assert.rejects(recordingRequest(host, proof(98)));
+  const fake = { unit, policy: host.policy, read: (...args) => host.read(...args), load: key => host.load(key) };
+  for (const delta of [{ signature: "0".repeat(128) }, { outputs: [] }, { reversed_by: proof(98) },
+    { ops: [{ kind: "transfer" }] }, { status: "failed" }]) {
+    fake.transaction = id => ({ ...host.transaction(id), ...delta });
+    await assert.rejects(recordingRequest(fake, sale.tx_id));
+  }
+  fake.transaction = id => host.transaction(id);
+  await assert.rejects(reviewedVisibility(fake, sale.tx_id, { review: decision, async approve(record, id) {
+    fake.read = () => ({ present: 1 });
+    return approve(record, id);
+  } }));
   await seed([{ ...first, digest: proof(99) }]);
   assert.deepEqual(await overview(), refused);
   const after = await ledger.verify(sale.tx_id);
