@@ -53,7 +53,7 @@ proptest! {
 
         let completion = front.complete(&key, Fetched::Found { value, ttl_ms }, t0);
         prop_assert_eq!(completion.waiters, expected_waiters);
-        prop_assert_eq!(completion.answer, Answer::Found(value));
+        prop_assert_eq!(completion.answer.clone(), Answer::Found(value));
         prop_assert!(is_current(&completion.answer));
         prop_assert_eq!(front.in_flight(), 0);
         prop_assert_eq!(front.bindings(), 1);
@@ -83,7 +83,7 @@ proptest! {
 
         prop_assert_eq!(front.lookup(&key, t0), Lookup::Fetch { serve: None });
         let comp = front.complete(&key, Fetched::NotFound { ttl_ms: neg_ttl_ms }, t0);
-        prop_assert_eq!(comp.answer, Answer::NotFound);
+        prop_assert_eq!(comp.answer.clone(), Answer::NotFound);
         prop_assert!(is_current(&comp.answer));
         prop_assert_eq!(front.bindings(), 0);
 
@@ -121,7 +121,7 @@ proptest! {
         // Cold key unavailable -> Answer::Unknown (not current).
         prop_assert_eq!(front.lookup(&key, t0), Lookup::Fetch { serve: None });
         let cold = front.complete(&key, Fetched::Unavailable, t0);
-        prop_assert_eq!(cold.answer, Answer::Unknown);
+        prop_assert_eq!(cold.answer.clone(), Answer::Unknown);
         prop_assert!(!is_current(&cold.answer));
 
         // Seed verified binding at t0.
