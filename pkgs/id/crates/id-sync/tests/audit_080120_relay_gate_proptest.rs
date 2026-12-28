@@ -128,7 +128,7 @@ proptest! {
         prop_assert!(matches!(
             unauth_decision.refusal(),
             Some(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized refusal");
         prop_assert_eq!(gate.forwarded(), 1);
 
         // 5. Tampered envelope is refused with InvalidEnvelope.
