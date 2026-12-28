@@ -93,3 +93,22 @@ a release requires a new connection and the ordinary admission checks.
 The policy leaves local copies and replays alone. The integration in
 `test/connected-release.test.mjs` uses real worker execution and the run
 meter to check completion, fuel refusal, timeout and revocation.
+
+## Owner notices and counter review
+
+The owner inbox lists delivered decisions with target, scope, rationale,
+current effect and dispute status. A later decision keeps the earlier
+notice visible as history. Owners can sign a counter, submit evidence,
+request a temporary lift or file a single appeal with new evidence.
+
+The separate operator queue requires a current operator and case
+clearance. It includes the reporter, affected owner and authorized
+review history. The initial review shows all four evidence tiers and
+the assessed tier. An operator can screen the counter, extend the
+evidence period, rule on a lift, then record the outcome when eligible.
+
+Both surfaces submit signed actions against the current predecessor.
+The existing dispute engine checks evidence, permissions and deadlines.
+Filing, screening and requesting a lift leave the suspension in force.
+Only an approved lift or a subsequent ruling changes that effect.
+No notice leaves the account catalog.

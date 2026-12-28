@@ -1,6 +1,8 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { showCounters } from "./account-counter-review.mjs";
+
 const names = {
   activity: "New activity", comment: "New comment", content: "Content report", namespace: "Namespace report",
   user: "Account report", copyright: "Copyright report", "dmca-form": "Official DMCA claim",
@@ -109,7 +111,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     for (;;) {
       const page = { limit: 16, after };
       const data = await call(op, id ? { id, page } : { ...page, pending: op === "notices" });
-      const rows = data.reports ?? data.decisions ?? data;
+      const rows = data.reports ?? data.decisions ?? data.reviews ?? data;
       for (const item of rows) if (accept(item)) return item;
       if (rows.length < 16) return null;
       const next = rows.at(-1).seq;
@@ -141,6 +143,17 @@ export function mountAccountReview(root, { app, host, signal }) {
     by.append(element("bdi", row.accuser));
     detail.append(heading, by, element("p", reason, "report-text"),
       element("p", "Evidence tier · " + row.review.tier));
+    const ladder = element("ol");
+    ladder.setAttribute("aria-label", "Evidence checklist");
+    for (const [key, text] of [["provenance", "Signature and provenance"],
+      ["first-publish", "First publication"], ["statement", "Signed statement alone"],
+      ["ownership", "Registry ownership for T3"]]) {
+      const current = row.review.tier === key;
+      const entry = element("li", text + (current ? " · Recorded" : ""));
+      if (current) entry.setAttribute("aria-current", "true");
+      ladder.append(entry);
+    }
+    detail.append(ladder);
     if (row.signed.event.data.evidence.length) {
       const references = element("details");
       references.append(element("summary", "Evidence references"));
@@ -274,7 +287,6 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (before) list.append(button("Newest notifications", () => refresh()));
   }
 
-  let managing = false;
   let releaseId, context, subjectId, runtimeId;
   async function administration() {
     list.replaceChildren();
@@ -448,21 +460,33 @@ export function mountAccountReview(root, { app, host, signal }) {
     editPolicy();
   }
 
-  let toggle;
   const heading = element("h1", "Notifications");
-  bar.append(brand, heading, button("Refresh", () => managing ? administration() : refresh()));
-  if (host.administration === true) {
-    toggle = button("Administration", async () => {
-      managing = !managing;
-      heading.textContent = managing ? "Administration" : "Notifications";
-      toggle.textContent = managing ? "Back to inbox" : "Administration";
-      list.setAttribute("aria-label", managing ? "Catalog" : "Notifications");
-      detail.setAttribute("aria-label", managing ? "Version selection" : "Review");
-      if (followControls) followControls.hidden = managing;
-      if (managing) await administration();
-      else await refresh();
+  const views = new Map([
+    ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(host.administration === true ? [["operator", "Counter review"], ["admin", "Administration"]] : []),
+  ]);
+  const navigation = new Map();
+  let view = "inbox";
+  async function display(name) {
+    view = name;
+    heading.textContent = views.get(name);
+    for (const [key, control] of navigation) control.hidden = name === key;
+    const admin = name === "admin";
+    list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
+    detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
+    if (followControls) followControls.hidden = name !== "inbox";
+    if (admin) await administration();
+    else if (name === "inbox") await refresh();
+    else await showCounters(name === "operator", {
+      list, detail, element, labelled, select, button, call, pages, commit,
     });
-    bar.append(toggle);
+  }
+  bar.append(brand, heading, button("Refresh", () => display(view)));
+  for (const [key, name] of views) {
+    const control = button(key === "inbox" ? "Back to inbox" : name, () => display(key));
+    control.hidden = key === view;
+    navigation.set(key, control);
+    bar.append(control);
   }
   let followControls;
   if (host.topics?.length) {
