@@ -27,36 +27,38 @@ fn arb_power() -> impl Strategy<Value = Power> {
 }
 
 fn arb_valid_charter() -> impl Strategy<Value = Charter> {
+    // Nested tuples: the pinned proptest implements Strategy for tuples
+    // of up to 12 elements, so the 13 inputs are split 7 + 6.
     (
-        1u8..=100,
-        51u8..=100,
-        0u8..=100,
-        0u8..=100,
-        0u64..=MAX_PERIOD_MS,
-        0u64..=MAX_PERIOD_MS,
-        1u8..=MAX_APPEAL_LEVELS,
-        0u64..=MAX_PERIOD_MS,
-        0u64..=MAX_PERIOD_MS,
-        1u8..=100,
-        51u8..=100,
-        any::<bool>(),
-        1u8..=MAX_PRE_APPROVAL_REVIEWERS,
+        (
+            1u8..=100,
+            51u8..=100,
+            0u8..=100,
+            0u8..=100,
+            0u64..=MAX_PERIOD_MS,
+            0u64..=MAX_PERIOD_MS,
+            1u8..=MAX_APPEAL_LEVELS,
+        ),
+        (
+            0u64..=MAX_PERIOD_MS,
+            0u64..=MAX_PERIOD_MS,
+            1u8..=100,
+            51u8..=100,
+            any::<bool>(),
+            1u8..=MAX_PRE_APPROVAL_REVIEWERS,
+        ),
     )
         .prop_map(
             |(
-                ord_q,
-                ord_a,
-                dq,
-                da,
-                notice_ms,
-                amendment_delay_ms,
-                appeal_levels,
-                appeal_window_ms,
-                moderator_term_ms,
-                rec_q,
-                rec_a,
-                pre_approval,
-                pre_approval_reviewers,
+                (ord_q, ord_a, dq, da, notice_ms, amendment_delay_ms, appeal_levels),
+                (
+                    appeal_window_ms,
+                    moderator_term_ms,
+                    rec_q,
+                    rec_a,
+                    pre_approval,
+                    pre_approval_reviewers,
+                ),
             )| {
                 let amend_q = ord_q.saturating_add(dq).min(100);
                 let amend_a = ord_a.saturating_add(da).min(100);

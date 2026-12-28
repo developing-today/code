@@ -538,7 +538,7 @@ proptest! {
         let Ok(join_grant) = authorize_edge(&edge, Some(&binding), Some(&del), now) else {
             return Err(TestCaseError::fail("authorize_edge must grant"));
         };
-        prop_assert_eq!(join_grant.role, rec.definition.name);
+        prop_assert_eq!(join_grant.role, rec.definition.name.clone());
         prop_assert_eq!(join_grant.scopes, WorldScopes::JOIN);
 
         let Ok(canon_entry) = validate_http_fetch_entry(&host) else {
