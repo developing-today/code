@@ -104,9 +104,13 @@ proptest! {
                 journal.append(&entry).unwrap();
                 appended.push(entry);
                 let expected_unsynced = if batched {
-                    // Header (1) + idx appends; the batch threshold (64) is
+                    // The first LeaseRevoked append (position >= 1) requires
+                    // a newer journal header version; the bump-on-first-write
+                    // compaction is a sync point that zeroes the counter
+                    // (wiping the header's 1), after which each append counts
+                    // once. Net: exactly idx. The batch threshold (64) is
                     // never reached in this test's count range.
-                    1 + idx
+                    idx
                 } else {
                     0
                 };
