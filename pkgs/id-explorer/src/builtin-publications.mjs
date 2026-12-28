@@ -87,10 +87,11 @@ export function builtInPublications(storage) {
       const matches = () => (head(key)?.binding ?? null) === expected;
       check(matches(), "builtin-conflict");
       const proof = await stageClosure(release, host);
-      check(proof.purpose === "publish" && proof.current(), "builtin-stale");
       const { binding, manifest } = release;
+      // current() resolves authority in its own transaction. Check immediately
+      // before the synchronous append, with no await or nested transaction.
+      check(proof.purpose === "publish" && proof.current() && host.store.scope === key[0], "builtin-stale");
       return storage.transactionSync(() => {
-        check(proof.current() && host.store.scope === key[0], "builtin-stale");
         check(matches(), "builtin-conflict");
         check(!query(select + " AND binding=?", ...key, binding).length, "builtin-reused");
         query(`INSERT INTO builtin_publications(scope,namespace,name,binding,manifest,evidence)
