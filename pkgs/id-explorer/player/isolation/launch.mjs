@@ -324,6 +324,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       run.openPermissions = extra ? (starting, abort) => permissionChannel(snapshot, {
         actor: user, keys, now, rideAlong, appKey: extra.appKey, state: extra.state,
         kept: journal && extra.kept?.(abort),
+        currency: claim.libraries.some(item => item.id === "id.currency") ? extra.currency : undefined,
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
         timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
         windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
@@ -331,7 +332,8 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
           const scope = declared.bounds?.[key];
           return host.grants?.has(key) === true && (!scope || activeScope(scope, claim, host));
         } }, verifiedLaunch, signDecision, verifyDecision,
-      }, starting, abort) : undefined;
+      }, [...starting, ...((grant?.selected ?? []).filter(key =>
+        paymentOp(declared.bounds?.[key]?.op)))], abort) : undefined;
       const result = await runIsolated({ ...input, ...snapshot, bytes }, run);
       if (durable && !result.ok && !silent && standing.delete(id)) notifyGrants();
       if (result.ok && grant && !signal.aborted && live(grant, now())) {

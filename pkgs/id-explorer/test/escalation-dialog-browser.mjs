@@ -1,10 +1,11 @@
 // Browser oracle for #32571. Check the actual top layer and trusted input
 // on a host with a high-z-index isolated guest. All requests stay local.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
-const source = await readFile(new URL("../player/isolation/escalation-dialog.mjs", import.meta.url), "utf8");
+const source = (await build({ entryPoints: [new URL("../player/isolation/escalation-dialog.mjs", import.meta.url).pathname],
+  bundle: true, format: "esm", write: false })).outputFiles[0].text;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 400, height: 800 }, hasTouch: true });

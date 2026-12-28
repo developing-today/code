@@ -4,6 +4,7 @@ import { WebWasmApp, computeWasmSha256, parseTickIntervals } from "../../../id/e
 import { digest } from "../../graph/pack.mjs";
 import { MAX_ANSWER, createGraphReader, validGraphRequest } from "../graph-read.mjs";
 import { check, instrument, Refusal } from "./instrument.mjs";
+import { paymentOp } from "./currency-scope.mjs";
 import { journalRef, rangeArgs, sameRequest, workerReads } from "./reads.mjs";
 
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -124,7 +125,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     for (const request of requests) {
       check(token(request?.id) && !ids.has(request.id) &&
         Object.keys(request).every(k => ["cap", "id", "args"].includes(k)), "capability");
-      if (permission(request)) {
+      if (permission(request) || paymentOp(request.cap)) {
         check(!replay, "replay");
         check(permissionPort && request.args && JSON.stringify(request).length <= 4096, "capability");
       } else {
@@ -134,8 +135,8 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       }
       ids.add(request.id);
     }
-    reads?.reconcile(requests.filter(r => !permission(r)));
-    return requests.filter(r => !permission(r) || !answered.has(r.id));
+    reads?.reconcile(requests.filter(r => r.cap === "graph.get"));
+    return requests.filter(r => r.cap === "graph.get" || !answered.has(r.id));
   }
 
   function chargeEffects(count) {
@@ -154,7 +155,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     app.sendHostEvent({ cap: "result", id, ok: true, value });
   }
 
-  const outstanding = (current, request) => current.some(r => r.cap === request.cap && (permission(r) ?
+  const outstanding = (current, request) => current.some(r => r.cap === request.cap && (r.cap !== "graph.get" ?
     JSON.stringify(r) === JSON.stringify(request) : sameRequest(r, request)));
 
   async function permissions(app, pending, index, current) {
@@ -274,7 +275,18 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
             const current = wants(app), request = pending[i];
             if (!outstanding(current, request)) continue;
             if (permission(request)) i += await permissions(app, pending, i, current) - 1;
-            else await answer(app, request);
+            else if (paymentOp(request.cap)) {
+              // Settle once per effect id. Refuse replay before opening a
+              // channel, and debit the effect budget before any interaction.
+              chargeEffects(1);
+              const { value } = await askHost({ op: "currency", effect: request });
+              const event = { cap: "result", id: request.id, ok: true, value };
+              const size = new TextEncoder().encode(JSON.stringify(event)).length;
+              spend("outputBytes", size);
+              debit(size);
+              answered.add(request.id);
+              app.sendHostEvent(event);
+            } else await answer(app, request);
           }
           break;
         }

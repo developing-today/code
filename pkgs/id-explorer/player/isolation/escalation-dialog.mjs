@@ -1,11 +1,14 @@
 // Install in the trusted document hosting the app, never inside a guest.
 // showModal uses the browser top layer. Execution is suspended separately
 // by the host's pause/resume pair in escalation.mjs.
+import { paymentKey, paymentLabel, paymentOp, paymentTerms } from "./currency-scope.mjs";
+
 export function webEscalationPrompt(surface) {
   const doc = surface.ownerDocument;
   if (doc.defaultView !== doc.defaultView.top || surface === doc.body || !doc.body.contains(surface))
     throw Error("host surface required");
-  const describe = scope => scope.op === "time.tick" ? "Receive clock ticks" : "Read graph object " + scope.ref;
+  const describe = scope => paymentOp(scope.op) ? paymentLabel(paymentKey(scope)) :
+    scope.op === "time.tick" ? "Receive clock ticks" : "Read graph object " + scope.ref;
   function add(parent, tag, value) {
     const element = doc.createElement(tag);
     if (value !== undefined) element.textContent = value;
@@ -39,7 +42,7 @@ export function webEscalationPrompt(surface) {
         const details = add(dialog, "details");
         add(details, "summary", title);
         for (const scope of model.priv[zone]) {
-          const limits = model.limits?.[scope.ref ?? scope.op];
+          const limits = model.limits?.[paymentOp(scope.op) ? paymentKey(scope) : scope.ref ?? scope.op];
           add(details, "p", describe(scope) + (limits ? " · " + limits : ""));
         }
         if (!model.priv[zone].length) add(details, "p", "None");
@@ -47,6 +50,7 @@ export function webEscalationPrompt(surface) {
       for (const ask of model.requests) {
         const row = add(dialog, "fieldset");
         add(row, "legend", describe(ask.scope));
+        if (paymentOp(ask.scope.op)) add(row, "p", paymentTerms(ask.scope));
         if (ask.warning) add(add(row, "p"), "strong", ask.warning).setAttribute("role", "alert");
         add(row, "p", "Up to " + ask.maxUses + " uses, until " + new Date(ask.expires).toISOString());
         if (ask.reason || ask.context) {

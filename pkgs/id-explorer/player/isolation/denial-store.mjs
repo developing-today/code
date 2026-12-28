@@ -1,6 +1,7 @@
 // Private wallet adapter (#32571, #32793). An authenticated decision can
 // suppress a future prompt. Nothing loaded here can authorize an effect.
 import { descriptor, digest } from "../../graph/pack.mjs";
+import { paymentOp, paymentScope } from "./currency-scope.mjs";
 import { keyOf } from "./scopes.mjs";
 import { escalationState } from "./escalation.mjs";
 import { verifyDecision } from "./launch.mjs";
@@ -18,6 +19,7 @@ function check(value) {
 }
 
 function scopeKey(scope) {
+  if (paymentOp(scope?.op)) return keyOf(paymentScope(scope));
   if (exact(scope, ["op"]) && scope.op === "time.tick") return scope.op;
   check(exact(scope, ["op", "ref"]) && scope.op === "graph.get" && ref(scope.ref));
   return scope.ref;

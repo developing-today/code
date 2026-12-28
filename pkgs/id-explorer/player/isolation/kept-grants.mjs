@@ -138,7 +138,12 @@ export function keptGrants({ storage, provider, active, user, keys, now = Date.n
         }
         check(valid(key, id));
       }
-      return Object.freeze({ recall, keep, valid, use });
+      function receipt(key, id) {
+        if (!valid(key, id)) return;
+        const { head } = leases.get(key);
+        return { id, file: structuredClone(head.file), bytes: new TextEncoder().encode(head.raw) };
+      }
+      return Object.freeze({ recall, keep, valid, use, receipt });
     };
   }
 
