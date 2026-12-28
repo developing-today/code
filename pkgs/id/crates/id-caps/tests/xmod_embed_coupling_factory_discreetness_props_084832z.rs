@@ -147,7 +147,7 @@ proptest! {
         // certified, so that combination is refused at parse time.
         if certified && partial {
             prop_assert!(parsed.is_err());
-            return;
+            return Ok(());
         }
         prop_assert!(parsed.is_ok());
         if let Ok(used_caps) = parsed {
