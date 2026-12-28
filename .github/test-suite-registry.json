@@ -434,6 +434,20 @@
       "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
     },
     {
+      "id": "id.scripts.vendor-sync",
+      "paths": ["pkgs/id/scripts/test_vendor_sync.py"],
+      "invocation": "python3 -I -m unittest discover -s pkgs/id/scripts -p 'test_vendor_sync.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/vendor-sync.yml",
+        "job_step": "vendor-sync / Run license & vendor unit tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6188],
+      "notes": "The weekly and manual workflow runs this isolated unittest suite before the vendor operation."
+    },
+    {
       "id": "id.scripts.wasm-size",
       "paths": ["pkgs/id/scripts/test_wasm_size_budget.py"],
       "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_wasm_size_budget.py'",
