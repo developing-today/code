@@ -144,7 +144,7 @@ proptest! {
 
         let conceal = StaticPolicy {
             readable: false,
-            disclosure: DisclosureProfile::ConcealUnauthorized,
+            disclosure: DisclosureProfile::LowDisclosure,
         };
         let mut b2 = GraphLiveSubBridge::new(host_cfg());
         let sub_id = b2
@@ -247,7 +247,7 @@ proptest! {
         prop_assert!(!live.contains(&expected));
 
         // End + release frees the subscription cleanly.
-        bridge.end(sub_id, EndReason::ClientCancel).unwrap();
+        bridge.end(sub_id, EndReason::Cancelled).unwrap();
         prop_assert!(bridge.release(sub_id));
         prop_assert!(!bridge.release(sub_id));
         prop_assert!(matches!(bridge.poll(sub_id), Err(BridgeError::Sub(_))));
