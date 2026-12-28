@@ -11,9 +11,7 @@ use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
 use id_caps::declaration::ContractVersion;
-use id_caps::mcp_policy::{
-    AuditOutcome, CeilingLeg, OwnerSummary, Quota, verify_audit_chain,
-};
+use id_caps::mcp_policy::{AuditOutcome, CeilingLeg, OwnerSummary, Quota, verify_audit_chain};
 use id_caps::platform_context::{
     CeilingTable, CeilingViolation, ContextError, LibraryManifest, PlatformContext, PlatformTarget,
     check_library,

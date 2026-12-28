@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "48f18b1161a2254d2e363ec7699a345b190d6b41"
+      "lastDeployedCommit": "5d760482910470e2c0368eec41422428f47cb99c"
     },
     {
       "name": "fleet-hosted",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "ca3377e1be6e3976d7900becdb5f520d686b43d0"
+      "lastDeployedCommit": "cf1e57b238dff7da2bb4ef33a8fcd92c9882cfd2"
     },
     {
       "name": "d1-gateway",

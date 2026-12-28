@@ -21,23 +21,23 @@ Default `id` 5-region workspace home view (`id_default_home`) with responsive `X
 
 ## Commands
 
-| Command                                                                                        | Effect                                                                  |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `1`..`5` (or `explore_graph`, `explore`, `center`, `stream`, `discover`, `apps`, `bg`, `qotd`) | Switch active page directly                                             |
-| `page <token>`                                                                                 | Switch active page by index or alias                                    |
-| `bp <xl\|lg\|md\|sm>` / `breakpoint <bp>`                                                      | Set responsive layout breakpoint                                        |
-| `resize <width>`                                                                               | Derive breakpoint from pixel width (`>= 200`) or column width (`< 200`) |
-| `drawer`                                                                                       | Toggle navigation drawer open/closed                                    |
-| `launch [app_id]`                                                                              | Append a background live session (defaults to `decks`)                  |
-| `tick`                                                                                         | Increment session counters across all live sessions                     |
-| `post <text...>`                                                                                  | Append a sanitized `[chat] user: ...` entry to the stream               |
-| `step`                                                                                         | Advance step counter                                                    |
-| `challenge`                                                                                    | Start (or re-show) the challenge game below                             |
-| `answer <region-or-setting>`                                                                   | Answer the current challenge scenario                                   |
-| `hint`                                                                                         | Show a real clue for the current scenario, costing 5 points            |
-| `next`                                                                                         | After a win/loss, bank the score and start a harder round               |
-| `restart`                                                                                      | Replay/start the current round (setup + banked preserved; rejected mid-round) |
-| `help` / `status`                                                                              | Show GOAL/DANGER, state-aware `Buttons:` row, and status                |
+| Command                                                                                        | Effect                                                                                             |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `1`..`5` (or `explore_graph`, `explore`, `center`, `stream`, `discover`, `apps`, `bg`, `qotd`) | Switch active page directly                                                                        |
+| `page <token>`                                                                                 | Switch active page by index or alias                                                               |
+| `bp <xl\|lg\|md\|sm>` / `breakpoint <bp>`                                                      | Set responsive layout breakpoint                                                                   |
+| `resize <width>`                                                                               | Derive breakpoint from pixel width (`>= 200`) or column width (`< 200`)                            |
+| `drawer`                                                                                       | Toggle navigation drawer open/closed                                                               |
+| `launch [app_id]`                                                                              | Append a background live session (defaults to `decks`)                                             |
+| `tick`                                                                                         | Increment session counters across all live sessions                                                |
+| `post <text...>`                                                                               | Append a sanitized `[chat] user: ...` entry to the stream                                          |
+| `step`                                                                                         | Advance step counter                                                                               |
+| `challenge`                                                                                    | Start (or re-show) the challenge game below                                                        |
+| `answer <region-or-setting>`                                                                   | Answer the current challenge scenario                                                              |
+| `hint`                                                                                         | Show a real clue for the current scenario, costing 5 points                                        |
+| `next`                                                                                         | After a win/loss, bank the score and start a harder round                                          |
+| `restart`                                                                                      | Replay/start the current round (setup + banked preserved; rejected mid-round)                      |
+| `help` / `status`                                                                              | Show GOAL/DANGER, state-aware `Buttons:` row, and status                                           |
 | `quit`                                                                                         | Mid-round: forfeit score, counts as a loss; after win/loss: bank and go back; otherwise emit `BYE` |
 
 ## Challenge Game
@@ -65,3 +65,28 @@ bash apps/default-view/program/build.sh
 bash apps/default-view/web/build.sh
 bash apps/default-view/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform-pure.roc`](../../examples/roc-world/platform-pure.roc)
+  (`App.program_pure`, 7-field pure record at `core/App.roc:77`, zero `RocCap`,
+  zero `plaza_wants`) targeting the Wasm32 Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`, 8-field record at `core/App.roc:90`, bundle
+  `web/default-view-web.wasm`) targeting the Web Wasm ABI v1 (`web_*`, v1)
+  specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program` at `core/App.roc:98`) targeting the native `x64musl`
+  3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:144` returns `"{}"` (no live host
+  subscriptions or requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `purity = "pure"` in `app.toml` (`permissions = ["layout.self"]`
+  is declared only for layout metadata; 14 inline `expect` checks in
+  `core/App.roc`).

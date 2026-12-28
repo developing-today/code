@@ -47,10 +47,10 @@ Registered in "DF Election Capabilities" (RFC 8584, Type `0x06`, Sub-Type `0x06`
 - When `T = 1`, the PE signals support for SCT-based synchronized carving alongside the negotiated DF Election Algorithm (e.g., Modulo or HRW).
 - A PE not supporting RFC 9722 or receiving an RT-4 without `T = 1` MUST NOT delay DF election.
 
-| Registry | Value | Name | Reference |
-| --- | --- | --- | --- |
-| EVPN Extended Community Sub-Types | `0x0F` | Service Carving Time | RFC 9722 |
-| DF Election Capabilities | Bit `3` | Time Synchronization | RFC 9722 |
+| Registry                          | Value   | Name                 | Reference |
+| --------------------------------- | ------- | -------------------- | --------- |
+| EVPN Extended Community Sub-Types | `0x0F`  | Service Carving Time | RFC 9722  |
+| DF Election Capabilities          | Bit `3` | Time Synchronization | RFC 9722  |
 
 ## 3. Synchronization Procedures and Skew (Sections 2 and 3)
 

@@ -20,6 +20,7 @@ Declared in `app.toml` (`id = "lemming-rescue"`, `name = "Lemming Rescue"`, `ver
 - **Inline tests:** `game/Game.roc` includes 49 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
+
 ```sh
 roc test game/main.roc
 bash program/build.sh

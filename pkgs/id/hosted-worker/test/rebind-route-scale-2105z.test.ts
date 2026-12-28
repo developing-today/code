@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  getRebindRouteStats,
-  handleRebindRequest,
-  resetRebindRouteStats,
-} from "../src/rebind-route.ts";
+import { getRebindRouteStats, handleRebindRequest, resetRebindRouteStats } from "../src/rebind-route.ts";
 
 const VALID_HEX_KEY = "a".repeat(64);
 const REBIND_URL = "https://id.developing.today/v1/internal/bindings/rebind";
@@ -105,6 +101,8 @@ test("handleRebindRequest rejects oversized and malformed payloads before regist
     env,
   );
   assert.equal(missingFields.status, 400);
+  assert.equal((await missingFields.json()).error, "invalid_rebind_record");
+  assert.equal(getRebindRouteStats().invalidBodyRejections, 3);
 
   const nonStringField = await handleRebindRequest(
     new Request(REBIND_URL, {
@@ -124,10 +122,13 @@ test("handleRebindRequest rejects oversized and malformed payloads before regist
     env,
   );
   assert.equal(nonStringField.status, 400);
+  assert.equal((await nonStringField.json()).error, "invalid_rebind_record");
 
   const stats = getRebindRouteStats();
   assert.equal(stats.bodyTooLargeRejections, 2);
   assert.equal(stats.invalidBodyRejections, 4);
+  assert.equal(stats.requestsTotal, 6);
+  assert.equal(stats.reboundsApplied, 0);
 
   resetRebindRouteStats();
   const cleared = getRebindRouteStats();

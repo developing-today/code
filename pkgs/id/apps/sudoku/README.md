@@ -21,13 +21,13 @@ seed so every level is reachable.
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                                        |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`  |
-| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate |
-| stdio, text | `hint` (-150, max 5), `undo` (-25, max 3), `quit`, `help`; aliases put/pencil/erase/pick/q  |
+| Surface     | Action                                                                                                             |
+| ----------- | ------------------------------------------------------------------------------------------------------------------ |
+| stdio, text | `place <row> <col> <1-9>`, `note <row> <col> <1-9>` toggles a candidate, `clear <row> <col>`                       |
+| stdio, text | `select <row> <col>`, then `1`-`9` places, `0` or `.` clears and `n<1-9>` toggles a candidate                      |
+| stdio, text | `hint` (-150, max 5), `undo` (-25, max 3), `quit`, `help`; aliases put/pencil/erase/pick/q                         |
 | stdio, text | `reset` repeats the deal; `next` after a win/loss/quit (a win raises the level); `new <seed> [easy\|medium\|hard]` |
-| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.           |
+| web, world  | Tap a cell (primary) to select it, secondary click clears it; type digits as above.                                |
 
 `clear` removes a digit, or the candidates when the cell has no digit. A
 placement that repeats a digit in the same row, column or box counts as a
@@ -87,6 +87,7 @@ state-aware button rows, case/bracket-insensitive aliases with
 extra-argument refusals, `next` escalating the level after a win, and
 legacy/forged snapshot handling. Inline expects play a button-only win
 and a three-mistake loss to completion.
+
 ## Host ABI & Platform Contracts
 
 `sudoku` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/sudoku"`, `wasm_bundle = "web/sudoku-web.wasm"`):

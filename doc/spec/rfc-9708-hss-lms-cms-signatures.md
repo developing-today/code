@@ -41,8 +41,8 @@ All multi-byte integers use big-endian 32-bit encoding `u32str()`; `||` denotes 
 - **Signature & Public Key OID**: `id-alg-hss-lms-hashsig` (synonym `id-alg-mts-hashsig`) = `1.2.840.113549.1.9.16.3.17` (`{ iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9) smime(16) alg(3) 17 }`).
 - **Parameters Field**: MUST be **absent** (not present and NOT `NULL`) in both `AlgorithmIdentifier` for signatures and `SubjectPublicKeyInfo` for public keys.
 - **X.509 `keyUsage` Constraints (Section 4)**:
-  - *CA Certificates*: MUST contain at least one of `digitalSignature`, `nonRepudiation`, `keyCertSign`, `cRLSign`, and MUST NOT contain any other values.
-  - *End-Entity Certificates*: MUST contain at least one of `digitalSignature`, `nonRepudiation`, `cRLSign`, and MUST NOT contain any other values.
+  - _CA Certificates_: MUST contain at least one of `digitalSignature`, `nonRepudiation`, `keyCertSign`, `cRLSign`, and MUST NOT contain any other values.
+  - _End-Entity Certificates_: MUST contain at least one of `digitalSignature`, `nonRepudiation`, `cRLSign`, and MUST NOT contain any other values.
 - **ASN.1 Module (Appendix A)**: `MTS-HashSig-2013` (`1.2.840.113549.1.9.16.0.64`) defines `sa-HSS-LMS-HashSig` and `pk-HSS-LMS-HashSig` (with no ASN.1 wrapping on `KEY` and `PARAMS ARE absent`).
 
 ## 4. CMS `SignedData` / `SignerInfo` Conventions (Section 5)

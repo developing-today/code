@@ -714,11 +714,19 @@ pub(crate) fn claim_pick_once(
         } else {
             default_pick_predicate()
         };
+        // The full predicates below still govern eligibility. Explicitly
+        // expose their implied status set so D1 can seek its existing index.
+        // Break exact priority/age ties by id, not by status index order.
+        let pick_status = if handoff_pick {
+            "status = 'handed_off'"
+        } else {
+            "status IN ('queued', 'parked', 'handed_off')"
+        };
         let pick_sql = format!(
-            "SELECT id FROM tasks WHERE 1=1 \
+            "SELECT id FROM tasks WHERE {pick_status} \
            AND payload IS NOT NULL AND payload <> '' AND payload <> '{{}}' \
            AND ( {pick_predicate} ) {PLATFORM_LIMIT_PICK_CLAUSE}{} \
-         ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1",
+         ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT 1",
             scope.sql
         );
         let budget_arg = match remaining_budget_minutes {
@@ -1808,6 +1816,8 @@ pub(crate) fn budget_skip_summary(
 /// #6528 health definition), queued_not_yet_due (under cap, parked
 /// behind a future not_before), parked_due (parked rows the pick
 /// could have taken early: timer lapsed or a capacity park).
+/// A top-level status filter lets D1 seek the live tasks_status_lease
+/// index; terminal/active rows could only contribute zero to these sums.
 /// Placeholders: the not-yet-due `now`, then the parked-due `now`,
 /// then the scope args.
 pub(crate) fn no_claim_counts_sql(scope_sql: &str) -> String {
@@ -1820,7 +1830,8 @@ pub(crate) fn no_claim_counts_sql(scope_sql: &str) -> String {
          COALESCE(SUM(CASE WHEN status = 'parked' AND ((not_before IS NOT NULL AND not_before <= ?) \
            OR wait_kind = 'capacity') AND {PARKED_TERM_EXCLUSION} THEN 1 ELSE 0 END), 0) AS parked_due \
          FROM tasks \
-         WHERE payload IS NOT NULL AND payload <> '' AND payload <> '{{}}'{scope_sql}"
+         WHERE status IN ('queued', 'parked') \
+         AND payload IS NOT NULL AND payload <> '' AND payload <> '{{}}'{scope_sql}"
     )
 }
 

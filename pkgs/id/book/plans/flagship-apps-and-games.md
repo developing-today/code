@@ -8,10 +8,10 @@ This chapter summarizes the current state of the **379-app** `pkgs/id/apps/` ros
 
 Verification across `pkgs/id/apps/` (checked via `pkgs/id/scripts/app_roster.py --check`) records **379 valid `app.toml` manifests** (**377** `.roc` apps plus non-Roc `atlas-notes` and `meeting-planner`):
 
-| Metric                       | Measured count | Notes                                                                                                                                |
-| ---------------------------- | -------------: | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Tracked `app.toml` manifests |            379 | 377 `.roc` apps plus `atlas-notes` and `meeting-planner`; synced with [Current packaged app roster](../reference/app-roster.md)      |
-| Packaged Store entries       |            380 | Indexed in `pkgs/id-explorer/src/packaged.json` (all 379 `pkgs/id/apps/` entries plus tutorial `notes-wall`)                         |
+| Metric                       | Measured count | Notes                                                                                                                                  |
+| ---------------------------- | -------------: | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Tracked `app.toml` manifests |            379 | 377 `.roc` apps plus `atlas-notes` and `meeting-planner`; synced with [Current packaged app roster](../reference/app-roster.md)        |
+| Packaged Store entries       |            380 | Indexed in `pkgs/id-explorer/src/packaged.json` (all 379 `pkgs/id/apps/` entries plus tutorial `notes-wall`)                           |
 | `.roc` apps `<250 LOC`       |              0 | Down from 40! Former `<250 LOC` prototypes `quiet-march` (860), `hex-tactics` (1,680), and `cart-runner` (801) are expanded & packaged |
 | Reference fixtures           |              4 | `burrow` (2,248 LOC), `colony` (2,183 LOC), `cells` (1,787 LOC), `orbit` (1,732 LOC) under `"Examples & Fixtures"`                     |
 

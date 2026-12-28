@@ -445,11 +445,7 @@ export class SyncCoord {
    * `updated_ms <= nowMs - olderThanMs`, oldest first, to bound SQLite
    * write-lock duration and metadata growth on high-churn tenants.
    */
-  pruneIdleBatch(
-    olderThanMs: number,
-    limit: number = DEFAULT_ACTIVE_LIST_LIMIT,
-    nowMs: number = this.now(),
-  ): number {
+  pruneIdleBatch(olderThanMs: number, limit: number = DEFAULT_ACTIVE_LIST_LIMIT, nowMs: number = this.now()): number {
     if (!Number.isFinite(olderThanMs) || olderThanMs < 0) {
       throw new Error("invalid idle retention window");
     }
@@ -572,7 +568,8 @@ export function isSessionLive(row: Pick<SyncCoordRow, "state" | "updated_ms">, n
 export function sessionTtlRemainingMs(row: Pick<SyncCoordRow, "state" | "updated_ms">, nowMs: number): number {
   const ts = requireTimestamp(nowMs);
   if (row.state !== "active") return 0;
-  const remaining = LIVE_SESSION_TTL_MS - (ts - row.updated_ms);
+  // If a clock steps backwards, never advertise more than one full lease.
+  const remaining = LIVE_SESSION_TTL_MS - Math.max(0, ts - row.updated_ms);
   return remaining > 0 ? remaining : 0;
 }
 
@@ -641,10 +638,7 @@ export function watermarkProgress(watermark: readonly SyncWatermark[]): number {
 }
 
 /** Deterministic component-wise max merge of two watermarks by author, sorted canonically. */
-export function mergeWatermarks(
-  a: readonly SyncWatermark[],
-  b: readonly SyncWatermark[],
-): SyncWatermark[] {
+export function mergeWatermarks(a: readonly SyncWatermark[], b: readonly SyncWatermark[]): SyncWatermark[] {
   const left = canonicalWatermark([...a]);
   const right = canonicalWatermark([...b]);
   const merged = new Map<string, SyncWatermark>();

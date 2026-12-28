@@ -47,7 +47,7 @@ makes the game completable from an empty deck. Reference-only cards are never
 used, since their answers are unavailable offline.
 
 Each run starts at 100 points (the quarter credit) and 3 lives. Rounds
-escalate: a correct answer in round *r* awards `100 + (r − 1) × 50` plus a
+escalate: a correct answer in round _r_ awards `100 + (r − 1) × 50` plus a
 10-point streak bonus per consecutive correct answer, while a hint costs
 `20 + (r − 1) × 10` points, deducted immediately and only once per round —
 a hint is never free, and it shows only the answer's initial (for answers
@@ -137,6 +137,7 @@ fields. Legacy session-1 snapshots without those fields still restore.
 A [metric-prefix practice deck and Anki Basic text export walkthrough](examples/README.md) show how to transfer authored cards. Session snapshots include both deck and review progress for private host restarts.
 
 After running the web build, serve the ID directory with `python3 -m http.server --directory pkgs/id` from the repository root and open `http://localhost:8000/apps/study/web/`. The browser keeps the full session in local storage. To transfer to another device, export the deck and personal progress separately.
+
 ## Host ABI & Platform Contracts
 
 - **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:124`), matching `app.toml` (`purity = "pure"`, `permissions = []`).

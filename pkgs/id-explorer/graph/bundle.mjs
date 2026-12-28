@@ -158,7 +158,7 @@ export async function assembleBundle(options) {
   return { bytes, hash, object: descriptor(file), file, manifest, receipt, cacheControl: ctx.cacheControl };
 }
 
-async function open(ctx, { hash, bytes: input, receipt, trust }) {
+async function open(ctx, { hash, bytes: input, receipt, trust, expectedObjects }) {
   check(input instanceof Uint8Array && input.length >= prefix && input.length <= ctx.limits.wireBytes, "budget");
   const bytes = new Uint8Array(input);
   check(graphId(hash) && digest(bytes) === hash && magic.every((n, i) => bytes[i] === n), "content");
@@ -170,6 +170,10 @@ async function open(ctx, { hash, bytes: input, receipt, trust }) {
   check(parsed.audience === ctx.audience, "forbidden");
   const manifest = checkBundleManifest(parsed.manifest);
   check(Array.isArray(parsed.files) && parsed.files.length === manifest.items.length && parsed.files.length, "manifest");
+  if (expectedObjects !== undefined) {
+    check(Array.isArray(expectedObjects) && expectedObjects.length === manifest.items.length &&
+      manifest.items.every((entry, i) => entry.object === expectedObjects[i]), "membership");
+  }
   const rows = manifest.items.map((entry, i) => {
     const row = member(entry.object, parsed.files[i]);
     check(row.chunkManifest === entry.chunkManifest &&
@@ -236,4 +240,31 @@ export async function extractBundle(options) {
   for (const entry of staged) await install(ctx, store, entry);
   ctx.signal?.throwIfAborted();
   return { hash: record.hash, manifest, objects: rows.map(row => row.object) };
+}
+
+// Apply the same verification and CDC reconstruction to host-supplied
+// files and hits in a principal's store as to newly decoded members.
+export async function localBundleMember(options) {
+  const ctx = context(options);
+  const row = member(options.object, options.file);
+  bounds(ctx, [row]);
+  await preflight(ctx, [row]);
+  const input = await options.read(row.file.hash, row.file.size, ctx.signal);
+  if (input == null) return false;
+  if (!(input instanceof Uint8Array) || input.length !== row.file.size) return false;
+  const bytes = new Uint8Array(input);
+  if (digest(bytes) !== row.file.hash) return false;
+  const tree = await verifyMember(row, bytes, ctx.signal);
+  await install(ctx, options.store, { row, bytes, tree });
+  return true;
+}
+
+// Validate the combined local and remote inventory before any body
+// reads. Partial transfers do not get a second decoded-object budget.
+export async function checkBundleSet(items, options) {
+  const ctx = context(options);
+  check(Array.isArray(items) && items.length <= 1000, "membership");
+  const rows = items.map(({ object, file }) => member(object, file));
+  bounds(ctx, rows);
+  await preflight(ctx, rows);
 }

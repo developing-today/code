@@ -46,10 +46,12 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
         "content-type": "application/json",
         accept: "application/json",
         "user-agent": "PM-Android-TWA/1.0",
-        cookie: "CF_Authorization=cf-tok; __Host-pm_oauth_state=st1; __Host-pm_session=sess1; other=drop",
+        cookie:
+          "CF_Authorization=cf-tok; __Host-pm_oauth_state=st1; __Host-pm_oauth_next=/settings/mcpx-clients; __Host-pm_session=sess1; other=drop",
         authorization: "Bearer should-be-stripped",
-        "cf-access-jwt-assertion": "jwt-should-be-stripped",
+        "cf-access-jwt-assertion": "signed-access-jwt",
         "cf-access-authenticated-user-email": "spoof@example.com",
+        "cf-access-authenticated-user-id": "spoof-id",
         "x-forwarded-for": "1.2.3.4",
         "x-forwarded-host": "evil.example",
       },
@@ -75,20 +77,23 @@ test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
     expect(forwarded.method).toBe(method);
     expect(forwarded.redirect).toBe("manual");
 
-    // Cookie allowlist
-    expect(forwarded.headers.get("cookie")).toBe("__Host-pm_oauth_state=st1; __Host-pm_session=sess1");
+    // Cookie allowlist (CF_Authorization and untrusted cookies dropped)
+    expect(forwarded.headers.get("cookie")).toBe(
+      "__Host-pm_oauth_state=st1; __Host-pm_oauth_next=/settings/mcpx-clients; __Host-pm_session=sess1",
+    );
 
-    // Header allowlist
+    // Header allowlist + signed Access JWT (header takes precedence over cookie)
     expect(forwarded.headers.get("content-type")).toBe("application/json");
     expect(forwarded.headers.get("origin")).toBe(origin);
     expect(forwarded.headers.get("x-pm-mcpx-admin")).toBe("1");
     expect(forwarded.headers.get("accept")).toBe("application/json");
     expect(forwarded.headers.get("user-agent")).toBe("PM-Android-TWA/1.0");
+    expect(forwarded.headers.get("cf-access-jwt-assertion")).toBe("signed-access-jwt");
 
     // Untrusted identity headers stripped
     expect(forwarded.headers.has("authorization")).toBe(false);
-    expect(forwarded.headers.has("cf-access-jwt-assertion")).toBe(false);
     expect(forwarded.headers.has("cf-access-authenticated-user-email")).toBe(false);
+    expect(forwarded.headers.has("cf-access-authenticated-user-id")).toBe(false);
     expect(forwarded.headers.has("x-forwarded-for")).toBe(false);
     expect(forwarded.headers.has("x-forwarded-host")).toBe(false);
 
@@ -132,15 +137,39 @@ test("pmServiceProxyRoute fails closed on host, protocol, method, and binding er
   };
 
   // Wrong host / http protocol -> 404
-  expect((await pmServiceProxyRoute(new Request("https://evil.example/settings/mcpx-clients"), host, failing))?.status).toBe(404);
-  expect((await pmServiceProxyRoute(new Request("http://pm.security.cab/settings/mcpx-clients"), host, failing))?.status).toBe(404);
-  expect((await pmServiceProxyRoute(new Request("https://evil.example/api/mcpx/bootstrap/mint", { method: "POST" }), host, failing))?.status).toBe(404);
+  expect(
+    (await pmServiceProxyRoute(new Request("https://evil.example/settings/mcpx-clients"), host, failing))?.status,
+  ).toBe(404);
+  expect(
+    (await pmServiceProxyRoute(new Request("http://pm.security.cab/settings/mcpx-clients"), host, failing))?.status,
+  ).toBe(404);
+  expect(
+    (
+      await pmServiceProxyRoute(
+        new Request("https://evil.example/api/mcpx/bootstrap/mint", { method: "POST" }),
+        host,
+        failing,
+      )
+    )?.status,
+  ).toBe(404);
 
   // Disallowed methods -> 405
-  expect((await pmServiceProxyRoute(new Request(origin + "/settings/mcpx-clients", { method: "POST" }), host, failing))?.status).toBe(405);
-  expect((await pmServiceProxyRoute(new Request(origin + "/agent-credentials", { method: "DELETE" }), host, failing))?.status).toBe(405);
-  expect((await pmServiceProxyRoute(new Request(origin + "/api/mcpx/bootstrap/mint", { method: "GET" }), host, failing))?.status).toBe(405);
-  expect((await pmServiceProxyRoute(new Request(origin + "/api/agent-credentials", { method: "PATCH" }), host, failing))?.status).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/settings/mcpx-clients", { method: "POST" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/agent-credentials", { method: "DELETE" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/mcpx/bootstrap/mint", { method: "GET" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/agent-credentials", { method: "PATCH" }), host, failing))
+      ?.status,
+  ).toBe(405);
 
   // Missing binding -> 503 { error: "pm_service_unavailable" }
   const missingRes = await pmServiceProxyRoute(new Request(origin + "/api/mcpx/clients"), host);
@@ -188,3 +217,45 @@ test("route-manifest and viewMore() expose /settings/mcpx-clients and /agent-cre
   expect(viewMoreSrc).toContain('href: "/agent-credentials"');
   expect(viewMoreSrc).toContain("Agent credentials");
 });
+
+// Oracle: when cf-access-jwt-assertion header is absent, CF_Authorization cookie
+// is extracted into cf-access-jwt-assertion while dropped from cookie header.
+test("pmServiceProxyRoute derives cf-access-jwt-assertion from CF_Authorization cookie when header is absent", async () => {
+  const calls: Request[] = [];
+  const req = new Request(origin + "/settings/mcpx-clients", {
+    headers: {
+      cookie: "CF_Authorization=cookie-jwt-value; __Host-pm_oauth_next=/settings/mcpx-clients; other=drop",
+      "cf-access-authenticated-user-email": "spoof@example.com",
+    },
+  });
+  await pmServiceProxyRoute(req, host, {
+    fetch: async (r) => {
+      calls.push(r);
+      return new Response("ok", { status: 200 });
+    },
+  });
+  expect(calls.length).toBe(1);
+  expect(calls[0].headers.get("cf-access-jwt-assertion")).toBe("cookie-jwt-value");
+  expect(calls[0].headers.get("cookie")).toBe("__Host-pm_oauth_next=/settings/mcpx-clients");
+  expect(calls[0].headers.has("cf-access-authenticated-user-email")).toBe(false);
+});
+
+// Oracle: an empty CF_Authorization= cookie does not shadow a subsequent valid one.
+test("pmServiceProxyRoute skips empty leading CF_Authorization cookie", async () => {
+  const calls: Request[] = [];
+  const req = new Request(origin + "/settings/mcpx-clients", {
+    headers: {
+      cookie: "CF_Authorization=; other=drop; CF_Authorization=valid-later-jwt; __Host-pm_session=s1",
+    },
+  });
+  await pmServiceProxyRoute(req, host, {
+    fetch: async (r) => {
+      calls.push(r);
+      return new Response("ok", { status: 200 });
+    },
+  });
+  expect(calls.length).toBe(1);
+  expect(calls[0].headers.get("cf-access-jwt-assertion")).toBe("valid-later-jwt");
+  expect(calls[0].headers.get("cookie")).toBe("__Host-pm_session=s1");
+});
+

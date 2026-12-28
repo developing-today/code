@@ -25,11 +25,11 @@ Startup failures of this kind, and failures to open the store, exit with status 
 
 The mode is detected at startup and printed in the banner as `id repl (<mode>)` using `ReplContext::mode_str()` in `crates/id-cli/src/commands/repl.rs`.
 
-| Banner `<mode>`       | Internal variant | Condition                                                           | Where operations run                            |
-| --------------------- | ---------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
-| `local`               | `Local`          | No serve is running for the data directory.                         | Directly against the local store.               |
-| `local-serve`         | `Remote`         | The serve lock `.iroh-serve.lock` is present in the data directory. | Proxied to the local `id serve` process.        |
-| `remote:<8-hex>`      | `RemoteNode`     | Started as `id repl <NODE_ID>` with a valid node ID.                | Against that remote node for the whole session. |
+| Banner `<mode>`  | Internal variant | Condition                                                           | Where operations run                            |
+| ---------------- | ---------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
+| `local`          | `Local`          | No serve is running for the data directory.                         | Directly against the local store.               |
+| `local-serve`    | `Remote`         | The serve lock `.iroh-serve.lock` is present in the data directory. | Proxied to the local `id serve` process.        |
+| `remote:<8-hex>` | `RemoteNode`     | Started as `id repl <NODE_ID>` with a valid node ID.                | Against that remote node for the whole session. |
 
 The session target is fixed at startup. In local-serve (`Remote`) mode, individual commands can additionally be aimed at another node with the `@NODE_ID` syntax described below.
 

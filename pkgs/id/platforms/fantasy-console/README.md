@@ -41,7 +41,7 @@ classified separately from ID/Roc app execution platforms under
    clean-room subset:** Explicitly discloses reduced guest API/ISA
    compatibility separately from upstream proper names.
 
-*Cross-layer mapping:* TOML `kind = "roc-app-platform"` corresponds to JS
+_Cross-layer mapping:_ TOML `kind = "roc-app-platform"` corresponds to JS
 `runtimeKind = "id-roc-platform"` in `pkgs/id-explorer/platforms/system-registry.mjs`
 and `pkgs/id-explorer/platforms/vm-abi-v1.md` (`"cartridge-machine"` and
 `"fixture-subset"` use identical names in both layers).
@@ -63,26 +63,26 @@ to state:
 
 ## Catalogue (18 declarations covering all 20 Epic #31813 systems)
 
-| File | Epic #31813 system ID(s) | Upstream name | Compatibility tier | Guest format |
-| --- | --- | --- | --- | --- |
-| `chip8.toml` | `chip8`, `superchip`, `xochip` | CHIP-8 | `cartridge-runtime` | CHIP-8 bytecode ROM (`.ch8`, `.c8`) |
-| `wasm4.toml` | `wasm4` | WASM-4 | `cartridge-runtime` | WASM-4 WebAssembly cartridge (`.wasm`) |
-| `microw8.toml` | `microw8` | MicroW8 | `cartridge-runtime` | MicroW8 WebAssembly / compressed cartridge (`.wasm`, `.uw8`) |
-| `tic80.toml` | `tic80` | TIC-80 | `clean-room-subset` | TIC-80 binary cartridge (`.tic`, Lua script chunks only) |
-| `uxn.toml` | `uxn` | Uxn / Varvara | `clean-room-subset` | Uxn bytecode ROM (`.rom`, default-deny Varvara subset) |
-| `zmachine.toml` | `zmachine` | Z-Machine | `clean-room-subset` | Z-code interactive fiction story (`.z3`, `.z5`, `.z8`) |
-| `glulx.toml` | `glulx` | Glulx | `clean-room-subset` | Glulx story / Blorb archive (`.ulx`, `.gblorb`, `.blb`, mediated Glk subset) |
-| `pico8.toml` | `pico8` | PICO-8 | `clean-room-subset` | PICO-8 text cartridge (`.p8`, Lua subset; no `.p8.png` / `#include`) |
-| `pyxel.toml` | `pyxel` | Pyxel | `clean-room-subset` | Pyxel application archive / script (`.pyxapp`, `.py`, AST subset; `fixed_bytecode_vm = false`) |
-| `vircon32.toml` | `vircon32` | Vircon32 | `clean-room-subset` | Clean-room V32-CART subset binary (`.v32`; **not** binary-compatible with upstream `.v32`) |
-| `liko12.toml` | `liko12` | LIKO-12 | `clean-room-subset` | LIKO-12 virtual disk (`.lk12`, DiskOS Lua subset; `fixed_bytecode_vm = false`) |
-| `zzt.toml` | `zzt` | ZZT | `clean-room-subset` | Classic ZZT world file (`.zzt`, clean-room ZZT-OOP subset) |
-| `makecode-arcade.toml` | `makecode-arcade` | MakeCode Arcade | `clean-room-subset` | Offline Arcade Block Simulator bundle (`.mkcd`, `id.arcade-bundle/v1`) |
-| `lowres-nx.toml` | `lowres-nx` | LowRes NX | `clean-room-subset` | LowRes NX structured BASIC program (`.nx`, BASIC subset; `fixed_bytecode_vm = false`) |
-| `nes.toml` | `nes` | Nintendo Entertainment System (NES) | `homebrew-subset` | iNES 1.0 / NES 2.0 homebrew ROM (`.nes`, mappers 0/2/3, no APU) |
-| `gb.toml` | `gb` | Game Boy (DMG) | `homebrew-subset` | Game Boy DMG homebrew ROM (`.gb`, firmware-free, no audio) |
-| `gbc.toml` | `gbc` | Game Boy Color (CGB) | `homebrew-subset` | Game Boy Color / DMG-compat homebrew ROM (`.gbc`, `.gb`, firmware-free, no audio) |
-| `gba.toml` | `gba` | Game Boy Advance | `homebrew-subset` | Game Boy Advance homebrew ROM (`.gba`, firmware-free HLE, modes 0/3/4, no audio) |
+| File                   | Epic #31813 system ID(s)       | Upstream name                       | Compatibility tier  | Guest format                                                                                   |
+| ---------------------- | ------------------------------ | ----------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
+| `chip8.toml`           | `chip8`, `superchip`, `xochip` | CHIP-8                              | `cartridge-runtime` | CHIP-8 bytecode ROM (`.ch8`, `.c8`)                                                            |
+| `wasm4.toml`           | `wasm4`                        | WASM-4                              | `cartridge-runtime` | WASM-4 WebAssembly cartridge (`.wasm`)                                                         |
+| `microw8.toml`         | `microw8`                      | MicroW8                             | `cartridge-runtime` | MicroW8 WebAssembly / compressed cartridge (`.wasm`, `.uw8`)                                   |
+| `tic80.toml`           | `tic80`                        | TIC-80                              | `clean-room-subset` | TIC-80 binary cartridge (`.tic`, Lua script chunks only)                                       |
+| `uxn.toml`             | `uxn`                          | Uxn / Varvara                       | `clean-room-subset` | Uxn bytecode ROM (`.rom`, default-deny Varvara subset)                                         |
+| `zmachine.toml`        | `zmachine`                     | Z-Machine                           | `clean-room-subset` | Z-code interactive fiction story (`.z3`, `.z5`, `.z8`)                                         |
+| `glulx.toml`           | `glulx`                        | Glulx                               | `clean-room-subset` | Glulx story / Blorb archive (`.ulx`, `.gblorb`, `.blb`, mediated Glk subset)                   |
+| `pico8.toml`           | `pico8`                        | PICO-8                              | `clean-room-subset` | PICO-8 text cartridge (`.p8`, Lua subset; no `.p8.png` / `#include`)                           |
+| `pyxel.toml`           | `pyxel`                        | Pyxel                               | `clean-room-subset` | Pyxel application archive / script (`.pyxapp`, `.py`, AST subset; `fixed_bytecode_vm = false`) |
+| `vircon32.toml`        | `vircon32`                     | Vircon32                            | `clean-room-subset` | Clean-room V32-CART subset binary (`.v32`; **not** binary-compatible with upstream `.v32`)     |
+| `liko12.toml`          | `liko12`                       | LIKO-12                             | `clean-room-subset` | LIKO-12 virtual disk (`.lk12`, DiskOS Lua subset; `fixed_bytecode_vm = false`)                 |
+| `zzt.toml`             | `zzt`                          | ZZT                                 | `clean-room-subset` | Classic ZZT world file (`.zzt`, clean-room ZZT-OOP subset)                                     |
+| `makecode-arcade.toml` | `makecode-arcade`              | MakeCode Arcade                     | `clean-room-subset` | Offline Arcade Block Simulator bundle (`.mkcd`, `id.arcade-bundle/v1`)                         |
+| `lowres-nx.toml`       | `lowres-nx`                    | LowRes NX                           | `clean-room-subset` | LowRes NX structured BASIC program (`.nx`, BASIC subset; `fixed_bytecode_vm = false`)          |
+| `nes.toml`             | `nes`                          | Nintendo Entertainment System (NES) | `homebrew-subset`   | iNES 1.0 / NES 2.0 homebrew ROM (`.nes`, mappers 0/2/3, no APU)                                |
+| `gb.toml`              | `gb`                           | Game Boy (DMG)                      | `homebrew-subset`   | Game Boy DMG homebrew ROM (`.gb`, firmware-free, no audio)                                     |
+| `gbc.toml`             | `gbc`                          | Game Boy Color (CGB)                | `homebrew-subset`   | Game Boy Color / DMG-compat homebrew ROM (`.gbc`, `.gb`, firmware-free, no audio)              |
+| `gba.toml`             | `gba`                          | Game Boy Advance                    | `homebrew-subset`   | Game Boy Advance homebrew ROM (`.gba`, firmware-free HLE, modes 0/3/4, no audio)               |
 
 ## The minimal profile
 

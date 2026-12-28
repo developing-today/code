@@ -698,3 +698,34 @@ expect {
     and restored_unfinished.lights == unfinished_lights
     and update(restored_unfinished, 0, "retry") == g
 }
+
+## Pin the seed-zero shuffle and its row-major solution independently
+## of the general replay checks above.
+expect {
+    g = init(0)
+    g.solution == [1, 9, 15] and lit_count(press_all(g.start, [1, 9, 15])) == 0
+}
+
+expect {
+    g = init(0)
+    g.par == 3 and budget(g) == 9 and presses_left(g) == 9
+}
+
+expect {
+    g = init(0)
+    moves = ["press 1 2", "press 2 5", "press 4 1"]
+    solved = play(g, moves)
+    solving_moves(g) == moves and solved.won and solved.moves == 3 and solved.history == moves
+}
+
+## Nine unhelpful corner presses exhaust the budget. Eight leave the
+## original board with one legal press left.
+expect {
+    g = init(0)
+    near = play(g, List.repeat("press 1 1", 8))
+    spent = update(near, 0, "press 1 1")
+    near.moves == 8 and near.lights == g.start and !lost(near) and presses_left(near) == 1
+    and spent.moves == 9 and spent.history == List.repeat("press 1 1", 9)
+    and spent.lights == press(g.start, 0) and lost(spent) and presses_left(spent) == 0
+    and Str.contains(view(spent), "OUT OF PRESSES")
+}

@@ -14,6 +14,7 @@ On the Rust implementation side, **`apache/arrow-rs`** (which releases `arrow`, 
 ## 2. Arrow C Data & C Device Data ABI Mechanics
 
 ### 2.1 Zero-Dependency In-Process DLL Contract
+
 Unlike IDL-driven FFI generators ([Diplomat](./diplomat-012-to-015-2025-2026-zero-idl-rust-c-abi-ffi-lifetimes-kotlin-cpp-wasm-and-icu4x-2026.md)) or Rust-to-Rust ABI shims ([`stabby`](./stabby-72116-and-rust-abi-stable-plugin-boundaries-2025-2026-niche-sum-types-vtables-libloading-and-safe-linking-2026.md)), the Arrow C Data Interface requires **no shared library, no link-time dependency, and no code generator** — only pasting two standard-C struct definitions (`ArrowSchema` and `ArrowArray`) into a header or `#[repr(C)]` module ([Introducing the Arrow C Data Interface](https://arrow.apache.org/blog/2020/05/03/introducing-arrow-c-data-interface/)).
 
 - **Separated schema & data**: `ArrowSchema` encodes data types using a compact format string plus length-prefixed optional metadata; `ArrowArray` carries raw buffer pointers (`const void** buffers`), null count, length, offset, and children. Streaming record batches send `ArrowSchema` once and reuse it across thousands of `ArrowArray` chunks.
@@ -22,6 +23,7 @@ Unlike IDL-driven FFI generators ([Diplomat](./diplomat-012-to-015-2025-2026-zer
 - **Immutability contract**: Both producer and consumer MUST treat exported buffer memory as immutable for the lifetime of the struct.
 
 ### 2.2 Arrow C Device Data Interface (GPU / Accelerator Zero-Copy)
+
 For GPU or accelerator buffers (CUDA, Vulkan/WebGPU, Metal, ROCm), **`ArrowDeviceArray`** and **`ArrowDeviceArrayStream`** extend the C Data Interface without duplicating lifetime hooks ([Arrow C Device Data Interface](https://arrow.apache.org/docs/format/CDeviceDataInterface.html)):
 
 - Embeds `ArrowArray` directly and adds `device_id` (`int64_t`), `device_type` (`ArrowDeviceType`), and `sync_event` (`void*`).
@@ -31,16 +33,17 @@ For GPU or accelerator buffers (CUDA, Vulkan/WebGPU, Metal, ROCm), **`ArrowDevic
 
 ## 3. `arrow-rs` & `parquet` 2026 Release Evolution (`58.0`–`60.2`)
 
-| Date (2026) | Version | Key Changes & Security / Bug Fixes | Primary Source |
-| :--- | :--- | :--- | :--- |
-| 2026-01 | `58.0.0` | Fixed `ArrowArrayStreamReader` errors on zero-column record batches (`#9394`); added `zstd` `windowLog` override to `WriterProperties` (`#9367`) | [`arrow-rs` #8466](https://github.com/apache/arrow-rs/issues/8466) |
-| 2026-03 | 2025–2026 Highlights | Highlighted `parquet-variant` (`125` PRs), `parquet` (`333` PRs), `arrow-avro` (`48` PRs), and Arrow infra migration off Voltron Data to Arrow-managed AWS | [Arrow 2025 Highlights](https://arrow.apache.org/blog/2026/03/19/arrow-2025-highlights/) |
-| 2026-08 | `60.0.0` | Bumped MSRV `1.85` -> **`1.88`** (`#10254`); new **`arrow-cmp`** crate optimizing `take` for `RunEndArrays` (`#10325`); **PARQUET-2249 IEEE 754 total order** (`#9619`); `PageIndexBuilder`/`PageIndexProvider` (`#10842`); Parquet `FILE` logical type (`#10109`); removed `flight-sql-experimental` (`#10335`) | [`arrow-rs` #9880](https://github.com/apache/arrow-rs/issues/9880) |
-| 2026-10-23 | `60.1.0` | `FixedShapeTensor` logical & raw shape APIs (`#11247`, `#11249`); `filter` fast path with known selected-row count (`#11206`); non-primitive Parquet map keys (`#11229`) | [`arrow-rs` releases](https://github.com/apache/arrow-rs/releases) |
-| 2026-11-13 | `57.3.3` / `58.4.2` / `59.3.3` | Maintenance backports fixing Parquet bloom filter writing errors on encrypted columns (`#12191`, `#12192`) | [`arrow-rs` releases](https://github.com/apache/arrow-rs/releases) |
-| 2026-11-18 | `60.2.0` | Exposed Parquet encryption key metadata by column name (`#11733`); Flight SQL schema listing docs (`#11897`); ISO 8601 timestamp parsing without seconds (`#11179`) | [`arrow-rs` releases](https://github.com/apache/arrow-rs/releases) |
+| Date (2026) | Version                        | Key Changes & Security / Bug Fixes                                                                                                                                                                                                                                                                               | Primary Source                                                                           |
+| :---------- | :----------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------- |
+| 2026-01     | `58.0.0`                       | Fixed `ArrowArrayStreamReader` errors on zero-column record batches (`#9394`); added `zstd` `windowLog` override to `WriterProperties` (`#9367`)                                                                                                                                                                 | [`arrow-rs` #8466](https://github.com/apache/arrow-rs/issues/8466)                       |
+| 2026-03     | 2025–2026 Highlights           | Highlighted `parquet-variant` (`125` PRs), `parquet` (`333` PRs), `arrow-avro` (`48` PRs), and Arrow infra migration off Voltron Data to Arrow-managed AWS                                                                                                                                                       | [Arrow 2025 Highlights](https://arrow.apache.org/blog/2026/03/19/arrow-2025-highlights/) |
+| 2026-08     | `60.0.0`                       | Bumped MSRV `1.85` -> **`1.88`** (`#10254`); new **`arrow-cmp`** crate optimizing `take` for `RunEndArrays` (`#10325`); **PARQUET-2249 IEEE 754 total order** (`#9619`); `PageIndexBuilder`/`PageIndexProvider` (`#10842`); Parquet `FILE` logical type (`#10109`); removed `flight-sql-experimental` (`#10335`) | [`arrow-rs` #9880](https://github.com/apache/arrow-rs/issues/9880)                       |
+| 2026-10-23  | `60.1.0`                       | `FixedShapeTensor` logical & raw shape APIs (`#11247`, `#11249`); `filter` fast path with known selected-row count (`#11206`); non-primitive Parquet map keys (`#11229`)                                                                                                                                         | [`arrow-rs` releases](https://github.com/apache/arrow-rs/releases)                       |
+| 2026-11-13  | `57.3.3` / `58.4.2` / `59.3.3` | Maintenance backports fixing Parquet bloom filter writing errors on encrypted columns (`#12191`, `#12192`)                                                                                                                                                                                                       | [`arrow-rs` releases](https://github.com/apache/arrow-rs/releases)                       |
+| 2026-11-18  | `60.2.0`                       | Exposed Parquet encryption key metadata by column name (`#11733`); Flight SQL schema listing docs (`#11897`); ISO 8601 timestamp parsing without seconds (`#11179`)                                                                                                                                              | [`arrow-rs` releases](https://github.com/apache/arrow-rs/releases)                       |
 
 ### 3.1 Parquet Late Materialization (`arrow-rs` Reader Architecture)
+
 A December 2025 engineering deep dive by Qiwei Huang and Andrew Lamb detailed how `arrow-rs`'s Parquet reader acts as a lightweight query engine powering DataFusion ([Late Materialization Deep Dive](https://arrow.apache.org/blog/2025/12/11/parquet-late-materialization-deep-dive/)):
 
 - **`ReadPlan` / `ReadPlanBuilder`**: Evaluates filter predicates one column at a time instead of pre-reading all predicate columns up front, progressively tightening the surviving row subset.
@@ -57,13 +60,13 @@ A December 2025 engineering deep dive by Qiwei Huang and Andrew Lamb detailed ho
 
 ## 5. Comparative Matrix: Arrow C Data ABI vs. `stabby`, `diplomat`, `PyO3`, and `iceoryx2`
 
-| Mechanism | Scope | Zero-Copy Bulk Data? | Allocator Isolation | Best Fit in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Arrow C Data / Device ABI** | In-process C ABI (any language + GPU buffers) | **Yes** (columnar buffers + `sync_event`) | Producer `release` callback | Bulk tabular/tensor/telemetry exchange across Rust/Zig/Python/Roc DLLs |
-| **`stabby 72.x`** | In-process Rust <-> Rust plugins | Yes (ABI-stable Rust types/vtables) | Rust allocator / vtable drop | Dynamic Rust-only plugin interfaces |
-| **Diplomat `0.15`–`0.17`** | In-process Rust -> C/C++/Kotlin/Wasm | Slice/borrow views | Generated opaque destructors | General object/API bindings (not bulk columnar streams) |
-| **`PyO3 0.30`** | In-process Rust <-> Python (`abi3`) | Via Arrow PyCapsule (`__arrow_c_array__`) | Python / Rust `release` | Python data/ML tooling calling Rust `arrow-rs` zero-copy |
-| **Eclipse `iceoryx2`** | Cross-process / network IPC | **Yes** (POSIX shared memory) | Shared-memory pool | Multi-process `fleet` node IPC (carrying Arrow IPC payloads) |
+| Mechanism                     | Scope                                         | Zero-Copy Bulk Data?                      | Allocator Isolation          | Best Fit in `developing-today/code`                                    |
+| :---------------------------- | :-------------------------------------------- | :---------------------------------------- | :--------------------------- | :--------------------------------------------------------------------- |
+| **Arrow C Data / Device ABI** | In-process C ABI (any language + GPU buffers) | **Yes** (columnar buffers + `sync_event`) | Producer `release` callback  | Bulk tabular/tensor/telemetry exchange across Rust/Zig/Python/Roc DLLs |
+| **`stabby 72.x`**             | In-process Rust <-> Rust plugins              | Yes (ABI-stable Rust types/vtables)       | Rust allocator / vtable drop | Dynamic Rust-only plugin interfaces                                    |
+| **Diplomat `0.15`–`0.17`**    | In-process Rust -> C/C++/Kotlin/Wasm          | Slice/borrow views                        | Generated opaque destructors | General object/API bindings (not bulk columnar streams)                |
+| **`PyO3 0.30`**               | In-process Rust <-> Python (`abi3`)           | Via Arrow PyCapsule (`__arrow_c_array__`) | Python / Rust `release`      | Python data/ML tooling calling Rust `arrow-rs` zero-copy               |
+| **Eclipse `iceoryx2`**        | Cross-process / network IPC                   | **Yes** (POSIX shared memory)             | Shared-memory pool           | Multi-process `fleet` node IPC (carrying Arrow IPC payloads)           |
 
 ## 6. Concrete Recommendations for `developing-today/code`
 

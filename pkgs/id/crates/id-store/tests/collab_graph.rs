@@ -2,7 +2,9 @@
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use id_store::collab_graph::{Batch, Descriptor, DocumentLog, Session, snapshot_bytes, snapshot_id};
+use id_store::collab_graph::{
+    Batch, Descriptor, DocumentConflict, DocumentLog, Session, snapshot_bytes, snapshot_id,
+};
 use p2panda_core::SigningKey;
 use redb::{Database, ReadableTable as _, TableDefinition};
 use serde::Deserialize;
@@ -45,7 +47,14 @@ fn graph(hex_digit: &str) -> String {
 }
 
 fn descriptor(mode: &str) -> Result<Descriptor> {
-    Descriptor::new(&"a".repeat(64), "namespace", &graph("b"), mode, &graph("e"), "private")
+    Descriptor::new(
+        &"a".repeat(64),
+        "namespace",
+        &graph("b"),
+        mode,
+        &graph("e"),
+        "private",
+    )
 }
 
 fn session(d: &Descriptor) -> Result<Session> {
@@ -93,7 +102,10 @@ fn accepted_batches_reopen_at_the_exact_frontier_and_refusals_commit_nothing() -
         assert_eq!(batch.frame_bytes, case.frame_bytes);
         assert_eq!(batch.step_bytes, case.step_bytes);
         assert_eq!(batch.body_hash, blake3::hash(&frame).to_hex().as_str());
-        assert_eq!(batch.operation, blake3::hash(&signed.header).to_hex().as_str());
+        assert_eq!(
+            batch.operation,
+            blake3::hash(&signed.header).to_hex().as_str()
+        );
         assert_eq!(batch.steps, u64::try_from(case.step_indices.len())?);
         for (step, &[i, j]) in steps.iter().zip(&case.step_indices) {
             assert_eq!(step, &corpus["cases"][i]["steps"][j]);
@@ -114,17 +126,32 @@ fn accepted_batches_reopen_at_the_exact_frontier_and_refusals_commit_nothing() -
         assert_eq!(refusal, case.expected.refused_at);
         let saved = if refusal.is_some() {
             assert!(result.is_err());
-            assert_eq!(log.sign(&opening, &author, &graph("d"), &frame)?.decode()?.0.sequence, 0);
+            assert_eq!(
+                log.sign(&opening, &author, &graph("d"), &frame)?
+                    .decode()?
+                    .0
+                    .sequence,
+                0
+            );
             root
         } else {
             assert_eq!(result?, batch);
-            assert_eq!(log.accept(&opening, &signed, authorize, |_| bail!("duplicate"))?, batch);
-            assert!(log.accept(&opening, &signed, |_| false, |_| Ok(())).is_err());
+            assert_eq!(
+                log.accept(&opening, &signed, authorize, |_| bail!("duplicate"))?,
+                batch
+            );
+            assert!(
+                log.accept(&opening, &signed, |_| false, |_| Ok(()))
+                    .is_err()
+            );
             let mut wrong = batch.through();
             wrong.version += 1;
             let head = "f".repeat(64);
             let parents = std::slice::from_ref(&d.origin);
-            assert!(log.checkpoint(doc, &head, parents, Some(wrong), base).is_err());
+            assert!(
+                log.checkpoint(doc, &head, parents, Some(wrong), base)
+                    .is_err()
+            );
             let after = &corpus["cases"][case.base_case]["final"];
             log.checkpoint(doc, &head, parents, Some(batch.through()), after)?
         };
@@ -138,16 +165,77 @@ fn accepted_batches_reopen_at_the_exact_frontier_and_refusals_commit_nothing() -
         assert_eq!(stream.len(), case.expected.operations);
         if let Some((accepted, original)) = stream.first() {
             assert_eq!((accepted, original), (&batch, &signed));
-            assert_eq!(cold.accept(&opening, original, authorize, |_| bail!("replay"))?, batch);
+            assert_eq!(
+                cold.accept(&opening, original, authorize, |_| bail!("replay"))?,
+                batch
+            );
         }
         let (snapshot, bytes) = cold.latest(doc, "private")?;
         assert_eq!(snapshot, saved);
         assert_eq!(snapshot.bytes, case.expected.size);
-        assert_eq!(snapshot.through.map_or(0, |t| t.version), case.expected.version);
+        assert_eq!(
+            snapshot.through.map_or(0, |t| t.version),
+            case.expected.version
+        );
         assert_eq!(bytes, case.expected.pm_json.as_bytes());
-        assert_eq!(snapshot.snapshot, format!("content/raw-blake3-256.{}", blake3::hash(&bytes)));
-        assert_eq!(cold.snapshot(doc, &d.origin, "private")?.1, snapshot_bytes(base)?);
+        assert_eq!(
+            snapshot.snapshot,
+            format!("content/raw-blake3-256.{}", blake3::hash(&bytes))
+        );
+        assert_eq!(
+            cold.snapshot(doc, &d.origin, "private")?.1,
+            snapshot_bytes(base)?
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn rebase_only_a_concurrent_author_on_the_same_frontier() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("race.redb");
+    let (log, session, mut frame) = setup(&path)?;
+    let alice = SigningKey::from_bytes(&[1; 32]);
+    let bob = SigningKey::from_bytes(&[2; 32]);
+    let first = log.sign(&session, &alice, &graph("a"), &frame)?;
+    let fork = log.sign(&session, &alice, &graph("c"), &frame)?;
+    let rival = log.sign(&session, &bob, &graph("b"), &frame)?;
+    let winner = log.accept(&session, &first, |_| true, |_| Ok(()))?;
+    let check = |signed, allowed| {
+        log.accept(
+            &session,
+            signed,
+            |_| allowed,
+            |_| panic!("must not fold a conflict"),
+        )
+    };
+    assert_eq!(check(&first, true)?, winner);
+    assert!(!check(&rival, false).unwrap_err().is::<DocumentConflict>());
+    for (request, expected) in [(&rival, Some(0)), (&fork, None)] {
+        let error = check(request, true).unwrap_err();
+        assert_eq!(error.to_string(), "conflicting signed document operation");
+        assert_eq!(
+            error.downcast_ref::<DocumentConflict>().unwrap().rebase_at,
+            expected
+        );
+    }
+    assert_eq!(
+        log.batches(&session, "private")?,
+        vec![(winner, first.clone())]
+    );
+    frame[2] = 2;
+    let next = log.sign(&session, &bob, &graph("b"), &frame)?;
+    let accepted = log.accept(&session, &next, |_| true, |_| Ok(()))?;
+    assert_eq!((accepted.sequence, accepted.author_sequence), (1, 0));
+    // A stale competing header is now an author fork.
+    assert_eq!(
+        check(&rival, true)
+            .unwrap_err()
+            .downcast_ref::<DocumentConflict>()
+            .unwrap()
+            .rebase_at,
+        None
+    );
     Ok(())
 }
 
@@ -169,7 +257,10 @@ fn distinct_author_and_host_chains_survive_interleaving_and_session_reset() -> R
     let mut foreign = opening.clone();
     foreign.host = "d".repeat(64);
     assert!(log.accept(&foreign, &signed, |_| true, |_| Ok(())).is_err());
-    assert!(log.accept(&opening, &signed, |b| b.authority == graph("b"), |_| Ok(())).is_err());
+    assert!(
+        log.accept(&opening, &signed, |b| b.authority == graph("b"), |_| Ok(()))
+            .is_err()
+    );
     assert!(log.batches(&opening, "private")?.is_empty());
     let a = log.accept(&opening, &signed, |_| true, |_| Ok(()))?;
     assert!(log.accept(&opening, &rival, |_| true, |_| Ok(())).is_err());
@@ -182,7 +273,10 @@ fn distinct_author_and_host_chains_survive_interleaving_and_session_reset() -> R
     let third = log.sign(&opening, &alice, &graph("a"), &frame)?;
     let c = log.accept(&opening, &third, |_| true, |_| Ok(()))?;
     assert_eq!((a.sequence, b.sequence, c.sequence), (0, 1, 2));
-    assert_eq!((a.author_sequence, b.author_sequence, c.author_sequence), (0, 0, 1));
+    assert_eq!(
+        (a.author_sequence, b.author_sequence, c.author_sequence),
+        (0, 0, 1)
+    );
     assert_eq!(b.previous_batch.as_ref(), Some(&a.operation));
     assert_eq!(b.backlink, None);
     assert_eq!(c.previous_batch.as_ref(), Some(&b.operation));
@@ -197,7 +291,10 @@ fn distinct_author_and_host_chains_survive_interleaving_and_session_reset() -> R
     assert_eq!((d.sequence, d.author_sequence), (0, 2));
     assert_eq!(d.previous_batch, None);
     assert_eq!(d.backlink.as_ref(), Some(&c.operation));
-    assert_eq!(cold.batches(&opening, "private")?, vec![(a, signed), (b, second), (c, third)]);
+    assert_eq!(
+        cold.batches(&opening, "private")?,
+        vec![(a, signed), (b, second), (c, third)]
+    );
     Ok(())
 }
 
@@ -228,9 +325,18 @@ fn reject_ambiguous_or_non_step_frames_and_enforce_original_byte_budget() -> Res
     // Eleven bytes of step metadata: map, key "text", str32. The
     // frame's own array markers and client token are outside the budget.
     let sized = |n: usize| rmp_serde::to_vec(&(1, 0, [json!({"text":"x".repeat(n)})], 7));
-    assert_eq!(sign(&sized(1_044_480 - 11)?)?.decode()?.0.step_bytes, 1_044_480);
+    assert_eq!(
+        sign(&sized(1_044_480 - 11)?)?.decode()?.0.step_bytes,
+        1_044_480
+    );
     assert!(sign(&sized(1_044_481 - 11)?).is_err());
-    assert_eq!(sign(&rmp_serde::to_vec(&(1, 0, vec![json!({}); 1000], 7))?)?.decode()?.0.steps, 1000);
+    assert_eq!(
+        sign(&rmp_serde::to_vec(&(1, 0, vec![json!({}); 1000], 7))?)?
+            .decode()?
+            .0
+            .steps,
+        1000
+    );
     assert!(log.batches(&opening, "private")?.is_empty());
     Ok(())
 }
@@ -259,7 +365,10 @@ fn immutable_fork_heads_require_an_explicit_join_and_large_snapshots_round_trip(
     let large = json!({"type":"doc","content":[{
         "type":"paragraph","content":[{"type":"text","text":"abc💡".repeat(300_000)}]
     }]});
-    assert!(log.checkpoint(doc, &a, std::slice::from_ref(&b), None, &empty).is_err());
+    assert!(
+        log.checkpoint(doc, &a, std::slice::from_ref(&b), None, &empty)
+            .is_err()
+    );
     let first = log.checkpoint(doc, &a, root, None, &empty)?;
     assert_eq!(log.checkpoint(doc, &a, root, None, &empty)?, first);
     assert!(first.manifest.is_none());
@@ -269,13 +378,19 @@ fn immutable_fork_heads_require_an_explicit_join_and_large_snapshots_round_trip(
     assert!(log.latest(doc, "private").is_err());
     assert!(log.snapshot(doc, &b, "public").is_err());
     assert_eq!(log.snapshot(doc, &a, "private")?.1, snapshot_bytes(&empty)?);
-    assert!(log.checkpoint(doc, &merge, &[a.clone(), a.clone()], None, &empty).is_err());
+    assert!(
+        log.checkpoint(doc, &merge, &[a.clone(), a.clone()], None, &empty)
+            .is_err()
+    );
     let joined = log.checkpoint(doc, &merge, &[a, b], None, &large)?;
     assert_eq!(joined.snapshot, snapshot_id(&large)?);
     assert_eq!(joined.manifest, second.manifest);
     drop(log);
     let cold = DocumentLog::open_existing(path)?;
-    assert_eq!(cold.latest(doc, "private")?, (joined, snapshot_bytes(&large)?));
+    assert_eq!(
+        cold.latest(doc, "private")?,
+        (joined, snapshot_bytes(&large)?)
+    );
     Ok(())
 }
 
@@ -294,9 +409,17 @@ fn a_corrupt_earlier_frame_never_replays_as_a_valid_suffix() -> Result<()> {
     let db = Database::open(&path)?;
     let tx = db.begin_write()?;
     {
-        let position = format!("{}/session/{}/0", opening.doc, blake3::hash(opening.session.as_bytes()));
+        let position = format!(
+            "{}/session/{}/0",
+            opening.doc,
+            blake3::hash(opening.session.as_bytes())
+        );
         let mut rows = tx.open_table(RECORDS)?;
-        let mut bytes = rows.get(position.as_str())?.context("first operation")?.value().to_vec();
+        let mut bytes = rows
+            .get(position.as_str())?
+            .context("first operation")?
+            .value()
+            .to_vec();
         *bytes.last_mut().context("body bytes")? ^= 1;
         rows.insert(position.as_str(), bytes.as_slice())?;
     }

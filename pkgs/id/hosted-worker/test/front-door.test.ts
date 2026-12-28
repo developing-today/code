@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
-import { WORLD_CALLER_CONTEXT_HEADER } from "../src/world-caller-context.ts";
+import { verifyWorldCallerContext, WORLD_CALLER_CONTEXT_HEADER } from "../src/world-caller-context.ts";
 import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
@@ -1592,4 +1592,153 @@ test("the front door parses its caller directory once per isolate, not per reque
   const stats = frontDoorCallerCacheStats();
   assert.equal(stats.misses, 1);
   assert.equal(stats.hits, 2);
+});
+
+const graphContext = {
+  GRAPH_CALLER_CONTEXT_SECRET: "fixture-graph-secret-do-not-use-in-production",
+  GRAPH_CALLER_CONTEXT_ISSUER: "https://hosted.example",
+  GRAPH_CALLER_CONTEXT_AUDIENCE: "graph-session-service",
+};
+const pairId = "d".repeat(64);
+const graphHeaders = { upgrade: "websocket", "x-id-graph-pair": pairId };
+
+test("both graph upgrades carry a fresh scoped principal and only the admitted headers", async () => {
+  const forwarded: Request[] = [];
+  const base = makeEnv();
+  const switched = { status: 101, webSocket: {} } as unknown as Response;
+  const env = {
+    ...base.env,
+    ...graphContext,
+    GRAPH_SESSION_SERVICE: {
+      async fetch(request: Request) {
+        forwarded.push(request);
+        return switched;
+      },
+    },
+  };
+  for (const channel of ["data", "control"]) {
+    const path = "/ws/graph/" + channel;
+    const response = await worker.fetch(
+      front(path, {
+        headers: {
+          ...graphHeaders,
+          cookie: "local",
+          "x-iroh-id": "untrusted",
+          "x-id-binding": "injected",
+          [WORLD_CALLER_CONTEXT_HEADER]: "spoofed",
+        },
+      }),
+      env,
+    );
+    assert.equal(response, switched);
+    const req = forwarded.at(-1)!;
+    assert.equal(req.url, "https://graph-session.internal" + path);
+    assert.equal(req.redirect, "manual");
+    assert.equal(req.headers.get("x-id-graph-pair"), pairId);
+    assert.deepEqual(
+      [...req.headers.keys()].sort(),
+      ["upgrade", "x-id-graph-pair", WORLD_CALLER_CONTEXT_HEADER].sort(),
+    );
+    const token = req.headers.get(WORLD_CALLER_CONTEXT_HEADER)!;
+    const config = {
+      secret: new TextEncoder().encode(graphContext.GRAPH_CALLER_CONTEXT_SECRET),
+      issuer: graphContext.GRAPH_CALLER_CONTEXT_ISSUER,
+      audience: graphContext.GRAPH_CALLER_CONTEXT_AUDIENCE,
+    };
+    const now = Math.floor(Date.now() / 1000);
+    const verified = await verifyWorldCallerContext(token, config, now);
+    assert.equal(verified?.bindingId, A);
+    assert.equal(verified?.jurisdiction, "us");
+    assert.equal(await verifyWorldCallerContext(token, { ...config, audience: "world-service" }, now), null);
+  }
+  assert.equal(forwarded.length, 2);
+  assert.equal(base.calls.stub, 0);
+});
+
+test("graph joins reject overrides, missing grants and unavailable bindings before either upgrade", async () => {
+  const { env, calls } = makeEnv();
+  let count = 0;
+  const bound = {
+    ...env,
+    ...graphContext,
+    GRAPH_SESSION_SERVICE: {
+      async fetch() {
+        count++;
+        return new Response("unexpected");
+      },
+    },
+  };
+  const path = "/ws/graph/data";
+  const join = () => front(path, { headers: graphHeaders });
+  const anon = join();
+  anon.headers.delete("authorization");
+  assert.equal((await worker.fetch(anon, bound)).status, 401);
+  assert.equal((await worker.fetch(join(), env)).status, 503);
+  assert.equal((await worker.fetch(join(), { ...bound, GRAPH_CALLER_CONTEXT_SECRET: undefined })).status, 503);
+  for (const bad of [
+    front("/ws/graph/other", { headers: graphHeaders }),
+    front(path + "?caller=other", { headers: graphHeaders }),
+    front(path, { method: "POST", headers: graphHeaders }),
+    front(path, { headers: { upgrade: "websocket" } }),
+    front(path, { headers: { ...graphHeaders, "x-id-graph-pair": "invalid" } }),
+    front(path),
+  ])
+    assert.equal((await worker.fetch(bad, bound)).status, 404);
+  assert.equal(count, 0);
+  assert.equal(calls.stub, 0);
+});
+
+test("graph sockets recheck lifecycle on each half even with the registry cache enabled", async () => {
+  let state = "active",
+    calls = 0;
+  const base = makeEnv(
+    { REGISTRY_CACHE_TTL_MS: "30000" },
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: state,
+      tenant_jurisdiction: "us",
+    })),
+  );
+  const env = {
+    ...base.env,
+    ...graphContext,
+    GRAPH_SESSION_SERVICE: {
+      async fetch() {
+        calls++;
+        return new Response("backend detail", { status: 409 });
+      },
+    },
+  };
+  const request = (part: string) => worker.fetch(front("/ws/graph/" + part, { headers: graphHeaders }), env);
+  const refused = await request("control");
+  assert.equal(refused.status, 409);
+  assert.equal(((await refused.json()) as { error: string }).error, "graph_session_stale");
+  for (state of ["suspended", "export_only", "deleting", "deleted"]) {
+    assert.equal((await request("data")).status, 403);
+    assert.equal((await request("control")).status, 403);
+  }
+  assert.equal(calls, 1);
+  assert.equal(base.calls.stub, 0);
+});
+
+test("a graph service failure cannot disclose the caller context or redirect the editor", async () => {
+  const base = makeEnv();
+  for (const status of [200, 302, 403, 404, 409, 500]) {
+    const env = {
+      ...base.env,
+      ...graphContext,
+      GRAPH_SESSION_SERVICE: {
+        async fetch() {
+          return new Response("internal detail", { status, headers: { location: "https://other.example" } });
+        },
+      },
+    };
+    const result = await worker.fetch(front("/ws/graph/data", { headers: graphHeaders }), env);
+    assert.equal(result.status, [403, 404, 409].includes(status) ? status : 503);
+    assert.equal(result.headers.has("location"), false);
+    assert.ok(!(await result.text()).includes("internal detail"));
+  }
+  assert.equal(base.calls.stub, 0);
 });

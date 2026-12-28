@@ -3,18 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  handleInitialBindingRequest,
-  type InitialBindingRouteEnv,
-} from "../src/initial-binding-route.ts";
+import { handleInitialBindingRequest, type InitialBindingRouteEnv } from "../src/initial-binding-route.ts";
 import type { TenancyDatabase, TenancyRegistryStatement } from "../src/tenancy-registry.ts";
 
 const VALID_TOKEN = "shared-login-service-write-token-0503z";
 const VALID_IROH_ID = "0123456789abcdef".repeat(4);
 
-function makeReadMockDb(
-  accounts: ReadonlyMap<string, Record<string, unknown>>,
-): TenancyDatabase {
+function makeReadMockDb(accounts: ReadonlyMap<string, Record<string, unknown>>): TenancyDatabase {
   return {
     prepare(query: string): TenancyRegistryStatement {
       let bound: Array<string | number | null> = [];
@@ -293,7 +288,7 @@ test("initial-binding-route read endpoints handle parameter validation and 40 co
   assert.equal(blankBinding.status, 400);
   assert.equal(((await blankBinding.json()) as { error?: string }).error, "invalid_binding_record");
 
-  // 40 concurrent lookups: 20 hits (200) + 20 misses (404).
+  // A valid registry lookup returns 200 for both found and missing subjects.
   const reqs: Array<Promise<Response>> = [];
   for (let i = 0; i < 40; i += 1) {
     const sub = i < 20 ? `oidc-sub-${i}` : `missing-sub-${i}`;
@@ -308,8 +303,20 @@ test("initial-binding-route read endpoints handle parameter validation and 40 co
     );
   }
   const responses = await Promise.all(reqs);
-  const hits = responses.slice(0, 20);
-  const misses = responses.slice(20);
-  assert.ok(hits.every((r) => r.status === 200));
-  assert.ok(misses.every((r) => r.status === 404));
+  assert.equal(responses.length, 40);
+  for (const [i, response] of responses.entries()) {
+    assert.equal(response.status, 200);
+    assert.deepEqual(
+      await response.json(),
+      i < 20
+        ? {
+            result: "found",
+            accountId: `acct-${i}`,
+            sub: `oidc-sub-${i}`,
+            state: "active",
+            tier: "standard",
+          }
+        : { result: "missing" },
+    );
+  }
 });

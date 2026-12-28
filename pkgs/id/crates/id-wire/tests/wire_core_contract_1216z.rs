@@ -2,10 +2,10 @@
 //! MCU-bound limit enforcement tests for `id_wire` (Refs #28004, #27689).
 
 use id_wire::{
-    THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES, THIN_MAX_PRESENCE_ITEMS,
-    THIN_VEC_CONFIRM, THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage,
-    ThinQos, ThinSyncState, ThinWireError, decode_thin_frame, encode_thin_frame,
-    is_forbidden_id_char, validate_label, validate_room_id,
+    THIN_MAX_DISPLAY_STRIP_BYTES, THIN_MAX_FRAME_BYTES, THIN_MAX_PRESENCE_ITEMS, THIN_VEC_CONFIRM,
+    THIN_VEC_HEAD, THIN_VEC_STRIP, THIN_VEC_SUBSCRIBE, ThinFrame, ThinMessage, ThinQos,
+    ThinSyncState, ThinWireError, decode_thin_frame, encode_thin_frame, is_forbidden_id_char,
+    validate_label, validate_room_id,
 };
 
 fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {
@@ -37,8 +37,8 @@ fn pinned_golden_vectors_decode_and_reencode_byte_for_byte() -> Result<(), Strin
         ("strip", THIN_VEC_STRIP),
     ] {
         let raw = hex_decode(hex)?;
-        let decoded = decode_thin_frame(&raw)
-            .map_err(|err| format!("decode golden {name} failed: {err}"))?;
+        let decoded =
+            decode_thin_frame(&raw).map_err(|err| format!("decode golden {name} failed: {err}"))?;
         decoded
             .message
             .validate()
@@ -46,7 +46,9 @@ fn pinned_golden_vectors_decode_and_reencode_byte_for_byte() -> Result<(), Strin
         let reencoded = encode_thin_frame(&decoded)
             .map_err(|err| format!("reencode golden {name} failed: {err}"))?;
         if reencoded != raw {
-            return Err(format!("golden vector {name} did not round-trip identically"));
+            return Err(format!(
+                "golden vector {name} did not round-trip identically"
+            ));
         }
     }
     Ok(())
@@ -73,7 +75,9 @@ fn qos_sync_state_wire_bytes_and_identifier_hygiene() -> Result<(), String> {
         (ThinSyncState::OfflineAuthored, 2u8),
     ] {
         if state.wire() != byte || ThinSyncState::from_wire(byte) != Some(state) {
-            return Err(format!("ThinSyncState wire round-trip failed for {state:?}"));
+            return Err(format!(
+                "ThinSyncState wire round-trip failed for {state:?}"
+            ));
         }
     }
     if ThinSyncState::from_wire(3).is_some() {

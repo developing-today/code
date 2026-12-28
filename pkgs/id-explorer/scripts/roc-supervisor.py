@@ -56,7 +56,10 @@ def inputs(plan):
     )
     check(re.fullmatch("[a-zA-Z0-9_-]{1,128}", recipe["app"]))
     source_root = recipe.get("sourceRoot", recipe["app"])
-    check(isinstance(source_root, str) and re.fullmatch("[a-zA-Z0-9_-]{1,128}", source_root))
+    check(
+        isinstance(source_root, str)
+        and re.fullmatch("[a-zA-Z0-9_-]{1,128}", source_root)
+    )
     entry = "apps/" + source_root + "/web/main.roc"
     check(
         recipe["options"]

@@ -2,6 +2,12 @@
 //! curator apps. Scope is one namespace and a set of kinds and can only
 //! narrow; provenance names the source event; quota is counted per grant
 //! and its exhaustion is a recorded event, not a silent drop.
+//!
+//! ABI.md drift-audit note (Run 135, 2026-12-27T20:22:22Z, Refs #20792, Refs #20785).
+//! Audited against pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md,
+//! and Roc platform bindings (roc-world, roc-web-wasm, roc-stdio).
+//! Scope: pure safe Rust creation-capability oracle test (CreationCap, CreationLedger);
+//! zero unsafe, zero FFI exports, zero Roc host ABI shims, and zero drift at de2fe9d0.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

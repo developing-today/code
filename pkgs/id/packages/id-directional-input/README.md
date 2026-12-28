@@ -46,9 +46,5 @@ Run with the repository-pinned Roc compiler on Fleet:
 roc test pkgs/id/packages/id-directional-input/tests/package.roc
 ```
 
-`tests/package.roc` currently exports `[Consumer, ContactsConsumer]`
-(`tests/Consumer.roc` with 8 `expect` assertions and
-`tests/ContactsConsumer.roc` with 8 `expect` assertions). One additional
-on-disk test module — `tests/DirectionInput0014z.roc` (3 `expect` assertions)
-— is present under `tests/` but is not yet exported by `tests/package.roc`,
-so `roc test` does not execute it until it is wired into `tests/package.roc`.
+The test manifest runs `Consumer`, `ContactsConsumer` and `DirectionInput0014z`.
+The direction checks cover independent sources, axis cancellation and reset.

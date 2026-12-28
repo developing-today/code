@@ -33,13 +33,13 @@ Historically, automated testing of 2D arcade games required fragile Xvfb/headles
 
 ### 3.1 Ebitengine v2.10 VM vs. ROC Arcade Headless Host-Guest Contract
 
-| Dimension | Ebitengine v2.10 Application VM | ROC Arcade Headless Harness Specification |
-| --- | --- | --- |
-| **Boundary & Isolation** | Guest runs in a separate OS process; host connects via `VMGuestEndpoint` | Pure Roc cartridge compiled to native `.so`/staticlib or `wasm32` stepped by Rust host CLI |
-| **Opt-In Security Gate** | Disabled by default; requires `ebitenginevmguest` build tag or explicit `VMGuestEndpoint` | Release arcade builds disable external control sockets; headless harness uses explicit `--headless-harness` host binary |
-| **Tick & Input Control** | Host injects input and explicitly drives guest `Update()` and `Draw()` cadence | Host feeds deterministic `InputFrame { tick: u64, buttons: u16, axes: [i16; 2] }` JSONL/binary stream and calls `step()` |
-| **Graphics Capture** | Guest streams drawing commands to host; host executes on its graphics backend | Cartridge emits pure `DrawCmd` list; headless host rasterizes via software/Vello-CPU backend to RGBA8 PNG + BLAKE3 hash |
-| **Audio Capture** | Host receives audio as a separate stream per player | Fixed sample-per-tick framing: **48,000 Hz / 60 Hz = 800 stereo i16 frames/tick** (`3,200` bytes/tick), hashed alongside framebuffer |
+| Dimension                | Ebitengine v2.10 Application VM                                                           | ROC Arcade Headless Harness Specification                                                                                            |
+| ------------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| **Boundary & Isolation** | Guest runs in a separate OS process; host connects via `VMGuestEndpoint`                  | Pure Roc cartridge compiled to native `.so`/staticlib or `wasm32` stepped by Rust host CLI                                           |
+| **Opt-In Security Gate** | Disabled by default; requires `ebitenginevmguest` build tag or explicit `VMGuestEndpoint` | Release arcade builds disable external control sockets; headless harness uses explicit `--headless-harness` host binary              |
+| **Tick & Input Control** | Host injects input and explicitly drives guest `Update()` and `Draw()` cadence            | Host feeds deterministic `InputFrame { tick: u64, buttons: u16, axes: [i16; 2] }` JSONL/binary stream and calls `step()`             |
+| **Graphics Capture**     | Guest streams drawing commands to host; host executes on its graphics backend             | Cartridge emits pure `DrawCmd` list; headless host rasterizes via software/Vello-CPU backend to RGBA8 PNG + BLAKE3 hash              |
+| **Audio Capture**        | Host receives audio as a separate stream per player                                       | Fixed sample-per-tick framing: **48,000 Hz / 60 Hz = 800 stereo i16 frames/tick** (`3,200` bytes/tick), hashed alongside framebuffer |
 
 ### 3.2 Audio Buffer Determinism Contract
 
@@ -80,12 +80,15 @@ Ebitengine's `shadercollector` scans packages and dependencies, compiles Kage sh
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - Ebitengine `v2.10.0` (released Sep 8, 2026; Go `1.25+`) ships Application Virtualization (guest in a separate process controlled by a host with input injection, draw-command forwarding, and per-player audio capture), explicit opt-in via `ebitenginevmguest` build tag or `ebiten.RunGameOptions.VMGuestEndpoint`, pure-Go desktop builds with zero Cgo, `run-ebitengine-app-headless` AI-agent skill, and experimental `exp/shaderprecomp` (`shadercollector` + version-sensitive `SourceID`) ([Ebitengine v2.10.0 Blog](https://ebitengine.org/en/blog/v2.10.0.html), [Ebitengine 2.10 Release Notes](https://ebitengine.org/en/documents/2.10.html)).
 
 ### Vendor / Author Claims
+
 - Ebitengine authors state that `exp/shaderprecomp` reduces runtime shader compilation work and shortens loading times, and that `run-ebitengine-app-headless` lets AI agents automatically debug Ebitengine applications.
 
 ### Speculation & Open Questions
+
 - Whether ROC Arcade's 298-game catalog should standardize on exact software-rasterized PNG hashes vs. `DrawCmd`-stream BLAKE3 hashes for fast PR gates (with software PNG diffs on nightly runs) should be benchmarked once the first 10 cartridges implement the headless harness.
 
 ## 7. Concrete Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
@@ -96,5 +99,5 @@ Ebitengine's `shadercollector` scans packages and dependencies, compiles Kage sh
 
 ## 8. Primary Citations
 
-1. Hajime Hoshi, *Ebitengine v2.10.0 Released*, ebitengine.org (Sep 8, 2026): https://ebitengine.org/en/blog/v2.10.0.html
-2. Ebitengine Project, *Ebitengine 2.10 Release Notes (v2.10.0–v2.10.7: Application Virtualization, `exp/shaderprecomp`, Pure Go Desktop)*, ebitengine.org (2026): https://ebitengine.org/en/documents/2.10.html
+1. Hajime Hoshi, _Ebitengine v2.10.0 Released_, ebitengine.org (Sep 8, 2026): https://ebitengine.org/en/blog/v2.10.0.html
+2. Ebitengine Project, _Ebitengine 2.10 Release Notes (v2.10.0–v2.10.7: Application Virtualization, `exp/shaderprecomp`, Pure Go Desktop)_, ebitengine.org (2026): https://ebitengine.org/en/documents/2.10.html

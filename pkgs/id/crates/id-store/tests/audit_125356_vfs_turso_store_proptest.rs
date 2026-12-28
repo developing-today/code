@@ -208,7 +208,12 @@ enum Step {
 fn step_strategy() -> impl Strategy<Value = Step> {
     prop_oneof![
         proptest::collection::vec(
-            (0usize..10, 0usize..3, 1_700_000_000_000u64..1_700_000_050_000u64, any::<bool>()),
+            (
+                0usize..10,
+                0usize..3,
+                1_700_000_000_000u64..1_700_000_050_000u64,
+                any::<bool>()
+            ),
             1..=4,
         )
         .prop_map(|items| Step::Snapshot { items }),

@@ -75,14 +75,18 @@ fn client_catalog_entries_invariants_and_registry_membership() {
         assert_eq!(registered.unwrap().side, ProviderSide::Client);
     }
 
-    assert!(CLIENT_FILE_READ_MANIFEST
-        .bounds
-        .contains(&ProviderBound::ResponseBytes(MAX_CLIENT_FILE_READ_BYTES)));
-    assert!(CLIENT_NOTIFY_MANIFEST
-        .bounds
-        .contains(&ProviderBound::ResponseBytes(
-            MAX_CLIENT_NOTIFY_RESPONSE_BYTES
-        )));
+    assert!(
+        CLIENT_FILE_READ_MANIFEST
+            .bounds
+            .contains(&ProviderBound::ResponseBytes(MAX_CLIENT_FILE_READ_BYTES))
+    );
+    assert!(
+        CLIENT_NOTIFY_MANIFEST
+            .bounds
+            .contains(&ProviderBound::ResponseBytes(
+                MAX_CLIENT_NOTIFY_RESPONSE_BYTES
+            ))
+    );
 }
 
 proptest! {

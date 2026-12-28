@@ -8,6 +8,7 @@ import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { classes, generate } from "./generate.mjs";
+import { measuredCase } from "./signed-cases.mjs";
 import { integratedClasses, generateIntegrated } from "./integrated-cases.mjs";
 
 const corpus = fileURLToPath(new URL("corpus.jsonl", import.meta.url));
@@ -86,9 +87,26 @@ const integratedStatus = new Set(["bad-amount", "bad-account", "amount-overflow"
   "settled", "insufficient-funds", "overdrawn-hold", "stopped", "condition",
   "receipt", "exhausted", "denied", "delegation", "held", "revoked", "frozen", "bad-freeze-link"]);
 
+const signedStatus = new Set(["accepted", "advanced", "complete", "denied", "early", "failed", "held",
+  "issued", "missing", "receipt", "refund", "release", "replay", "reversed", "settled", "rejected", "partial",
+  "pending", "reversing", "expired", "cancelled", "stopped", "void", "armed", "approval"]);
+
+function signedOutput(value, input) {
+  check(fields(input, ["scenario", "amount", "delta", "at", "reverse"], ["deny"]) &&
+    ["resume", "join", "deny", "return", "convert"].includes(input.scenario) &&
+    positive(input.at) && decimal(input.amount) && decimal(input.delta) && typeof input.reverse === "boolean" &&
+    (input.deny === undefined || typeof input.deny === "boolean"));
+  if (exception(value)) return;
+  check(fields(value, ["balances", "counters", "journal"]) && list(value.balances, decimal) &&
+    list(value.counters, row => Array.isArray(row) && row.length === 4 && row.every(natural)) &&
+    list(value.journal, status => signedStatus.has(status)));
+}
+
 function integratedOutput(value, input, events) {
   check(["cycle", "resume", "join", "revoke"].includes(input.scenario) && list(input.opening, decimal));
-  check(fields(value, ["balances", "held", "phases", "journal", "counts", "frozen"]));
+  const signed = Object.hasOwn(input, "signed");
+  check(fields(value, ["balances", "held", "phases", "journal", "counts", "frozen", ...(signed ? ["signed"] : [])]));
+  if (signed) signedOutput(value.signed, input.signed);
   check(list(value.balances, decimal) && decimal(value.held) && typeof value.frozen === "boolean" &&
     list(value.counts, row => Array.isArray(row) && row.length === 4 && row.every(natural)));
   check(list(value.phases, row => Array.isArray(row) && row.length === 4 && events.has(row[0]) &&
@@ -218,7 +236,8 @@ export function promote(directory, commit, { env = process.env, corpusPath = cor
       const replay = projection(row);
       if (!prior.has(JSON.stringify(canonical(replay)))) {
         check(row.seed !== null);
-        const generateCase = row.backend === "integrated" ? generateIntegrated : generate;
+        const generateCase = row.backend !== "integrated" ? generate :
+          row.input.signed ? measuredCase : generateIntegrated;
         check(isDeepStrictEqual(replay, generateCase(row.seed)));
       }
       const key = identity(row), id = failureId(row);

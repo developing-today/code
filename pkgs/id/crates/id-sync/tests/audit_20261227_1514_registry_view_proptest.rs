@@ -43,13 +43,13 @@ fn arb_occupancy() -> impl Strategy<Value = Occupancy> {
 
 fn arb_standing() -> impl Strategy<Value = Standing> {
     prop_oneof![
-        (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
-            |(seq, included_at, registry_seq)| Standing::Listed {
+        (any::<u64>(), any::<u64>(), any::<u64>()).prop_map(|(seq, included_at, registry_seq)| {
+            Standing::Listed {
                 seq,
                 included_at,
                 registry_seq,
             }
-        ),
+        }),
         (any::<u64>(), arb_ascii_word(), any::<u64>()).prop_map(
             |(removed_at, reason, registry_seq)| Standing::Delisted {
                 removed_at,
@@ -65,7 +65,10 @@ fn arb_standing() -> impl Strategy<Value = Standing> {
 fn short_id_chars_constant_and_nfkc_equivalence() {
     assert_eq!(SHORT_ID_CHARS, 12);
     // Fullwidth ASCII letters and ligature normalize to lowercase ASCII equivalents.
-    assert_eq!(normalized_name("  \u{FF21}\u{FF22}\u{FF23}   \u{FB01}eld  "), "abc field");
+    assert_eq!(
+        normalized_name("  \u{FF21}\u{FF22}\u{FF23}   \u{FB01}eld  "),
+        "abc field"
+    );
     assert_eq!(normalized_name("   \t\n  "), "");
 }
 

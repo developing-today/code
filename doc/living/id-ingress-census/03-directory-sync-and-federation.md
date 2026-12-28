@@ -5,6 +5,12 @@
 - **Tracking**: Refs #20791, Refs #10192, Refs #20785
 - **Method**: Derived from `pkgs/id/crates/id-directory/src/`, `pkgs/id/crates/id-sync/src/`, and `pkgs/id/crates/id-sync/src/federation/`, cross-referenced against `pkgs/id/tests/operation-path-inventory.md` (`P-ING-01..03`, `P-SY-01..02`, `P-QY-01`) and `pkgs/id/crates/id-store/src/admission.rs`.
 
+> **Status update (2026-12-27 at `2336a378b4`)**: Three concrete inventory and test-coverage shifts have landed on `main` since the `a403639abd` snapshot:
+>
+> - **`relay_ingest` inventoried as `P-ING-09` (`partial`)**: `pkgs/id/crates/id-sync/src/relay_ingest.rs :: ChainedRelayProtocol::accept` is now tracked in `pkgs/id/tests/operation-path-inventory.md` (`RelayGate::decide` + optional `RelayBoundaryGate` with inline refusal/duplicate tests; still outside the uniform `AdmissionPipeline`).
+> - **`id-directory` test coverage expanded**: `pkgs/id/crates/id-directory/tests/` now contains **80** integration test files (up from 0 at `a403639abd`), and `pkgs/id/crates/id-directory/src/seitan/admit.rs` now includes a `#[cfg(test)]` module (line 201); `id-directory` paths remain uninventoried in `operation-path-inventory.md`.
+> - **`P-QY-01` description reconciled**: `operation-path-inventory.md` row `P-QY-01` has been updated from its stale registry-only note to record **24 of 26** landed B-slices in `pkgs/id/crates/id-sync/src/federation/slices/mod.rs :: B_SLICE_REGISTRY` (including `b17_query_grants`, `b18_query_privacy`, `b19_signed_receipt`, and `b32_ingest_gate`; `b25_local_reputation` and `b30_search_integrity` remain undeclared), while federated query transport remains `unmigrated` with `MISSING` bypass test.
+
 ## 1. `crates/id-directory` Ingress Paths (All Uninventoried)
 
 | Path                                        | Code location (verified at `a403639abd`)                                                                                       | Store / state reached                                | `AdmissionPipeline` adapter?            | Inventory row? | Tests present?                                                         | Follow-up disposition                                                                                       |

@@ -37,7 +37,10 @@ fn gemini_registry_isolates_multiple_apps_and_sanitizes_response_meta() -> Resul
 
     let missing = reg.dispatch_request("gemini://localhost/unknown-app/x\r\n");
     if missing.status != 51 {
-        return Err(format!("expected 51 for unknown app, got {}", missing.status));
+        return Err(format!(
+            "expected 51 for unknown app, got {}",
+            missing.status
+        ));
     }
 
     // Header meta must never allow CRLF injection into the Gemini status line.
@@ -48,7 +51,10 @@ fn gemini_registry_isolates_multiple_apps_and_sanitizes_response_meta() -> Resul
     };
     let wire = String::from_utf8_lossy(&resp.to_wire_bytes()).into_owned();
     let header_line = wire.split("\r\n").next().unwrap_or_default();
-    if header_line.contains("59 evil") && wire.matches("\r\n").count() > 1 && wire.starts_with("20 text/gemini\r\n59 evil\r\n") {
+    if header_line.contains("59 evil")
+        && wire.matches("\r\n").count() > 1
+        && wire.starts_with("20 text/gemini\r\n59 evil\r\n")
+    {
         return Err("CRLF injection in GeminiResponse::meta was not sanitized".to_owned());
     }
     Ok(())
@@ -64,8 +70,8 @@ fn gemini_tls_identity_and_gemtext_lowering_preserve_core_structure() -> Result<
     {
         return Err("self-signed TLS identity fields must be non-empty".to_owned());
     }
-    let _acceptor = build_tls_acceptor(&identity)
-        .map_err(|e| format!("build_tls_acceptor failed: {e}"))?;
+    let _acceptor =
+        build_tls_acceptor(&identity).map_err(|e| format!("build_tls_acceptor failed: {e}"))?;
 
     let gem = render_view_as_gemtext("roc-gemini-1618z", "Cross-platform Roc view");
     let html = gemtext_to_compat_html("roc-gemini-1618z", &gem);

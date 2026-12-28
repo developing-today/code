@@ -88,12 +88,14 @@ def _shape(value):
 
 # ------------------------------------------------------------ HTTP core
 TRANSPORT_ATTEMPTS = 5
+HTTP_429_ATTEMPTS = 5
 
 
 def http_json(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECONDS):
     """One JSON HTTP call; returns the parsed body.
 
-    HTTP failures raise RuntimeError (see _http_json_once). Transport
+    HTTP failures raise RuntimeError (see _http_json_once), except
+    HTTP 429 responses which use a bounded exponential retry. Transport
     failures (connection reset, timeout, DNS) are retried with
     backoff first: over the fleet's paths a single reset hours into
     a restore must not be fatal (live drill run, #8584). Retrying a
@@ -103,9 +105,20 @@ def http_json(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECONDS):
     copy.
     """
     last_exc = None
+    rate_limit_exc = None
     for attempt in range(TRANSPORT_ATTEMPTS):
         try:
             return _http_json_once(method, url, token, payload, timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 429:
+                detail = exc.read().decode(errors="replace")[:300]
+                raise RuntimeError(
+                    f"{method} {url} -> HTTP {exc.code}: {detail}"
+                ) from exc
+            rate_limit_exc = exc
+            if attempt + 1 < HTTP_429_ATTEMPTS:
+                # D1 reports transient overload as HTTP 429 / code 7429.
+                time.sleep(min(30, 2 ** (attempt + 1)))
         except (
             urllib.error.URLError,
             TimeoutError,
@@ -119,6 +132,11 @@ def http_json(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECONDS):
             last_exc = exc
             if attempt + 1 < TRANSPORT_ATTEMPTS:
                 time.sleep(min(30, 2 ** (attempt + 1)))
+    if rate_limit_exc is not None:
+        detail = rate_limit_exc.read().decode(errors="replace")[:300]
+        raise RuntimeError(
+            f"{method} {url} -> HTTP 429 after {HTTP_429_ATTEMPTS} attempts: {detail}"
+        ) from rate_limit_exc
     raise RuntimeError(f"{method} {url} failed: {last_exc}") from last_exc
 
 
@@ -219,9 +237,8 @@ def _http_json_once(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECON
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode())
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:300]
-        raise RuntimeError(f"{method} {url} -> HTTP {exc.code}: {detail}") from exc
+    except urllib.error.HTTPError:
+        raise
 
 
 # ------------------------------------------------------- libsql (Turso)

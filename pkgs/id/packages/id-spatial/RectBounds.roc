@@ -18,11 +18,11 @@ RectBounds := {}.{
 
     ## Right edge coordinate (`x + w`).
     right : Rect -> I64
-    right = |r| r.x + I64.from_u64_wrap(r.w)
+    right = |r| r.x + U64.to_i64_wrap(r.w)
 
     ## Bottom edge coordinate (`y + h`).
     bottom : Rect -> I64
-    bottom = |r| r.y + I64.from_u64_wrap(r.h)
+    bottom = |r| r.y + U64.to_i64_wrap(r.h)
 
     ## Area in square units (`w * h`).
     area : Rect -> U64
@@ -68,8 +68,8 @@ RectBounds := {}.{
             Ok({
                 x: ix,
                 y: iy,
-                w: U64.from_i64_wrap(ir - ix),
-                h: U64.from_i64_wrap(ib - iy),
+                w: I64.to_u64_wrap(ir - ix),
+                h: I64.to_u64_wrap(ib - iy),
             })
         }
     }
@@ -81,8 +81,8 @@ RectBounds := {}.{
         nw = if double_pad >= r.w { 0 } else { r.w - double_pad }
         nh = if double_pad >= r.h { 0 } else { r.h - double_pad }
         {
-            x: r.x + I64.from_u64_wrap(pad),
-            y: r.y + I64.from_u64_wrap(pad),
+            x: r.x + U64.to_i64_wrap(pad),
+            y: r.y + U64.to_i64_wrap(pad),
             w: nw,
             h: nh,
         }

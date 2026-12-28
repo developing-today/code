@@ -138,7 +138,7 @@ Build with `bash apps/loomdeep/realm/build.sh` in the same toolchain as the othe
 
 ## Classic game · first shift
 
-Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition. Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.
+Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition (mode/T before day 1 switches to the 48-day arena duel). Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.
 
 Try **Build**, **Keep** and **Raid** to change strategy. Send a whole 12-character program in the command field to replace your plan. For example, try `FMFMBJMGFMPJ`. Read it as two six-cell loops.
 
@@ -174,18 +174,18 @@ Food and ore cap at 48 each. The maximum health is 20. Every even day each worke
 
 ## Commands
 
-| Key           | Action                                                                            |
-| ------------- | --------------------------------------------------------------------------------- |
-| x / z         | Step one day / advance up to 12 days                                              |
-| r / c         | Run until spring / stop or retract a pending order                                |
-| t             | Switch arena and expedition before the first day and before a second player joins |
-| p             | Claim a seat before the first day                                                 |
-| a / d         | Move the editor left / right                                                      |
-| w / s         | Cycle the selected instruction forward / backward                                 |
-| b / f / h / g | Install Build / Keep / Raid / Works                                               |
+| Key           | Action                                                                                                   |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| x / z         | Step one day / advance up to 12 days                                                                     |
+| r / c         | Run until spring / stop or retract a pending order                                                       |
+| t             | Switch arena and expedition before the first day and before a second player joins                        |
+| p             | Claim a seat before the first day                                                                        |
+| a / d         | Move the editor left / right                                                                             |
+| w / s         | Cycle the selected instruction forward / backward                                                        |
+| b / f / h / g | Install Build / Keep / Raid / Works                                                                      |
 | hint          | Solo only: install the Works plan, at most twice per campaign, -25 score each (debt survives reset/next) |
-| next          | Next rival seed (solo, or after a duel); harder after a win, same level after a loss |
-| reset         | Replay the same seed/mode/level in solo play or after a duel                     |
+| next          | Next rival seed (solo, or after a duel); harder after a win, same level after a loss                     |
+| reset         | Replay the same seed/mode/level in solo play or after a duel                                             |
 
 Hotseat play uses the browser's player selector. Choose the mode first. Select P1 and press **Join**, then select P2 and press **Join**. Each player edits their own plan and chooses Day, +12 or Run. The shorter request wins. The first order locks that player's editor until the other side commits or the first retracts. Either player can stop a running clock. Programs and pending orders are visible to both sides.
 
@@ -199,12 +199,23 @@ The line host accepts one command per line. Use x or z to advance manually and s
 
 For network play, host `apps/loomdeep/program/loomdeep.wasm` as an [ID World](../../book/reference/cli-worlds.md) with the players and time.tick capabilities. Give each participant a separate player invitation. Use the same invitation to reconnect to a reserved seat. Send game input through the world input channel. In the join CLI, `/input 70` is p and `/input 78` is x. The public Launchpad player is local. A shared world supplies the ordering and participant IDs for remote play.
 
-## Manifest & Platforms
+## Host ABI & Platform Contracts
 
-- **Manifest:** `pkgs/id/apps/loomdeep/app.toml` (`id = "loomdeep"`, `name = "Loomdeep"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/loomdeep"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/loomdeep-web.wasm"`)
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]` (`game/Game.roc:533` `wants` subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `game/Game.roc` (26 `expect` checks via `roc test pkgs/id/apps/loomdeep/game/main.roc`), plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9) — 57 `expect` checks total
+Declared in `pkgs/id/apps/loomdeep/app.toml` and verified against `game/Game.roc` and the host adapters (see the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "loomdeep"`, `name = "Loomdeep"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/loomdeep"`), `wasm_bundle = "web/loomdeep-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]`, matching `wants` at `game/Game.roc:533` (subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled; 26 inline `expect` tests in `game/Game.roc`, plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9) — 57 `expect` checks total).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }`.
+
+Build and test commands (from repository root):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/loomdeep/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/loomdeep/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/loomdeep/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/loomdeep/stdio/build.sh
+```
 
 ## Arcade controls (core game)
 

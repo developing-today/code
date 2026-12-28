@@ -20,7 +20,7 @@ The seed changes the orientation of the charts, initial current and arriving she
 
 Declared in `app.toml`:
 
-- App: `id = "tide-merge"`, `name = "Tide Merge"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`)
+- App: `id = "tide-merge"`, `name = "Tide Merge"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` (`source = "program/"`)
 - Route: `/tide-merge` (`[interfaces.web]`, `mode = "adapter"`)
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
@@ -48,8 +48,8 @@ restore, hint cost/cap, and free explained rejections.
 - **Platform bindings**:
   - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
   - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/tide-merge-web.wasm"`).
-  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the [`roc-stdio`](../../examples/roc-stdio/README.md) platform.
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "pure"`, `permissions = []`.
-  - `wants` (`game/Game.roc:382-383`) returns `"{}"` unconditionally (`wants = |_m| "{}"`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.
+  - `wants` (`game/Game.roc:382-383`) returns `"{}"` unconditionally (`wants = |_m| "{}"`) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: ${{ github.workflow }}
@@ -53,12 +54,36 @@ jobs:
         run: |
           bun test
           bun run typecheck
+      - name: Fetch Cloudflare deploy token via Fleet OIDC
+        env:
+          EXISTING_CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$EXISTING_CF_TOKEN" =~ ^[!-~]+$ ]]; then
+            echo "CLOUDFLARE_API_TOKEN=${EXISTING_CF_TOKEN}" >> "$GITHUB_ENV"
+            echo "cf_token_source=github-secret" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "Fleet OIDC token endpoint unavailable; skipping OIDC fetch." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response")"
+          lookup_response="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=cloudflare.api-token-account-wide")"
+          cf_token="$(jq -er '.value | strings | select(length > 0)' <<< "$lookup_response")"
+          echo "::add-mask::${cf_token}"
+          echo "CLOUDFLARE_API_TOKEN=${cf_token}" >> "$GITHUB_ENV"
+          echo "Fetched Cloudflare deploy token via Fleet OIDC (cloudflare.api-token-account-wide)." >> "$GITHUB_STEP_SUMMARY"
+          unset oidc_response oidc_token lookup_response cf_token
       - name: Check deploy secrets are present
         id: secrets
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-}"
           # Printable ASCII excluding space only: an empty-only
           # check counted NBSP/BOM/ZWSP-only or -padded secrets as
           # configured, bypassing the clear skip message below and
@@ -69,11 +94,61 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             echo "CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID are not set; skipping the deploy." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Resolve pm.security.cab Access config from Cloudflare API
+        if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          vars_file="$RUNNER_TEMP/extra-vars.txt"
+          : > "$vars_file"
+          add_var() {
+            local key="$1" val="$2"
+            if [ -n "$val" ]; then
+              printf '%s:%s\n' "$key" "$val" >> "$vars_file"
+            fi
+          }
+          add_var "ACCESS_TEAM_DOMAIN" "snowy-sun-58a9.cloudflareaccess.com"
+          access_aud=""
+          access_emails=""
+          if apps_json="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/access/apps")"; then
+            app_id="$(jq -r '.result[]? | select(.domain == "pm.security.cab") | .id // empty' <<< "$apps_json" | head -n 1)"
+            access_aud="$(jq -r '.result[]? | select(.domain == "pm.security.cab") | .aud // empty' <<< "$apps_json" | head -n 1)"
+            if [ -n "$app_id" ]; then
+              if policies_json="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+                "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/access/apps/${app_id}/policies")"; then
+                access_emails="$(jq -r '[.result[]? | select(.decision == "allow") | .include[]? | .email.email? // empty] | unique | join(",")' <<< "$policies_json")"
+              fi
+            fi
+          fi
+          add_var "ACCESS_AUD" "$access_aud"
+          add_var "ACCESS_OWNER_EMAILS" "$access_emails"
+          # Preserve existing non-secret PM_MCPX_* plain_text vars set on the Worker.
+          mcpx_status=""
+          if settings_json="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/pm-service/settings")"; then
+            for key in PM_MCPX_MANAGEMENT PM_MCPX_OWNER_ACCOUNT PM_MCPX_OWNER_BINDING PM_MCPX_OWNER_SUB; do
+              val="$(jq -r --arg k "$key" '.result.bindings[]? | select(.type == "plain_text" and .name == $k) | .text // empty' <<< "$settings_json" | head -n 1)"
+              add_var "$key" "$val"
+              if [ -n "$val" ]; then
+                mcpx_status="${mcpx_status}\n- \`${key}\`: present"
+              else
+                mcpx_status="${mcpx_status}\n- \`${key}\`: unset"
+              fi
+            done
+          fi
+          {
+            echo "### pm-service Access & MCPX var status"
+            echo "- \`ACCESS_TEAM_DOMAIN\`: present"
+            echo "- \`ACCESS_AUD\`: $([ -n "$access_aud" ] && echo present || echo unset)"
+            echo "- \`ACCESS_OWNER_EMAILS\`: $([ -n "$access_emails" ] && echo present || echo unset)"
+            printf '%b\n' "$mcpx_status"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Roll back to a previous version
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version != ''
         working-directory: pm-stack/pm-service
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ROLLBACK_VERSION: ${{ inputs.rollback_version }}
         run: |
@@ -91,7 +166,6 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
         working-directory: pm-stack/pm-service
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           code="$(curl -s -o /dev/null -w '%{http_code}' \
@@ -104,7 +178,14 @@ jobs:
             # the same way; the health re-check below still gates
             # the run on the deployed version reporting this SHA.
             deployed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            extra_args=()
+            if [ -f "$RUNNER_TEMP/extra-vars.txt" ]; then
+              while IFS= read -r line; do
+                [ -n "$line" ] && extra_args+=(--var "$line")
+              done < "$RUNNER_TEMP/extra-vars.txt"
+            fi
             bunx wrangler deploy --var "VERSION:${GITHUB_SHA}" --var "DEPLOYED_AT:${deployed_at}" \
+              "${extra_args[@]}" \
               --message "pm-service stand-up ${GITHUB_SHA}"
             echo "stood_up=true" >> "$GITHUB_OUTPUT"
             echo "Stood pm-service up from nothing at ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
@@ -116,7 +197,6 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == '' && steps.standup.outputs.stood_up != 'true'
         working-directory: pm-stack/pm-service
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
@@ -129,12 +209,18 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == '' && steps.standup.outputs.stood_up != 'true'
         working-directory: pm-stack/pm-service
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           deployed_at="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          extra_args=()
+          if [ -f "$RUNNER_TEMP/extra-vars.txt" ]; then
+            while IFS= read -r line; do
+              [ -n "$line" ] && extra_args+=(--var "$line")
+            done < "$RUNNER_TEMP/extra-vars.txt"
+          fi
           set +e
           bunx wrangler versions upload --var "VERSION:${GITHUB_SHA}" --var "DEPLOYED_AT:${deployed_at}" \
+            "${extra_args[@]}" \
             --message "pm-service ${GITHUB_SHA}" 2>&1 | tee "$RUNNER_TEMP/upload.log"
           status="${PIPESTATUS[0]}"
           set -e
@@ -146,6 +232,7 @@ jobs:
             # version to promote; the final health step still gates
             # the run on production reporting this SHA.
             bunx wrangler deploy --var "VERSION:${GITHUB_SHA}" --var "DEPLOYED_AT:${deployed_at}" \
+              "${extra_args[@]}" \
               --message "pm-service migration ${GITHUB_SHA}"
             echo "migrated=true" >> "$GITHUB_OUTPUT"
             echo "Applied the pending Durable Object migration with a plain deploy of ${GITHUB_SHA}." >> "$GITHUB_STEP_SUMMARY"
@@ -171,7 +258,6 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == '' && steps.standup.outputs.stood_up != 'true' && steps.upload.outputs.migrated != 'true'
         working-directory: pm-stack/pm-service
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           bunx wrangler versions deploy "${{ steps.upload.outputs.version_id }}@100" --yes \
@@ -188,7 +274,6 @@ jobs:
         if: failure() && steps.secrets.outputs.ready == 'true' && inputs.rollback_version == '' && steps.standup.outputs.stood_up != 'true' && steps.upload.outputs.migrated != 'true' && steps.upload.outputs.version_id != '' && steps.previous.outputs.version_id != ''
         working-directory: pm-stack/pm-service
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           PREVIOUS_VERSION_ID: ${{ steps.previous.outputs.version_id }}
         run: |

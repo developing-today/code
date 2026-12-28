@@ -66,8 +66,7 @@ test("parseB02SnapshotWire rejects oversize payloads, invalid UTF-8, bad version
   );
   assert.throws(
     () => parseB02SnapshotWire(badReason),
-    (err: unknown) =>
-      err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation",
+    (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation",
   );
 });
 

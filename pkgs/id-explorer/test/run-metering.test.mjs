@@ -1,7 +1,9 @@
+import { sqliteMeter } from "./run-meter-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
+import { matchRunParent, measureRunStage, newRunSpan, runTraceParent } from "../player/run-trace.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
 import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
@@ -140,7 +142,7 @@ test("oracle: reject malformed data without widening cardinality or inventing me
     { droppedRuns: 11, droppedFrames: 1, overwrittenRuns: 0, overwrittenFrames: 0 });
 });
 
-test("oracle: receipts match the isolation worker, and a dropped receipt cannot authorize a run", async () => {
+test("oracle: receipts match the isolation worker, and a dropped receipt cannot authorize a run", async t => {
   const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}" });
   const buildSha256 = sha(bytes);
   const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
@@ -173,6 +175,26 @@ test("oracle: receipts match the isolation worker, and a dropped receipt cannot 
   assert.equal(lost.reason, refusal.reason);
   assert.equal(meter.report().lifetimeLoss.droppedRuns, 1);
   assert.equal(meter.report().n, 2);
+
+  // A real isolated worker terminates before its async telemetry write.
+  // Hold only the observer's completion, never the enforcement decision.
+  const call = await sqliteMeter(t, tags);
+  const pinned = { ...tags, buildSha256 };
+  const writes = [];
+  const store = roles => receipt => {
+    writes.push(call("observe", [receipt], { tags: pinned, roles }));
+  };
+  const accepted = await run(2, store(["write"]));
+  assert.equal(accepted.ok, true);
+  await Promise.all(writes);
+  const denied = await run(1, store(["write"]));
+  assert.equal(denied.reason, "outputBytes");
+  const missing = await run(1, store([]));
+  assert.equal(missing.reason, denied.reason);
+  assert.deepEqual(await Promise.all(writes), [true, true, false]);
+  const stored = await call("read", [], { tags: pinned, roles: ["receipts"] });
+  assert.deepEqual(stored.receipts.map(({ at, ...receipt }) => ({ ...receipt, source })),
+    [accepted.metering, denied.metering]);
 });
 
 test("oracle: signed demo runs and retries aggregate only under the exact build, pins and settings", async () => {
@@ -262,4 +284,181 @@ test("oracle: malformed worker stages, unknown demo passes and mismatched releas
     assert.equal(meter.observe(complete, { ...tags, demoPass: "run", ...change }), false);
   assert.equal(meter.report().n, 0);
   assert.equal(meter.report().lifetimeLoss.droppedRuns, 9);
+});
+
+test("the SQLite host meter preserves scoped full-resolution data across handles and separates raw access", async t => {
+  const call = await sqliteMeter(t, tags);
+  const secret = "a private graph path or replay";
+  const trace = { traceId: "a".repeat(32), spanId: "b".repeat(16), parentSpanId: "c".repeat(16), baggage: secret };
+  assert.equal(await call("report", [], { roles: ["aggregate"] }), "refused");
+  const memory = createRunMeter(tags, { now: () => 4000, retentionMs: 2000, capacity: 3, frameCapacity: 4 });
+  for (const elapsedMs of [0.125, 1.5, 7, 11.75]) {
+    const values = [{ ...complete, elapsedMs, replay: secret }, { requests: 2, transferredBytes: 108, trace,
+      startup: { start: 1, firstInteractive: 12.2, path: secret }, ...tags, demoPass: "run" }];
+    assert.equal(await call("observe", values), true);
+    memory.observe(...values);
+  }
+  const frames = [3.01, 4.25, 4.125, 17.2, 15.0, 16.5];
+  assert.equal(await call("frames", [frames]), true);
+  for (const ms of frames) memory.frame(ms);
+  const raw = await call("read", [], { roles: ["receipts"] });
+  assert.deepEqual(raw, memory.read());
+  assert.equal(JSON.stringify(raw).includes(secret), false);
+  const report = await call("report", [], { roles: ["aggregate"] });
+  assert.deepEqual(report, memory.report());
+  assert.equal(JSON.stringify(report).includes(trace.traceId), false);
+  assert.equal(await call("read", [], { roles: ["aggregate"] }), "refused");
+  assert.equal(await call("report", [], { roles: ["write"] }), "refused");
+  assert.equal(await call("observe", [complete], { roles: [] }), false);
+  assert.equal(await call("read", [], { scope: sha("someone else") }), "refused");
+  for (const change of [{ variantHash: sha("alt") }, { cache: "warm" }, { source: "other" }])
+    assert.equal(await call("read", [], { tags: { ...tags, ...change } }), "refused");
+  assert.equal(await call("read", [], { at: 3999 }), "refused");
+  assert.equal(await call("prune", []), 6000);
+  assert.equal(await call("prune", [], { at: 6000, roles: ["write"] }), "refused");
+  assert.equal(await call("prune", [], { at: 6000 }), null);
+  assert.equal((await call("read", [], { at: 6000 })).receipts.length, 0);
+});
+
+test("SQLite collection rejects malformed batches atomically and keeps interrupted worker counters out of percentiles", async t => {
+  const call = await sqliteMeter(t, tags);
+  assert.equal(await call("observe", [{ ...complete, fuel: -1 }]), false);
+  assert.equal(await call("frames", [[1, 2, -1]]), false);
+  assert.equal(await call("frames", [Array(257).fill(1)]), false);
+  const window = await call("read", []);
+  assert.deepEqual(window.frames, []);
+  assert.deepEqual(window.receipts, []);
+  assert.equal(window.lifetimeLoss.droppedFrames, 260);
+  assert.equal(window.lifetimeLoss.droppedRuns, 1);
+  assert.equal(await call("observe", [{ ...complete, outcome: "time", partial: true }]), true);
+  const report = await call("report", []);
+  assert.equal(report.partial, 1);
+  assert.equal(report.metrics.fuel.n, 0);
+  assert.equal(report.outcomes.time, 1);
+});
+
+test("a measured failure, broken telemetry and untrusted trace headers cannot change execution", async () => {
+  const seen = [];
+  const a = newRunSpan(), b = newRunSpan(a);
+  assert.equal(a.traceId, b.traceId);
+  assert.equal(b.parentSpanId, a.spanId);
+  const header = runTraceParent(a);
+  assert.deepEqual(matchRunParent(header, a), a);
+  for (const invalid of [header.toUpperCase(), header + " baggage", runTraceParent(b), null])
+    assert.throws(() => matchRunParent(invalid, a));
+  const expected = new Error("private path");
+  await assert.rejects(measureRunStage({ stage: "demo", observe: row => seen.push(row), parent: b },
+    () => { throw expected; }), err => err === expected);
+  assert.equal(seen[0].outcome, "failed");
+  assert.equal(JSON.stringify(seen).includes(expected.message), false);
+  const value = {};
+  for (const broken of [{ observe() { throw expected; } }, { observe: async () => { throw expected; } },
+    { parent: {} }, { now() { throw expected; } }, { counters() { throw expected; } }]) {
+    let called = 0;
+    assert.equal(await measureRunStage({ ...broken, stage: "fetch" }, () => { ++called; return value; }), value);
+    assert.equal(called, 1);
+  }
+});
+
+test("workerd joins a browser trace to a server query, preserves access boundaries and reports stage costs", async t => {
+  const call = await sqliteMeter(t, tags);
+  const secret = "private graph query argument";
+  const deployment = sha("release"), instance = sha("instance");
+  const origin = component => ({ component, deployment, instance, name: secret });
+  const pending = [];
+  const receive = component => input => {
+    pending.push(call("span", [origin(component), { ...input, component: "peer", raw: secret }],
+      { roles: ["write", "span"] }));
+  };
+  const cold = await measureRunStage({ stage: "startup", observe: receive("browser") }, async root => {
+    const parent = matchRunParent(runTraceParent(root), root);
+    return measureRunStage({ parent, stage: "fetch", observe: receive("server"),
+      counters: result => ({ requests: 1, transferredBytes: result.byteLength }) }, async remote =>
+      measureRunStage({ parent: remote, stage: "query", query: "get", observe: receive("graph") },
+        () => new TextEncoder().encode(secret)));
+  });
+  assert.equal(cold.length, secret.length);
+  assert.deepEqual(await Promise.all(pending), [true, true, true]);
+  const { spans } = await call("spans", [], { roles: ["receipts"] });
+  const [graph, server, browser] = spans;
+  assert.deepEqual(spans.map(s => s.component), ["graph", "server", "browser"]);
+  assert.equal(new Set(spans.map(r => r.traceId)).size, 1);
+  assert.equal(server.parentSpanId, browser.spanId);
+  assert.equal(graph.parentSpanId, server.spanId);
+  assert.equal(server.transferredBytes, cold.length);
+  assert.equal(JSON.stringify(spans).includes(secret), false);
+  const summary = await call("stages", [1500, { deployment, instance }], { roles: ["aggregate"] });
+  assert.equal(summary.n, 3);
+  assert.equal(summary.series[1].totals.transferredBytes, cold.length);
+  assert.equal(JSON.stringify(summary).includes(graph.traceId), false);
+  assert.equal(JSON.stringify(summary).includes(instance), false);
+  assert.equal((await call("stages", [1500, { instance: sha("other") }])).n, 0);
+  assert.equal((await call("stages", [1500, { query: "get" }])).n, 1);
+  assert.equal(await call("stages", [1500, { query: secret }]), "refused");
+  assert.equal(await call("spans", [], { roles: ["aggregate"] }), "refused");
+  assert.equal(await call("stages", [], { roles: ["receipts"] }), "refused");
+  const event = { trace: newRunSpan(), stage: "sync", outcome: "complete", elapsedMs: 0.125 };
+  assert.equal(await call("span", [origin("peer"), event], { roles: ["write"] }), false);
+  for (const change of [{ query: secret }, { stage: "secret" }, { elapsedMs: -1 }, { trace: {} }])
+    assert.equal(await call("span", [origin("peer"), { ...event, ...change }], { roles: ["write", "span"] }), false);
+  assert.equal((await call("stages", [])).lifetimeLoss.droppedSpans, 4);
+  assert.equal((await call("report", [])).n, 0);
+  assert.equal((await call("stages", [], { at: 6000 })).n, 0);
+});
+
+test("the private actor prunes raw samples when idle without a read or another write", async t => {
+  const call = await sqliteMeter(t, tags);
+  const opts = { durable: true, at: null, options: { retentionMs: 1200 } };
+  const { accepted, readings } = await call("timed", [complete], opts);
+  assert.equal(accepted, true);
+  const first = await call("inspect", [], opts);
+  assert.equal(first.rows, 1);
+  // An asynchronous alarm reservation precedes the ingest transaction.
+  // Its timestamp can be earlier. Each deadline is still exact.
+  assert.equal(readings.length, 2);
+  assert.equal(first.deadline, readings[0] + 1200);
+  assert.equal(first.oldest, readings[1]);
+  assert.ok(first.deadline <= first.oldest + 1200);
+  const deadline = Date.now() + 12_000;
+  // This probe is a direct count of rows on disk. It never opens a meter
+  // or executes expiry logic. Only workerd can invoke the alarm here.
+  let after;
+  do {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    after = await call("inspect", [], opts);
+    if (!after.rows) break;
+  } while (Date.now() < deadline);
+  assert.deepEqual(after, { rows: 0, deadline: null, oldest: null });
+});
+
+test("idle maintenance follows the persisted deadline through bursts, access changes and partial expiry", async t => {
+  const call = await sqliteMeter(t, tags);
+  const base = Date.now() + 120_000;
+  const mode = { durable: true, at: base };
+  const inspect = () => call("inspect", [], mode);
+  const maintenance = at => call("wake", [], { ...mode, at, roles: [] });
+  const site = { component: "server", deployment: sha("deploy"), instance: sha("partition") };
+  const span = { stage: "fetch", trace: newRunSpan(), outcome: "complete", elapsedMs: 2.25 };
+  assert.equal(await call("frames", [[1, 2, 3]], { ...mode, failSchedule: true }), false);
+  assert.deepEqual(await inspect(), { rows: 0, deadline: null, oldest: null });
+  assert.equal(await call("frame", [2], { ...mode, roles: [] }), false);
+  assert.equal((await inspect()).deadline, null);
+  assert.equal(await call("observe", [complete], mode), true);
+  const second = { ...mode, at: base + 800 };
+  assert.equal(await call("frames", [[5, 6]], second), true);
+  assert.equal(await call("span", [site, span], second), false);
+  assert.equal(await call("span", [site, span], { ...second, roles: ["write", "span"] }), true);
+  assert.deepEqual(await inspect(), { rows: 4, deadline: base + 2000, oldest: base });
+  assert.equal(await call("observe", [complete], { ...second, scope: sha("another") }), "refused");
+  assert.equal(await call("observe", [complete], { ...second, options: { retentionMs: 99 } }), "refused");
+  await maintenance(base - 500);
+  assert.equal((await inspect()).deadline, base + 2000);
+  await maintenance(base + 2000);
+  assert.deepEqual(await inspect(), { rows: 3, deadline: base + 2800, oldest: base + 800 });
+  await maintenance(base + 2800);
+  assert.deepEqual(await inspect(), { rows: 0, deadline: null, oldest: null });
+  const empty = await call("read", [], { ...mode, at: base + 2800, roles: ["receipts"] });
+  assert.equal(empty.lifetimeLoss.droppedFrames, 3);
+  assert.equal(await call("frame", [12], { ...mode, at: base + 3000 }), true);
+  assert.equal((await inspect()).deadline, base + 5000);
 });

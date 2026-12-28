@@ -2,7 +2,7 @@
 
 Typed semantic UI value contracts.
 
-`package.roc` exports four modules: `EmbedSlot`, `FocusRing`, `Viewport`, and `SplitPane`, depending on `layout` (`../id-layout/package.roc`).
+`package.roc` exports `EmbedSlot`, `FocusRing`, `Viewport`, `SplitPane` and `FocusTrap`, depending on `layout` (`../id-layout/package.roc`).
 
 ## Modules
 
@@ -51,6 +51,13 @@ Pure cross-platform adaptive split-pane and master-detail divider geometry with 
 - **Types**: `Config`.
 - **Functions**: `layout_mode`, `clamp_primary`, `primary_size`, `secondary_size`, `resize`, `snap_ratio_bps`, `toggle_collapse`.
 
+### `FocusTrap`
+
+The modal focus trap remembers the return slot on activation, cycles through
+the dialog slots and restores the saved slot on release.
+
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, wired in `tests/package.roc`). `FocusTrap.roc` is present in the package directory but not yet exported in `package.roc`, and `tests/FocusRing0014z.roc` is present on disk but not yet wired into `tests/package.roc`.
+`tests/Consumer.roc` exercises the exported contracts through the package
+manifest, including zero-slot refusal and focus restoration.
+`FocusRing0014z` adds public focus-ring navigation checks.
