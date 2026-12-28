@@ -32,8 +32,9 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     await once(server,"listening");
     t.after(()=>server.close());
     const origin = "http://127.0.0.1:"+server.address().port;
-    const context = await chromium.launchPersistentContext("",{ executablePath:process.env.CHROME_BIN });
-    t.after(()=>context.close());
+    const browser = await chromium.launch({ executablePath:process.env.CHROME_BIN });
+    t.after(()=>browser.close());
+    const context = await browser.newContext();
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror",error=>errors.push(String(error)));
@@ -58,7 +59,13 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     const staged = await page.evaluate(async ()=>{
       await client.stage("edit-1","private-progress");
       const pending = await client.pending();
-      const registrationRequested = !!client.state.registration && await client.state.registration.then(()=>true);
+      const registrationResult = await client.state.registration.then(()=>"registered",error=>{
+        // Chromium headless-shell can expose SyncManager yet explicitly
+        // disable scheduling. No browser flags or permissions are changed.
+        if (error.name==="UnknownError" && error.message.includes("Background Sync is disabled"))
+          return "disabled";
+        throw error;
+      });
       const other = await device(different,"observer");
       const wrongKey = await other.pending().then(()=>false,()=>true);
       other.close();
@@ -78,10 +85,12 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
       return { count:pending.length, wrongKey, switched, encrypted:rows.length>=3 &&
         rows.every(row=>row.data instanceof ArrayBuffer && row.iv.length===12) &&
         !/private-progress|browser-private-user|edit-1/.test(JSON.stringify(rows)),
-        tag:client.state.client.tag, registrationRequested };
+        tag:client.state.client.tag, registrationResult };
     });
-    const { tag,...checks } = staged;
-    assert.deepEqual(checks,{ count:1,wrongKey:true,switched:true,encrypted:true,registrationRequested:true });
+    const { tag,registrationResult,...checks } = staged;
+    assert.ok(["registered","disabled"].includes(registrationResult));
+    t.diagnostic("Chromium Background Sync registration "+registrationResult);
+    assert.deepEqual(checks,{ count:1,wrongKey:true,switched:true,encrypted:true });
     assert.deepEqual(attempts,[]);
     await context.setOffline(false);
     await page.waitForFunction(()=>client.state.events.some(row=>row.state==="retry"));
@@ -120,6 +129,36 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
       return status.completed;
     }),0);
     assert.equal(attempts.length,2);
+    // The browser may refuse scheduling or never run a closed tab.
+    // Force that refusal even on a profile where registration succeeds.
+    await context.setOffline(true);
+    assert.deepEqual(await page.evaluate(async ()=>{
+      window.client = await device(secret,"deferred");
+      let denied = false;
+      client.host.background = { async register() {
+        denied = true;
+        throw new DOMException("Background Sync unavailable","NotAllowedError");
+      } };
+      await client.start();
+      await client.stage("edit-2","next-start");
+      await client.state.client.wake();
+      const pending = await client.pending();
+      client.state.client.close();
+      client.close();
+      return { denied,queued:pending.length };
+    }),{ denied:true,queued:1 });
+    await context.setOffline(false);
+    assert.deepEqual(await page.evaluate(async ()=>{
+      window.client = await device(secret,"restart");
+      const status = await client.start();
+      const pending = await client.pending();
+      client.state.client.close();
+      client.close();
+      return { completed:status.completed,queued:pending.length };
+    }),{ completed:1,queued:0 });
+    assert.equal(attempts.length,3);
+    assert.equal(attempts[2][0],"restart");
+    assert.deepEqual([...ledger.values()],["private-progress","next-start"]);
     assert.deepEqual(errors,[]);
-    t.diagnostic("Chromium online wake, one lost acknowledgement, worker replay, one durable remote edit");
+    t.diagnostic("Chromium online wake, worker replay after lost acknowledgement, refused scheduling and next-client drain");
   });

@@ -120,8 +120,11 @@ bounded discovery, a denied job, late enqueue, opt-out, account changes,
 automatic retries and worker acknowledgement. The
 [Chromium proof](../test/reconnect-browser.test.mjs) uses loopback HTTP,
 real IndexedDB, Web Locks, a foreground online event and a registered
-service worker. Chromium delivers a controlled SyncEvent through its
-debugging protocol after the foreground client closes. The server sees a
-single logical edit after an intentionally lost acknowledgement and a
-worker retry. Set `CHROME_BIN` for the browser case. No public endpoint
+service worker. The test reports whether Chromium accepts Background Sync
+registration. The default Fleet headless shell explicitly disables it.
+The test uses Chromium's debugging protocol to deliver a controlled
+SyncEvent after the foreground client closes. The server sees a single
+logical edit after an intentionally lost acknowledgement and a worker
+retry. A second edit survives registration refusal and drains on the next
+foreground start. Set `CHROME_BIN` for the browser case. No public endpoint
 or deployed service worker is changed.
