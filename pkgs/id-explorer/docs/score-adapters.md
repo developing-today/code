@@ -54,3 +54,49 @@ Private archive permission does not authorize a public post. Confirm the reviewe
 - Verify the receipt and compare the run ID, evidence digest, build, settings, seed, final state and points. The app digest identifies the guest. The revision names the host release. Retrieve `/try/validators/v1/release/<revision>.json` and `/try/validators/v1/sha256/<digest>.wasm`. The first-party replay worker route checks the release's worker digest and forbids outbound connections.
 - Open `/try/player/replays/?id=<object-id>` to inspect a copied envelope. A receipt can link to its run even if the original page disappears. Treat alternative validators as comparisons and keep untrusted objects quarantined.
 - Query `/try/league/api?scope=bricks&cohort=all&trust=verified_tier`. Use `trust=audited` for live and `trust=verified` for replay. Optional filters include `build`, `revision`, `since` and `until` (inclusive signed receipt timestamps in Unix milliseconds). Select settings with `cohort`.
+
+### Verify a first submission against an older build
+
+The v1 run header names an app, app version and guest SHA-256. It has no
+release revision. An operator may approve one immutable release for that
+tuple. The [score verifier](../src/score-verifier.mjs) rejects ambiguity,
+including a collision with the current registration. A current validator
+must still be registered for the game. An absent historical registry
+preserves the existing current-build behavior.
+
+Use [prepareScoreHistory](../score-validator-history.mjs) in a trusted
+first-party build. Give it up to 32 approved pins and a synchronous
+reader of the operator's private archive. Each pin contains the app ID
+(`appId`), `appVersion`, full Git `revision`, `buildSha256` and the
+independently recorded `releaseSha256` of the exact descriptor bytes.
+The helper uses the paths written by [archive-validators](../archive-validators.mjs).
+
+The helper checks each descriptor and import-free guest before producing
+static module imports. This profile requires the same guest and validator
+digest and exact runtime, replay engine and scoring service matches with
+the executing host. The resulting receipt covers those pins and the
+current input grammar and verifier digests. Rebuild the registry together
+with the host. Never accept a module, revision or registry from a player.
+
+The host can stage the returned `source` beside the files in `modules`
+and bind its default export as `RUN_VALIDATOR_HISTORY` on the verifier.
+Each Wasm import must be a trusted precompiled module. The host also
+supplies a synchronous `allowHistoricalScore(evidence)` decision and
+the first-party `PACKAGES` binding. Only explicit approval permits replay.
+The verifier checks the archived descriptor bytes against the pinned hash
+and checks approval again across asynchronous boundaries. It never runs
+code downloaded at request time. This helper activates no live binding.
+
+Historical runs with external effect frames remain ineligible pending
+authoritative effect provenance. Existing signed receipts, board policy,
+consent and witness rules stay separate. Approval to run a historical
+validator grants no authority to combine its scores with another version.
+
+For the Fleet integration proof, set `ID_BRICKS_WASM` to the earlier
+first-party module, `ID_BRICKS_REVISION` to its Git revision and
+`ID_NEXT_BRICKS_WASM` to a different first-party build. Run
+`node --test test/score-verifier.test.mjs` in this directory. A private
+test archive and separate fresh score stores exercise first submission
+before and after replacement. The workerd case separately links the
+generated registry through static imports and tests missing or changed
+descriptor bytes in a local R2 fixture.
