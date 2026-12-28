@@ -10,6 +10,17 @@ const names = {
   user: "Account report", copyright: "Copyright report", "dmca-form": "Official DMCA claim",
   "dmca-email": "Priority DMCA review",
 };
+const ownerTitles = {
+  screen: "Namespace dispute opened", extend: "Evidence deadline extended", detect: "Dormancy recorded",
+  notice: "Dormancy reminder", "request-claim": "Dormant namespace claim requested",
+};
+function deadlineLabel(item) {
+  if (item.deadline === null) return "This evidence period is closed.";
+  const label = item.deadline <= Date.now() ? "Evidence period ended" : "Evidence due";
+  return label + " " + new Date(item.deadline).toLocaleString(undefined, {
+    year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  });
+}
 const reasons = [["abusive-content", "Abusive content"], ["impersonation", "Impersonation"],
   ["misattribution", "Misattribution"], ["fraud-deception", "Fraud or deception"],
   ["not-substantiated", "Not substantiated"], ["other-with-note", "Other with note"]];
@@ -131,6 +142,18 @@ export function mountAccountReview(root, { app, host, signal }) {
       const active = await notify({ op: "resolve", id: item.id });
       if (active.id !== item.id || active.ref !== item.ref || active.kind !== item.kind ||
           active.destination !== item.destination) throw Error("Record unavailable");
+      if (active.destination === "namespace-owner") {
+        const heading = element("h2", ownerTitles[active.reason]);
+        heading.tabIndex = -1;
+        detail.append(heading, element("bdi", active.name), element("p", active.namespace, "hash"));
+        if (active.kind === "namespace-dispute") detail.append(element("p", deadlineLabel(active)));
+        else detail.append(element("p", active.reason === "request-claim" ?
+          "A new claim was requested. Ownership changes only after a signed approval." :
+          "Dormancy leaves the name, contents and ownership in place."));
+        detail.append(element("p", "Signed event"), element("p", active.ref, "hash"));
+        heading.focus();
+        return "Showing your current namespace notice.";
+      }
       await host.open(active, signal);
       live();
       return "Opened the selected record.";
@@ -290,9 +313,15 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (!rows.length) list.append(element("p", priority ? "No priority receipts to show." : "No notifications to show."));
     for (const item of rows) {
       const card = element("article", undefined, item.read ? "seen" : "new");
-      card.append(element("h3", names[item.kind]), element("time", new Date(item.at).toLocaleString()));
+      const owner = item.destination === "namespace-owner";
+      card.append(element("h3", owner ? ownerTitles[item.reason] : names[item.kind]),
+        element("time", new Date(item.at).toLocaleString()));
+      if (owner) {
+        card.append(element("p", item.name));
+        if (item.kind === "namespace-dispute") card.append(element("p", deadlineLabel(item)));
+      }
       const choices = element("div", undefined, "actions");
-      const title = item.destination === "screening" ? "Screen filing" :
+      const title = owner ? "View namespace notice" : item.destination === "screening" ? "Screen filing" :
         item.destination === "priority" ? "Open priority review" :
         item.destination === "activity" ? "Open activity" : "Review report";
       if (item.destination === "reviewed") choices.append(element("p", "Screening complete"));

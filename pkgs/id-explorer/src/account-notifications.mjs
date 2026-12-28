@@ -3,14 +3,15 @@
 // existing publisher follow, send mail or notify an external service.
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
-import { graphRecord, stableId } from "./namespace-registry.mjs";
+import { stableId } from "./namespace-registry.mjs";
+import { initializeEvents, record } from "./account-notification-events.mjs";
+import { deliverPending, ownerNotice } from "./namespace-owner-notices.mjs";
 import { activeAccount, initializeControl } from "./namespace-state.mjs";
 
 const graph = id => typeof id === "string" && stableId.test(id);
 const community = new Set(["activity", "comment"]);
 const topics = ["user", "thread", "chatroom"];
 const subject = (kind, id) => kind === "user" ? validPersonID(id) : topics.includes(kind) && graph(id);
-const time = at => Number.isSafeInteger(at) && at >= 0 && at <= Date.now();
 function check(ok) {
   if (!ok) throw Error("notification-refused");
 }
@@ -18,20 +19,6 @@ function check(ok) {
 function exact(row, fields) {
   check(row && typeof row === "object" && !Array.isArray(row) &&
     Object.keys(row).length === fields.length && fields.every(key => Object.hasOwn(row, key)));
-}
-
-function record(sql, ref, kind, classification, at, actor = null, thread = null, chatroom = null) {
-  check(graph(ref) && time(at) && canReadNamespace(classification, "private"));
-  const id = graphRecord({ schema: "id.account.notice/v1", ref, kind }).id;
-  const row = sql(`INSERT INTO notification_events(id,ref,kind,classification,at,actor,thread,chatroom)
-    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING RETURNING id`,
-  id, ref, kind, classification, at, actor, thread, chatroom)[0];
-  if (!row) {
-    const prior = sql("SELECT * FROM notification_events WHERE id=?", id)[0];
-    check(prior.ref === ref && prior.kind === kind && prior.classification === classification &&
-      prior.at === at && prior.actor === actor && prior.thread === thread && prior.chatroom === chatroom);
-  }
-  return id;
 }
 
 // Invoke in the same transaction as the signed intake or moderation hold.
@@ -54,19 +41,19 @@ export class AccountNotifications {
     this.#trust = trust;
     const { sql } = this.#authority;
     initializeControl(sql);
-    sql(`CREATE TABLE IF NOT EXISTS notification_events(
-      seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL,
-      classification TEXT NOT NULL, at INTEGER NOT NULL, actor TEXT, thread TEXT, chatroom TEXT)`);
-    sql("CREATE INDEX IF NOT EXISTS notification_event_source ON notification_events(ref)");
-    sql("CREATE INDEX IF NOT EXISTS notification_event_kind ON notification_events(kind,seq)");
-    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_notifications_${op}
-      BEFORE ${op} ON notification_events BEGIN SELECT RAISE(ABORT,'immutable notice'); END`);
+    initializeEvents(sql);
     sql(`CREATE TABLE IF NOT EXISTS notification_follows(
       owner TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
       start_seq INTEGER NOT NULL, started INTEGER NOT NULL, PRIMARY KEY(owner,kind,subject))`);
     sql(`CREATE TABLE IF NOT EXISTS notification_reads(
       owner TEXT NOT NULL, event TEXT NOT NULL REFERENCES notification_events(id),
       seen INTEGER NOT NULL, PRIMARY KEY(owner,event))`);
+  }
+
+  // The host can drain a prior catalog in 32-event transactions. A new
+  // namespace command already publishes atomically with its notice.
+  deliverPending() {
+    return this.#authority.atomic(() => deliverPending(this.#authority.sql));
   }
 
   // Trusted host only. The caller supplies an opaque source ID. The host
@@ -109,6 +96,10 @@ export class AccountNotifications {
     const ceiling = trust.ceiling(actor);
     if (!canReadNamespace(row.classification, ceiling)) return null;
     const result = { id: row.id, ref: row.ref, kind: row.kind, at: row.at, read: row.seen !== null };
+    if (row.recipient !== null) {
+      const notice = ownerNotice(sql, trust, actor, row, ceiling);
+      return notice ? { ...result, ...notice } : null;
+    }
     if (community.has(row.kind)) {
       // One comment can match a followed person, thread and room. Suppress
       // it if every match has expired or access has since been withdrawn.
@@ -160,11 +151,13 @@ export class AccountNotifications {
     }
     // Filter before pagination. Other notifications must never bury the
     // priority queue or consume any of its page slots.
-    const filter = priority ? "e.kind='dmca-email'" : `((e.actor IS NULL AND ?3=1) OR EXISTS(
+    const filter = priority ? "e.kind='dmca-email'" : `(e.recipient=?1 OR (?4=1 AND e.recipient GLOB 'group:*') OR
+      (e.recipient IS NULL AND e.actor IS NULL AND ?3=1) OR EXISTS(
       SELECT 1 FROM notification_follows f WHERE f.owner=?1 AND f.start_seq<e.seq AND f.started<=e.at
       AND ((f.kind='user' AND f.subject=e.actor) OR (f.kind='thread' AND f.subject=e.thread) OR
         (f.kind='chatroom' AND f.subject=e.chatroom))))`;
-    const role = priority ? [] : [Number(this.#trust.operator(actor) === true)];
+    const role = priority ? [] : [Number(this.#trust.operator(actor) === true),
+      Number(typeof this.#trust.membership === "function")];
     const result = [];
     let cursor = before;
     while (result.length < limit) {
@@ -202,6 +195,7 @@ export class AccountNotifications {
       }
       if (command.op === "inbox" || command.op === "priority") {
         check(Object.keys(command).every(key => ["op", "owner", "before", "limit"].includes(key)));
+        if (command.op === "inbox" && command.before == null) deliverPending(sql);
         return this.#inbox(actor, command);
       }
       exact(command, ["op", "owner", "id", "read"]);
