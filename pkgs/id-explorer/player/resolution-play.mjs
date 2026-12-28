@@ -96,10 +96,10 @@ export function mountResolutionPlay(region, { signal, allowed, play, replay, sco
     status.textContent = "Checking local permissions…";
     try {
       if (action === check) {
-        const { verified, retracted } = await score(runs.value);
+        const { verified, retracted, points } = await score(runs.value);
         if (!active()) return close();
         status.textContent = retracted ? "Retracted. Score ineligible." :
-          verified === true ? "Private score verified." : "Score ineligible.";
+          verified === true ? "Private score verified. " + points + " points." : "Score ineligible.";
         return;
       }
       const starting = action === fresh;
@@ -133,4 +133,54 @@ export function mountResolutionPlay(region, { signal, allowed, play, replay, sco
     status.textContent = "";
   });
   return { close };
+}
+
+// A trusted private input loop for the graph-enabled Trio Drop adapter.
+// The release draws its normal text view. Only host-selected game keys
+// reach the recorder. The verifier determines the score independently.
+export async function drivePrivateTrio(region, { signal, allowed, view, input }) {
+  const doc = region.ownerDocument;
+  const active = () => !signal.aborted && region.isConnected && allowed() === true;
+  if (doc.defaultView !== doc.defaultView.top || !active()) throw Error("Private play unavailable");
+  const board = doc.createElement("pre"), keys = doc.createElement("div");
+  board.setAttribute("aria-label", "Trio Drop");
+  board.style.whiteSpace = "pre-wrap";
+  board.style.overflowWrap = "anywhere";
+  const controls = [["Left", "a"], ["Right", "d"], ["Turn", "w"], ["Down", "s"], ["Drop", "x"]];
+  const buttons = controls.map(([label]) => {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.disabled = true;
+    keys.append(button);
+    return button;
+  });
+  region.append(board, keys);
+  try {
+    while (active()) {
+      const screen = await view();
+      if (!active() || typeof screen !== "string" || screen.length > 8192) break;
+      board.textContent = screen;
+      if (screen.includes("GAME OVER") || screen.includes("YOU WIN")) return;
+      if (!screen.includes("[Drop]")) break;
+      const key = await new Promise(resolve => {
+        const turn = new AbortController();
+        const stop = value => { turn.abort(); resolve(value); };
+        signal.addEventListener("abort", () => stop(null), { signal: turn.signal });
+        buttons.forEach((button, i) => {
+          button.disabled = !screen.includes("[" + controls[i][0] + "]");
+          button.addEventListener("click", event => {
+            if (event.isTrusted && !button.disabled) stop(controls[i][1]);
+          }, { signal: turn.signal });
+        });
+      });
+      for (const button of buttons) button.disabled = true;
+      if (!key || !active()) break;
+      await input(key);
+    }
+    throw Error("Private play interrupted");
+  } finally {
+    board.remove();
+    keys.remove();
+  }
 }

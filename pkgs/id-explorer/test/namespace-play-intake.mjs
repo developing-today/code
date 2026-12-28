@@ -10,7 +10,7 @@ import { TakedownIntake } from "../src/takedown-intake.mjs";
 import { TakedownPolicy } from "../src/takedown-policy.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { signIn, origin } from "./launchpad-fixture.mjs";
-import { resolutionFixture } from "./namespace-play-fixture.mjs";
+import { playerFixture } from "./namespace-play-fixture.mjs";
 import { scoreRoutes } from "./namespace-score-fixture.mjs";
 
 const proof = n => digest(Uint8Array.of(n));
@@ -46,7 +46,7 @@ test("signed operator suspension after scoring revokes cached ranks and exact re
     assess: () => ({ matter: proof(40), grounds: proof(41), tier: "statement", credible: true, classification: "private" }),
   });
   const policy = new TakedownPolicy(accounts.namespaces);
-  const fixture = await resolutionFixture(t, policy);
+  const fixture = await playerFixture(t, policy);
   const routes = scoreRoutes(t, fixture);
   const original = await fixture.play();
   const pending = await fixture.play();

@@ -177,3 +177,22 @@ test("private controls bind the archive to its run and stop on lost permission",
   await assert.rejects(wrong.start());
   assert.equal((await wrong.replay(first.bundle)).replayed, false);
 });
+
+test("private points require the current owner's exact receipt and a still eligible object", async t => {
+  const { open, state, play, score, a, withdraw } = await resolutionFixture(t);
+  const first = await play(), second = await play();
+  const original = await score(first), other = await score(second);
+  let response = other;
+  const controls = open().controls({ load: () => first.bundle, verify: () => response });
+  const check = () => controls.score(first.runId);
+  assert.deepEqual(await check(), { verified: false, retracted: false });
+  response = original;
+  assert.deepEqual(await check(), { verified: true, retracted: false, points: original.receipt.score });
+  for (const key of ["safe", "held", "authoritative"]) {
+    state[key] = false;
+    assert.deepEqual(await check(), { verified: false, retracted: false });
+    state[key] = true;
+  }
+  withdraw(a);
+  assert.deepEqual(await check(), { verified: false, retracted: true });
+});

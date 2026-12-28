@@ -24,9 +24,8 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
   const { release, graph, input } = profile, { sql } = authority;
   const [{ role, args, ref }] = graph;
   const name = splitName(args.name);
-  check(graph.length === 1 && stableId.test(name?.namespace) && !Object.hasOwn(args, "version") &&
+  check(graph.length === 1 && name && !Object.hasOwn(args, "version") &&
     typeof owner === "string" && module instanceof WebAssembly.Module && !WebAssembly.Module.imports(module).length);
-  const query = { namespace: name.namespace, name: name.path };
   const active = () => allowed() === true;
   const local = (target, id, purpose) => {
     check(active());
@@ -67,6 +66,12 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
 
   async function start(confirm) {
     check(active());
+    // Only fresh resolution consults the authenticated catalog's permanent
+    // primary claim. Never provision an account from a guest-supplied name.
+    const namespace = stableId.test(name.namespace) ? name.namespace :
+      sql("SELECT id FROM primary_namespaces WHERE actor=?", name.namespace)[0]?.id;
+    check(stableId.test(namespace));
+    const query = { namespace, name: name.path };
     const permission = structuredClone(consent());
     check(permission?.privateArchive === true && typeof permission.publicGraph === "boolean" && !permission.replicate);
     const authorized = () => active() && same(permission, consent());
@@ -84,7 +89,10 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     const live = new NamespaceOverrides(authority, {
       ...trust, local,
       eligible(row, request) {
-        if (!authorized() || !same(snapshot, records()) || row.name !== query.name ||
+        // rankNamespaces projects the binding without repeating the path.
+        // The host verifies its exact path against the scoped request.
+        if (!authorized() || !same(snapshot, records()) || row.namespace !== namespace ||
+          (row.name !== undefined && row.name !== query.name) ||
           trust.eligible(row, request) !== true || takedowns.inspect({ target: row.target }).eligible !== true) return false;
         candidates.set(row.binding, { target: row.target, version: row.version || null });
         return true;
@@ -206,10 +214,15 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     }
     async function score(runId) {
       const result = await verify(owner, runId, await recorded(runId));
-      const { event, ledger } = link(runId);
+      const row = link(runId), { event, ledger } = row;
       const status = local(event.target, ledger, "check");
       check(status?.eligible === true && typeof status.retracted === "boolean");
-      return { verified: result.verified === true && status.retracted === false, retracted: status.retracted };
+      const receipt = result.receipt;
+      const verified = result.verified === true && !status.retracted && status.safe === true && status.held === true &&
+        status.authoritative === true && status.publishable === true && receipt?.runId === runId &&
+        receipt.playerId === owner && receipt.evidenceSha256 === row.digest &&
+        Number.isSafeInteger(receipt.score) && receipt.score >= 0;
+      return { verified, retracted: status.retracted, ...(verified ? { points: receipt.score } : {}) };
     }
     return Object.freeze({ play, replay: async runId => replay(await recorded(runId)), ...(verify ? { score } : {}) });
   }
