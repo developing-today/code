@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import {
+  RunSession, exportRunJson, reimportRunBundle, verifyRunTranscript,
+} from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { parseTickIntervals, WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { digest } from "../graph/pack.mjs";
+import { historicalPlayer } from "../src/historical-play.mjs";
+import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+
+const encode = text => new TextEncoder().encode(text);
+const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+const name = "u-" + "d".repeat(64) + "/art/hat";
+const ask = { cap: "graph.get", id: "art", args: { name } };
+function reply(data, version = "1") {
+  const bytes = encode(data);
+  return { name, version, via: "newest", ref: digest(bytes), encoding: "utf8", data, size: bytes.length };
+}
+
+const catalogEntry = bytes => {
+  const buildSha256 = sha(bytes);
+  return { module: new WebAssembly.Module(bytes), evidence: { appId: "wardrobe", appVersion: "1",
+    abi: "id.roc-web-wasm/v1", revision: "a".repeat(40), releaseSha256: sha("fixture release"),
+    validatorSha256: buildSha256, buildSha256 } };
+};
+
+async function recorded({ request = ask, missing, answer = reply("red") } = {}) {
+  const wasm = buildSyntheticRocWasmBytes({}, {
+    wants: JSON.stringify({ requests: [request] }), afterUpdateWants: '{"subscribe":["time.tick:50"]}',
+  });
+  const entry = catalogEntry(wasm);
+  const { appId, appVersion, buildSha256 } = entry.evidence;
+  const session = new RunSession({ appId, appVersion, buildSha256, seed: 7n, runId: "old", startedAt: 17,
+    clock: () => 17, guest: await WebWasmApp.fromModule(entry.module, 7n, { buildSha256 }) });
+  session.start();
+  const [call] = session.issueEffects(() => true);
+  if (missing) call.reject({ error: missing });
+  else call.resolve(answer);
+  session.input("wear red");
+  session.end();
+  const bundle = session.exportBundle(), text = exportRunJson(bundle);
+  const archive = [catalogEntry(buildSyntheticRocWasmBytes()), entry];
+  return { entry, bundle, text, host: { archive, local: () => "active", allow: () => true } };
+}
+
+// The second oracle uses the native recorder and verifier directly, outside
+// the historical player. Both the effect and the user's new action change
+// the guest accumulator; the observable view and the end hash bind them.
+test("exact and recorded-stub play use only the older module and the archived reply, with no network", async t => {
+  const { entry, bundle, text, host } = await recorded();
+  t.mock.method(globalThis, "fetch", () => { throw Error("unexpected network"); });
+  const fail = () => assert.fail("no adapter or current lookup");
+  const player = historicalPlayer({ ...host, adapter: { id: "old/v1", read: fail },
+    current: { id: "now/v2", read: fail } });
+  const exact = await player.exact(text);
+  assert.equal(exact.status, "exact", exact.reason);
+  assert.equal(exact.finalStateHash, bundle.frames.at(-1).stateHash);
+  const run = await player.play(text, 9n);
+  const screen = await run.input("try another hat");
+  await run.tick(50);
+  assert.notEqual(screen.viewText, run.initial.viewText);
+  const { transcript, decisions, publishable } = await run.end();
+  assert.equal(publishable, false);
+  await assert.rejects(run.end(), /inactive/);
+  const { bundle: fresh } = reimportRunBundle(transcript);
+  assert.notEqual(fresh.header.runId, "old");
+  assert.equal(fresh.header.buildSha256, entry.evidence.buildSha256);
+  assert.deepEqual(fresh.header.consent, { privateArchive: false, publicGraph: false, replicate: false });
+  assert.deepEqual(fresh.frames[0].payload.historical.source, { runId: "old", sha256: JSON.parse(text).sha256 });
+  assert.equal(decisions.length, 1);
+  assert.deepEqual(decisions, [{ source: "recorded", reason: null, completion: 3,
+    at: fresh.frames[2].nowMs, seq: 3, id: "art", ref: reply("red").ref }]);
+  assert.deepEqual(fresh.frames[2].payload.event, bundle.frames[2].payload.event);
+  assert.deepEqual(fresh.frames[2].payload.provenance, decisions[0]);
+  const oracle = await verifyRunTranscript(fresh, { requireEffects: true, parseTickIntervals,
+    createGuest: seed => WebWasmApp.fromModule(entry.module, seed, entry.evidence) });
+  assert.ok(oracle.verified, oracle.error);
+  assert.notEqual(oracle.finalStateHash, exact.finalStateHash);
+  assert.equal(exportRunJson(bundle), text);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+for (const source of ["compatible", "current"]) {
+  test("unavailable original read uses " + source + " only in a fresh private run and replays offline", async () => {
+    const { text, host } = await recorded({ missing: "unavailable" });
+    const calls = [];
+    const reader = tier => ({ id: tier + "/v2", async read(args) {
+      assert.deepEqual(args, ask.args);
+      calls.push(tier);
+      if (tier !== source) return null;
+      return { answer: reply("blue", "2"), binding: digest(encode("verified binding for blue")) };
+    } });
+    const player = historicalPlayer({ ...host, adapter: reader("compatible"), current: reader("current") });
+    assert.equal((await player.exact(text)).status, "exact");
+    assert.deepEqual(calls, []);
+    const run = await player.play(text);
+    const { transcript, decisions: [decision] } = await run.end();
+    assert.deepEqual(calls, source === "current" ? ["compatible", "current"] : ["compatible"]);
+    assert.equal(decision.source, source);
+    assert.deepEqual(run.initial.decisions, [decision]);
+    assert.equal(decision.reason, "unavailable");
+    assert.equal(decision.reader, source + "/v2");
+    assert.equal(decision.binding, digest(encode("verified binding for blue")));
+    if (source === "current") assert.equal(decision.compatible, "unavailable");
+    const { bundle } = reimportRunBundle(transcript);
+    assert.deepEqual(bundle.frames[2].payload.event.value, reply("blue", "2"));
+    assert.deepEqual(bundle.frames[2].payload.provenance, decision);
+    assert.equal((await historicalPlayer(host).exact(transcript)).status, "exact");
+    delete bundle.frames[2].payload.provenance;
+    assert.equal((await player.exact(exportRunJson(bundle))).reason, "missing-provenance");
+    assert.deepEqual(JSON.parse(text).frames[2].payload.event.value, { error: "unavailable" });
+  });
+}
+
+test("missing evidence, an unapproved module or a withheld answer cannot silently fall back", async () => {
+  const { host, text, bundle } = await recorded();
+  const reader = { id: "forbidden/v1", read: () => assert.fail("no fallback") };
+  const player = historicalPlayer({ ...host, adapter: reader, current: reader });
+  assert.equal((await historicalPlayer({ ...host, archive: [host.archive[0]] }).exact(text)).reason, "missing-release");
+  const { header, frames } = bundle;
+  const incomplete = exportRunJson({ header, frames: [...frames.slice(0, 2), { ...frames.at(-1), seq: 3 }] });
+  assert.equal((await player.exact(incomplete)).reason, "missing-answer");
+  await assert.rejects(player.play(incomplete), /missing-answer/);
+  for (const sample of [
+    { missing: "denied" }, { answer: { ...reply("red"), data: "bad" } },
+    { answer: { ...reply("red"), name: name + "s" } },
+    { request: { ...ask, cap: "graph.put" } },
+    { request: { ...ask, args: { name, version: "2" } } },
+  ]) {
+    const f = await recorded(sample);
+    const denied = historicalPlayer({ ...f.host, adapter: reader, current: reader });
+    assert.equal((await denied.exact(f.text)).status, "incomplete");
+    await assert.rejects(denied.play(f.text));
+  }
+});
+
+test("immutable refs cannot be substituted and malformed adapters do not enable live reads", async () => {
+  const { host, text } = await recorded({ request: { ...ask, args: { ref: digest(encode("old")) } },
+    missing: "not_found" });
+  let queries = 0;
+  const current = { id: "current/v1", read() { queries++; } };
+  const bytes = encode("different");
+  const answer = { ref: digest(bytes), encoding: "utf8", data: "different", size: bytes.length };
+  const adapter = { id: "compat/v1", read: () => ({ answer, binding: answer.ref }) };
+  await assert.rejects(historicalPlayer({ ...host, adapter, current }).play(text), /changed-content/);
+  await assert.rejects(historicalPlayer({ ...host, current, allow: () => false }).play(text), /read-denied/);
+  await assert.rejects(historicalPlayer({ ...host, current, adapter: { ...adapter, id: "unversioned" } })
+    .play(text), /unversioned-reader/);
+  assert.equal(queries, 0);
+});
+
+test("local retraction stays private, quarantine blocks execution and revocation during a read stops delivery", async () => {
+  const { host, text } = await recorded();
+  const player = historicalPlayer({ ...host, local: ({ read }) => read ? "local-retracted" : "active" });
+  assert.equal((await player.exact(text)).retracted, true);
+  const run = await player.play(text);
+  const result = await run.end();
+  assert.ok(result.retracted && !result.publishable);
+  const blocked = historicalPlayer({ ...host, local: () => "quarantined" });
+  assert.deepEqual(await blocked.exact(text), { status: "inspection-only", reason: "quarantined", publishable: false });
+  await assert.rejects(blocked.play(text), /quarantined/);
+  const f = await recorded({ missing: "not_found" });
+  let allowed = true;
+  const current = { id: "live/v1", async read() {
+    allowed = false;
+    return { answer: reply("red"), binding: digest(encode("binding")) };
+  } };
+  await assert.rejects(historicalPlayer({ ...f.host, current, allow: () => allowed }).play(f.text), /read-denied/);
+  assert.equal(allowed, false);
+});

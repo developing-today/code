@@ -1,0 +1,283 @@
+// Private, first-party player. Only the host's offline registry supplies
+// precompiled guests. A run, its receipt and graph replies are data only.
+import {
+  RUN_EXPORT_FORMAT, RUN_MAX_BYTES, RunSession, canonicalRunJson, exportRunJson,
+  reimportRunBundle, verifyRunTranscript,
+} from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { digest } from "../graph/pack.mjs";
+import { MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
+
+const encode = text => new TextEncoder().encode(text);
+const clone = data => JSON.parse(canonicalRunJson(data));
+const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const token = value => typeof value === "string" && /^[a-z0-9._-]{1,64}\/v[1-9]\d{0,5}$/.test(value);
+const check = (ok, reason) => {
+  if (!ok) throw Object.assign(new Error(reason), { reason });
+};
+const fields = (obj, keys) => obj && Object.keys(obj).length === keys.length &&
+  keys.every(key => Object.hasOwn(obj, key));
+
+function graphRequest(request) {
+  check(fields(request, ["cap", "args", "id"]) && request.cap === "graph.get" &&
+    validGraphRequest(request.args), "unsupported-effect");
+}
+
+// Only raw content refs and names are supported. Descriptor IDs require
+// separate authenticated evidence and cannot be treated as byte hashes.
+function graphAnswer(args, value) {
+  const keys = ["ref", "encoding", "data", "size"];
+  if (args.name) keys.push("name", "version", "via");
+  check(fields(value, keys) && typeof value.data === "string" && value.data.length <= 65536 &&
+    ["base64", "utf8"].includes(value.encoding) && encode(canonicalRunJson(value)).length <= 64000,
+    "invalid-answer");
+  const bytes = value.encoding === "utf8" ? encode(value.data) :
+    Uint8Array.from(atob(value.data), char => char.charCodeAt(0));
+  check(bytes.length <= MAX_ANSWER && bytes.length === value.size && digest(bytes) === value.ref,
+    "invalid-answer");
+  if (args.ref) check(args.ref === value.ref, "changed-content");
+  else check(value.name === args.name && (value.version === null ||
+    (typeof value.version === "string" && validGraphRequest({ name: args.name, version: value.version }))) &&
+    (args.version === undefined || value.version === args.version) &&
+    [args.version === undefined ? "newest" : "version", "kept"].includes(value.via), "changed-name");
+}
+
+function select(archive, header) {
+  const matches = archive.filter(({ evidence: e }) => e.appId === header.appId &&
+    e.appVersion === header.appVersion && e.buildSha256 === header.buildSha256);
+  check(matches.length === 1, "missing-release");
+  const { evidence: release, module } = matches[0];
+  check(release.abi === "id.roc-web-wasm/v1" && hash(release.buildSha256) &&
+    release.validatorSha256 === release.buildSha256 && hash(release.releaseSha256) &&
+    typeof release.revision === "string" && /^[0-9a-f]{40}$/.test(release.revision) &&
+    module instanceof WebAssembly.Module && WebAssembly.Module.imports(module).length === 0,
+    "invalid-release");
+  return { release, module };
+}
+
+// Index by issue order, not completion order or request ID. A guest may
+// reuse IDs or issue the same read twice and receive different answers.
+function indexReads(frames) {
+  const reads = [], pending = new Map();
+  for (const { kind, payload, seq } of frames) {
+    const mark = payload.effect;
+    if (kind === "checkpoint" && mark?.op === "issue") {
+      graphRequest(mark.request);
+      check(!pending.has(mark.id) && reads.length < 128, "effect-budget");
+      const row = { request: mark.request, issue: seq };
+      pending.set(mark.id, row);
+      reads.push(row);
+    } else if (kind === "host_event") {
+      const row = pending.get(mark?.id);
+      check(row && payload.event?.cap === "result", "missing-issue");
+      pending.delete(mark.id);
+      row.completion = seq;
+      if (mark.op === "resolve") {
+        graphAnswer(row.request.args, payload.event.value);
+        row.answer = payload.event.value;
+      } else {
+        check(mark.op === "reject" && ["not_found", "unavailable"].includes(payload.event.value?.error),
+          "withheld-answer");
+        row.miss = payload.event.value.error;
+      }
+    }
+  }
+  check(!pending.size, "missing-answer");
+  return reads;
+}
+
+function provenance(bundle, release, reads) {
+  if (bundle.header.modeRoot !== "historical") return;
+  const origin = bundle.frames[0].payload.historical;
+  check(origin?.schema === "id.historical-play/v1" && hash(origin.source?.sha256) &&
+    typeof origin.source.runId === "string" && origin.source.runId !== bundle.header.runId &&
+    canonicalRunJson(origin.release) === canonicalRunJson(release), "missing-origin");
+  for (const row of reads) {
+    const frame = bundle.frames[row.completion - 1];
+    const decision = frame.payload.provenance;
+    check(decision?.seq === row.completion && decision.id === row.request.id && decision.at === frame.nowMs &&
+      row.answer && decision.ref === row.answer.ref, "missing-provenance");
+    if (decision.source === "recorded") {
+      check(Number.isSafeInteger(decision.completion) && decision.completion > 1 &&
+        decision.reason === null, "missing-provenance");
+    } else {
+      check(["compatible", "current"].includes(decision.source) && token(decision.reader) &&
+        ["unavailable", "not_found", "new-request"].includes(decision.reason) &&
+        (row.request.args.name ? typeof decision.binding === "string" && validGraphRequest({ ref: decision.binding }) :
+          decision.binding === row.answer.ref), "missing-provenance");
+    }
+    row.decision = decision;
+  }
+}
+
+function guard(local, context, reads) {
+  let retracted = false;
+  for (const read of [null, ...reads]) {
+    const evidence = read?.answer ? { ...read, answer: { ...read.answer } } : read;
+    if (evidence?.answer) delete evidence.answer.data;
+    const verdict = local(clone({ ...context, read: evidence }));
+    check(verdict !== "quarantined", "quarantined");
+    check(verdict === "active" || verdict === "local-retracted", "withheld");
+    retracted ||= verdict === "local-retracted";
+  }
+  return retracted;
+}
+
+const replay = (bundle, module) => verifyRunTranscript(bundle, {
+  createGuest: seed => WebWasmApp.fromModule(module, seed, bundle.header),
+  expectedBuildSha256: bundle.header.buildSha256, requireEffects: true,
+  parseTickIntervals, yieldAsync: false, maxCpuMs: 5000,
+});
+
+// local is a synchronous, fail-closed check of held evidence, including
+// eligibility, local safety and the original name-to-content association.
+// Only the new session can reach an adapter or a current graph reader.
+export function historicalPlayer({ archive, local, allow, adapter, current }) {
+  const inventory = archive.map(({ evidence, module }) => ({ evidence: clone(evidence), module }));
+  async function inspect(text) {
+    check(typeof text === "string" && text.length <= RUN_MAX_BYTES &&
+      encode(text).length <= RUN_MAX_BYTES, "size-limit");
+    const { bundle, sha256, format } = reimportRunBundle(text);
+    check(format === RUN_EXPORT_FORMAT && bundle.frames.at(-1)?.kind === "end", "incomplete-run");
+    const { release, module } = select(inventory, bundle.header);
+    const context = { release, source: { runId: bundle.header.runId, sha256 } };
+    const reads = indexReads(bundle.frames);
+    provenance(bundle, release, reads);
+    const safety = () => guard(local, context, reads);
+    safety();
+    const proof = await replay(bundle, module);
+    check(proof.verified && proof.ended, proof.status);
+    return { header: bundle.header, context, reads, safety, module,
+      status: { status: "exact", finalStateHash: proof.finalStateHash, retracted: safety(), publishable: false } };
+  }
+
+  async function exact(text) {
+    try {
+      return (await inspect(text)).status;
+    } catch (error) {
+      const reason = error.reason ?? "invalid-transcript";
+      return { status: reason === "quarantined" ? "inspection-only" : "incomplete", reason, publishable: false };
+    }
+  }
+
+  async function play(text, seed = 0n) {
+    const { header, context, reads, safety, module, status } = await inspect(text);
+    safety();
+    const { appId, appVersion, buildSha256, settings } = header;
+    check(typeof seed === "bigint" && seed === BigInt.asUintN(64, seed), "invalid-seed");
+    const guest = await WebWasmApp.fromModule(module, seed, header);
+    const run = new RunSession({ appId, appVersion, buildSha256, settings, seed, guest,
+      modeRoot: "historical", consent: { privateArchive: false, publicGraph: false, replicate: false } });
+    check(run.runId !== header.runId, "duplicate-run");
+    const remaining = reads.slice(), used = [], decisions = [];
+    let retracted = status.retracted, busy = false, closed = false;
+    function eligible() {
+      const held = safety(), selected = guard(local, context, used);
+      retracted = held || selected || retracted;
+      check(!run.truncated, "run-budget");
+    }
+    function authorize(request, source) {
+      eligible();
+      check((!retracted || source === "recorded") &&
+        allow?.(clone({ ...context, runId: run.runId, request, source })) === true, "read-denied");
+    }
+
+    async function answer(request) {
+      const key = canonicalRunJson(request.args);
+      const i = remaining.findIndex(row => canonicalRunJson(row.request.args) === key);
+      const [row] = i < 0 ? [] : remaining.splice(i, 1);
+      if (row?.answer) {
+        authorize(request, "recorded");
+        return { answer: row.answer, decision: { source: "recorded", completion: row.completion, reason: null } };
+      }
+      const reason = row?.miss ?? "new-request";
+      for (const [source, reader] of [["compatible", adapter], ["current", current]]) {
+        if (!reader) continue;
+        const id = reader.id;
+        check(token(id), "unversioned-reader");
+        authorize(request, source);
+        const result = await reader.read(clone(request.args));
+        authorize(request, source);
+        if (result === null && source === "compatible") continue;
+        check(result, "missing-answer");
+        check(fields(result, ["answer", "binding"]), "invalid-answer");
+        const { answer, binding } = clone(result);
+        graphAnswer(request.args, answer);
+        check(request.args.name ? typeof binding === "string" && validGraphRequest({ ref: binding }) :
+          binding === answer.ref, "missing-binding");
+        check(source !== "current" || answer.via !== "kept", "stale-answer");
+        return { answer, decision: { source, reader: id, binding, reason,
+          ...(source === "current" ? { compatible: adapter ? "unavailable" : "not-configured" } : {}) } };
+      }
+      throw Object.assign(Error("missing-answer"), { reason: "missing-answer" });
+    }
+
+    async function settle() {
+      for (;;) {
+        const calls = run.issueEffects(request => { graphRequest(request); return true; });
+        if (!calls.length) return;
+        check(used.length + calls.length <= 128, "effect-budget");
+        for (const call of calls) {
+          const { request } = call;
+          const { answer: value, decision } = await answer(request);
+          used.push({ request, answer: value, decision });
+          authorize(request, decision.source);
+          const frame = call.resolve(value);
+          check(frame, "run-budget");
+          decisions.push({ seq: frame.seq, id: request.id, ref: value.ref, at: frame.nowMs, ...decision });
+        }
+      }
+    }
+
+    async function step(update) {
+      check(!busy && !closed, "inactive");
+      busy = true;
+      try {
+        eligible();
+        update();
+        await settle();
+        eligible();
+        const viewText = guest.view();
+        check(viewText.length <= 262144, "view-budget");
+        return { viewText, decisions: clone(decisions), retracted, publishable: false };
+      } catch (error) {
+        closed = true;
+        throw error;
+      } finally {
+        busy = false;
+      }
+    }
+
+    const initial = await step(() => run.start({ payload: { historical: {
+      schema: "id.historical-play/v1", ...context, retracted,
+    } } }));
+    return Object.freeze({
+      initial,
+      input: text => step(() => {
+        check(typeof text === "string" && text.length <= 65536, "invalid-input");
+        run.input(text);
+      }),
+      tick: interval => step(() => {
+        check(parseTickIntervals(guest.wants()).slice(0, 8).includes(interval), "invalid-tick");
+        run.tick({ interval });
+      }),
+      async end() {
+        check(!busy && !closed, "inactive");
+        closed = true;
+        eligible();
+        run.end();
+        eligible();
+        // Annotate the new export only. Native issue and result payloads
+        // stay intact and verification consumes the original effect order.
+        const bundle = run.exportBundle();
+        for (const item of decisions) bundle.frames[item.seq - 1].payload.provenance = item;
+        const transcript = exportRunJson(bundle);
+        const proof = await exact(transcript);
+        check(proof.status === "exact", proof.reason);
+        eligible();
+        return { transcript, decisions: clone(decisions), retracted, publishable: false };
+      },
+    });
+  }
+  return Object.freeze({ exact, play });
+}

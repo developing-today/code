@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
+import { RunSession, canonicalRunJson, exportRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { historicalPlayer } from "../src/historical-play.mjs";
 import { loadBootPack, publishBootPack, serveBootPack } from "../graph/boot.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
 import { demoMeterScope } from "../player/isolation/release-demo.mjs";
@@ -79,4 +82,33 @@ test("Checklist starts from cold, partially held, warm and host-supplied objects
   assert.equal(receipts[0].bootPackBytes, published.bundle.bytes.length);
   assert.ok(receipts[2].bootPackBytes < receipts[0].bootPackBytes);
   for (const row of receipts) t.diagnostic(JSON.stringify(row));
+
+  // The retained first-party bytes came through the signed boot pack.
+  // Neither replay nor the new local run has a route back to this server.
+  const held = store.get(wasm.file.hash);
+  const { buildSha256, abi } = JSON.parse(record);
+  assert.equal(sha256HexSync(held), buildSha256);
+  const evidence = { appId: "checklist", appVersion: "1", abi, buildSha256,
+    revision: "1".repeat(40), validatorSha256: buildSha256,
+    releaseSha256: sha256HexSync(canonicalRunJson(published.plan)) };
+  const module = await WebAssembly.compile(held);
+  const guest = await WebWasmApp.fromModule(module, 13n, evidence);
+  const old = new RunSession({ ...evidence, guest, seed: 13n });
+  old.start();
+  old.input("add m1 Milk");
+  old.end();
+  const original = exportRunJson(old.exportBundle());
+  const player = historicalPlayer({ archive: [{ evidence, module }],
+    local: ({ release }) => release.releaseSha256 === evidence.releaseSha256 && "active" });
+  const proof = await player.exact(original);
+  assert.equal(proof.status, "exact", proof.reason);
+  const fresh = await player.play(original, 13n);
+  await fresh.input("add m1 Milk");
+  await fresh.input("check m1");
+  const result = await fresh.end();
+  const checked = await player.exact(result.transcript);
+  assert.equal(checked.status, "exact");
+  assert.notEqual(proof.finalStateHash, checked.finalStateHash);
+  assert.equal(requests.length, 2);
+  t.diagnostic(JSON.stringify({ buildSha256, historical: checked.status, newRequests: 0 }));
 });
