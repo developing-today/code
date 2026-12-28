@@ -65,7 +65,7 @@ Declared in `app.toml` (`id = "connect-four"`, `name = "Connect Four"`, `version
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/connect-four"` (`wasm_bundle = "web/connect-four-web.wasm"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:988` (`103` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `110` total)
+- **Surface, capabilities & tests:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:987-988` (`103` inline `expect` tests; plus `7` inline `expect` tests in `stdio/main.roc`, `110` total)
 
 From the repository root, through Fleet:
 
@@ -117,6 +117,7 @@ id world join HOST_NODE --capability TOKEN       # then: /input 33  (drops in co
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Wants & capability parity**: `game/Game.roc:987-988` returns `wants = |_model| "{}"`
   (zero runtime host subscriptions or capability requests per
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
   matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
-  `game/Game.roc:72`, 103 inline `expect` checks).
+  `game/Game.roc:72-82`, 103 inline `expect` checks).
