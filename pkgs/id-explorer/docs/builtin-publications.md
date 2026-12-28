@@ -394,3 +394,20 @@ directory) and `ID_LISTING_CATALOG_SHA256` (the independent catalog
 digest). Use the matching entry sources. The test checks the file hash
 of each selected module and exercises only the private fixture authority.
 A staged pass cannot prove an independent rebuild or public promotion.
+
+### Measure paired demo openings
+
+In the private Fleet exercise, set `ID_DEMO_PROFILE=1` alongside
+`ID_GAME_DEMOS` or `ID_LISTING_DEMOS` to profile the selected guests.
+For example, run `ID_DEMO_PROFILE=1 ID_GAME_DEMOS=reversi node --test test/builtin-game-demos.test.mjs`.
+Selected form demos already include these measurements.
+
+Each guest contributes one empty-cache and one warm-cache opening of
+the same signed release. The report rejects missing or duplicate samples
+and checks the build, variant and offline demo on both openings. It
+reports separate cold and warm distributions for transfer, boot,
+worker startup, first view, run, reload and replay. Each metric has its
+own sample count. A warm fetch has no timing sample. A null percentile
+means there are too few observations. These fixture measurements cover
+the verified boot payload and offline demo only. They collect no live
+traffic and do not measure browser frame rate.
