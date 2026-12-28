@@ -120,8 +120,10 @@ proptest! {
                 let Ok(core) = core else { return };
                 let handle = WorldHandle::spawn(core);
 
+                // DELEGATE is required for the attenuate below under the
+                // current WorldScopes::attenuate contract.
                 let parent = handle
-                    .issue(parent_name, WorldScopes::JOIN.union(WorldScopes::CHAT))
+                    .issue(parent_name, WorldScopes::JOIN.union(WorldScopes::CHAT).union(WorldScopes::DELEGATE))
                     .await;
                 assert!(parent.is_ok());
                 let Ok((parent_p, parent_tok)) = parent else { return };
