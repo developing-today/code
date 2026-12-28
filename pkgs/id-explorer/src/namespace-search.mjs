@@ -1,6 +1,7 @@
 // Private #32463 bridge. Only the host can supply the discovery index,
 // object evidence, reader, policy, weights and social graph projections.
 import { descriptor, digest } from "../graph/pack.mjs";
+import { verifiedTree } from "./closure-tree.mjs";
 import { splitName } from "./graph-names.mjs";
 import { actionId, chainId, decode, recordId, verifyActor } from "./namespace-delegates.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
@@ -112,8 +113,10 @@ function closure(trust, base, reader, ceiling, now) {
       if (descriptor(file) !== id) return null;
     } catch { return null; }
     if (file.kind === "file") {
-      if (!(bytes instanceof Uint8Array) || bytes.length !== file.size ||
-        (total += bytes.length) > 64 * 1024 * 1024 || digest(bytes) !== file.hash) return null;
+      if ((total += file.size) > 64 * 1024 * 1024) return null;
+      if (proof.streamed !== undefined) {
+        if (bytes !== undefined || !verifiedTree(proof.streamed, id)) return null;
+      } else if (!(bytes instanceof Uint8Array) || bytes.length !== file.size || digest(bytes) !== file.hash) return null;
     }
     if (id === base.target) {
       if (!printable(proof.kind, 128) || (proof.signature !== null && !printable(proof.signature, 1024))) return null;
