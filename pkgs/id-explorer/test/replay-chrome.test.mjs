@@ -44,7 +44,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
     mkdirSync(join(tryRoot, "platforms"), { recursive: true });
-    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
       cpSync(join("platforms", file), join(tryRoot, "platforms", file));
     }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
@@ -403,7 +403,7 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
     mkdirSync(join(tryRoot, "platforms"), { recursive: true });
-    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
       cpSync(join("platforms", file), join(tryRoot, "platforms", file));
     }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {

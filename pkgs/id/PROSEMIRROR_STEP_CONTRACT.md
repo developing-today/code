@@ -340,14 +340,14 @@ bun run test src/collab-graph.test.ts src/prosemirror-step-corpus.test.ts src/co
 
 A full integration run must additionally verify these outcomes.
 
-| Path | Required observation |
-| --- | --- |
-| Web create and CLI lookup | `id cat` by descriptor and by bound name returns the same authorized checkpoint. A rebind preserves the old pin. |
-| Two steps in one batch | One author operation, one session position, PM version +2. The cold fold matches the saved PM bytes and hash. |
-| Valid prefix then invalid position | Rejection at index 1 leaves the prior PM bytes, version, op log and changelog intact. |
-| Concurrent writers | Catch-up follows the host sequence. Reordering, a bad signer or altered body fails at the affected batch. Preserve competing heads through range sync. |
-| Session close and retry | Exactly one host-signed entry, correct batch range or null, and no cursor graph objects. |
-| Replay labels | Live is captured-only. Complete verified closed history is class 1. Name the missing range for class 2 when state survives elsewhere. Lost state is class 3. Withheld evidence and invalid signatures are separate from lost state. |
+| Path                               | Required observation                                                                                                                                                                                                                |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web create and CLI lookup          | `id cat` by descriptor and by bound name returns the same authorized checkpoint. A rebind preserves the old pin.                                                                                                                    |
+| Two steps in one batch             | One author operation, one session position, PM version +2. The cold fold matches the saved PM bytes and hash.                                                                                                                       |
+| Valid prefix then invalid position | Rejection at index 1 leaves the prior PM bytes, version, op log and changelog intact.                                                                                                                                               |
+| Concurrent writers                 | Catch-up follows the host sequence. Reordering, a bad signer or altered body fails at the affected batch. Preserve competing heads through range sync.                                                                              |
+| Session close and retry            | Exactly one host-signed entry, correct batch range or null, and no cursor graph objects.                                                                                                                                            |
+| Replay labels                      | Live is captured-only. Complete verified closed history is class 1. Name the missing range for class 2 when state survives elsewhere. Lost state is class 3. Withheld evidence and invalid signatures are separate from lost state. |
 
 ### Fleet proof for the private host
 
@@ -428,3 +428,27 @@ offline editor. The driver rejects changed bytes and author mismatches and
 compares the reopened database to the final editor state. A run without the
 peer helper covers WebSocket only. A run without the authority helper uses
 an in-memory replica. These are private loopback checks with fixture keys.
+
+### Private graph editor admission (#32507)
+
+The trusted shell hands the ID app an existing snapshot, its opening
+record, a revocable local replica and a function that mints a fresh
+connection for each join. A graph document cannot select a transport.
+The replica authenticates the signed directory hint and returns a target
+plus a pair of single-use endpoints. Control carries the range cursor,
+signed evidence and reservations. Only the existing binary step protocol
+and heartbeat use the data socket. Losing either closes the pair.
+
+Keep the editor private until admission and catch-up succeed. A dropped
+connection preserves the same editor and unconfirmed edits for explicit
+rejoin. Revoking the launch destroys the view. Never route the private
+contents through ordinary file saves, tag lookup or draft recovery.
+
+For the private app acceptance run the same web build, Chromium install
+and native authority build as above. With the authority and editor paths
+set, run `node web/scripts/collab-graph-app.mjs` from `pkgs/id`. This
+requires the native authority in socket mode. The test loads the built
+application in two Chromium processes and types into both editors. Both
+WS and iroh must reject stale admission, replay positions 2 and 3 and a
+lost acknowledgement at 5, resolve concurrent edits signed against the same version, then match both replica logs and the reopened
+host through version 8. Withdrawing the grant must remove each view.

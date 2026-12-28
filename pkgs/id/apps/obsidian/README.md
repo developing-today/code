@@ -51,6 +51,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
 ```
 
 `core/App.roc` includes 19 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, a button-only JSON win, seed-rotated answer positions across restarts, hint cost including carry-over into a retry, `next` harder/retry, grade-band reachability, mid-run snapshot round-trip, forged-snapshot rejection, legacy snapshot restore, idle snapshot/records identity, case-insensitive commands, explanatory rejection of invalid input, and world/JSON command routing).
+
 ## Host ABI & Platform Contracts
 
 - **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)

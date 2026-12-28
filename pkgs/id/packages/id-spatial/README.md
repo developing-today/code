@@ -209,13 +209,12 @@ Run with the repository-pinned Roc compiler on Fleet:
 roc test pkgs/id/packages/id-spatial/tests/package.roc
 ```
 
-- `package.roc` exports four zero-dependency modules: `GridLine`, `Visibility`, `FieldOfView`, and `Fog`.
-- Two additional modules are present on disk in the package root but are not yet exported by `package.roc`:
-  - `ChunkCoord.roc` (15 `expect` assertions) — 2D integer tile-to-chunk coordinate mapping (`Chunk`, `Local`, `Tile`; `floor_div`, `floor_mod`, `tile_to_chunk`, `tile_to_local`, `chunk_origin`, `local_index`).
-  - `RectBounds.roc` (10 `expect` assertions) — 2D integer AABB helpers (`Rect`; `make`, `right`, `bottom`, `area`, `is_empty`, `contains_point`, `intersects`, `intersection`, `inset`).
-- `tests/package.roc` currently exports five consumer test modules (`Consumer`, `VisibilityConsumer`, `FieldConsumer`, `FogConsumer`, `VisibilityBlockerConsumer`; 72 `expect` assertions total).
-- Four additional test modules are present under `tests/` but are not yet wired into `tests/package.roc`, so `roc test` does not execute them until wired:
-  - `tests/ChunkGrid0629z.roc` (5 `expect` assertions; imports `spatial.ChunkCoord` and `spatial.GridLine`, requiring `ChunkCoord` to be exported).
-  - `tests/RectBounds0014z.roc` (4 `expect` assertions; imports `spatial.RectBounds`, requiring `RectBounds` to be exported).
-  - `tests/SpatialGeometry2009z.roc` (3 `expect` assertions; imports `spatial.Fog` and `spatial.GridLine`).
-  - `tests/VisibilityHit0400z.roc` (4 `expect` assertions; imports `spatial.GridLine` and `spatial.Visibility`).
+The package exports `GridLine`, `Visibility`, `FieldOfView`, `Fog`,
+`ChunkCoord` and `RectBounds`.
+
+- `ChunkCoord.roc` (15 `expect` assertions) — 2D integer tile-to-chunk coordinate mapping (`Chunk`, `Local`, `Tile`; `floor_div`, `floor_mod`, `tile_to_chunk`, `tile_to_local`, `chunk_origin`, `local_index`).
+- `RectBounds.roc` (10 `expect` assertions) — 2D integer AABB helpers (`Rect`; `make`, `right`, `bottom`, `area`, `is_empty`, `contains_point`, `intersects`, `intersection`, `inset`).
+
+The consumer package includes `ChunkGrid0629z` and `RectBounds0014z`.
+`SpatialGeometry2009z` and `VisibilityHit0400z` cover fog geometry,
+visibility prefixes, blockers and corner occlusion.

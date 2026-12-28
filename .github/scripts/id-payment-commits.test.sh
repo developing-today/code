@@ -13,7 +13,12 @@ trap 'rm -rf "$tmp"' EXIT
 export GITHUB_EVENT_PATH="$tmp/event" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main
 export GITHUB_SHA=dddddddddddddddddddddddddddddddddddddddd
 other=ffffffffffffffffffffffffffffffffffffffff
-check() { bash "$here/id-payment-commits.sh"; }
+check() {
+  local out
+  out=$(bash "$here/id-payment-commits.sh") || return 1
+  sed -n 's/^matrix=//p' <<<"$out" >"$tmp/plan"
+  grep '^revisions=' <<<"$out"
+}
 reject() { if "$@" >/dev/null 2>&1; then
   echo "Expected rejection"
   exit 1
@@ -51,6 +56,38 @@ expected=$(jq -c '[.commits[].id]' "$GITHUB_EVENT_PATH")
 # Push payloads without file lists and duplicate IDs must still work.
 printf '{"commits":[{"id":"%s"},{"id":"%s"},{"id":"%s"}]}' "$other" "$GITHUB_SHA" "$other" >"$GITHUB_EVENT_PATH"
 [[ $(check) == "revisions=[\"$other\",\"$GITHUB_SHA\"]" ]]
+# #32972. The oracle is the ordered SHA list from the push. Flatten
+# exactly the slots the workflow runs, including partial final groups.
+for n in 1 2 8 9 255 256 257 2048; do
+  jq -nc --argjson n "$n" --arg tip "$GITHUB_SHA" '
+    {size:$n, commits: ([range(1;$n)|{id:(("0"*40 + tostring)[-40:])}] + [{id:$tip}])}
+  ' >"$GITHUB_EVENT_PATH"
+  rows=$(check)
+  want=$(jq -c '[.commits[].id]' "$GITHUB_EVENT_PATH")
+  [[ $rows == "revisions=$want" ]]
+  jq -e --argjson n "$n" --slurpfile source "$GITHUB_EVENT_PATH" '
+    (.include|length) == ($n/8|ceil) and (.include|length) <= 256 and
+    ([.include[].label]|unique|length) == (.include|length) and
+    all(.include[]; length >= 2 and length <= 9) and
+    [.include[] | . as $row | range(0;8) | $row["slot"+tostring] // empty] ==
+      [$source[0].commits[].id]
+  ' "$tmp/plan" >/dev/null
+  echo "Payment inventory $n in $(jq '.include|length' "$tmp/plan") groups" >&2
+done
+cp "$GITHUB_EVENT_PATH" "$tmp/large"
+for change in '.size=2049' '.commits[257].id="bad"' '.commits[-1].id=("b"*40)' \
+  '.size=2049 | .commits += [.commits[0]]' 'del(.commits)'; do
+  jq "$change" "$tmp/large" >"$GITHUB_EVENT_PATH"
+  reject check
+done
+# Every slot must run independently of failed siblings. Job names and
+# step names are also part of the assessment lookup contract.
+for i in {0..7}; do
+  grep -Fq "      - name: simulate (\${{ matrix.slot$i }})" "$workflow"
+  grep -Fq "        if: \${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot$i != '' }}" "$workflow"
+  grep -Fq "          revision: \${{ matrix.slot$i }}" "$workflow"
+done
+[[ $(grep -Fc '        uses: ./.github/actions/id-payment-revision' "$workflow") == 8 ]]
 # A path list in a push event is insufficient to exclude intermediate
 # revisions. Test against the shape of GitHub's exact-commit response.
 export GH_TOKEN=fixture GITHUB_REPOSITORY=example/code
@@ -86,6 +123,7 @@ for item in \
   '{filename:"pkgs/id-explorer/player/isolation/purchase-view.mjs",previous_filename:"README.md",status:"renamed"}' \
   '{filename:"README.md",status:"renamed"}' \
   '{filename:"README.md",status:"other"}' \
+  '{filename:".github/actions/id-payment-revision/action.yml",status:"modified"}' \
   '{filename:".github/scripts/id-payment-scope.py",status:"modified"}' \
   '{filename:"pkgs/id-explorer/test/payment-fuzz/a.mjs",status:"modified"}' \
   '{filename:"pkgs/id-explorer/test/payments-abc.mjs",status:"modified"}'; do

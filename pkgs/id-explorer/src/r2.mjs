@@ -70,6 +70,7 @@ export function reserve(catalog, actor, command, now = Date.now()) {
   check(usage.mine < 4 && usage.pending < 32, "Too many simultaneous uploads.", 429);
   check(usage.owned + size <= 128 * MiB && usage.total + size <= 2048 * MiB,
     "Package storage quota reached.", 409);
+  catalog.reservePublication(namespace, name, size, now);
   const upload = crypto.randomUUID();
   catalog.rows(`INSERT INTO package_objects(token, actor, namespace, name, size, phase, expires, metadata)
     VALUES (?, ?, ?, ?, ?, 'ready', ?, ?)`,

@@ -31,10 +31,8 @@ fn arb_relay() -> impl Strategy<Value = Option<String>> {
 
 fn arb_subject() -> impl Strategy<Value = Subject> {
     prop_oneof![
-        (any::<[u8; 32]>(), arb_relay()).prop_map(|(node_id, relay)| Subject::Endpoint {
-            node_id,
-            relay,
-        }),
+        (any::<[u8; 32]>(), arb_relay())
+            .prop_map(|(node_id, relay)| Subject::Endpoint { node_id, relay }),
         any::<[u8; 32]>().prop_map(|content_hash| Subject::Program { content_hash }),
     ]
 }

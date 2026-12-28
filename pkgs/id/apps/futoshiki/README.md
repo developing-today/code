@@ -16,19 +16,19 @@ A refused command changes nothing at all — not even the step counter — and s
 
 ## Commands
 
-| Command                      | Effect                                                  |
-| ---------------------------- | ------------------------------------------------------- |
-| `set <row> <col> <digit>`    | Put a digit in a cell; `s`/`place`/`put` also work, as does `set r<row>c<col> <digit>` |
-| `clear <row> <col>`          | Empty a cell (`erase`/`remove` also work)               |
-| `pencil <row> <col> <digit>` | Turn a pencil mark on or off; `p`/`mark`/`note` also work |
-| `hint`                       | Fill the first cell, row by row, that is empty or wrong; max 3, 150 points each, undo does not refund |
-| `undo`                       | Take back the last set, clear or hint (counts as a move) |
-| `next`                       | Only once solved: bank the score, level up, deal the next puzzle with a tighter move budget, hints/restarts reset |
-| `check`                      | List the cells in conflict, or count the empty ones     |
+| Command                      | Effect                                                                                                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `set <row> <col> <digit>`    | Put a digit in a cell; `s`/`place`/`put` also work, as does `set r<row>c<col> <digit>`                                                                                         |
+| `clear <row> <col>`          | Empty a cell (`erase`/`remove` also work)                                                                                                                                      |
+| `pencil <row> <col> <digit>` | Turn a pencil mark on or off; `p`/`mark`/`note` also work                                                                                                                      |
+| `hint`                       | Fill the first cell, row by row, that is empty or wrong; max 3, 150 points each, undo does not refund                                                                          |
+| `undo`                       | Take back the last set, clear or hint (counts as a move)                                                                                                                       |
+| `next`                       | Only once solved: bank the score, level up, deal the next puzzle with a tighter move budget, hints/restarts reset                                                              |
+| `check`                      | List the cells in conflict, or count the empty ones                                                                                                                            |
 | `new [seed]`                 | Abandon this puzzle for seed 1 to 1000000 (or the next seed): banked total kept, level eases by 1, restart penalty carried; the current seed is a restart; refused once solved |
-| `restart`                    | Same seed/banked score again; hints kept, -200; after a loss the level eases by 1; refused once solved |
-| `giveup`                     | Lose the puzzle now (grade F)                           |
-| `help`, `quit`               | Show the commands, or end the session                   |
+| `restart`                    | Same seed/banked score again; hints kept, -200; after a loss the level eases by 1; refused once solved                                                                         |
+| `giveup`                     | Lose the puzzle now (grade F)                                                                                                                                                  |
+| `help`, `quit`               | Show the commands, or end the session                                                                                                                                          |
 
 Commands are case-insensitive, and extra arguments are refused with a usage error instead of being ignored. The view carries GOAL, DANGER (moves/hints left) and SCORE (score/total/grade/level) lines, plus a state-aware `Buttons:` row listing exactly the live no-argument commands, spelled as typed — e.g. `Buttons: [hint] [check] [giveup] [restart] [help] [quit]` while playing, `[check] [next] [help] [quit]` once solved, `[check] [restart] [new] [help] [quit]` once lost; `hint` drops off when spent and `undo` appears only with history. The same list drives the default-controls deck, and labels work typed verbatim (e.g. `[hint]`); parameterised commands (`set`/`clear`/`pencil`, `new <seed>`) stay typed.
 Rows and columns are numbered 1 to 5 from the top left.
@@ -59,7 +59,7 @@ The layout follows the other games here: the game lives in `core/App.roc`; `prog
 
 - **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `name = "Futoshiki"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/futoshiki"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/futoshiki-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:290`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:289-290` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 - **Entrypoints & tests:** `program/main.roc`, `web/main.roc` (`App.program`), `stdio/main.roc` (`App.stdio_program`), and `core/App.roc` (22 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)
 
 ## Scheduled CI & Fleet Registry
@@ -68,3 +68,12 @@ Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet 
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).
+
+## Host ABI & Platform Contract
+
+`futoshiki` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/futoshiki` (`wasm_bundle = "web/futoshiki-web.wasm"`).
+
+- **`roc-world` host (`program/main.roc` -> `App.program`):** targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`core/App.roc:289-290`):** returns `"{}"` (no host subscriptions or capability requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml`.

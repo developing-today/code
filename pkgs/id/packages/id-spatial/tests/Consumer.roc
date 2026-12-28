@@ -4,6 +4,8 @@
 # Verified zero drift against `pkgs/id/examples/roc-world/ABI.md`,
 # `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 
+import spatial.ChunkCoord
+import spatial.RectBounds
 import spatial.GridLine
 
 Consumer := {}.{}
@@ -132,3 +134,8 @@ expect {
         _ => Bool.False
     }
 }
+
+# A negative tile belongs to the preceding chunk. The next chunk starts at zero.
+expect ChunkCoord.tile_to_chunk(-1, -9, 8) == Ok({ cx: -1, cy: -2 })
+expect RectBounds.contains_point(RectBounds.make(-8, -16, 8, 8), -1, -9)
+    and !RectBounds.contains_point(RectBounds.make(-8, -16, 8, 8), 0, -9)

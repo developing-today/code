@@ -19,7 +19,7 @@ async function stagePlayer() {
   await cp("player", player, { recursive: true });
   await cp("community", join(stage, "try/community"), { recursive: true });
   await mkdir(join(stage, "try/platforms"), { recursive: true });
-  for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+  for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
     await cp(join("platforms", file), join(stage, "try/platforms", file));
   }
   await cp("platforms/notices", join(stage, "try/platforms/notices"), { recursive: true });

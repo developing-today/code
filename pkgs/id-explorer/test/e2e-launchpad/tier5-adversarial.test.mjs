@@ -2708,7 +2708,15 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
       await page.fill("#search", "");
       await page.selectOption("#list-topic", "finance");
       await page.click(".store-filters summary");
-      await page.waitForFunction(() => !document.querySelector(".store-filters")?.open, undefined, { timeout: 5_000 });
+      await page.waitForFunction(
+        () => {
+          const details = document.querySelector(".store-filters");
+          const summary = (document.querySelector(".store-filters summary")?.textContent || "").trim();
+          return Boolean(details && !details.open && summary !== "Done");
+        },
+        undefined,
+        { timeout: 5_000 },
+      );
 
       const filterPillState = await page.evaluate(() => {
         const summary = (document.querySelector(".store-filters summary")?.textContent || "").trim();

@@ -2,7 +2,7 @@
 
 **GOAL:** fly the copter (`H`) 240 columns out of a cave that narrows the further you go, then take **Next cave** to bank the win. **DANGER:** touching the ceiling or floor (`#`) ends the flight (`*`), as does spending all 600 inputs. Hold the Thrust button in the browser to climb and release it to fall; for keyboard or terminal play, Thrust (X/W/Up/Space) toggles the engine. While the engine runs the copter climbs a little faster every beat; while it is off it falls a little faster, up to three quarter rows a beat either way. The view always shows `GOAL:`, a live `DANGER:` line (rows to rock above/below, when the gap next closes, beat speed), your grade, and a `NOTICE:` line.
 
-The gap between ceiling and floor starts at 8 rows and closes by one every 50 columns, down to 5 rows on Easy, 4 on Normal and 3 on Hard. Level (V) before launch picks Easy/Normal/Hard. The ceiling drifts up or down by at most one row every second column, from a stream seeded by the run, so the cave is a pure function of the seed, the level, the streak and the distance, and the same inputs always replay the same flight. The first Thrust starts the beat, one column every 250 ms on cave 1; in the terminal, `Tick` (or `tick`/`.`) steps one beat.
+The gap between ceiling and floor starts at 8 rows and closes by one every 40 columns, down to 5 rows on Easy (column 120), 4 on Normal (column 160) and 3 on Hard (column 200), all before the 240-column finish; each banked cave also shifts that schedule 25 columns earlier. Level (V) before launch picks Easy/Normal/Hard. The ceiling drifts up or down by at most one row every second column, from a stream seeded by the run, so the cave is a pure function of the seed, the level, the streak and the distance, and the same inputs always replay the same flight. The first Thrust starts the beat, one column every 250 ms on cave 1; in the terminal, `Tick` (or `tick`/`.`) steps one beat.
 
 ## Buttons, refusals, hint
 
@@ -22,7 +22,7 @@ Score is 10 points per column plus 500 for getting out, scaled by level (Easy 3/
 
 | Command | Action                                                                                                 |
 | ------- | ------------------------------------------------------------------------------------------------------ |
-| `retry` | Archive the current flight into the overlay timeline and restart the same seed, difficulty and streak |
+| `retry` | Archive the current flight into the overlay timeline and restart the same seed, difficulty and streak  |
 | `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
 | `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan`                                 |
 
@@ -37,11 +37,11 @@ Snapshots are additive: legacy snapshots restore exactly as before (streak/hints
 
 - **Manifest:** `pkgs/id/apps/cave-copter/app.toml` (`id = "cave-copter"`, `name = "Cave Copter"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cave-copter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cave-copter-web.wasm"`)
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]` (`game/Game.roc:395-396` `wants` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, beat_ms(m))` for a 250–150 ms beat while active and unpaused, and `records` emits `graph_records` produced by `Graph.plan`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (29 `expect` checks via `roc test pkgs/id/apps/cave-copter/game/main.roc`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]` (`game/Game.roc:396-397` `wants` calls `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, beat_ms(m))` for a 250–150 ms beat while active and unpaused, and `records` emits `graph_records` produced by `Graph.plan`)
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (31 `expect` checks via `roc test pkgs/id/apps/cave-copter/game/main.roc`)
 
 ## Host ABI & Platform Contracts
 
-- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) wraps `Game.program` for `roc-stdio`.
-- **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `game/Game.roc:395-396` subscribes to `time.tick` via `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, beat_ms(m))` while active and unpaused (and `records` emits `graph_records` via `Graph.plan`), matching `purity = "impure"` and `permissions = ["time.tick", "graph", "graph.read"]` in `app.toml`.
+- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`line 12`: `program = Inspect.stdio(Game.program)`) wraps `Game.program` for `roc-stdio` ([`README.md`](../../examples/roc-stdio/README.md)).
+- **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `game/Game.roc:396-397` subscribes to `time.tick` via `RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, beat_ms(m))` while active and unpaused (and `records` emits `graph_records` via `Graph.plan`), matching `purity = "impure"` and `permissions = ["time.tick", "graph", "graph.read"]` in `app.toml`.
 - **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument wrappers (exiting with status `2` on unexpected arguments) that delegate to [`pkgs/id/scripts/build-midway.sh`](../../scripts/build-midway.sh).

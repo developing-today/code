@@ -106,7 +106,10 @@ impl GraphDocument {
     /// Stop at the same serialization point as accept, subscription and save.
     /// Wake blocked readers and retain all acknowledged operations on disk.
     pub fn end_session(&self, reason: EndReason) -> Result<()> {
-        let _state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(ended) = self.end_reason() {
             ensure!(ended == reason, "session already ended");
         } else {
@@ -115,9 +118,47 @@ impl GraphDocument {
         Ok(())
     }
 
+    /// Seal a stopped session at its frozen operation cursor. Recovery may
+    /// add earlier participants from independent admission evidence but may
+    /// never silently omit an editor seen by this host. The trusted callback
+    /// reauthorizes the pinned host and complete historical roster, including
+    /// disconnected observers, under the store's write lock.
+    pub fn record_session_close(
+        &self,
+        signer: &ed25519_dalek::SigningKey,
+        close: id_store::collab_graph::SessionClose<'_>,
+        authorize: impl FnOnce(&id_store::collab_graph::Session, &str, &[[u8; 32]]) -> bool,
+    ) -> Result<id_store::collab_graph::ClosedSession> {
+        ensure!(
+            id_core::hex::hex_encode(signer.verifying_key().as_bytes()) == self.session.host,
+            "wrong session host"
+        );
+        let joined = self.closed_participants()?;
+        ensure!(
+            joined
+                .iter()
+                .all(|member| close.participants.contains(member)),
+            "incomplete admission history"
+        );
+        let through = self
+            .state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("reopen document"))?
+            .through
+            .clone();
+        ensure!(
+            close.expected_through == through.as_ref(),
+            "wrong final operation"
+        );
+        self.log
+            .close_session(&self.session, signer, close, authorize)
+    }
+
     fn historical(&self, batch: &Batch) -> bool {
         permitted_author(self.owner, batch)
-            && self.host.authorize(&self.descriptor, Access::Replay(&self.session, batch))
+            && self
+                .host
+                .authorize(&self.descriptor, Access::Replay(&self.session, batch))
     }
 
     /// Authenticate the initial snapshot and resume boundary before releasing
@@ -150,10 +191,13 @@ impl GraphDocument {
         let state = self.lock()?;
         self.readable(&viewer)?;
         if let Some(route) = target {
-            let head = state.through.as_ref()
+            let head = state
+                .through
+                .as_ref()
                 .map_or(&self.session.initial_head, |tip| &tip.operation);
             ensure!(
-                route.doc == self.session.doc && route.session == self.session.session
+                route.doc == self.session.doc
+                    && route.session == self.session.session
                     && id_core::hex::hex_encode(&route.host) == self.session.host
                     && route.head == *head,
                 "stale graph session route"
@@ -164,36 +208,65 @@ impl GraphDocument {
         // Unsigned projection-only profiles can vouch for the two checkpoints
         // actually checked by this host. Older pins require an admitted owner
         // witness. Never accept arbitrary stored projections as editor proof.
-        ensure!(self.owner.is_some() || snapshot == &self.opening || snapshot == &state.checkpoint,
-            "unknown editor checkpoint");
-        let minimum = self.log.resume_checkpoint(&self.session, ceiling, snapshot, self.owner)?;
+        ensure!(
+            self.owner.is_some() || snapshot == &self.opening || snapshot == &state.checkpoint,
+            "unknown editor checkpoint"
+        );
+        let minimum = self
+            .log
+            .resume_checkpoint(&self.session, ceiling, snapshot, self.owner)?;
         let after = match resume.as_ref() {
             Some(r) => r.through,
             None => minimum.as_ref(),
         };
         if let Some(first) = &minimum {
-            ensure!(after.is_some_and(|last| last.sequence >= first.sequence),
-                "cursor precedes checkpoint");
+            ensure!(
+                after.is_some_and(|last| last.sequence >= first.sequence),
+                "cursor precedes checkpoint"
+            );
         }
-        self.log.batch_range(&self.session, ceiling, after, state.through.as_ref(), 0,
-            |batch| self.historical(batch))?;
+        self.log.batch_range(
+            &self.session,
+            ceiling,
+            after,
+            state.through.as_ref(),
+            0,
+            |batch| self.historical(batch),
+        )?;
         let bytes = if resume.is_some() {
             None
         } else {
-            ensure!(snapshot.bytes <= MAX_SNAPSHOT_BYTES, "load checkpoint in verified chunks");
-            let (saved, bytes) = self.log.snapshot(&self.session.doc, &snapshot.head, ceiling)?;
+            ensure!(
+                snapshot.bytes <= MAX_SNAPSHOT_BYTES,
+                "load checkpoint in verified chunks"
+            );
+            let (saved, bytes) = self
+                .log
+                .snapshot(&self.session.doc, &snapshot.head, ceiling)?;
             ensure!(&saved == snapshot, "checkpoint changed");
             Some(bytes)
         };
         self.readable(&viewer)?;
-        ensure!(opened.elapsed() < SESSION_DEADLINE, "document catch-up timeout");
+        ensure!(
+            opened.elapsed() < SESSION_DEADLINE,
+            "document catch-up timeout"
+        );
         let start = Start {
-            snapshot: snapshot.clone(), bytes, start: next(after), end: next(state.through.as_ref()),
+            snapshot: snapshot.clone(),
+            bytes,
+            start: next(after),
+            end: next(state.through.as_ref()),
             through: after.cloned(),
         };
         Ok(CatchUp {
-            document: self, viewer, opened, start, after: after.cloned(), pages: 0,
-            failed: false, reader: None,
+            document: self,
+            viewer,
+            opened,
+            start,
+            after: after.cloned(),
+            pages: 0,
+            failed: false,
+            reader: None,
         })
     }
 }
@@ -206,7 +279,10 @@ impl<'a> CatchUp<'a> {
     }
 
     fn check(&self) -> Result<()> {
-        ensure!(!self.failed && self.opened.elapsed() < SESSION_DEADLINE, "rejoin document");
+        ensure!(
+            !self.failed && self.opened.elapsed() < SESSION_DEADLINE,
+            "rejoin document"
+        );
         self.document.readable(&self.viewer)
     }
 
@@ -226,9 +302,18 @@ impl<'a> CatchUp<'a> {
         self.check()?;
         let tip = state.through.as_ref();
         let start = next(self.after.as_ref());
-        ensure!(self.pages < MAX_PAGES || start == next(tip), "resume document catch-up");
-        let pairs = doc.log.batch_range(&doc.session, &doc.descriptor.classification,
-            self.after.as_ref(), tip, PAGE_SIZE, |batch| doc.historical(batch))?;
+        ensure!(
+            self.pages < MAX_PAGES || start == next(tip),
+            "resume document catch-up"
+        );
+        let pairs = doc.log.batch_range(
+            &doc.session,
+            &doc.descriptor.classification,
+            self.after.as_ref(),
+            tip,
+            PAGE_SIZE,
+            |batch| doc.historical(batch),
+        )?;
         self.check()?;
         if pairs.is_empty() {
             ensure!(start == next(tip), "incomplete document range");
@@ -241,8 +326,12 @@ impl<'a> CatchUp<'a> {
         self.after = Some(end);
         self.pages += 1;
         Ok(Some(Page {
-            start, end: next(self.after.as_ref()),
-            batches: pairs.into_iter().map(|(batch, signed)| Update { batch, signed }).collect(),
+            start,
+            end: next(self.after.as_ref()),
+            batches: pairs
+                .into_iter()
+                .map(|(batch, signed)| Update { batch, signed })
+                .collect(),
         }))
     }
 

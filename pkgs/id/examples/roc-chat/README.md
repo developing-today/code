@@ -35,3 +35,10 @@ id serve --data-dir ./data --world --world-admin-token "$ADMIN" \
 
 Grants for `chat.say` and `chat.history` are needed; `chat.history` requires
 the `chat` scope, so spectators cannot read logs.
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` examples are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).

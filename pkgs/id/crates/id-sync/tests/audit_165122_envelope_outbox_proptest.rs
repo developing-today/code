@@ -19,9 +19,7 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 
 use id_sync::envelope::{Envelope, EnvelopeKind};
-use id_sync::envelope_outbox::{
-    Finish, MAX_ATTEMPTS, Outbox, Outcome, Payload, check_target,
-};
+use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outbox, Outcome, Payload, check_target};
 use iroh::SecretKey;
 use proptest::prelude::*;
 use tempfile::TempDir;

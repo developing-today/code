@@ -9,9 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
-use id_store::turso::{
-    HttpTransport, PipelineTransport, TableKind, TenantStore, TursoError,
-};
+use id_store::turso::{HttpTransport, PipelineTransport, TableKind, TenantStore, TursoError};
 use proptest::prelude::*;
 use rusqlite::types::Value as SqliteValue;
 use serde_json::{Value as Json, json};
@@ -118,7 +116,9 @@ impl SqliteTransport {
         while let Some(row) = query.next().unwrap() {
             let mut values = Vec::new();
             for idx in 0..column_count {
-                values.push(Self::protocol_value(row.get::<_, SqliteValue>(idx).unwrap()));
+                values.push(Self::protocol_value(
+                    row.get::<_, SqliteValue>(idx).unwrap(),
+                ));
             }
             rows.push(Json::Array(values));
         }

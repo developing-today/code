@@ -140,26 +140,50 @@ export function transferMeter({ storage, scope, allowed, publicBundle = () => fa
   const query = (sql, ...values) => storage.sql.exec(sql, ...values).toArray();
   query("CREATE TABLE IF NOT EXISTS transfer_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, data TEXT NOT NULL)");
   query("CREATE TABLE IF NOT EXISTS transfer_scope(id INTEGER PRIMARY KEY, scope TEXT, dropped INTEGER, overwritten INTEGER)");
-  query("INSERT OR IGNORE INTO transfer_scope VALUES(1,?,0,0)", scope);
+  query("CREATE TABLE IF NOT EXISTS transfer_policy(id INTEGER PRIMARY KEY, window_ms INTEGER, capacity INTEGER, last_at INTEGER)");
   const state = () => query("SELECT * FROM transfer_scope WHERE id=1")[0];
-  check(state().scope === scope);
-  const clock = () => {
-    const at = now();
-    check(natural(at));
+  const config = () => query("SELECT * FROM transfer_policy WHERE id=1")[0];
+  const writable = () => allowed("write", scope) === true;
+  const matches = row => row?.window_ms === retentionMs && row.capacity === capacity && state()?.scope === scope;
+  storage.transactionSync(() => {
+    const partition = state();
+    if (partition) check(partition.scope === scope);
+    const prior = config();
+    if (prior) {
+      check(matches(prior));
+      return;
+    }
+    // A reader cannot claim a fresh scope or choose a legacy log's limits.
+    if (!writable()) return;
+    if (!partition) query("INSERT INTO transfer_scope VALUES(1,?,0,0)", scope);
+    const last = query("SELECT coalesce(max(at),0) AS last FROM transfer_log")[0].last;
+    query("INSERT INTO transfer_policy VALUES(1,?,?,?)", retentionMs, capacity, last);
+  });
+  function expire() {
+    const at = now(), policy = config();
+    check(matches(policy) && natural(at) && at >= policy.last_at);
+    if (at > policy.last_at) query("UPDATE transfer_policy SET last_at=? WHERE id=1", at);
+    query("DELETE FROM transfer_log WHERE at<=?", at - retentionMs);
     return at;
-  };
+  }
   function prune() {
-    query("DELETE FROM transfer_log WHERE at<=?", clock() - retentionMs);
+    check(allowed("prune", scope) === true);
+    return storage.transactionSync(() => {
+      expire();
+      const { at } = query("SELECT min(at) AS at FROM transfer_log")[0];
+      return at === null ? null : at + retentionMs;
+    });
   }
   function observe(raw) {
     try {
-      if (allowed("write", scope) !== true) return false;
+      if (!writable()) return false;
       const row = sample(raw, publicBundle);
       const bytes = JSON.stringify(row);
       check(bytes.length <= 65536);
       storage.transactionSync(() => {
-        prune();
-        query("INSERT INTO transfer_log(at,data) VALUES(?,?)", clock(), bytes);
+        check(writable());
+        const at = expire();
+        query("INSERT INTO transfer_log(at,data) VALUES(?,?)", at, bytes);
         const [{ n }] = query("SELECT count(*) AS n FROM transfer_log");
         if (n > capacity) {
           query("DELETE FROM transfer_log WHERE seq IN (SELECT seq FROM transfer_log ORDER BY seq LIMIT ?)", n - capacity);
@@ -168,14 +192,16 @@ export function transferMeter({ storage, scope, allowed, publicBundle = () => fa
       });
       return true;
     } catch {
-      try { query("UPDATE transfer_scope SET dropped=dropped+1 WHERE id=1"); } catch {}
+      try {
+        if (writable() && matches(config())) query("UPDATE transfer_scope SET dropped=dropped+1 WHERE id=1");
+      } catch { /* Storage may be unavailable. */ }
       return false;
     }
   }
   function report({ after = 0, limit = 32, decisions = false } = {}) {
     check(natural(after) && natural(limit) && limit >= 1 && limit <= 64 && typeof decisions === "boolean");
     check(allowed("aggregate", scope) === true && (!decisions || allowed("decisions", scope) === true));
-    prune();
+    storage.transactionSync(expire);
     const page = query("SELECT * FROM transfer_log WHERE seq>? ORDER BY seq LIMIT ?", after, limit + 1);
     const more = page.length > limit;
     if (more) page.pop();
@@ -185,6 +211,7 @@ export function transferMeter({ storage, scope, allowed, publicBundle = () => fa
       series: tuningSeries(records, publicBundle) };
     if (decisions) summary.decisions = records.filter(r => r.decision)
       .map(({ at, seq, decision }) => ({ at, seq, ...decision }));
+    check(allowed("aggregate", scope) === true && (!decisions || allowed("decisions", scope) === true));
     return summary;
   }
   return Object.freeze({ observe, report, prune });

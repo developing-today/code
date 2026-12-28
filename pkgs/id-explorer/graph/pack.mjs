@@ -210,3 +210,26 @@ export function unpack(bytes) {
   requireValid(offset === bytes.length, "Trailing data");
   return { objects, blobs };
 }
+
+// Membership only. Boot is a use of id.bundle/v1, never a graph-pack
+// variant. Distinct descriptors may legitimately use identical content.
+export function bootMembers(events, listed = []) {
+  requireValid(Array.isArray(events) && events.length <= 256 &&
+    Array.isArray(listed) && listed.length <= MAX_OBJECTS, "Invalid boot references");
+  const refs = new Map();
+  for (const { ref, binding } of events) {
+    const id = binding ? binding.object : ref;
+    checkId(id);
+    const content = binding ? binding.content : ref;
+    checkId(content);
+    requireValid(!refs.has(id) || refs.get(id).content === content, "Conflicting boot observations");
+    refs.set(id, { ref: id, content, observed: true, listed: false });
+  }
+  for (const ref of listed) {
+    checkId(ref);
+    const row = refs.get(ref) ?? { ref, observed: false };
+    refs.set(ref, { ...row, listed: true });
+  }
+  requireValid(refs.size <= MAX_OBJECTS, "Too many boot references");
+  return [...refs.values()].sort((a, b) => codepointOrder(a.ref, b.ref));
+}

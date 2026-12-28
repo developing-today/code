@@ -27,7 +27,7 @@ function graphDb(sqlite) {
   } };
 }
 
-export async function purchaseFixture(t) {
+export async function purchaseFixture(t, { amount = "30", trusted = [], commerce = () => false } = {}) {
   const now = Date.now();
   const [owner, authority, buyer] = await Promise.all(Array.from({ length: 3 }, signer));
   const sqlite = new DatabaseSync(":memory:"), catalog = catalogDb(), journal = catalogDb();
@@ -39,7 +39,7 @@ export async function purchaseFixture(t) {
     platform: trueUnit, treasury: () => null });
   const pin = { namespace, owner: owner.id, provisional: unit, currency: trueUnit };
   const policyRecord = { ...pin, label: "Pending credits", currencyLabel: "Credits", transferable: false,
-    windows: { steam: windowMs }, trusted: [] };
+    windows: { steam: windowMs }, trusted };
   const policy = await verifyProvisionalPolicy({ record: policyRecord,
     signature: await sign(owner.key, "provisional-policy", policyRecord) }, pin);
   const env = {
@@ -84,7 +84,7 @@ export async function purchaseFixture(t) {
   // The only substituted service is the external publisher API. No
   // request leaves the fixture, including the authenticated return path.
   const state = { status: "Init", captures: 0, url: "https://store.steampowered.com/checkout/test/" };
-  const product = { amount: "30", price: "299", currency: "USD", minor_units: 2,
+  const product = { amount, price: "299", currency: "USD", minor_units: 2,
     itemId: 121, description: "Test credits" };
   const steamId = "76561198000001123", transid = "18446744073709551598";
   const steam = createSteamMethod({ storage: journal, appId: 212, publisherKey: "a".repeat(32),
@@ -128,7 +128,7 @@ export async function purchaseFixture(t) {
         assert.equal(key, owner.id);
         return sign(owner.key, domain, record);
       },
-      object, resolve, commerce: () => false, entitlements: row => state.entitlements?.(row) ?? [] });
+      object, resolve, commerce, entitlements: row => state.entitlements?.(row) ?? [] });
     env.PROVISIONAL_UNITS[unit] = host.projection;
     return host;
   };

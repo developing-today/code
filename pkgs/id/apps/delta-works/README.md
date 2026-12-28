@@ -4,16 +4,16 @@ A turn-based irrigation puzzle for one engineer or a group sharing the same curs
 
 ## Play
 
-| Command                                    | Effect                                                                                        |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| `w` `a` `s` `d`                            | Move the survey cursor north, west, south or east for free. The cursor crosses any tile.      |
-| `x` / `work`                               | Dig through soil or a bank, or raise a bank across a dry channel. Costs one job and one turn. |
-| `z` / `wait`                               | Wait one turn without spending a job.                                                         |
-| `help`                                     | Show the command list. Costs nothing.                                                         |
-| `reset`                                    | Start again with the same valley **at the same level**.                                       |
-| `^ < v >`                                  | Button move (same as `w a s d`); `work` = `x`, `wait` = `z`.                                  |
-| `next`                                     | After irrigating, survey the next valley one level harder. Locked until you win.              |
-| `ease`                                     | After a loss only: retry one level easier, or at level 1 with +1 job and +1 turn (max +2, −150 score each, grade capped below S). |
+| Command         | Effect                                                                                                                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d` | Move the survey cursor north, west, south or east for free. The cursor crosses any tile.                                          |
+| `x` / `work`    | Dig through soil or a bank, or raise a bank across a dry channel. Costs one job and one turn.                                     |
+| `z` / `wait`    | Wait one turn without spending a job.                                                                                             |
+| `help`          | Show the command list. Costs nothing.                                                                                             |
+| `reset`         | Start again with the same valley **at the same level**.                                                                           |
+| `^ < v >`       | Button move (same as `w a s d`); `work` = `x`, `wait` = `z`.                                                                      |
+| `next`          | After irrigating, survey the next valley one level harder. Locked until you win.                                                  |
+| `ease`          | After a loss only: retry one level easier, or at level 1 with +1 job and +1 turn (max +2, −150 score each, grade capped below S). |
 
 Word aliases work everywhere the keys do — in the text box and the terminal as well as on the button deck: `north`/`west`/`south`/`east` (also `up`/`left`/`down`/`right`), `dig`/`bank`/`build` for `work`, `pass`/`hold` for `wait`, `retry`/`restart` for `reset`, `rematch`/`continue` for `next`, `easier` for `ease`, and `?` for `help`. There is no `quit` or `hint` command: unknown input is an `ERROR:` and changes nothing. Capitals (including all-caps words), surrounding spaces, and the bracketed deck tokens verbatim (`[work]`, `[^]`, `[next]`, …) are accepted, so the button deck, the text box and the terminal all drive the same commands.
 

@@ -28,13 +28,13 @@ case-insensitive. Horizontal edges are `h <row> <col>`, with row 1 to n+1
 `v <row> <col>`, with row 1 to n and col 1 to n+1 (the line of points left of
 cell column `col`).
 
-| Surface     | Action                                                                                                                                 |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| stdio, text | `line h 2 3` draws an edge, `cross v 1 4` crosses one out, `clear h 2 3` makes it unknown again                                        |
-| stdio, text | `undo` takes back a move (never refunds a hint); `hint` fixes one wrong edge (−75 points, limited per puzzle); `check` reports contradictions |
-| stdio, text | `next` after a win banks the score and deals seed+1 one size larger; after a loss it skips to seed+1 at the same size. Before either it explains why not |
+| Surface     | Action                                                                                                                                                                           |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `line h 2 3` draws an edge, `cross v 1 4` crosses one out, `clear h 2 3` makes it unknown again                                                                                  |
+| stdio, text | `undo` takes back a move (never refunds a hint); `hint` fixes one wrong edge (−75 points, limited per puzzle); `check` reports contradictions                                    |
+| stdio, text | `next` after a win banks the score and deals seed+1 one size larger; after a loss it skips to seed+1 at the same size. Before either it explains why not                         |
 | stdio, text | `reset` repeats the deal, keeping level, banked score and hints already spent (no hint/reset farming); `new <seed> [0\|5\|7\|10]` starts a fresh campaign (`0` selects any size) |
-| web, world  | Primary click cycles an edge unknown, loop, crossed; secondary click crosses or clears it. Pointer `x` and `y` count lattice positions |
+| web, world  | Primary click cycles an edge unknown, loop, crossed; secondary click crosses or clears it. Pointer `x` and `y` count lattice positions                                           |
 
 Pointer coordinates run from 0 to 2n each way: points sit at even `x` and
 even `y`, a horizontal edge at odd `x` and even `y`, and a vertical edge at

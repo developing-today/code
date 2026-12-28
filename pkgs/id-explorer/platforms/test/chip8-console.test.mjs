@@ -289,18 +289,21 @@ test("oracle (M1 Contract #3): createChip8Adapter satisfies assertAdapterContrac
   assert.equal(res.code, "missing_vm_host");
 });
 
-test("oracle (M3-B1 #31684): catalog loads all 40 CC0-1.0 base ROMs matching real SHA-256 and byte sizes", () => {
+test("oracle (M3-B1 #31684): catalog loads all 76 CC0-1.0 CHIP-8/Super-CHIP/XO-CHIP ROMs matching real SHA-256 and byte sizes", () => {
   const consoleUi = createChip8Console({ manifest, host: createLifecycleHostSpy() });
   const list = consoleUi.catalog.list();
-  assert.equal(list.length, 40);
+  assert.equal(list.length, 76);
+  const profileCounts = { chip8: 0, superchip: 0, xochip: 0 };
   for (const entry of list) {
-    assert.equal(entry.systemId, "chip8");
-    assert.equal(entry.profileId, "chip8");
+    assert.ok(Object.hasOwn(profileCounts, entry.profileId), `unexpected profileId ${entry.profileId}`);
+    assert.equal(entry.systemId, entry.profileId, entry.cartridgeId);
+    profileCounts[entry.profileId] += 1;
     assert.equal(entry.spdx, "CC0-1.0");
     const bytes = readRom(entry);
     assert.equal(bytes.byteLength, entry.sizeBytes, entry.cartridgeId);
     assert.equal(sha256Hex(bytes), entry.sha256, entry.cartridgeId);
   }
+  assert.deepEqual(profileCounts, { chip8: 40, superchip: 17, xochip: 19 });
 });
 
 test("oracle (M3-B1 #31684): browse/search/filter/next/prev never insert, pause, or disturb running cart", () => {
@@ -641,7 +644,7 @@ test("oracle (M3-B1 #31684): real Game.roc chip8-stdio binary smoke (skipped onl
     timeout: 60000,
   });
   assert.equal(proc.status, 0, proc.stdout + proc.stderr);
-  assert.match(proc.stdout, /SMOKE 40\/40 passed.*fixtures 3\/3 passed/);
+  assert.match(proc.stdout, /SMOKE 76\/76 passed.*fixtures 3\/3 passed/);
 });
 
 test("oracle (M3-B1 fix-up): adapter restore pre-validates v_ver and cart_rom, syncs pinnedRom, clears on v1, and maps tickrate 0 to 10", () => {

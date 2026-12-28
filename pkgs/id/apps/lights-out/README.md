@@ -21,14 +21,14 @@ is the size of the smallest.
 
 Rows and columns are numbered from 1 in text commands.
 
-| Surface     | Action                                                                            |
-| ----------- | --------------------------------------------------------------------------------- |
-| stdio, text | `press <row> <col>` (aliases `p <row> <col>`, `press <row><col>`, `<row><col>`, `<row>,<col>`) |
-| stdio, text | `hint` (`h`) names a press from a smallest remaining solving set, −100 score      |
-| stdio, text | `undo` (`u`) takes the last press back                                            |
-| stdio, text | `par` shows or hides the par line; it is not a press                              |
+| Surface     | Action                                                                                                                |
+| ----------- | --------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `press <row> <col>` (aliases `p <row> <col>`, `press <row><col>`, `<row><col>`, `<row>,<col>`)                        |
+| stdio, text | `hint` (`h`) names a press from a smallest remaining solving set, −100 score                                          |
+| stdio, text | `undo` (`u`) takes the last press back                                                                                |
+| stdio, text | `par` shows or hides the par line; it is not a press                                                                  |
 | stdio, text | `retry`/`reset` repeats the deal; `next` after a win deals one press harder (max 10); `new <seed> [3-10]` deals again |
-| web, world  | Primary click presses a light. Pointer `x` is the column and `y` the row, from 0. |
+| web, world  | Primary click presses a light. Pointer `x` is the column and `y` the row, from 0.                                     |
 
 The move counter counts presses (undo lowers it). A deal has a press
 budget of par + 6: spend it without turning every light out and the deal

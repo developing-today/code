@@ -33,6 +33,91 @@ if ! command -v roc >/dev/null 2>&1; then
   exit 1
 fi
 echo "roc-test: $(roc version)"
+ROC_BIN="$(command -v roc)"
+roc_test_jobs="${ROC_TEST_JOBS:-}"
+if [[ -z $roc_test_jobs ]]; then
+  roc_test_jobs="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+fi
+if [[ ! $roc_test_jobs =~ ^[1-9][0-9]*$ ]]; then
+  echo "roc-test: ROC_TEST_JOBS must be a positive integer, got '$roc_test_jobs'" >&2
+  exit 2
+fi
+roc_tmp="$(mktemp -d)" || roc_tmp=""
+if [[ -z $roc_tmp || ! -d $roc_tmp ]]; then
+  echo "roc-test: mktemp -d failed" >&2
+  exit 1
+fi
+trap 'rm -rf "$roc_tmp"' EXIT
+roc_queue_file="$roc_tmp/queue.nul"
+: >"$roc_queue_file"
+roc_total_passed=0
+roc_total_failed=0
+roc_batch_seq=0
+
+roc() {
+  if [[ $# -eq 2 && $1 == "test" ]]; then
+    printf '%s\0' "$2" >>"$roc_queue_file"
+    return 0
+  fi
+  "$ROC_BIN" "$@"
+}
+
+flush_roc_queue() {
+  local -a targets=() active_pids=()
+  local target idx log_dir job_tmp running=0 rc failed=0
+  if [[ ! -s $roc_queue_file ]]; then
+    return 0
+  fi
+  while IFS= read -r -d '' target; do
+    targets+=("$target")
+  done <"$roc_queue_file"
+  : >"$roc_queue_file"
+  if ((${#targets[@]} == 0)); then
+    return 0
+  fi
+  roc_batch_seq=$((roc_batch_seq + 1))
+  log_dir="$roc_tmp/batch-$roc_batch_seq"
+  mkdir -p "$log_dir"
+  echo "roc-test: running ${#targets[@]} roc test target(s) (batch $roc_batch_seq, jobs=$roc_test_jobs)"
+  for idx in "${!targets[@]}"; do
+    target="${targets[$idx]}"
+    job_tmp="$log_dir/$idx.tmp"
+    mkdir -p "$job_tmp"
+    (
+      set +e
+      TMPDIR="$job_tmp" "$ROC_BIN" test "$target" >"$log_dir/$idx.log" 2>&1
+      echo "$?" >"$log_dir/$idx.rc"
+    ) &
+    active_pids+=("$!")
+    running=$((running + 1))
+    if ((running >= roc_test_jobs)); then
+      if ((BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 3))); then
+        wait -n || true
+      else
+        wait "${active_pids[0]}" || true
+        active_pids=("${active_pids[@]:1}")
+      fi
+      running=$((running - 1))
+    fi
+  done
+  wait || true
+  for idx in "${!targets[@]}"; do
+    target="${targets[$idx]}"
+    rc="$(cat "$log_dir/$idx.rc" 2>/dev/null || echo 1)"
+    if [[ $rc -eq 0 ]]; then
+      roc_total_passed=$((roc_total_passed + 1))
+    else
+      roc_total_failed=$((roc_total_failed + 1))
+      failed=1
+      echo "=== FAIL (exit $rc): roc test $target ===" >&2
+      cat "$log_dir/$idx.log" >&2 || true
+    fi
+  done
+  if ((failed != 0)); then
+    echo "roc-test: batch $roc_batch_seq had failures (continuing remaining batches)" >&2
+  fi
+}
+
 echo "=== Calendar: external recurrence model and consumers (#26120) ==="
 roc test packages/id-calendar-recurrence/tests/package.roc
 echo "=== Personal Calendar: external daily/yearly command oracle (#26120) ==="
@@ -53,6 +138,7 @@ echo "=== Layout: external split geometry consumer (#26133) ==="
 roc test packages/id-layout/tests/package.roc
 echo "=== viewer identity: exported package consumer and model-based identity matrix (#21985) ==="
 roc test examples/roc-world/viewer-tests/package.roc
+flush_roc_queue
 echo "=== key-parity: kitty-disambiguate-v1 corpus vs the actual Roc decoder (#787 Slice D) ==="
 bash scripts/key-parity-test.sh
 echo "=== term-parity: paint-primary fixtures vs the actual Roc Term contract (#14861 slice 2) ==="
@@ -66,6 +152,8 @@ roc test scripts/roc-fixtures/colony-ledger/package.roc
 roc test scripts/roc-fixtures/orbit-tick/package.roc
 echo "=== Burrow: blocked dig replay witness (#23124) ==="
 roc test scripts/roc-fixtures/burrow-blocked-dig/package.roc
+echo "=== Cells: sparse ECS checkpoint and next-generation witness (#23037) ==="
+roc test scripts/roc-fixtures/cells-blinker/package.roc
 
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
@@ -113,6 +201,23 @@ roc test packages/id-schedule/tests/package.roc
 roc test packages/id-audio-mml/tests/package.roc
 roc test packages/id-archivists-conspiracy/tests/package.roc
 roc test packages/id-spatial/tests/package.roc
+roc test packages/id-pathfinding/tests/package.roc
+echo "=== Graph, runtime and utility consumers (#34330) ==="
+roc test packages/id-foundation/tests/package.roc
+roc test packages/id-graph/tests/package.roc
+roc test packages/id-live/tests/package.roc
+roc test packages/id-runtime/tests/package.roc
+roc test packages/id-social/tests/package.roc
+roc test packages/id-sync/tests/package.roc
+roc test packages/id-utility-kit/tests/package.roc
+echo "=== App and simulation consumers (#34330) ==="
+roc test packages/id-app-kit/tests/package.roc
+roc test packages/id-directional-input/tests/package.roc
+roc test packages/id-economy/tests/package.roc
+roc test packages/id-replay-overlay/tests/package.roc
+roc test packages/id-scene/tests/package.roc
+roc test packages/id-sim-sdk/tests/package.roc
+flush_roc_queue
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
@@ -335,10 +440,16 @@ echo "=== grade-gpa-calc needed, gpa, plus/minus, cumul, target and workspace ==
 roc test apps/grade-gpa-calc/core/main.roc
 echo "=== PDF: external document and xref consumer (#26130) ==="
 roc test packages/id-pdf/tests/package.roc
+flush_roc_queue
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
 if command -v cargo >/dev/null 2>&1; then
   bash examples/roc-import-policy/roc-import-policy-test.sh
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
+if ((roc_total_failed != 0)); then
+  echo "roc-test: ${roc_total_failed} of $((roc_total_passed + roc_total_failed)) roc test target(s) failed (jobs=$roc_test_jobs)" >&2
+  exit 1
+fi
+echo "roc-test: ${roc_total_passed} roc test target(s) passed (jobs=$roc_test_jobs)"
 echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote, id-journal, id-ui package consumers)"

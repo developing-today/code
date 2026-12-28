@@ -19,24 +19,23 @@ The low E string is on the left of the diagram; `#` marks a fretted note, `o` an
 
 `snapshot` writes the canonical command (`chord <Root><suffix>` or `scale <Root> <key>`); `restore` replays valid `chord ` or `scale ` snapshots and falls back to a fresh session otherwise. The host seed from `init` is the pending challenge seed (folded into 1–100000000); it is not stored in a legacy snapshot.
 
-## Platforms and build
+## Host ABI & Platform Contracts
 
-Declared in `app.toml` (`id = "chord-scale-finder"`, `version = "0.1.0"`, `primary_genre = "music"`, `genres = ["music", "utility"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/chord-scale-finder"`):
+Declared in `pkgs/id/apps/chord-scale-finder/app.toml` and verified against `core/App.roc` and the host adapters (conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
-- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/chord-scale-finder-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_model| "{}"` and 118 inline `expect` tests)
-- **Living specifications & stdio:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `App.stdio_program`
-- **Tests:** 118 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+- **Manifest & Routing:** `id = "chord-scale-finder"`, `name = "Guitar Chord & Scale Finder"`, `version = "0.1.0"`, `primary_genre = "music"`, `genres = ["music", "utility"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/chord-scale-finder"`), `wasm_bundle = "web/chord-scale-finder-web.wasm"`.
+- **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:45` (118 inline `expect` tests; exports the 8-field `program` record `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+Build and test commands (from repository root):
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/chord-scale-finder/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/chord-scale-finder/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chord-scale-finder/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/chord-scale-finder/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/chord-scale-finder/test-web.mjs
 ```
 
 ## Challenge mode

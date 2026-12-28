@@ -27,21 +27,52 @@ use super::directory::{Carrier, Target};
 use crate::IdentityStore;
 use crate::collab::{CollabMessage, MAX_STEPS_PER_MESSAGE};
 
+pub mod session;
+
 /// Register only on a node explicitly hosting graph collaboration.
 pub const ALPN: &[u8] = b"/id-collab/1";
+/// Explicit opt-in only. The ID relay contract names this operator service.
+pub const OPERATOR_RELAY: &str = "https://relay.security.cab";
+
+/// Build a single pinned relay route. Reject a direct-capable, offline or
+/// differently homed endpoint instead of silently choosing another path.
+pub fn operator_address(node: &Endpoint, peer: [u8; 32]) -> Result<EndpointAddr> {
+    let relay = connectivity::validate_relay_url(OPERATOR_RELAY)?;
+    let address = node.addr();
+    ensure!(
+        node.bound_sockets().is_empty()
+            && address.ip_addrs().next().is_none()
+            && address.relay_urls().eq([&relay])
+            && node.id().as_bytes() != &peer,
+        "expected a distinct peer and the operator relay alone"
+    );
+    Ok(EndpointAddr::new(iroh::EndpointId::from_bytes(&peer)?).with_relay_url(relay))
+}
+
 const IO_LIMIT: Duration = Duration::from_secs(5);
 const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 /// Apply both limits before upgrading an authenticated, origin-checked route.
 pub fn websocket_upgrade(upgrade: WebSocketUpgrade) -> WebSocketUpgrade {
-    upgrade.max_message_size(MAX_FRAME_BYTES).max_frame_size(MAX_FRAME_BYTES)
+    upgrade
+        .max_message_size(MAX_FRAME_BYTES)
+        .max_frame_size(MAX_FRAME_BYTES)
 }
 
 fn check_frame(bytes: &[u8]) -> Result<()> {
-    ensure!((1..=MAX_FRAME_BYTES).contains(&bytes.len()), "invalid frame size");
+    ensure!(
+        (1..=MAX_FRAME_BYTES).contains(&bytes.len()),
+        "invalid frame size"
+    );
+    if super::presence::cursor(bytes).is_some() {
+        return Ok(());
+    }
     match CollabMessage::decode(bytes).context("invalid collab frame")? {
         CollabMessage::Steps { steps, .. } => {
-            ensure!((1..=MAX_STEPS_PER_MESSAGE).contains(&steps.len()), "invalid step count");
+            ensure!(
+                (1..=MAX_STEPS_PER_MESSAGE).contains(&steps.len()),
+                "invalid step count"
+            );
         }
         CollabMessage::Update { steps, client_ids } => {
             ensure!(steps.len() == client_ids.len(), "missing client ids");
@@ -56,12 +87,21 @@ fn check_frame(bytes: &[u8]) -> Result<()> {
 // Both authenticated endpoints confirm the exact same session cut.
 fn scope(target: &Target) -> Result<[u8; 32]> {
     ensure!(
-        target.carrier == Carrier::Iroh && (1..=512).contains(&target.session.len())
-            && super::directory::hash(&target.head) && super::directory::graph(&target.roster)
+        target.carrier == Carrier::Iroh
+            && (1..=512).contains(&target.session.len())
+            && super::directory::hash(&target.head)
+            && super::directory::graph(&target.roster)
             && super::directory::graph(&target.doc),
         "invalid peer target"
     );
-    let fields = serde_json::to_vec(&(ALPN, target.host, &target.doc, &target.session, &target.head, &target.roster))?;
+    let fields = serde_json::to_vec(&(
+        ALPN,
+        target.host,
+        &target.doc,
+        &target.session,
+        &target.head,
+        &target.roster,
+    ))?;
     Ok(*p2panda_core::Hash::digest(fields).as_bytes())
 }
 
@@ -71,7 +111,7 @@ struct Guard {
     peer: [u8; 32],
     authorize: Box<Check>,
     closed: watch::Sender<bool>,
-    _connection: Option<Connection>,
+    connection: Option<Connection>,
 }
 
 impl Guard {
@@ -114,9 +154,9 @@ impl Input {
     // Keep this owned future between calls, including lost select! races.
     fn next(mut self) -> PendingRead {
         Box::pin(async move {
-            let result = timeout(IDLE_LIMIT, self.read()).await.unwrap_or_else(|_| {
-                Err(anyhow::anyhow!("collab read timeout"))
-            });
+            let result = timeout(IDLE_LIMIT, self.read())
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("collab read timeout")));
             (self, result)
         })
     }
@@ -191,12 +231,18 @@ impl LiveCarrier {
             peer,
             authorize: Box::new(authorize),
             closed: watch::channel(false).0,
-            _connection: connection,
+            connection,
         });
         guard.check()?;
         Ok(Self {
-            reader: LiveReader { guard: Arc::clone(&guard), pending: Some(input.next()) },
-            writer: LiveWriter { guard, output: Some(output) },
+            reader: LiveReader {
+                guard: Arc::clone(&guard),
+                pending: Some(input.next()),
+            },
+            writer: LiveWriter {
+                guard,
+                output: Some(output),
+            },
         })
     }
 
@@ -209,10 +255,18 @@ impl LiveCarrier {
         authenticated_peer: [u8; 32],
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
-        ensure!(target.carrier == Carrier::WebSocket && target.host == local_host,
-            "wrong WebSocket host");
+        ensure!(
+            target.carrier == Carrier::WebSocket && target.host == local_host,
+            "wrong WebSocket host"
+        );
         let (tx, rx) = socket.split();
-        Self::new(Input::Socket(rx), Output::Socket(tx), None, authenticated_peer, authorize)
+        Self::new(
+            Input::Socket(rx),
+            Output::Socket(tx),
+            None,
+            authenticated_peer,
+            authorize,
+        )
     }
 
     /// Authenticate a browser with the existing tag-8 token and tag-9
@@ -225,7 +279,10 @@ impl LiveCarrier {
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
         let host = identities.author_key();
-        ensure!(target.carrier == Carrier::WebSocket && target.host == host, "wrong WebSocket host");
+        ensure!(
+            target.carrier == Carrier::WebSocket && target.host == host,
+            "wrong WebSocket host"
+        );
         let identity = timeout(IO_LIMIT, async {
             let Some(Ok(Message::Binary(data))) = socket.recv().await else {
                 bail!("authentication required");
@@ -234,9 +291,14 @@ impl LiveCarrier {
             let Some(CollabMessage::Auth { token }) = CollabMessage::decode(&data) else {
                 bail!("authentication required");
             };
-            identities.verify_token(&token).await.context("invalid session token")
-        }).await??;
-        let key = IdentityStore::client_author_key(&identity.client_id).context("invalid identity")?;
+            identities
+                .verify_token(&token)
+                .await
+                .context("invalid session token")
+        })
+        .await??;
+        let key =
+            IdentityStore::client_author_key(&identity.client_id).context("invalid identity")?;
         let mut live = Self::websocket(socket, target, host, key, authorize)?;
         let ack = CollabMessage::AuthOk {
             client_id: identity.client_id,
@@ -255,16 +317,35 @@ impl LiveCarrier {
         target: &Target,
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
+        ensure!(
+            (1..=64).contains(&address.addrs.len())
+                && address
+                    .addrs
+                    .iter()
+                    .all(|a| matches!(a, TransportAddr::Ip(_))),
+            "unapproved peer address"
+        );
+        Self::dial(endpoint, address, target, authorize).await
+    }
+
+    // Call only after validating the transport independently of the hint.
+    async fn dial(
+        endpoint: &Endpoint,
+        address: EndpointAddr,
+        target: &Target,
+        authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
+    ) -> Result<Self> {
         let pin = scope(target)?;
         let peer = target.host;
         ensure!(
-            address.id.as_bytes() == &peer && address.id != endpoint.id()
-                && (1..=64).contains(&address.addrs.len())
-                && address.addrs.iter().all(|a| matches!(a, TransportAddr::Ip(_))) && authorize(peer),
+            address.id.as_bytes() == &peer && address.id != endpoint.id() && authorize(peer),
             "unapproved peer address"
         );
         let connection = connectivity::connect(endpoint, address, ALPN).await?;
-        ensure!(connection.remote_id().as_bytes() == &peer && authorize(peer), "unexpected peer");
+        ensure!(
+            connection.remote_id().as_bytes() == &peer && authorize(peer),
+            "unexpected peer"
+        );
         let (tx, rx) = timeout(IO_LIMIT, async {
             let (mut tx, mut rx) = connection.open_bi().await?;
             tx.write_all(&pin).await?;
@@ -272,8 +353,15 @@ impl LiveCarrier {
             rx.read_exact(&mut accepted).await?;
             ensure!(pin == accepted, "stale peer session");
             Ok::<_, anyhow::Error>((tx, rx))
-        }).await??;
-        Self::new(Input::Peer(rx), Output::Peer(tx), Some(connection), peer, authorize)
+        })
+        .await??;
+        Self::new(
+            Input::Peer(rx),
+            Output::Peer(tx),
+            Some(connection),
+            peer,
+            authorize,
+        )
     }
 
     /// Accept a dedicated connection dispatched to ALPN by the trusted
@@ -287,19 +375,31 @@ impl LiveCarrier {
     ) -> Result<Self> {
         let pin = scope(target)?;
         ensure!(
-            target.host == local_host && local_host != expected_peer
-                && connection.remote_id().as_bytes() == &expected_peer && authorize(expected_peer),
+            target.host == local_host
+                && local_host != expected_peer
+                && connection.remote_id().as_bytes() == &expected_peer
+                && authorize(expected_peer),
             "unauthorized peer"
         );
         let (tx, rx) = timeout(IO_LIMIT, async {
             let (mut tx, mut rx) = connection.accept_bi().await?;
             let mut offered = [0; 32];
             rx.read_exact(&mut offered).await?;
-            ensure!(offered == pin && authorize(expected_peer), "stale or unauthorized peer");
+            ensure!(
+                offered == pin && authorize(expected_peer),
+                "stale or unauthorized peer"
+            );
             tx.write_all(&pin).await?;
             Ok::<_, anyhow::Error>((tx, rx))
-        }).await??;
-        Self::new(Input::Peer(rx), Output::Peer(tx), Some(connection), expected_peer, authorize)
+        })
+        .await??;
+        Self::new(
+            Input::Peer(rx),
+            Output::Peer(tx),
+            Some(connection),
+            expected_peer,
+            authorize,
+        )
     }
 
     /// Authenticated transport identity. The signed batch proves authorship.

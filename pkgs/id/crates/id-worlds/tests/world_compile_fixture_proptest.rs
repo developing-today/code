@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use id_worlds::world_compile::{
-    CompileSpec, MAX_COMPILE_FILES, MAX_COMPILE_FILE_BYTES, check_imports, validate_spec,
+    CompileSpec, MAX_COMPILE_FILE_BYTES, MAX_COMPILE_FILES, check_imports, validate_spec,
 };
 use id_worlds::world_fixture::{
     FixtureEvent, FixtureHeader, INSTALL_NAME, RecordSnapshot, check_module, decode, encode,
