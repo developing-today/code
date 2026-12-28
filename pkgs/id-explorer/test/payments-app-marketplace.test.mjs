@@ -136,3 +136,34 @@ test("#32554 a lost delivery reply recovers the same library payment without an 
   assert.equal(next.grants.ids(order.id).length, 1);
   assert.equal((await ledger.account(buyer.id)).available, "20");
 });
+
+test("#32554 a signed proposal outside the selected order session cannot post a purchase", async t => {
+  const { order, host, unit, ledger, buyer, buy, market } = await fixture(t);
+  let captured;
+  host.marketplace = { ...host.marketplace, purchase(proof) {
+    captured = proof;
+    return { order_id: order.id };
+  } };
+  await assert.rejects(buy("delegated"), denied);
+  const policy = appPolicy(host.env, unit, { proposal: captured }).policy;
+  await verifyParties(captured, policy, Date.now());
+  const result = await ledger.submit(captured);
+  assert.equal(result.status, "failed");
+  assert.equal(result.reason, "market-order-unavailable");
+  assert.equal(market.posted(order), null);
+  assert.equal((await ledger.account(buyer.id)).available, "30");
+});
+
+test("#32554 a signed cancellation while the payer reviews an order prevents payment and delivery", async t => {
+  const { order, host, cancelOrder, market, ledger, buyer, buy } = await fixture(t);
+  const confirm = host.confirm;
+  host.confirm = async (...args) => {
+    const signature = await confirm(...args);
+    await cancelOrder(market.orders, order);
+    return signature;
+  };
+  await assert.rejects(buy("direct"), denied);
+  assert.equal(market.orders.head(order.id).state, "cancelled");
+  assert.equal((await ledger.account(buyer.id)).available, "30");
+  assert.deepEqual(market.grants.ids(order.id), []);
+});

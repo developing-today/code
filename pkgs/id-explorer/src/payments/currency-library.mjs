@@ -5,6 +5,7 @@ import { checkProvisionalCall, provisionalService } from "./provisional-gate.mjs
 import { appPolicy, shopPayment } from "./app-policy.mjs";
 import { appBinding, checkScope } from "./capability-conditions.mjs";
 import { graphId } from "./evidence.mjs";
+import { marketSubmission } from "./market-payment.mjs";
 import { commitment, evaluateCapability, verifies, verifyParties } from "./signing.mjs";
 import { amountOf, identifier, publicKey } from "./stage.mjs";
 
@@ -49,8 +50,9 @@ const clone = value => structuredClone(value);
 
 function intentFor(request, app, caller, op) {
   const { unit, idempotency_key, valid_until } = request;
-  const id = commitment("submission", { app: app.id, world: app.world, caller, unit, idempotency_key });
-  return { unit, caller, idempotency_key, valid_until, submission_id: id.split(".").at(-1), ops: [op] };
+  const submission_id = op.kind === "marketplace-order" ? marketSubmission(op.order_id, idempotency_key) :
+    commitment("submission", { app: app.id, world: app.world, caller, unit, idempotency_key }).split(".").at(-1);
+  return { unit, caller, idempotency_key, valid_until, submission_id, ops: [op] };
 }
 
 function feeFor(amount, { bps, flat } = { bps: 0, flat: "0" }) {
@@ -271,12 +273,19 @@ export function createCurrencyLibrary(host) {
     if (checkout) {
       // Keep the wallet credential inside call(). The adapter may request
       // this exact submission, never supply an alternate intent or grant.
-      const submit = () => call(ctx, user, proof, async () => {
-        check(same(item, await resolve()));
-        if (grant) check(same(grant, await access(ctx, user, "purchase", details)));
-      });
+      let started = false, paid = false;
+      const submit = async () => {
+        check(!started);
+        started = true;
+        const status = await call(ctx, user, proof, async () => {
+          check(same(item, await resolve()));
+          if (grant) check(same(grant, await access(ctx, user, "purchase", details)));
+        });
+        paid = status === "success";
+        return status;
+      };
       const result = await host.marketplace.purchase(clone(proof), submit);
-      check(result.order_id === item.order_id);
+      check(paid && result.order_id === item.order_id);
       return Object.freeze({ order_id: item.order_id });
     }
     const result = await host.marketplace.purchase(proof);
