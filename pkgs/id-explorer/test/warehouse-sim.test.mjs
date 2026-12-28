@@ -244,9 +244,14 @@ test("Oracle: renderWarehouseMap renders cleanly with zero NaN coords and respec
   const fullTextOps = ctxFull.ops.filter((o) => o[0] === "fillText").length;
   const fullDashOps = ctxFull.ops.filter((o) => o[0] === "setLineDash").length;
   const fullArcOps = ctxFull.ops.filter((o) => o[0] === "arc").length;
+  const fullRectOps = ctxFull.ops.filter((o) => o[0] === "fillRect").length;
+  const fullClosePathOps = ctxFull.ops.filter((o) => o[0] === "closePath").length;
   assert.ok(fullTextOps > 0, "Labels layer should draw text");
   assert.ok(fullDashOps > 0, "Edge curves / split clusters should use dashed strokes");
-  assert.ok(fullArcOps >= 60, "Cabinets & epicenters should draw arcs");
+  assert.ok(
+    fullArcOps + fullRectOps + fullClosePathOps >= 60,
+    "Cabinets (circles/squares/diamonds) & epicenters should draw geometry",
+  );
 
   // Disable overlays and verify draw op reduction
   ctrl.setLayer("labels", false);
@@ -259,6 +264,114 @@ test("Oracle: renderWarehouseMap renders cleanly with zero NaN coords and respec
   assert.equal(ctxMinimal.ops.filter((o) => o[0] === "fillText").length, 0);
   assert.equal(ctxMinimal.ops.filter((o) => o[0] === "setLineDash").length, 0);
   assert.ok(ctxMinimal.ops.filter((o) => o[0] === "arc").length < fullArcOps);
+});
+
+test("Oracle: all 4 (kind x origin) quadrants produce distinct canvas drawing primitives and styles", () => {
+  const vp = { width: 800, height: 600 };
+  const baseCamera = { x: 0, y: 0, zoom: 0.08 };
+  const baseLayers = {
+    edgeCurves: false,
+    epicenters: false,
+    splitClusters: false,
+    blockGrid: false,
+    boxesShelves: false,
+    originRing: true,
+    labels: false,
+  };
+
+  const renderSingle = (placement, colorMode = "quadrant") => {
+    const ops = [];
+    const state = { fillStyle: "", strokeStyle: "", lineWidth: 1, globalAlpha: 1, font: "" };
+    const ctx = new Proxy(state, {
+      get(target, prop) {
+        if (prop in target) return target[prop];
+        if (prop === "ops") return ops;
+        return (...args) => {
+          ops.push({
+            op: String(prop),
+            args,
+            fillStyle: target.fillStyle,
+            strokeStyle: target.strokeStyle,
+          });
+        };
+      },
+      set(target, prop, value) {
+        target[prop] = value;
+        return true;
+      },
+    });
+    renderWarehouseMap(
+      ctx,
+      {
+        tick: 1,
+        placements: [placement],
+        overlay: {},
+        trails: [],
+        camera: baseCamera,
+        selectedId: null,
+        config: { ...DEFAULT_SIM_CONFIG, colorMode, layers: baseLayers },
+      },
+      vp,
+      { scanlines: false },
+    );
+    // Drop background fillRect (full canvas) so only cabinet draw ops remain
+    return ops.filter((o) => !(o.op === "fillRect" && o.args[2] === vp.width && o.args[3] === vp.height));
+  };
+
+  const repoRocOps = renderSingle({
+    id: "q-repo-roc",
+    kind: "roc",
+    origin: "repo",
+    worldPos: { x: 0, y: 0 },
+  });
+  const webRocOps = renderSingle({
+    id: "q-web-roc",
+    kind: "roc",
+    origin: "web",
+    worldPos: { x: 0, y: 0 },
+  });
+  const repoCartOps = renderSingle({
+    id: "q-repo-cart",
+    kind: "cartridge",
+    origin: "repo",
+    vmFamily: "nes",
+    worldPos: { x: 0, y: 0 },
+  });
+  const webCartOps = renderSingle({
+    id: "q-web-cart",
+    kind: "cartridge",
+    origin: "web",
+    vmFamily: "wasm4",
+    worldPos: { x: 0, y: 0 },
+  });
+
+  // 1st-party Roc: single solid circle (1 arc, gold fill)
+  assert.equal(repoRocOps.filter((o) => o.op === "arc").length, 1);
+  assert.equal(repoRocOps.find((o) => o.op === "fill")?.fillStyle, "#fbbf24");
+
+  // 3rd-party Roc: ringed circle (2 arcs, coral fill + outer #ffe4e6 ring)
+  assert.equal(webRocOps.filter((o) => o.op === "arc").length, 2);
+  assert.equal(webRocOps.find((o) => o.op === "fill")?.fillStyle, "#fb7185");
+  assert.ok(webRocOps.some((o) => o.op === "stroke" && o.strokeStyle === "#ffe4e6"));
+
+  // 1st-party Cartridge: solid square (fillRect + strokeRect, cyan fill, 0 arcs)
+  assert.equal(repoCartOps.filter((o) => o.op === "arc").length, 0);
+  assert.equal(repoCartOps.filter((o) => o.op === "fillRect").length, 1);
+  assert.equal(repoCartOps.find((o) => o.op === "fillRect")?.fillStyle, "#22d3ee");
+
+  // 3rd-party Cartridge: framed diamond (2 closePath polygons, violet fill + #f3e8ff frame, 0 arcs)
+  assert.equal(webCartOps.filter((o) => o.op === "arc").length, 0);
+  assert.equal(webCartOps.filter((o) => o.op === "closePath").length, 2);
+  assert.equal(webCartOps.find((o) => o.op === "fill")?.fillStyle, "#a855f7");
+  assert.ok(webCartOps.some((o) => o.op === "stroke" && o.strokeStyle === "#f3e8ff"));
+
+  // VM-family colorMode switches fill away from quadrant palette while preserving shape
+  const vmModeCartOps = renderSingle(
+    { id: "q-vm-cart", kind: "cartridge", origin: "web", vmFamily: "nes", familyAccent: "#e63946", worldPos: { x: 0, y: 0 } },
+    "vm-family",
+  );
+  assert.equal(vmModeCartOps.find((o) => o.op === "fill")?.fillStyle, "#e63946");
+  assert.equal(vmModeCartOps.filter((o) => o.op === "closePath").length, 2);
 });
 
 test("Oracle: static HTML / CSS / ESM integrity & ui-conformance compliance", () => {

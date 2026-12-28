@@ -23,10 +23,51 @@ export const VM_FAMILIES = Object.freeze([
   ...ENGINE_VM_FAMILIES.filter((vm) => !DEFAULT_ACTIVE_VMS.includes(vm)),
 ]);
 
+export const QUADRANT_PALETTE = Object.freeze({
+  repoRoc: Object.freeze({
+    fill: "#fbbf24",
+    stroke: "#18181b",
+    ring: null,
+    shape: "circle",
+    label: "1st-Party Roc (Repo)",
+  }),
+  webRoc: Object.freeze({
+    fill: "#fb7185",
+    stroke: "#18181b",
+    ring: "#ffe4e6",
+    shape: "ring-circle",
+    label: "3rd-Party Roc (Web)",
+  }),
+  repoCartridge: Object.freeze({
+    fill: "#22d3ee",
+    stroke: "#083344",
+    ring: null,
+    shape: "square",
+    label: "1st-Party Cartridge (Repo)",
+  }),
+  webCartridge: Object.freeze({
+    fill: "#a855f7",
+    stroke: "#2e1065",
+    ring: "#f3e8ff",
+    shape: "framed-diamond",
+    label: "3rd-Party Cartridge (Web)",
+  }),
+});
+
+export function getCabinetQuadrant(placement) {
+  const isCartridge = placement?.kind === "cartridge";
+  const isWeb = placement?.origin === "web";
+  if (isCartridge) {
+    return isWeb ? "webCartridge" : "repoCartridge";
+  }
+  return isWeb ? "webRoc" : "repoRoc";
+}
+
 export const DEFAULT_SIM_CONFIG = Object.freeze({
   seed: "warehouse-sim-1",
   speed: 12,
   autoFit: true,
+  colorMode: "quadrant",
   ratios: Object.freeze({
     repoRoc: 35,
     repoCustomWasm: 10,
@@ -98,6 +139,10 @@ function mergeConfig(base, patch = {}) {
     seed: patch.seed !== undefined ? String(patch.seed) : base.seed,
     speed: patch.speed !== undefined ? Math.max(1, Math.min(60, Number(patch.speed) || 12)) : base.speed,
     autoFit: patch.autoFit !== undefined ? Boolean(patch.autoFit) : base.autoFit,
+    colorMode:
+      patch.colorMode === "vm-family" || patch.colorMode === "quadrant"
+        ? patch.colorMode
+        : base.colorMode,
     ratios: { ...base.ratios, ...(patch.ratios ?? {}) },
     activeVmFamilies: Array.isArray(patch.activeVmFamilies)
       ? [...patch.activeVmFamilies]
@@ -750,32 +795,79 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
     ctx.restore();
   }
 
-  // 7. Cabinets
+  // 7. Cabinets (4-Quadrant Kind × Party Shapes & Colors)
+  const colorMode = snapshot?.config?.colorMode === "vm-family" ? "vm-family" : "quadrant";
   const dotRadius = Math.max(3.2, Math.min(10, 88 * camera.zoom));
+
+  const drawDiamond = (cx, cy, r) => {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r);
+    ctx.lineTo(cx + r, cy);
+    ctx.lineTo(cx, cy + r);
+    ctx.lineTo(cx - r, cy);
+    ctx.closePath();
+  };
+
   for (let i = 0; i < placements.length; i++) {
     const p = placements[i];
     const s = worldToScreen(p.worldPos.x, p.worldPos.y, camera, { width, height });
     if (s.x < -20 || s.x > width + 20 || s.y < -20 || s.y > height + 20) continue;
 
-    const accent = p.familyAccent || getFamilyAccentColor(p);
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(s.x, s.y, dotRadius, 0, Math.PI * 2);
-    ctx.fill();
+    const quadKey = getCabinetQuadrant(p);
+    const quad = QUADRANT_PALETTE[quadKey];
+    const fill = colorMode === "quadrant" ? quad.fill : (p.familyAccent || getFamilyAccentColor(p));
 
-    if (layers.originRing) {
+    if (p.kind === "cartridge") {
       if (p.origin === "web") {
-        ctx.strokeStyle = "#e2f8ff";
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, dotRadius + 2.2, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      if (p.isVmHost) {
-        ctx.fillStyle = "#ffffff";
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, Math.max(1.5, dotRadius * 0.38), 0, Math.PI * 2);
+        // 3rd-Party Cartridge (Web/Vendored): Framed Diamond
+        const dr = dotRadius * 1.18;
+        ctx.fillStyle = fill;
+        ctx.strokeStyle = quad.stroke;
+        ctx.lineWidth = 1.2;
+        drawDiamond(s.x, s.y, dr);
         ctx.fill();
+        ctx.stroke();
+
+        if (layers.originRing) {
+          ctx.strokeStyle = quad.ring || "#f3e8ff";
+          ctx.lineWidth = 1.5;
+          drawDiamond(s.x, s.y, dr + 2.4);
+          ctx.stroke();
+        }
+      } else {
+        // 1st-Party Cartridge (Repo): Solid Square
+        const half = dotRadius * 0.92;
+        const size = half * 2;
+        ctx.fillStyle = fill;
+        ctx.fillRect(s.x - half, s.y - half, size, size);
+        ctx.strokeStyle = quad.stroke;
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(s.x - half, s.y - half, size, size);
+      }
+    } else {
+      // Roc / Custom-WASM: Circle (Solid for 1st-party Repo, Ringed for 3rd-party Web)
+      ctx.fillStyle = fill;
+      ctx.strokeStyle = quad.stroke;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, dotRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      if (layers.originRing) {
+        if (p.origin === "web") {
+          ctx.strokeStyle = quad.ring || "#ffe4e6";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, dotRadius + 2.4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        if (p.isVmHost) {
+          ctx.fillStyle = "#ffffff";
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, Math.max(1.5, dotRadius * 0.38), 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
@@ -783,7 +875,7 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
       ctx.strokeStyle = "#ffca55";
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(s.x, s.y, dotRadius + 5, 0, Math.PI * 2);
+      ctx.arc(s.x, s.y, dotRadius + 5.5, 0, Math.PI * 2);
       ctx.stroke();
     }
   }
@@ -840,21 +932,73 @@ export function renderWarehouseMap(ctx, snapshot, viewport, options = {}) {
       ctx.fillText(`${ep.label} (${ep.count})`, s.x + 8, s.y - 6);
     }
 
-    // Compact legend bottom-left
+    // 4-Quadrant Swatch Legend bottom-left
+    const legW = 292;
+    const legH = 128;
     const legX = 12;
-    const legY = height - 74;
-    ctx.fillStyle = "rgba(11, 17, 23, 0.82)";
-    ctx.fillRect(legX, legY, 240, 62);
+    const legY = height - legH - 12;
+    ctx.fillStyle = "rgba(11, 17, 23, 0.88)";
+    ctx.fillRect(legX, legY, legW, legH);
     ctx.strokeStyle = "#2a3a4d";
     ctx.lineWidth = 1;
-    ctx.strokeRect(legX, legY, 240, 62);
+    ctx.strokeRect(legX, legY, legW, legH);
 
+    const sx = legX + 18;
+    const rowY = [legY + 18, legY + 37, legY + 56, legY + 75];
+
+    // 1. 1st-Party Roc (Repo) — Solid Gold Circle
+    ctx.fillStyle = QUADRANT_PALETTE.repoRoc.fill;
+    ctx.strokeStyle = QUADRANT_PALETTE.repoRoc.stroke;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(sx, rowY[0] - 4, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
     ctx.fillStyle = "#edf4f7";
-    ctx.fillText("Solid: Repo · Ring: Web · Pip: Host", legX + 8, legY + 20);
+    ctx.fillText("1st-Party Roc (Repo) · Circle", sx + 14, rowY[0]);
+
+    // 2. 3rd-Party Roc (Web) — Ringed Coral Circle
+    ctx.fillStyle = QUADRANT_PALETTE.webRoc.fill;
+    ctx.beginPath();
+    ctx.arc(sx, rowY[1] - 4, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = QUADRANT_PALETTE.webRoc.ring;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(sx, rowY[1] - 4, 7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#edf4f7";
+    ctx.fillText("3rd-Party Roc (Web) · Ringed", sx + 14, rowY[1]);
+
+    // 3. 1st-Party Cartridge (Repo) — Solid Cyan Square
+    ctx.fillStyle = QUADRANT_PALETTE.repoCartridge.fill;
+    ctx.fillRect(sx - 4.5, rowY[2] - 8.5, 9, 9);
+    ctx.strokeStyle = QUADRANT_PALETTE.repoCartridge.stroke;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(sx - 4.5, rowY[2] - 8.5, 9, 9);
+    ctx.fillStyle = "#edf4f7";
+    ctx.fillText("1st-Party Cart (Repo) · Square", sx + 14, rowY[2]);
+
+    // 4. 3rd-Party Cartridge (Web) — Framed Violet Diamond
+    ctx.fillStyle = QUADRANT_PALETTE.webCartridge.fill;
+    drawDiamond(sx, rowY[3] - 4, 5.2);
+    ctx.fill();
+    ctx.strokeStyle = QUADRANT_PALETTE.webCartridge.ring;
+    ctx.lineWidth = 1.3;
+    drawDiamond(sx, rowY[3] - 4, 7.6);
+    ctx.stroke();
+    ctx.fillStyle = "#edf4f7";
+    ctx.fillText("3rd-Party Cart (Web) · Diamond", sx + 14, rowY[3]);
+
+    // Edge curves + Epicenter + Status line
     ctx.fillStyle = "#6dffad";
-    ctx.fillText("Dashed: Global Edge · +: Epicenter", legX + 8, legY + 38);
+    ctx.fillText("Pip: VM Host · Dashed: Edge · +: Epi", legX + 10, legY + 98);
     ctx.fillStyle = "#9eb3c4";
-    ctx.fillText(`Tick ${snapshot?.tick ?? 0} · ${placements.length} cabs`, legX + 8, legY + 54);
+    ctx.fillText(
+      `Tick ${snapshot?.tick ?? 0} · ${placements.length} cabs · ${colorMode === "quadrant" ? "4-Quadrant" : "VM Accent"}`,
+      legX + 10,
+      legY + 116,
+    );
     ctx.restore();
   }
 
@@ -1074,6 +1218,13 @@ export function mountWarehouseSim(doc = document) {
   const autoFitInput = doc.getElementById("chk-autofit");
   if (autoFitInput) {
     autoFitInput.addEventListener("change", () => controller.setConfig({ autoFit: autoFitInput.checked }));
+  }
+
+  const colorModeSelect = doc.getElementById("sel-color-mode");
+  if (colorModeSelect) {
+    colorModeSelect.addEventListener("change", () => {
+      controller.setConfig({ colorMode: colorModeSelect.value });
+    });
   }
 
   const layerBindings = [

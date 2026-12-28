@@ -353,6 +353,11 @@ button.accent {
   border-radius: 50%;
 }
 
+.color-mode-row {
+  grid-column: 1 / -1;
+  margin-bottom: 4px;
+}
+
 .shuffle-actions {
   display: flex;
   align-items: center;
