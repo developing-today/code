@@ -4854,10 +4854,16 @@ mod tests {
     // module resets to init(0).
     const TIC_TAC_TOE_WASM: &[u8] = include_bytes!("../tests/fixtures/tic-tac-toe-v1.wasm");
 
+    // Versioned snapshot assertions use the current package binary while
+    // the legacy fixture above remains pinned for nine-byte restore tests.
     #[cfg(feature = "sandbox-exec")]
-    fn wasm_game_records(snapshot: &[u8]) -> serde_json::Value {
+    const TIC_TAC_TOE_V2_WASM: &[u8] =
+        include_bytes!("../apps/tic-tac-toe/program/tic-tac-toe.wasm");
+
+    #[cfg(feature = "sandbox-exec")]
+    fn wasm_game_records_for_package(snapshot: &[u8], package_bytes: &[u8]) -> serde_json::Value {
         let sandbox = crate::sandbox::Sandbox::compile(
-            TIC_TAC_TOE_WASM,
+            package_bytes,
             crate::sandbox::SandboxLimits::default(),
         )
         .unwrap();
@@ -4935,6 +4941,7 @@ mod tests {
         )
     }
 
+    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_post_object_with_roles_and_genesis(
         author: &SigningKey,
         opponent: &SigningKey,
@@ -4942,6 +4949,46 @@ mod tests {
         genesis: &str,
         author_role: &str,
         opponent_role: &str,
+    ) -> SignedBoardObject {
+        wasm_game_post_object_for_roles_and_package(
+            author,
+            opponent,
+            board,
+            genesis,
+            author_role,
+            opponent_role,
+            TIC_TAC_TOE_WASM,
+        )
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn wasm_game_post_object_for_package(
+        author: &SigningKey,
+        opponent: &SigningKey,
+        board: ArtifactHash,
+        genesis: &str,
+        package_bytes: &[u8],
+    ) -> SignedBoardObject {
+        wasm_game_post_object_for_roles_and_package(
+            author,
+            opponent,
+            board,
+            genesis,
+            "x",
+            "o",
+            package_bytes,
+        )
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn wasm_game_post_object_for_roles_and_package(
+        author: &SigningKey,
+        opponent: &SigningKey,
+        board: ArtifactHash,
+        genesis: &str,
+        author_role: &str,
+        opponent_role: &str,
+        package_bytes: &[u8],
     ) -> SignedBoardObject {
         let participants = vec![
             GameParticipant {
@@ -4960,7 +5007,7 @@ mod tests {
             BoardObject::GamePost(GamePost {
                 board,
                 package: GamePackageRef {
-                    hash: ArtifactHash::new(sha256_hex(TIC_TAC_TOE_WASM)).unwrap(),
+                    hash: ArtifactHash::new(sha256_hex(package_bytes)).unwrap(),
                     version: "0.1.0".to_owned(),
                 },
                 mode: GameMode::AsyncTurns,
@@ -5211,17 +5258,19 @@ mod tests {
         let mut graph = BoardGraph::default();
         let root_hash = graph.insert(board(&creator)).unwrap();
         let game_hash = graph
-            .insert(wasm_game_post_object(
+            .insert(wasm_game_post_object_for_package(
                 &creator,
                 &opponent,
                 root_hash.clone(),
+                "---------",
+                TIC_TAC_TOE_V2_WASM,
             ))
             .unwrap();
 
         // Replay refuses a game with no signed challenge acceptance.
         assert!(
             graph
-                .replay_game_lineage(&game_hash, &game_hash, TIC_TAC_TOE_WASM)
+                .replay_game_lineage(&game_hash, &game_hash, TIC_TAC_TOE_V2_WASM)
                 .is_err()
         );
         graph
@@ -5259,10 +5308,10 @@ mod tests {
         }
         let head = prev.unwrap();
         let state = graph
-            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap();
         assert_eq!(state, b"T2XXXOO----1001XD");
-        let records = wasm_game_records(&state);
+        let records = wasm_game_records_for_package(&state, TIC_TAC_TOE_V2_WASM);
         assert_eq!(records["board"], "XXXOO----");
         assert_eq!(records["plays"].as_u64(), Some(5));
         assert_eq!(records["winner"], "X");
@@ -5273,7 +5322,7 @@ mod tests {
         // The same signed lineage and the same bytes replay to the
         // same state, every time.
         let replayed = graph
-            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap();
         assert_eq!(replayed, state);
 
@@ -5307,31 +5356,86 @@ mod tests {
         wasm_game_lineage_with_roles_and_genesis(&turns, genesis)
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    fn wasm_game_lineage_with_genesis_for_package(
+        actions: &[&str],
+        genesis: &str,
+        package_bytes: &[u8],
+    ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
+        let turns: Vec<(&str, &str)> = actions
+            .iter()
+            .enumerate()
+            .map(|(index, action)| (if index % 2 == 0 { "x" } else { "o" }, *action))
+            .collect();
+        wasm_game_lineage_with_roles_and_genesis_for_package(&turns, genesis, package_bytes)
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_lineage_with_roles_and_genesis(
         turns: &[(&str, &str)],
         genesis: &str,
     ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
-        wasm_game_lineage_with_participant_roles(turns, genesis, "x", "o")
+        wasm_game_lineage_with_participant_roles_for_package(
+            turns,
+            genesis,
+            "x",
+            "o",
+            TIC_TAC_TOE_WASM,
+        )
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    fn wasm_game_lineage_with_roles_and_genesis_for_package(
+        turns: &[(&str, &str)],
+        genesis: &str,
+        package_bytes: &[u8],
+    ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
+        wasm_game_lineage_with_participant_roles_for_package(
+            turns,
+            genesis,
+            "x",
+            "o",
+            package_bytes,
+        )
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_lineage_with_participant_roles(
         turns: &[(&str, &str)],
         genesis: &str,
         creator_role: &str,
         opponent_role: &str,
     ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
+        wasm_game_lineage_with_participant_roles_for_package(
+            turns,
+            genesis,
+            creator_role,
+            opponent_role,
+            TIC_TAC_TOE_WASM,
+        )
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    fn wasm_game_lineage_with_participant_roles_for_package(
+        turns: &[(&str, &str)],
+        genesis: &str,
+        creator_role: &str,
+        opponent_role: &str,
+        package_bytes: &[u8],
+    ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
         let creator = key(71);
         let opponent = key(72);
         let mut graph = BoardGraph::default();
         let root_hash = graph.insert(board(&creator)).unwrap();
         let game_hash = graph
-            .insert(wasm_game_post_object_with_roles_and_genesis(
+            .insert(wasm_game_post_object_for_roles_and_package(
                 &creator,
                 &opponent,
                 root_hash.clone(),
                 genesis,
                 creator_role,
                 opponent_role,
+                package_bytes,
             ))
             .unwrap();
         graph
@@ -6943,9 +7047,10 @@ mod tests {
         // transition-validity check, replay consumed both turns and
         // O's action placed an X — signed roles drifted from
         // executed moves.
-        let (graph, game_hash, head) = wasm_game_lineage(&["9", "4"]);
+        let (graph, game_hash, head) =
+            wasm_game_lineage_with_genesis_for_package(&["9", "4"], "---------", TIC_TAC_TOE_V2_WASM);
         let error = graph
-            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap_err();
         assert!(
             error.to_string().contains("was ignored by the package"),
@@ -6954,41 +7059,55 @@ mod tests {
 
         // An occupied-cell action is likewise a no-op for the
         // package: X at 0, then O at 0 again.
-        let (graph, game_hash, head) = wasm_game_lineage(&["0", "0"]);
+        let (graph, game_hash, head) =
+            wasm_game_lineage_with_genesis_for_package(&["0", "0"], "---------", TIC_TAC_TOE_V2_WASM);
         assert!(
             graph
-                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
                 .is_err()
         );
 
         // A turn signed after the game is already won is ignored by
         // the package and must not extend the replayed lineage.
-        let (graph, game_hash, head) = wasm_game_lineage(&["0", "4", "1", "3", "2", "5"]);
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["0", "4", "1", "3", "2", "5"],
+            "---------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         assert!(
             graph
-                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
                 .is_err()
         );
 
         // Control: the same lineage without the post-win turn
         // replays to the winning board.
-        let (graph, game_hash, head) = wasm_game_lineage(&["0", "4", "1", "3", "2"]);
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["0", "4", "1", "3", "2"],
+            "---------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         assert_eq!(
             graph
-                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
                 .unwrap(),
             b"T2XXXOO----1001XD"
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_replay_rejects_malformed_genesis_that_package_recovers_from() {
         // UI restore intentionally falls back to a fresh game for an
         // impossible legacy board. The replay receipt must distinguish
         // that fallback from an explicitly valid initial snapshot.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis(&["1"], "XX-------");
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["1"],
+            "XX-------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         let error = graph
-            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap_err();
         assert!(
             error
@@ -6998,6 +7117,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_replay_rejects_non_turn_actions_that_change_snapshot() {
         // Hint and Auto change the snapshot without consuming one signed
@@ -7010,9 +7130,13 @@ mod tests {
             vec!["Cpu"],
             vec!["0", "4", "1", "3", "2", "Next"],
         ] {
-            let (graph, game_hash, head) = wasm_game_lineage(&actions);
+            let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+                &actions,
+                "---------",
+                TIC_TAC_TOE_V2_WASM,
+            );
             let error = graph
-                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
                 .unwrap_err();
             assert!(
                 error
@@ -7023,16 +7147,18 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_replay_rejects_a_move_signed_for_the_wrong_package_turn() {
-        let (graph, game_hash, head) = wasm_game_lineage_with_participant_roles(
+        let (graph, game_hash, head) = wasm_game_lineage_with_participant_roles_for_package(
             &[("o", "0")],
             "---------",
             "o",
             "x",
+            TIC_TAC_TOE_V2_WASM,
         );
         let error = graph
-            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap_err();
         assert!(
             error
@@ -7051,9 +7177,13 @@ mod tests {
         // the X participant, whose action "1" would then place O's
         // mark. Replay refuses the lineage instead of accepting a
         // move executed under the wrong signer.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis(&["1"], "X--------");
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["1"],
+            "X--------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         let error = graph
-            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
             .unwrap_err();
         assert!(
             error
@@ -7068,19 +7198,27 @@ mod tests {
         // cannot be verified through the sandbox interface, so no
         // non-initial genesis is replayed under a signed schedule
         // defined from the initial state.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis(&["2"], "XX-------");
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["2"],
+            "XX-------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         assert!(
             graph
-                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
                 .is_err()
         );
 
         // Control: the initial-state genesis replays the same signed
         // opening turn to X's mark in cell 1.
-        let (graph, game_hash, head) = wasm_game_lineage_with_genesis(&["1"], "---------");
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+            &["1"],
+            "---------",
+            TIC_TAC_TOE_V2_WASM,
+        );
         assert_eq!(
             graph
-                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM)
                 .unwrap(),
             b"T2-X-------0001XD"
         );
@@ -7113,15 +7251,19 @@ mod tests {
         ) {
             let owned: Vec<String> = actions.iter().map(|a| a.to_string()).collect();
             let refs: Vec<&str> = actions.clone();
-            let (graph, game_hash, head) = wasm_game_lineage_with_genesis(&refs, genesis);
-            let replayed = graph.replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM);
+            let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+                &refs,
+                genesis,
+                TIC_TAC_TOE_V2_WASM,
+            );
+            let replayed = graph.replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM);
             if genesis != "---------" {
                 prop_assert!(replayed.is_err());
             } else {
                 match tic_tac_toe_oracle(&owned) {
                     Ok(expected) => {
                         let state = replayed.unwrap();
-                        let records = wasm_game_records(&state);
+                        let records = wasm_game_records_for_package(&state, TIC_TAC_TOE_V2_WASM);
                         prop_assert_eq!(records["board"].as_str(), Some(expected.as_str()));
                         // These generated cases have at most four turns,
                         // so neither side can have won yet. Pin the complete
@@ -7199,12 +7341,16 @@ mod tests {
         ) {
             let owned: Vec<String> = actions.iter().map(|a| a.to_string()).collect();
             let refs: Vec<&str> = actions.clone();
-            let (graph, game_hash, head) = wasm_game_lineage(&refs);
-            let replayed = graph.replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM);
+            let (graph, game_hash, head) = wasm_game_lineage_with_genesis_for_package(
+                &refs,
+                "---------",
+                TIC_TAC_TOE_V2_WASM,
+            );
+            let replayed = graph.replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_V2_WASM);
             match tic_tac_toe_oracle(&owned) {
                 Ok(expected) => {
                     let state = replayed.unwrap();
-                    let records = wasm_game_records(&state);
+                    let records = wasm_game_records_for_package(&state, TIC_TAC_TOE_V2_WASM);
                     prop_assert_eq!(records["board"].as_str(), Some(expected.as_str()));
                     prop_assert_eq!(records["plays"].as_u64(), Some(owned.len() as u64));
                     prop_assert_eq!(records["mode"].as_str(), Some("duo"));
