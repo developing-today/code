@@ -304,3 +304,14 @@ test("native cancellation dismisses the matching prompt and restores the player"
   assert.deepEqual(await result, deny);
   assert.equal(a.surface.inert, false);
 });
+
+test("the native host ending a lease cancels the ask and denies later prompts", async t => {
+  const a = androidFixture(t);
+  const { request, trace } = await fixture({ answer: a.prompt });
+  const before = a.receive(), result = request(effect());
+  await before;
+  a.send({ closed: true });
+  assert.deepEqual(await result, deny);
+  assert.equal(a.surface.inert, false);
+  assert.equal(await a.prompt(trace.prompts[0], new AbortController().signal), null);
+});

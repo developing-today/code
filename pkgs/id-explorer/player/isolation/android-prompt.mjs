@@ -34,10 +34,12 @@ export function androidEscalationPrompt(surface, port) {
   port.addEventListener("messageerror", disconnect);
   port.addEventListener("close", () => { closed = true; end(null); });
   port.addEventListener("message", ({ data }) => {
-    if (!pending || closed) return;
+    if (closed) return;
     try {
       if (typeof data !== "string" || data.length > 32768) return disconnect();
-      const { id, choices } = JSON.parse(data);
+      const { id, choices, closed: ended } = JSON.parse(data);
+      if (ended === true) return disconnect();
+      if (!pending) return;
       if (id !== pending.id) return;
       if (!surface.isConnected || pending.signal.aborted || choices === null) return end(null);
       if (!Array.isArray(choices) || choices.length !== pending.count) return disconnect();

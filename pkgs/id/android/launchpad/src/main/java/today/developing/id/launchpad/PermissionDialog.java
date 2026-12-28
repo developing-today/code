@@ -42,6 +42,9 @@ final class PermissionDialog implements AutoCloseable {
     private AlertDialog dialog;
     private PermissionSheet pending;
     private boolean closed;
+    private final Runnable expire = () -> {
+        if (pending != null) finish(pending, null);
+    };
 
     PermissionDialog(Activity owner, WebView trusted, String app, String publisher, String build) {
         this.activity = owner;
@@ -167,6 +170,11 @@ final class PermissionDialog implements AutoCloseable {
                 .setOnCancelListener(d -> finish(sheet, null))
                 .create();
         dialog.show();
+        long remaining = 300000;
+        for (PermissionSheet.Ask ask : sheet.asks) {
+            remaining = Math.min(remaining, ask.expires - System.currentTimeMillis());
+        }
+        view.postDelayed(expire, Math.max(0, remaining));
         View apply = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         apply.setFilterTouchesWhenObscured(true);
         apply.setOnClickListener(v -> {
@@ -198,6 +206,7 @@ final class PermissionDialog implements AutoCloseable {
     }
 
     private void dismiss() {
+        view.removeCallbacks(expire);
         pending = null;
         AlertDialog active = dialog;
         dialog = null;
@@ -208,6 +217,7 @@ final class PermissionDialog implements AutoCloseable {
         if (closed) return;
         closed = true;
         dismiss();
+        try { port.postMessage(new WebMessage("{\"closed\":true}")); } catch (RuntimeException ignored) {}
         try { port.close(); } catch (RuntimeException ignored) {}
     }
 }
