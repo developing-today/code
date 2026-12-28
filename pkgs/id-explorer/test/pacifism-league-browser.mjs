@@ -6,7 +6,8 @@ import { chromium } from "playwright-core";
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE=process.env.ID_BROWSER_FONTS;
 const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
-  const page=await browser.newPage({hasTouch:true,viewport:{width:360,height:756}});
+  const page=await browser.newPage({hasTouch:true,serviceWorkers:"block",viewport:{width:360,height:756}});
+  page.setDefaultTimeout(10000);
   const requests=[], errors=[];
   page.on("pageerror",error=>errors.push(error.message));
   await page.route("**/*",async route=>{
@@ -14,13 +15,16 @@ try {
     if (url.origin!=="https://id.test" || !url.pathname.startsWith("/try/")) return route.abort();
     if (url.pathname==="/try/league/api") {
       const params=url.searchParams;
-      if (params.has("scope")) return route.fulfill({status:503,json:{}});
-      requests.push([request.method(),params.get("game"),params.get("difficulty")]);
-      const safe=params.get("difficulty")==="22";
+      const scope=params.get("scope"), ruleset=params.get("ruleset");
+      requests.push([request.method(),scope,ruleset,params.get("cohort")]);
+      if (request.method()!=="GET" || !scope) return route.fulfill({status:400,json:{}});
+      const safe=ruleset==="22";
       return route.fulfill({json:{
-        viewer:null,following:[],profile:null,best:null,selfReported:true,
-        rows:[{id:"u-"+"5".repeat(64),name:safe?"Safe pilot":"Classic pilot",score:safe?42:17,rank:1,avatar:"owl"}],
-      }});
+        format:"id.leaderboard/v1",scope,...(ruleset ? {ruleset:Number(ruleset)} : {}),
+        viewer:null,rows:[],
+        selfReportedRows:[{playerId:"u-"+"5".repeat(64),displayName:safe?"Safe pilot":"Classic pilot",
+          score:safe?42:17,rank:1,trust:"self_reported",source:"legacy-do"}],
+      });
     }
     const path="built"+url.pathname+(url.pathname.endsWith("/")?"index.html":"");
     const formats={html:"text/html",css:"text/css",mjs:"text/javascript",wasm:"application/wasm",json:"application/json"};
@@ -43,19 +47,17 @@ try {
   await host.getByText("Complete a game to save a score.",{exact:true}).waitFor();
   await select.selectOption("22");
   await host.getByRole("button",{name:"Public standings",exact:true}).tap();
-  await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
   await host.getByText("Safe pilot",{exact:true}).waitFor();
   await host.getByText(/Self-reported scores/).waitFor();
   assert.equal(await host.getByText("Classic pilot",{exact:true}).count(),0);
   await select.selectOption("21");
   await host.getByRole("button",{name:"Public standings",exact:true}).tap();
-  await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
   await host.getByText("Classic pilot",{exact:true}).waitFor();
   assert.equal(await host.getByText("Safe pilot",{exact:true}).count(),0);
   await open("&offline=1");
   await host.getByText("Complete a game to save a score.",{exact:true}).waitFor();
   assert.equal(await host.getByRole("button",{name:"Public standings",exact:true}).count(),0);
-  assert.deepEqual(requests,[["GET","pacifism","22"],["GET","pacifism","21"]]);
+  assert.deepEqual(requests,[["GET","pacifism","22","all"],["GET","pacifism","21","all"]]);
   for (const id of ["asteroids","space-invaders","trio-drop","bricks","yacht"]) {
     await page.goto("https://id.test/try/player/?app="+id);
     await page.waitForSelector('body[data-state="ready"]');
@@ -81,9 +83,8 @@ try {
     }
     assert.equal(requests.length,before);
     await host.getByRole("button",{name:"Public standings",exact:true}).tap();
-    await host.getByRole("button",{name:"Legacy scores",exact:true}).tap();
     await host.getByText("Classic pilot",{exact:true}).waitFor();
-    assert.deepEqual(requests.slice(before),[["GET",id,"2"]]);
+    assert.deepEqual(requests.slice(before),[["GET",id,null,"all"]]);
     for (const [name,app] of [["Live chat","irc"],["Forum","phpbb"]]) {
       assert.equal(await host.getByRole("link",{name,exact:true}).getAttribute("href"),
         "/try/player/?app="+app+"&room="+id);
