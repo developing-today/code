@@ -1,3 +1,4 @@
+import { androidEscalationPrompt } from "../player/isolation/android-prompt.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
@@ -237,4 +238,69 @@ test("user consent cannot override the host ceiling or loss of that ceiling duri
   assert.deepEqual(gate.trace.sequence, []);
   assert.deepEqual(await gate.request(effect()), deny);
   assert.deepEqual(gate.trace.sequence, ["pause", "prompt", "resume"]);
+});
+
+function androidFixture(t) {
+  const { port1, port2 } = new MessageChannel();
+  const win = {}; win.top = win;
+  const surface = { ownerDocument: { defaultView: win }, isConnected: true, inert: false, style: { opacity: "1" } };
+  const bridge = androidEscalationPrompt(surface, port1);
+  t.after(() => { bridge.disconnect(); port2.close(); });
+  const receive = () => new Promise(resolve => port2.addEventListener("message", e => resolve(JSON.parse(e.data)), { once: true }));
+  port2.start();
+  return { surface, ...bridge, receive, send: reply => port2.postMessage(JSON.stringify(reply)) };
+}
+
+test("the native prompt receives the signed identity and the host journals only a narrowed decision", async t => {
+  const a = androidFixture(t);
+  const { request, trace } = await fixture({ answer: a.prompt });
+  const before = a.receive();
+  const result = request(effect(read("b"), { reason: "<b>story</b>", context: "Private context" }));
+  const packet = await before;
+  assert.equal(packet.app, "counter");
+  assert.equal(packet.publisher, "example");
+  assert.equal(packet.buildSha256, "e".repeat(64));
+  assert.equal(packet.launch[0].key, "time.tick");
+  assert.equal(packet.later[0].key, read("a").ref);
+  assert.equal(packet.requests[0].warning, true);
+  assert.equal(packet.requests[0].reason, "<b>story</b>");
+  assert.ok(a.surface.inert);
+  assert.deepEqual(trace.sequence, ["pause", "prompt"]);
+  a.send({ id: crypto.randomUUID(), choices: [once] });
+  a.send({ id: packet.id, choices: [{ action: "session", maxUses: 2, expires: expires - 1000 }] });
+  const response = await result;
+  assert.equal(response.status, "grant");
+  assert.equal(response.capability.maxUses, 2);
+  assert.equal(response.capability.expires, expires - 1000);
+  assert.deepEqual(trace.sequence, ["pause", "prompt", "retain", "resume"]);
+  assert.equal(a.surface.inert, false);
+  assert.equal(a.surface.style.opacity, "1");
+  const event = await evidence(trace.retained[0]);
+  assert.ok(event.outOfCeiling);
+  assert.doesNotMatch(JSON.stringify(event), /story|Private context/);
+});
+
+test("Android dismissal, denial, never and excess authority all withhold the capability", async t => {
+  for (const choices of [null, [{ action: "deny" }], [{ action: "never" }], [{ action: "session", maxUses: 6 }]]) {
+    const a = androidFixture(t);
+    const { request } = await fixture({ answer: a.prompt });
+    const before = a.receive(), result = request(effect());
+    const { id } = await before;
+    a.send({ id, choices });
+    assert.deepEqual(await result, deny);
+    assert.equal(a.surface.inert, false);
+  }
+});
+
+test("native cancellation dismisses the matching prompt and restores the player", async t => {
+  const a = androidFixture(t);
+  const stop = new AbortController();
+  const { request } = await fixture({ answer: model => a.prompt(model, stop.signal) });
+  const before = a.receive(), result = request(effect());
+  const { id } = await before;
+  const cancellation = a.receive();
+  stop.abort();
+  assert.deepEqual(await cancellation, { id, cancel: true });
+  assert.deepEqual(await result, deny);
+  assert.equal(a.surface.inert, false);
 });
