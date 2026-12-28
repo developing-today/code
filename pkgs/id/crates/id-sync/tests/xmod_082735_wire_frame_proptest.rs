@@ -84,7 +84,7 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&trailing);
         let trailing_err = FrameV1::decode(&with_trailing);
-        prop_assert_eq!(trailing_err, Err(FrameError::Trailing(trailing.len())));
+        prop_assert_eq!(&trailing_err, &Err(FrameError::Trailing(trailing.len())));
         if let Err(err) = trailing_err {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
@@ -101,7 +101,7 @@ proptest! {
             }
             None => {
                 let kind_err = frame.endpoint_kind();
-                prop_assert_eq!(kind_err, Err(FrameError::UnknownKind(frame.kind)));
+                prop_assert_eq!(&kind_err, &Err(FrameError::UnknownKind(frame.kind)));
                 if let Err(err) = kind_err {
                     prop_assert_eq!(err.code(), ErrorCode::UnknownType);
                 }
@@ -122,7 +122,7 @@ proptest! {
             .encode()
             .map_err(|e| TestCaseError::fail(format!("encode wrong major failed: {e}")))?;
         let dec = FrameV1::decode(&encoded_wrong);
-        prop_assert_eq!(dec, Err(FrameError::UnsupportedMajor(bad_major)));
+        prop_assert_eq!(&dec, &Err(FrameError::UnsupportedMajor(bad_major)));
         if let Err(err) = dec {
             prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
         }
@@ -130,7 +130,7 @@ proptest! {
         // Extension type 0x0000 is refused on encode.
         frame.extensions.push((0, ext_bytes));
         let enc = frame.encode();
-        prop_assert_eq!(enc, Err(FrameError::ReservedExtension));
+        prop_assert_eq!(&enc, &Err(FrameError::ReservedExtension));
         if let Err(err) = enc {
             prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
         }
