@@ -157,17 +157,62 @@ const reject = (status, statusCode = 200, extra = {}) => ({
     score: null, trust: "self_reported", ...extra },
 });
 
+function supported(release) {
+  return release?.module instanceof WebAssembly.Module && digest(release.buildSha256) &&
+    digest(release.validatorSha256) && release.abi === "id.roc-web-wasm/v1" &&
+    typeof release.revision === "string" && /^[0-9a-f]{40}$/.test(release.revision) &&
+    WebAssembly.Module.imports(release.module).length === 0;
+}
+
+// The v1 transcript pins a game, version and guest digest. It carries no
+// revision. Never resolve ambiguous tuples by date, order or an uploaded ID.
+function selectValidator(header, env) {
+  const current = env?.RUN_VALIDATORS?.[header.appId];
+  if (!supported(current)) return reject("unsupported");
+  const installed = current.buildSha256 === header.buildSha256 &&
+    (current.appVersion === undefined || current.appVersion === header.appVersion);
+  const history = env.RUN_VALIDATOR_HISTORY;
+  if (history === undefined) return installed ? { release: current } : reject("build_mismatch", 422);
+  if (!Array.isArray(history) || !Object.isFrozen(history) || history.length > 32)
+    return reject("unsupported");
+  const matches = history.filter(entry => entry?.evidence?.appId === header.appId &&
+    entry.evidence.appVersion === header.appVersion && entry.evidence.buildSha256 === header.buildSha256);
+  if (!matches.length) return installed ? { release: current } : reject("build_mismatch", 422);
+  if (installed || matches.length !== 1) return reject("ambiguous_release", 422);
+  const [entry] = matches, { module, evidence } = entry;
+  const release = { ...evidence, module };
+  if (!Object.isFrozen(entry) || !Object.isFrozen(evidence) || !supported(release) ||
+      evidence.schema !== "id.score.history/v1" || evidence.buildSha256 !== evidence.validatorSha256 ||
+      ![evidence.releaseSha256, evidence.runtimeSha256, evidence.engineSha256,
+        evidence.servicesSha256, evidence.grammarSha256, evidence.verifierSha256].every(digest))
+    return reject("unsupported");
+  return { release, evidence };
+}
+
+function permitted(env, evidence) {
+  if (!evidence) return true;
+  try { return env.allowHistoricalScore?.(evidence) === true; } catch { return false; }
+}
+
+// Check continued availability of the operator-pinned descriptor. The
+// archive cannot select a module or supply JavaScript, Wasm or a grant.
+async function available(env, evidence) {
+  try {
+    const item = await env.PACKAGES.get("validators-v1-release-" + evidence.revision + ".json");
+    if (!Number.isSafeInteger(item?.size) || item.size <= 0 || item.size > 1 << 20) return false;
+    const bytes = await item.arrayBuffer();
+    return bytes.byteLength === item.size && sha256HexSync(bytes) === evidence.releaseSha256;
+  } catch { return false; }
+}
+
 // Called on the stored owner's bundle. Never accept issuer, witness state,
 // owner, timestamps or a validator from the upload or a queue message.
 export async function verifyScore(bundle, env, context = null) {
   const { header, frames } = bundle;
   const id = header.appId;
-  const release = env?.RUN_VALIDATORS?.[id];
-  if (!release?.module || !digest(release.buildSha256) || !digest(release.validatorSha256) ||
-      release.abi !== "id.roc-web-wasm/v1" || !/^[0-9a-f]{40}$/.test(release.revision) ||
-      WebAssembly.Module.imports(release.module).length > 0)
-    return reject("unsupported");
-  if (release.buildSha256 !== header.buildSha256) return reject("build_mismatch", 422);
+  const selection = selectValidator(header, env);
+  if (!selection.release) return selection;
+  const { release, evidence: historical } = selection;
   if (!frames?.length || frames.at(-1)?.kind !== "end" || !digest(frames.at(-1).stateHash) ||
       !digest(frames[0].stateHash)) return reject("missing_evidence", 422);
   if (frames.length > 4096 || bundle.row?.total_bytes > 2 * 1024 * 1024)
@@ -190,6 +235,23 @@ export async function verifyScore(bundle, env, context = null) {
   if (!publicScoreRun({ header: { ...header, consent: { ...header.consent, publicGraph: true } }, frames: grammarFrames }))
     return reject("ineligible_practice");
 
+  if (historical) {
+    if (!permitted(env, historical)) return reject("ineligible_practice");
+    if (mocked.count) {
+      // Only an operator-enrolled competition may request historical
+      // graph simulation. Its independent evidence gate must still issue
+      // the competition receipt. The legacy receipt path refuses below.
+      try {
+        if (mocked.streams.length !== 1 || mocked.streams[0] !== "graph.get" ||
+            header.consent.privateArchive !== true || header.consent.publicGraph !== true ||
+            header.consent.replicate === true ||
+            context?.competition?.acceptsArchive?.(historical, context.inputSetup, context.owner, header.runId) !== true)
+          return reject("ineligible_practice");
+      } catch { return reject("ineligible_practice"); }
+    }
+    if (!await available(env, historical)) return reject("missing_evidence", 422);
+    if (!permitted(env, historical)) return reject("ineligible_practice");
+  }
   const validatorId = release.validatorId ?? release.validatorObjectId ?? release.validatorSha256;
   const effectProvenance = mocked.count > 0 ? {
     mockedEffects: true,
@@ -218,6 +280,7 @@ export async function verifyScore(bundle, env, context = null) {
   });
   if (!replay.ok) return reject("divergent", 422, { reason: replay.status });
   if (!replay.verified || !replay.ended || replay.status !== "verified") return reject(replay.status);
+  if (!permitted(env, historical)) return reject("ineligible_practice");
   const score = scoreSimulation(header, replay);
   if (score === null || id === "bricks" && scoringPolicy !== bricksPolicy(replay.records) ||
       scoringPolicy === bricksCombo && replay.ticks !== replay.records.ticks) {
@@ -239,6 +302,7 @@ export async function verifyScore(bundle, env, context = null) {
     runId: header.runId, appId: id, playerId: owner, receivedAt, startedAt: header.startedAt,
     buildSha256: release.buildSha256, validatorSha256: release.validatorSha256,
     validatorId, revision: release.revision, abi: release.abi,
+    ...(historical && { validatorRelease: historical }),
     settings: header.settings, settingsHash: header.settingsHash,
     gameMode: id === "pacifism" ? replay.records.mode : "solo",
     ...(scoringPolicy ? { scoringPolicy } : {}),
@@ -249,20 +313,25 @@ export async function verifyScore(bundle, env, context = null) {
     ...(live ? { observation: { from: witness.start, to: witness.last, batches: witness.count, chain: witness.chain } } : {}),
   };
   try {
+    // No archived effect can produce a legacy signature or publication.
+    if (historical && mocked.count) return reject("ineligible_practice");
     if (replicate) {
       const object = await env.publishRunEvidence({ kind: "run", data: evidence, previous: null });
       if (!digest(object?.id)) throw new Error("Missing evidence ID");
       details.objectId = object.id;
     }
+    if (!permitted(env, historical)) return reject("ineligible_practice");
     const signed = { ...details, resultId: hash(details) };
     const signature = await env.signRunReceipt(canonicalRunJson(signed));
     if (signature?.algorithm !== "Ed25519" || !digest(signature.keyId) || !/^[0-9a-f]{128}$/.test(signature.signature))
       throw new Error("Missing signature");
+    if (!permitted(env, historical)) return reject("ineligible_practice");
     const receipt = { ...signed, signature };
     const proof = { receipt };
     if (replicate) {
       const object = await env.publishRunEvidence({ kind: "receipt", data: receipt, previous: receipt.objectId });
       if (!digest(object?.id)) throw new Error("Missing receipt ID");
+      if (!permitted(env, historical)) return reject("ineligible_practice");
       proof.receiptObjectId = object.id;
     }
     return { statusCode: 200, result: {

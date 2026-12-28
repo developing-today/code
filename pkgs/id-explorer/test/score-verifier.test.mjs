@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { collect } from "../archive-validators.mjs";
+import { prepareScoreHistory } from "../score-validator-history.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { generateKeyPairSync, sign, verify } from "node:crypto";
 import { RunSession, canonicalRunJson, sha256HexSync, exportRunJson, reimportRunBundle } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
@@ -330,6 +333,25 @@ for (const [file, classic] of [
   assert.equal(result.receipt.buildSha256, buildSha256);
   assert.equal(result.receipt.scoringPolicy, classic ? "bricks-classic-v1" : "bricks-combo-v2");
   assert.deepEqual((await board()).rows[0]?.receipt, result.receipt);
+  if (process.env.ID_NEXT_BRICKS_WASM) {
+    const next = await readFile(process.env.ID_NEXT_BRICKS_WASM);
+    assert.notEqual(sha256HexSync(next), buildSha256);
+    const historical = harness(t);
+    const fixture = archiveFixture(bytes, header.appVersion, process.env.ID_BRICKS_REVISION);
+    installHistory(historical.env, fixture, next);
+    await historical.post("start", header);
+    for (let i = 0; i < frames.length; i += 10)
+      await historical.post("release-bricks/frames", { frames: frames.slice(i, i + 10) });
+    const older = await historical.post("release-bricks/verify", { score: 400 });
+    assert.equal(older.score, points);
+    assert.equal(older.receipt.revision, fixture.pin.revision);
+    assert.equal(older.receipt.validatorRelease.releaseSha256, fixture.pin.releaseSha256);
+    assert.equal(older.receipt.finalStateHash, result.receipt.finalStateHash);
+    assert.equal(older.receipt.mode, "replay");
+    assert.equal((await historical.board("&build=" + buildSha256)).rows[0].score, points);
+    console.log("Historical Bricks", JSON.stringify({ revision: fixture.pin.revision, buildSha256,
+      installed: sha256HexSync(next), points, ticks, elapsedMs: older.receipt.elapsedMs }));
+  }
   console.log("Release Bricks", JSON.stringify({ buildSha256, points, ticks, elapsedMs: result.receipt.elapsedMs,
     resultId: result.receipt.resultId, evidenceSha256: result.receipt.evidenceSha256 }));
 });
@@ -515,6 +537,12 @@ test("Oracle: pure-mocked paired checkpoint/host_event transcripts verify synchr
   assert.equal(result.receipt.revision, "c".repeat(40));
   assert.equal(inspectMockedEffects(frames).ok, true);
 
+  const history = harness(t);
+  installHistory(history.env, archiveFixture(mockBytes));
+  const unsupported = await verifyScore({ header, frames }, history.env, { owner, receivedAt: 1200 });
+  assert.equal(unsupported.result.status, "ineligible_practice");
+  assert.deepEqual(history.published, []);
+
   // Fail closed on unpaired, tampered, undeclared, live-only, and bootstrap effects
   const mutations = [
     fs => fs.filter(f => f.kind !== "host_event").map((f, i) => ({ ...f, seq: i + 1 })), // unpaired issue
@@ -532,4 +560,214 @@ test("Oracle: pure-mocked paired checkpoint/host_event transcripts verify synchr
     assert.equal(bad.result.status, "ineligible_practice", JSON.stringify(bad));
     assert.equal(bad.result.verified, false);
   }
+});
+
+test("a graph replay request alone cannot authorize legacy historical signing or replication", async t => {
+  const bytes = buildMockEffectBricksWasmBytes("graph.get");
+  const buildSha256 = sha256HexSync(bytes);
+  const session = new RunSession({
+    runId: "old-graph", appId: "bricks", appVersion: "1", settings: { appVersion: "1" },
+    seed: 7n, buildSha256, startedAt: 1000, clock: () => 1010,
+    guest: await WebWasmApp.fromModule(new WebAssembly.Module(bytes), 7n, { buildSha256 }),
+    consent: { privateArchive: true, publicGraph: true },
+  });
+  session.start();
+  session.issueEffects(() => true)[0].resolve({ rows: [] });
+  session.end();
+  const { header, frames } = session.exportBundle();
+  delete frames.at(-1).payload.app_result;
+  const { env, published } = harness(t);
+  installHistory(env, archiveFixture(bytes));
+  const sign = t.mock.method(env, "signRunReceipt");
+  const get = t.mock.method(env.PACKAGES, "get");
+  const context = { owner, receivedAt: 1010 };
+  for (const acceptsArchive of [undefined, () => false, () => { throw Error("withheld"); }, () => true]) {
+    const result = await verifyScore({ header, frames }, env, { ...context, competition: { acceptsArchive } });
+    assert.equal(result.result.verified, false);
+  }
+  assert.equal(get.mock.callCount(), 1);
+  const competition = { acceptsArchive: () => true };
+  header.consent.replicate = true;
+  assert.equal((await verifyScore({ header, frames }, env, { ...context, competition })).result.verified, false);
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal(sign.mock.callCount(), 0);
+  assert.deepEqual(published, []);
+});
+
+// Build the immutable descriptor with the existing first-party release
+// collector. Only the private fixture supplies a fake storage binding.
+function archiveFixture(wasm = bytes, appVersion = "1", revision = "2".repeat(40)) {
+  const buildSha256 = sha256HexSync(wasm);
+  const catalog = Buffer.from(JSON.stringify([{ id: "bricks", version: appVersion, wasmSha256: buildSha256 }]));
+  const { objects, descriptor } = collect(revision, name => {
+    switch (name) {
+      case "player/catalog.json": return catalog;
+      case "player/apps/bricks-web.wasm": return wasm;
+      case "player/runtime.mjs":
+      case "player/live-session.mjs":
+        return readFileSync(new URL("../../id/examples/roc-web-wasm/web/" + name.split("/")[1], import.meta.url));
+      case "player/club/app-services.mjs":
+        return readFileSync(new URL("../" + name, import.meta.url));
+      default: return Buffer.from("unused fixture asset");
+    }
+  });
+  const document = Buffer.from(JSON.stringify(descriptor));
+  const pin = { appId: "bricks", appVersion, revision, buildSha256, releaseSha256: sha256HexSync(document) };
+  objects.set("release/" + revision + ".json", document);
+  const read = key => objects.get(key);
+  const prepare = () => prepareScoreHistory([pin], read);
+  const get = async key => {
+    if (key !== "validators-v1-release-" + revision + ".json") return null;
+    return { size: document.length, arrayBuffer: async () => Uint8Array.from(document).buffer,
+      json: async () => JSON.parse(document) };
+  };
+  return { objects, descriptor, document, pin, read, prepare, get };
+}
+
+function installHistory(env, fixture, installed = buildSyntheticRocWasmBytes({ score: 99 })) {
+  const buildSha256 = sha256HexSync(installed);
+  env.RUN_VALIDATORS.bricks = { ...release, module: new WebAssembly.Module(installed),
+    appVersion: "2", buildSha256, validatorSha256: buildSha256, revision: "3".repeat(40) };
+  env.RUN_VALIDATOR_HISTORY = fixture.prepare().validators;
+  env.PACKAGES = { get: fixture.get };
+  env.allowHistoricalScore = evidence => evidence.releaseSha256 === fixture.pin.releaseSha256;
+}
+
+test("oracle: pinned history verifies an old build on first submission, preserving consent and witness", async t => {
+  const { post, env, published, board } = harness(t);
+  const fixture = archiveFixture();
+  installHistory(env, fixture);
+  t.mock.timers.enable({ apis: ["Date"], now: 5000 });
+  const network = t.mock.method(globalThis, "fetch", () => { throw Error("offline"); });
+  for (const id of ["old-continuous", "old-disconnect", "old-private"]) {
+    const { header, frames } = await run(id);
+    const visible = id !== "old-private";
+    header.consent = { privateArchive: true, publicGraph: visible, replicate: true };
+    let { witnessToken } = await post("start", { ...header, liveWitness: true });
+    for (const frame of frames) {
+      t.mock.timers.tick(frame.dtMs || 10);
+      if (id === "old-disconnect" && frame.seq === 2) t.mock.timers.tick(3000);
+      ({ witnessToken } = await post(id + "/frames", { frames: [frame], witnessToken }));
+    }
+    const result = await post(id + "/verify", { score: 400, revision: "7".repeat(40), validator: [1, 2, 3] });
+    const { receipt } = result;
+    assert.equal(receipt.score, 30);
+    assert.equal(receipt.mode, id === "old-disconnect" ? "replay" : "live");
+    assert.equal(receipt.revision, fixture.pin.revision);
+    assert.equal(receipt.validatorSha256, buildSha256);
+    assert.equal(receipt.validatorId, buildSha256);
+    assert.equal(receipt.validatorRelease.releaseSha256, fixture.pin.releaseSha256);
+    assert.equal(receipt.validatorRelease.servicesSha256, fixture.descriptor.servicesSha256);
+    const { signature, ...signed } = receipt;
+    assert.ok(await env.verifyRunReceipt(canonicalRunJson(signed), signature));
+    signed.validatorRelease.revision = "f".repeat(40);
+    assert.equal(await env.verifyRunReceipt(canonicalRunJson(signed), signature), false);
+    assert.equal((await routeRuns(new Request(origin + "/try/runs/" + id), env)).status, visible ? 200 : 404);
+  }
+  assert.deepEqual(published.map(entry => entry.kind), ["run", "receipt", "run", "receipt"]);
+  assert.equal((await board("&build=" + buildSha256 + "&revision=" + fixture.pin.revision)).rows[0].score, 30);
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test("oracle: missing authority, withdrawn or mismatched history cannot sign, replicate or substitute a validator", async t => {
+  const { env, published } = harness(t);
+  const fixture = archiveFixture();
+  installHistory(env, fixture);
+  const request = await run("history-negative");
+  request.header.consent.replicate = true;
+  const context = { owner, witness: null, receivedAt: 4000 };
+  const [entry] = env.RUN_VALIDATOR_HISTORY;
+  const deny = async (patch, status, bundle = request) => {
+    const { result } = await verifyScore(bundle, { ...env, ...patch }, context);
+    assert.equal(result.status, status);
+    assert.equal(result.verified, false);
+    assert.equal(result.score, null);
+    assert.equal(result.receipt, undefined);
+  };
+  const signer = t.mock.method(env, "signRunReceipt");
+  await deny({ RUN_VALIDATOR_HISTORY: undefined }, "build_mismatch",
+    { ...request, validator: entry, module: entry.module, bytes, RUN_VALIDATOR_HISTORY: [entry] });
+  await deny({ RUN_VALIDATOR_HISTORY: Object.freeze([entry, entry]) }, "ambiguous_release");
+  await deny({ RUN_VALIDATORS: { bricks: release } }, "ambiguous_release");
+  await deny({ RUN_VALIDATORS: {} }, "unsupported");
+  await deny({ allowHistoricalScore: undefined }, "ineligible_practice");
+  await deny({ allowHistoricalScore: async () => true }, "ineligible_practice");
+  await deny({ PACKAGES: null }, "missing_evidence");
+  for (const object of [null, { size: 1 << 21 }, { size: 3, arrayBuffer: () => Uint8Array.of(1, 2, 3).buffer }])
+    await deny({ PACKAGES: { get: () => object } }, "missing_evidence");
+  await deny({}, "build_mismatch", { ...request, header: { ...request.header, appVersion: "9" } });
+  let active = true;
+  await deny({ allowHistoricalScore: () => active, PACKAGES: { get: key => {
+    active = false;
+    return fixture.get(key);
+  } } }, "ineligible_practice");
+  assert.equal(signer.mock.callCount(), 0);
+  assert.deepEqual(published, []);
+});
+
+test("oracle: historical registry assembly refuses release drift, ABI drift, missing modules and duplicate tuples", () => {
+  const { pin, read, descriptor } = archiveFixture();
+  assert.throws(() => prepareScoreHistory([pin, pin], read));
+  for (const field of ["releaseSha256", "revision", "appVersion", "appId", "buildSha256"])
+    assert.throws(() => prepareScoreHistory([{ ...pin, [field]: "0".repeat(pin[field].length) }], read));
+  for (const key of ["abi", "engineSha256", "runtimeSha256", "servicesSha256"]) {
+    const changed = Buffer.from(JSON.stringify({ ...descriptor, [key]: "a".repeat(64) }));
+    assert.throws(() => prepareScoreHistory([{ ...pin, releaseSha256: sha256HexSync(changed) }],
+      name => name.endsWith(".json") ? changed : read(name)));
+  }
+  for (const invalid of [undefined, new Uint8Array([12])])
+    assert.throws(() => prepareScoreHistory([pin], name => name.endsWith(".wasm") ? invalid : read(name)));
+  assert.throws(() => archiveFixture(buildSyntheticRocWasmBytes({}, { importTable: true })).prepare());
+});
+
+test("oracle: workerd links the generated first-party static import and never compiles a submitted validator", async t => {
+  const { build } = await import("esbuild");
+  const { createRequire } = await import("node:module");
+  const { fileURLToPath } = await import("node:url");
+  const require = createRequire(import.meta.url);
+  const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+  const fixture = archiveFixture(), { modules, source } = fixture.prepare();
+  const current = buildSyntheticRocWasmBytes({ score: 99 }), currentHash = sha256HexSync(current);
+  const { outputFiles } = await build({
+    stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
+      import current from "./current.wasm";
+      import history from "./history.mjs";
+      import { verifyScore } from "./src/score-verifier.mjs";
+      export default { async fetch(req, env) {
+        const bundle = await req.json();
+        const result = await verifyScore(bundle, {
+          RUN_VALIDATORS: { bricks: { module: current, abi: "id.roc-web-wasm/v1", revision: "e".repeat(40),
+            buildSha256: "${currentHash}", validatorSha256: "${currentHash}" } },
+          RUN_VALIDATOR_HISTORY: history, allowHistoricalScore: () => true, PACKAGES: env.PACKAGES,
+        });
+        return Response.json(result.result);
+      }};
+    ` }, bundle: true, format: "esm", write: false, external: ["./current.wasm", "./history.mjs"],
+  });
+  const options = { cf: {}, workers: [{
+    name: "score-test", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+    modules: [
+      { type: "ESModule", path: "worker.mjs", contents: outputFiles[0].text },
+      { type: "ESModule", path: "history.mjs", contents: source },
+      { type: "CompiledWasm", path: "current.wasm", contents: current },
+      ...Array.from(modules, ([path, contents]) => ({ type: "CompiledWasm", path, contents })),
+    ], r2Buckets: ["PACKAGES"],
+  }] };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  const bucket = await mf.getR2Bucket("PACKAGES");
+  const bundle = await run("old-workerd");
+  const verify = async () => (await mf.dispatchFetch("https://score.test/", {
+    method: "POST", body: JSON.stringify({ ...bundle, validator: [...current] }),
+  })).json();
+  const key = "validators-v1-release-" + fixture.pin.revision + ".json";
+  assert.equal((await verify()).status, "missing_evidence");
+  await bucket.put(key, fixture.document);
+  const replayed = await verify();
+  assert.equal(replayed.status, "issuer_unavailable");
+  assert.equal(replayed.replayed, true);
+  assert.equal(replayed.revision, fixture.pin.revision);
+  assert.equal(replayed.validatorId, buildSha256);
+  await bucket.put(key, Buffer.from(fixture.document.toString().replace("bricks", "forged")));
+  assert.equal((await verify()).status, "missing_evidence");
 });
