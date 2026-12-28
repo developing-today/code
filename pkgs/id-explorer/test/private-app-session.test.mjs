@@ -8,6 +8,7 @@ import { owner } from "./release-fixture.mjs";
 import { signer } from "./payments/conformance.mjs";
 import { sign, verifies } from "../src/payments/signing.mjs";
 import { verifyAppAction } from "../src/payments/app-actions.mjs";
+import { controlPublisherApp } from "../src/private-app-session.mjs";
 import { graphRecord } from "../src/namespace-registry.mjs";
 
 async function setup(t) {
@@ -22,8 +23,9 @@ async function setup(t) {
       return true;
     },
   };
+  let count = 10;
   async function session(account) {
-    const request = new Request("https://id.test", { headers: { cookie: "__Host-launchpad=" + "b".repeat(64) } });
+    const request = new Request("https://id.test", { headers: { cookie: "__Host-launchpad=" + (++count).toString(16).repeat(64) } });
     const hash = await f.accounts.session(request);
     f.db.sql.exec("INSERT INTO web_sessions VALUES(?,?,?)", hash, account, Date.now() + 60_000);
     return { request, hash };
@@ -190,4 +192,50 @@ test("#32555 a different eligible viewer receives an independent, policy-limited
   await assert.rejects(service.act("secrets", f.resource));
   await assert.rejects(f.publish({ request: viewer.request }));
   assert.equal(f.records.size, 1);
+});
+
+test("#32555 a returning publisher can appeal and revoke without reactivating a suspended app", async t => {
+  const f = await setup(t), app = await f.publish();
+  const suspension = await f.transition("suspend");
+  f.logout(f.session);
+  app.disconnect();
+  const viewer = await f.sessionFor(owner);
+  const options = { request: viewer.request, accounts: f.accounts, admission: f.trusted };
+  await assert.rejects(f.publish({ request: viewer.request }));
+  const appeal = { listing: f.app, action: "appeal", previous: suspension.id, rationale: "review" };
+  await assert.rejects(controlPublisherApp({ ...appeal, listing: "other" }, options));
+  await assert.rejects(controlPublisherApp(appeal, { ...options, request: f.request }));
+  await assert.rejects(controlPublisherApp({ ...appeal, action: "reinstate" }, options));
+  const pending = await controlPublisherApp(appeal, options);
+  assert.equal(pending.status, "suspended");
+  const stop = { ...appeal, action: "revoke", previous: pending.id };
+  await assert.rejects(controlPublisherApp(stop, { ...options, admission: { ...f.trusted,
+    async signPublisher(record) {
+      const signature = await f.trusted.signPublisher(record);
+      f.logout(viewer.hash);
+      return signature;
+    },
+  } }));
+  assert.equal(f.registry.head(f.id).id, pending.id);
+  const returned = await f.sessionFor(owner);
+  const result = await controlPublisherApp(stop, { ...options, request: returned.request });
+  assert.equal(result.status, "revoked");
+  assert.ok(await verifies(f.keyHex, result.signature, "app-binding", result.record));
+  assert.equal(f.registry.resolve(f.id), null);
+});
+
+test("#32555 remote withdrawal during an external signature prevents a secret handoff", async t => {
+  const f = await setup(t), external = await signer();
+  const remote = new AbortController();
+  const app = await f.publish({ admission: { ...f.trusted, selfHostedKey: external.id,
+    async signExternal(app, key, domain, body) {
+      const signature = await sign(external.key, domain, body);
+      if (domain === "app-attestation") remote.abort("withdrawn");
+      return signature;
+    },
+  } });
+  const { service } = await openApp(t, f, app, f.request, remote.signal);
+  await assert.rejects(service.act("secrets", f.resource));
+  assert.equal(f.records.size, 0);
+  assert.ok(service.signal.aborted);
 });

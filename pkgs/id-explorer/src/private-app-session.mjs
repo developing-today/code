@@ -1,6 +1,8 @@
 // #32555. The private publisher host owns this object. A viewer gets only
 // the other end of a read-only release port. No guest can admit an app,
 // choose a signing key, rotate a binding or redeem a host challenge.
+import { appGenesis } from "./payments/app-admission.mjs";
+import { graphId } from "./payments/evidence.mjs";
 import { identifier } from "./payments/stage.mjs";
 import { admitNamedRelease } from "./named-release.mjs";
 import { serveAdmittedRelease } from "./release-service.mjs";
@@ -17,16 +19,49 @@ function current(accounts, request, session) {
   return active?.id === session.id && active.root === session.root;
 }
 
+function approvedPublisher(accounts, request, session, admission) {
+  check(current(accounts, request, session));
+  return (actor, listing) => actor === session.id && current(accounts, request, session) &&
+    (admission.currentPublisher === undefined || admission.currentPublisher(actor, listing) === true);
+}
+
+async function changeBinding(admission, binding, authorized, action, previous, rationale) {
+  check(authorized() && ["appeal", "revoke"].includes(action) && identifier(rationale) && graphId(previous));
+  const { app, key, publisher } = binding;
+  const head = admission.registry.head(app);
+  check(head?.id === previous && head.key === key && head.publisher === publisher &&
+    head.status !== "revoked" && (action !== "appeal" || head.action === "suspend"));
+  const record = Object.freeze({ action, app, previous, rationale, at: Date.now() });
+  const signature = await admission.signPublisher(record);
+  return admission.registry.commit({ record, signature }, authorized);
+}
+
+// A publisher can return after logout, a host restart or suspension. This
+// path never opens a release or creates an identity. Resolve the caller's
+// namespace again and require the exact, independently known head.
+export async function controlPublisherApp({ listing, action, previous, rationale }, {
+  request, accounts, admission,
+}) {
+  try {
+    const session = await accounts.sessionInfo(request);
+    const approved = approvedPublisher(accounts, request, session, admission);
+    const authorized = () => approved(session.id, listing);
+    check(authorized() && identifier(listing));
+    const { namespace, signer } = await admission.namespaceOf(session.id, listing);
+    const app = appGenesis(namespace, admission.world, listing).id;
+    const binding = admission.registry.head(app);
+    check(binding && binding.publisher === signer && binding.namespace === namespace);
+    return await changeBinding(admission, binding, authorized, action, previous, rationale);
+  } catch { throw Error("App session unavailable"); }
+}
+
 export async function admitPublisherApp(query, {
   request, accounts, publication, admission, readers, currency, actions,
 }) {
   let broker;
   try {
     const session = await accounts.sessionInfo(request);
-    check(current(accounts, request, session));
-    const publisher = session.id;
-    const approved = (actor, listing) => actor === publisher && current(accounts, request, session) &&
-      (admission.currentPublisher === undefined || admission.currentPublisher(actor, listing) === true);
+    const approved = approvedPublisher(accounts, request, session, admission);
     broker = await admitNamedRelease(query, publication, {
       ...admission, currentPublisher: approved,
       async namespaceOf(actor, listing) {
@@ -39,22 +74,14 @@ export async function admitPublisherApp(query, {
       },
     });
     const { binding, release } = broker;
-    const { registry, custody } = admission;
+    const { custody } = admission;
     const { app, namespace, world, path } = binding;
     const authorized = () => approved(release.publisher, release.app);
     check(authorized() && release.current());
 
-    // Authentication gates the publisher's mutations, independently of
-    // viewer sessions. Suspension ends play but must still allow an appeal
-    // or a terminal revocation of this key by its publisher.
-    async function control(action, previous, rationale) {
-      check(authorized() && ["appeal", "revoke"].includes(action) && identifier(rationale));
-      const head = registry.head(app);
-      check(head?.id === previous && head.key === binding.key && head.publisher === binding.publisher);
-      const record = Object.freeze({ action, app, previous, rationale, at: Date.now() });
-      const signature = await admission.signPublisher(record);
-      return registry.commit({ record, signature }, authorized);
-    }
+    const control = (action, previous, rationale) =>
+      changeBinding(admission, binding, authorized, action, previous, rationale);
+
     async function rotate(nextKey) {
       check(authorized() && release.current());
       const external = binding.custody === "self-hosted";

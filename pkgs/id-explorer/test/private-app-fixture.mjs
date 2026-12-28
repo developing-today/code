@@ -14,9 +14,9 @@ export async function publisherApp(t, f, options) {
   return result;
 }
 
-export async function openApp(t, f, publisher, request = f.request) {
+export async function openApp(t, f, publisher, request = f.request, signal) {
   const { port1, port2 } = new MessageChannel();
-  const service = publisher.serve(port1, request);
+  const service = publisher.serve(port1, request, signal);
   t.after(() => { service.disconnect(); port2.close(); });
   const release = await openConnectedRelease(port2, f.query, f.runtime);
   t.after(release.disconnect);

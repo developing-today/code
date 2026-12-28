@@ -29,6 +29,9 @@ release on the new binding. App grants refer to the stable graph ID
 `app.app`. To revoke or appeal an operator suspension, call
 `await app.control("revoke" | "appeal", expectedHeadId, reasonCode)`
 on the publisher host. The publisher session must still be authenticated.
+If that session ended or the host restarted, a newly authenticated
+publisher can call `controlPublisherApp({ listing, action, previous, rationale },
+{ request, accounts, admission })` without reopening a suspended release.
 Operator suspension, denial and reinstatement use the separate operator
 signer and the same append-only registry.
 
