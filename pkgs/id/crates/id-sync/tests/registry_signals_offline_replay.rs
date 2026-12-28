@@ -109,7 +109,8 @@ fn verified_deduplicates_unchanged_same_seq_keeping_latest_published_at() {
     let older = sign_list(&reg, "open", 1, 1_100, vec![entry.clone()], Vec::new());
     let newer = sign_list(&reg, "open", 1, 1_500, vec![entry], Vec::new());
 
-    let lists = SignalLists::verified(&[older, newer]).unwrap();
+    let binding_on = [older, newer];
+    let lists = SignalLists::verified(&binding_on).unwrap();
     let curators = lists.curators(&wid, 2_000);
     assert_eq!(curators.len(), 1);
     assert_eq!(curators[0].published_at, 1_500);
@@ -135,7 +136,8 @@ fn curators_enforces_expiry_boundary_and_latest_snapshot_delisting() {
         }],
         Vec::new(),
     );
-    let lists_live = SignalLists::verified(&[s1.clone()]).unwrap();
+    let binding_live = [s1.clone()];
+    let lists_live = SignalLists::verified(&binding_live).unwrap();
     assert_eq!(lists_live.curators(&wid, 2_999).len(), 1);
     // At now == expires_at, curator inclusion ends.
     assert!(lists_live.curators(&wid, 3_000).is_empty());
@@ -154,7 +156,8 @@ fn curators_enforces_expiry_boundary_and_latest_snapshot_delisting() {
             registry_seq: 2,
         }],
     );
-    let lists_delisted = SignalLists::verified(&[s1, s2]).unwrap();
+    let binding_del = [s1, s2];
+    let lists_delisted = SignalLists::verified(&binding_del).unwrap();
     assert!(lists_delisted.curators(&wid, 2_000).is_empty());
 }
 
@@ -206,7 +209,8 @@ fn history_tracks_listed_delisted_absent_and_relisted_transitions() {
     );
 
     // Deliberately pass snapshots out of order to verify seq-based sorting.
-    let lists = SignalLists::verified(&[s4, s2, s1, s3]).unwrap();
+    let binding_hist = [s4, s2, s1, s3];
+    let lists = SignalLists::verified(&binding_hist).unwrap();
     let hist = lists.history(&wid);
     assert_eq!(hist.len(), 1);
     assert_eq!(hist[0].events.len(), 4);
@@ -270,7 +274,8 @@ fn continuity_detects_clock_regression_and_world_key_equivocation() {
         Vec::new(),
     );
 
-    let lists = SignalLists::verified(&[la1, la2, lb1]).unwrap();
+    let binding_cont = [la1, la2, lb1];
+    let lists = SignalLists::verified(&binding_cont).unwrap();
     let cont = lists.continuity(&wid);
     assert_eq!(cont.links.len(), 2);
     assert_eq!(cont.regressions, vec![2]);
@@ -313,7 +318,8 @@ fn signals_marks_world_contested_when_one_registry_delists_and_another_lists() {
         }],
     );
 
-    let lists = SignalLists::verified(&[list_a, list_b]).unwrap();
+    let binding_sig = [list_a, list_b];
+    let lists = SignalLists::verified(&binding_sig).unwrap();
     let sig = lists.signals(&wid, 2_000);
     assert_eq!(sig.world_id, wid);
     assert_eq!(sig.curators.len(), 1);
