@@ -42,7 +42,9 @@ fn mk_evidence(resource: &str, plane: Plane, jurisdiction: &str, expires_at: u64
 fn eu_scope() -> Scope {
     let policy = Policy::new(["operator-ca".to_owned()])
         .allow(Plane::Processing, &["eu"], &["spill-eu"])
-        .allow(Plane::Storage, &["eu"], &["journal-eu"]);
+        .allow(Plane::Storage, &["eu"], &["journal-eu"])
+        .trust_evidence_source(Plane::Processing, "provider-control-plane")
+        .trust_evidence_source(Plane::Storage, "provider-control-plane");
     Scope::Scoped(policy)
 }
 
