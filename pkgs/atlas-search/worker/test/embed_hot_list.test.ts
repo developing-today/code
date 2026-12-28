@@ -13,7 +13,7 @@ import { EMBED_DIMS, EMBED_MODEL } from "../src/space";
 import {
   HOT_LIST_ADMIT_AFTER,
   HOT_LIST_CAPACITY,
-  getHotEmbedding,
+  hotEmbedding,
   noteEmbeddingOutcome,
   resetHotList,
 } from "../src/embed_hot_list";
@@ -67,41 +67,45 @@ const vec = (head: number) => {
 };
 
 describe("worker hot list (#34352)", () => {
-  it("admits only after the sighting threshold, keyed by normalized query", () => {
+  it("admits only after the sighting threshold, keyed by normalized query", async () => {
     resetHotList();
+    // Whitespace variants of one query share a key (the key is
+    // the normalized text); case variants do NOT — the embedder
+    // is case-sensitive, so case must re-key.
     for (let i = 0; i < HOT_LIST_ADMIT_AFTER - 1; i++) {
-      noteEmbeddingOutcome("  Hot   Query ", "service", vec(1));
-      expect(getHotEmbedding("hot query")).toBeUndefined();
+      await noteEmbeddingOutcome("  hot   query ", "service", vec(1));
+      expect(await hotEmbedding("hot query")).toBeUndefined();
     }
-    noteEmbeddingOutcome("hot query", "stored", vec(1));
-    expect(getHotEmbedding("HOT   QUERY")).toEqual(vec(1));
+    await noteEmbeddingOutcome("hot query", "stored", vec(1));
+    expect(await hotEmbedding("hot    query")).toEqual(vec(1));
+    expect(await hotEmbedding("Hot Query")).toBeUndefined();
   });
 
-  it("ignores malformed vectors and never counts hot-list fills as sightings", () => {
+  it("ignores malformed vectors and never counts hot-list fills as sightings", async () => {
     resetHotList();
-    noteEmbeddingOutcome("q", "service", [1, 2, 3]);
-    noteEmbeddingOutcome("q", "service", undefined);
+    await noteEmbeddingOutcome("q", "service", [1, 2, 3]);
+    await noteEmbeddingOutcome("q", "service", undefined);
     for (let i = 0; i < HOT_LIST_ADMIT_AFTER + 2; i++) {
-      noteEmbeddingOutcome("q", "hot-list", vec(2));
+      await noteEmbeddingOutcome("q", "hot-list", vec(2));
     }
-    expect(getHotEmbedding("q")).toBeUndefined();
+    expect(await hotEmbedding("q")).toBeUndefined();
   });
 
-  it("evicts least-frequently-used entries at capacity", () => {
+  it("evicts least-frequently-used entries at capacity", async () => {
     resetHotList();
     for (let n = 0; n < HOT_LIST_CAPACITY; n++) {
       for (let i = 0; i < HOT_LIST_ADMIT_AFTER; i++) {
-        noteEmbeddingOutcome(`filler ${n}`, "service", vec(1));
+        await noteEmbeddingOutcome(`filler ${n}`, "service", vec(1));
       }
     }
     // Bump one entry well above the rest, then overflow by one.
-    for (let i = 0; i < 5; i++) noteEmbeddingOutcome("filler 0", "stored", vec(1));
-    expect(getHotEmbedding("filler 0")).toEqual(vec(1));
+    for (let i = 0; i < 5; i++) await noteEmbeddingOutcome("filler 0", "stored", vec(1));
+    expect(await hotEmbedding("filler 0")).toEqual(vec(1));
     for (let i = 0; i < HOT_LIST_ADMIT_AFTER; i++) {
-      noteEmbeddingOutcome("newcomer", "service", vec(3));
+      await noteEmbeddingOutcome("newcomer", "service", vec(3));
     }
-    expect(getHotEmbedding("newcomer")).toEqual(vec(3));
-    expect(getHotEmbedding("filler 0")).toEqual(vec(1));
+    expect(await hotEmbedding("newcomer")).toEqual(vec(3));
+    expect(await hotEmbedding("filler 0")).toEqual(vec(1));
   });
 
   it("a hot query fills a cold DO without an embed call", async () => {
