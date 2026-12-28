@@ -293,7 +293,7 @@ proptest! {
             used: &used,
         };
         let err = ReleaseCapabilityDisclosure::from_bound_scan(target, req, Some(mismatched));
-        prop_assert_eq!(err, Err(ReleaseDisclosureError::TargetMismatch));
+        prop_assert_eq!(err.clone(), Err(ReleaseDisclosureError::TargetMismatch));
         if let Err(ref e) = err {
             prop_assert_eq!(e.code(), "target_mismatch");
         }
