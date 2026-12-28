@@ -7,6 +7,7 @@ import rpg.Combat
 import econ.Currency
 import json.JsonText
 import lib.RocText
+import lib.RocApart
 import midway.CommandLog
 
 ## Legend of the Red Dragon (LORD)-inspired daily-turn fantasy tavern BBS door RPG.
@@ -1065,20 +1066,28 @@ grant_loot_items = |inv, grants| {
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     cmd = canonical_cmd(raw)
+    if cmd == "undo" { cmd_undo(m) } else { apply_command(m, cmd) }
+}
+
+# Live input and DI1 restore canonicalize before this step. Undo rebuilds
+# from the already canonical log. Neither path needs a recursive update:
+# undo writes an assist marker, never a literal undo. Leaving a forged
+# undo unrecorded makes the strict round-trip check reject the whole tape.
+apply_command : Model, Str -> Model
+apply_command = |m, cmd| {
     if cmd == "" {
         { ..m, inspect: "", notice: "Empty command. Nothing happened. Type 'help' for commands or send a Buttons label verbatim." }
-    } else if cmd == "tick" {
+    } else if cmd == "tick" or cmd == "undo" {
         m
     } else if cmd == "reset" {
         cmd_reset(m)
-    } else if cmd == "undo" {
-        cmd_undo(m)
     } else if !arity_ok(cmd) {
         record_cmd({ ..m, inspect: "", notice: "Too many words: '${cmd}' was not acted on. Send one command exactly as shown in Buttons/help (e.g. 'forest', 'go inn', 'bank deposit 10')." }, cmd)
     } else if List.len(m.command_log) >= max_command_log {
         { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'undo' to make room." }
     } else {
-        next = dispatch(m, cmd)
+        # Keep the large command dispatcher separate from its callers.
+        next = RocApart.run(m.level == 1, m, |state| dispatch(state, cmd))
         record_cmd(next, cmd)
     }
 }
@@ -1194,7 +1203,7 @@ cmd_undo = |m| {
             Ok(idx) => {
                 removed = List.get(m.command_log, idx) ?? ""
                 new_log = List.append(remove_at(m.command_log, idx), "assist")
-                replayed = play(init(m.seed), new_log)
+                replayed = List.fold(new_log, init(m.seed), apply_command)
                 { ..replayed, inspect: "", notice: "Undid '${removed}' (assist debt ${replayed.assist_debt.to_str()} total; ${left_of(replayed.undos_used, max_undos).to_str()} undos left)." }
             }
         }
@@ -2551,7 +2560,7 @@ canonical_tape = |raw| {
 }
 
 restore : Str -> Model
-restore = |raw| CommandLog.restore(canonical_tape(raw), "DI1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |raw| CommandLog.restore(canonical_tape(raw), "DI1", max_command_log, init, apply_command, snapshot)
 
 play : Model, List(Str) -> Model
 play = |start, cmds| List.fold(cmds, start, |acc, c| update(acc, 1, c))
@@ -2579,7 +2588,7 @@ same_model = |a, b| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (56 tests)
+# Unit & Property Expect Tests (57 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: health, inventory, currency conservation, day 1, full quota.
@@ -3212,4 +3221,19 @@ expect {
     duel_hp == 8 + tonic_heal_amount and dragon_hp == duel_hp + 5 and
         duel.hero_hp.hp == duel_hp and dragon.hero_hp.hp == dragon_hp and
         tonic_count(duel) == 0 and tonic_count(dragon) == 0
+}
+
+# DI1 never serializes a live undo. Restore must reject a literal undo
+# anywhere in the tape while preserving real assist debt and old aliases.
+expect {
+    undone = play(init(7), ["f", "a", "undo"])
+    saved = snapshot(undone)
+    expected = play(init(7), ["forest", "assist"])
+    saved == "DI1:7:2:forest;assist" and
+        undone.undos_used == 1 and undone.assist_debt == 25 and
+        same_model(restore(saved), expected) and
+        same_model(restore("DI1:7:2:f;assist"), expected) and
+        same_model(restore("DI1:7:1:undo"), init(0)) and
+        same_model(restore("DI1:7:3:forest;undo;assist"), init(0)) and
+        same_model(restore("DI1:7:2:f;UNDO"), init(0))
 }
