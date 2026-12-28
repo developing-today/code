@@ -188,13 +188,14 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       }));
     },
     async verifiedStandings(friends=false,filters={}) {
-      const {build,revision,since,until,trust="all",aroundViewer=false,limit,offset=0,board:selection}=filters;
-      if (selection!==undefined && (typeof selection!=="string" || !/^[a-f0-9]{64}$/.test(selection)))
-        throw Error("Invalid board ID.");
+      const {build,revision,since,until,trust="all",aroundViewer=false,limit,offset=0}=filters;
       if (!["all","verified_tier","verified","audited"].includes(trust) ||
           build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
           [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
           since>until) throw Error("Invalid release or date filter.");
+      const selection=filters.board;
+      if (selection!==undefined && (typeof selection!=="string" || !/^[a-f0-9]{64}$/.test(selection)))
+        throw Error("Invalid board ID.");
       const safeOffset=Number.isSafeInteger(offset) && offset>=0 ? offset : 0;
       const safeLimit=Number.isSafeInteger(limit) && limit>0 ? Math.min(250,limit) : undefined;
       const query=new URLSearchParams({scope:id,cohort:"all",filter:friends?"friends":"global",trust});

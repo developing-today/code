@@ -472,7 +472,7 @@ if (process.env.ID_BOARD_BROWSER === "1")
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== issuer) { external.push(url.origin); return route.abort(); }
       if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
-        body: '<meta name="viewport" content="width=device-width,initial-scale=1"><details id="book"></details>' });
+        body: '<meta name="viewport" content="width=device-width,initial-scale=1"><div id="status"></div><details id="book"></details>' });
       const result = await transport(url.pathname + url.search, { headers: await req.allHeaders() });
       return route.fulfill({ body: await result.text(), status: result.status, headers: Object.fromEntries(result.headers) });
     });
