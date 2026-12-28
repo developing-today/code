@@ -3,7 +3,7 @@
 import { serveBatch, loadBatch } from "./batch.mjs";
 import { assembleBundle, extractBundle, serveBundle } from "./bundle.mjs";
 import { checkBundleManifest } from "./bundle-manifest.mjs";
-import { cacheMembership } from "./cache-summary.mjs";
+import { cacheMembership, takeBloomObservation } from "./cache-summary.mjs";
 import { readChunkManifest, readChunkGroup } from "./chunks.mjs";
 import { descriptor, digest } from "./pack.mjs";
 import { partialStore, syncPartial, PARTIAL_DISCREPANCY } from "./partial.mjs";
@@ -89,7 +89,10 @@ async function difference(ctx, row, index) {
 }
 
 async function negotiate(ctx, host) {
-  const held = host.summary === undefined ? () => false : await cacheMembership(host.summary, host.cache);
+  const { summary } = host;
+  const measure = takeBloomObservation(summary);
+  const trials = measure ? new Map() : null;
+  const held = summary === undefined ? () => false : await cacheMembership(summary, host.cache);
   const misses = [];
   for (const row of ctx.rows.values()) {
     await ctx.permit(row);
@@ -97,7 +100,9 @@ async function negotiate(ctx, host) {
     if (chunked(row)) check(!await ctx.store.get(PARTIAL_DISCREPANCY + object + ":" + file.hash), "discrepancy");
     // False positives, evictions and corruption all join the exact delta.
     // A chunked hit additionally needs its committed tree to be reproducible.
-    if (held(file.hash) && chunked(row)) {
+    const suggested = held(file.hash);
+    trials?.set(file.hash, suggested);
+    if (suggested && chunked(row)) {
       try {
         await syncPartial({ ...pin(row), signal: ctx.signal, store: ctx.store, report: host.report,
           maxObjectBytes: ctx.budget.maxObjectBytes, authorize: async () => { await ctx.permit(row); return true; } });
@@ -105,14 +110,14 @@ async function negotiate(ctx, host) {
       } catch (error) {
         if (error.code !== "not-held") throw error;
       }
-    } else if (held(file.hash) && valid(await ctx.store.get(file.hash), file.size, file.hash)) {
+    } else if (suggested && valid(await ctx.store.get(file.hash), file.size, file.hash)) {
       await ctx.permit(row);
       await ctx.store.set(object, { file: structuredClone(file) });
       continue;
     }
     misses.push(row);
   }
-  return misses;
+  return { misses, measure, trials };
 }
 
 function bundleBudget(ctx) {
@@ -144,7 +149,39 @@ async function candidateFor(ctx, misses, candidate) {
   covered.sort((a, b) => a - b);
   const inputs = { bundleBytes: file.size, wasteBytes, covered, edgeHot };
   if (edgeBandwidth !== undefined) inputs.edgeBandwidth = edgeBandwidth;
-  return { bundle, inputs, load: () => candidate.load ? candidate.load(hash, ctx.signal) : candidate.bytes };
+  return { bundle, inputs, get edge() { return candidate.edge; },
+    load: () => candidate.load ? candidate.load(hash, ctx.signal) : candidate.bytes };
+}
+
+// Consult only a host-supplied public edge cache. A miss can fall back
+// to the pinned origin. A corrupt entry cannot fall back or be counted.
+async function readEdge(ctx, { cache, key }, size, rows) {
+  const response = await cache.match(key);
+  const reader = response?.body?.getReader();
+  const cancel = () => reader?.cancel().catch(() => {});
+  ctx.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    for (const row of rows) check(await ctx.permit(row) === "public", "forbidden");
+    if (response === undefined) return;
+    check(response?.status === 200 && reader && !response.redirected &&
+      !response.headers.has("content-encoding"), "unavailable");
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (;;) {
+      ctx.signal?.throwIfAborted();
+      const { done, value } = await reader.read();
+      ctx.signal?.throwIfAborted();
+      if (done) break;
+      check(value instanceof Uint8Array && value.length > 0 && value.length <= bytes.length - at, "content");
+      bytes.set(value, at);
+      at += value.length;
+    }
+    check(at === bytes.length, "content");
+    return bytes;
+  } finally {
+    ctx.signal?.removeEventListener("abort", cancel);
+    await cancel();
+  }
 }
 
 function verifyIndex(bundle, size) {
@@ -222,7 +259,16 @@ async function bundled(ctx, host, misses, candidate, decision) {
   if (reusable) {
     check(candidate.inputs.bundleBytes <= budget.wireBytes, "budget");
     for (const row of rows) check(await ctx.permit(row) === "public", "forbidden");
-    bundle = { ...candidate.bundle, bytes: await candidate.load() };
+    // A cost prediction cannot establish an actual cache hit. The private
+    // edge adapter looks up the pinned container only on the selected path.
+    let bytes;
+    const { edge } = candidate;
+    if (edge) {
+      bytes = await readEdge(ctx, edge, candidate.inputs.bundleBytes, rows);
+      ctx.edgeHit = bytes !== undefined;
+    }
+    if (bytes === undefined) bytes = await candidate.load();
+    bundle = { ...candidate.bundle, bytes };
     verifyIndex(bundle, candidate.inputs.bundleBytes);
   } else {
     const { signer, trust, target, scope: session } = host.bundle ?? {};
@@ -245,18 +291,9 @@ async function bundled(ctx, host, misses, candidate, decision) {
   const response = await serveBundle(options);
   const bytes = new Uint8Array(await response.arrayBuffer());
   ctx.charge(bytes);
-  await extractBundle({ ...options, bytes, store, decodeBrotli: host.decodeBrotli });
-  const stats = new Map();
-  for (const { object, codec, length } of bundle.manifest.items) {
-    const { format, size } = selected.get(object).file;
-    const type = ["text", "json"].includes(format) ? format : "other";
-    const key = type + "-" + codec;
-    if (!stats.has(key)) stats.set(key, { type, codec, original: 0, packed: 0 });
-    const entry = stats.get(key);
-    entry.original += size;
-    entry.packed += length;
-  }
-  evidence.compression = [...stats.values()];
+  const extracted = await extractBundle({ ...options, bytes, store, decodeBrotli: host.decodeBrotli,
+    measureCompression: true });
+  evidence.compression = extracted.compression;
   if (reusable) {
     evidence.reusableBytes = bytes.length;
     evidence.wasteBytes = candidate.inputs.wasteBytes;
@@ -266,7 +303,7 @@ async function bundled(ctx, host, misses, candidate, decision) {
 
 export async function deliverTransfer(host) {
   const ctx = context(host);
-  const misses = await negotiate(ctx, host);
+  const { misses, measure, trials } = await negotiate(ctx, host);
   const candidate = await candidateFor(ctx, misses, host.candidate);
   const { parallel, overheadMs, latencyMs, bandwidth, load, assemblyMs, bundleRatio } = host.inputs;
   const inputs = { parallel, overheadMs, latencyMs, bandwidth, load, assemblyMs, bundleRatio,
@@ -275,7 +312,7 @@ export async function deliverTransfer(host) {
   if (misses.length === 1 && chunked(misses[0])) Object.assign(inputs, await difference(ctx, misses[0], host.tree));
   const { policy, expectedVersion, authority } = host;
   const choice = decideTransfer({ policy, expectedVersion, authority, inputs });
-  let completed = false, decision, observed = false;
+  let completed = false, decision, observed = false, bloom;
   try {
     const delivered = new Set(misses);
     if (choice.strategy === "reusable") {
@@ -286,12 +323,24 @@ export async function deliverTransfer(host) {
     if (choice.strategy === "individual") await individual(ctx, host, misses, choice.policy);
     else if (choice.strategy === "partial") await partial(ctx, host, misses[0]);
     else if (choice.strategy !== "none") await bundled(ctx, host, misses, candidate, choice);
-    for (const row of ctx.rows.values()) await ctx.permit(row);
+    if (measure) bloom = await measure(trials);
+    const publicRows = ctx.edgeHit === undefined ? null : new Set();
+    for (const row of ctx.rows.values()) if (await ctx.permit(row) === "public") publicRows?.add(row.object);
+    if (publicRows && candidate.bundle.manifest.items.every(({ object }) => publicRows.has(object))) {
+      // Only the explicit public allowlist may identify a bundle. The
+      // meter independently rechecks its own allowlist on write and read.
+      const bundle = candidate.bundle.hash.slice("content/raw-blake3-256.".length);
+      try {
+        if (host.publicBundle?.(bundle) === true) Object.assign(ctx.evidence, { bundle, edgeHit: ctx.edgeHit });
+      } catch { /* Retain the decision without an edge series. */ }
+    }
     completed = true;
   } finally {
     decision = { ...choice, actualBytes: ctx.actualBytes, completed };
-    try { observed = await ctx.meter.observe({ decision: structuredClone(decision), ...ctx.evidence }) === true; }
-    catch { /* Preserve the transfer outcome if telemetry is unavailable. */ }
+    try {
+      const evidence = { decision: structuredClone(decision), ...ctx.evidence, ...(completed && bloom) };
+      observed = await ctx.meter.observe(evidence) === true;
+    } catch { /* Preserve the transfer outcome if telemetry is unavailable. */ }
     if (!observed || ctx.counterFailed) {
       try { await host.onMeasurementFailure?.({ completed, actualBytes: ctx.actualBytes }); } catch {}
     }

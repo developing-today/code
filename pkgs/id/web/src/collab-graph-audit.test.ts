@@ -2,9 +2,11 @@ import { afterEach, expect, it } from "vitest";
 import { type GraphReport, historyPanel, liveLabel } from "./collab-graph-audit";
 import { installGraphEditor } from "./collab-graph-mount";
 
-const host = "1".repeat(64), author = "2".repeat(64), servedBy = "3".repeat(64);
+const host = "1".repeat(64),
+  author = "2".repeat(64),
+  servedBy = "3".repeat(64);
 function report(): GraphReport {
-  const batches = [0, 1, 2].map(sequence => ({ sequence, host, author, authorSequence: sequence + 4 }));
+  const batches = [0, 1, 2].map((sequence) => ({ sequence, host, author, authorSequence: sequence + 4 }));
   return { class: "deterministic", version: 3, batches, gaps: [], host, servedBy };
 }
 
@@ -57,7 +59,10 @@ it("removes the private history on revocation, even during a delayed read", asyn
   first.abort();
   expect(root.textContent).toBe("");
   const second = new AbortController();
-  const read = async () => { second.abort(); return report(); };
+  const read = async () => {
+    second.abort();
+    return report();
+  };
   await expect(window.openIdGraphAudit!({ read, signal: second.signal })).rejects.toThrow();
   expect(root.childElementCount).toBe(0);
 });

@@ -108,8 +108,9 @@ async function fixture(storage) {
     const input = process.env.ID_GRAPH_DOCUMENT_INPUT;
     documents = documentFork(alice, input ? JSON.parse(await readFile(input, "utf8")) : undefined);
     documents.authority = { home, actor: alice, ...roots.get(alice),
-      signer: keys.get(alice).publicKey, classification: "private" };
+      signer: keys.get(alice).publicKey, classification: "private", authorization: id(5) };
     trust.documentMerge = documents.documentMerge;
+    trust.documentRevision = documents.documentRevision;
     const { base, left, right } = documents;
     originals.set(base.id, { ...base, proof: id(21) });
     known.add(base.id);
@@ -123,6 +124,15 @@ async function fixture(storage) {
   const journal = selection();
   async function host(operation, value) {
     if (operation === "view") return encode(await forks.view(value, alice));
+    if (operation === "decision") {
+      const record = await forks.documentDecision(value.target, value.expected, alice);
+      if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
+        await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
+          JSON.stringify({ record, decision: JSON.stringify(record), authority: documents.authority }), { flag: "wx", mode: 0o600 });
+      }
+      state.prepared = record.id;
+      return record.id;
+    }
     if (operation === "similar") return value === base.id ? [similar.id, binary.id] : [];
     if (operation === "preview") {
       state.previews++;
@@ -142,7 +152,7 @@ async function fixture(storage) {
   return { host, state, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
 }
 
-const storage = catalogDb();
+const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   const f = await fixture(storage);
@@ -174,6 +184,7 @@ try {
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
       remember: record => catalog("remember", record), choices: parent => catalog("choices", parent),
+      prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
     await ui.open(base);
@@ -323,13 +334,72 @@ try {
     assert.deepEqual(saved.parents, [left.id, right.id]);
     const pm = JSON.parse(new TextDecoder().decode(saved.object.bytes));
     assert.equal(pm.content[0].content[0].text, "a blue cat!");
-    if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
-      await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
-        JSON.stringify({ record, authority: f.documents.authority }), { flag: "wx", mode: 0o600 });
-    }
+    const prepare = button("Prepare signed decision");
+    await prepare.evaluate(node => node.click());
+    assert.equal(f.state.prepared, undefined);
+    await prepare.tap();
+    await heading("Decision ready for owner review").waitFor();
+    assert.equal(f.state.prepared, record.id);
+    const decision = () => f.forks.documentDecision(saved.object.id, record.id, alice);
+    await assert.rejects(f.forks.documentDecision(saved.object.id, record.id, bob));
+    await assert.rejects(f.forks.documentDecision(saved.object.id, id(88), alice));
+    f.state.active = false;
+    await assert.rejects(decision());
+    f.state.active = true;
+    assert.deepEqual(await decision(), record);
     f.documents.revoke();
+    await assert.rejects(decision());
     await assert.rejects(f.forks.preview({ base: base.id, left: left.id, right: right.id }, alice));
     console.log("PASS signed private document fork, explicit step choice and independent edit");
+  }
+  if (!f.documents) {
+    const { intakeFor } = await import("./takedown-accounts.mjs");
+    const binding = f.bindings.find(b => b.target === left.id && b.current);
+    const report = await intakeFor({ db: storage, query: binding });
+    const bytes = await report(left.file.hash);
+    const rule = await report(binding.binding, "binding");
+    const name = await report(digest(new TextEncoder().encode(query.name)), "name");
+    const show = () => page.getByText("Provenance and bindings", { exact: true }).click();
+    await open(left.id);
+    await show();
+    for (const scope of ["object", "binding", "name"]) await wait(scope + " · under takedown review · abusive-content");
+    const marks = page.locator(".gf-review");
+    assert.equal(await marks.count(), 3);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal((await page.locator("main").textContent()).includes("Private report"), false);
+    f.state.preferred = left.id;
+    const follow = () => f.forks.resolve(base.id, alice, { query });
+    assert.equal((await follow()).target, left.id);
+    await rule.suspend();
+    await click("Refresh");
+    await show();
+    await wait("binding · suspended · abusive-content");
+    assert.equal((await follow()).target, right.id);
+    assert.equal((await f.forks.resolve(base.id, alice, { pin: left.id })).target, left.id);
+    await name.suspend();
+    await rule.clear();
+    assert.equal((await follow()).target, right.id);
+    await name.clear();
+    assert.equal((await follow()).target, left.id);
+    await bytes.suspend();
+    await click("Refresh");
+    await wait("Revision unavailable for this reader.");
+    assert.equal(await marks.count(), 0);
+    assert.equal(await f.forks.view(left.id, alice), null);
+    assert.equal(await f.forks.resolve(base.id, alice, { pin: left.id }), null);
+    assert.equal((await follow()).target, right.id);
+    const renamed = { ...left.file, label: "Another title" };
+    const republish = () => f.host("commit", { operation: "fork", data: {
+      target: descriptor(renamed), base: base.id, parents: [base.id], classification: "public", nominated: true,
+    }, output: { file: renamed, bytes: [...left.bytes] } });
+    await assert.rejects(republish());
+    await bytes.clear();
+    await republish();
+    assert.ok(await open(left.id));
+    await show();
+    assert.equal(await marks.count(), 0);
+    assert.equal((await follow()).target, left.id);
+    console.log("PASS current signed object and binding review, scoped withdrawal, exact pin and restoration");
   }
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);

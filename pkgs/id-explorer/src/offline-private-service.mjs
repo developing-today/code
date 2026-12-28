@@ -3,7 +3,7 @@
 import { resolveCachePolicy } from "../graph/cache-policy.mjs";
 import { checkBundleSet } from "../graph/bundle.mjs";
 import { serveBootPack } from "../graph/boot.mjs";
-import { digest } from "../graph/pack.mjs";
+import { descriptor,digest } from "../graph/pack.mjs";
 import { graphId } from "../graph/read-pull.mjs";
 import { admit } from "../player/isolation/sandbox.mjs";
 import { readBoundedJson } from "./bounded-body.mjs";
@@ -11,6 +11,7 @@ import { releaseManifest,releaseNames } from "./named-release.mjs";
 import { NamespaceDelegates } from "./namespace-delegates.mjs";
 import { offlinePlan } from "./offline-install.mjs";
 import { storeCatalog } from "./store.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 
 const encode = value=>new TextEncoder().encode(JSON.stringify(value));
 const hash = value=>digest(encode(value));
@@ -27,9 +28,17 @@ function available(value) {
 const fields = (body,keys)=>body && typeof body==="object" && !Array.isArray(body) &&
   Object.keys(body).length===keys.length && keys.every(key=>Object.hasOwn(body,key));
 
+// The wire bundle is an object in its own right, including when the
+// verified response is a newly assembled subset of a larger plan.
+function includeBundle(delivery,hash,size) {
+  requireAccess(graphId(hash) && Number.isSafeInteger(size) && size>0);
+  delivery.include(hash,descriptor({ format:"bytes",hash,kind:"file",label:"id.bundle/v1",size,sources:[] }));
+}
+
 export function privateOfflineService({ storage,accounts,home,authority,signingKey,archive,policy,entry,pack }) {
   const catalog = storeCatalog(storage);
   const delegates = new NamespaceDelegates(accounts.namespaces,{});
+  const local = new TakedownPolicy(accounts.namespaces);
   const plan = offlinePlan(entry);
   const { appId:app,buildSha256:sha } = plan.variant;
   const ids = [plan.boot,...plan.late];
@@ -67,20 +76,22 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
     const access = ()=>available(policy.access(reader,plan.id));
     const { binding,target } = plan.query.pin;
     const projection = { ...plan.query,binding,target };
+    const delivery = local.watchDelivery(projection);
+    delivery.include(plan.id);
     let release,revisionPin,permit;
     function current() {
       const now = Date.now();
       const rule = access();
       return !signal.aborted && who.expires>now && release.expires>now &&
         rule?.expires>now && hash(rule)===hash(permit) &&
-        names.current(projection) && catalog.published(app,release.publisher,sha,revision);
+        names.current(projection) && catalog.published(app,release.publisher,sha,revision) && delivery.current();
     }
 
     try {
       permit = structuredClone(access());
       // A missing policy or a changed catalog revision is not a network miss.
       if (!permit?.policy || !Number.isSafeInteger(permit?.expires) || permit.expires<=Date.now() ||
-          !names.current(projection)) return refuse(410);
+          !names.current(projection) || !delivery.current()) return refuse(410);
       const manifest = available(await archive.read(reader,target,signal));
       requireAccess(manifest?.bytes instanceof Uint8Array && manifest.bytes.length<=65536);
       const content = JSON.parse(new TextDecoder().decode(manifest.bytes));
@@ -99,6 +110,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         !release.libraries.length);
       const canonical = releaseManifest({ ...content,record });
       requireAccess(canonical.id===target && digest(manifest.bytes)===canonical.file.hash);
+      delivery.include(canonical.file.hash,artifact,...content.demos);
       const status = async()=>available(await archive.status(reader,app,sha,signal,record));
       await admit({ record,signature },{ authority,status },signal);
       if (!current()) return refuse(410);
@@ -108,12 +120,16 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       const plans = {};
       for (const key of ids) {
         const source = available(await pack(reader,key,signal,false));
-        const row = source?.plan;
+        const row = structuredClone(source?.plan);
         if (source?.scope!==undefined || !row?.rows?.length || row.rows.length>1000 ||
             hash(["id.boot/v1",row])!==key || row.target!=="web") return refuse(410);
         await checkBundleSet(row.rows,{ authorize:source.authorize,signal });
+        delivery.include(key);
+        includeBundle(delivery,row.hash,row.wireBytes);
+        for (const { object,file } of row.rows) delivery.include(object,file.hash);
         plans[key] = row;
       }
+      if (!current()) return refuse(410);
       if (op==="catalog") {
         const { id,signed,receipt,chain } = names.resolve(plan.query);
         const policy = resolveCachePolicy(permit.policy).preferences;
@@ -133,6 +149,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         if (body.members.some(id=>!source.plan.rows.some(row=>row.object===id)) ||
             new Set(body.members).size!==body.members.length) return refuse(400);
         const sent = await serveBootPack(body.members,{ ...source,signal,id:body.id,variant:plan.variant });
+        includeBundle(delivery,sent.headers.get("x-id-bundle-hash"),Number(sent.headers.get("content-length")));
         const out = new Headers(headers);
         for (const key of ["content-length","content-type","x-id-bundle-receipt","x-id-bundle-hash"])
           if (sent.headers.has(key)) out.set(key,sent.headers.get(key));

@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { loadBatch, serveBatch } from "../graph/batch.mjs";
+import { deliverTransfer } from "../graph/transfer-delivery.mjs";
 import { assembleBundle } from "../graph/bundle.mjs";
 import { resolveTransferPolicy } from "../graph/transfer-policy.mjs";
 import { decideTransfer, replayTransfer } from "../graph/transfer-strategy.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 
 const require = createRequire(import.meta.url);
-const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { Miniflare, convertV4MiniflareOptions, Response: EdgeResponse } = createRequire(require.resolve("wrangler"))("miniflare");
 const scope = "a".repeat(64), bundle = "b".repeat(64);
 const policy = "c".repeat(64);
 const inputs = { sizes: [3, 20], ratios: [1, 0.5], bandwidth: 10, latencyMs: 4, parallel: 2,
@@ -19,11 +23,12 @@ const decision = { policy, inputs, strategy: "reusable", estimatedBytes: 15, act
 
 // Only the fixture supplies a clock and permissions over HTTP. No production
 // listener or route is installed. Recreate the reader on every invocation.
-async function fixture(t) {
+async function fixture(t, publicId = bundle) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { transferMeter } from "./src/transfer-meter.mjs";
       import { durableTransferMeter, transferMeterAlarm } from "./src/durable-transfer-meter.mjs";
+      import { cacheMembership, createCacheSummary } from "./graph/cache-summary.mjs";
       import { deliverTransfer } from "./graph/transfer-delivery.mjs";
       import { resolveTransferPolicy } from "./graph/transfer-policy.mjs";
       import { descriptor, digest } from "./graph/pack.mjs";
@@ -53,10 +58,50 @@ async function fixture(t) {
             const options = {
               storage: this.storage, scope, now: clock, capacity, retentionMs,
               allowed: (role, partition) => partition === "${scope}" && permissions.includes(role),
-              publicBundle: id => visible && id === "${bundle}",
+              publicBundle: id => visible && id === "${publicId}",
             };
             const meter = durable ? await durableTransferMeter(this.ctx, options) : transferMeter(options);
             if (action === "prune") return Response.json(meter.prune());
+            if (action === "bloom") {
+              const policy = resolveTransferPolicy(), store = new Map();
+              const inventory = Array.from({ length: 512 }, (_, i) => {
+                const bytes = new TextEncoder().encode("private-inventory-" + i);
+                const hash = digest(bytes);
+                store.set(hash, bytes);
+                return hash;
+              });
+              const cache = { scope: { upstream: "fixture", tier: "public", session: "private-session" },
+                entitled: () => true, classify: () => "public" };
+              const summary = await createCacheSummary({ ...cache, held: inventory, measureBloom: true });
+              const has = await cacheMembership(summary, cache);
+              const payloads = new Map(), items = [];
+              function add(bytes, label) {
+                const file = { kind: "file", format: "text", label, sources: [], size: bytes.length, hash: digest(bytes) };
+                items.push({ object: descriptor(file), file, ratio: 1 });
+                payloads.set(file.hash, bytes);
+              }
+              const encode = text => new TextEncoder().encode(text);
+              for (let i = 0; i < 3; i++) add(store.get(inventory[i]), "private-item-" + i);
+              store.delete(inventory[1]);
+              store.set(inventory[2], encode("damaged"));
+              let positive, negative;
+              for (let i = 0; i < 10000 && (!positive || !negative); i++) {
+                const bytes = encode("absent-" + i);
+                if (has(digest(bytes))) positive = bytes;
+                else negative = bytes;
+              }
+              add(positive, "private-positive");
+              add(positive, "private-alias");
+              add(negative, "private-negative");
+              const result = await deliverTransfer({
+                policy, expectedVersion: policy.version, cache, summary, items, meter, store, authorize: () => "public",
+                inputs: { load: 0.3, parallel: 2, overheadMs: 0, latencyMs: 3,
+                  bandwidth: 100, assemblyMs: 2, bundleRatio: 0.9 },
+                source: ({ file }) => payloads.get(file.hash),
+              });
+              return Response.json({ observed: result.observed, verified: items.every(({ file }) =>
+                digest(store.get(file.hash)) === file.hash), actualBytes: result.decision.actualBytes });
+            }
             if (action === "deliver") {
               const policy = resolveTransferPolicy();
               const bytes = new TextEncoder().encode("private-note");
@@ -87,7 +132,7 @@ async function fixture(t) {
   }] };
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   t.after(() => mf.dispose());
-  return async (action, value, overrides = {}) => {
+  const call = async (action, value, overrides = {}) => {
     const body = { scope, now: 5000, visible: true, permissions: ["write", "aggregate", "decisions"],
       action, value, ...overrides };
     const response = await mf.dispatchFetch("https://meter.test/", { method: "POST", body: JSON.stringify(body) });
@@ -95,6 +140,8 @@ async function fixture(t) {
     assert.equal(response.status, 200);
     return response.json();
   };
+  call.edge = async () => (await mf.getCaches()).default;
+  return call;
 }
 
 test("SQLite retains all seven observed series with redacted, separately authorized decisions", async t => {
@@ -242,4 +289,189 @@ test("workerd deletes the last idle transfer decision without changing the batch
     if (after.n === 0) break;
   } while (Date.now() < end);
   assert.deepEqual(after, { n: 0, deadline: null });
+});
+
+test("workerd stores real Bloom trials with the transfer decision and no inventory or identifiers", async t => {
+  const call = await fixture(t);
+  const options = { durable: true, now: Date.now() + 60_000 };
+  const result = await call("bloom", {}, options);
+  assert.equal(result.observed, true);
+  assert.equal(result.verified, true);
+  const report = await call("read", { decisions: true }, options);
+  assert.equal(report.n, 1);
+  assert.equal(report.decisions[0].completed, true);
+  assert.equal(report.decisions[0].actualBytes, result.actualBytes);
+  assert.deepEqual(report.series.bloom, [[1, 2, 0.5]]);
+  assert.doesNotMatch(JSON.stringify(report), /raw-blake3|private-|absent-|fixture|damaged/);
+  const denied = await call("bloom", {}, { ...options, permissions: [] });
+  assert.equal(denied.observed, false);
+  assert.equal(denied.verified, true);
+  const after = await call("read", {}, { ...options, permissions: ["aggregate"] });
+  assert.equal(after.n, 1);
+  assert.equal(after.decisions, undefined);
+  assert.deepEqual(after.series.bloom, report.series.bloom);
+});
+
+test("oracle: workerd edge lookups override both wrong predictions and persist only verified public counts", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const identity = { actor: "fixture", role: "server" };
+  const authorize = () => "public", policy = resolveTransferPolicy();
+  const items = [1, 2, 3].map(index => {
+    const bytes = new Uint8Array(8192).fill(index);
+    const file = { kind: "file", format: "bytes", label: "private-note-" + index,
+      hash: digest(bytes), size: bytes.length, sources: [] };
+    return { bytes, file, object: descriptor(file), ratio: 1, compressed: true };
+  });
+  const signed = await assembleBundle({ items, authorize, signer: { ...identity, issued: 1, key: keys.privateKey } });
+  const id = signed.hash.slice(-64);
+  const call = await fixture(t, id), cache = await call.edge();
+  const mode = { durable: true, now: null, retentionMs: 60_000 };
+  const key = "https://meter.test/private-fixture/" + id;
+  let reads = 0;
+  for (const edgeHot of [true, false]) {
+    const store = new Map();
+    const candidate = { ...signed, trust: { ...identity, key: keys.publicKey },
+      edge: { cache, key }, edgeHot, edgeBandwidth: 99999, load(hash) {
+        reads++;
+        assert.equal(hash, signed.hash);
+        return signed.bytes;
+      } };
+    const result = await deliverTransfer({ items, candidate, authorize, store, policy, expectedVersion: policy.version,
+      inputs: { load: 0.3, parallel: 4, overheadMs: 1, bandwidth: 30000, latencyMs: 20,
+        assemblyMs: 100, bundleRatio: 0.5 }, publicBundle: digest => digest === id,
+      meter: { observe: row => call("write", row, mode) } });
+    assert.ok(result.observed);
+    assert.equal(result.decision.strategy, "reusable");
+    assert.equal(result.decision.actualBytes, signed.bytes.length);
+    assert.equal(reads, 1);
+    const page = await call("read", { after: edgeHot ? 0 : 1, limit: 1 }, mode);
+    const expected = edgeHot ? 0 : 1;
+    assert.deepEqual(page.series.edge, [{ bundle: id, hits: expected, n: 1, rate: expected }]);
+    for (const item of items) assert.deepEqual(store.get(item.file.hash), item.bytes);
+    // This isolated test owns admission and population. Delivery only reads.
+    if (edgeHot) await cache.put(key, new EdgeResponse(signed.bytes,
+      { headers: { "cache-control": "public, max-age=60" } }));
+  }
+  const report = await call("read", { decisions: true }, mode);
+  assert.equal(report.n, 2);
+  assert.deepEqual(report.series.edge, [{ bundle: id, hits: 1, n: 2, rate: 0.5 }]);
+  assert.deepEqual(report.decisions.map(row => row.inputs.edgeHot), [true, false]);
+  t.diagnostic(JSON.stringify({ observedEdgeHits: report.series.edge[0].hits, attempts: report.series.edge[0].n,
+    verifiedBundleBytes: signed.bytes.length, originLoads: reads }));
+  assert.deepEqual(report.series.network, []);
+  for (const decision of report.decisions) assert.equal(replayTransfer({ policy, decision }).strategy, "reusable");
+  assert.doesNotMatch(JSON.stringify(report), /private-|fixture|meter.test|signature|raw-blake3/);
+  const hidden = await call("read", {}, { ...mode, visible: false });
+  assert.deepEqual(hidden.series.edge, []);
+  assert.equal(hidden.n, 2);
+  assert.ok(!JSON.stringify(hidden).includes(id));
+});
+
+test("oracle: a real loopback client measures a framed batch through SQLite with no request details", async t => {
+  const call = await fixture(t), authorize = () => true;
+  const mode = { durable: true, now: null, retentionMs: 60_000 };
+  const bytes = new Uint8Array(32768).fill(109);
+  const file = { kind: "file", format: "bytes", label: "private-note",
+    hash: digest(bytes), size: bytes.length, sources: [] };
+  const object = descriptor(file), items = [{ id: "private-ask", priority: "boot", args: { ref: object } }];
+  const policy = "private-reader";
+  const origin = await serveBatch({ items, policy, delta: false }, {
+    authorize, policy, resolve: () => ({ object, file, status: "ok" }), source: () => bytes,
+  });
+  const wire = new Uint8Array(await origin.arrayBuffer());
+  const server = createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/octet-stream" });
+    response.write(wire.subarray(0, 4));
+    setTimeout(() => response.end(wire.subarray(4)), 10);
+  });
+  server.listen(0, "127.0.0.1");
+  t.after(() => server.close());
+  await once(server, "listening");
+  const store = new Map();
+  const sent = [];
+  const result = await loadBatch({ items, authorize, policy, store,
+    send: () => fetch("http://127.0.0.1:" + server.address().port + "/private-batch"),
+    networkMeter: { async observe(row) {
+      sent.push(row);
+      return call("write", row, mode);
+    } },
+  });
+  assert.equal(result.metering.bandwidthBytes, wire.length);
+  assert.deepEqual(store.get(file.hash), bytes);
+  assert.equal(sent.length, 1);
+  const [{ bandwidth, latencyMs }] = sent;
+  assert.ok(Number.isFinite(bandwidth) && bandwidth > 0 && Number.isFinite(latencyMs) && latencyMs >= 0);
+  const report = await call("read", {}, mode);
+  assert.deepEqual(report.series.network, [[bandwidth, latencyMs]]);
+  t.diagnostic(JSON.stringify({ wireBytes: wire.length, bytesPerMs: bandwidth, latencyMs }));
+  assert.doesNotMatch(JSON.stringify([sent, report]), /private-|127\.0\.0\.1|raw-blake3/);
+  assert.equal(await call("read", {}, { ...mode, permissions: [] }), "refused");
+});
+
+// Independent oracle: construct a signed release with known byte prefixes,
+// then sum the encoder's signed lengths per class. All labels lie.
+test("SQLite separates verified Wasm and media by actual codec on reusable and custom paths", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const identity = { actor: "fixture", role: "server" };
+  const signer = { ...identity, issued: 1, key: keys.privateKey };
+  const trust = { ...identity, key: keys.publicKey };
+  const authorize = () => "public", policy = resolveTransferPolicy();
+  const known = new Map(), rows = [];
+  function add(type, bytes, compressed = false, format = "bytes") {
+    const file = { kind: "file", format, label: "private-note-" + rows.length + ".wasm",
+      sources: [], size: bytes.length, hash: digest(bytes) };
+    const object = descriptor(file);
+    known.set(object, type);
+    rows.push({ object, file, bytes, compressed, ratio: 1 });
+  }
+  const prefix = text => Uint8Array.from(text, c => c.charCodeAt(0));
+  const wasm = prefix("\0asm\x01\0\0\0");
+  assert.ok(WebAssembly.validate(wasm));
+  add("wasm", wasm);
+  add("wasm", wasm);
+  add("wasm", wasm, true);
+  add("other", wasm.slice(0, -1));
+  add("other", prefix("\0asm\x02\0\0\0"));
+  add("other", prefix("RIFF"));
+  add("other", prefix("not a binary header"));
+  add("image", prefix("\x89PNG\r\n\x1a\n"), true);
+  add("image", prefix("RIFF....WEBP"), true);
+  add("video", prefix("RIFF....AVI "));
+  add("audio", prefix("RIFF....WAVE"));
+  add("text", prefix("RIFF....AVI "), false, "text");
+  add("json", prefix("{}"), false, "json");
+  const call = await fixture(t);
+  const mode = { durable: true, now: null, retentionMs: 60_000 };
+  const meter = { observe: sample => call("write", sample, mode) };
+  const incoming = { policy, expectedVersion: policy.version, authorize, items: rows, meter,
+    inputs: { parallel: 4, overheadMs: 1, load: 0.2, bandwidth: 30000, latencyMs: 20,
+      assemblyMs: 100, bundleRatio: 0.5 } };
+  for (const [index, target] of ["native", "web"].entries()) {
+    const reusable = index === 0;
+    const signed = await assembleBundle({ items: rows, authorize, signer, target });
+    const store = new Map();
+    const result = await deliverTransfer({ ...incoming, store, bundle: { signer, trust, target, scope: "private-session" },
+      source: ({ object }) => rows.find(row => row.object === object).bytes,
+      candidate: reusable ? { ...signed, trust, edgeHot: false } : undefined });
+    assert.ok(result.observed);
+    assert.equal(result.decision.strategy, reusable ? "reusable" : "custom");
+    for (const { file, bytes } of rows) assert.deepEqual(store.get(file.hash), bytes);
+    const groups = new Map();
+    for (const { object, codec, length } of signed.manifest.items) {
+      const type = known.get(object), id = type + "-" + codec;
+      const stat = groups.get(id) ?? { type, codec, original: 0, packed: 0 };
+      stat.original += rows.find(row => row.object === object).bytes.length;
+      stat.packed += length;
+      groups.set(id, stat);
+    }
+    const page = await call("read", { after: index }, { ...mode, permissions: ["aggregate"] });
+    assert.equal(page.n, 1);
+    assert.equal(page.decisions, undefined);
+    assert.doesNotMatch(JSON.stringify(page), /private-|raw-blake3|fixture|signature|\.wasm|RIFF/);
+    assert.deepEqual(page.series.compression,
+      [...groups.values()].map(row => ({ ...row, ratio: row.packed / row.original })));
+    assert.equal(new Set(page.series.compression.map(row => row.type)).size, 7);
+    t.diagnostic(JSON.stringify({ strategy: result.decision.strategy, classes: 7,
+      groups: page.series.compression.length, wasm: page.series.compression.filter(row => row.type === "wasm") }));
+  }
 });

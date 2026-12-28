@@ -1,5 +1,6 @@
 // The trusted caller supplies policy. An uploaded manifest never chooses the
 // worker, the admission key, the grants, the budget or the status provider.
+import { paymentOp } from "./currency-scope.mjs";
 import { descriptor } from "../../graph/pack.mjs";
 import { pageArgs, pageReaders } from "../graph-pages.mjs";
 import { workerPolicy } from "./reads.mjs";
@@ -56,7 +57,9 @@ export async function admit({ record, signature }, host, signal) {
     check(token(id) && !libraries.has(id) && hash(sha256) && pins?.get(id) === sha256, "library");
     libraries.add(id);
   }
-  const { askedFor } = privileges(claim.priv);
+  const { askedFor, canAskFor } = privileges(claim.priv);
+  if ([...askedFor, ...canAskFor].some(scope => paymentOp(scope.op)))
+    check(libraries.has("id.currency"), "library");
   // Deny missing or stale decisions. A trusted host can abort the worker
   // when a new takedown arrives via its revocation signal.
   check(typeof status === "function" &&
@@ -64,6 +67,9 @@ export async function admit({ record, signature }, host, signal) {
   check(claim.expires > Date.now() && !signal.aborted, "revoked");
   const allowed = [], bounded = [];
   for (const scope of askedFor) {
+    // A currency grant is read by the admitted library on the host. It
+    // must never be installed as a generic Worker effect or graph grant.
+    if (paymentOp(scope.op)) continue;
     const key = keyOf(scope);
     if (grants?.has(key) !== true || !activeScope(scope, claim, host)) continue;
     allowed.push(key);
@@ -320,6 +326,7 @@ export async function runIsolated(input, host) {
           verified.limits = bounded.map(scope => [keyOf(scope), {
             maxUses: scope.maxUses, expires: scope.expires,
           }]);
+          if (host.prepareLaunchUsage) payload.countLaunch = true;
           worker.postMessage({ ...payload, admission: verified, budget }, transfer);
         }
       }
@@ -328,6 +335,17 @@ export async function runIsolated(input, host) {
     stop(error instanceof Refusal ? error.code : "admission");
   }
   let result = await done;
+  // Bound evidence signing by the same watchdog. Only the trusted host
+  // sees the worker's per-scope counters, never a guest-supplied journal.
+  if (result.ok && !reason && host.prepareLaunchUsage) {
+    const { launchAttempts } = result;
+    delete result.launchAttempts;
+    try {
+      if (!authorized()) stop("capability");
+      else await host.prepareLaunchUsage(launchAttempts, counters.effects, controller.signal);
+      if (performance.now() - start >= budget.timeMs) stop("time");
+    } catch { stop("provenance"); }
+  }
   // A withdrawal can race the microtask delivering a completed worker reply.
   // Recheck all launch grants, even those without a path selector. Do this
   // after the worker reply and before committing any connected cache.

@@ -35,6 +35,26 @@ rules. It preserves the other strategy settings and uses the verified
 signed-record ladder. The resolver continues to enforce all privilege
 and eligibility checks.
 
+## Storage
+
+In either private account host, enable `host.storage` only when the
+same-origin `/private/storage` handler uses the authenticated catalog.
+The handler verifies the session, role and current operator. The panel
+compares that identity with the active review account before opening a
+report. The navigation flag never grants permission. Abort the host signal
+when changing identities or leaving the account surface.
+
+Publishers can read their own limits and select a group they publish for.
+Open the group before reading one of its namespaces. Every request checks
+current membership. **View account** returns to personal usage. Operators
+can review differences before signing an override or restoring defaults.
+A service restart requires opening a new view. Leaving storage closes the
+view and cancels pending requests.
+
+Run `node --experimental-transform-types test/storage-view-browser.mjs`
+with the private Fleet Chromium setup. This uses two isolated device
+accounts and signed allowances without changing a deployed policy.
+
 ## Verification
 
 Run `node --experimental-transform-types --test test/account-administration.test.mjs`
@@ -132,8 +152,21 @@ Only a directly authenticated administrator with the `recordings` role
 and private clearance can see these requests. The trusted host supplies
 `recordingRequests(actor)` for the actor's eligible transfers. It must
 verify the authoritative transfer, unit and output digest and decide
-which requests the actor may review. The private fixture supplies this
-projection. No production host supplies it.
+which requests the actor may review. A trusted ledger host can derive
+this projection with `recordingRequest(ledger, id)` from
+[recording-review.mjs](../src/payments/recording-review.mjs). It checks
+the settled output signature and original intent and excludes reversals,
+batches and transfers already in the publication journal. The host
+chooses the eligible requests. No production host enables this path.
+
+For a private exercise, pass `reviewedVisibility` a trusted `review`
+binding to `AccountAdministration.recordingApproval` and a separate
+operator approval callback. The binding returns only a receipt ID,
+after verifying the stored decision, signer, role, scope, namespace era
+and current request. The operator signs just the transaction-specific
+visibility record. Both the decision and the transfer are checked again
+after signing. This proof is for private verification only. The public
+journal and lookup do not consume it.
 
 Each request contains exactly `kind` (`transfer`), `unit`, `operator`,
 `tx_id`, `digest` and the requested `visibility` (`withheld`). The panel
@@ -198,3 +231,24 @@ panel supplies no public endpoint or policy enabling disclosure.
 Run `node --experimental-transform-types --test test/account-case-review.test.mjs`
 and the Chromium exercise in [account-notifications.md](account-notifications.md)
 in Fleet.
+
+## Private responses to takedown decisions
+
+A delivered notice lets an individual owner authorize one active ID
+account to act for them on that exact decision. The owner signs the
+account ID and a private reason. They can revoke access at any time.
+The representative opens **Owner notices** with their own account and
+signs with their own key. They get the owner projection for that ruling,
+never the operator's history, contact, evidence or other notices.
+
+An owner or authorized representative can sign a private plea or apology.
+It appears in **Counter review** with its own signer. It does not start
+a dispute, change a deadline, lift a suspension or add another appeal.
+Counters and appeals still use the same dispute machinery and evidence rules.
+
+An accounts administrator with private clearance can sign a reasoned
+restriction on pleas and appeals for one user. The default is open.
+Restrictions apply to responses by the signer or on behalf of a restricted
+owner. Reading a delivered notice, revoking a representative, reporting
+abuse and signing in remain independent. Login restrictions do not impose
+this restriction. All controls use the same private SQLite catalog.

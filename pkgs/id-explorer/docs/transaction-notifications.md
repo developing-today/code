@@ -25,14 +25,17 @@ exposes `transactionNotifications({ user, signal, store })`. Use its
 `read()` snapshot with `save(snapshot, { enabled, mode })`. The pure
 `matchesTransaction(snapshot, { failed, multiStage, offlineParty })`
 predicate consumes trusted flags. Unknown presence does not imply offline.
-The harness does not inspect payments, sign anything or deliver notices.
-Delivery and classification checks belong to #32561.
+The [shared account inbox](account-notifications.md) reads this policy
+on refresh. Its private catalog verifies the statement and enforces
+recipient and classification checks before filtering. A disabled or
+unreadable policy hides wallet notices without suppressing other inbox
+items. The separate receipt queue remains available.
 
 ## Persistence and withdrawal
 
-The default private adapter stores one record per wallet in IndexedDB
+The standalone device adapter stores one record per wallet in IndexedDB
 on the host origin. Persistence is local to this browser profile. Clearing
-site data removes these records. There is no cross-device synchronization.
+site data removes these device-local records.
 A concurrent tab must reload after a conflicting update.
 
 An injected host adapter must bind operations to the active authenticated
@@ -47,3 +50,26 @@ Run the private checks on Fleet from `pkgs/id-explorer` with
 `node --test test/notification-policy.test.mjs` and
 `node test/notification-policy-browser.mjs`. The Chromium exercise uses
 a test origin and accepts `CHROME_BIN` when needed.
+
+## Signed account preferences in ID and PM
+
+The shared review panel uses the account catalog when the trusted host
+provides the active primary identity, its signer, a transaction wallet
+and no custom preference store. The service pins the account key, wallet,
+namespace and current ownership era. No page or app supplies those pins.
+
+The first visit defaults to enabled for all transactions. If this
+browser already has a saved device preference, the signed panel keeps
+using that choice until the user selects **Sign and save preferences**.
+No preference migrates automatically. A saved account choice applies
+on the next refresh in both apps, including separately hosted origins.
+The signature covers the wallet, mode, switch, revision and previous
+decision. A conflicting tab must reload before it can write. The
+catalog rechecks the saved selection before returning a transaction card,
+including one already open in another tab. It never treats a switch as
+permission to read a wallet.
+
+A session without an account signer retains its device-local controls.
+A custom host store remains explicit. Failed account reads never silently
+enable notifications or revert to device settings. Only signed preferences
+are shared. No receipt, payment, login access or global setting changes.

@@ -118,6 +118,53 @@ try {
         throw Error("collector offline");
       } };
     meter = listingMeter(controls);
+    // Controlled frame oracle. The Store proof measures real callbacks.
+    // Here a synthetic timeline covers hidden time, bounded delivery and
+    // authorization loss between two browser frames without sleeping.
+    window.frameLifecycle = () => {
+      const root = document.createElement("aside");
+      document.body.append(root);
+      let callback, token = 0, visible = true, authorized = true;
+      const batches = [];
+      const live = new AbortController();
+      const local = listingMeter({ region: root, record, budget, cache: "warm", signal: live.signal,
+        allowed: () => authorized, publishFrames: (_, batch) => batches.push(batch) });
+      const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      window.requestAnimationFrame = fn => { callback = fn; return ++token; };
+      window.cancelAnimationFrame = id => { if (id === token) callback = undefined; };
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true, get: () => visible ? "visible" : "hidden" });
+      try {
+        const finish = local.trackFrames();
+        const overlap = local.trackFrames();
+        callback(10);
+        callback(14);
+        visible = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        callback(99);
+        visible = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+        for (let i = 0; i <= 256; i++) callback(3000 + i * 8);
+        finish();
+        finish();
+        const recorded = local.report().metrics.frameMs.n;
+        const afterFinish = !!callback;
+        const stop = local.trackFrames();
+        callback(6000);
+        callback(6010);
+        authorized = false;
+        callback(6020);
+        stop();
+        return { overlap: typeof overlap, recorded, afterFinish, stopped: !callback && !root.textContent,
+          sizes: batches.map(row => row.length), first: batches[0][0], rest: batches.flat().slice(1).every(v => v === 8) };
+      } finally {
+        live.abort();
+        delete document.visibilityState;
+        window.requestAnimationFrame = request;
+        window.cancelAnimationFrame = cancel;
+        root.remove();
+      }
+    };
     window.replaceMetrics = () => {
       const previous = meter;
       let active = true;
@@ -133,6 +180,9 @@ try {
   }, { home, reader, budget, pub, query: f.query });
 
   const listing = page.locator("main");
+  assert.deepEqual(await page.evaluate(() => window.frameLifecycle()), {
+    overlap: "undefined", recorded: 257, afterFinish: false, stopped: true, sizes: [256, 1], first: 4, rest: true,
+  });
   assert.deepEqual(await page.evaluate(() => window.replaceMetrics()), { stale: false, expired: false, cleared: true });
   const dashboard = listing.getByRole("region", { name: "Run metrics" });
   await dashboard.waitFor();

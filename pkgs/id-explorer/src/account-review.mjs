@@ -1,6 +1,11 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { signedNotificationStore } from "../player/isolation/signed-notification-store.mjs";
+import { transactionNotifications } from "../player/isolation/notification-policy.mjs";
+import { showTransactionNotifications } from "../player/isolation/notification-view.mjs";
+import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
+import { showAccountReport, showReportForm } from "./account-report-view.mjs";
 import { caseReview } from "./account-case-review.mjs";
 import { showOutbox } from "./account-notice-outbox.mjs";
 import { showCounters } from "./account-counter-review.mjs";
@@ -8,7 +13,7 @@ import { showCounters } from "./account-counter-review.mjs";
 const names = {
   activity: "New activity", comment: "New comment", content: "Content report", namespace: "Namespace report",
   user: "Account report", copyright: "Copyright report", "dmca-form": "Official DMCA claim",
-  "dmca-email": "Priority DMCA review",
+  "dmca-email": "Priority DMCA review", "takedown-owner": "Takedown notice", "takedown-update": "Takedown update",
 };
 const ownerTitles = {
   screen: "Namespace dispute opened", extend: "Evidence deadline extended", detect: "Dormancy recorded",
@@ -48,6 +53,11 @@ export function mountAccountReview(root, { app, host, signal }) {
   signal.throwIfAborted();
   if (window.top !== window || !["pm", "id"].includes(app)) throw Error("Unknown account surface");
   const { actor, namespace, era } = host.principal();
+  const wallet = host.transactions?.user;
+  const store = host.transactions?.store ?? (wallet && typeof host.sign === "function" ?
+    signedNotificationStore({ actor, namespace, era, wallet, call,
+      sign: (event, abort) => { live(); return host.sign(event, abort); } }) : undefined);
+  const preferences = wallet && transactionNotifications({ user: wallet, store, signal });
   const shell = element("div", undefined, "account-review");
   shell.dataset.app = app;
   const bar = element("header"), brand = element("p", app === "pm" ? "PM · Review" : "ID Launchpad", "brand");
@@ -65,27 +75,57 @@ export function mountAccountReview(root, { app, host, signal }) {
   function live() {
     signal.throwIfAborted();
     const active = host.principal();
-    if (!root.contains(shell) || active.actor !== actor || active.era !== era || active.namespace !== namespace) {
+    if (!root.contains(shell) || active.actor !== actor || active.era !== era ||
+        active.namespace !== namespace || host.transactions?.user !== wallet) {
       shell.remove();
       throw Error("Account changed");
     }
   }
 
-  async function call(op, input) {
+  async function call(op, input, abort = signal) {
     live();
-    const value = await host.call(op, input, signal);
+    abort.throwIfAborted();
+    const value = await host.call(op, input, abort);
+    abort.throwIfAborted();
     live();
     if (!value || value.refused) throw Error("Denied");
     return value;
   }
 
-  const notify = data => call("notifications", { owner: actor, ...data });
+  let moreTransactions, walletOffline;
+  async function notify(data) {
+    const input = { owner: actor, ...data };
+    if (preferences && ["inbox", "resolve", "mark"].includes(data.op)) {
+      const newest = data.op === "inbox" && !data.before;
+      if (newest) moreTransactions = walletOffline = false;
+      try {
+        live();
+        const { enabled, mode } = await preferences.read();
+        live();
+        if (enabled) {
+          input.transactions = { wallet, enabled, mode };
+          if (newest) {
+            const synced = await call("notifications", { owner: actor, op: "sync-transactions", wallet });
+            moreTransactions = synced.more === true;
+          }
+        }
+      } catch {
+        // A wallet outage or an unreadable preference must never block
+        // unrelated inbox items, or silently opt in to transaction notices.
+        live();
+        delete input.transactions;
+        walletOffline = true;
+      }
+    }
+    return call("notifications", input);
+  }
   async function commit(op, operation, data) {
     live();
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
     const change = { "review-recording": "recording", "set-run-controls": "runtime", "set-login-access": "admission",
+      "set-response-access": "responses",
       "curate-release": "curate", "set-profile-visibility": "profile" }[operation];
     const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
@@ -142,6 +182,18 @@ export function mountAccountReview(root, { app, host, signal }) {
       const active = await notify({ op: "resolve", id: item.id });
       if (active.id !== item.id || active.ref !== item.ref || active.kind !== item.kind ||
           active.destination !== item.destination) throw Error("Record unavailable");
+      if (active.destination === "transaction" &&
+          (active.tx_id !== item.tx_id || active.unit !== item.unit || active.outcome !== item.outcome))
+        throw Error("Transaction changed");
+      if (active.destination === "account-review") {
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor }, active.ref);
+        return "Showing the verified private report.";
+      }
+      if (active.destination === "takedown-owner") {
+        if (active.decision !== item.decision) throw Error("Notice changed");
+        await display("owner", active.decision);
+        return "Showing the current decision and counter options.";
+      }
       if (active.destination === "namespace-owner") {
         const heading = element("h2", ownerTitles[active.reason]);
         heading.tabIndex = -1;
@@ -309,19 +361,42 @@ export function mountAccountReview(root, { app, host, signal }) {
     cursor = before;
     list.append(element("h2", priority ? "Retained deliveries" : "Inbox"),
       element("p", rows.filter(row => !row.read).length + " unread on this page"));
+    if (!priority && preferences) {
+      if (walletOffline) list.append(element("p", "Could not refresh transaction notices."));
+      if (moreTransactions) list.append(button("Check next transactions", () => refresh()));
+    }
     if (priority) list.append(element("p", "Marking a receipt read leaves it in the queue. Open the record to review it."));
+    // Never turn a read or an expired hold into a delivery. Keep an
+    // outstanding notice visible even if its report was already read.
+    if (!priority && host.administration === true) {
+      let due;
+      try { due = await call("notices", { pending: true, bucket: "due", limit: 1 }); }
+      catch { live(); } // Account admins may have no takedown permission.
+      if (due?.length) list.append(element("p", "An owner notice is due."),
+        button("Review due notices", () => display("outbox")));
+    }
     if (!rows.length) list.append(element("p", priority ? "No priority receipts to show." : "No notifications to show."));
     for (const item of rows) {
       const card = element("article", undefined, item.read ? "seen" : "new");
       const owner = item.destination === "namespace-owner";
-      card.append(element("h3", owner ? ownerTitles[item.reason] : names[item.kind]),
+      const payment = item.destination === "transaction";
+      const titleText = payment ? (item.outcome === "failed" ? "Transaction failed" : "Transaction settled") :
+        owner ? ownerTitles[item.reason] : names[item.kind];
+      card.append(element("h3", titleText),
         element("time", new Date(item.at).toLocaleString()));
+      if (payment) card.append(element("p", item.unit + " · " + item.tx_id.slice(-12)));
       if (owner) {
         card.append(element("p", item.name));
         if (item.kind === "namespace-dispute") card.append(element("p", deadlineLabel(item)));
       }
       const choices = element("div", undefined, "actions");
-      const title = owner ? "View namespace notice" : item.destination === "screening" ? "Screen filing" :
+      if (item.destination === "takedown-owner") {
+        const reason = { grant: "Grant", suspended: "Suspension", screen: "Screening", extend: "Deadline extended",
+          "decide-lift": "Temporary lift decision", decide: "Dispute outcome" }[item.reason];
+        card.append(element("p", reason + " · " + item.decision.slice(-12)));
+      }
+      const title = payment ? "Open transaction" : item.destination === "takedown-owner" ? "Open takedown notice" :
+        owner ? "View namespace notice" : item.destination === "screening" ? "Screen filing" :
         item.destination === "priority" ? "Open priority review" :
         item.destination === "activity" ? "Open activity" : "Review report";
       if (item.destination === "reviewed") choices.append(element("p", "Screening complete"));
@@ -403,6 +478,19 @@ export function mountAccountReview(root, { app, host, signal }) {
               await administration();
               return hidden ? "Profile restored." : "Profile hidden.";
             }));
+        }
+        if (row.responses) {
+          const note = reason(), { blocked, prior } = row.responses;
+          area.append(element("p", blocked ? "Pleas and appeals blocked" : "Pleas and appeals permitted"),
+            labelled("Response restriction reason", note),
+            button(blocked ? "Sign response restoration" : "Sign response restriction", async () => {
+              if (!note.value.trim()) return "Give a reason for changing response access.";
+              await commit("administration", "set-response-access", {
+                id: row.id, kind: "user", blocked: !blocked, prior, reason: note.value.trim(),
+              });
+              await administration();
+              return blocked ? "Response access restored." : "Response access restricted.";
+            }, true));
         }
         const duration = select([["", "Choose duration"], ["manual", "Until manually restored"],
           ["minutes", "Set a timeout"]]);
@@ -558,16 +646,48 @@ export function mountAccountReview(root, { app, host, signal }) {
     editPolicy();
   }
 
+  async function showPeerNotices(after = 0) {
+    list.replaceChildren();
+    detail.replaceChildren();
+    const rows = await call("peerNotices", { after, limit: 17 });
+    list.append(element("h2", "Decisions from other servers"),
+      element("p", "These historical notices have no effect here. Local action requires a separate review."));
+    if (!rows.length) list.append(element("p", "No peer notices to show."));
+    for (const row of rows.slice(0, 16)) {
+      const card = element("article");
+      card.append(element("h3", row.action + " · " + row.status),
+        element("time", new Date(row.at).toLocaleString()), element("p", row.rationale),
+        element("p", "Source server · " + row.home, "hash"),
+        element("p", row.scope + " · " + row.hash, "hash"));
+      if (row.namespace) card.append(element("p", "Namespace · " + row.namespace, "hash"));
+      card.append(element("p", "Case · " + row.caseId, "hash"),
+        element("p", "Decision · " + row.provenance, "hash"));
+      if (row.original) card.append(element("p", "Original decision · " + row.original, "hash"));
+      list.append(card);
+    }
+    if (rows.length > 16) list.append(button("More peer notices", () => showPeerNotices(rows[15].seq)));
+    if (after) list.append(button("First peer notices", () => showPeerNotices()));
+  }
+
   const heading = element("h1", "Notifications");
+  let settingsPanel;
+  const candidates = (host.reportTargets ?? []).filter(row => row.id !== actor)
+    .map(({ id, label }) => ({ id, label }));
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
+    ...(candidates.length ? [["report", "Report an account"]] : []),
+    ...(preferences ? [["transactions", "Transaction settings"]] : []),
+    ...(host.storage === true ? [["storage", "Storage"]] : []),
     ...(host.administration === true ? [
+      ...(host.peerNotices === true ? [["peers", "Peer notices"]] : []),
       ["priority", "Priority review"], ["outbox", "Notice outbox"], ["operator", "Counter review"], ["admin", "Administration"],
     ] : []),
   ]);
   const navigation = new Map();
   let view = "inbox";
-  async function display(name) {
+  async function display(name, decision = null) {
+    settingsPanel?.close();
+    settingsPanel = undefined;
     view = name;
     heading.textContent = views.get(name);
     for (const [key, control] of navigation) control.hidden = name === key;
@@ -575,12 +695,32 @@ export function mountAccountReview(root, { app, host, signal }) {
     list.setAttribute("aria-label", admin ? "Catalog" : views.get(name));
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
     if (followControls) followControls.hidden = name !== "inbox";
-    if (admin) await administration();
+    if (name === "report") {
+      showReportForm({ list, detail, candidates, element, labelled, select, button, commit, display });
+    } else if (name === "transactions") {
+      list.replaceChildren();
+      detail.replaceChildren();
+      settingsPanel = showTransactionNotifications(list, { ...host.transactions, user: wallet, store, signal });
+    } else if (name === "storage") {
+      list.replaceChildren();
+      detail.replaceChildren();
+      if (host.storage !== true || !actor) throw Error("Storage unavailable");
+      // The service, never the host navigation flags, chooses the role.
+      settingsPanel = mountPrivateStorage(list, {
+        signal, expectedActor: actor,
+        current() {
+          live();
+          return view === "storage" && host.storage === true;
+        },
+      });
+      await settingsPanel.ready;
+    } else if (admin) await administration();
     else if (name === "inbox" || name === "priority") await refresh();
+    else if (name === "peers") await showPeerNotices();
     else if (name === "outbox") await showOutbox({ list, detail, element, labelled, button, call, commit });
     else await showCounters(name === "operator", {
       list, detail, element, labelled, select, button, call, pages, commit,
-    });
+    }, 0, decision, !!decision);
   }
   bar.append(brand, heading, button("Refresh", () => display(view)));
   for (const [key, name] of views) {

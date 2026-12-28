@@ -9,9 +9,9 @@ export async function placement(t, { config, manifest, initial, executor, admitt
   t.after(() => storage.close());
   const grant = tag(321);
   const slot = config.slots.find(s => s.instance === instance);
-  const control = { sender: grant, enabled: true, launches: 0, requests: 0 };
+  const control = { sender: grant, enabled: true, launches: 0, requests: 0, region: slot.region };
   function receiver() {
-    return backendOperator({ storage, authenticate: () => control.sender, admitted,
+    return backendOperator({ storage, region: control.region, authenticate: () => control.sender, admitted,
       allowed: (action, ticket) => (action === "drain" || control.enabled) && ticket.grant === grant &&
         ticket.backend === manifest.backend && ticket.shard === slot.shard && ticket.instance === instance &&
         ticket.version === manifest.version,
@@ -53,13 +53,17 @@ export async function placement(t, { config, manifest, initial, executor, admitt
       const [instance, method, params, principal] = args;
       const local = manifest.service === "counter" ? counterService() :
         { initial: () => initial, run() { throw Error("local-refused"); } };
-      const bridge = placedExecutor({ storage, pool, local,
+      const region = id => policy.slots.find(slot => slot.instance === id)?.region;
+      const bridge = placedExecutor({ storage, pool, local, edgeRegion: fault === "edge-region" ? "other" : region(instance),
         route: (action, scope) => action !== deny && scope.instance === instance &&
           scope.backend === manifest.backend && scope.version === manifest.version ?
-          { grant: fault === "changed" ? "0".repeat(64) : decision, binding: this.env.REMOTE } : null });
+          { grant: fault === "changed" ? "0".repeat(64) : decision, binding: this.env.REMOTE,
+            region: fault === action + "-region" ? "other" : region(instance) } : null });
       if (method === "drain") return Response.json(await bridge.drain(instance));
       const world = hostedWorld({ storage, pool, executor: bridge, instance, now: () => at,
-        authority: { admitted: () => manifest, allowed: ({ action }) => action !== deny,
+        authority: { admitted: () => manifest,
+          region: id => fault === "roster" ? "other" : region(id),
+          allowed: grant => grant.action !== deny && grant.region === region(grant.instance),
           caller: () => principal, interval: () => false } });
       return Response.json(await world[method](...params));
     }
@@ -73,7 +77,7 @@ export async function placement(t, { config, manifest, initial, executor, admitt
     send: (method, ...params) => driver.send(method, params, at),
     install: options => call("install", [manifest.version, null], options),
     inspect: options => call("inspect", [], options), drain: options => call("drain", [], options),
-    change: (action, generation) => call("control", [action, generation]),
+    change: (action, generation, options) => call("control", [action, generation], options),
     turn: (action, input = {}, options) => call("turn", [action, input], options),
   };
 }

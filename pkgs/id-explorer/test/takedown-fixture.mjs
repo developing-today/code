@@ -74,8 +74,14 @@ export async function fixture(t, { circles = false } = {}) {
                   minAgeMs: 0, minActivity: 1, verification: null } };
             },
             ...(this.circles?.bindings() ?? { ...activity, notificationSource: activity.reviewSource }),
+            reportableAccount: (actor, id) => id !== this.unfollowable &&
+              { id, proof: proof(39), classification: this.sealed === id ? "private" : "public" },
             canReadReview: (actor, ref) => ref !== this.revoked,
             goodStanding: () => !this.badStanding,
+            takedownPeer: home => home === this.peer,
+            membership: (group, actor, operation, ref, era) =>
+              operation === "counter-takedown" && ref === era && this.represent?.actor === actor &&
+              this.represent.group === group && this.represent.ref === ref ? proof(60) : null,
             objectOwner: () => this.owner ?? "${operator}",
             ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
             publicText: text => text === "reviewed",
@@ -177,6 +183,7 @@ export async function fixture(t, { circles = false } = {}) {
             if (interrupt === "scope") this.pervasive = false;
             if (interrupt === "fraud") this.fraud = false;
             if (interrupt === "ceiling") this.restricted = true;
+            if (interrupt === "seal") this.sealed = proof(5);
           };
           if (interrupt) authority.attestAction = async (...args) => {
             const result = await original.call(authority, ...args);
@@ -188,11 +195,15 @@ export async function fixture(t, { circles = false } = {}) {
             else if (op === "demote") this.demoted = value;
             else if (op === "queue") return Response.json(await this.intake.queue(request, value));
             else if (op === "reports") return Response.json(await this.intake.reports(request, value.id, value.page));
+            else if (op === "reportUser") return Response.json(await this.intake.reportUser(request, value));
+            else if (op === "reviewUser") return Response.json(await this.intake.reviewUser(request, value));
+            else if (op === "accountReport") return Response.json(await this.intake.accountReport(request, value.id));
             else if (op === "file") return Response.json(await this.intake.file(request, value));
             else if (op === "decide") return Response.json(await this.intake.decide(request, value));
             else if (op === "clock") offset = value;
             else if (op === "fraud") this.fraud = value;
             else if (op === "owner") this.owner = value;
+            else if (op === "represent") this.represent = value;
             else if (op === "seal") this.sealed = value;
             else if (op === "no-rights") this.noRights = value;
             else if (op === "collision") this.collision = value;
@@ -216,6 +227,10 @@ export async function fixture(t, { circles = false } = {}) {
             else if (op === "pending") return Response.json(await this.intake.pending(request, value));
             else if (op === "moderate") return Response.json(await this.intake.moderate(request, value));
             else if (op === "logReview") return Response.json(await this.intake.logReview(request, value));
+            else if (op === "peer") this.peer = value;
+            else if (op === "peerNotice") return Response.json(await this.intake.peerNotice(request, value));
+            else if (op === "receivePeerNotice") return Response.json(await this.intake.receivePeerNotice(value));
+            else if (op === "peerNotices") return Response.json(await this.intake.peerNotices(request, value));
             else if (op === "log") return Response.json(this.intake.publicLog(value));
             else if (op === "review") return Response.json(await this.intake.review(request, value));
             else if (op === "reviews") return Response.json(await this.intake.reviews(request, value.id, value.page));

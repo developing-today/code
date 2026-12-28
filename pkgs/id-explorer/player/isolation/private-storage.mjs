@@ -5,7 +5,7 @@ import { showStorageUsage } from "./storage-view.mjs";
 const mounted = new WeakMap();
 const check = ok => { if (!ok) throw Error("storage-unavailable"); };
 
-export function mountPrivateStorage(region, { signal, current, account }) {
+export function mountPrivateStorage(region, { signal, current, account, expectedActor }) {
   const doc = region.ownerDocument, page = doc.defaultView;
   check(page === page.top && page.location.protocol === "https:" && doc.body.contains(region) &&
     region !== doc.body && signal instanceof AbortSignal && !signal.aborted && current() === true);
@@ -38,6 +38,9 @@ export function mountPrivateStorage(region, { signal, current, account }) {
   async function start() {
     const info = await call("open")(null);
     check(typeof info.view === "string" && typeof info.operator === "boolean");
+    // The selected report account may differ from an operator's identity.
+    // A host that already knows its principal must match the actual cookie.
+    if (expectedActor !== undefined) check(expectedActor === info.id);
     view = info.view;
     const client = { account: call("account"), namespace: call("namespace") };
     if (info.operator) Object.assign(client, { head: call("head"), configure: call("configure") });

@@ -74,7 +74,7 @@ function progress(t) {
   };
 }
 
-async function scenario(t, drops, reconnectTrace) {
+async function scenario(t, drops, reconnectTrace, networkMeter) {
   const actual = { push: 0, pull: 0 };
   async function count(direction, result) {
     const frame = await result;
@@ -115,7 +115,7 @@ async function scenario(t, drops, reconnectTrace) {
     const source = createPullSource({ authorize: id => files.has(id), maxObjectBytes: common.maxObjectBytes,
       lookup: id => ({ file: files.get(id), store: partialStore(upstream) }) });
     return {
-      ...common, store: local, checkpoints, reconnectTrace,
+      ...common, store: local, checkpoints, reconnectTrace, networkMeter,
       async upload(request, pull) {
         uploads.push(request.object);
         const ack = await receiveUpload(server, request, query => {
@@ -260,7 +260,12 @@ test("reconnect traces count delivered fragments, cache reuse and retries throug
     allowed: (action, _scope, _tags, origin) => action === "receipts" ? read :
       action !== "span" || origin.instance === site.instance };
   const writer = runMeterStore(options).writer(site);
-  const result = await scenario(t, ["upload", "ack", "download"], { parent, observe: writer });
+  const requests = [];
+  const result = await scenario(t, ["upload", "ack", "download"], { parent, observe: writer },
+    { observe: row => requests.push(row) });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(row => row.latencyMs >= 0));
+  assert.doesNotMatch(JSON.stringify(requests), /raw-blake3|object|owner|scope|policy/);
   const reopened = runMeterStore(options);
   const { spans } = reopened.spans();
   assert.equal(spans.length, 8);

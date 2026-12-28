@@ -30,6 +30,26 @@ an exact historical release with current authority. Withdrawal and
 admission expiry still apply. SQL stores only pointers. This integration
 adds no public endpoint or deployment configuration.
 
+## Local takedown decisions
+
+Open the release through the local `releaseNames` adapter. The publication
+and rank verifier uses that adapter's account catalog, including when
+takedown intake is installed after a release opens. A custom resolver can
+still support ordinary play but cannot mint publication or rank evidence.
+
+With intake installed, `host.describe(id, policy)` must also return the
+authorized graph file descriptor as `file`. Preflight verifies its ID and
+checks both descriptor and byte hash for every transitive member before
+demo replay or transfer. The manifest also carries the exact signed binding,
+name and namespace scope. No field on a manifest, client request or upload
+selects the catalog or supplies the takedown result.
+
+An annotation alone permits otherwise eligible publication. A suspension
+blocks verification, promotion, rank and further use of the retained proof,
+including pinned and in-flight reads. An observed suspension ends that proof.
+After restoration, reopen the evidence to recheck the full closure and any
+independent decisions. No retained bytes or publication rows are deleted.
+
 ## Check a staged release directory
 
 The private Node release host can supply the already parsed entries from
@@ -60,3 +80,23 @@ entry. Every other head change requires fresh review. Record the returned
 binding, manifest and evidence ID against the release revision in private
 operator logs. This operation does not deploy a Worker or allow a failed
 catalog gate to be marked successful.
+
+## Confirm a staged catalog
+
+Call `stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal })`
+from the private release host with a trusted, immutable staging directory.
+Pin the exact catalog bytes and source revision in a separate approval record.
+The synchronous `authorized(scope)` checks that record and the current release
+gate. For each non-service slot, `resolve(entry, scope)` supplies the independently
+admitted release, index, host and expected previous binding. Its per-slot
+approval has the same requirements as a single promotion. Service rows with
+no module are counted separately. Duplicate IDs or targets fail the check.
+
+The operator reads and verifies all module files before publishing the first
+slot. Each promotion then reads its file again and reopens its current proof.
+The receipt covers every slot and the final catalog digest. Check `current()`
+again at handoff and discard a stale receipt. The staging directory must
+remain immutable through handoff. Each app commits independently. A later
+failure leaves earlier commits in place and returns no catalog receipt.
+Retry against the same reviewed selection to reuse those commits. A changed
+binding needs new approval. This private check does not authorize deployment.

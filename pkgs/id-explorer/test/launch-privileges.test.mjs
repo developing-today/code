@@ -4,6 +4,7 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { createLaunchPolicy, DEFAULT_WINDOW_MS, verifiedLaunch, verifyDecision } from "../player/isolation/launch.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
+import { walletLifetimeEligible } from "../player/isolation/launch-ledger.mjs";
 import { standingJournal } from "../player/isolation/standing-journal.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -255,6 +256,52 @@ test("oracle: only the signed launch selection reaches Wasm, carrying across bui
   assert.deepEqual(h.policy.list().map(g => g.publisher), ["other"]);
   await h.open(update);
   assert.equal(h.prompts[3].reason, "first");
+});
+
+test("later-only replacements and changed terms are read-only diffs across wallet opens", async t => {
+  const d = device(t), first = d.open();
+  assert.ok((await first.open(await signed(zones([tick], [read])))).ok);
+  assert.equal(first.prompts[0].laterChanges, undefined);
+  first.close();
+  const next = d.open();
+  const narrower = { ...later, namespace: "team-*", path: "shared/**", maxUses: 2 };
+  const replacement = await signed(zones([tick], [narrower]), {}, changed);
+  assert.ok((await next.open(replacement)).ok);
+  assert.ok((await next.open(replacement)).ok);
+  assert.equal(next.prompts.length, 1);
+  const diff = next.prompts[0];
+  assert.equal(diff.reason, "changed");
+  assert.equal(diff.laterCount, first.prompts[0].laterCount);
+  assert.deepEqual(diff.laterChanges, { added: [later.ref], removed: [read.ref], restrictionChanged: false });
+  assert.ok(Object.isFrozen(diff.laterChanges.added));
+  assert.deepEqual(diff.added, []);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.retained, [tick.op]);
+  assert.ok((await next.open(await signed(zones([tick], [{ ...narrower, maxUses: 3 }])))).ok);
+  const terms = next.prompts[1];
+  assert.deepEqual(terms.laterChanges, { added: [later.ref], removed: [later.ref], restrictionChanged: false });
+  assert.match(terms.previousLimits[later.ref], /team-.*shared.*2 uses/);
+  assert.match(terms.limits[later.ref], /team-.*shared.*3 uses/);
+  assert.deepEqual(next.runs, [[tick.op], [tick.op], [tick.op]]);
+  assert.ok(next.journal.every(receipt => JSON.parse(receipt.record).selected.join() === tick.op));
+});
+
+test("changes to the additional-access restriction cannot grant a later scope", async () => {
+  const h = setup(model => ({ selected: model.noAdditional ? [tick.op] : [...model.added, ...model.retained] }));
+  for (const blocked of [false, true, false])
+    assert.ok((await h.open(await signed(zones([tick], [later], blocked)))).ok);
+  assert.deepEqual(h.prompts.map(prompt => prompt.laterCount), [1, 0, 1]);
+  for (const diff of h.prompts.slice(1)) {
+    assert.deepEqual(diff.laterChanges, { added: [], removed: [], restrictionChanged: true });
+    assert.deepEqual(diff.retained, [tick.op]);
+  }
+  assert.deepEqual(h.runs, [[tick.op], [tick.op], [tick.op]]);
+
+  const forged = setup(model => ({ selected: model.laterChanges?.added ?? [tick.op] }));
+  assert.ok((await forged.open(await signed(zones([tick], [read])))).ok);
+  await assert.rejects(forged.open(await signed(zones([tick], [later]))), /outside-request/);
+  assert.equal(forged.journal.length, 1);
+  assert.deepEqual(forged.runs, [[tick.op]]);
 });
 
 test("oracle: recency slides on successful use, explicit expiration does not, and one-off never carries", async () => {
@@ -688,3 +735,26 @@ test("a fresh wallet page can withdraw a signed grant without running its app",
     await page.evaluate(() => window.walletSession.abort());
     assert.equal(await page.locator("main").innerText(), "");
   });
+
+test("a host without a verified app binding cannot persist an open-ended wallet selection", async t => {
+  const d = device(t), session = d.open({ duration: "wallet-until-revoked" });
+  await assert.rejects(session.open(await signed()), /outside-request/);
+  assert.equal(session.prompts[0].walletLifetime, false);
+  assert.equal(session.journal.length, 0);
+  assert.equal(d.row(), undefined);
+  assert.deepEqual(session.runs, []);
+});
+
+test("only nonempty broker-backed clock and public read selections offer wallet lifetime", () => {
+  // Oracle is the cross product of recipient availability with all
+  // subsets of a representative admission, including both currency ops.
+  const keys = [tick.op, read.ref, later.ref, "currency.charge/test", "currency.balance.read/test"];
+  for (let mask = 0; mask < 32; mask++) {
+    const asked = keys.filter((_, i) => mask & (1 << i));
+    for (const recipient of [undefined, { app: "broker" }]) {
+      const expected = !!recipient && mask > 0 && mask < 8;
+      assert.equal(walletLifetimeEligible({ recipient, asked }), expected);
+      assert.equal(walletLifetimeEligible({ recipient, asked: [...asked].reverse() }), expected);
+    }
+  }
+});

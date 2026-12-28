@@ -117,7 +117,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
     sourceAllowed: id => id === source.id && status.allowed,
     sourceNotice: reason => notices.push(reason),
     admission: id => id === wasm.id ? status.packet : null,
-    status: () => "active", pins: new Map(), budget: { source: "named-release", timeMs: 15_000 },
+    status: () => "active", pins: new Map(owned?.pins ?? []), budget: { source: "named-release", timeMs: 15_000 },
     createWorker() {
       ++status.workers;
       const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
@@ -144,7 +144,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
   const hide = (hidden = true) =>
     db.transactionSync(() => catalog.write({ id: owner, admin: true }, { op: "hide", id: app, hidden }));
   return { graph, publish, host, wasm, source, demo, pin, payload, manifest, open, status, reissue, notices, reads, hide, row,
-    db, actor, keyHex, app, query };
+    db, authority, actor, keyHex, app, query };
 }
 
 export { encode, file, hex, key, owner, setup, sha };

@@ -1,14 +1,22 @@
 // Internal launch boundary (#32438, #32570). One instance per authenticated
 // wallet and trusted origin. A decision narrows the existing host ceiling.
 // These signed receipts are evidence, never bearer credentials.
+import { narrower, paymentOp } from "./currency-scope.mjs";
 import { check } from "./instrument.mjs";
 import { checkRideAlong } from "./conditions.mjs";
 import { admit, defaultBudget, runIsolated } from "./sandbox.mjs";
 import { permissionChannel } from "./permission-channel.mjs";
 import { activeScope, ceiling, keyOf, privileges, scopeText } from "./scopes.mjs";
+import { launchRights, recipient, selection as graphSelection, walletLifetimeEligible, withCapability } from "./launch-ledger.mjs";
 import { checkJournal } from "./standing-journal.mjs";
 
 const policies = new WeakSet();
+const approvals = new WeakMap();
+// Private library query. No caller can promote a cached list entry, one-off
+// run, expired receipt or stale displayed decision to an active approval.
+export function livePaymentApproval(policy, publisher, app, key) {
+  return approvals.get(policy)?.(publisher, app, key);
+}
 export const isLaunchPolicy = value => policies.has(value);
 
 const utf8 = new TextEncoder();
@@ -83,6 +91,8 @@ function declaration(claim, host, blocked) {
   scopes.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
   const bounds = Object.freeze(Object.fromEntries(scopes));
   return {
+    ...(host.launchDelegate && askedFor.some(scope => !paymentOp(scope.op)) &&
+      { recipient: recipient(host) }),
     ...(scopes.length && { bounds }),
     asked, eligible: asked.filter(key => !blocked.has(key) && host.grants?.has(key) === true &&
       (!bounds[key] || activeScope(bounds[key], claim, host))),
@@ -93,10 +103,11 @@ function declaration(claim, host, blocked) {
 
 function labels(declared, limited) {
   return Object.freeze(Object.fromEntries(Object.entries(declared?.bounds ?? {})
-    .map(([key, scope]) => [key, scopeText(limited?.[key] ? { ...scope, maxUses: limited[key] } : scope)])));
+    .map(([key, scope]) => [key, scopeText(!limited?.[key] ? scope :
+      paymentOp(scope.op) ? { ...scope, ...limited[key] } : { ...scope, maxUses: limited[key] })])));
 }
 
-function model(claim, declared, prior, reason, windowMs, explanation) {
+function model(claim, declared, prior, reason, windowMs, explanation, walletLifetime) {
   const previous = prior?.selected ?? [];
   const { eligible, libraries } = declared;
   const differs = key => JSON.stringify(declared.bounds?.[key]) !== JSON.stringify(prior?.declared.bounds?.[key]);
@@ -105,17 +116,28 @@ function model(claim, declared, prior, reason, windowMs, explanation) {
     uses: Object.freeze(Object.fromEntries(eligible.filter(key => declared.bounds?.[key]?.maxUses)
       .map(key => [key, Object.freeze({ max: declared.bounds[key].maxUses,
         value: (!differs(key) && prior?.limited?.[key]) || declared.bounds[key].maxUses })]))),
+    charges: Object.freeze(Object.fromEntries(eligible.filter(key => declared.bounds?.[key]?.op === "currency.charge")
+      .map(key => [key, Object.freeze({ ...declared.bounds[key],
+        ...(!differs(key) && prior?.limited?.[key]) })]))),
     app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256, reason, windowMs,
     added: Object.freeze(eligible.filter(key => !previous.includes(key) || differs(key))),
     removed: Object.freeze(previous.filter(key => !eligible.includes(key) || differs(key))),
     retained: Object.freeze(previous.filter(key => eligible.includes(key) && !differs(key))),
     libraries: Object.freeze([...libraries]), noAdditional: declared.noAdditional,
+    recipient: declared.recipient, walletLifetime,
     laterCount: declared.noAdditional ? 0 : declared.later.length,
+    // Compare declarations separately from the user's grant. Later scopes
+    // explain a re-ask but are never selectable in this decision.
+    laterChanges: prior && Object.freeze({
+      added: Object.freeze(declared.later.filter(key => !prior.declared.later.includes(key) || differs(key))),
+      removed: Object.freeze(prior.declared.later.filter(key => !declared.later.includes(key) || differs(key))),
+      restrictionChanged: prior.declared.noAdditional !== declared.noAdditional,
+    }),
     explanation: typeof explanation === "string" ? explanation.slice(0, 512) : "",
   });
 }
 
-function selection(answer, declared, at, windowMs) {
+function selection(answer, declared, at, windowMs, walletLifetime) {
   const { selected = [], duration = "default" } = answer ?? {};
   check(Array.isArray(selected) && selected.length <= declared.eligible.length &&
     new Set(selected).size === selected.length && selected.every(key => declared.eligible.includes(key)),
@@ -124,14 +146,25 @@ function selection(answer, declared, at, windowMs) {
   const uses = answer?.uses;
   check(uses === undefined || (uses && Object.getPrototypeOf(uses) === Object.prototype), "outside-request");
   for (const [key, value] of Object.entries(uses ?? {})) {
-    const maximum = declared.bounds?.[key]?.maxUses;
+    const scope = declared.bounds?.[key];
+    if (scope?.op === "currency.charge") {
+      check(selected.includes(key) && narrower(scope, value), "outside-request");
+      if (value.per_tx !== scope.per_tx || value.total !== scope.total)
+        limited[key] = Object.freeze({ per_tx: value.per_tx, total: value.total });
+      continue;
+    }
+    const maximum = scope?.maxUses;
     check(selected.includes(key) && validTime(value) && validTime(maximum) && value <= maximum, "outside-request");
     if (value < maximum) limited[key] = value;
   }
-  const period = duration === "default" || duration === "once" ? windowMs : duration;
+  const persist = duration === "wallet-until-revoked";
+  check(!persist || walletLifetime, "outside-request");
+  const period = persist ? "until-revoked" :
+    duration === "default" || duration === "once" ? windowMs : duration;
   const expires = period === "until-revoked" ? null : at + period;
   check(period === "until-revoked" || (validTime(period) && validTime(expires)), "grant-expiry");
   return { selected: [...selected].sort(), expires, once: duration === "once",
+    ...(persist && selected.length && { walletLifetime: true }),
     ...(Object.keys(limited).length && { limited: Object.freeze(limited) }) };
 }
 
@@ -175,14 +208,21 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
 
   async function record(grant, decision, at) {
     const { app, publisher, buildSha256, admission, declared, selected, once, expires } = grant;
-    const receipt = await signDecision(keys, {
+    const event = await withCapability({
       schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256, admission,
       declared, selected, once, expires, ...(grant.limited && { limited: grant.limited }),
+      ...(grant.walletLifetime && { walletLifetime: true }),
       decision, at, previous: grant.id ?? null,
-    });
+      ...(declared.recipient && decision === "revoke" && grant.proof && { revokes: graphSelection(grant.proof).id }),
+    }, keys.publicKey);
+    const receipt = await signDecision(keys, event);
+    if (event.capability) grant.capability = event.capability;
     const id = await sha(utf8.encode(receipt.record));
-    if (journal && decision !== "revoke")
-      grant.proof = { record: receipt.record, signature: hex(receipt.signature) };
+    if (journal) {
+      const proof = { record: receipt.record, signature: hex(receipt.signature) };
+      if (declared.recipient) await journal.retain(proof);
+      if (decision !== "revoke") grant.proof = proof;
+    }
     check(await append(receipt) === true, "decision-storage");
     return id;
   }
@@ -217,12 +257,12 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       const blocked = await refusals();
       const declared = declaration(claim, host, blocked);
       const unchanged = denied => JSON.stringify(declaration(claim, host, denied)) === JSON.stringify(declared);
-      const source = journal ? await guarded(signal, () => journal.open(claim, host, signal)) : null;
+      const source = journal ? await guarded(signal, () => journal.open(claim, host, signal, declared.recipient)) : null;
       const cached = standing.get(id);
-      // Only a verified bounded grant may cross sessions. Explicit until-
-      // revoked choices remain local and tied to their current provider.
+      // Legacy open-ended grants remain local to this provider session.
+      // Only a signed wallet lifetime can persist without a fixed expiry.
       const prior = !source ? cached : source.grant ??
-        (source.sameProvider && cached?.expires === null && source.id === cached.id &&
+        (source.sameProvider && cached?.expires === null && !cached.walletLifetime && source.id === cached.id &&
           source.authorized(cached.id) ? cached : undefined);
       if (source && cached && !prior && standing.delete(id)) notifyGrants();
       let grant = prior, previous = source?.id ?? prior?.id;
@@ -244,7 +284,9 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       if (!silent && (grant || declared.eligible.length || declared.libraries.length)) {
         const reason = !prior ? source?.reason ?? "first" : changed ? "changed" :
           source && !live(prior, now()) ? "expired" : "stale";
-        const display = model(claim, declared, prior, reason, windowMs, JSON.parse(snapshot.record).explanation);
+        const walletLifetime = !!source && walletLifetimeEligible(declared);
+        const display = model(claim, declared, prior, reason, windowMs, JSON.parse(snapshot.record).explanation,
+          walletLifetime);
         const remaining = claim.expires - Date.now();
         check(remaining > 0, "revoked");
         timer = setTimeout(() => lease.abort(), Math.min(remaining, 2_147_483_647));
@@ -255,7 +297,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         await verifiedLaunch(snapshot, { ...host, signal });
         check(unchanged(await refusals()), "policy-changed");
         const at = now();
-        const choice = selection(answer, declared, at, windowMs);
+        const choice = selection(answer, declared, at, windowMs, walletLifetime);
         grant = { app, publisher, buildSha256, declared, ...choice, lastUsed: null, uses: 0,
           admission: await sha(utf8.encode(snapshot.record)), id: previous };
         const decision = !grant.selected.length ? "deny" :
@@ -263,14 +305,19 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         grant.id = await record(grant, decision, at);
         check(unchanged(await refusals()), "capability");
         check(!signal.aborted && live(grant, now()), "revoked");
-        if (source && (grant.once || grant.expires === null || !grant.selected.length))
+        if (source && (grant.once || (grant.expires === null && !grant.walletLifetime) || !grant.selected.length))
           await source.stop(grant.id, grant.selected.length ? "changed" : "withdrawn");
       }
       const authority = () => !source || (grant?.selected.length ? source.authorized(grant.id) : source.current());
       check(!signal.aborted && authority(), "revoked");
-      const durable = source && grant?.selected.length && !grant.once && grant.expires !== null;
+      const durable = source && grant?.selected.length && !grant.once && (grant.expires !== null || grant.walletLifetime);
       const started = now();
-      const commitUse = durable ? await source.prepareUse({ ...grant, lastUsed: started, uses: grant.uses + 1 }) : null;
+      const rights = grant?.declared.recipient && launchRights(grant, host.launchDelegate);
+      const tracked = source && grant?.capability;
+      const release = tracked && { build: buildSha256, admission: await sha(utf8.encode(snapshot.record)),
+        replay: input.replay !== undefined };
+      const used = grant && { ...grant, lastUsed: started, uses: grant.uses + 1 };
+      let usage, commitUse = durable && !tracked ? await source.prepareUse(used) : null;
       check(!signal.aborted && authority(), "revoked");
       if (grant && (!silent || source)) {
         if (source) grant.source = source;
@@ -283,7 +330,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         if (remaining <= 60_000) timer = setTimeout(() => lease.abort(), remaining);
       }
       const grants = { has: key => !signal.aborted && authority() && grant?.selected.includes(key) === true &&
-        live(grant, now()) && host.grants?.has(key) === true,
+        live(grant, now()) && (!rights || rights(key, now())) && host.grants?.has(key) === true,
         maxUses: key => grant?.limited?.[key] };
       const authorized = () => !signal.aborted && authority() && (!grant || live(grant, now())) &&
         unchanged(blocked) &&
@@ -295,9 +342,18 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
           if (source && grant?.selected.length && !unchanged(await refusals())) return "revoked";
           return authorized() ? status : "revoked";
         },
+        prepareLaunchUsage: tracked ? async (attempts, effects, live) => {
+          check(authorized(), "revoked");
+          const evidence = await guarded(live, () => source.effects(used, release, attempts, effects, durable));
+          check(authorized(), "revoked");
+          commitUse = evidence.commit;
+          usage = evidence.usage;
+        } : undefined,
         acceptRelease(verified) {
-          return authorized() && (!host.acceptRelease || host.acceptRelease(verified) === true) &&
-            (!commitUse || commitUse());
+          if (!authorized() || (tracked && !commitUse)) return false;
+          let committed = false;
+          const commit = () => committed || (committed = !commitUse || commitUse());
+          return (!host.acceptRelease || host.acceptRelease(verified, commit) === true) && commit();
         },
       };
       // Privileged opt-in belongs to the authenticated launch host. Keep
@@ -306,6 +362,9 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       run.openPermissions = extra ? (starting, abort) => permissionChannel(snapshot, {
         actor: user, keys, now, rideAlong, appKey: extra.appKey, state: extra.state,
         kept: journal && extra.kept?.(abort),
+        launchDelegate: host.launchDelegate, recordPermission: journal?.recordPermission,
+        permissionScope: key => claim.priv.askedFor.concat(claim.priv.canAskFor).find(s => keyOf(s) === key) ?? null,
+        currency: claim.libraries.some(item => item.id === "id.currency") ? extra.currency : undefined,
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
         timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
         windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
@@ -313,10 +372,12 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
           const scope = declared.bounds?.[key];
           return host.grants?.has(key) === true && (!scope || activeScope(scope, claim, host));
         } }, verifiedLaunch, signDecision, verifyDecision,
-      }, starting, abort) : undefined;
+      }, [...starting, ...((grant?.selected ?? []).filter(key =>
+        paymentOp(declared.bounds?.[key]?.op)))], abort) : undefined;
       const result = await runIsolated({ ...input, ...snapshot, bytes }, run);
       if (durable && !result.ok && !silent && standing.delete(id)) notifyGrants();
       if (result.ok && grant && !signal.aborted && live(grant, now())) {
+        if (usage) grant.usage = usage;
         grant.lastUsed = durable ? started : now();
         grant.uses++;
         if (!grant.once && grant.selected.length) notifyGrants();
@@ -343,9 +404,10 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
     return true;
   }
 
-  function display({ publisher, app, declared, limited, selected, expires, uses, lastUsed, id }, at) {
+  function display({ publisher, app, declared, limited, selected, expires, uses, lastUsed, id, usage }, at) {
     return { publisher, app, selected: [...selected], expires, uses, lastUsed, id,
       ...(declared.bounds && { limits: labels(declared, limited) }),
+      ...(usage && { capability: usage.capability, lastRecord: usage.id, scopeUses: { ...usage.totals } }),
       noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at };
   }
 
@@ -371,6 +433,14 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
 
   const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user,
     ...(journal && { saved, revokeSaved }) });
+  if (journal) approvals.set(policy, (publisher, app, key) => {
+    const item = standing.get(identity(publisher, app));
+    const scope = item?.declared.bounds?.[key];
+    if (!paymentOp(scope?.op) || item.once || !item.expires || !item.uses || !item.selected.includes(key) ||
+        !item.source?.authorized(item.id) || !recent(item, now()) || now() >= scope.expires) return null;
+    return structuredClone({ decision: item.id, proof: item.proof, admission: item.admission, expires: item.expires,
+      scope: { ...scope, ...item.limited?.[key] } });
+  });
   policies.add(policy);
   return policy;
 }

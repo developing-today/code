@@ -56,7 +56,11 @@ plan from the signed inputs and checks its proof and result at commit.
 For text, use `mergeRevisions` as the synchronous `merge` adapter.
 Resolutions carry a conflict ID, a choice of left, right, base or edit,
 and text for an edit. Document heads must have the same descriptor.
-They use only the trusted `documentMerge` adapter provided by #32509.
+Recording a document fork or update requires a synchronous
+`trust.documentRevision({ base, output, operation, classification }, actor)`
+check against the authenticated parent and child. A signed catalog command
+with arbitrary bytes cannot substitute for a signed document revision.
+Merges use only the trusted `documentMerge` adapter provided by #32509.
 That adapter verifies the step history, transforms and changelog proof
 and exposes unresolved step ranges. If it is absent the operation
 fails closed. The catalog never substitutes a line merge for a document.
@@ -66,6 +70,26 @@ authorized direct child exactly. A missing pin cannot fall through.
 Use `{ query }` to follow the policy-ranked child. The result identifies
 the target, signed revision, rule and trace. Save the exact target and
 trace for replay. Following a new winner leaves the old pin intact.
+
+## Current review marks
+
+The private revision explorer projects local decisions at read time.
+An object annotation appears beside its evidence. Binding, name and
+namespace decisions appear on the corresponding authorized binding.
+Refresh to obtain the current projection. A report does not change a
+receipt, block a read or alter ranking. A suspended object or byte hash
+is unavailable from this server. A restricted name or binding can still
+appear in the authorized history and cannot win a floating resolution.
+A permitted pin to the object remains independent.
+
+For signed upload and custody evidence, supply the local account catalog
+as `policy.takedowns = new TakedownPolicy(authority)` on the trusted
+reader. `reviewObservations` projects marks only for a verified and
+visible object and byte hash. `releaseBindingEvidence` uses the local
+`releaseNames` resolver's catalog and the exact signed namespace,
+binding, target and path. Both readers omit the `takedowns` field
+when there is no current mark. Do not retain the projection as signed
+evidence or reuse it to authorize another operation.
 
 ## Trusted host inputs
 
@@ -86,3 +110,54 @@ trace for replay. Following a new winner leaves the old pin intact.
   executable closure and retraction checks. The catalog rechecks
   membership, `policy(reader)`, optional `weights(reader, kind)` and the
   winning binding after the asynchronous ranking call.
+
+## Private authenticated revision browser
+
+Use `privateGraphBrowser` from `src/private-graph-browser.mjs` on an
+opted-in private worker. Construct it once per account catalog instance
+using the existing `PublisherAccounts`, a trusted HTTPS origin, and the
+host's trusted catalog projections. Bind its `fetch` method only at the
+same-origin private path `/private/graph-browser`. This module does not
+register any route with the public worker.
+
+The host provides the [typed lookup](namespace-search.md) trust inputs,
+including the pinned federation on that account authority, the real
+publication index and either a verified evidence lookup or an asynchronous
+evidence provider. It also provides the existing `GraphForks` readers
+`object`, `canRead` and `bindings`. They must check the authenticated
+reader, visibility, active policy, retention and custody independently.
+Only supply bytes permitted for delivery. Require the exact signed
+binding among the visible reverse names at the selected path. Never take
+these projections, enrollment choices or a reader ID from the request.
+
+In the private account page, import `mountGraphBrowser` from
+`src/graph-browser.mjs`. Pass an abort signal tied to the current login
+and abort it on sign-out, account change or navigation. The form accepts
+a namespace spelling or ID, a path and optional kind and signature. An
+existing selection can also open an exact historical pin.
+
+```js
+const browser = mountGraphBrowser(panel, { signal });
+await browser.open(reference, { name: path, kind }, { binding, target });
+```
+
+Opening a name verifies the publication and records an opaque view for
+this account session. Every read rechecks the same home, proof, policy,
+binding, target and permissions. Only the root and neighbors revealed by
+verified reads are navigable. A moved binding invalidates an unpinned
+view. A historical pin still requires current access. Restart, expiration
+or lost authorization requires reopening. The browser clears stale content
+on refusal, abort or local timeout. A five-minute view is not a grant.
+
+This surface supports reading, comparing and navigating signed branches
+and related posts. It cannot sign or publish. It accepts up to 8 KiB per
+request, 32 incident edges and 8 MiB of files per branch inspection,
+1 MiB for the displayed object, 256 discovered IDs per view, and 3 MiB
+per encoded revision response. Larger histories require a narrower view.
+The host must independently bound its evidence queries and account for
+storage and delivery costs. A small catalog keeps at most 64 views.
+
+Run `ID_GRAPH_BROWSER=1 npm run test:namespace-claims` with Chromium
+installed to exercise two private signed-in workerd homes, a qualified
+lookup, sibling comparison, account isolation and withdrawal after a
+SQLite restart. Sample files and the signing clients stay in the tests.

@@ -6,6 +6,9 @@ import { once } from "node:events";
 import { openConnectedRelease, showConnectedRelease } from "../player/isolation/release-client.mjs";
 import { isNamedRelease } from "../src/named-release.mjs";
 import { owner, sha } from "./release-fixture.mjs";
+import { intakeFor } from "./takedown-accounts.mjs";
+import { TakedownPolicy } from "../src/takedown-policy.mjs";
+import { hash } from "./closure-fixture.mjs";
 
 const refused = /release-unavailable/;
 const event = (target, name) => once(target, name, { signal: AbortSignal.timeout(8000) });
@@ -33,6 +36,81 @@ for (const route of ["reviewed", "first-party", "service-roc"]) {
     await stopped(service.signal);
   });
 }
+
+test("signed local suspensions end private release channels and require a fresh open", async t => {
+  const f = await fixture(t, "service-roc", true);
+  const report = await intakeFor(f);
+  const build = "content/raw-blake3-256." + JSON.parse(f.status.packet.record).build;
+  const pin = { query: { ...f.query, pin: f.pin } };
+  const other = await report(hash("unrelated"));
+  await other.suspend();
+  for (const [id, scope] of [
+    [f.pin.binding, "binding"], [hash(f.query.name), "name"], [f.query.namespace, "namespace-resolution"],
+    [f.manifest.file.hash], [f.wasm.id], [f.demo.file.hash], [build],
+  ]) {
+    const decision = await report(id, scope);
+    const { release, service } = await f.open(pin);
+    assert.ok((await release.run({ actions: [{ op: "view" }] })).ok);
+    await decision.suspend();
+    await assert.rejects(release.run(), refused);
+    await stopped(service.signal);
+    const before = f.readers.length;
+    await assert.rejects(f.open(pin), refused);
+    if (scope) assert.equal(f.readers.length, before, "stop before opening a blocked name");
+    await decision.clear();
+    assert.equal(release.current(), false);
+  }
+  assert.ok((await f.open(pin)).release.current());
+});
+
+test("a signed withdrawal while retrieving source prevents the response reaching the player", async t => {
+  const f = await fixture(t, "service-roc", true);
+  const { release, service } = await f.open();
+  const report = await intakeFor(f);
+  const rule = await report(f.source.file.hash);
+  const read = f.archive.read;
+  f.archive.read = async (reader, id) => {
+    const file = read(reader, id);
+    if (id === f.source.id) await rule.suspend();
+    return file;
+  };
+  await assert.rejects(release.readSource(), refused);
+  await stopped(service.signal);
+  f.archive.read = read;
+  const hidden = await f.open();
+  assert.equal(hidden.release.source, null);
+  assert.ok((await hidden.release.run({ actions: [{ op: "view" }] })).ok);
+  await assert.rejects(hidden.release.readSource(), refused);
+  await rule.clear();
+  const fresh = await f.open();
+  assert.deepEqual((await fresh.release.readSource()).bytes, f.source.bytes);
+});
+
+test("a member in a later delivery batch and an independent hold invalidate a cached check", async t => {
+  const f = await fixture(t);
+  const report = await intakeFor(f);
+  const policy = new TakedownPolicy(f.authority);
+  const check = () => policy.watchDelivery({ ...f.query, ...f.pin });
+  const refs = Array.from({ length: 530 }, (_, i) => hash("file " + i));
+  const first = await report(refs[511]), second = await report(refs[529]);
+  const view = check();
+  view.include(...refs);
+  assert.ok(view.current());
+  await first.suspend();
+  await second.suspend();
+  assert.equal(view.current(), false);
+  await first.clear();
+  const grown = check();
+  grown.include(...refs.slice(0, 529));
+  assert.ok(grown.current());
+  grown.include(refs[529]);
+  assert.equal(grown.current(), false);
+  await second.clear();
+  assert.equal(grown.current(), false);
+  const reopened = check();
+  reopened.include(...refs);
+  assert.ok(reopened.current());
+});
 
 test("absent, replaced and wrong-account sessions cannot borrow an eligible publisher", async t => {
   const f = await fixture(t);

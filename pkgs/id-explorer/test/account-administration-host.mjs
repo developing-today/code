@@ -49,6 +49,14 @@ export class AdministrationFixture {
         throw error;
       }
     }
+    if (op === "admin:recording-proof") {
+      if (actor.id !== this.operator) return { refused: true };
+      try { return { id: await this.admin.recordingApproval(value) }; }
+      catch (error) {
+        if (error.message === "administration-refused") return { refused: true };
+        throw error;
+      }
+    }
     if (op === "admin:recordings") return atomic(() => {
       sql("DELETE FROM fixture_recordings");
       for (const projection of value) sql("INSERT INTO fixture_recordings VALUES(?)", JSON.stringify(projection));

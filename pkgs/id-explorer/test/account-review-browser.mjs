@@ -21,8 +21,10 @@ const app = `
   const host = {
     principal: () => config.principal,
     topics: config.topics,
+    reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
     administration: config.administration,
+    peerNotices: true,
     signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
     resolveClaim: (actor, claim) => window.resolveClaim(actor, claim),
@@ -69,7 +71,7 @@ const assertFits = async page => assert.equal(await page.evaluate(() =>
   document.documentElement.scrollWidth <= innerWidth &&
   [...document.querySelectorAll("button")].every(button => !button.offsetHeight || button.offsetHeight >= 44)), true);
 
-test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 90000 }, async t => {
+test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 150000 }, async t => {
   const { a, b, operator, send, form, login, signInFrom, people } = await fixture(t);
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: app },
@@ -85,19 +87,26 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "thread", subject: proof(20), label: "Thread one" },
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
-  const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
-    "contact", "moderate", "decide", "review", "reviews", "administration", "logReview"]);
+  const reviewOps = new Set(["reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
+    "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
-  async function surface(user, app, path, mobile = false, beforeRead = async () => {}, activity = null) {
+  async function surface(user, app, path, mobile = false, beforeRead = async () => {}, activity = null, kit = null) {
     const page = await browser.newPage({ hasTouch: mobile, serviceWorkers: "block",
       viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     page.setDefaultTimeout(8000);
+    // The isolated workerd and browser advance together past the evidence
+    // window. Each new window uses another real device sign-in.
+    if (kit?.offset) await page.addInitScript(offset => {
+      const wall = Date.now;
+      Date.now = () => wall() + offset;
+    }, kit.offset);
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
+      reportTargets: kit?.reportTargets,
       topics: activity?.topics ?? (user === a ? topics : []),
-      administration: user === operator }));
+      administration: user === (kit?.operator ?? operator) }));
     await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
     await page.exposeFunction("signEvent", event => {
       assert.equal(event.actor, user.actor);
@@ -106,7 +115,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     });
     await page.exposeFunction("sendForm", (url, packet) => {
       assert.equal(url, path);
-      return form(user, path, packet);
+      return (kit?.form ?? form)(user, path, packet);
     });
     await page.exposeFunction("resolveClaim", (actor, claim) => {
       assert.equal(actor, user.actor);
@@ -116,7 +125,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await page.exposeFunction("catalog", async (op, data) => {
       assert.ok(reviewOps.has(op));
       await beforeRead(op);
-      return (activity?.send ?? send)(user, op, data);
+      return (kit?.send ?? activity?.send ?? send)(user, op, data);
     });
     await page.exposeFunction("openRecord", item => activity ? activity.open(item) : opened.push(item));
     const site = "https://" + app + ".test";
@@ -157,7 +166,10 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await field(dedicated, "address").fill(address);
     await button(dedicated, "Review report").tap();
     const modal = dedicated.getByRole("dialog");
-    assert.ok((await modal.innerText()).includes(proof(5)));
+    const inspected = await modal.innerText();
+    for (const value of [proof(5), proof(2), proof(70), "Ownership", "Misattribution of my work"])
+      assert.ok(inspected.includes(value));
+    assert.equal(inspected.includes(example), false);
     assert.equal((await modal.innerText()).includes(address), false);
     await assertFits(dedicated);
     await button(modal, "Sign and file").evaluate(el => el.click());
@@ -710,8 +722,6 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.ok(decision);
     const pm = await surface(operator, "pm", "/account");
     const id = await surface(operator, "id", "/account", true);
-    const owner = await surface(a, "id", "/account", true);
-    assert.equal(await button(owner, "Notice outbox").count(), 0);
     const delayReason = "Protect an ongoing fraud review <img src=x>";
     await button(pm, "Notice outbox").click();
     await button(pm, "Review delivery").click();
@@ -743,6 +753,9 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(id, "Review delivery").tap();
     await ready(id);
     await assertFits(id);
+    const owner = await surface(a, "id", "/account", true);
+    assert.equal(await button(owner, "Notice outbox").count(), 0);
+    assert.equal(await button(owner, "Open takedown notice").count(), 0);
     await button(owner, "Owner notices").tap();
     await ready(owner);
     assert.equal(await button(owner, "View notice").count(), 0);
@@ -766,7 +779,50 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     const filer = await login(await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]));
     const file = async (...ids) => send(filer, "file", await submit(filer,
       note(filer, "T4", ids.map(n => ({ ...object, id: proof(n) })))));
-    assert.ok((await file(77, 161)).id);
+    const report = await surface(filer, "id", "/takedown", true);
+    const before = signatures.length;
+    await field(report, "type").selectOption("T4");
+    await field(report, "reason").fill("Two items <img src=x>");
+    await field(report, "target").fill(proof(77));
+    await field(report, "evidence").fill(proof(2));
+    const add = kind => button(report, "Add " + kind).tap();
+    await add("target");
+    await field(report, "target").last().fill(proof(77));
+    await button(report, "Review report").tap();
+    await status(report, "distinct targets");
+    assert.equal(await report.getByRole("dialog").count(), 0);
+    await add("target");
+    await field(report, "target").last().fill(proof(161));
+    await button(report, "Remove target 2").tap();
+    await add("evidence");
+    await field(report, "kind").last().selectOption("provenance");
+    await field(report, "evidence").last().fill(proof(2));
+    await button(report, "Review report").tap();
+    await status(report, "distinct targets");
+    assert.equal(await report.getByRole("dialog").count(), 0);
+    await field(report, "evidence").last().fill(proof(1));
+    await add("evidence");
+    await button(report, "Remove record 3").tap();
+    await button(report, "Review report").tap();
+    const modal = report.getByRole("dialog");
+    assert.equal(await modal.evaluate(el => el.scrollTop), 0);
+    const exact = await modal.innerText();
+    for (const value of ["Abuse I witnessed", "Two items <img src=x>", proof(77), proof(161), proof(1), proof(2)])
+      assert.ok(exact.includes(value));
+    assert.equal(await modal.locator("img").count(), 0);
+    await assertFits(report);
+    await button(modal, "Cancel").tap();
+    await status(report, "Nothing was signed");
+    assert.equal(signatures.length, before);
+    await button(report, "Review report").tap();
+    await button(modal, "Sign and file").tap();
+    await status(report, "submitted");
+    assert.deepEqual(signatures.slice(before), ["request-takedown"]);
+    for (const name of ["target", "evidence"]) {
+      assert.equal(await field(report, name).count(), 1);
+      assert.equal(await field(report, name).inputValue(), "");
+    }
+    await report.close();
     const pm = await surface(operator, "pm", "/account");
     const id = await surface(operator, "id", "/account", true);
     const preview = page => page.getByRole("region", { name: "Public log preview" });
@@ -785,6 +841,10 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       assert.equal(await decision.locator('option[value="finding"]').count(), 0);
     }
     await open(pm);
+    await pm.getByText("Evidence references", { exact: true }).click();
+    for (const label of ["first-publish · " + proof(2), "provenance · " + proof(1)])
+      await pm.getByText(label, { exact: true }).waitFor();
+    assert.equal(await pm.locator("img").count(), 0);
     await pm.getByRole("combobox", { name: "Target", exact: true }).selectOption("1");
     await find(pm, "bad-faith");
     assert.deepEqual((await send(operator, "inspect", { target: proof(161) })).takedowns, []);
@@ -894,6 +954,330 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await ready(pm);
     assert.equal(await pm.getByRole("article").count(), 0);
     await Promise.all([pm.close(), id.close()]);
+  });
+  await t.test("reviewers see scoped peer decisions without a local enforcement control", async t => {
+    const source = await fixture(t), peer = await fixture(t);
+    const { a, operator, send } = source;
+    const target = { scope: "name", namespace: a.id, id: proof(8) };
+    const filing = await send(a, "file", await submit(a, note(a, "T1", [target])));
+    const signed = await submit(operator, { filing: filing.id, item: 0, prior: null, rationale: "impersonation",
+      state: "suspended", reason: "Internal ruling" }, { operation: "decide-takedown" });
+    const decision = await send(operator, "decide", signed);
+    const pm = await surface(operator, "pm", "/account", false, undefined, null, source);
+    await button(pm, "Review report").click();
+    await button(pm, "Review case log").click();
+    await ready(pm);
+    const preview = pm.getByRole("region", { name: "Public log preview" });
+    assert.ok((await preview.innerText()).includes("Namespace · " + a.id));
+    await pm.close();
+    const packet = await send(operator, "peerNotice", decision.id);
+    await peer.send(peer.operator, "peer", a.home);
+    assert.ok((await peer.send(null, "receivePeerNotice", packet)).id);
+    const id = await surface(peer.operator, "id", "/account", true, undefined, null, peer);
+    const user = await surface(peer.a, "pm", "/account", false, undefined, null, peer);
+    assert.equal(await button(user, "Peer notices").count(), 0);
+    await button(id, "Peer notices").tap();
+    await ready(id);
+    const entry = card(id, "suspended");
+    const shown = await entry.innerText();
+    assert.ok(shown.includes(a.id) && shown.includes(target.id) && shown.includes(decision.id));
+    for (const hidden of [a.actor, operator.actor, "Internal ruling", "target-account", "statement"])
+      assert.equal(shown.includes(hidden), false);
+    assert.equal(await entry.getByRole("button").count(), 0);
+    await assertFits(id);
+    await peer.send(peer.operator, "peer", null);
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 0);
+    assert.deepEqual(await peer.send(peer.operator, "model"), { count: 0, freezes: 0 });
+    await Promise.all([id.close(), user.close()]);
+  });
+  await t.test("a bystander report reaches the owner and one appeal restores the exact object", async t => {
+    const kit = await fixture(t);
+    const { a: reporter, send } = kit;
+    const view = (user, app, path = "/account") =>
+      surface(user, app, path, app === "id", undefined, null, kit);
+    const select = (scope, name) => scope.getByRole("combobox", { name, exact: true });
+    const inspect = () => send(kit.operator, "inspect", { target: object.id });
+    const advance = async () => {
+      kit.offset = (kit.offset ?? 0) + 15 * 86400000;
+      await send(kit.operator, "clock", kit.offset);
+      kit.operator = await kit.login(kit.operator.keys);
+      kit.b = await kit.login(kit.b.keys);
+    };
+    await send(kit.operator, "owner", kit.b.actor);
+    const report = await view(reporter, "id", "/takedown");
+    await field(report, "type").selectOption("T4");
+    await field(report, "target").fill(object.id);
+    await field(report, "reason").fill("Private bystander report");
+    await button(report, "Review report").tap();
+    await button(report, "Sign and file").tap();
+    await status(report, "submitted");
+    await report.close();
+    const initial = await inspect();
+    assert.equal(initial.takedowns[0].state, "annotated");
+    assert.equal(initial.eligible, true);
+    assert.deepEqual((await send(null, "log")).cases, []);
+    const original = await send(kit.operator, "bytes");
+    assert.equal(original.packed, 4);
+
+    const pm = await view(kit.operator, "pm");
+    await button(pm, "Review report").click();
+    await ready(pm);
+    assert.equal(await pm.locator(".byline bdi").innerText(), reporter.actor);
+    await select(pm, "Decision").selectOption("grant");
+    await pm.getByLabel("Rationale").selectOption("abusive-content");
+    await pm.getByLabel("Private reason").fill("Private operator assessment");
+    await button(pm, "Sign decision").click();
+    await status(pm, "Decision recorded.");
+    await pm.close();
+    assert.equal((await inspect()).withheld, true);
+    assert.deepEqual(await send(kit.b, "notifications", { op: "inbox", owner: kit.b.actor }), []);
+    assert.deepEqual(await send(kit.b, "notices"), []);
+    const outbox = await view(kit.operator, "pm");
+    await button(outbox, "Review due notices").click();
+    await button(outbox, "Review delivery").click();
+    await button(outbox, "Send owner notice").click();
+    await status(outbox, "owner’s private inbox");
+    await button(outbox, "Back to inbox").click();
+    await ready(outbox);
+    assert.equal(await button(outbox, "Review due notices").count(), 0);
+    await outbox.close();
+    const withheld = await send(kit.operator, "bytes");
+    assert.equal(withheld.packed, 1);
+    assert.equal(withheld.local.retracted, true);
+    assert.equal(withheld.local.publishable, false);
+    await kit.restart();
+    const owner = await view(kit.b, "id");
+    const [notice] = await send(kit.b, "notices");
+    const decision = notice.decision;
+    assert.equal(notice.grant, true);
+    await button(card(owner, "Takedown notice"), "Mark read").tap();
+    await status(owner, "Marked read.");
+    const other = await view(kit.b, "pm");
+    await button(card(other, "Takedown notice"), "Mark unread").waitFor();
+    await other.close();
+    await button(owner, "Open takedown notice").tap();
+    await ready(owner);
+    await owner.getByText("Grant · abusive-content · object").waitFor();
+    const detail = await owner.locator(".review-detail").innerText();
+    assert.ok(detail.includes(decision) && detail.includes(object.id));
+    for (const hidden of [reporter.actor, "Private operator assessment", "Private bystander report"])
+      assert.equal(detail.includes(hidden), false);
+    await owner.getByLabel("Counter evidence ID").fill(proof(12));
+    await button(owner, "Sign counter-notice").tap();
+    await status(owner, "Counter filed");
+    await assertFits(owner);
+    await owner.close();
+
+    async function review() {
+      const page = await view(kit.operator, "pm");
+      await button(page, "Counter review").click();
+      await button(page, "Review counter").click();
+      await ready(page);
+      return page;
+    }
+    for (const outcome of ["dismiss", "restore"]) {
+      const screen = await review();
+      await select(screen, "Counter screening").selectOption("accept");
+      await screen.getByLabel("Public screening rationale").fill("reviewed");
+      await button(screen, "Sign screening").click();
+      await status(screen, "Screening recorded.");
+      assert.equal(await button(screen, "Sign outcome").count(), 0);
+      await screen.close();
+      assert.equal((await inspect()).withheld, true);
+      assert.deepEqual(await send(kit.operator, "bytes"), withheld);
+      await advance();
+      const judge = await review();
+      await select(judge, "Counter outcome").selectOption(outcome);
+      await judge.getByLabel("Public outcome rationale").fill("reviewed");
+      await button(judge, "Sign outcome").click();
+      await status(judge, "Outcome recorded.");
+      await judge.close();
+      const recipient = await view(kit.b, "id");
+      await button(card(recipient, "Dispute outcome").first(), "Open takedown notice").tap();
+      await ready(recipient);
+      if (outcome === "dismiss") {
+        await recipient.getByText("Takedown upheld").waitFor();
+        assert.equal((await inspect()).withheld, true);
+        await recipient.getByLabel("New evidence ID").fill(proof(14));
+        await button(recipient, "Sign appeal").tap();
+        await status(recipient, "Appeal filed.");
+      } else {
+        await recipient.getByText("Restored · Final appeal decision").waitFor();
+        assert.equal(await button(recipient, "Sign appeal").count(), 0);
+        await assertFits(recipient);
+      }
+      await recipient.close();
+    }
+    assert.deepEqual((await inspect()).takedowns, []);
+    assert.equal((await inspect()).eligible, true);
+    assert.deepEqual(await send(kit.operator, "bytes"), original);
+    const { reviews } = await send(kit.operator, "reviews", { id: decision, page: { limit: 16 } });
+    assert.equal(reviews.at(-1).reconsidered, proof(42));
+    assert.equal(reviews[0].signed.event.data.action, "send");
+    assert.equal(reviews.at(-1).dispute, reviews[1].id);
+    const log = (await send(null, "log")).cases[0].entries;
+    assert.deepEqual(log.map(row => row.action), ["grant", "confirmed", "restored"]);
+    assert.equal(log.at(-1).status, "reversed-on-appeal");
+    assert.equal(log.at(-1).original, decision);
+    for (const hidden of [reporter.actor, proof(12), proof(14), "Private operator assessment", "Private bystander report"])
+      assert.equal(JSON.stringify(log).includes(hidden), false);
+  });
+  await t.test("signed T1 and T3 reports, one representative, a private apology and independent response access", async t => {
+    const kit = await fixture(t);
+    const { a, b, operator, send } = kit;
+    const agent = await kit.login(await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]));
+    const view = (user, app, path = "/account") => surface(user, app, path, app === "id", undefined, null, kit);
+    const select = (scope, name) => scope.getByRole("combobox", { name, exact: true });
+    await send(operator, "owner", b.actor);
+    await send(b, "admin:person");
+    const report = await view(a, "id", "/takedown");
+    for (const type of ["T1", "T3"]) {
+      await field(report, "type").selectOption(type);
+      await field(report, "target").fill(type === "T3" ? proof(8) : object.id);
+      await field(report, "reason").fill(type === "T3" ? "Abuse in my namespace" : "Impersonation");
+      if (type === "T3") {
+        await field(report, "scope").selectOption("name");
+        await field(report, "namespace").fill(a.id);
+      } else {
+        await field(report, "kind").selectOption("provenance");
+        await field(report, "evidence").fill(proof(1));
+      }
+      await button(report, "Review report").tap();
+      await button(report, "Sign and file").tap();
+      await status(report, "submitted");
+    }
+    await report.close();
+    const pm = await view(operator, "pm");
+    await button(card(pm, "Namespace report"), "Review report").click();
+    await ready(pm);
+    const tier = pm.locator('li[aria-current="true"]');
+    assert.equal(await tier.innerText(), "Registry ownership for T3 · Recorded");
+    await button(card(pm, "Content report"), "Review report").click();
+    await ready(pm);
+    assert.equal(await tier.innerText(), "Signature and provenance · Recorded");
+    await select(pm, "Decision").selectOption("suspended");
+    await pm.getByLabel("Rationale").selectOption("impersonation");
+    await pm.getByLabel("Private reason").fill("Private ruling");
+    await button(pm, "Sign decision").click();
+    await status(pm, "Decision recorded.");
+    await button(pm, "Send owner notice").click();
+    await status(pm, "owner’s private inbox");
+
+    const owner = await view(b, "id");
+    await button(owner, "Open takedown notice").tap();
+    await owner.getByLabel("Representative account ID").fill(agent.actor);
+    await owner.getByLabel("Authorization reason").fill("Help me respond");
+    await button(owner, "Authorize representative").tap();
+    await status(owner, "Representative authorized.");
+    const helper = await view(agent, "id");
+    assert.equal(await button(helper, "Open takedown notice").count(), 0);
+    await button(helper, "Owner notices").tap();
+    await button(helper, "View notice").tap();
+    await ready(helper);
+    assert.equal(await button(helper, "Authorize representative").count(), 0);
+    const visible = await helper.locator("main").innerText();
+    assert.ok(visible.includes(b.actor));
+    for (const value of [a.actor, "Help me respond", "Private ruling"]) assert.equal(visible.includes(value), false);
+    const apology = "I apologize <img src=x>";
+    await select(helper, "Response type").selectOption("apology");
+    await helper.getByLabel("Private message").fill(apology);
+    await button(helper, "Sign private response").tap();
+    await status(helper, "Private response recorded.");
+    await assertFits(helper);
+    await button(pm, "Counter review").click();
+    await button(pm, "Review counter").click();
+    await ready(pm);
+    assert.ok((await pm.locator(".review-detail").innerText()).includes(apology));
+    assert.ok((await pm.locator(".review-detail").innerText()).includes(agent.actor));
+    assert.equal(await pm.locator("img").count(), 0);
+    assert.equal(await button(pm, "Sign screening").count(), 0);
+    assert.equal((await send(b, "inspect", { target: object.id })).withheld, true);
+    assert.equal(JSON.stringify(await send(null, "log")).includes(apology), false);
+
+    await button(pm, "Administration").click();
+    await select(pm, "Sign-in subject").selectOption(b.actor);
+    await button(pm, "Sign response restriction").click();
+    await status(pm, "Give a reason");
+    await pm.getByLabel("Response restriction reason").fill("Reviewed submissions");
+    await button(pm, "Sign response restriction").click();
+    await status(pm, "Response access restricted.");
+    await pm.getByText("Sign-in permitted", { exact: true }).waitFor();
+    await helper.getByLabel("Private message").fill("Stale page");
+    await button(helper, "Sign private response").tap();
+    await status(helper, "Could not confirm");
+    await button(owner, "Refresh").tap();
+    await button(owner, "View notice").tap();
+    await owner.getByText("Responses are restricted.", { exact: false }).waitFor();
+    assert.equal(await button(owner, "Sign counter-notice").count(), 0);
+    await owner.getByLabel("Revocation reason").fill("Help no longer needed");
+    await button(owner, "Revoke representative").tap();
+    await status(owner, "Representative revoked.");
+    await button(helper, "Refresh").tap();
+    await ready(helper);
+    assert.equal(await button(helper, "View notice").count(), 0);
+    await pm.getByLabel("Response restriction reason").fill("Review complete");
+    await button(pm, "Sign response restoration").click();
+    await status(pm, "Response access restored.");
+    await button(owner, "Refresh").tap();
+    await button(owner, "View notice").tap();
+    await owner.getByLabel("Private message").fill("Owner plea");
+    await button(owner, "Sign private response").tap();
+    await status(owner, "Private response recorded.");
+    await assertFits(owner);
+    await Promise.all([owner.close(), helper.close(), pm.close()]);
+  });
+  await t.test("private account report goes from mobile ID to PM with a single signed decision", async t => {
+    const kit = await fixture(t);
+    const view = (user, app) => surface(user, app, "/account", app === "id", undefined, null, kit);
+    kit.reportTargets = [{ id: kit.b.actor, label: "Example author" }];
+    const reporter = await view(kit.a, "id"), before = signatures.length;
+    await button(reporter, "Report an account").tap();
+    await ready(reporter);
+    await button(reporter, "Sign account report").tap();
+    await status(reporter, "Give a reason");
+    const reason = "Private report <img src=x>";
+    await reporter.getByLabel("Why are you reporting this account?").fill(reason);
+    await reporter.getByLabel("Supporting graph ID").fill("example");
+    await button(reporter, "Sign account report").tap();
+    await status(reporter, "Enter a complete graph ID");
+    assert.equal(signatures.length, before);
+    await reporter.getByLabel("Supporting graph ID").fill(proof(5));
+    await assertFits(reporter);
+    await button(reporter, "Sign account report").tap();
+    await status(reporter, "submitted for review");
+    assert.equal(await card(reporter, "Account report").count(), 0);
+    const pm = await view(kit.operator, "pm"), id = await view(kit.operator, "id");
+    for (const page of [pm, id]) {
+      const text = await page.locator("main").innerText();
+      for (const value of [kit.a.actor, kit.b.actor, reason, proof(5)]) assert.ok(!text.includes(value));
+      await button(card(page, "Account report"), "Review report").click();
+      await status(page, "verified private report");
+      const review = page.getByRole("region", { name: "Review", exact: true });
+      for (const value of [kit.a.actor, kit.b.actor, reason, proof(5)]) assert.ok((await review.innerText()).includes(value));
+      assert.equal(await page.locator("img").count(), 0);
+      await assertFits(page);
+      await page.getByLabel("Account report decision").selectOption("refer");
+      await page.getByLabel("Review reason").fill("Refer for operator action");
+    }
+    await button(pm, "Sign account review").click();
+    await status(pm, "Account review recorded.");
+    await button(id, "Sign account review").tap();
+    await status(id, "Could not confirm");
+    assert.deepEqual(signatures.slice(before), ["file-user-report", "review-user-report"]);
+    await button(id, "Refresh").tap();
+    await button(card(id, "Account report"), "Review report").tap();
+    await id.getByRole("heading", { name: "Referred for account action" }).waitFor();
+    assert.equal(await button(id, "Sign account review").count(), 0);
+    await kit.send(kit.operator, "demote", true);
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.ok(!(await pm.locator("main").innerText()).includes(kit.a.actor));
+    const subject = await view(kit.b, "id");
+    assert.equal(await card(subject, "Account report").count(), 0);
+    assert.equal(await button(subject, "Report an account").count(), 0);
+    await Promise.all([pm.close(), id.close(), reporter.close(), subject.close()]);
   });
   assert.deepEqual(errors, []);
 });

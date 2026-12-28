@@ -4,6 +4,7 @@ import { worker } from "./launchpad-fixture.mjs";
 import { digest } from "../graph/pack.mjs";
 import { checkedGraphFile, observationStore, observeGraphFile, reviewObservations } from "../src/graph-provenance.mjs";
 import { releaseBindingEvidence } from "../src/named-release.mjs";
+import { replicaReceipts, replicaReceiptService } from "../src/replica-receipts.mjs";
 import { encode, file, key, setup, owner } from "./release-fixture.mjs";
 
 const id = text => digest(encode(text));
@@ -155,4 +156,175 @@ test("binding audit uses the committed authority, preserves a legitimate rebind 
     resolve(input) { active = false; return host.resolve(input); } }), { status: "withheld" });
   status.eligible = false;
   assert.deepEqual(await audit(), { status: "unavailable" });
+});
+
+async function exchangeFixture() {
+  const f = await fixture();
+  const { uploader, right, left, store, subject, write, policy } = f;
+  const root = await write(uploader, "upload");
+  const branches = [await write(left, "pull", [root]), await write(right, "pull", [root])];
+  const head = await write(right, "serve", [...branches, root]);
+  const reader = { current: () => true };
+  const host = { store, actor: right.actor, policy, session: () => reader,
+    allow: (who, selected) => who === reader && selected.object === subject.object, tip: () => head };
+  const client = { origin: "https://host.test", policy, actor: right.actor, current: () => true };
+  const open = (server = {}, overrides = {}) => replicaReceipts({ ...client,
+    dispatch: replicaReceiptService({ ...host, ...server }), ...overrides });
+  return { ...f, open, head, root, branches, reader, service: replicaReceiptService(host) };
+}
+
+test("each peer verifies the selected custody tree including converging branches and gaps", async () => {
+  const { subject, root, head, branches, open, write, right, policy } = await exchangeFixture();
+  const trail = await open()(subject);
+  assert.equal(trail.length, 4);
+  assert.equal(trail[0].id, root);
+  assert.deepEqual(trail.slice(1, 3).map(row => row.id).sort(), branches.sort());
+  assert.equal(trail[3].id, head);
+  for (const packet of trail) assert.equal(digest(packet.bytes), packet.id);
+  const gap = await write(right, "serve", [id("not retained")]);
+  assert.deepEqual((await open({ tip: () => gap })(subject)).map(row => row.id), [gap]);
+  const refused = /replica-receipts-unavailable/;
+  await assert.rejects(open({ tip: () => root })(subject), refused);
+  await assert.rejects(open({}, { actor: "another" })(subject), refused);
+  await assert.rejects(open({}, { policy: { ...policy, trust: () => null } })(subject), refused);
+  await assert.rejects(open()({ ...subject, hash: id("different bytes") }), refused);
+  await assert.rejects(open()({ ...subject, scope: id("different scope") }), refused);
+  assert.throws(() => open({}, { origin: "http://host.test" }), refused);
+});
+
+test("a withdrawn session or hidden parent refuses all receipt export", async () => {
+  const { subject, open, store, reader, root, service } = await exchangeFixture();
+  const refused = /replica-receipts-unavailable/;
+  await assert.rejects(open({ session: () => null })(subject), refused);
+  await assert.rejects(open({ allow: (_, __, row) => row !== root })(subject), refused);
+  await assert.rejects(open({ allow: async () => true })(subject), refused);
+  let allowed = true;
+  await assert.rejects(open({}, { current: () => allowed, dispatch: async req => {
+    const response = await service(req);
+    assert.equal(response.status, 200);
+    allowed = false;
+    return response;
+  } })(subject), refused);
+  const control = new AbortController();
+  control.abort();
+  await assert.rejects(open({}, { signal: control.signal })(subject), refused);
+  for (const name of ["cookie", "origin"]) {
+    await assert.rejects(open({}, { dispatch: async req => {
+      req.headers.set(name, "untrusted");
+      const result = await service(req);
+      assert.equal(result.status, 403);
+      assert.equal(await result.text(), "");
+      return result;
+    } })(subject), refused);
+  }
+  await assert.rejects(open({ store: { ...store, async load(row) {
+    const bytes = await store.load(row);
+    if (row === root) reader.current = () => false;
+    return bytes;
+  } } })(subject), refused);
+});
+
+test("an altered, oversized or unrelated receipt never becomes part of a pull", async () => {
+  const { open, write, uploader, store, subject, service } = await exchangeFixture();
+  const extra = await write(uploader, "upload", [id("outside")]);
+  const unrelated = new TextDecoder().decode(await store.load(extra));
+  for (const change of [
+    // Parent IDs are digest-sorted. Any of the three ancestors can
+    // occupy the first wire slot. Alter every position independently.
+    ...[0, 1, 2, 3].map(i => rows => {
+      const envelope = JSON.parse(rows[i]);
+      envelope.record.actor = "other";
+      rows[i] = JSON.stringify(envelope);
+    }),
+    rows => rows.unshift(rows[0]),
+    rows => rows.unshift(unrelated),
+    rows => rows.push("x".repeat(4097)),
+    rows => rows.push("x".repeat(262145)),
+    rows => rows.reverse(),
+    rows => rows.splice(0),
+  ]) {
+    const pull = open({}, { dispatch: async req => {
+      const reply = await service(req);
+      const wire = await reply.json();
+      change(wire[1]);
+      return Response.json(wire);
+    } });
+    await assert.rejects(pull(subject), /replica-receipts-unavailable/);
+  }
+});
+
+test("workerd verifies both ends of a private signed receipt transfer over a service binding", async t => {
+  const { createRequire } = await import("node:module");
+  const { build } = await import("esbuild");
+  const { fileURLToPath } = await import("node:url");
+  const require = createRequire(import.meta.url);
+  const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+  const { root, subject, write, right, people, store } = await exchangeFixture();
+  const head = await write(right, "serve", [root]);
+  const trust = [];
+  for (const [actor, person] of people) {
+    const pub = await crypto.subtle.exportKey("raw", person.publicKey);
+    trust.push([actor, person.grant, person.operations, [...new Uint8Array(pub)]]);
+  }
+  const packets = [];
+  for (const id of [root, head]) packets.push([id, [...await store.load(id)]]);
+  const shared = `
+    import { replicaReceiptService, replicaReceipts } from "./src/replica-receipts.mjs";
+    const subject = ${JSON.stringify(subject)};
+    const scope = subject.scope;
+    const actor = ${JSON.stringify(right.actor)};
+    async function policy() {
+      const keys = new Map();
+      for (const [who, grant, operations, key] of ${JSON.stringify(trust)}) {
+        const pub = await crypto.subtle.importKey("raw", new Uint8Array(key), "Ed25519", false, ["verify"]);
+        keys.set(who, { grant, operations, pub });
+      }
+      return { visible: () => true, trust(row) {
+        const key = keys.get(row.actor);
+        return key?.grant === row.grant && key.operations.includes(row.operation) ? key.pub : null;
+      } };
+    }
+  `;
+  async function module(name, contents) {
+    const out = await build({ stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+      contents: shared + contents }, format: "esm", bundle: true, write: false, platform: "browser" });
+    return { name, compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+      modules: [{ type: "ESModule", path: name + ".mjs", contents: out.outputFiles[0].text }] };
+  }
+  const sender = await module("source", `
+    const rows = new Map(${JSON.stringify(packets)});
+    export default { async fetch(request) {
+      const handler = replicaReceiptService({ actor, policy: await policy(),
+        store: { scope, load: id => rows.has(id) ? new Uint8Array(rows.get(id)) : null },
+        session: () => ({ current: () => true }),
+        tip: () => ${JSON.stringify(head)}, allow: (_, row) => row.object === subject.object });
+      return handler(request);
+    } };
+  `);
+  const receiver = await module("destination", `
+    export default { async fetch(request, env) {
+      const mode = new URL(request.url).pathname;
+      let calls = 0, status = null;
+      const fetchTrail = replicaReceipts({ actor, policy: await policy(), current: () => true,
+        origin: "https://sender.internal", async dispatch(req) {
+          calls++;
+          if (req.redirect !== "manual") throw Error("redirect mode");
+          if (mode === "/redirect") return Response.redirect("https://other.invalid/");
+          const result = await env.SOURCE.fetch(req);
+          status = result.status;
+          return result;
+        } });
+      try {
+        const trail = await fetchTrail(mode === "/wrong" ? { ...subject, object: subject.hash } : subject);
+        return Response.json({ ids: trail.map(row => row.id), calls, status });
+      } catch { return Response.json({ ids: [], calls, status }); }
+    } };
+  `);
+  const options = { cf: {}, workers: [{ ...receiver, serviceBindings: { SOURCE: "source" } }, sender] };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  const check = async path => (await mf.dispatchFetch("https://receiver.internal/" + path)).json();
+  assert.deepEqual(await check("ok"), { ids: [root, head], calls: 1, status: 200 });
+  assert.deepEqual(await check("wrong"), { ids: [], calls: 1, status: 403 });
+  assert.deepEqual(await check("redirect"), { ids: [], calls: 1, status: null });
 });

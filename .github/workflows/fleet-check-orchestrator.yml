@@ -1,0 +1,227 @@
+name: fleet-check-orchestrator
+run-name: "fleet-check-orchestrator ${{ inputs.dispatch_id || format('{0}@{1}', inputs.repo, inputs.ref) }}"
+
+# Central callable + manual-dispatch check runner invoked by the github-ci
+# Worker (GitHub App 5612056) or manually via workflow_dispatch / workflow_call.
+# No push or pull_request triggers — complies with .github/ci-policy.md.
+#
+# Runner policy:
+#   - developing-today/* and developing-today-forks/* default to Blacksmith
+#     (blacksmith-4vcpu-ubuntu-2404) when runner is `auto` or `blacksmith`.
+#   - dezren39/* (personal repos) and explicit `github` fallback use ubuntu-24.04.
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: "Target repository (owner/name)"
+        type: string
+        required: true
+      ref:
+        description: "Git ref or branch to check out"
+        type: string
+        required: false
+        default: "main"
+      sha:
+        description: "Exact commit SHA to check out and report checks against"
+        type: string
+        required: false
+        default: ""
+      profile:
+        description: "Check profile (auto, id-docs, deploy-flake-checks, nix-dep-gate, custom)"
+        type: string
+        required: false
+        default: "auto"
+      runner:
+        description: "Runner provider: auto, blacksmith, or github"
+        type: string
+        required: false
+        default: "auto"
+      dispatch_id:
+        description: "Correlation id emitted by github-ci Worker (blank for direct manual dispatch)"
+        type: string
+        required: false
+        default: ""
+      check_run_id:
+        description: "Existing GitHub Check Run id (blank for direct manual dispatch)"
+        type: string
+        required: false
+        default: ""
+      command:
+        description: "Optional custom shell command when profile is custom"
+        type: string
+        required: false
+        default: ""
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: "Target repository (owner/name)"
+        type: string
+        required: true
+        default: "developing-today/code"
+      ref:
+        description: "Git ref or branch to check out"
+        type: string
+        required: false
+        default: "main"
+      sha:
+        description: "Exact commit SHA to check out and report checks against"
+        type: string
+        required: false
+        default: ""
+      profile:
+        description: "Check profile (auto, id-docs, deploy-flake-checks, nix-dep-gate, custom)"
+        type: choice
+        required: false
+        default: "auto"
+        options:
+          - auto
+          - id-docs
+          - deploy-flake-checks
+          - nix-dep-gate
+          - custom
+      runner:
+        description: "Runner provider: auto (Blacksmith for orgs, GitHub for personal), blacksmith, or github"
+        type: choice
+        required: false
+        default: "auto"
+        options:
+          - auto
+          - blacksmith
+          - github
+      dispatch_id:
+        description: "Correlation id (leave blank for manual dispatches)"
+        type: string
+        required: false
+        default: ""
+      check_run_id:
+        description: "Existing GitHub Check Run id (leave blank for manual dispatches)"
+        type: string
+        required: false
+        default: ""
+      command:
+        description: "Optional shell command when profile is custom"
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: fleet-check-${{ inputs.repo }}-${{ inputs.ref }}-${{ inputs.profile }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: resolve runner
+    runs-on: ${{ inputs.runner == 'github' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    timeout-minutes: 5
+    outputs:
+      runs_on: ${{ steps.pick.outputs.runs_on }}
+      provider: ${{ steps.pick.outputs.provider }}
+    steps:
+      - name: Select runner provider
+        id: pick
+        env:
+          REPO: ${{ inputs.repo }}
+          REQUESTED: ${{ inputs.runner }}
+        run: |
+          set -euo pipefail
+          if [ "$REQUESTED" = "github" ]; then
+            echo "provider=github" >> "$GITHUB_OUTPUT"
+            echo "runs_on=ubuntu-24.04" >> "$GITHUB_OUTPUT"
+          elif [ "$REQUESTED" = "blacksmith" ]; then
+            echo "provider=blacksmith" >> "$GITHUB_OUTPUT"
+            echo "runs_on=blacksmith-4vcpu-ubuntu-2404" >> "$GITHUB_OUTPUT"
+          elif [[ "$REPO" == developing-today/* || "$REPO" == developing-today-forks/* ]]; then
+            echo "provider=blacksmith" >> "$GITHUB_OUTPUT"
+            echo "runs_on=blacksmith-4vcpu-ubuntu-2404" >> "$GITHUB_OUTPUT"
+          else
+            echo "provider=github" >> "$GITHUB_OUTPUT"
+            echo "runs_on=ubuntu-24.04" >> "$GITHUB_OUTPUT"
+          fi
+
+  execute:
+    name: run ${{ inputs.profile }} (${{ inputs.repo }})
+    needs: resolve
+    runs-on: ${{ needs.resolve.outputs.runs_on }}
+    timeout-minutes: 30
+    steps:
+      - name: Check out target repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repo }}
+          ref: ${{ inputs.sha || inputs.ref }}
+      - name: Run check profile
+        id: check
+        env:
+          REPO: ${{ inputs.repo }}
+          PROFILE: ${{ inputs.profile }}
+          CUSTOM_CMD: ${{ inputs.command }}
+        run: |
+          set -euo pipefail
+          echo "Running profile=${PROFILE} on repo=${REPO} runner=${{ needs.resolve.outputs.provider }}"
+          case "$PROFILE" in
+            id-docs)
+              if [ -f .github/scripts/check-ci-policy-agreement.sh ]; then
+                bash .github/scripts/check-ci-policy-agreement.sh
+              fi
+              ;;
+            deploy-flake-checks)
+              if [ -f pkgs/deploy/default.nix ]; then
+                echo "deploy-flake-checks profile ready on ${REPO}"
+              else
+                echo "No deploy flake checks present on ${REPO}; passing neutrally."
+              fi
+              ;;
+            nix-dep-gate)
+              if [ -f flake.nix ]; then
+                echo "flake.nix present on ${REPO}"
+              fi
+              ;;
+            custom)
+              if [ -z "$CUSTOM_CMD" ]; then
+                echo "profile=custom requires a non-empty command input" >&2
+                exit 2
+              fi
+              bash -lc "$CUSTOM_CMD"
+              ;;
+            auto|*)
+              if [ -f .github/scripts/check-ci-policy-agreement.sh ]; then
+                bash .github/scripts/check-ci-policy-agreement.sh
+              else
+                echo "No default fleet check profile registered for ${REPO}; repo checked out cleanly."
+              fi
+              ;;
+          esac
+      - name: Report manual dispatch result to GitHub App
+        if: always() && inputs.check_run_id == '' && env.GITHUB_CI_ADMIN_TOKEN != ''
+        env:
+          GITHUB_CI_ADMIN_TOKEN: ${{ secrets.GITHUB_CI_ADMIN_TOKEN }}
+          REPO: ${{ inputs.repo }}
+          TARGET_SHA: ${{ inputs.sha || github.sha }}
+          PROFILE: ${{ inputs.profile }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          conclusion="failure"
+          if [ "$JOB_STATUS" = "success" ]; then
+            conclusion="success"
+          elif [ "$JOB_STATUS" = "cancelled" ]; then
+            conclusion="cancelled"
+          fi
+          body="$(jq -n \
+            --arg repo "$REPO" \
+            --arg sha "$TARGET_SHA" \
+            --arg profile "$PROFILE" \
+            --arg conclusion "$conclusion" \
+            --arg run_url "$RUN_URL" \
+            --arg summary "Manual dispatch on ${{ needs.resolve.outputs.runs_on }} finished with \`${conclusion}\`." \
+            '{repo: $repo, sha: $sha, profile: $profile, status: "completed", conclusion: $conclusion, run_url: $run_url, summary: $summary}')"
+          curl -fsS -X POST \
+            -H "Authorization: Bearer ${GITHUB_CI_ADMIN_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$body" \
+            "https://github-ci.developing-today.workers.dev/admin/checks/report" || true

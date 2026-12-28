@@ -17,7 +17,7 @@ const reply = (value, status = 200) => Response.json(value, { status, headers: {
 } });
 
 export function privateStorage(storage, { accounts, origin, operator, approve, adminEmails = "",
-  member, authorize, ceiling, classification, transfer, meter, retentionMs, now = Date.now }) {
+  member, authorize, ceiling, classification, transfer, meter, maxChunkBytes, retentionMs, now = Date.now }) {
   check(new URL(origin).origin === origin && origin.startsWith("https://") &&
     [operator, approve, authorize, ceiling, classification, transfer, meter].every(fn => typeof fn === "function"));
   const authority = accounts.namespaces;
@@ -40,7 +40,7 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
   const admin = session => accounts.isSuperRootAdmin(actor(session), adminEmails) === true;
   const belongs = (session, account, action) => member?.(actor(session), account, action) === true;
   const host = storageHost(storage, {
-    authority, operator, actor, classification, transfer, meter, retentionMs, now,
+    authority, operator, actor, classification, transfer, meter, maxChunkBytes, retentionMs, now,
     member: belongs, ceiling: session => ceiling(actor(session)),
     authorize: (session, scope) => authorize(actor(session), scope),
     access(session, account, namespace) {
@@ -62,6 +62,10 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
     const session = await authenticate(request);
     return Object.freeze({
       store: (namespace, item) => host.store(session, namespace, item),
+      storeChunks: (namespace, object, file, parts) =>
+        host.storeChunks(session, namespace, object, file, parts, { signal: session.signal }),
+      readChunks: (namespace, object, start, end) =>
+        host.readChunks(session, namespace, object, { start, end, signal: session.signal }),
       drop: (namespace, object) => host.drop(session, namespace, object),
       request: (namespace, object, kind) => host.request(session, namespace, object, kind),
       serve: (namespace, object) => host.serve(session, namespace, object, { signal: session.signal }),
@@ -131,5 +135,5 @@ export function privateStorage(storage, { accounts, origin, operator, approve, a
     check(signed?.record?.account === null);
     return host.allowances.configure(signed);
   }
-  return Object.freeze({ bind, fetch, installDefault });
+  return Object.freeze({ bind, fetch, installDefault, pruneUploads: host.pruneUploads });
 }

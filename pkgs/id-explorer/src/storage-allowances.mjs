@@ -134,11 +134,14 @@ export class StorageAllowances {
     const { limits } = this.#effective(account, at);
     const { requests, uploads } = this.#rate(account, at);
     const upload = kind === "store";
-    if (requests >= limits.requestsPerMinute || (upload && uploads >= limits.uploadsPerMinute)) return false;
+    if (!event.completing && (requests >= limits.requestsPerMinute ||
+      (upload && uploads >= limits.uploadsPerMinute))) return false;
     for (const metric of resources) {
       if (delta[metric] > 0 && accountUsage[metric] + delta[metric] > limits[metric]) return false;
     }
-    this.#sql("INSERT INTO storage_rate VALUES(?,?,?,?)", id, account, at, +upload);
+    // Completion checks current signed capacity. The upload already
+    // consumed its rate slot when the reservation was granted.
+    if (!event.completing) this.#sql("INSERT INTO storage_rate VALUES(?,?,?,?)", id, account, at, +upload);
     this.#sql(`DELETE FROM storage_rate WHERE id IN (
       SELECT id FROM storage_rate WHERE at<=? ORDER BY at LIMIT 256)`, at - minute);
     return true;

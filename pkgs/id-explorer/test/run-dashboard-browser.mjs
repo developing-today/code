@@ -15,7 +15,7 @@ import { matchRunParent, measureRunStage, newRunSpan } from "../player/run-trace
 
 // The route is the private app host. Read the exact content-addressed
 // module through a checked batch and return only the verified bytes.
-async function loadModule(parent, observe) {
+async function loadModule(parent, observe, networkMeter) {
   const file = { kind: "file", format: "bytes", label: "module", hash: digest(bytes),
     size: bytes.length, sources: [] };
   const object = descriptor(file);
@@ -27,7 +27,7 @@ async function loadModule(parent, observe) {
     counters: result => ({ requests: 1, transferredBytes: result.metering.dataBytes }) }, remote =>
     measureRunStage({ parent: remote, stage: "query", query: "batch", observe: observe("graph"),
       counters: result => ({ requests: result.metering.requests, transferredBytes: result.metering.bandwidthBytes }) },
-    () => loadBatch({ policy, authorize, items, budget, store: new Map(),
+    () => loadBatch({ policy, authorize, items, budget, networkMeter, store: new Map(),
       send: body => serveBatch(body, { policy, authorize, budget,
         resolve: ({ ref }) => ref === object ? { status: "ok", file, object } : { status: "not-held" },
         source: item => {
@@ -78,7 +78,7 @@ try {
   const page = await context.newPage();
   const errors = [];
   let downloads = 0;
-  const root = newRunSpan(), server = [];
+  const root = newRunSpan(), server = [], transport = [];
   const observe = component => input => server.push({ component, input });
   page.on("pageerror", error => errors.push(String(error)));
   await context.route("**/*", async route => {
@@ -92,7 +92,7 @@ try {
     if (url.pathname === "/app.wasm") {
       ++downloads;
       const parent = matchRunParent(route.request().headers().traceparent, root);
-      const body = await loadModule(parent, observe);
+      const body = await loadModule(parent, observe, { observe: row => transport.push(row) });
       return route.fulfill({ contentType: "application/wasm", body });
     }
     if (!["/host.mjs", "/worker.mjs"].includes(url.pathname)) return route.abort();
@@ -194,8 +194,8 @@ try {
       show([failed], lease.signal);
     };
     window.reopen = () => show(variants, lease.signal);
-    window.fromStore = (report, views) => show([{ ...variants[0], cold: () => report,
-      views: { cold: () => views } }, variants[1]], lease.signal);
+    window.fromStore = (report, views, tuning) => show([{ ...variants[0], cold: () => report,
+      views: { cold: () => views }, tuning: tuning && { cold: () => tuning } }, variants[1]], lease.signal);
     // The private harness supplies the channel and the approved parent
     // independently of the header delivered over the connection.
     window.shareDemo = async channel => {
@@ -266,6 +266,12 @@ try {
   const call = await sqliteMeter({ after: close => { dispose = close; } }, tags);
   const stored = (action, args, roles) => call(action, args, { tags, roles,
     options: { capacity: 8, frameCapacity: 4096, retentionMs: 900000 }, at: Date.now() });
+  // The graph batch is local to the test host. Exercise the actual read
+  // timing without treating a simulation as production link capacity.
+  assert.equal(transport.length, 1);
+  assert.deepEqual(await stored("append", transport, ["write"]), [true]);
+  const tuning = await stored("summary", [600000], ["aggregate", "assigned"]);
+  assert.equal(tuning.metrics.latencyMs.n, 1);
   const scopeHash = value => createHash("sha256").update(value).digest("hex");
   const site = component => ({ deployment: scopeHash(component === "peer" ? "peer-proof" : "fleet-proof"),
     instance: scopeHash(component) });
@@ -298,10 +304,17 @@ try {
   assert.equal(stages.series[0].totals.requests, 1);
   assert.equal(persisted.metrics.frameMs.n, proof.frameCount);
   assert.equal(persisted.totals.transferredBytes, bytes.length);
-  const views = await stored("views", [600000, [site("peer"), site("graph")]], ["aggregate"]);
+  // All non-peer components share the deployment. Only graph is still
+  // attached to it at the read cutoff. Its total must exclude server.
+  const cutoff = Date.now();
+  const views = await call("views", [600000], { tags, roles: ["aggregate", "roster"], at: cutoff,
+    options: { capacity: 8, frameCapacity: 4096, retentionMs: 900000, sites: [
+      { ...site("server"), admittedAt: 0, expiresAt: cutoff }, site("peer"), site("graph"),
+    ] } });
   assert.equal(JSON.stringify([persisted, stages, views]).includes(root.traceId), false);
   assert.doesNotMatch(JSON.stringify(views), /<b>|private|app\.wasm|raw-blake3|spanId|traceId/);
   await page.evaluate(([report, stages]) => window.fromStore(report, stages), [persisted, views]);
+  await page.evaluate(args => window.fromStore(...args), [persisted, views, tuning]);
   delete proof.observations;
   delete proof.receipts;
   delete proof.frames;
@@ -314,16 +327,30 @@ try {
   const row = async (name, label) => region.getByRole("table", { name, exact: true })
     .getByRole("row").filter({ has: page.getByRole("rowheader", { name: label, exact: true }) })
     .getByRole("cell").allTextContents();
+  assert.deepEqual(await row("Transfer measurements", "Client latency (ms)"),
+    ["1", "Too few", "Too few", "Too few"]);
+  assert.deepEqual(await row("Transfer ratios", "Edge hits / lookups"),
+    ["0", "Missing", "Missing", "Missing"]);
+  await select("Cache").selectOption("warm");
+  assert.equal(await region.getByRole("table", { name: "Transfer measurements" }).count(), 0);
+  await select("Cache").selectOption("cold");
+  await page.evaluate(args => window.fromStore(...args), [persisted, views,
+    { ...tuning, tags: { ...tags, variantHash: "2".repeat(64) } }]);
+  assert.equal(await region.innerText(), "Run metrics unavailable");
+  await page.evaluate(args => window.fromStore(...args), [persisted, views, tuning]);
   const rank = label => row("Stage timings (ms)", label);
   const count = n => n.toLocaleString("en-US");
   const stage = label => row("Stage costs", label);
   const choose = label => select("Stage view").selectOption({ label });
   const peerCost = ["1", "0", "Too few", "Too few", "Too few", "3", count(sent.bytes), "0", "0"];
   assert.deepEqual(await stage("peer · sync"), peerCost);
+  assert.equal((await stage("server · fetch"))[6], count(bytes.length));
   await choose("Deployment 1 · Instance 1");
   assert.deepEqual(await stage("peer · sync"), peerCost);
   assert.deepEqual(await stage("graph · query"), []);
   await choose("Deployment 2");
+  assert.deepEqual(await stage("server · fetch"), []);
+  assert.deepEqual(await stage("browser · startup"), []);
   assert.deepEqual(await stage("peer · sync"), []);
   assert.equal((await stage("graph · query"))[6], count(proof.linked.graphWireBytes));
   await choose("Query · pull");

@@ -2,7 +2,7 @@
 // The wallet, caller tokens, key custody and confirmation UI stay in host code.
 import { paymentAuthority, paymentTokenHash } from "./authority.mjs";
 import { checkProvisionalCall, provisionalService } from "./provisional-gate.mjs";
-import { appPolicy } from "./app-policy.mjs";
+import { appPolicy, shopPayment } from "./app-policy.mjs";
 import { appBinding, checkScope } from "./capability-conditions.mjs";
 import { graphId } from "./evidence.mjs";
 import { commitment, evaluateCapability, verifies, verifyParties } from "./signing.mjs";
@@ -61,7 +61,7 @@ function feeFor(amount, { bps, flat } = { bps: 0, flat: "0" }) {
 }
 
 export function createCurrencyLibrary(host) {
-  async function current(unit, needsApp = true, needsUser = true) {
+  async function current(unit, needsApp = true, needsUser = true, shop = false) {
     const app = needsApp ? clone(await host.app()) : null;
     const user = needsUser ? await host.user() : null;
     const base = clone(await host.policy(unit));
@@ -76,11 +76,12 @@ export function createCurrencyLibrary(host) {
       check(app?.active === true);
       checkScope(appBinding(policy, app.key), app.id, app.world, app.path);
     }
-    return { app, user, unit, policy, bindings: live.bindings };
+    return { app, user, unit, policy, bindings: live.bindings,
+      ...(shop && { shop: shopPayment(host.env, app.world, unit) }) };
   }
 
   async function refresh(ctx, expiry) {
-    const next = await current(ctx.unit, !!ctx.app, !!ctx.user);
+    const next = await current(ctx.unit, !!ctx.app, !!ctx.user, Object.hasOwn(ctx, "shop"));
     check(same(ctx, next) && (expiry === undefined || Date.now() < expiry));
   }
 
@@ -94,6 +95,7 @@ export function createCurrencyLibrary(host) {
     await refresh(ctx, intent.valid_until);
     const signature = await host.confirm(account, clone(intent), {
       app: ctx.app.id, world: ctx.app.world, role, purpose: intent.ops[0].kind, proposal: clone(proposal),
+      ...(intent.ops[0].kind === "purchase" && { appKey: ctx.app.key, path: [...ctx.app.path] }),
     });
     check(await verifies(account, signature, "intent", intent));
     return { signer: account, signature };
@@ -149,7 +151,7 @@ export function createCurrencyLibrary(host) {
       const req = input(request, [...mutation, "amount", ...(kind === "charge" ? [] : ["to"]),
         ...(transfer ? [] : ["purpose"])]);
       const { unit, amount, purpose } = req;
-      const ctx = await current(unit, true, !treasury);
+      const ctx = await current(unit, true, !treasury, kind === "charge");
       const { app, user, policy } = ctx;
       const from = treasury ? app.key : user, to = kind === "charge" ? app.key : req.to;
       check(from !== to && !policy.disabled_keys?.includes(to) &&
@@ -218,7 +220,7 @@ export function createCurrencyLibrary(host) {
   const quote = expose(async request => {
     const req = input(request, ["unit", "listing_id"]);
     check(graphId(req.listing_id));
-    const ctx = await current(req.unit);
+    const ctx = await current(req.unit, true, true, true);
     const proposal = await propose(ctx, "quote", req);
     const value = publicQuote(await host.marketplace.quote(proposal), req.unit);
     check(value.listing_id === req.listing_id);
@@ -230,11 +232,16 @@ export function createCurrencyLibrary(host) {
     const req = input(request, [...mutation, "quote_id", "mode"]);
     const { unit, quote_id, mode } = req;
     check(graphId(quote_id) && ["direct", "delegated"].includes(mode));
-    const ctx = await current(unit);
+    const ctx = await current(unit, true, true, true);
     check(!ctx.policy.provisional_policy && !ctx.policy.currency_frozen); // Requires an admitted order service.
     const { app, user } = ctx;
-    const item = publicQuote(await host.marketplace.resolve({ ...appRef(app), account: user, unit, quote_id }), unit);
-    check(item.quote_id === quote_id && req.valid_until <= item.valid_until && user !== item.seller);
+    const resolve = async () => publicQuote(await host.marketplace.resolve({
+      ...appRef(app), account: user, unit, quote_id,
+    }), unit);
+    const item = await resolve();
+    check(item.quote_id === quote_id && req.valid_until <= item.valid_until && user !== item.seller &&
+      !ctx.policy.disabled_keys?.includes(item.seller));
+    await refresh(ctx, req.valid_until);
     const details = { to: item.seller, amount: item.amount };
     const grant = mode === "delegated" ? await access(ctx, user, "purchase", details) : null;
     const op = { kind: "purchase", from: user, ...details, listing_id: item.listing_id, quote_id,
@@ -243,6 +250,9 @@ export function createCurrencyLibrary(host) {
     const proposal = await appProof(app, "proposal", intent);
     const signatures = grant ? [await appProof(app, "intent", intent)] : [];
     if (!grant || grant.approval) signatures.push(await approve(ctx, user, intent, "payer", proposal));
+    // The order service still admits the exact signed intent atomically.
+    // Never forward an approval if the quote changed while the wallet was open.
+    check(same(item, await resolve()));
     if (grant) check(same(grant, await access(ctx, user, "purchase", details)));
     await refresh(ctx, req.valid_until);
     const result = await host.marketplace.purchase({ intent, signatures, proposals: [proposal],

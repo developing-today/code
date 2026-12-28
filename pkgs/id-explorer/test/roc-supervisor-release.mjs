@@ -3,34 +3,88 @@
 // No network, provider credentials or public installation.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { Worker } from "node:worker_threads";
 import { unpack } from "../graph/pack.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
-import { captureDemo, demoMeterScope } from "../player/isolation/release-demo.mjs";
+import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { Catalog } from "../src/catalog.mjs";
 import { isNamedRelease, releaseManifest, releaseNames, resolveRelease } from "../src/named-release.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { putPackage, reserve } from "../src/r2.mjs";
-import { verifyCompiledConnection } from "./roc-supervisor-connected.mjs";
+import { PublisherAccounts } from "../src/identity.mjs";
+import { signIn, verifyCompiledConnection } from "./roc-supervisor-connected.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const hex = bytes => Buffer.from(bytes).toString("hex");
 
-// Allocate the stable listing UUID with the source package. The compiler
-// receives the real UUID and the original owned paths, never a made-up slug.
-export async function checklistPublication(sourceBytes) {
+function checklistWorker(progress) {
+  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
+  const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
+  thread.on("message", data => {
+    if (data.progress) progress?.();
+    adapter.onmessage({ data });
+  });
+  thread.on("error", err => adapter.onerror(err));
+  return adapter;
+}
+
+// A second job verifies only the pinned builder archive and owned demo.
+// It receives neither a catalog lease nor authority to republish a name.
+export async function replayRebuild({ hit, source, authority, previous }) {
+  const manifest = releaseManifest({ record: hit.record, artifact: hit.artifact, source,
+    demos: [previous.demo.id] });
+  assert.equal(manifest.id, previous.manifest);
+  const { app } = previous.authority;
+  const buildSha256 = previous.result.sha256;
+  let active = true;
+  const host = {
+    authority, pins: new Map(), createWorker: () => checklistWorker(),
+    budget: { source: "owned-rebuild", timeMs: 15_000 },
+    status: (id, hash, signal, record) => active && id === app && hash === buildSha256 &&
+      !signal.aborted && record === hit.record ? "active" : "revoked",
+  };
+  const verify = () => verifyDemo(hit, host, previous.demo.id, Buffer.from(previous.demo.script, "base64"));
+  const checked = await verify();
+  assert.deepEqual(checked.summary, { buildSha256, demo: previous.demo.id, steps: 2, touchCommands: 1,
+    started: true, restored: true, replayed: true });
+  assert.ok(checked.metering.every(row => row.fuel > 0 && row.bandwidthBytes === 0));
+  active = false;
+  await assert.rejects(verify(), /revoked/);
+  console.log("Reinstalled signed build", hit.build, previous.archive, manifest.id, checked.summary);
+}
+
+// Exercise both an update and a first release without a placeholder.
+// The source file must never become its public download or its history.
+export async function checklistPublication(sourceBytes, submission = false, first = false, filename) {
   const actor = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const key = hex(await crypto.subtle.exportKey("raw", actor.publicKey));
   const publisher = "u-" + key;
-  const db = catalogDb();
+  const db = catalogDb(filename);
   const catalog = new Catalog(db.sql, []);
   const listing = { namespace: publisher, name: "checklist", shards: 1 };
   const write = command => db.transactionSync(() => catalog.write({ id: publisher }, command));
-  const { id: app } = write({ op: "publish", listing, filename: "main.roc",
-    bytes: sourceBytes.slice().buffer, sha256: sha(sourceBytes) });
+  let upload;
+  if (submission) {
+    catalog.enablePrivateAllowances();
+    const accounts = new PublisherAccounts(db);
+    const { request, reader } = await signIn(accounts, actor);
+    assert.equal(reader, publisher);
+    upload = { accounts, storage: db, catalog, origin: new URL(request.url).origin,
+      cookie: request.headers.get("cookie") };
+  }
+  const before = submission && !first ?
+    new Uint8Array(await readFile(new URL("../../id/apps/checklist/README.md", import.meta.url))) : sourceBytes;
+  if (first) {
+    upload.draft = catalog.planPublication({ id: publisher }, { ...listing, kind: "app",
+      description: "Keep a checklist", version: "1", primaryGenre: "productivity",
+      platforms: ["Web"], topology: "local" });
+  }
+  const { id: app } = upload?.draft ?? write({ op: "publish", listing,
+    filename: submission ? "README.md" : "main.roc", bytes: before.slice().buffer, sha256: sha(before) });
 
   async function publish(bytes) {
     const command = { listing: { ...listing, version: "1" },
@@ -57,7 +111,7 @@ export async function checklistPublication(sourceBytes) {
     });
   }
 
-  async function verify({ hit, proof, source, archive, authority, openArchive }) {
+  async function verify({ hit, proof, source, archive, authority, openArchive, publishFirst, publishUpdate }) {
     const { objects, blobs } = unpack(archive);
     function archived(id) {
       const file = objects.get(id);
@@ -84,7 +138,13 @@ export async function checklistPublication(sourceBytes) {
     assert.equal(admitted.source, sha(sourceBytes));
     assert.equal("content/raw-blake3-256." + admitted.build, hit.build);
     assert.equal(catalog.published(app, publisher, buildSha256), false);
-    assert.equal((await publish(hit.bytes)).id, app);
+    if (first) {
+      assert.equal(catalog.one("SELECT count(*) AS n FROM releases").n, 0);
+      assert.equal(catalog.one("SELECT count(*) AS n FROM release_history").n, 0);
+      assert.equal((await publishFirst()).id, app);
+      console.log("First Checklist release without placeholder", app);
+    } else if (publishUpdate) assert.equal((await publishUpdate(hit)).id, app);
+    else assert.equal((await publish(hit.bytes)).id, app);
     assert.equal(catalog.published(app, publisher, buildSha256), true);
 
     const registry = new NamespaceAuthority(db);
@@ -117,19 +177,13 @@ export async function checklistPublication(sourceBytes) {
       },
       createWorker() {
         ++workers;
-        const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
-        const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
-        thread.on("message", data => {
-          if (withdraw && data.progress) {
-            withdraw = false;
-            ++withdrawals;
-            db.transactionSync(() => catalog.write({ id: publisher, admin: true },
-              { op: "hide", id: app, hidden: true }));
-          }
-          adapter.onmessage({ data });
+        return checklistWorker(() => {
+          if (!withdraw) return;
+          withdraw = false;
+          ++withdrawals;
+          db.transactionSync(() => catalog.write({ id: publisher, admin: true },
+            { op: "hide", id: app, hidden: true }));
         });
-        thread.on("error", err => adapter.onerror(err));
-        return adapter;
       },
     };
     try {
@@ -140,6 +194,10 @@ export async function checklistPublication(sourceBytes) {
       const capture = await captureDemo(hit, host, { seed: "13", actions });
       const demo = capture.object;
       const manifest = releaseManifest({ record: hit.record, artifact: hit.artifact, source, demos: [demo.id] });
+      if (publishUpdate) {
+        const row = catalog.one("SELECT record FROM roc_reviews WHERE app=? AND state='published'", app);
+        assert.equal(JSON.parse(row.record).manifest, manifest.id);
+      }
       for (const object of [demo, manifest]) files.set(object.id, object);
       async function bind(version, target) {
         const signed = await signNamespaceAction(actor.privateKey, {
@@ -231,9 +289,16 @@ export async function checklistPublication(sourceBytes) {
       });
       assert.equal(workers, 11);
       assert.equal(catalog.published(app, publisher, buildSha256), false);
+      if (submission) {
+        const history = catalog.rows("SELECT sha256 FROM release_history WHERE id=? ORDER BY seq", app);
+        assert.deepEqual(history.map(row => row.sha256), first ? [buildSha256] : [sha(before), buildSha256]);
+        assert.ok(!history.some(row => row.sha256 === sha(sourceBytes)));
+        console.log("Private source stayed out of catalog history", history.length);
+      }
+      return { demo, manifest: manifest.id };
     } finally {
       live.abort("disconnected");
     }
   }
-  return { app, publisher, verify, close: db.close };
+  return { app, publisher, verify, upload, close: db.close };
 }

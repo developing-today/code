@@ -39,6 +39,9 @@ export function backendAdmissions({ storage, pool, host }) {
     submission TEXT, status TEXT, reviewer TEXT, reason TEXT, initial TEXT)`);
   sql(`CREATE TABLE IF NOT EXISTS backend_restore_trials(version TEXT, checkpoint TEXT,
     PRIMARY KEY(version,checkpoint))`);
+  // The world host and admission host share this private revocation fence.
+  sql(`CREATE TABLE IF NOT EXISTS backend_revoked(
+    backend TEXT, version TEXT, PRIMARY KEY(backend,version))`);
   const principal = (action, backend) => {
     const actor = host.principal();
     check(key(actor) && host.allowed(actor, action, backend) === true);
@@ -48,7 +51,9 @@ export function backendAdmissions({ storage, pool, host }) {
     check(key(version));
     const row = sql("SELECT * FROM backend_candidates WHERE version=?", version)[0];
     check(row);
-    return { ...row, manifest: JSON.parse(row.manifest), submission: JSON.parse(row.submission) };
+    const manifest = JSON.parse(row.manifest);
+    check(manifest.version === version && manifest.publisher === row.publisher);
+    return { ...row, manifest, submission: JSON.parse(row.submission) };
   };
   function upload(input) {
     const actor = principal("upload", null);
@@ -152,7 +157,8 @@ export function backendAdmissions({ storage, pool, host }) {
         check(sql("SELECT 1 FROM backend_evidence WHERE publisher=? AND id=?", publisher, id).length);
       sql(`INSERT OR IGNORE INTO backend_candidates(version,publisher,manifest,submission,status)
         VALUES(?,?,?,?,?)`, version, publisher, JSON.stringify(manifest), JSON.stringify(submission), status);
-      return { version, status: candidate(version).status, effects: manifest.effects };
+      return { version, reference: "content/raw-blake3-256." + version,
+        status: candidate(version).status, effects: manifest.effects };
     });
   }
 
@@ -178,20 +184,40 @@ export function backendAdmissions({ storage, pool, host }) {
     return bytes;
   }
 
-  function active(m) {
-    const row = candidate(m.version);
+  // The historical reviewer decision is not a current grant. Revalidate
+  // the same immutable request for release, preparation and every execution,
+  // including a returned worker result or a retained operator manifest.
+  function active(m, row = candidate(m.version)) {
+    const { version, schedule, ...plan } = m;
+    const { backend, artifact, publisher, origin } = plan;
+    const { submission } = row, interval = schedule?.intervalMs ?? null;
     check(row.status === "accepted" && JSON.stringify(row.manifest) === JSON.stringify(m) &&
-      host.current(m.publisher, m.backend, m.version) === true);
-    if (m.protocol) {
-      check(host.source(m.publisher, row.submission.source, m.artifact, m.origin) === true);
-      commands(m, row.submission.source);
+      (schedule === null || schedule.review === version) &&
+      code({ schema: "id.server.request/v1", plan, interval, submission }) === version &&
+      host.current(publisher, backend, version) === true &&
+      host.owns(publisher, backend, origin.publisher, origin.app) === true &&
+      host.source(publisher, submission.source, artifact, origin) === true);
+    if (origin.libraries.length) {
+      const { pins } = host.sandbox(backend);
+      check(origin.libraries.every(pin => pins?.get(pin.id) === pin.sha256));
     }
+    commands(m, submission.source);
+    check(!sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?", backend, version).length);
     return row;
   }
   function admitted(backend, version) {
-    const { manifest } = candidate(version);
-    check(manifest.backend === backend && active(manifest).initial !== null);
-    return manifest;
+    const row = candidate(version);
+    check(row.manifest.backend === backend && active(row.manifest, row).initial !== null);
+    return row.manifest;
+  }
+
+  // Private publisher-side lookup. This never prepares or installs a world.
+  function permitsRelease(reference, publisher, client) {
+    check(ref(reference) && key(publisher) && key(client));
+    const row = candidate(reference.slice(-64));
+    check(row.manifest.publisher === publisher && row.manifest.clients.includes(client) &&
+      active(row.manifest, row).initial !== null);
+    return true;
   }
 
   // id.backend/v1 is a narrow server protocol over the isolated Wasm ABI.
@@ -283,5 +309,5 @@ export function backendAdmissions({ storage, pool, host }) {
       return execute(m, checkpoint, events);
     },
   });
-  return Object.freeze({ upload, describe, submit, review, evidence, admitted, prepare, executor });
+  return Object.freeze({ upload, describe, submit, review, evidence, admitted, permitsRelease, prepare, executor });
 }

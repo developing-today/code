@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { tag } from "./backend/fixture.mjs";
+import { backendAdmissions } from "../src/backend/admission.mjs";
 import { publisher } from "./backend/publisher-fixture.mjs";
 import { request } from "./backend/world-fixture.mjs";
 
@@ -119,4 +120,85 @@ test("invalid server ABI, failed state restoration and low fuel cannot install a
     assert.ok(pool.report().backends[0].used.fuel > 0);
     assert.equal(pool.reservation("a1").pending, false);
   }
+});
+
+test("a revoked world version cannot prepare, restore or execute from a retained admission after restart", async t => {
+  const { server, form, world, operator, host, storage, pool, identity } = await publisher(t);
+  const publisherId = identity.actor;
+  const { version, reference } = await server.submit(form);
+  operator();
+  server.review(version, "accepted", "Private server ABI reviewed");
+  await server.prepare(version, "a1");
+  const manifest = server.admitted(form.backend, version);
+  const { generation } = world.install(version, null);
+  const { checkpoint } = world.inspect();
+  assert.ok(server.permitsRelease(reference, publisherId, form.clients[0]));
+  world.control("revoke", generation);
+  const reopened = backendAdmissions({ storage, pool, host });
+  for (const current of [server, reopened]) {
+    assert.equal(current.review(version).status, "accepted");
+    assert.throws(() => current.permitsRelease(reference, publisherId, form.clients[0]));
+    assert.throws(() => current.admitted(form.backend, version));
+    assert.throws(() => current.executor.initial(manifest));
+    assert.throws(() => current.executor.compatible(manifest, checkpoint));
+    await assert.rejects(current.prepare(version, "a2", checkpoint));
+    await assert.rejects(current.executor.run(manifest, { checkpoint, steps: 1, through: 100, event: null }));
+  }
+  assert.equal(pool.reservation("a2").sequence, 0);
+  assert.equal(identity.started, 2);
+  assert.equal(world.inspect().checkpoint, checkpoint);
+});
+
+for (const roc of [false, true]) test((roc ? "automatic Roc" : "reviewed Wasm") +
+  " checks publisher and source custody before work and after the isolated worker runs", async t => {
+  const { server, world, form, host, operator, identity, pool } = await publisher(t, { roc });
+  const { version } = await server.submit(form);
+  operator();
+  if (!roc) server.review(version, "accepted", "Reviewed server");
+  const { source, owns, sandbox } = host;
+  host.source = () => false;
+  await assert.rejects(server.prepare(version, "a1"));
+  assert.equal(pool.reservation("a1").sequence, 0);
+  host.source = source;
+  await server.prepare(version, "a1");
+  host.owns = () => false;
+  assert.throws(() => world.install(version, null));
+  host.owns = owns;
+  world.install(version, null);
+  await world.turn("join");
+  const before = world.inspect();
+  const used = () => pool.report().backends[0].used.fuel;
+  const prior = used();
+  host.sandbox = () => ({ ...sandbox(), createWorker() {
+    const worker = sandbox().createWorker();
+    host.source = () => false;
+    return worker;
+  } });
+  await assert.rejects(world.turn("call", request(1)));
+  assert.deepEqual(world.inspect(), before);
+  assert.equal(used() - prior, host.budget().fuel);
+  assert.equal(pool.reservation("a1").pending, false);
+  await assert.rejects(world.turn("call", request(1)));
+  assert.equal(identity.started, 3);
+  host.sandbox = sandbox;
+  host.source = source;
+  assert.equal((await world.turn("call", request(1))).status, "call");
+  assert.equal((await world.turn("call", request(1))).status, "duplicate");
+  assert.equal(identity.started, 4);
+});
+
+test("reopening a prepared version checks the exact approved request before any execution", async t => {
+  const { server, form, operator, identity, storage } = await publisher(t, { roc: true });
+  const { version } = await server.submit(form);
+  operator();
+  await server.prepare(version, "a1");
+  const manifest = server.admitted(form.backend, version);
+  const sql = storage.sql;
+  const [row] = sql.exec("SELECT submission FROM backend_candidates WHERE version=?", version).toArray();
+  const changed = { ...JSON.parse(row.submission), sourceLicense: "different" };
+  sql.exec("UPDATE backend_candidates SET submission=? WHERE version=?", JSON.stringify(changed), version);
+  assert.throws(() => server.admitted(form.backend, version));
+  assert.throws(() => server.executor.initial(manifest));
+  await assert.rejects(server.prepare(version, "a1"));
+  assert.equal(identity.started, 2);
 });

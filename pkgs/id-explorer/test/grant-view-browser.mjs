@@ -95,6 +95,24 @@ try {
         view.refresh();
         clock += 30;
       },
+      usage() {
+        // The authenticated service supplies this projection. The browser
+        // displays references and counts but cannot supply them to the worker.
+        const [grant] = policy.list();
+        showLaunchGrants(region, { ...policy, list: () => [{ ...grant,
+          capability: ref, lastRecord: ref.replaceAll("a".repeat(64), "b".repeat(64)),
+          scopeUses: { "time.tick": 7 },
+        }] }, session.signal);
+      },
+      saved() {
+        const [grant] = policy.list();
+        let reads = 0;
+        showLaunchGrants(region, {
+          ...policy, list: () => [],
+          saved: () => { reads++; return { grants: [grant], next: null }; },
+        }, session.signal);
+        fixture.savedReads = () => reads;
+      },
       replace() {
         const previous = session;
         session = new AbortController();
@@ -147,6 +165,16 @@ try {
   await page.getByText(/revocation record could not be saved/).waitFor();
   assert.equal(await rows.count(), 1);
   assert.doesNotMatch(await region.innerText(), /private-|<img/);
+  await page.evaluate(() => window.fixture.usage());
+  assert.match(await region.innerText(), /Attempts in successful launches · 7/);
+  await region.getByText("Signed usage records").tap();
+  assert.ok((await region.innerText()).includes("Capability " + ref));
+  assert.ok((await region.innerText()).includes("Latest use content/raw-blake3-256." + "b".repeat(64)));
+  await page.evaluate(() => window.fixture.saved());
+  await region.getByText("When you revoke it", { exact: true }).waitFor();
+  // A null expiry must not be interpreted as a zero-delay timer.
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)));
+  assert.equal(await page.evaluate(() => window.fixture.savedReads()), 1);
   await page.evaluate(() => window.fixture.replace());
   assert.match(await region.innerText(), /No standing app permissions/);
   await page.evaluate(() => window.fixture.clear());

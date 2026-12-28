@@ -45,7 +45,12 @@ function configuration(policy) {
     check(!over(budget.base, budget.hard) && !over(budget.hard, p.capacity));
   }
   for (const slot of p.slots) {
-    exact(slot, ["instance", "backend", "shard", "host", "ceiling", "tags"]);
+    const fields = ["instance", "backend", "shard", "host", "ceiling", "tags"];
+    if (Object.hasOwn(slot, "region")) {
+      check(tag(slot.region));
+      fields.push("region");
+    }
+    exact(slot, fields);
     check([slot.instance, slot.backend, slot.shard, slot.host].every(tag) &&
       !slots.has(slot.instance) && names.has(slot.backend));
     slots.add(slot.instance);
@@ -251,6 +256,7 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
   function reservation(instance) {
     return commit("reconcile", instance, (state, slot, row, app) => ({
       backend: slot.backend, shard: slot.shard, host: slot.host,
+      ...(slot.region !== undefined && { region: slot.region }),
       sequence: row.sequence, pending: !!row.pending, pause: app.pause,
     }));
   }

@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { storeResponse } from "../src/store.mjs";
+import { sqliteMeter } from "./run-meter-fixture.mjs";
+import { demoMeterScope } from "../player/isolation/release-demo.mjs";
 import { fixture } from "./connected-listing-fixture.mjs";
 import { owner, sha } from "./release-fixture.mjs";
 
@@ -76,7 +78,16 @@ try {
     if (url.pathname === "/try/store/launchpad.wasm")
       return route.fulfill({ contentType: "application/wasm", body: launchpad });
     if (url.pathname === "/try/store/private.mjs") return js(host);
-    if (url.pathname === "/try/store/worker.mjs") { workers++; return js(worker); }
+    if (url.pathname === "/try/store/worker.mjs") {
+      // Keep one measured command in flight across actual Chromium frames
+      // even on machines that can finish the entire command in one frame.
+      if (await page.evaluate(() => window.observeCommand === true)) {
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+      }
+      workers++;
+      return js(worker);
+    }
     if (url.pathname === "/try/store/runtime.mjs" || ["midway", "runtime", "renderer", "live-session", "run-replay"]
       .some(name => url.pathname === "/try/player/" + name + ".mjs"))
       return js(await readFile("../id/examples/roc-web-wasm/web/" + url.pathname.split("/").at(-1)));
@@ -128,6 +139,8 @@ try {
       const state = window.testState = { decisions: [], started: [], outcomes: [], closed: 0 };
       window.measurementGrant = new AbortController();
       window.measurements = [];
+      window.intervals = [];
+      window.ended = 0;
       window.stopped = 0;
       let stage;
       window.install = mode => {
@@ -154,6 +167,11 @@ try {
           mountMetrics: mode === "measured" ? checklistMetrics({
             signal: window.measurementGrant.signal,
             allowed: tags => tags.appId === config.app && tags.source === config.budget.source,
+            publishFrames(tags, batch, signal) {
+              window.intervals.push({ tags, batch });
+              signal.addEventListener("abort", () => window.ended++, { once: true });
+              return Promise.reject(Error("frame collector offline"));
+            },
             publish(tags, row, signal) {
               window.measurements.push({ tags, row });
               signal.addEventListener("abort", () => window.stopped++, { once: true });
@@ -279,9 +297,12 @@ try {
   await start.tap();
   await prompt.getByRole("button", { name: "Open without access" }).tap();
   await ready();
+  assert.equal(await page.evaluate(() => window.intervals.length), 0);
+  await page.evaluate(() => { window.observeCommand = true; });
   await input.fill("add one Milk");
   await input.press("Enter");
   await ready();
+  await page.evaluate(() => { window.observeCommand = false; });
   const warm = dashboard.getByRole("row", { name: /V1 · Warm/ });
   assert.equal(await warm.locator("td").first().textContent(), "2");
   const samples = await page.evaluate(() => window.measurements);
@@ -295,15 +316,35 @@ try {
     assert.equal(row.outcome, "complete");
   }
   assert.ok(samples[0].row.firstInteractiveMs > 0);
+  const intervals = await page.evaluate(() => window.intervals);
+  const frames = intervals.flatMap(row => row.batch);
+  assert.ok(frames.length >= 2 && frames.every(ms => Number.isFinite(ms) && ms > 0));
+  const tags = { ...demoMeterScope(f.status.packet.record), source: f.runtime.budget.source, cache: "warm" };
+  const collect = await sqliteMeter({ after: close => clean.push(close) }, tags);
+  const options = { retentionMs: 900_000, capacity: 16, frameCapacity: 4096 };
+  for (const row of intervals) {
+    assert.deepEqual(row.tags, tags);
+    assert.ok(row.batch.length > 0 && row.batch.length <= 256);
+    assert.equal(await collect("listing-frames", [row.tags, row.batch],
+      { at: null, options, durable: true, roles: ["write", "listing"] }), true);
+  }
+  const summary = await collect("report", [], { at: null, options, roles: ["aggregate"] });
+  assert.equal(summary.metrics.frameMs.n, frames.length);
+  assert.ok(summary.fps > 0);
+  assert.equal(await dashboard.getByRole("row", { name: /Frame interval/ }).locator("td").first().textContent(),
+    String(frames.length));
+  assert.doesNotMatch(JSON.stringify(intervals), /Milk|sessionHash|privateKey|https:/);
   assert.doesNotMatch(JSON.stringify(samples) + await dashboard.innerText(), /Milk|sessionHash|privateKey|https:/);
   await page.evaluate(() => window.measurementGrant.abort());
   await dashboard.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => window.stopped), 2);
+  assert.equal(await page.evaluate(() => window.ended), intervals.length);
   await input.fill("add two Bread");
   await input.press("Enter");
   await ready();
   assert.match(await view.innerText(), /Bread/);
   assert.equal(await page.evaluate(() => window.measurements.length), 2);
+  assert.equal(await page.evaluate(() => window.intervals.length), intervals.length);
   await player.getByRole("button", { name: "End session" }).tap();
   await player.waitFor({ state: "detached" });
   await open.tap();
@@ -313,7 +354,7 @@ try {
   assert.equal(await open.count(), 0);
   assert.deepEqual(errors, []);
   console.log("PASS private Store Checklist", JSON.stringify({ build: sha(bytes), bytes: bytes.length,
-    workers, signedChoices: 3, measured: samples.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
+    workers, signedChoices: 3, measured: samples.length, frames: frames.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
 } finally {
   await browser.close();
   for (const close of clean.reverse()) close();

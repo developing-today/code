@@ -498,6 +498,38 @@ test("workerd builds redacted deployment, instance and query views from one auth
   assert.equal((await call("views", args, { ...reader, at: 5000 })).views.every(view => view.n === 0), true);
 });
 
+test("workerd limits current totals to admitted pairs and keeps app and query history", async t => {
+  const call = await sqliteMeter(t, tags);
+  const site = (a, b) => ({ deployment: sha(a), instance: sha(b) });
+  const first = site("one", "a"), retired = site("one", "b"), second = site("two", "a");
+  const write = (origin, at, elapsedMs) => call("span", [{ component: "graph", ...origin },
+    { stage: "query", query: "get", trace: newRunSpan(), outcome: "complete", elapsedMs, transferredBytes: elapsedMs }],
+  { at, roles: ["write", "span"] });
+  for (const sample of [[first, 4000, 100], [retired, 4100, 200], [first, 4200, 11], [second, 4300, 13]])
+    assert.equal(await write(...sample), true);
+  const sites = [{ ...retired, admittedAt: 0, expiresAt: 4400 },
+    { ...first, admittedAt: 4200, expiresAt: 4500 }, second,
+    { ...site("future", "d"), admittedAt: 4500, expiresAt: 4600 }];
+  const read = (instances, args = [1000], roles = ["aggregate", "roster"], at = 4400) =>
+    call("views", args, { at, roles, options: { retentionMs: 2000, capacity: 3, frameCapacity: 4, sites: instances } });
+  for (const bad of [undefined, null, [...sites, retired], [{ ...first, admittedAt: 1 }],
+    [{ ...first, expiresAt: 2 }], [{ ...first, admittedAt: 2, expiresAt: 2 }],
+    [{ ...first, admittedAt: -1, expiresAt: 2 }], [{ ...first, admittedAt: 0, expiresAt: 3.5 }]])
+    assert.equal(await read(bad), "refused");
+  assert.equal(await read(sites, [1000, [retired]]), "refused");
+  assert.equal(await read(sites, [1000], ["roster", "receipts"]), "refused");
+  assert.equal(await read(sites, [1000], ["roster", "aggregate", "withdraw"]), "refused");
+  const result = await read(sites);
+  assert.deepEqual(result.views.map(v => v.n), [4, 1, 1, 1, 1, 4]);
+  assert.deepEqual(result.views.map(v => v.series[0].totals.transferredBytes), [324, 11, 11, 13, 13, 324]);
+  assert.deepEqual(result.views.filter(v => v.level === "instance").map(v => v.instanceNumber), [1, 2]);
+  for (const hidden of ["admittedAt", "expiresAt", first.deployment, retired.instance, second.deployment])
+    assert.equal(JSON.stringify(result).includes(hidden), false);
+  assert.deepEqual((await read([])).views.map(v => v.n), [4, 4]);
+  assert.deepEqual((await read(sites, [1000], ["aggregate", "roster"], 4500)).views.map(v => v.n),
+    [4, 1, 1, 0, 0, 4]);
+});
+
 // Browser samples use a separate grant. The durable actor owns all tags,
 // persistence, ingestion times and lifetime. This is a private fixture.
 test("listing actor accepts only the admitted epoch and measured fields across restarts", async t => {
@@ -527,4 +559,28 @@ test("listing actor accepts only the admitted epoch and measured fields across r
   const stats = await send("inspect", [], mode);
   assert.equal(stats.rows, 1);
   assert.ok(stats.deadline >= stats.oldest);
+});
+
+test("listing frame batches preserve exact intervals under both grants and reject invalid inputs atomically", async t => {
+  const send = await sqliteMeter(t, tags);
+  const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 512 };
+  const mode = { at: null, durable: true, roles: ["write", "listing"], options };
+  const frames = Array.from({ length: 256 }, (_, i) => 8 + i / 10);
+  assert.equal(await send("listing-frames", [tags, frames], mode), true);
+  for (const override of [{ appId: "other" }, { source: "other" }, { cache: "warm" },
+    { buildSha256: sha("other") }, { variantHash: sha("other") }, { user: "private" }])
+    assert.equal(await send("listing-frames", [{ ...tags, ...override }, [5]], mode), false);
+  for (const invalid of [[], null, "text", [7, 0], [7, -1], [7, { at: 1 }], [7, "private"], [...frames, 1]])
+    assert.equal(await send("listing-frames", [tags, invalid], mode), false);
+  for (const roles of [["write"], ["listing"], []])
+    assert.equal(await send("listing-frames", [tags, [5]], { ...mode, roles }), false);
+  const read = await send("read", [], { ...mode, roles: ["receipts"] });
+  assert.deepEqual(read.frames.map(row => row.frameMs), frames);
+  assert.equal(read.receipts.length, 0);
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.deepEqual(report.metrics.frameMs,
+    { n: 256, p50: frames[127], p90: frames[230], p99: frames[253] });
+  assert.equal(report.n, 0);
+  assert.equal(report.fps, 1000 * frames.length / frames.reduce((a, b) => a + b, 0));
+  assert.equal((await send("inspect", [], mode)).rows, 256);
 });

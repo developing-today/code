@@ -107,6 +107,14 @@ pub fn run_eval(args: &GraphArgs) -> Result<()> {
 /// keep the synchronous host interface and pure evaluation stays I/O free.
 pub async fn dispatch(args: GraphArgs) -> Result<()> {
     use GraphCommand as Cmd;
+    if let Cmd::DocumentMerge(opts) = args.command {
+        let root = args
+            .store
+            .context("choose a private collection with id graph --store PATH")?;
+        let report = super::document::merge::run(&root, &opts).await?;
+        println!("{report}");
+        return Ok(());
+    }
     if !matches!(
         args.command,
         Cmd::Bind { .. }
@@ -195,6 +203,17 @@ pub fn run(args: GraphArgs) -> Result<()> {
     let root = args
         .store
         .context("choose a private collection with id graph --store PATH")?;
+    if let Cmd::DocumentHistory {
+        doc,
+        note_owner,
+        editor_build,
+        authority,
+    } = args.command
+    {
+        let report = super::document::history(&root, &doc, &note_owner, &editor_build, &authority)?;
+        println!("{report}");
+        return Ok(());
+    }
     if let Cmd::DocumentFork {
         doc,
         left,
@@ -219,7 +238,9 @@ pub fn run(args: GraphArgs) -> Result<()> {
     let mut store = GraphStore::open(&root, args.inline)?;
     match args.command {
         Cmd::Eval => anyhow::bail!("eval cannot use storage"),
-        Cmd::DocumentFork { .. } => anyhow::bail!("document review uses the private log"),
+        Cmd::DocumentHistory { .. } | Cmd::DocumentFork { .. } | Cmd::DocumentMerge(_) => {
+            anyhow::bail!("document review uses the private log")
+        }
         Cmd::QueryIr(_) => anyhow::bail!("query-ir is dispatched before opening GraphStore"),
         Cmd::Journal { .. } => anyhow::bail!("journal is dispatched before opening GraphStore"),
         Cmd::Apply => {

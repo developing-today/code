@@ -160,6 +160,15 @@ export function rideAlongPolicy({ user, rules = [], attributes }) {
           data[field] = value;
         }
       }
+      if (op === "currency.charge" || op === "currency.balance.read") {
+        // These fields are projected by the host from the signed record.
+        required(text(scope.currency));
+        data.currency = scope.currency;
+        if (op === "currency.charge") {
+          data.cap = number("cap", scope.per_tx);
+          data.cumulativeCap = number("cumulativeCap", scope.total);
+        }
+      }
       required(Object.hasOwn(data, "rateLimit") === Object.hasOwn(data, "rateWindowMs") &&
         (!Object.hasOwn(data, "rateWindowMs") || data.rateWindowMs > 0n));
       let share = false, separate = false;

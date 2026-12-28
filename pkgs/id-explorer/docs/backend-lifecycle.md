@@ -28,6 +28,23 @@ the same sequence and payload digest returns its original turn reference.
 Different bytes, a skipped sequence, missing authority and stale results
 are refused. No raw input goes into the audit or replay ledger.
 
+The trusted operator sets `clientLeaseMs` between one second and one hour.
+The private host defaults to five minutes. A successful player join, input
+or view starts a lease for that account and client artifact on that shard.
+A returning authenticated client can join again. Explicit leave ends the
+lease immediately. Retries of committed inputs, pure catch-up chunks,
+alarms, other shards and backend callers never extend an idle lease.
+
+On the next request, expired clients stop counting toward the 128-seat
+limit and the freeze policy. An abandoned input gives up its reserved
+place without applying its bytes. The next committed turn records the
+expiry without publishing account identities. No extra timer wakes the
+world. Persisted deadlines survive restarts. Earlier checkpoints without
+client deadlines require a fresh join, preserving the model and input
+sequences. A worker reply that outlives the lease is metered and discarded.
+These slots are separate from the pool's shorter, deduplicated accounting
+pulses. A retained seat cannot earn additional activity credits by itself.
+
 The actor reserves one bounded turn before execution. Its one in-flight
 sequence prevents simultaneous use of a slot. A stopped or crashed
 executor incurs the full reservation and preserves the previous state.
@@ -121,6 +138,31 @@ from indefinitely delaying other users, the private host defaults to a
 30-second retry lease, configurable up to five minutes. A retry never
 extends it. Expiry releases the position without executing the abandoned
 input. Its caller can submit the still-unused sequence as a new request.
+
+## Private execution regions
+
+A capacity slot may also specify a fixed `region` token. This is the
+operator's placement label for an executor. It is independent of the
+logical shard, the publisher and any player location. Leave it absent on
+existing unscoped installations. Changing a region requires the same
+drained roster migration as moving any other slot. A caller cannot select
+a region and a regional move never resets an entitlement.
+
+For a regional slot the trusted world authority supplies
+`region(instance)` from its current deployment roster. Its answer must
+agree with the policy and stored world before execution and before
+accepting a worker result. An authorized operator may still pause,
+cancel or revoke a world when a placement becomes unavailable. Both ends of a backend call must name
+their exact regions. The operator-only inspection includes the placement.
+The aggregate report, player replies and views omit it.
+
+Pass the local `edgeRegion` to `placedExecutor`. For remote placements,
+`route(action, scope)` receives the pinned region and must return that
+region with its authenticated binding. Configure the receiving
+`backendOperator` with its own trusted `region`. A mismatch refuses the
+transition or drain, with no fallback. The private service-binding tests
+exercise these logical placement checks. Physical placement and gateway
+authentication remain the operator's responsibility.
 
 ## Private execution placement
 

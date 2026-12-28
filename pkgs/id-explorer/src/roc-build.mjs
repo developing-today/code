@@ -187,13 +187,25 @@ export async function reopenRocBuild(source, service) {
   return verifiedBuild(source, service);
 }
 
-async function verifiedBuild(source, service, proof) {
+// Builder-only probe. A missing object is a value, never an error string.
+// Return no file or signing material on a miss. On a hit use the identical
+// verification, status check and fresh admission as an ordinary reopening.
+export async function lookupRocBuild(source, service) {
+  const { packet, miss } = await verifiedBuild(source, service, undefined, true);
+  return miss ? { miss } : { packet };
+}
+
+async function verifiedBuild(source, service, proof, probe = false) {
   const plan = await prepareRocBuild(source, service);
   const key = "private-roc-builds/v1/" + plan.key;
   const { archive } = service;
   const candidate = proof === undefined ? null : await verify(plan, proof);
   let stored = await archive.get(key);
-  if (!stored) {
+  if (stored == null) {
+    if (probe) {
+      requireBuild(Date.now() < plan.expires, "dependency-denied");
+      return { miss: { key: plan.key, expires: plan.expires } };
+    }
     requireBuild(candidate, "isolated-build-required");
     const objects = new Map(plan.objects), blobs = new Map(plan.blobs);
     for (const { id, file, bytes } of [candidate.wasm, candidate.evidence]) {

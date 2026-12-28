@@ -31,8 +31,15 @@ custom text. **Preview resolved merge** remains disabled until every
 conflict has a choice. Publication requires a fresh host preview with no
 remaining conflict and a verified output descriptor distinct from all
 three inputs. Document heads use the catalog's document merge adapter.
-The private host supplies `graphDocumentMerge(resolve)` from
-`pkgs/id/web/src/collab-graph-fork.ts` as `trust.documentMerge`. Resolve
+For a private first divergence, the host calls
+`graphDocumentBranches(load, "private")` from
+`pkgs/id/web/src/collab-graph-fork.ts`. Pass its `documentRevision` and
+`documentMerge` to catalog trust. The synchronous loader resolves a
+fresh, authenticated native projection for the current actor. Register
+`read(actor).base` as the original and commit the two verified children.
+For an existing catalog with prior merged checkpoints, supply the exact
+stored object mapping to `graphDocumentMerge(resolve)` and a corresponding
+native checkpoint verifier for each update. Resolve
 the authenticated actor's exact three IDs against the registered note
 pins and `DocumentLog::verified_divergence`. Convert each verified frame
 to a Uint8Array. Recheck the mapping on each call. A document preview
@@ -54,6 +61,20 @@ for a fresh eligible nomination. The view shows the previous and current
 choices separately from the pin, with the rule, policy, weight version,
 winning binding and ledger ID in decision evidence. Selecting a new
 winner leaves the pin and recorded decisions intact.
+
+For an owner-authored private document merge, a host can offer
+**Prepare signed decision** on the catalog result. The host implements
+`prepareDocument(target, expected)` by calling
+`forks.documentDecision(target, expected, actor)` under its authenticated
+session. Persist the returned record privately and return just its ID
+after the write. The panel shows that ID to the owner. This step rechecks
+the actor, namespace, input proofs, exact step decisions and output. It
+never signs a note, changes a namespace binding or supplies a trusted
+verification key. The note owner must check the decision independently.
+For the local signed save and later replay use the
+[owner-device instructions](../../id/book/reference/cli-graph.md#confirm-an-explorer-decision-on-the-owner-device).
+Only send the signed record on stdin. Supply trusted authorizations and
+keys from the host, independently of the record.
 
 ## Trusted host callbacks
 

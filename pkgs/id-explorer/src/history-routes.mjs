@@ -28,7 +28,9 @@ function command(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return false;
   const fields = (...keys) => Object.keys(body).length === keys.length + 1 &&
     keys.every(k => Object.hasOwn(body, k));
-  if (["start", "exact"].includes(body.action)) return fields();
+  if (["start", "exact"].includes(body.action))
+    return fields() || (fields("generation") && typeof body.generation === "string" &&
+      /^[a-f0-9-]{36}$/.test(body.generation));
   if (typeof body.playId !== "string" || !Number.isSafeInteger(body.step) || body.step < 1) return false;
   if (["cancel", "end"].includes(body.action)) return fields("playId", "step");
   if (body.action === "input") return fields("playId", "step", "text") && typeof body.text === "string";
@@ -45,6 +47,19 @@ function select(index, source) {
   requireThat(Object.isFrozen(entry) && Object.isFrozen(entry.evidence) &&
     entry.evidence.schema === "id.score.history/v1", "invalid-release");
   return entry;
+}
+
+// Only advertise an installed, eligible entry to its signed-in owner.
+// Re-authorize on every actual use, including after any list refresh.
+export function historyAvailable(env, owner, source) {
+  const host = hosts.get(env.PRIVATE_HISTORY);
+  if (!host || host.issuer !== env.RUN_ISSUER || !source.historyGeneration ||
+      source.owner !== owner || source.totalBytes > limit || source.frameCount > 4096) return false;
+  try {
+    const entry = select(env.RUN_VALIDATOR_HISTORY, source);
+    const status = verdict(host, { owner, sourceId: source.runId, release: entry.evidence, read: null });
+    return status === "active" || status === "retracted" || status === "quarantined";
+  } catch { return false; }
 }
 
 // Look up a locally held observation by its original position. Do not
@@ -154,7 +169,7 @@ export async function ownerHistory(request, env, owner, sourceId, body, fetchSou
         hosts.get(env.PRIVATE_HISTORY) === host && env.RUN_ISSUER === host.issuer, "session-changed");
       const entry = select(env.RUN_VALIDATOR_HISTORY, source);
       seat.entry ??= entry;
-      seat.generation ??= source.generation;
+      seat.generation ??= body.generation ?? source.generation;
       requireThat(seat.entry === entry && seat.generation === source.generation &&
         source.totalBytes <= limit && source.frameCount <= 4096, "source-changed");
       const state = verdict(host, { owner, sourceId, release: entry.evidence, read: null });

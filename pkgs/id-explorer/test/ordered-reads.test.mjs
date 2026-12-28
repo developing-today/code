@@ -194,3 +194,39 @@ test("a direct peer can leave and rejoin without changing the held object or its
     assert.throws(() => orderedHttp({ id: "other", endpoint }));
   }
 });
+
+test("a memory hit never reopens disk or grants a later scope access", async () => {
+  let enabled = true, reads = 0;
+  const peer = endpoint("peer", "ok");
+  const cache = { get() { reads++; }, set() { throw Error("quota"); } };
+  const read = reader([peer], { cache, authorize: row => enabled || !row.object });
+  const first = await read(ref);
+  assert.equal(first.from, "peer");
+  first.value.data = "changed";
+  first.evidence.file.label = "other";
+  const before = reads;
+  const warm = await read(ref);
+  assert.equal(warm.from, "local");
+  assert.equal(warm.value.data, "shared drawing");
+  assert.equal(warm.evidence.file.label, "kept");
+  assert.equal(reads, before);
+  assert.equal(peer.calls(), 1);
+  enabled = false;
+  assert.equal((await read(ref)).status, "denied-by-classification");
+  assert.equal((await reader([], { cache })(ref)).status, "not-held");
+});
+
+test("an oversized extracted pack member stays available for streaming without a scalar fetch", async () => {
+  const { MAX_ANSWER } = await import("../player/graph-read.mjs");
+  const cache = new Map(), shared = orderedCache(cache, "profile-1", policy);
+  const content = new Uint8Array(MAX_ANSWER + 1);
+  const large = { ...file, size: content.length, hash: digest(content) };
+  const id = descriptor(large);
+  await shared.set(large.hash, content);
+  await shared.set(id, { file: large });
+  const peer = endpoint("home", "ok");
+  const read = reader([peer], { cache });
+  for (const key of [large.hash, id]) assert.deepEqual(await read({ ref: key }), { status: "result_too_large" });
+  assert.equal(peer.calls(), 0);
+  assert.deepEqual(await shared.get(large.hash), content);
+});

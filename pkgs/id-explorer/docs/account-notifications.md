@@ -42,8 +42,8 @@ Takedown intake records content, namespace, regular copyright and official
 DMCA form notifications in the filing transaction. Held reports enter
 screening. The same notification opens the case once approved. Existing
 account reviews use the user category. Retained DMCA receipts use the
-priority destination. The isolated fixture provides synthetic references
-only. The #32560 coexistence proposal remains under review. This integration
+priority destination. The isolated fixture uses synthetic delivery receipts.
+The #32560 coexistence proposal remains under review. This integration
 does not consume mail, send notifications outside the catalog or mount a
 public route. The shared admin interface is tracked in #32553.
 
@@ -71,13 +71,64 @@ route or production credentials are needed.
   activity, account review or retained delivery requires a host that
   independently checks current access to the referenced record.
 - A reviewer must explicitly reveal restricted contact, choose a decision
-  and supply a reason. Sending a private owner notice is a separate
-  signed action. No transport outside the local fixture is exercised.
+  and supply a reason. Operators can sign an immediate delivery or sign
+  one bounded delay backed by current evidence of ongoing fraud.
+  No transport outside the local fixture is exercised.
+
+## Private takedown notices
+
+A signed grant or suspension creates a due notice in the private operator
+outbox. Only an operator's signed **Send owner notice** action delivers
+it to the affected owner. The action deposits one account notification
+and records its receipt in the same transaction. Older signed sends can
+be indexed on an authenticated inbox read. Reading never sends a notice.
+
+Operators see a reminder for due notices on the shared inbox, even after
+the original report is marked read. A signed delay for ongoing fraud
+takes the notice out of the due queue. Expiry, loss of fraud evidence
+or supersession makes it due again. These state changes cannot replace
+the operator's signed send. There is no timer, mail or external push.
+
+Both ID and PM recheck the affected owner or group representative and the
+current case classification on each read. Opening the card resolves the
+exact decision again, even if it has moved off the first page. Screening,
+extensions, lift decisions and outcomes surface separately without exposing
+the report, evidence, private reasons or accuser to the owner. A counter or
+appeal keeps the current restriction until a signed ruling changes it.
 
 This covers the notifications and takedown slice of #32553. The harness
-uses synthetic account review and retained-delivery references. Real host
+uses signed account reports and synthetic delivery references. Real host
 mounts, production activity adapters, live mail and wider PM administration
 remain separate work.
+
+## Private account reports
+
+The authenticated ID or PM host supplies a list of permitted
+`{ id, label }` entries in `host.reportTargets`. The form displays the full
+selected account ID, clears the reason and optional evidence on target
+change, and uses the current account signer. Only the trusted catalog
+chooses which accounts and evidence the reporter may reference.
+
+- Bind `reportUser` and `reviewUser` to the corresponding methods on
+  `TakedownIntake`. Each receives a same-origin POST and one signed
+  command. Provide `reportableAccount(actor, target)` returning a verified
+  `{ id, proof, classification }` or no result. Also provide the normal
+  standing, evidence, key and classification checks.
+- A filing requires a current account in good standing, a different
+  active target, a reason and up to 32 distinct graph references. Its
+  immutable home receipt and private notice commit together. The inbox
+  shows only an opaque reference until the operator opens it.
+- Bind `accountReport` to `intake.accountReport(request, input.id)`.
+  A direct operator session needs private clearance and the current
+  `canReadReview(actor, id)` grant. The catalog verifies both signatures
+  before showing the reporter, target, statement and evidence.
+- An independent operator can sign a referral or dismissal with a
+  reason. A second decision cannot replace it. Reading a notice leaves
+  the report pending. Any change to sign-in, response access or profile
+  visibility requires its own separate administration decision.
+
+These reports have no automatic enforcement, public log entry or email
+delivery. Graph takedowns retain their four original scopes and procedures.
 
 ## Private Circles integration
 
@@ -110,3 +161,36 @@ Run `node --experimental-transform-types --test test/circle-activity.test.mjs te
 and the Chromium command above in Fleet. The integration uses isolated
 accounts and actual SQLite Circles operations. It adds no public
 binding, live delivery or mail transport.
+
+## Transaction delivery
+
+The optional private host sets `trust.transactions` to the registered
+`ledger`, its pinned `authority`, `walletFor(actor)`, a synchronous
+`canRead(actor, wallet, unit, tx_id)` check and optionally
+`facts(actor, unit, tx_id)` for settlement-time multi-stage and
+offline-party facts. Never infer presence from a missing signature.
+
+An authenticated `sync-transactions` with `owner` and `wallet` reads
+one page of the wallet's actual statement and verifies the authority
+signature on each result. It returns `more` for catch-up. Failed
+payments are eligible only for the authenticated submitter present
+in the ledger statement. A retried page produces no duplicates. The
+private index stores no amounts, raw failure reasons, counterparties,
+provider records, approval credentials, signatures or private terms.
+
+Pass `transactions: { wallet, enabled, mode }` on inbox, resolve and
+mark commands to include matching transaction notices. This selection
+can only filter items. On every read the catalog checks the original
+recipient, active root wallet, private clearance and current per-item
+access. A selection never gives access to another wallet's notices.
+
+To enable presentation in ID and PM, supply `host.transactions` with
+the authenticated wallet as `user` and an optional display label. The
+account signer enables [shared signed preferences](transaction-notifications.md).
+Without a signer, the harness keeps its local device controls. A custom
+preference store remains available for independent trusted hosts.
+The host's `open` receives only the authorized reference, transaction
+ID, unit and outcome alongside ordinary notice metadata. Recheck
+access on that destination independently. The host owns cancellation
+on logout or a wallet change. Delivery runs on inbox refresh. Nothing
+pushes externally, edits payments or removes unsigned receipts.
