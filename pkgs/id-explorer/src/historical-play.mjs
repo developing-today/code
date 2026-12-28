@@ -271,6 +271,8 @@ export function historicalPlayer({ archive, local, allow, adapter, current }) {
         // stay intact and verification consumes the original effect order.
         const bundle = run.exportBundle();
         for (const item of decisions) bundle.frames[item.seq - 1].payload.provenance = item;
+        bundle.summary.totalBytes = [bundle.header, ...bundle.frames].reduce((size, row) =>
+          size + encode(canonicalRunJson(row)).length, 0);
         const transcript = exportRunJson(bundle);
         const proof = await exact(transcript);
         check(proof.status === "exact", proof.reason);

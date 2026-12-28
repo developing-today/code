@@ -108,7 +108,8 @@ for (const source of ["compatible", "current"]) {
     assert.deepEqual(bundle.frames[2].payload.provenance, decision);
     assert.equal((await historicalPlayer(host).exact(transcript)).status, "exact");
     delete bundle.frames[2].payload.provenance;
-    assert.equal((await player.exact(exportRunJson(bundle))).reason, "missing-provenance");
+    assert.equal((await player.exact(exportRunJson({ header: bundle.header, frames: bundle.frames }))).reason,
+      "missing-provenance");
     assert.deepEqual(JSON.parse(text).frames[2].payload.event.value, { error: "unavailable" });
   });
 }
