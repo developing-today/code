@@ -25,8 +25,8 @@ fn every_declared_dimension_roundtrips_all_tokens_through_parse_assert_slot() ->
         }
         for tok in dim.tokens {
             let spec = format!("{} {tok}", dim.name);
-            let parsed = parse_assert_slot(&spec)
-                .map_err(|e| format!("failed to parse `{spec}`: {e:?}"))?;
+            let parsed =
+                parse_assert_slot(&spec).map_err(|e| format!("failed to parse `{spec}`: {e:?}"))?;
             if parsed.len() != 1 || parsed[0].dimension != dim.name || parsed[0].token != *tok {
                 return Err(format!("parsed assertion mismatch for `{spec}`"));
             }

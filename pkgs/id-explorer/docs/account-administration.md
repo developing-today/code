@@ -165,7 +165,9 @@ operator approval callback. The binding returns only a receipt ID,
 after verifying the stored decision, signer, role, scope, namespace era
 and current request. The operator signs just the transaction-specific
 visibility record. Both the decision and the transfer are checked again
-after signing. This proof is for private verification only. The public
+after signing. A changed authority signature invalidates the review even
+if the output body is unchanged. Publication during approval also ends
+the review. This proof is for private verification only. The public
 journal and lookup do not consume it.
 
 Each request contains exactly `kind` (`transfer`), `unit`, `operator`,
@@ -182,6 +184,9 @@ as the separate operator signature in the [recording format](../src/payments/rec
 No review changes a ledger output, creates a redacted lookup, enables
 the withheld format or alters the default visibility. The in-memory
 ledger test checks the same signed outputs before and after a review.
+The isolated browser test uses two registered-currency transfers, signs
+opposite decisions in PM and ID, and verifies both public graph recordings
+against the operator namespace after checkpoint publication.
 
 ## Operator notice outbox
 

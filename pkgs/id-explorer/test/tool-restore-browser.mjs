@@ -95,20 +95,43 @@ async function exercise() {
   if (published) await page.context().routeWebSocket("**/*", socket => socket.close());
   page.setDefaultTimeout(15000);
   const errors = [];
+  // Keep the published test anonymous and local. Chromium reports a console
+  // error for each fetch intentionally taken offline by the route below.
+  // Match that exact diagnostic against an actual, earlier intervention.
+  const offline = new Set(["GET /try/player/profile", "GET /try/runs",
+    "POST /try/store/save-session", "POST /try/player/progress"]);
+  const blocked = new Map();
+  let isolated = 0;
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
-    if (message.type() === "error") errors.push("console · " + message.text());
+    if (message.type() !== "error") return;
+    const url = message.location().url;
+    if (published && message.text() === "Failed to load resource: net::ERR_INTERNET_DISCONNECTED" &&
+        blocked.get(url) > 0) {
+      blocked.set(url, blocked.get(url) - 1);
+      return;
+    }
+    errors.push("console · " + message.text());
   });
   await page.context().route("**/*", async route => {
     const url = new URL(route.request().url());
     try {
       if (published) {
-        const path = url.pathname;
+        const path = url.pathname, request = route.request();
+        if (url.origin === origin && request.resourceType() === "fetch" &&
+            offline.has(request.method() + " " + path)) {
+          blocked.set(url.href, (blocked.get(url.href) ?? 0) + 1);
+          isolated++;
+          return route.abort("internetdisconnected");
+        }
         // Fail closed on anything but the selected page and static assets.
         if (url.origin !== origin || route.request().method() !== "GET" ||
             !(path === "/try/player/" || (path.startsWith("/try/") &&
               /[.](?:mjs|js|css|json|svg|webmanifest|webp|jpg|png|woff2|ico|ftl|wasm)$/.test(path))) ||
-            (path.endsWith(".wasm") && !pins.has(path))) return route.abort();
+            (path.endsWith(".wasm") && !pins.has(path))) {
+          errors.push("Unexpected request · " + request.method() + " " + path);
+          return route.abort();
+        }
         const response = await route.fetch({ maxRedirects: 0, timeout: 20000 });
         assert.equal(response.status(), 200, path);
         if (pins.has(path)) {
@@ -275,11 +298,15 @@ async function exercise() {
     assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
     assert.deepEqual((await records()).lines, resistorResult);
     if (published) {
+      // Let the final platform notices and request diagnostics settle
+      // before checking errors or disposing the browser request context.
+      await page.waitForLoadState("networkidle");
       assert.deepEqual(seen, new Set(pins.keys()));
       await checkedRevision();
     }
     assert.deepEqual(errors, []);
-    if (published) console.log("Verified player, forms and all three published modules on", published);
+    if (published) console.log("Verified player, forms and all three published modules on", published,
+      "with local-only requests blocked", isolated);
     console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code/ohms-led-divider · inputs, modes, results, reset and invalid input");
   } finally {
     await page.close();

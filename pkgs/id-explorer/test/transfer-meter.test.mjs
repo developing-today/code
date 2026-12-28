@@ -407,3 +407,71 @@ test("oracle: a real loopback client measures a framed batch through SQLite with
   assert.doesNotMatch(JSON.stringify([sent, report]), /private-|127\.0\.0\.1|raw-blake3/);
   assert.equal(await call("read", {}, { ...mode, permissions: [] }), "refused");
 });
+
+// Independent oracle: construct a signed release with known byte prefixes,
+// then sum the encoder's signed lengths per class. All labels lie.
+test("SQLite separates verified Wasm and media by actual codec on reusable and custom paths", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const identity = { actor: "fixture", role: "server" };
+  const signer = { ...identity, issued: 1, key: keys.privateKey };
+  const trust = { ...identity, key: keys.publicKey };
+  const authorize = () => "public", policy = resolveTransferPolicy();
+  const known = new Map(), rows = [];
+  function add(type, bytes, compressed = false, format = "bytes") {
+    const file = { kind: "file", format, label: "private-note-" + rows.length + ".wasm",
+      sources: [], size: bytes.length, hash: digest(bytes) };
+    const object = descriptor(file);
+    known.set(object, type);
+    rows.push({ object, file, bytes, compressed, ratio: 1 });
+  }
+  const prefix = text => Uint8Array.from(text, c => c.charCodeAt(0));
+  const wasm = prefix("\0asm\x01\0\0\0");
+  assert.ok(WebAssembly.validate(wasm));
+  add("wasm", wasm);
+  add("wasm", wasm);
+  add("wasm", wasm, true);
+  add("other", wasm.slice(0, -1));
+  add("other", prefix("\0asm\x02\0\0\0"));
+  add("other", prefix("RIFF"));
+  add("other", prefix("not a binary header"));
+  add("image", prefix("\x89PNG\r\n\x1a\n"), true);
+  add("image", prefix("RIFF....WEBP"), true);
+  add("video", prefix("RIFF....AVI "));
+  add("audio", prefix("RIFF....WAVE"));
+  add("text", prefix("RIFF....AVI "), false, "text");
+  add("json", prefix("{}"), false, "json");
+  const call = await fixture(t);
+  const mode = { durable: true, now: null, retentionMs: 60_000 };
+  const meter = { observe: sample => call("write", sample, mode) };
+  const incoming = { policy, expectedVersion: policy.version, authorize, items: rows, meter,
+    inputs: { parallel: 4, overheadMs: 1, load: 0.2, bandwidth: 30000, latencyMs: 20,
+      assemblyMs: 100, bundleRatio: 0.5 } };
+  for (const [index, target] of ["native", "web"].entries()) {
+    const reusable = index === 0;
+    const signed = await assembleBundle({ items: rows, authorize, signer, target });
+    const store = new Map();
+    const result = await deliverTransfer({ ...incoming, store, bundle: { signer, trust, target, scope: "private-session" },
+      source: ({ object }) => rows.find(row => row.object === object).bytes,
+      candidate: reusable ? { ...signed, trust, edgeHot: false } : undefined });
+    assert.ok(result.observed);
+    assert.equal(result.decision.strategy, reusable ? "reusable" : "custom");
+    for (const { file, bytes } of rows) assert.deepEqual(store.get(file.hash), bytes);
+    const groups = new Map();
+    for (const { object, codec, length } of signed.manifest.items) {
+      const type = known.get(object), id = type + "-" + codec;
+      const stat = groups.get(id) ?? { type, codec, original: 0, packed: 0 };
+      stat.original += rows.find(row => row.object === object).bytes.length;
+      stat.packed += length;
+      groups.set(id, stat);
+    }
+    const page = await call("read", { after: index }, { ...mode, permissions: ["aggregate"] });
+    assert.equal(page.n, 1);
+    assert.equal(page.decisions, undefined);
+    assert.doesNotMatch(JSON.stringify(page), /private-|raw-blake3|fixture|signature|\.wasm|RIFF/);
+    assert.deepEqual(page.series.compression,
+      [...groups.values()].map(row => ({ ...row, ratio: row.packed / row.original })));
+    assert.equal(new Set(page.series.compression.map(row => row.type)).size, 7);
+    t.diagnostic(JSON.stringify({ strategy: result.decision.strategy, classes: 7,
+      groups: page.series.compression.length, wasm: page.series.compression.filter(row => row.type === "wasm") }));
+  }
+});

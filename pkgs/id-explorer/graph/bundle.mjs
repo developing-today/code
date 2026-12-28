@@ -219,6 +219,48 @@ async function install(ctx, store, { row, bytes, tree }) {
   await put(row.object, { file: structuredClone(row.file) });
 }
 
+// Telemetry only. A bounded signature groups decoded binary members.
+// This is never a parser, admission check, MIME override or execution hint.
+// Do not inspect a filename, path, caller label or arbitrary payload text.
+function contentClass(format, bytes) {
+  if (format !== "bytes") return format === "text" || format === "json" ? format : "other";
+  const matches = (offset, signature) => {
+    if (offset + signature.length > bytes.length) return false;
+    for (let i = 0; i < signature.length; i++)
+      if (bytes[offset + i] !== signature.charCodeAt(i)) return false;
+    return true;
+  };
+  if (matches(0, "\0asm\x01\0\0\0")) return "wasm";
+  if (matches(0, "\x89PNG\r\n\x1a\n") || matches(0, "\xff\xd8\xff") ||
+      matches(0, "GIF87a") || matches(0, "GIF89a")) return "image";
+  if (matches(0, "RIFF")) {
+    if (matches(8, "WEBP")) return "image";
+    if (matches(8, "WAVE")) return "audio";
+    if (matches(8, "AVI ")) return "video";
+  }
+  if (matches(0, "fLaC")) return "audio";
+  if (matches(4, "ftyp")) {
+    if (matches(8, "M4A ")) return "audio";
+    if (matches(8, "M4V ")) return "video";
+    if (matches(8, "avif")) return "image";
+  }
+  return "other";
+}
+
+function compressionStats(staged, manifest) {
+  const stats = new Map();
+  for (const [i, { row, bytes }] of staged.entries()) {
+    const { codec, length } = manifest.items[i];
+    const type = contentClass(row.file.format, bytes);
+    const key = type + "-" + codec;
+    if (!stats.has(key)) stats.set(key, { type, codec, original: 0, packed: 0 });
+    const entry = stats.get(key);
+    entry.original += bytes.length;
+    entry.packed += length;
+  }
+  return [...stats.values()];
+}
+
 /** Verify and extract everything before any installed descriptor becomes
  * available. The host owns the account-scoped store and its read policy. */
 export async function extractBundle(options) {
@@ -237,9 +279,12 @@ export async function extractBundle(options) {
   }
   await trustRecord(trust, record);
   await preflight(ctx, rows);
+  // Measure before the destination takes ownership of the decoded buffers.
+  const stats = options.measureCompression === true ? compressionStats(staged, manifest) : undefined;
   for (const entry of staged) await install(ctx, store, entry);
   ctx.signal?.throwIfAborted();
-  return { hash: record.hash, manifest, objects: rows.map(row => row.object) };
+  return { hash: record.hash, manifest, objects: rows.map(row => row.object),
+    ...(stats && { compression: stats }) };
 }
 
 // Apply the same verification and CDC reconstruction to host-supplied

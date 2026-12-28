@@ -76,7 +76,10 @@ fn witness_terms_validate_enforces_role_separation_and_window_bounds() {
     // Fallback or receipt issuer cannot be a seated player.
     let mut fallback_player = valid.clone();
     fallback_player.fallback = Some(a);
-    assert_eq!(fallback_player.validate(&ag), Err(TermsError::PartyIsPlayer));
+    assert_eq!(
+        fallback_player.validate(&ag),
+        Err(TermsError::PartyIsPlayer)
+    );
 
     let mut issuer_player = valid.clone();
     issuer_player.receipt_issuer = Some(b);

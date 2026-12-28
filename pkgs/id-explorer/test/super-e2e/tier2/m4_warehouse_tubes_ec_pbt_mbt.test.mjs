@@ -151,6 +151,7 @@ async function getPool() {
         ["goJiggle", 160, 73],
         ["bigScale", 0, 0],
         ["pbt8Ui", 0, 0],
+        ["pbt8Map", 114, 105],
       ];
       const auths = await Promise.all(specs.map(() => signInLaunchpad(target)));
       const clients = await Promise.all(
@@ -1028,18 +1029,18 @@ defineSuperCase(
     title: "Seeded PBT over Playwright Map UI verifies X. Y. trailing-dot format and O(1) DOM bound",
   },
   async (ctx) => {
-    const { pbt8Ui } = await getPool();
-    const pre = await connectClient({ cookie: pbt8Ui.cookie, name: "m4-wh-pbt8" });
-    await sendFreight(pre, { point: { x: 0, y: 0 } }, 1);
-    await closeClient(pre);
-
-    const { context, page } = await openBrowserAt(pbt8Ui);
+    // Start at the map terminal, not the similarly named tube entrance.
+    const { pbt8Map } = await getPool();
+    const { context, page } = await openBrowserAt(pbt8Map);
     const rng = createSeededRng(20261221);
     try {
       await page.keyboard.press("x");
       await page.locator(".freight").waitFor({ state: "visible", timeout: 8000 });
       const titleText = ((await page.locator("#title").textContent()) || "").trim();
-      ctx.assert.match(titleText, /^FREIGHT\s+\/\s+\d+\.\s+\d+\.$/);
+      ctx.assert.equal(titleText, "MAP  /  0,0");
+      const map = page.locator(".freight");
+      ctx.assert.equal(await map.getByRole("searchbox", { name: "Find" }).isVisible(), true);
+      ctx.assert.equal(await map.getByLabel("Cabinet and visitor positions").isVisible(), true);
       const nodeCount = await page.evaluate(() => document.querySelectorAll(".freight *").length);
       ctx.assert.equal(nodeCount > 5 && nodeCount <= 500, true);
 
@@ -1053,6 +1054,8 @@ defineSuperCase(
         await page.locator('.freight button[aria-label="Bookmark"]').click();
         lastIrisLabel = ((await page.locator(".freight [role=status]").textContent()) || "").trim();
         ctx.assert.equal(lastIrisLabel, `${bx}. ${by}.`);
+        const currentNodes = await page.evaluate(() => document.querySelectorAll(".freight *").length);
+        ctx.assert.equal(currentNodes > 5 && currentNodes <= 500, true);
       }
       ctx.assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: lastIrisLabel, viewportEntities: nodeCount });
     } finally {

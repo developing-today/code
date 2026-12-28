@@ -4,9 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use id_worlds::host_drill::{
-    DeletionTombstone, DrillOutcome, DrillRecord, DrillRecordKind,
-};
+use id_worlds::host_drill::{DeletionTombstone, DrillOutcome, DrillRecord, DrillRecordKind};
 use id_worlds::host_drill_schedule::{DrillCadence, DueReason, plan_drills};
 use id_worlds::host_snapshots::{
     MIN_SNAPSHOT_INTERVAL_SECS, SNAPSHOT_DIR_NAME, SNAPSHOT_TICK_SECS, SnapshotPolicy, SnapshotRun,

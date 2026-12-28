@@ -72,13 +72,19 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ant-colony-sim/stdio/build.sh
 node pkgs/id/apps/ant-colony-sim/test-web.mjs
 ```
 
+The standalone build scripts emit `program/ant-colony-sim.wasm` and
+`web/ant-colony-sim-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
+`wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`;
+`web/build.sh` also checks `wasm_size_budget`), plus the native
+`stdio/ant-colony-sim-stdio` binary (`--target=x64musl`).
+
 ## Host ABI & Platform Contracts
 
 `ant-colony-sim` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = false`, `[interfaces.web] mode = "adapter"`, `route = "/ant-colony-sim"`, `wasm_bundle = "web/ant-colony-sim-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution.
-- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/ant-colony-sim`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio_status(Game.program, "ant-colony-sim", summary, status)` via `id-midway-kit`): Bridges the shared `Game.program` contract to stdio inspection and CLI play.
+- **`roc-world`** (`program/main.roc` -> `Game.program` at `game/Game.roc:62`): Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1; bundle `program/ant-colony-sim.wasm`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) targeting the Web Wasm ABI v1 (`web_*`, v1; bundle `web/ant-colony-sim-web.wasm`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) for browser adapter delivery at `/ant-colony-sim`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio_status(Game.program, "ant-colony-sim", summary, status)` via `id-midway-kit`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 
 ### Capabilities & Wants Contract
 

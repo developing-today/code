@@ -83,6 +83,21 @@ export class ExchangeDecision {
     return { record, admitted: row.admitted };
   }
 
+  // Recovery reads the pinned units of a previously admitted currency
+  // listing. No fresh quote, mutable name, or caller-selected destination
+  // can choose a ledger during reconciliation.
+  async listedUnits(id) {
+    check(graph(id));
+    const entry = this.#read(id);
+    check(entry && graph(entry.record.listing) && graph(entry.record.offer));
+    const { record } = entry;
+    const { issuerSignature, buyerSignature } =
+      JSON.parse(this.#sql("SELECT data FROM exchange_orders WHERE id=?", id)[0].data);
+    check(await verifies(record.issuer, issuerSignature, "currency-exchange", record) &&
+      await verifies(record.buyer, buyerSignature, "currency-exchange", record));
+    return Object.freeze({ take: record.take.unit, give: record.give.unit });
+  }
+
   decision(id) {
     check(graph(id));
     const row = this.#sql("SELECT * FROM exchange_decisions WHERE id=?", id)[0];

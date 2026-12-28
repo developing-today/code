@@ -340,15 +340,23 @@ fn refusal_codes_conversions_builder_and_debug_redaction() -> Result<(), String>
         .with_dedupe_limit(3);
 
     if gate.max_hops() != DEFAULT_MAX_HOPS {
-        return Err(format!("expected default max_hops, got {}", gate.max_hops()));
+        return Err(format!(
+            "expected default max_hops, got {}",
+            gate.max_hops()
+        ));
     }
     if gate.dedupe_capacity() != 3 {
-        return Err(format!("expected dedupe_capacity 3, got {}", gate.dedupe_capacity()));
+        return Err(format!(
+            "expected dedupe_capacity 3, got {}",
+            gate.dedupe_capacity()
+        ));
     }
 
     let debug_str = format!("{gate:?}");
     if !debug_str.contains("<redacted>") {
-        return Err(format!("Debug output must redact relay_secret: {debug_str}"));
+        return Err(format!(
+            "Debug output must redact relay_secret: {debug_str}"
+        ));
     }
 
     let from_loop: GateRefusal = RelayRefusal::AlreadyInChain.into();
@@ -361,7 +369,10 @@ fn refusal_codes_conversions_builder_and_debug_redaction() -> Result<(), String>
     }
 
     let cases = [
-        (GateRefusal::InvalidEnvelope("e".to_owned()), "invalid_envelope"),
+        (
+            GateRefusal::InvalidEnvelope("e".to_owned()),
+            "invalid_envelope",
+        ),
         (GateRefusal::InvalidChain("c".to_owned()), "invalid_chain"),
         (
             GateRefusal::NotAuthorized {

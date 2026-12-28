@@ -33,7 +33,8 @@ fn arb_nfc_text() -> impl Strategy<Value = String> {
 
 fn arb_content() -> impl Strategy<Value = ChainedContent> {
     prop_oneof![
-        prop::collection::vec(any::<u8>(), 0..=256).prop_map(|bytes| ChainedContent::Inline { bytes }),
+        prop::collection::vec(any::<u8>(), 0..=256)
+            .prop_map(|bytes| ChainedContent::Inline { bytes }),
         (any::<[u8; 32]>(), any::<u64>()).prop_map(|(hash_bytes, size)| ChainedContent::Blob {
             hash: to_hex(&hash_bytes),
             size,

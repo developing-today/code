@@ -13,7 +13,9 @@ use id_store::collab_graph::{Descriptor, DocumentLog};
 
 use super::{GraphStore, Objects};
 
+mod history;
 pub(super) mod merge;
+pub use history::history;
 
 /// The graph collection holds descriptors and signed names. The private
 /// document log stores the checked snapshots and signed author batches.

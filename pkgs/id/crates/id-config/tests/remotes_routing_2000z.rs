@@ -14,8 +14,14 @@ fn fanout_remote_timeout_fallback_and_deadline_clamping() {
     assert!(explicit.can_relay());
     assert!(explicit.has_explicit_timeout());
     assert!(explicit.has_explicit_scope());
-    assert_eq!(explicit.effective_timeout_ms(Some(2_000), 1_000, 10_000), 4_000);
-    assert_eq!(explicit.effective_timeout_ms(Some(2_000), 1_000, 2_500), 2_500);
+    assert_eq!(
+        explicit.effective_timeout_ms(Some(2_000), 1_000, 10_000),
+        4_000
+    );
+    assert_eq!(
+        explicit.effective_timeout_ms(Some(2_000), 1_000, 2_500),
+        2_500
+    );
     assert_eq!(explicit.scope_or(Some("fallback")), Some("tenant:alpha"));
 
     let inherited = FanoutRemote {
@@ -28,7 +34,10 @@ fn fanout_remote_timeout_fallback_and_deadline_clamping() {
     assert!(!inherited.can_relay());
     assert!(!inherited.has_explicit_timeout());
     assert!(!inherited.has_explicit_scope());
-    assert_eq!(inherited.effective_timeout_ms(Some(3_000), 5_000, 10_000), 3_000);
+    assert_eq!(
+        inherited.effective_timeout_ms(Some(3_000), 5_000, 10_000),
+        3_000
+    );
     assert_eq!(inherited.effective_timeout_ms(None, 5_000, 10_000), 5_000);
     assert_eq!(inherited.effective_timeout_ms(None, 5_000, 1_500), 1_500);
     assert_eq!(inherited.scope_or(Some("peer-scope")), Some("peer-scope"));
@@ -182,7 +191,10 @@ fn config_document_enforces_relay_grant_timeout_bounds_and_priority_ordering() {
             ]
         }
     }"#;
-    let resolved = ConfigDocument::parse(valid).expect("parses").resolve().expect("resolves");
+    let resolved = ConfigDocument::parse(valid)
+        .expect("parses")
+        .resolve()
+        .expect("resolves");
     let order: Vec<&str> = resolved
         .fanout
         .remotes

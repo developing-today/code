@@ -43,6 +43,6 @@ Declared in `app.toml` (`id = "cloud-cobbler"`, `name = "Cloud Cobbler"`, `versi
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
+- **Wants & Capabilities ([`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol))**:
   [`game/Game.roc`](game/Game.roc) (lines 629–630) implements `wants = |_model| "{}"`,
   matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).

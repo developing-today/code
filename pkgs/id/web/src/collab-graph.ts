@@ -138,8 +138,9 @@ function settings(mode: GraphMode, options: GraphOptions, host: GraphHost, encry
   );
   // The private group default requires the #32510 encrypted body adapter.
   requireGraph(
-    encrypted ? owner.kind === "group" && classification === "private" :
-      owner.kind !== "group" || !["private", "sensitive"].includes(classification),
+    encrypted
+      ? owner.kind === "group" && classification === "private"
+      : owner.kind !== "group" || !["private", "sensitive"].includes(classification),
     "encrypted group required",
   );
   requireGraph(["raw", "rich", "plain", "markdown"].includes(mode), "mode");
@@ -248,12 +249,7 @@ export async function createGraphDocument(editor: EditorInstance, options: Graph
 
 // The trusted session admission supplies the opening head and version.
 // A checkpoint in that session resumes after its inclusive through pointer.
-export async function openGraphEditor(
-  editor: EditorInstance,
-  saved: SavedDocument,
-  opening: Opening,
-  host: GraphHost,
-) {
+export async function openGraphEditor(editor: EditorInstance, saved: SavedDocument, opening: Opening, host: GraphHost) {
   return openEditor(editor, saved, opening, host, false);
 }
 
@@ -466,7 +462,8 @@ async function openEditor(
 // join runs SignedGroup.join_access, send signs and retains ciphertext,
 // and receive returns only the result of SignedGroup.receive. The native
 // component must abort the signal on sign-out or loss of access.
-export interface PrivateGroupReplica extends Pick<GraphHost, "author" | "build" | "digest" | "descriptor" | "verifySnapshot"> {
+export interface PrivateGroupReplica
+  extends Pick<GraphHost, "author" | "build" | "digest" | "descriptor" | "verifySnapshot"> {
   signal: AbortSignal;
   join(): Promise<{ doc: string; session: string; host: string; head: string; roster: string; writable: boolean }>;
   initial(): Promise<{ saved: SavedDocument; pm: unknown }>;
@@ -488,7 +485,11 @@ export async function openPrivateGroupEditor(
   const container = parent.ownerDocument.createElement("div");
   status.setAttribute("role", "status");
   region.append(status, container);
-  let active = true, writable = false, busy = false, roster = "", head = pin.initialHead;
+  let active = true,
+    writable = false,
+    busy = false,
+    roster = "",
+    head = pin.initialHead;
   let editor: EditorInstance | undefined;
   let accepted: { batch: Batch; frame: Uint8Array } | undefined;
   function stop() {
@@ -507,9 +508,16 @@ export async function openPrivateGroupEditor(
   }
   async function refresh() {
     const target = await replica.join();
-    requireGraph(current() && target.doc === pin.doc && target.host === pin.host &&
-      target.session === pin.session && target.head === head && graph(target.roster) &&
-      typeof target.writable === "boolean", "group admission");
+    requireGraph(
+      current() &&
+        target.doc === pin.doc &&
+        target.host === pin.host &&
+        target.session === pin.session &&
+        target.head === head &&
+        graph(target.roster) &&
+        typeof target.writable === "boolean",
+      "group admission",
+    );
     if (editor && !target.writable && getEditorState(editor.view).steps) unavailable();
     roster = target.roster;
     writable = target.writable;
@@ -539,10 +547,13 @@ export async function openPrivateGroupEditor(
   signal.addEventListener("abort", stop, { once: true });
   parent.ownerDocument.defaultView?.addEventListener("pagehide", stop, { once: true });
   const host: GraphHost = {
-    get enabled() { return current(); },
-    author, build,
-    digest: bytes => replica.digest(bytes),
-    descriptor: file => replica.descriptor(file),
+    get enabled() {
+      return current();
+    },
+    author,
+    build,
+    digest: (bytes) => replica.digest(bytes),
+    descriptor: (file) => replica.descriptor(file),
     verifySnapshot: (saved, bytes) => replica.verifySnapshot(saved, bytes),
     create: unavailable,
     checkpoint: unavailable,
@@ -553,15 +564,26 @@ export async function openPrivateGroupEditor(
       return { author, operation: batch.operation, submit: async () => batch };
     },
     async verify(batch, frame) {
-      return current() && batch.authority === roster && !!accepted &&
-        JSON.stringify(accepted.batch) === JSON.stringify(batch) && sameFrame(accepted.frame, frame);
+      return (
+        current() &&
+        batch.authority === roster &&
+        !!accepted &&
+        JSON.stringify(accepted.batch) === JSON.stringify(batch) &&
+        sameFrame(accepted.frame, frame)
+      );
     },
   };
   return guarded(async () => {
     await refresh();
     const { saved, pm } = structuredClone(await replica.initial());
-    requireGraph(current() && saved.snapshot.doc === pin.doc && saved.snapshot.through === null &&
-      saved.descriptor.owner.kind === "group" && saved.descriptor.classification === "private", "group opening");
+    requireGraph(
+      current() &&
+        saved.snapshot.doc === pin.doc &&
+        saved.snapshot.through === null &&
+        saved.descriptor.owner.kind === "group" &&
+        saved.descriptor.classification === "private",
+      "group opening",
+    );
     editor = initEditor(container, pm, pin.initialVersion, saved.descriptor.mode, undefined, undefined, "graph");
     const live = await openEditor(editor, saved, pin, host, true);
     await refresh();
@@ -569,20 +591,22 @@ export async function openPrivateGroupEditor(
     return {
       stop,
       refresh: () => guarded(refresh),
-      flush: () => guarded(async () => {
-        if (!writable) return null;
-        const through = await live.flush();
-        if (through) head = through.operation;
-        return through;
-      }),
-      receive: () => guarded(async () => {
-        const reply = structuredClone(await replica.receive());
-        accepted = reply;
-        const through = await live.observe(reply.batch, reply.frame);
-        requireGraph(through, "missing delivery");
-        head = through.operation;
-        return through;
-      }),
+      flush: () =>
+        guarded(async () => {
+          if (!writable) return null;
+          const through = await live.flush();
+          if (through) head = through.operation;
+          return through;
+        }),
+      receive: () =>
+        guarded(async () => {
+          const reply = structuredClone(await replica.receive());
+          accepted = reply;
+          const through = await live.observe(reply.batch, reply.frame);
+          requireGraph(through, "missing delivery");
+          head = through.operation;
+          return through;
+        }),
     };
   });
 }

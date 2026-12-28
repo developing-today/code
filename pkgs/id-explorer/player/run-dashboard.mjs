@@ -60,7 +60,7 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
   const states = variants.some(v => v.unknown) ? Object.keys(caches) : ["cold", "warm"];
   const rows = variants.map(({ variantHash, ...reports }, index) => {
     if (!hash(variantHash)) throw Error("invalid variant");
-    const row = { variantHash, views: {}, label: "V" + (index + 1) };
+    const row = { variantHash, views: {}, tuning: {}, label: "V" + (index + 1) };
     for (const cache of states) {
       if (!reports[cache]) continue;
       function read(handle) {
@@ -73,6 +73,7 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
       }
       row[cache] = read(reports[cache]);
       if (reports.views?.[cache]) row.views[cache] = read(reports.views[cache]);
+      if (reports.tuning?.[cache]) row.tuning[cache] = read(reports.tuning[cache]);
     }
     return row;
   });
@@ -221,6 +222,37 @@ export function showRunDashboard(region, options) {
     }
     draw();
   }
+  function transferOverview(window) {
+    const { since, through, lifetimeLoss, rates, compression } = window;
+    add(detail, "h3", "Graph transfers");
+    add(detail, "p", "All passes after " + new Date(since).toISOString() +
+      " through " + new Date(through).toISOString() + ". Transfer measurements can overlap run counters.",
+      "run-note");
+    add(detail, "p", "Meter lifetime losses · Dropped observations " + number(lifetimeLoss.dropped) +
+      " · Overwritten observations " + number(lifetimeLoss.overwritten),
+      lifetimeLoss.dropped || lifetimeLoss.overwritten ? "run-warning" : "run-note");
+    distribution(detail, "Transfer measurements", {
+      load: "Server load fraction", assemblyMs: "Assembly (ms)", assembledBytes: "Assembly input (bytes)",
+      latencyMs: "Client latency (ms)", bandwidth: "Body read rate (bytes/ms)", diffBytes: "Changed chunks (bytes)",
+    }, window);
+    const insert = table(detail, "Transfer ratios", ["Measure", "Samples", "Numerator", "Denominator", "Ratio"]);
+    function rate(label, value) {
+      const text = n => value.overflow ? "Overflow" : value.n ? number(n) : "Missing";
+      insert(label, [number(value.n), text(value.numerator), text(value.denominator), text(value.ratio)]);
+    }
+    rate("Edge hits / lookups", rates.edge);
+    rate("Unused / reusable bytes", rates.waste);
+    rate("False hits / absent probes", rates.bloom);
+    rate("Changed / whole bytes", rates.diff);
+    if (compression.length) {
+      add(detail, "p", "Compression shows packed bytes divided by original bytes for verified members.", "run-note");
+      for (const group of compression) {
+        if (!["text", "json", "wasm", "image", "video", "audio", "other"].includes(group.type) ||
+            !["raw", "brotli", "zstd"].includes(group.codec)) throw Error("unknown compression group");
+        rate(group.type + " · " + group.codec, group);
+      }
+    }
+  }
   function details() {
     detail.replaceChildren();
     const row = state.rows[variant.selectedIndex], window = row[cache.value];
@@ -258,6 +290,7 @@ export function showRunDashboard(region, options) {
     distribution(detail, "Transfers", transfers, report, true);
     distribution(detail, "Worker counters", resources, report);
     if (pass.value === "all" && row.views[cache.value]) linkedStages(row.views[cache.value]);
+    if (pass.value === "all" && row.tuning[cache.value]) transferOverview(row.tuning[cache.value]);
   }
   function render(refresh) {
     if (mounted.get(region) !== clear) return;
@@ -267,8 +300,8 @@ export function showRunDashboard(region, options) {
         // Pin the approved list on first render. A changed authorization
         // context requires a new mount, never a refresh of the old view.
         scope ??= { signal, appId, buildSha256, source, windowMs,
-          variants: options.variants.map(({ variantHash, cold, warm, unknown, views }) =>
-            ({ variantHash, cold, warm, unknown, views: { ...views } })) };
+          variants: options.variants.map(({ variantHash, cold, warm, unknown, views, tuning }) =>
+            ({ variantHash, cold, warm, unknown, views: { ...views }, tuning: { ...tuning } })) };
         const next = snapshot(scope);
         if (signal.aborted || mounted.get(region) !== clear) return;
         state = next;

@@ -11,6 +11,8 @@ import { buildOfflineShell,publicOfflineRoots } from "../offline-shell-build.mjs
 import { PublisherAccounts } from "../src/identity.mjs";
 import { privateOfflineService } from "../src/offline-private-service.mjs";
 import { fixture } from "./offline-install-fixture.mjs";
+import { intakeFor } from "./takedown-accounts.mjs";
+import { hash } from "./closure-fixture.mjs";
 import { key,owner,hex,encode } from "./release-fixture.mjs";
 import { owned } from "./owned-checklist-fixture.mjs";
 
@@ -40,7 +42,7 @@ async function setup(t,bytes) {
     policy:{ eligible:()=>f.status.eligible,access:()=>state.access },
     pack:async (_,id,signal,transfer)=>{
       if (transfer) await state.wait?.();
-      const pack = f.pack(id);
+      const pack = f.serverPack(id);
       return state.blocked===id ? { ...pack,authorize:()=>false } : pack;
     },
   });
@@ -48,7 +50,8 @@ async function setup(t,bytes) {
 }
 
 test("signed session required for plans and every pack, including after an async account change",async t=>{
-  const { accounts,record,service,state,boot,source,hide,roots } = await setup(t);
+  const f = await setup(t);
+  const { accounts,record,service,state,boot,source,hide,roots } = f;
   const base = "https://private.test";
   const request = (path,body,cookie="",origin=base)=>new Request(base+path,{ method:"POST",
     headers:{ "content-type":"application/json",origin,cookie },body:JSON.stringify(body) });
@@ -87,6 +90,43 @@ test("signed session required for plans and every pack, including after an async
   const pack = { ...check,id:boot.id,members:boot.plan.rows.map(row=>row.object) };
   assert.equal((await query("pack",{ ...pack,members:[source.id] },cookie)).status,400);
   assert.equal((await query("pack",pack,cookie)).status,200);
+  const report = await intakeFor(f);
+  const unrelated = await report(source.id);
+  await unrelated.suspend();
+  assert.equal((await query("status",check,cookie)).status,204,"source was never in the boot set");
+  const subset = { ...pack,members:[pack.members[0]] };
+  const wire = await query("pack",subset,cookie);
+  assert.equal(wire.status,200);
+  const subsetHash = wire.headers.get("x-id-bundle-hash");
+  assert.notEqual(subsetHash,boot.plan.hash);
+  const partial = await report(subsetHash);
+  await partial.suspend();
+  assert.equal((await query("pack",subset,cookie)).status,410);
+  assert.equal((await query("pack",pack,cookie)).status,200);
+  await partial.clear();
+  const subjects = [
+    [record.query.pin.binding,"binding"],[hash(record.query.name),"name"],
+    [record.query.namespace,"namespace-resolution"],[boot.manifest.file.hash],
+    [record.id],[boot.bundle.object],[boot.plan.hash],[f.wasm.file.hash],[f.extra.id],[f.late.id],
+  ];
+  for (const [id,scope] of subjects) {
+    const rule = await report(id,scope);
+    assert.equal((await query("status",check,cookie)).status,204);
+    await rule.suspend();
+    for (const [op,input] of [["catalog",{}],["status",check],["pack",pack]]) {
+      const denied = await query(op,input,cookie);
+      assert.equal(denied.status,410);
+      assert.equal(await denied.text(),"");
+    }
+    await rule.clear();
+    assert.equal((await query("status",check,cookie)).status,204);
+  }
+  const late = await report(f.late.file.hash);
+  state.wait = ()=>late.suspend();
+  assert.equal((await query("pack",pack,cookie)).status,410);
+  state.wait = null;
+  await late.clear();
+  assert.equal((await query("pack",pack,cookie)).status,200);
   const initial = state.access;
   state.access = null;
   assert.equal((await query("status",check,cookie)).status,410);
@@ -115,7 +155,7 @@ test("signed session required for plans and every pack, including after an async
   assert.equal((await query("pack",{ ...pack,approval:next.approval },cookie)).status,401);
 });
 
-test("signed-in Store installation survives real shutdown and withdrawal ends cold play",
+for (const withdrawal of ["catalog","takedown"]) test("signed-in Store survives shutdown until withdrawal by "+withdrawal,
   { skip:!process.env.CHROME_BIN || !process.env.ID_OWNED_PLAYER,timeout:120000 },async t=>{
     const { wasm } = await owned();
     const f = await setup(t,wasm.bytes);
@@ -260,7 +300,11 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
     await cold.getByLabel("App view").filter({ hasText:"Milk" }).waitFor();
     const previous = await cold.getByLabel("App view").elementHandle();
     await context.setOffline(true);
-    f.hide();
+    if (withdrawal==="catalog") f.hide();
+    else {
+      const report = await intakeFor(f);
+      await (await report(f.late.file.hash)).suspend();
+    }
     await start(port);
     await context.setOffline(false);
     await cold.getByText(/withdrawn. Opening is blocked/).waitFor();
@@ -284,5 +328,5 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
     await cold.getByText(/Cannot unlock/).waitFor();
     assert.doesNotMatch(await cold.locator("body").innerText(),/Checklist|Milk/);
     assert.deepEqual(errors,[]);
-    t.diagnostic("Store passkey sign-in, consent, two authenticated packs, Super, cold command, persistent hide and cross-tab sign-out.");
+    t.diagnostic("Passkey, consent, two authenticated packs, Super, cold command, persistent "+withdrawal+" withdrawal and sign-out.");
   });

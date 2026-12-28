@@ -1,6 +1,6 @@
 // Miniflare only. The public Worker sees only the service's two upgrade
 // paths. Only the isolated harness owns a stub to this document's actor.
-import { GraphSessionService } from "../src/graph-session-service.ts";
+import { GraphSessionReceiver } from "../src/graph-session-service.ts";
 
 const deny = () => new Response(null, { status: 403 });
 const controller = "https://fixture.invalid/grants";
@@ -24,8 +24,12 @@ function nativeEndpoint(value) {
 
 export class PrivateSession {
   constructor(_state, env) {
-    this.service = new GraphSessionService({
+    this.service = new GraphSessionReceiver({
       issuer: env.ISSUER, audience: env.AUDIENCE, secret: new TextEncoder().encode(env.SERVICE_KEY),
+    });
+    this.session = new AbortController();
+    this.authority = this.service.authority({
+      signal: this.session.signal, current: () => !this.session.signal.aborted,
     });
     this.roster = JSON.parse(env.MEMBERS).map(member => ({
       ...member, generation: 0, live: new AbortController(), opened: 0, streams: new Set(),
@@ -85,6 +89,11 @@ export class PrivateSession {
       opened: this.roster.map(member => member.opened),
       active: this.roster.map(member => member.streams.size),
     });
+    if (action === "end") {
+      this.session.abort();
+      return Response.json(true);
+    }
+    if (this.session.signal.aborted) return deny();
     const member = this.roster[index];
     if (!member || member.live.signal.aborted) return deny();
     if (action === "advance") {
@@ -100,7 +109,7 @@ export class PrivateSession {
     const target = endpoints && {
       data: nativeEndpoint(endpoints.data), control: nativeEndpoint(endpoints.control),
     };
-    const pair = this.service.issue({
+    const pair = this.authority.issue({
       bindingId: member.bindingId, jurisdiction: member.jurisdiction, signal: member.live.signal,
       current: () => !member.live.signal.aborted && member.generation === generation,
       open: (channel, signal) => this.open(member, target?.[channel], signal),

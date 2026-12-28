@@ -1,4 +1,7 @@
+import { openApp, publisherApp } from "./payments-private-app-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+import { conditionWallet } from "../player/isolation/condition-wallet.mjs";
+import { paymentScope } from "../player/isolation/currency-scope.mjs";
 import { escalationState } from "../player/isolation/escalation.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { createLaunchPolicy } from "../player/isolation/launch.mjs";
@@ -75,6 +78,39 @@ async function setup(t, options) {
     calls, grants, wallet, spend, scope, binding };
 }
 
+test("#32555 private publisher rotation preserves wallet consent and retires stale currency calls", async t => {
+  const f = await setup(t);
+  const app = await publisherApp(t, f, { currency: f.host });
+  assert.equal(app.binding, f.binding.id);
+  const { service } = await openApp(t, f, app);
+  const api = await service.currency();
+  await assert.rejects(api.charge(charge("no-permission")), refused);
+  f.grants.set("charge", f.spend);
+  const next = await app.rotate();
+  assert.ok(service.signal.aborted);
+  await assert.rejects(api.charge(charge("stale-key")), refused);
+  const fresh = await publisherApp(t, f, { currency: f.host });
+  assert.equal(fresh.binding, next.id);
+  const connected = await openApp(t, f, fresh);
+  const current = await connected.service.currency();
+  assert.equal(await current.charge(charge("renewed")), "success");
+  assert.equal((await f.ledger.account(next.key)).available, "3");
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+  const submission = f.calls.find(p => p.intent.idempotency_key === "renewed");
+  const signed = f.custody.log(f.id).find(row => row.key === next.key && row.domain === "intent");
+  assert.ok(await f.custody.verify(signed, submission.intent));
+  const lookup = { unit, account: f.user.id };
+  await assert.rejects(current.balance.read(lookup), refused);
+  f.grants.set("balance.read", await link(f.user, { ...f.scope, id: "read", kinds: ["balance.read"] }));
+  assert.deepEqual(await current.balance.read(lookup), { unit, available: "27", held: "0" });
+  assert.ok(f.custody.log(f.id).some(row => row.key === next.key && row.domain === "currency-call"));
+  await f.transition("suspend");
+  await assert.rejects(current.balance.read(lookup), refused);
+  await assert.rejects(current.charge(charge("suspended")), refused);
+  assert.ok(await f.custody.verify(signed, submission.intent));
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+});
+
 test("a connected app uses its admitted key and a separate wallet grant on the ledger", async t => {
   const f = await setup(t);
   const { api, grants, user, ledger, binding, calls } = f;
@@ -138,12 +174,13 @@ test("a disconnect while the wallet is resolving a capability prevents submissio
 
 const spendKey = "currency.charge/platform", balanceKey = "currency.balance.read/platform";
 const pin = "c".repeat(64);
-function requested({ app, namespace, name }, approval = "standing") {
+function requested({ app, namespace, name }, approval = "standing", purpose, rate) {
   const world = digest(new TextEncoder().encode("world"));
   const base = { currency: unit, app: appGenesis(namespace, world, app).id, world,
     path: name.split("/"), expires: Date.now() + 180000 };
   return { libraries: [{ id: "id.currency", sha256: pin }], priv: {
-    askedFor: [{ ...base, op: "currency.charge", per_tx: "9", total: "50", approval },
+    askedFor: [{ ...base, op: "currency.charge", per_tx: "9", total: "50", approval,
+      ...(purpose !== undefined && { purpose }), ...rate },
       { ...base, op: "currency.balance.read" }], canAskFor: [], noAdditional: true,
   } };
 }
@@ -260,17 +297,18 @@ test("refused signing, missing custody or revocation during storage leaves the l
 });
 
 async function midrun(t, { read = false, marker = false, action = "once", repeat = false,
-  cap = "currency.charge", budget, caps, fail = false } = {}) {
+  cap = "currency.charge", budget, caps, purpose, actual, rate, fail = false } = {}) {
   const op = read ? "currency.balance.read" : "currency.charge";
   const request = { id: "ask", cap: "permission.request",
     args: { scope: { op, currency: unit }, maxUses: 2, expires: Date.now() + 45_000 } };
   const call = { id: "call", cap: read ? op : cap, args: read ? { unit } : charge("worker") };
+  if (actual !== undefined) call.args.purpose = actual;
   const requests = [request, call];
   if (repeat) requests.push({ id: "again", cap: op, args: charge("second") });
   const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}", wantsAfterSteps: 2,
     afterUpdateWants: JSON.stringify({ requests }) });
   const f = await setup(t, { bytes, pins: [["id.currency", pin]], privileges(ids) {
-    const { priv, libraries } = requested(ids);
+    const { priv, libraries } = requested(ids, "standing", purpose, rate);
     return { libraries, priv: { askedFor: [], canAskFor: priv.askedFor, noAdditional: marker } };
   } });
   const events = [], decisions = [], grants = [];
@@ -355,4 +393,189 @@ test("blocked, refused, mismatched, cancelled and over-budget effects cannot set
     assert.equal(await f.balance(), "30");
     if (options.marker) assert.deepEqual(f.events, []);
   }
+});
+
+test("#32570 signed launch requires the exact charge purpose alongside the approval threshold", async t => {
+  const purpose = "tool:pickaxe";
+  const f = await setup(t, { privileges: ids => requested(ids, "2", purpose), pins: [["id.currency", pin]] });
+  const confirmations = [];
+  const first = await connectedWallet(t, f, { confirm: async (account, intent) => {
+    confirmations.push(intent.ops[0].purpose);
+    return sign(f.user.key, "intent", intent);
+  } });
+  assert.ok((await first.run()).ok);
+  assert.match(first.prompts[0].limits[spendKey], /Only for tool:pickaxe/);
+  assert.equal(first.decisions[0].declared.bounds[spendKey].purpose, purpose);
+  await assert.rejects(first.api.charge(charge("missing")), refused);
+  await assert.rejects(first.api.charge({ ...charge("wrong"), purpose: "tool:shovel" }), refused);
+  assert.equal((await f.ledger.account(f.user.id)).available, "30");
+  assert.deepEqual(confirmations, []);
+  assert.equal(await first.api.charge({ ...charge("valid"), purpose }), "success");
+  const { link } = JSON.parse(new TextDecoder().decode(first.evidence[0].bytes));
+  assert.deepEqual(link.grant.conditions, [
+    { approval: { above: "2" } }, { require: { field: "purpose", is: purpose } },
+  ]);
+  assert.deepEqual(confirmations, [purpose]);
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+  first.stop();
+  const second = await connectedWallet(t, f);
+  assert.ok((await second.run()).ok);
+  assert.deepEqual(second.prompts, []);
+  await assert.rejects(second.api.charge({ ...charge("attempt"), amount: "2", purpose: "Tool:pickaxe" }), refused);
+  assert.equal(await second.api.charge({ ...charge("remaining"), amount: "2", purpose }), "success");
+  assert.equal((await f.ledger.account(f.user.id)).available, "25");
+});
+
+test("#32571 mid-run charge permission binds an exact purpose, including on a single-use request", async t => {
+  for (const actual of [undefined, "other", "gear"]) {
+    const f = await midrun(t, { purpose: "gear", actual });
+    const result = await f.run();
+    assert.equal(f.events[1].purpose, "gear");
+    assert.equal(result.ok, actual === "gear");
+    assert.equal(await f.balance(), actual === "gear" ? "27" : "30");
+  }
+});
+
+test("#32570 signed charge rate survives an independently opened authenticated wallet", async t => {
+  const rate = { rateLimit: 1, rateWindowMs: 8640000000000000 };
+  const f = await setup(t, { privileges: ids => requested(ids, "standing", "gear", rate),
+    pins: [["id.currency", pin]] });
+  const first = await connectedWallet(t, f);
+  assert.ok((await first.run()).ok);
+  assert.match(first.prompts[0].limits[spendKey], /Charge limit 1 per fixed 8640000000000000 ms window/);
+  const scope = first.decisions[0].declared.bounds[spendKey];
+  assert.equal(scope.rateWindowMs, rate.rateWindowMs);
+  assert.equal(paymentScope(scope).rateLimit, 1);
+  for (const field of ["rateLimit", "rateWindowMs"]) {
+    const partial = { ...scope };
+    delete partial[field];
+    assert.throws(() => paymentScope(partial), /capability/);
+    for (const bad of [0, -1, 1.5, "1", 2 ** 53, null])
+      assert.throws(() => paymentScope({ ...scope, [field]: bad }), /capability/);
+  }
+  assert.equal(await first.api.charge({ ...charge("gear"), purpose: "gear" }), "success");
+  const { link } = JSON.parse(new TextDecoder().decode(first.evidence[0].bytes));
+  assert.deepEqual(link.grant.conditions, [{ require: { field: "purpose", is: "gear" } }, rate]);
+  first.stop();
+  const second = await connectedWallet(t, f);
+  assert.ok((await second.run()).ok);
+  assert.deepEqual(second.prompts, []);
+  await assert.rejects(second.api.charge({ ...charge("again"), amount: "2", purpose: "gear" }), refused);
+  assert.deepEqual(second.evidence[0].bytes, first.evidence[0].bytes);
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+});
+
+test("#32571 a session permitting two uses still obeys its signed charge rate", async t => {
+  const rate = { rateLimit: 1, rateWindowMs: 8640000000000000 };
+  const f = await midrun(t, { action: "session", repeat: true, rate });
+  const result = await f.run();
+  assert.equal(result.ok, false);
+  assert.equal(f.events[1].rateLimit, 1);
+  const { link } = JSON.parse(new TextDecoder().decode(f.issued[0].bytes));
+  assert.deepEqual(link.grant.conditions, [rate]);
+  assert.equal(await f.balance(), "27");
+});
+
+async function walletPlayer(t, { read = false, later = false, duration = "once",
+  fail, selected = [read ? balanceKey : spendKey] } = {}) {
+  const op = read ? "currency.balance.read" : "currency.charge";
+  const requests = [{ id: "do", cap: op, args: read ? { unit } : { ...charge("worker-launch"), purpose: "gear" } }];
+  if (later) requests.unshift({ id: "ask", cap: "permission.request",
+    args: { scope: { op, currency: unit }, maxUses: 1, expires: Date.now() + 45_000 } });
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}", wantsAfterSteps: 2,
+    afterUpdateWants: JSON.stringify({ requests }) });
+  const f = await setup(t, { bytes, pins: [["id.currency", pin]], privileges(ids) {
+    const { priv, libraries } = requested(ids, "standing", "gear");
+    return { libraries, priv: later ? { askedFor: [], canAskFor: priv.askedFor, noAdditional: false } : priv };
+  } });
+  const publicKey = await crypto.subtle.importKey("raw", Buffer.from(f.user.id, "hex"), "Ed25519", false, ["verify"]);
+  const prompts = [], asks = [], records = [], signed = [];
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const wallet = await conditionWallet({ user: owner, keys: { publicKey, privateKey: f.user.key },
+    signal: stop.signal,
+    store: { read: () => undefined },
+    denialStore: { read: () => null, append: (key, item) => item.id },
+    standing: { storage: f.db, provider: "issuer", active: actor => actor === owner },
+    append(item) { signed.push(JSON.parse(item.record)); return true; },
+    prompt(model) {
+      prompts.push(model);
+      return { selected: later ? [] : selected, duration, ...(!later && selected.includes(spendKey) &&
+        { uses: { [spendKey]: { per_tx: "3", total: "5" } } }) };
+    },
+  });
+  const currency = { ...f.host, capability: () => assert.fail("alternate grant"), permissions: {
+    privateKey: fail === "key" ? f.operator.key : f.user.key,
+    retain(item) {
+      records.push(item);
+      if (fail === "switch") f.wallet.account = f.operator.id;
+      return fail === "storage" ? null : item.id;
+    },
+  } };
+  const app = await publisherApp(t, f, { currency, harness() {
+    return { wallet, runtime: { ...f.runtime, grants: new Set([balanceKey, spendKey]),
+      escalation: { pause: () => () => {}, prompt(model) { asks.push(model); return [{ action: "once" }]; },
+        retain: item => item.id } } };
+  } });
+  const player = await app.openPlayer(f.request);
+  t.after(player.disconnect);
+  const step = { op: "touch", participant: 1, text: "shop" };
+  const run = overrides => player.run({ actions: [step, step, { op: "effects" }, { op: "records" }], ...overrides });
+  return { ...f, run, prompts, signed, asks, records, balance: async () => (await f.ledger.account(f.user.id)).available };
+}
+
+test("#32570 one-run approvals pay through the private Worker without another permission prompt", async t => {
+  const f = await walletPlayer(t);
+  const result = await f.run();
+  assert.ok(result.ok, result.reason);
+  assert.equal(result.grant, "once");
+  assert.equal(result.metering.effects, 1);
+  assert.equal(await f.balance(), "27");
+  assert.deepEqual(f.asks, []);
+  assert.equal(f.prompts.length, 1);
+  const { link } = JSON.parse(new TextDecoder().decode(f.records[0].bytes));
+  assert.equal(await verifies(f.user.id, link.signature, "grant", link.grant), true);
+  assert.equal(link.grant.per_tx, "3");
+  assert.equal(link.grant.total, "5");
+  assert.deepEqual(link.grant.conditions, [{ require: { field: "purpose", is: "gear" } }]);
+  assert.equal(f.signed[0].user, owner);
+  assert.equal(f.signed[0].once, true);
+  assert.equal((await f.run({ replay: [] })).ok, false);
+  assert.equal(await f.balance(), "27");
+});
+
+test("#32570 a launch balance read works independently and an unchanged grant carries on reopen", async t => {
+  const f = await walletPlayer(t, { read: true, duration: "default" });
+  for (let i = 0; i < 2; i++) {
+    const result = await f.run();
+    assert.ok(result.ok, result.reason);
+    assert.equal(result.grant, "standing");
+    assert.equal(await f.balance(), "30");
+  }
+  assert.deepEqual(f.asks, []);
+  assert.equal(f.prompts.length, 1);
+  assert.equal(f.records.length, 2);
+  assert.deepEqual(f.records[1].bytes, f.records[0].bytes);
+  const { link } = JSON.parse(new TextDecoder().decode(f.records[0].bytes));
+  assert.deepEqual(link.grant.kinds, ["balance.read"]);
+  assert.equal(link.grant.per_tx, undefined);
+});
+
+test("#32570 only the selected launch scope, active account and trusted signer can pay", async t => {
+  for (const options of [{ selected: [] }, { selected: [balanceKey] }, { fail: "storage" },
+    { fail: "switch" }, { fail: "key" }]) {
+    const f = await walletPlayer(t, options);
+    assert.equal((await f.run()).ok, false, JSON.stringify(options));
+    assert.deepEqual(f.asks, []);
+    assert.equal(await f.balance(), "30");
+  }
+});
+
+test("#32571 a connected reader can issue a mid-run receipt for its separately identified wallet", async t => {
+  const f = await walletPlayer(t, { later: true });
+  const result = await f.run();
+  assert.ok(result.ok, result.reason);
+  assert.equal(f.asks.length, 1);
+  assert.equal(result.metering.effects, 2);
+  assert.equal(await f.balance(), "27");
 });

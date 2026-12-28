@@ -1,4 +1,5 @@
 // Run a prepared Launchpad on loopback, using only local storage.
+import { receiptPath } from "../src/replica-receipts.mjs";
 import { createRequire } from "node:module";
 import { mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -35,7 +36,7 @@ function files(directory) {
   };
 }
 
-export async function launchLocal({ port = 8787, state = join(homedir(), ".local/share/id-launchpad") } = {}) {
+export async function launchLocal({ port = 8787, receipts, state = join(homedir(), ".local/share/id-launchpad") } = {}) {
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535)
     throw Error("Choose a port from 1024 to 65535");
   const directory = await realpath(join(root, "built/try")).catch(() => {
@@ -53,6 +54,10 @@ export async function launchLocal({ port = 8787, state = join(homedir(), ".local
       if (new URL(request.url).origin !== origin ||
           (request.headers.has("Origin") && request.headers.get("Origin") !== origin))
         return new Response(null, { status: 403 });
+      if (new URL(request.url).pathname === ${JSON.stringify(receiptPath)}) {
+        if (!env.PRIVATE_RECEIPTS) return new Response(null, { status: 404 });
+        return env.PRIVATE_RECEIPTS.fetch(request);
+      }
       return app.fetch(request, env, ctx);
     } };
   `;
@@ -65,7 +70,8 @@ export async function launchLocal({ port = 8787, state = join(homedir(), ".local
       modules: [{ type: "ESModule", path: "loopback.mjs", contents: entry }, ...await releaseModules()],
       bindings: { VERSION: "local", RUN_ISSUER_ORIGIN: origin, SUPER_MOD_ACTORS: "" },
       outboundService: () => new Response("Unavailable offline", { status: 503 }),
-      serviceBindings: { STARTER: files(directory) },
+      serviceBindings: { STARTER: files(directory),
+        ...(receipts && { PRIVATE_RECEIPTS: receipts }) },
       durableObjects: {
         STORE: { className: "PublicLaunchpad", useSQLite: true },
         SUPER_WORLD: { className: "SuperWorld", useSQLite: true },

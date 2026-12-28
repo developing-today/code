@@ -147,7 +147,10 @@ fn four_phase_chain_encodes_deterministically_and_enforces_max_phases() -> Resul
 
     let decoded = read_archive(&bytes_a).map_err(|e| e.to_string())?;
     if decoded.phases.len() != 4 {
-        return Err(format!("expected 4 decoded phases, got {}", decoded.phases.len()));
+        return Err(format!(
+            "expected 4 decoded phases, got {}",
+            decoded.phases.len()
+        ));
     }
 
     // Lowering max_phases below actual phase count must fail chain validation.
@@ -162,7 +165,9 @@ fn four_phase_chain_encodes_deterministically_and_enforces_max_phases() -> Resul
     // (validate_blob_set, enforced by write_archive): the chain itself
     // still validates, but writing the archive refuses with MissingBlob.
     let mut missing_blob = archive;
-    let drop_cid = missing_blob.phases[0].record.inputs.slots[0].blob_cid.clone();
+    let drop_cid = missing_blob.phases[0].record.inputs.slots[0]
+        .blob_cid
+        .clone();
     missing_blob.blobs.remove(&drop_cid);
     match write_archive(&missing_blob) {
         Err(PcapError::MissingBlob(cid)) if cid == drop_cid => {}

@@ -19,6 +19,8 @@ The source ledger identifies **302 distinct named surfaces** in commit `4cfceaa8
 | Role entrypoints      |    2 | Default REPL dispatch and the public Rust facade, with explicit entrypoint evidence.                                                                                                                                                                                                                                      |
 | Shell transports      |    3 | Iroh, WebSocket and SSH exec as contracts, at the same revision as the frames.                                                                                                                                                                                                                                            |
 
+> **Status update (`92c41d8f`, 2026-12-28 UTC):** The table above preserves the historical November 23, 2026 snapshot at `4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a`. At current `origin/main` (`92c41d8f`), `pkgs/id/Cargo.toml:23-61` lists `38` workspace packages (root `id`, `32` crates under `crates/`, `firmware`, and `4` `examples/flock-*` crates), and `pkgs/id/contract/shell-contract.v1.json` is at `id-shell` v1 revision `30` with `103` frames (`56` client, `47` server) across `4` transports (`iroh`, `websocket`, `ssh-exec`, `https`).
+
 ## Locate the appropriate interface
 
 | Task                                 | Verified entry point                                                                     | Meaning and scope                                                                                                                                                                                          |

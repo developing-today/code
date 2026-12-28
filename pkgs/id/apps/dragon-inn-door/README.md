@@ -120,7 +120,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "dragon-inn-door"`, `name = "Dragon Inn Door"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "rpg", "adventure"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/dragon-inn-door"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/dragon-inn-door-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc:2284` declares `wants = |_m| "{}"`; 54 inline `expect` checks in `game/Game.roc`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`)
+- **Purity & wants:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc:2283-2284` declares `wants = |_m| "{}"`; 54 inline `expect` checks in `game/Game.roc`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`)
 
 ## Host ABI & Platform Contracts
 
@@ -138,4 +138,4 @@ Declared in `app.toml`:
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:2283-2284`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:88`, `Game.stdio_program` at `game/Game.roc:95`, 54 inline `expect` checks).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`, manifest-vs-code discrepancy noted)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside non-empty `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:2283-2284`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (graph triples are emitted inline in `records`; `Game.program` at `game/Game.roc:88`, `Game.stdio_program` at `game/Game.roc:95`, 54 inline `expect` checks).

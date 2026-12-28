@@ -73,12 +73,19 @@ export function graphDocumentBranches(load: (actor: string) => GraphDivergence, 
   function documentRevision(input: Input, actor: string) {
     const { path, base, left, right } = read(actor);
     const { output } = input;
-    if (input.base.document !== path.doc || input.classification !== classification ||
-      input.base.id !== base.id || !same(input.base.bytes, path.base.pm)) return false;
+    if (
+      input.base.document !== path.doc ||
+      input.classification !== classification ||
+      input.base.id !== base.id ||
+      !same(input.base.bytes, path.base.pm)
+    )
+      return false;
     // Prove that both authenticated step paths fold from this exact base.
     mergeGraphDocument(path);
-    return (output.id === left.id && same(output.bytes, path.left.pm)) ||
-      (output.id === right.id && same(output.bytes, path.right.pm));
+    return (
+      (output.id === left.id && same(output.bytes, path.left.pm)) ||
+      (output.id === right.id && same(output.bytes, path.right.pm))
+    );
   }
   return { read, documentRevision, documentMerge };
 }
