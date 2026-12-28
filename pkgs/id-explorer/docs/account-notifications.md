@@ -173,7 +173,15 @@ state. The public Worker still uses its original notification callback.
    `indexPost(inbox)` as the sixth argument to `circleResponse`.
    Indexing runs synchronously inside the post transaction. A failure
    rolls it back, and retrying the same nonce creates no duplicate.
-3. Resolve follow options with `topics(request, { owner, circle, post })`.
+3. To let readers choose topics directly in ID and PM, opt into
+   `host.circleFollows = true` on the private review host. Map
+   `circle-choices` to `choices(request, { owner, circle, before })` and
+   `circle-topics` to `topics(request, { owner, circle, post })`.
+   With only the owner, choices lists available rooms. With a room it
+   pages through 16 readable post references at a time. Match the short
+   ID and time shown in Circles. The picker receives no message text,
+   attachments or member list. It can start without preselected topics.
+   Resolve follow options with `topics(request, { owner, circle, post })`.
    A room matches new posts in that circle. A thread matches direct
    replies, as in the existing Circles timeline. Following an author
    matches their posts and comments only in accessible circles. No
