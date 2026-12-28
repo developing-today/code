@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 
 use id_caps::agent_majority::{
-    EVENT_PROFILE_SET, ProfileStore, ReviewProminence, VISITOR_ROLE, VisitorDefaults,
-    VisitorError, WorldProfile, starter_visitor_role,
+    EVENT_PROFILE_SET, ProfileStore, ReviewProminence, VISITOR_ROLE, VisitorDefaults, VisitorError,
+    WorldProfile, starter_visitor_role,
 };
 use id_caps::cap_expr::{CapExpr, CapOfferSet, ParamVal};
 use id_caps::role_config::RoleRegistry;

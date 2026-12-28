@@ -102,9 +102,5 @@ Run with the repository-pinned Roc compiler on Fleet:
 The [external consumer](tests/Consumer.roc) (78 `expect` assertions) pins
 fixed seed and step vectors, split replay from a saved state, and a bounded
 non-repetition check. The latter is a sanity check, not a proof of the full
-period. `tests/package.roc` currently exports only `[Consumer]`; two
-additional on-disk test modules — `tests/RngInvariants0629z.roc` (6 `expect`
-assertions) and `tests/RngScale1533z.roc` (5 `expect` assertions) — are not
-yet exported by `tests/package.roc` and are not executed by `roc test` until
-wired into the test package manifest. This package does not migrate app
-adapters or change saved formats.
+period. The test manifest also runs `RngInvariants0629z` and `RngScale1533z`.
+This package does not migrate app adapters or change saved formats.

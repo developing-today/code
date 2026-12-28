@@ -9,9 +9,10 @@ const html = (nonce: string): string => `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PM Stack · MCPX clients</title>
 <style nonce="${nonce}">
-:root{color-scheme:light dark}body{font:1rem system-ui;margin:2rem auto;max-width:65rem;padding:0 1rem;line-height:1.45}h1,h2{line-height:1.1}section{margin-block:2rem}button,input,textarea,select{font:inherit}button{margin:.25rem .4rem .25rem 0;padding:.4rem .65rem}textarea,input,select{width:100%;box-sizing:border-box;margin:.25rem 0 .75rem;padding:.45rem}textarea,code{font-family:ui-monospace,monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.55rem .3rem;border-bottom:1px solid #8886}td:last-child{min-width:12rem}summary{cursor:pointer}.quiet{opacity:.8}.scroll{overflow:auto}#one-time{border:1px solid #888;padding:.9rem}#status{min-height:1.4em}
+:root{color-scheme:light dark}body{font:1rem system-ui;margin:2rem auto;max-width:65rem;padding:0 1rem;line-height:1.45}h1,h2{line-height:1.1}nav{display:flex;gap:.75rem;flex-wrap:wrap;margin-bottom:1.25rem}section{margin-block:2rem}button,input,textarea,select{font:inherit}button,input,select{min-height:2.5rem}button{margin:.25rem .4rem .25rem 0;padding:.4rem .65rem}textarea,input,select{width:100%;box-sizing:border-box;margin:.25rem 0 .75rem;padding:.45rem}textarea,code{font-family:ui-monospace,monospace}pre{white-space:pre-wrap;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:.55rem .3rem;border-bottom:1px solid #8886}td:last-child{min-width:12rem}summary{cursor:pointer}.quiet{opacity:.8}.scroll{overflow:auto}#one-time{border:1px solid #888;padding:.9rem}#status{min-height:1.4em}
 </style>
 <main>
+<nav aria-label="PM navigation"><a href="/console/#more">PM Console</a><a href="/agent-credentials">Agent credentials (Surface C)</a></nav>
 <h1>Private MCPX clients</h1>
 <p class="quiet">Manage client IDs, tool rules, and redacted activity. Issuing a credential here does not enable an MCPX route by itself.</p>
 <p id="status" role="status" aria-live="polite"></p>
@@ -19,6 +20,17 @@ const html = (nonce: string): string => `<!doctype html>
 <h2 id="secret-title">Copy this credential now</h2>
 <p>PM Stack shows the secret once. Store it securely; rotate the client if you lose it.</p>
 <pre id="secret"></pre><button id="copy" type="button">Copy credential</button><button id="hide" type="button">Hide</button>
+</section>
+<section aria-labelledby="bootstrap-title">
+<h2 id="bootstrap-title">Mint OAuth bootstrap code</h2>
+<p class="quiet">Create a short-lived one-time MCPX OAuth bootstrap code (<code>mcpx_boot_…</code>) for connecting a new agent or client.</p>
+<form id="bootstrap-form">
+<label for="boot-seat">Seat (required)</label><input id="boot-seat" maxlength="120" required autocomplete="off" placeholder="e.g. dev-agent">
+<label for="boot-scope">Scope (optional)</label><input id="boot-scope" maxlength="200" autocomplete="off">
+<label for="boot-repos">Repos (optional, comma separated)</label><input id="boot-repos" maxlength="500" autocomplete="off" placeholder="owner/repo">
+<label for="boot-ttl">Expires in seconds (1–900)</label><input id="boot-ttl" type="number" min="1" max="900" value="300" required>
+<button type="submit" id="boot-mint">Mint bootstrap code</button>
+</form>
 </section>
 <section aria-labelledby="clients-title">
 <h2 id="clients-title">Clients</h2>
@@ -51,6 +63,7 @@ const html = (nonce: string): string => `<!doctype html>
 "use strict";
 const el = id => document.getElementById(id);
 const api = "/api/mcpx/clients";
+const bootApi = "/api/mcpx/bootstrap/mint";
 const presets = {
   catalog: ["launchpad:catalog:read", { name: "catalog_search", tool: "launchpad.catalog.search", params: { query: {kind:"forward"}, limit:{kind:"default",value:5} } }],
   branches: ["fleet:read", { name: "code_branches", tool: "fleet.repo.branches.list", params: { repo:{kind:"fixed",value:"developing-today/code"}, limit:{kind:"default",value:20} } }],
@@ -65,10 +78,20 @@ function showSecret(record) {
   el("one-time").hidden = false;
   el("copy").focus();
 }
-async function request(path, method = "GET", data) {
-  const res = await fetch(api + path, { method, cache: "no-store", credentials: "same-origin",
+function showBootstrapSecret(record) {
+  const expiresAt = typeof record.expires_at === "number" ? date(record.expires_at) : String(record.expires_at);
+  el("secret").textContent = "Bootstrap token: " + record.bootstrap_token + "\\nAgent ID: " + record.agent_id + "\\nExpires at: " + expiresAt;
+  el("one-time").hidden = false;
+  el("copy").focus();
+}
+async function request(path, method = "GET", data, base = api) {
+  const res = await fetch(base + path, { method, cache: "no-store", credentials: "same-origin",
     ...(data === undefined ? {} : { headers: {"content-type":"application/json","x-pm-mcpx-admin":"1"}, body: JSON.stringify(data) }),
   });
+  if (res.status === 401) {
+    location.assign("/login?next=/settings/mcpx-clients");
+    throw new Error("Session expired. Redirecting to sign in...");
+  }
   if (!res.ok) throw new Error(res.status === 409 ? "This client changed. Refresh and try again." : res.status === 403 ? "Owner access is required." : "Request failed (" + res.status + ").");
   return res.json();
 }
@@ -152,6 +175,20 @@ el("preset").addEventListener("change", () => {
   if (!preset) return;
   el("scopes").value = preset[0]; el("aliases").value = JSON.stringify([preset[1]],null,2);
 });
+el("bootstrap-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void run(async () => {
+    hideSecret();
+    const payload = { seat: el("boot-seat").value.trim(), ttl_seconds: Number(el("boot-ttl").value) };
+    const scope = el("boot-scope").value.trim();
+    if (scope) payload.scope = scope;
+    const repos = el("boot-repos").value.split(",").map(x => x.trim()).filter(Boolean);
+    if (repos.length) payload.repos = repos;
+    const minted = await request("", "POST", payload, bootApi);
+    showBootstrapSecret(minted);
+    notice("Bootstrap code minted.");
+  });
+});
 el("policy-form").addEventListener("submit", event => {
   event.preventDefault();
   void run(async () => {
@@ -181,14 +218,26 @@ export function renderMcpxClientPage(
 ): Response {
   const url = new URL(request.url);
   const headers = new Headers({
-    "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
   });
-  if (request.method !== "GET" || url.origin !== expectedOrigin || url.pathname !== MCPX_CLIENT_PAGE ||
-      !registry.canManage(principal)) return new Response("Not found", { status: 404, headers });
+  if (
+    request.method !== "GET" ||
+    url.origin !== expectedOrigin ||
+    url.pathname !== MCPX_CLIENT_PAGE ||
+    !registry.canManage(principal)
+  )
+    return new Response("Not found", { status: 404, headers });
   const nonce = crypto.randomUUID().replace(/-/g, "");
-  headers.set("content-security-policy",
-    "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce +
-    "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  headers.set(
+    "content-security-policy",
+    "default-src 'none'; script-src 'nonce-" +
+      nonce +
+      "'; style-src 'nonce-" +
+      nonce +
+      "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  );
   return new Response(html(nonce), { headers });
 }

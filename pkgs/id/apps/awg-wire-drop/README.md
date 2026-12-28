@@ -26,23 +26,23 @@ stay within 3%.
 
 Check your local code before you wire anything; this is a planning aid.
 
-| Command                      | What it does                                 |
-| ---------------------------- | -------------------------------------------- |
-| `wire <gauge> [metal]`       | Picks a size: `12`, `1/0`, `0000`, `2.5mm2`. |
-| `metal copper \| aluminium`  | Changes the metal.                           |
-| `run <metres>` / `run <n>ft` | Sets the one-way length.                     |
-| `current <amps>`             | Sets the load current.                       |
-| `volts <supply>`             | Sets the supply voltage for the percentage.  |
-| `max <percent>`              | Sets the out-and-back drop to size for.      |
-| `play` / `start`             | Starts the 8-round arcade challenge below.   |
-| `guess <n>` / bare `<n>`     | Guesses the round's exact whole-number answer. |
-| `+` / `-`, `up` / `down`     | Moves the pick by 1 / 10; `guess` commits it. |
+| Command                      | What it does                                        |
+| ---------------------------- | --------------------------------------------------- |
+| `wire <gauge> [metal]`       | Picks a size: `12`, `1/0`, `0000`, `2.5mm2`.        |
+| `metal copper \| aluminium`  | Changes the metal.                                  |
+| `run <metres>` / `run <n>ft` | Sets the one-way length.                            |
+| `current <amps>`             | Sets the load current.                              |
+| `volts <supply>`             | Sets the supply voltage for the percentage.         |
+| `max <percent>`              | Sets the out-and-back drop to size for.             |
+| `play` / `start`             | Starts the 8-round arcade challenge below.          |
+| `guess <n>` / bare `<n>`     | Guesses the round's exact whole-number answer.      |
+| `+` / `-`, `up` / `down`     | Moves the pick by 1 / 10; `guess` commits it.       |
 | `hint` / `clue`              | One hint per round; +15 debt, deducted from awards. |
-| `undo`                       | Swaps the pick back; refunds no try/life/debt. |
-| `score`                      | Shows score, round, lives, tries and streak. |
-| `next` / `again` / `restart` | After a win/loss: new variant, tier harder/easier. |
-| `reset`                      | Clears the campaign; calculator setup kept.  |
-| `quit` / `stop`              | Leaves the challenge; calculator resumes.    |
+| `undo`                       | Swaps the pick back; refunds no try/life/debt.      |
+| `score`                      | Shows score, round, lives, tries and streak.        |
+| `next` / `again` / `restart` | After a win/loss: new variant, tier harder/easier.  |
+| `reset`                      | Clears the campaign; calculator setup kept.         |
+| `quit` / `stop`              | Leaves the challenge; calculator resumes.           |
 
 ## Arcade challenge
 
@@ -68,14 +68,13 @@ answer set does not simply replay. Answer with `guess <n>` (alias
 `undo` swaps the pick with the previous one only — it never refunds a try,
 life, score or hint debt. Each round allows 3 tries at the normal tier, with
 too-low/too-high (and "Close!") feedback; exhausting them costs one of 3
-lives and replays the round *without* revealing the answer (it is only shown
+lives and replays the round _without_ revealing the answer (it is only shown
 when the campaign ends), and losing the last life ends the campaign. A
 correct answer scores 60 plus 20 per try remaining (capped at 3), 10 per
 round number and 25 per current streak. One `hint` per round adds 15 **debt**
 (repeating it re-shows the same hint for no extra charge; hints give the
 method and inputs, never the rounded result): debt is deducted from the next
-awards (a round still pays at least 10, leftover debt carries, capped at
-120) and survives `undo`, `reset`, `quit` and restart, so it cannot be
+awards (a round still pays at least 10, leftover debt carries, capped at 120) and survives `undo`, `reset`, `quit` and restart, so it cannot be
 wiped. Perfect normal play scores 2020 and earns grade S (A from 1300, B
 from 900, C for any other win; a loss grades D from round 7, otherwise F).
 Winning escalates a tier for the next campaign (tier 2: 2 tries; tier 3: 2

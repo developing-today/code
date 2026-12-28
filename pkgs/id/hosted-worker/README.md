@@ -479,10 +479,12 @@ Triggers, both tracked under Surface 7 in `doc/fleet-schedule-registry.md`
 
 ## Tests
 
-- `npm test` — routing unit tests (validation, restricted-namespace
-  selection, fail-closed on unavailable restriction) with plain
-  `node --test`; the bridge suites (codec, store, range, session
-  acceptance, DO routes) run in the same command.
+- `npm test` discovers every top-level `test/*.test.ts` file in sorted order
+  and runs the suite with `node --experimental-transform-types --test`.
+  New suites are included automatically. An empty inventory or a failing
+  test fails the command.
+- `npm run test:world-blobs` — targeted `node --experimental-transform-types --test`
+  run of `test/routing.test.ts` and `test/world-blob-store.test.ts`.
 - `npm run smoke` — two local `wrangler dev` passes: (1) the app
   worker fail-closed matrix (401/403/503 above); (2) `UserDO`
   bootstrap / identity-guard / isolation through the test-only harness

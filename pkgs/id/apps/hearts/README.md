@@ -42,37 +42,39 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 
 ## Commands
 
-| Command                     | Effect                                                            |
-| --------------------------- | ----------------------------------------------------------------- |
-| `as n\|e\|s\|w\|spectator`  | Choose the viewer                                                 |
-| `solo` \| `cpu on\|off`      | CPU opponents for e/s/w (you are n), or hotseat                   |
-| `hint` \| `auto`             | Suggest a pass/play (+1 debt), or make the suggested move (+2 debt); cap 4 assists per seat per hand |
-| `pass <card> <card> <card>` | Pass three cards during the passing phase                         |
-| `play <card>` or `<card>`   | Play a card on your turn                                          |
-| `next` \| `reset`            | After match over: rematch at seed + 1; replay the same deal (both keep target and CPU setting) |
-| `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default (keeps the CPU setting) |
-| `help`, `quit`              | Show the commands, or quit until `reset`/`new`                    |
+| Command                     | Effect                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `as n\|e\|s\|w\|spectator`  | Choose the viewer                                                                                    |
+| `solo` \| `cpu on\|off`     | CPU opponents for e/s/w (you are n), or hotseat                                                      |
+| `hint` \| `auto`            | Suggest a pass/play (+1 debt), or make the suggested move (+2 debt); cap 4 assists per seat per hand |
+| `pass <card> <card> <card>` | Pass three cards during the passing phase                                                            |
+| `play <card>` or `<card>`   | Play a card on your turn                                                                             |
+| `next` \| `reset`           | After match over: rematch at seed + 1; replay the same deal (both keep target and CPU setting)       |
+| `new <seed> [target]`       | Start a new match; the target is 1 to 1000 points, 100 by default (keeps the CPU setting)            |
+| `help`, `quit`              | Show the commands, or quit until `reset`/`new`                                                       |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`. Commands are case-insensitive too.
 
+## Host ABI & Platform Contracts
+
+Declared in `pkgs/id/apps/hearts/app.toml` and verified against `core/App.roc` and the host adapters (see the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/hearts"`), `wasm_bundle = "web/hearts-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:174` (33 inline `expect` tests).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
+
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From repository root:
 
 ```sh
-roc test apps/hearts/core/main.roc
-bash apps/hearts/program/build.sh
-bash apps/hearts/web/build.sh
-bash apps/hearts/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/hearts/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/hearts/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hearts/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hearts/stdio/build.sh
 ```
 
 - `program/build.sh` builds `program/hearts.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
 - `web/build.sh` builds `web/hearts-web.wasm` with the same wasm32 build/optimize/strip/validate pipeline and checks `wasm_size_budget hearts hearts-web.wasm`.
 - `stdio/build.sh` builds `stdio/hearts-stdio` (`--target=x64musl`).
-
-## Manifest & Platforms
-
-- **Manifest:** `pkgs/id/apps/hearts/app.toml` (`id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/hearts"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/hearts-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:174`)
-- **Entrypoints & tests:** `program/main.roc` and `web/main.roc` expose `App.program`, `stdio/main.roc` exposes `App.stdio_program`, and `core/App.roc` includes 33 inline `expect` checks (`roc test pkgs/id/apps/hearts/core/main.roc`)

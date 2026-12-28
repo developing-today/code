@@ -46,7 +46,8 @@ fn rejected_duplicate_registrations_do_not_burn_ledger_ids() {
         .unwrap();
     assert_eq!(second.ledger_id, CURRENCY_RANGE_START + 1);
     assert_eq!(
-        reg.resolve_by_ledger(second.ledger_id).map(|c| c.currency_id.as_str()),
+        reg.resolve_by_ledger(second.ledger_id)
+            .map(|c| c.currency_id.as_str()),
         Some("cur-beta")
     );
 }

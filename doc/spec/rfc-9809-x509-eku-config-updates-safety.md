@@ -20,12 +20,12 @@ RFC 9809 defines four purpose-specific `KeyPurposeId` Object Identifiers (OIDs) 
 
 Base arc: `id-kp OBJECT IDENTIFIER ::= { id-pkix 3 }` (`1.3.6.1.5.5.7.3`).
 
-| Symbol | OID | Scope and Intended Purpose |
-| :--- | :--- | :--- |
-| `id-kp-configSigning` | `1.3.6.1.5.5.7.3.41` | Signing general-purpose configuration files (for example, XML, YAML, or JSON device or system configurations). |
-| `id-kp-trustAnchorConfigSigning` | `1.3.6.1.5.5.7.3.42` | Signing trust anchor configuration files that add, modify, or remove device trust anchors. |
-| `id-kp-updatePackageSigning` | `1.3.6.1.5.5.7.3.43` | Signing software, firmware, or bootloader update packages. |
-| `id-kp-safetyCommunication` | `1.3.6.1.5.5.7.3.44` | Authenticating peers participating in safety-critical communication over TLS or other transport/application protocols. |
+| Symbol                           | OID                  | Scope and Intended Purpose                                                                                             |
+| :------------------------------- | :------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| `id-kp-configSigning`            | `1.3.6.1.5.5.7.3.41` | Signing general-purpose configuration files (for example, XML, YAML, or JSON device or system configurations).         |
+| `id-kp-trustAnchorConfigSigning` | `1.3.6.1.5.5.7.3.42` | Signing trust anchor configuration files that add, modify, or remove device trust anchors.                             |
+| `id-kp-updatePackageSigning`     | `1.3.6.1.5.5.7.3.43` | Signing software, firmware, or bootloader update packages.                                                             |
+| `id-kp-safetyCommunication`      | `1.3.6.1.5.5.7.3.44` | Authenticating peers participating in safety-critical communication over TLS or other transport/application protocols. |
 
 ## 4. Certificate Profile and Validation Rules
 

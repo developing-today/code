@@ -29,15 +29,15 @@ Each event has an issuer, scope, mode, nonempty reason, inclusive
   ending in `/*`, or `*`. Optional context, app, user, device, namespace,
   kind and signature fields must each match exactly.
 
-| Mode | Extra field | Selection |
-| --- | --- | --- |
-| pin-exact | target | Exact object graph ID |
-| pin-version | version | Exact normalized numeric version or identical opaque label |
-| replace | target | Authorized replacement object graph ID |
-| float-newest | none | Newest eligible version |
-| float-within-major | version | Newest in the configured branch of that version |
-| float-ranked | none | Highest eligible #32463 result |
-| float-lineage | lineage | Newest eligible object with verified ancestry from this graph ID |
+| Mode               | Extra field | Selection                                                        |
+| ------------------ | ----------- | ---------------------------------------------------------------- |
+| pin-exact          | target      | Exact object graph ID                                            |
+| pin-version        | version     | Exact normalized numeric version or identical opaque label       |
+| replace            | target      | Authorized replacement object graph ID                           |
+| float-newest       | none        | Newest eligible version                                          |
+| float-within-major | version     | Newest in the configured branch of that version                  |
+| float-ranked       | none        | Highest eligible #32463 result                                   |
+| float-lineage      | lineage     | Newest eligible object with verified ancestry from this graph ID |
 
 The host's synchronous `eligible(row,request)` must positively attest
 the exact signed binding, visibility, object bytes, retraction status

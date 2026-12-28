@@ -29,3 +29,5 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Even-numbered challenge levels open with questions on first-page IDs and unknown block kinds.

@@ -18,7 +18,7 @@ mod world_ssh_props {
             let cloned = proto.clone();
             let dbg_a = format!("{proto:?}");
             let dbg_b = format!("{cloned:?}");
-            prop_assert_eq!(dbg_a, dbg_b);
+            prop_assert_eq!(&dbg_a, &dbg_b);
             prop_assert!(dbg_b.contains(&port.to_string()));
         }
 

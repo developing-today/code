@@ -11,15 +11,11 @@
 //!   error precedence,
 //! - composed host-local use-count enforcement over `NumericRegistry` write admission.
 
-use id_core::numeric_value::{
-    BigInt, KIND_DECIMAL, KIND_INTEGER, NumericLimits, NumericValue,
-};
+use id_core::numeric_value::{BigInt, KIND_DECIMAL, KIND_INTEGER, NumericLimits, NumericValue};
 use id_store::numeric_registry::{
     ALL_KINDS, NumericNamespacePolicy, NumericRegistry, NumericRegistryError, POLICY_VERSION,
 };
-use id_store::use_count_bounds::{
-    CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision,
-};
+use id_store::use_count_bounds::{CapabilityGrant, HostUseEnforcer, LocalUsePolicy, UseDecision};
 use proptest::prelude::*;
 
 proptest! {

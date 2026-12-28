@@ -17,16 +17,16 @@ policy result by itself cannot allocate, transfer or replace a namespace.
 The trusted account service supplies `evidence(actor, normalized, skeleton)`
 synchronously. Its snapshot has these fields.
 
-| Fields | Required meaning |
-| --- | --- |
-| `actor`, `owner` | Both equal the authenticated, enrolled public account ID. |
-| `normalized`, `skeleton` | The exact entity key and visual comparison key being evaluated. |
-| `standing` | Explicitly `good`. |
-| `issued`, `expires` | Integer milliseconds since epoch. Issuance is inclusive and expiry exclusive. |
-| `classification`, `ceiling` | Trusted #30923 stamp and #31062 reader ceiling. |
-| `minAgeMs`, `minActivity` | Explicit integer thresholds. Age may be zero. Activity must be at least one. |
-| `gate` | One of `standard`, `verified`, `reserved`, `auction` or `blocked`. |
-| `verification` | Null or the service's verified evidence described below. |
+| Fields                      | Required meaning                                                              |
+| --------------------------- | ----------------------------------------------------------------------------- |
+| `actor`, `owner`            | Both equal the authenticated, enrolled public account ID.                     |
+| `normalized`, `skeleton`    | The exact entity key and visual comparison key being evaluated.               |
+| `standing`                  | Explicitly `good`.                                                            |
+| `issued`, `expires`         | Integer milliseconds since epoch. Issuance is inclusive and expiry exclusive. |
+| `classification`, `ceiling` | Trusted #30923 stamp and #31062 reader ceiling.                               |
+| `minAgeMs`, `minActivity`   | Explicit integer thresholds. Age may be zero. Activity must be at least one.  |
+| `gate`                      | One of `standard`, `verified`, `reserved`, `auction` or `blocked`.            |
+| `verification`              | Null or the service's verified evidence described below.                      |
 
 Missing, expired, future or mismatched evidence cannot authorize a claim.
 An account service must establish facts and verify the referenced proof

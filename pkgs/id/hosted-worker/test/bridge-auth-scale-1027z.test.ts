@@ -60,14 +60,16 @@ test("high-volume nonce issuance, replay consumption, and TTL expiry fail closed
       signatureHex: sig,
       nowMs: now + 1,
     });
+    assert.ok(peer);
     assert.equal(peer.bindingId, BINDING_A);
 
     const batch = mintVerifiedBridgeBatch(peer, body);
-    assert.doesNotThrow(() => assertVerifiedBridgeBatch(batch, BINDING_A, body));
+    assert.doesNotThrow(() => assertVerifiedBridgeBatch(batch, BINDING_A, "push", body));
+    assert.throws(() => assertVerifiedBridgeBatch(batch, BINDING_A, "heads", body), /invalid or bound/);
 
     // Replaying the same nonce must fail closed.
-    await assert.rejects(() =>
-      verifyProof(store, {
+    assert.equal(
+      await verifyProof(store, {
         bindingId: BINDING_A,
         irohHex: key.publicHex,
         context: "push",
@@ -76,14 +78,18 @@ test("high-volume nonce issuance, replay consumption, and TTL expiry fail closed
         signatureHex: sig,
         nowMs: now + 2,
       }),
+      null,
     );
+    assert.equal(store.metaGet("bridge:nonce"), null);
   }
 
   // Expired nonce fails closed.
   const { nonce: expiredNonce } = issueNonce(store, 50_000);
-  const expiredSig = bytesToHex(await key.sign(authTranscript(BINDING_A, expiredNonce, "heads", bodyHashHex(new Uint8Array(0)))));
-  await assert.rejects(() =>
-    verifyProof(store, {
+  const expiredSig = bytesToHex(
+    await key.sign(authTranscript(BINDING_A, expiredNonce, "heads", bodyHashHex(new Uint8Array(0)))),
+  );
+  assert.equal(
+    await verifyProof(store, {
       bindingId: BINDING_A,
       irohHex: key.publicHex,
       context: "heads",
@@ -92,7 +98,9 @@ test("high-volume nonce issuance, replay consumption, and TTL expiry fail closed
       signatureHex: expiredSig,
       nowMs: 50_000 + NONCE_TTL_MS + 1,
     }),
+    null,
   );
+  assert.equal(store.metaGet("bridge:nonce"), null);
 
   const stats = bridgeAuthStats();
   assert.equal(stats.noncesIssued, 41);

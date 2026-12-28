@@ -55,17 +55,17 @@ In decentralized P2P networks (like `id` over `iroh`), updates frequently arrive
 
 ## Benchmarks, Performance & Comparison Matrix
 
-| Dimension | `Loro` (`loro-crdt@1.17.0` Wasm/Rust) | `Loro` (`loro.js@0.4.0` Pure TS) | `Automerge 3.0+` (`Hexane` + `Repo 3.0`) |
-| :--- | :--- | :--- | :--- |
-| **Core Algorithm** | `Eg-walker` + Fugue text + native movable tree | Pure-TS `Eg-walker` implementation | Columnar `Hexane` RGA/list/map + rich text |
-| **History Compaction** | First-class `shallow-snapshot` at `Frontiers` | First-class `shallow-snapshot` at `Frontiers` | Full history preserved; `Sedimentree` strata compaction on disk/wire |
-| **Memory Profile** | Low runtime overhead; no permanent tombstones | Higher JS heap overhead than Wasm; zero Wasm init cost | `>10x` memory reduction vs. Automerge 2.x via `Hexane` |
-| **Pending Out-of-Order Ops** | `exportPendingUpdates()` (since `1.17.0`) | `exportPendingUpdates()` (since `0.4.0`) | Loose commits persisted in `Subduction` storage adapter |
-| **GDPR / PII Erasure** | Native via shallow cut + cold-archive purge | Native via shallow cut + cold-archive purge | Requires document fork / epoch rotation (author masking is view-only) |
-| **E2EE & Relay Sync** | Bring-your-own transport & E2EE layer | Bring-your-own transport & E2EE layer | Native `Subduction` + `Keyhive` (`Keyline` + `BeeKEM`) stack |
-| **Movable Tree Support** | Built-in `LoroTree` container | Built-in `LoroTree` container | Must be modeled in app layer over maps/lists |
+| Dimension                    | `Loro` (`loro-crdt@1.17.0` Wasm/Rust)          | `Loro` (`loro.js@0.4.0` Pure TS)                       | `Automerge 3.0+` (`Hexane` + `Repo 3.0`)                              |
+| :--------------------------- | :--------------------------------------------- | :----------------------------------------------------- | :-------------------------------------------------------------------- |
+| **Core Algorithm**           | `Eg-walker` + Fugue text + native movable tree | Pure-TS `Eg-walker` implementation                     | Columnar `Hexane` RGA/list/map + rich text                            |
+| **History Compaction**       | First-class `shallow-snapshot` at `Frontiers`  | First-class `shallow-snapshot` at `Frontiers`          | Full history preserved; `Sedimentree` strata compaction on disk/wire  |
+| **Memory Profile**           | Low runtime overhead; no permanent tombstones  | Higher JS heap overhead than Wasm; zero Wasm init cost | `>10x` memory reduction vs. Automerge 2.x via `Hexane`                |
+| **Pending Out-of-Order Ops** | `exportPendingUpdates()` (since `1.17.0`)      | `exportPendingUpdates()` (since `0.4.0`)               | Loose commits persisted in `Subduction` storage adapter               |
+| **GDPR / PII Erasure**       | Native via shallow cut + cold-archive purge    | Native via shallow cut + cold-archive purge            | Requires document fork / epoch rotation (author masking is view-only) |
+| **E2EE & Relay Sync**        | Bring-your-own transport & E2EE layer          | Bring-your-own transport & E2EE layer                  | Native `Subduction` + `Keyhive` (`Keyline` + `BeeKEM`) stack          |
+| **Movable Tree Support**     | Built-in `LoroTree` container                  | Built-in `LoroTree` container                          | Must be modeled in app layer over maps/lists                          |
 
-*Source grounding*: [Loro JS API Reference](https://loro.dev/docs/api/js), [Loro Persistence Docs](https://loro.dev/docs/tutorial/persistence), [Automerge Blog Index](https://automerge.org/blog/), [Automerge Concepts](https://automerge.org/docs/reference/concepts/).
+_Source grounding_: [Loro JS API Reference](https://loro.dev/docs/api/js), [Loro Persistence Docs](https://loro.dev/docs/tutorial/persistence), [Automerge Blog Index](https://automerge.org/blog/), [Automerge Concepts](https://automerge.org/docs/reference/concepts/).
 
 ## Trade-Offs, Failure Modes & Mitigations
 

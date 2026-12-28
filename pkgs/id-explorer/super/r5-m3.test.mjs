@@ -1074,7 +1074,7 @@ test('R5-M3 i4 • player.mjs guards visibilitychange/pagehide on ended sessions
   const listenersSrc = extractBlock(
     playerSrc,
     'document.addEventListener("visibilitychange",()=>{',
-    'for (const tabBtn of document.querySelectorAll(',
+    'bindSessionFilters(document.body,',
   )
 
   const makeHarness = ({initialRecord = null, withGetRun = true, lifecycle = 'ended', runId = 'run-i4-1'} = {}) => {

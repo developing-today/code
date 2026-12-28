@@ -15,9 +15,10 @@ fn safe_slug_strategy() -> impl Strategy<Value = String> {
         ("[a-z0-9]{1,6}", "[a-z0-9]{1,6}").prop_map(|(a, b)| format!("{a}_{b}")),
     ]
     .prop_filter("exclude forbidden tokens", |s| {
-        !FORBIDDEN_SLUG_TOKENS.iter().any(|tok| {
-            s.split(['-', '_', '/']).any(|seg| seg == *tok)
-        }) && !FORBIDDEN_COMPOUND_SLUGS.iter().any(|comp| s.contains(comp))
+        !FORBIDDEN_SLUG_TOKENS
+            .iter()
+            .any(|tok| s.split(['-', '_', '/']).any(|seg| seg == *tok))
+            && !FORBIDDEN_COMPOUND_SLUGS.iter().any(|comp| s.contains(comp))
     })
 }
 

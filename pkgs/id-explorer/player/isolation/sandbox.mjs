@@ -1,5 +1,6 @@
 // The trusted caller supplies policy. An uploaded manifest never chooses the
 // worker, the admission key, the grants, the budget or the status provider.
+import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
 
 const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -134,7 +135,7 @@ function publicReads(host, admission, signal, replay, permissions) {
   check(token(policy) && typeof resolve === "function", "capability");
   const { app, publisher, buildSha256, expires, allowed } = admission;
   const { port1, port2 } = new MessageChannel();
-  port1.onmessage = async ({ data: { object, fragment } }) => {
+  port1.onmessage = async ({ data: { object, fragment, scalar } }) => {
     const active = () => !signal.aborted && Date.now() < expires && ref(object) &&
       ((allowed.includes(object) && host.grants?.has(object)) || permissions?.allows(object));
     try {
@@ -143,6 +144,17 @@ function publicReads(host, admission, signal, replay, permissions) {
       // on replay. A digest by itself grants no access to a descriptor.
       const row = await resolve({ app, publisher, buildSha256, policy, object, replay }, signal);
       check(active() && host.publicGraph.policy === policy && row?.visibility === "public", "capability");
+      // Apply visibility and use checks to host-shipped files and
+      // extracted bytes. Never consult either store on replay.
+      if (scalar && !replay && host.publicGraph.local) {
+        const input = await host.publicGraph.local(object, MAX_ANSWER, signal);
+        check(active() && host.publicGraph.policy === policy, "capability");
+        if (input != null) {
+          check(input instanceof Uint8Array && input.length <= MAX_ANSWER, "bad_content");
+          const bytes = new Uint8Array(input);
+          return port1.postMessage({ bytes }, [bytes.buffer]);
+        }
+      }
       if (!fragment) {
         if (!row.file) return port1.postMessage({ file: null });
         const { kind, format, label, hash, size, sources } = row.file;

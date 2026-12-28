@@ -34,16 +34,16 @@ Keeping `developing-today/code`'s Nix flake portable across **upstream CppNix (`
 
 ### Attic / Atticus Two-Level Deduplication & Split-Mode Architecture
 
-| Component / Setting | Default / Recommended Value | Operational Effect |
-| :--- | :--- | :--- |
-| **Deduplication Level 1 (NAR)** | Global content-addressed NAR Store | Exact store-path matches across tenants skip chunking and upload immediately |
-| **Deduplication Level 2 (Chunks)** | **FastCDC** (`nar-size-threshold = 65536`, `min = 16384`, `avg = 65536`, `max = 262144`) | Splits large NARs (Rust/Zig/Roc binaries) into 16–256 KiB chunks stored once globally |
-| **Compression** | `zstd` (default; `brotli` / `xz` optional) | Fast decompression for CI cold pulls; strong ratio on LLVM/Rust debug/archive payloads |
-| **Signing Model** | Managed server-side on-the-fly signing | CI pushers hold scoped upload tokens only—never the cache's private signing key |
-| **Database Backend** | PostgreSQL (production) / SQLite (single-node) | Enables horizontal replication of stateless API nodes |
-| **Process Split (`--mode`)** | `api-server` (stateless, replicated) + `garbage-collector` (singleton) | Prevents concurrent GC races; default GC interval 12h with LRU retention (`--retention-period`) |
+| Component / Setting                | Default / Recommended Value                                                              | Operational Effect                                                                              |
+| :--------------------------------- | :--------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| **Deduplication Level 1 (NAR)**    | Global content-addressed NAR Store                                                       | Exact store-path matches across tenants skip chunking and upload immediately                    |
+| **Deduplication Level 2 (Chunks)** | **FastCDC** (`nar-size-threshold = 65536`, `min = 16384`, `avg = 65536`, `max = 262144`) | Splits large NARs (Rust/Zig/Roc binaries) into 16–256 KiB chunks stored once globally           |
+| **Compression**                    | `zstd` (default; `brotli` / `xz` optional)                                               | Fast decompression for CI cold pulls; strong ratio on LLVM/Rust debug/archive payloads          |
+| **Signing Model**                  | Managed server-side on-the-fly signing                                                   | CI pushers hold scoped upload tokens only—never the cache's private signing key                 |
+| **Database Backend**               | PostgreSQL (production) / SQLite (single-node)                                           | Enables horizontal replication of stateless API nodes                                           |
+| **Process Split (`--mode`)**       | `api-server` (stateless, replicated) + `garbage-collector` (singleton)                   | Prevents concurrent GC races; default GC interval 12h with LRU retention (`--retention-period`) |
 
-*Sources*: [Introducing Attic](https://discourse.nixos.org/t/introducing-attic-a-self-hostable-nix-binary-cache-server/24343), [Attic R2 Deployment](https://lgug2z.com/articles/deploying-a-cloudflare-r2-backed-nix-binary-cache-attic-on-fly-io/), and [Atticus Documentation](https://github.com/matteo-pacini/atticus).
+_Sources_: [Introducing Attic](https://discourse.nixos.org/t/introducing-attic-a-self-hostable-nix-binary-cache-server/24343), [Attic R2 Deployment](https://lgug2z.com/articles/deploying-a-cloudflare-r2-backed-nix-binary-cache-attic-on-fly-io/), and [Atticus Documentation](https://github.com/matteo-pacini/atticus).
 
 ## 3. Failure Modes & Operational Gotchas
 

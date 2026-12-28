@@ -1,1 +1,1 @@
-package [Consumer] { runtime: "../package.roc" }
+package [Consumer, RuntimeResilience2009z] { runtime: "../package.roc" }

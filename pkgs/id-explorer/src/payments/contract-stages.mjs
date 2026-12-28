@@ -3,6 +3,7 @@
 import { cycleParts } from "./cycle-legs.mjs";
 import { contractConditions, evaluateContractConditions } from "./contract-conditions.mjs";
 import { isContractOrder } from "./contract-terms.mjs";
+import { commitment } from "./signing.mjs";
 import { graphId } from "./evidence.mjs";
 import { identifier, publicKey, requireLedger } from "./stage.mjs";
 
@@ -114,7 +115,7 @@ function prepareChecks(order, step, at, totals, rate) {
     }
     return freeze(checks);
   }
-  return { evaluate, finish, staged };
+  return { evaluate, finish, staged, checks };
 }
 
 // The book, this driver and the prepared ledger write share one storage
@@ -153,8 +154,10 @@ export class ContractStages {
 
   #settle(order, prepared, legs) {
     const { contract, attempt, index } = order;
-    const committed = prepared.commit();
-    check(committed === undefined || committed === true);
+    if (prepared.commit) {
+      const committed = prepared.commit();
+      check(committed === undefined || committed === true);
+    }
     this.#sql("INSERT INTO contract_stage_outputs VALUES(?,?,?,?,?)",
       contract, attempt, index, prepared.transaction, prepared.digest);
     for (const { unit, from, amount, kind } of legs) {
@@ -235,6 +238,67 @@ export class ContractStages {
     // delivery before the next stage can observe any account.
     if (!failed && result.deliver) await result.deliver();
     return committed;
+  }
+
+  // Each signature names the frontier it joins. Validate one ordered
+  // batch, while charging each contract only its own turnover.
+  async joined(orders) {
+    const at = this.#now();
+    check(natural(at) && orders.length >= 2 && orders.length <= 64 &&
+      new Set(orders.map(order => order.contract)).size === orders.length);
+    const leaves = [], owners = [];
+    const rows = orders.map(order => {
+      check(isContractOrder(order) && order.current() && !this.#validating.has(order.contract));
+      const plan = stagePlan(order.terms.template, { platformRate: () => true });
+      const step = plan[order.index];
+      const state = prepareChecks(order, step, at, this.totals(order.contract), this.#rate);
+      const pending = { order, path: null };
+      for (const [index, leaf] of step.stages.entries()) {
+        const ops = freeze(leaf.ops.map(op => freeze({ ...op, unit: op.unit ?? order.terms.unit })));
+        leaves.push(freeze({ ...leaf, ops, origin: order.contract }));
+        owners.push({ pending, state, index });
+      }
+      return { order, pending, state, more: order.index + 1 < plan.length };
+    });
+    for (const { pending, order } of rows) this.#validating.set(order.contract, pending);
+    try {
+      let checked = 0;
+      const result = await this.#prepare(freeze({ orders, contract: orders[0].contract,
+        stages: freeze(leaves), at, unit: orders[0].terms.unit, check: index => {
+          check(index === checked++ && index < leaves.length);
+          const { state, pending, index: local } = owners[index];
+          for (const row of rows) row.pending.path = null;
+          let node = pending.order.terms.template, inside = false;
+          for (const child of leaves[index].path) {
+            if (node.mode === "all-atomic") inside = true;
+            else if (inside && node.stages.length > 1) pending.path = leaves[index].path;
+            node = node.stages[child];
+          }
+          return state.evaluate(local);
+        } }));
+      const failed = !!result.failure;
+      check(failed ? checked === result.index + 1 && ["leg", "condition"].includes(result.failure) :
+        checked === leaves.length && graphId(result.digest) && graphId(result.transaction));
+      const outcomes = this.#storage.transactionSync(() => {
+        requireLedger(orders.every(order => order.current()) && result.current(), "stale-contract-order");
+        if (!failed) check(result.commit() === true);
+        return rows.map(({ order, state, more }) => {
+          if (!failed) this.#settle(order, { transaction: commitment("joined-settlement",
+            { contract: order.contract, cycle: result.transaction }), digest: result.digest }, state.staged);
+          return order.commit({ stage: order.index, next: !failed && more ? order.index + 1 : null,
+            outcome: failed ? "failed" : more ? "advanced" : "settled",
+            kind: failed ? result.failure : null, reason: failed ? result.reason : null,
+            output: failed ? null : result.digest,
+            inputs: { at, attempt: order.attempt, position: order.index, checks: state.checks,
+              path: failed ? leaves[result.index].path : [], failedContract: failed ? leaves[result.index].origin : null,
+              transaction: failed ? null : result.transaction } });
+        });
+      });
+      if (!failed) await result.deliver();
+      return outcomes;
+    } finally {
+      for (const order of orders) this.#validating.delete(order.contract);
+    }
   }
 
   async run(order, book) {

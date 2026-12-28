@@ -74,6 +74,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
 - **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:392`), matching `app.toml` (`purity = "pure"`, `permissions = []`).

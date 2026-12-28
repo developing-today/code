@@ -59,8 +59,14 @@ fn takeover_revokes_entire_lineage_disables_peer_and_blocks_later_rotated_keys()
     assert!(blast.is_empty());
 
     // All existing keys and the server peer are immediately refused.
-    assert_eq!(responder.decision(&k1, "hub-a", 300), Err(Refusal::RevokedKey));
-    assert_eq!(responder.decision(&k2, "hub-a", 300), Err(Refusal::RevokedKey));
+    assert_eq!(
+        responder.decision(&k1, "hub-a", 300),
+        Err(Refusal::RevokedKey)
+    );
+    assert_eq!(
+        responder.decision(&k2, "hub-a", 300),
+        Err(Refusal::RevokedKey)
+    );
     assert_eq!(
         responder.decision(&k1, "relay-other", 300),
         Err(Refusal::RevokedKey)
@@ -115,7 +121,15 @@ fn blast_radius_uses_local_admission_time_and_ignores_backdated_issuer_claimed_a
 
     // Prior record admitted at 300 (before suspected_from = 400).
     responder
-        .admit("rec-prior", obj(1), k1, "hub-t", 300, Some(300), b"prior".to_vec())
+        .admit(
+            "rec-prior",
+            obj(1),
+            k1,
+            "hub-t",
+            300,
+            Some(300),
+            b"prior".to_vec(),
+        )
         .expect("admit prior");
     // Suspect record admitted at 500, but hostile signer backdates issuer_claimed_at to 10.
     responder
@@ -144,7 +158,10 @@ fn blast_radius_uses_local_admission_time_and_ignores_backdated_issuer_claimed_a
 
     assert_eq!(blast.record_count(), 2);
     assert_eq!(blast.object_count(), 2);
-    assert_eq!(blast.in_window(Window::Prior), BTreeSet::from(["rec-prior".to_owned()]));
+    assert_eq!(
+        blast.in_window(Window::Prior),
+        BTreeSet::from(["rec-prior".to_owned()])
+    );
     assert_eq!(
         blast.in_window(Window::Suspect),
         BTreeSet::from(["rec-backdated".to_owned()])
@@ -192,7 +209,10 @@ fn key_compromise_keeps_server_enabled_and_allows_unrevoked_key_reattestation() 
         .expect("declare key compromise");
 
     // k1 is revoked, but hub-k and k2 remain active.
-    assert_eq!(responder.decision(&k1, "hub-k", 310), Err(Refusal::RevokedKey));
+    assert_eq!(
+        responder.decision(&k1, "hub-k", 310),
+        Err(Refusal::RevokedKey)
+    );
     assert_eq!(responder.decision(&k2, "hub-k", 310), Ok(()));
 
     // Re-attesting rec-1 with k2 (same honest server's unrevoked key) clears it.

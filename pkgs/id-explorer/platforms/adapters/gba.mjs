@@ -457,7 +457,18 @@ function snapshotRestoreEnvelopeOnce(rawEnvelope) {
   }
 }
 
+const NativeUint8Array = Uint8Array;
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+
 function bytesToBase64(bytes) {
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64"
+    );
+  }
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -483,6 +494,9 @@ export function isCanonicalBase64(s) {
   const len = s.length;
   if ((len & 3) !== 0) return false;
   if (len === 0) return true;
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(NativeBufferFrom(s, "base64"), "base64") === s;
+  }
 
   const bodyEnd = len - 4;
   for (let i = 0; i < bodyEnd; i++) {
@@ -509,12 +523,22 @@ export function isCanonicalBase64(s) {
   return true;
 }
 
-function base64ToBytes(b64) {
-  if (!isCanonicalBase64(b64)) {
+function base64ToBytes(b64, alreadyValidated = false) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) {
+    throw new Error("non-canonical base64");
+  }
+  if (NativeBufferFrom && NativeBufferToString) {
+    const buf = NativeBufferFrom(b64, "base64");
+    if (!alreadyValidated && NativeBufferToString.call(buf, "base64") !== b64) {
+      throw new Error("non-canonical base64");
+    }
+    return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  if (!alreadyValidated && !isCanonicalBase64(b64)) {
     throw new Error("non-canonical base64");
   }
   const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
+  const out = new NativeUint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
   return out;
 }
@@ -1751,7 +1775,7 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
 
       let rawState;
       try {
-        rawState = base64ToBytes(p.stateBase64);
+        rawState = base64ToBytes(p.stateBase64, true);
       } catch {
         return { ok: false, code: "invalid_payload", reason: "corrupt base64 in GBA save payload" };
       }

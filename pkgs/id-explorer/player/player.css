@@ -2343,7 +2343,8 @@ body:has(#game-dialog[open]) {
 }
 
 body:not([data-focus]):is([data-session-tab="saves"], [data-session-tab="share"])
-  #controls > :is(#keys, #line, #hint, .pad-mode-bar, .ld-manual) {
+  #controls
+  > :is(#keys, #line, #hint, .pad-mode-bar, .ld-manual) {
   /* Override game-specific grid and flex layouts, including virtual decks. */
   display: none !important;
 }
@@ -3693,12 +3694,14 @@ body.bar-bottom[data-cabinet="play"][data-state="ready"] #main-content:not(.bc) 
   grid-template-rows: minmax(0, 1fr) auto auto;
   grid-template-columns: minmax(0, 1fr);
 }
-body.bar-bottom[data-cabinet="play"][data-state="ready"] #main-content:not(.bc):has(> .tool-form:not([hidden], :empty)) {
+body.bar-bottom[data-cabinet="play"][data-state="ready"]
+  #main-content:not(.bc):has(> .tool-form:not([hidden], :empty)) {
   grid-template-areas: "tool" "field" "pad" "bar";
   grid-template-rows: auto minmax(120px, 1fr) auto auto;
 }
 @media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
-  body.bar-bottom[data-cabinet="play"][data-state="ready"] #main-content:not(.bc):not(:has(> .tool-form:not([hidden], :empty))) {
+  body.bar-bottom[data-cabinet="play"][data-state="ready"]
+    #main-content:not(.bc):not(:has(> .tool-form:not([hidden], :empty))) {
     grid-template-areas: "field pad" "field bar";
     grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
     grid-template-rows: minmax(0, 1fr) auto;

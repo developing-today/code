@@ -4,17 +4,17 @@ A five-stage tectonic grid puzzle-strategy game on a 13 × 9 mine map. Reach all
 
 ## Controls
 
-| Input           | Effect                                                                                       |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| `w` `a` `s` `d` | Move or dig north, west, south, east                                                         |
-| `x`             | Wait one turn (advances faults and aftershock countdown)                                     |
-| `b`             | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn) |
-| `u`             | Undo the last brace placed (refunds 1 brace until locked in by an aftershock)                |
-| `n` / `next`    | Advance after a rescue; retry the stage after a loss; after stage 5, start a new cycle with faults shifted |
-| `hint` / `h` / `help` | Reveal brace/objective advice (which hub to brace, or nearest miner heading); costs 25 score each and forfeits Gold |
-| `1` – `5`       | Jump directly to a campaign stage (keeps seed shift and cleared mask)                        |
-| `reset` / `retry` | Restart the current stage (keeps seed shift and cleared mask)                              |
-| `records`       | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view  |
+| Input                 | Effect                                                                                                                           |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d`       | Move or dig north, west, south, east                                                                                             |
+| `x`                   | Wait one turn (advances faults and aftershock countdown)                                                                         |
+| `b`                   | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn)                                     |
+| `u`                   | Undo the last brace placed (refunds 1 brace until locked in by an aftershock)                                                    |
+| `n` / `next`          | Advance after a rescue; retry the stage after a loss; after stage 5, start a new cycle with faults shifted                       |
+| `hint` / `h` / `help` | Reveal brace/objective advice (which hub to brace, or nearest miner heading); costs 25 score each and forfeits Gold              |
+| `1` – `5`             | Jump to a campaign stage up to one past the highest cleared stage (locked stages are ignored; keeps seed shift and cleared mask) |
+| `reset` / `retry`     | Restart the current stage (keeps seed shift and cleared mask)                                                                    |
+| `records`             | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view                                      |
 
 ## Campaign Stages
 
@@ -36,7 +36,7 @@ Each seed shifts fault starting positions and quake schedules deterministically 
 - **Air economy**: Solid ground (`:`), miners, and air tanks cost 2 air to excavate; open tunnels (`.`) and waiting cost 1; rubble (`R`) costs 3. Air tanks (`T`) restore 12 air once. Reaching `H` with all 3 miners on your last breath counts.
 - **Goal, danger, and feedback lines**: The view always shows a goal/score/medal-pace line (`crew n/3 -> H`, current score, Gold/Silver/Bronze pace with hub-brace/blocked/used counts), a `DANGER:` line when a quake is imminent (naming the unbraced hub, or confirming a brace will block), the player stands in the collapse/fault path, integrity ≤ 30%, or air ≤ 12, and a feedback line explaining why an action would fail right now (e.g. bracing the lift, no braces left) plus the valid command set — unknown commands are ignored. A declared button row (`[w] [a] [s] [d] [x] [b] [u] [hint] [next] [reset]` in play, `[next] [reset] [1] [2] [3] [4] [5]` after a stage ends) lets the host controls deck build buttons; the text box / terminal send the same commands, and word/uppercase aliases (`north`, `wait`, `brace`, `undo`, `W`, …) normalize to the canonical command.
 - **Hints**: `hint` reveals which quake hub to brace (or the nearest miner's heading / return-to-lift advice). Each hint costs 25 score and forfeits Gold (Silver/Bronze remain available); hints are recorded in the replay path, so snapshots reproduce them exactly.
-- **Structural integrity & medals**: Integrity starts at `100%` and drops `5%` per newly collapsed cell (`+10%` per cave-in hit on the player). Rescued stages earn:
+- **Structural integrity & medals**: Integrity starts at `100%` and drops `5%` per newly collapsed cell (`+10%` per cave-in hit on the player); at `0%` the mine crushes you (`crushed`), unless that same move completes the rescue. Rescued stages earn:
   - **Gold**: `braces_used ≤ par_braces`, all par braces placed on quake hubs, `blocked_waves ≥ par_braces`, `0` cave-ins, and no hints taken (first-cycle waves fire before any brace can reach them, so integrity loss is unavoidable and no longer gates Gold)
   - **Silver**: `braces_used ≤ par_braces + 1` and (at least one hub brace or `integrity ≥ 60%`)
   - **Bronze**: any other valid rescue

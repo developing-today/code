@@ -53,7 +53,7 @@ point or automatic startup hook. Both reuse the existing account signer.
 A missing signer stops enrollment. Timestamps record the actual assignment
 of the primary, without inferring when an older account was created.
 
-* Call `backfillPrimaryNamespaces(accounts, limit)` until `done`. Each call
+- Call `backfillPrimaryNamespaces(accounts, limit)` until `done`. Each call
   reads up to 32 rows (16 by default) from one account source. A private
   checkpoint captures each source's last row number and upper bound. A
   replay after interruption reuses the original signed receipts. Evidence
@@ -62,7 +62,7 @@ of the primary, without inferring when an older account was created.
   list or identity evidence leaves the catalog. A device key with no
   remaining record has no central inventory. Its next verified sign-in
   still enrolls it.
-* Call `backfillLegacyPrimary(accounts, env)` on the initialized names shard
+- Call `backfillLegacyPrimary(accounts, env)` on the initialized names shard
   until `done`. Pre-registry public name writes required the signed-in
   account's own public ID. Each call projects at most one such owner as
   unlisted and moves its existing bindings atomically, subject to the

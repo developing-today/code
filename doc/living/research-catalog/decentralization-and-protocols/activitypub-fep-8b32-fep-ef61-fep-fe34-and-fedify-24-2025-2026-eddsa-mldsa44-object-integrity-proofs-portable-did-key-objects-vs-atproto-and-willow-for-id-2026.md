@@ -17,12 +17,12 @@ Over 2024–2026, the Fediverse Enhancement Proposal (FEP) ecosystem assembled a
 
 ## 2. Protocol Stack Architecture & Verification Rules
 
-| Proposal | Status (Late 2026) | Core Primitive | Key Security / Interop Rule |
-| :--- | :--- | :--- | :--- |
-| **`FEP-8b32`** | **Final** | W3C Data Integrity proofs on ActivityPub objects/activities (`eddsa-jcs-2022`, `mldsa44-jcs-2024`). | Top-level integrity proof MUST take precedence over HTTP Signature; legacy Linked Data `signature` MUST be stripped before verifying `proof` ([FEP-8b32](https://fediverse.codeberg.page/fep/fep/8b32/)). |
-| **`FEP-ef61`** | **Draft** (Mitra, Streams, Fedify `2.4`) | `ap://` / `ap+ef61://did:key:...` URIs + `gateways` list + media integrity protection. | `verificationMethod` MUST be a DID URL whose DID matches the decoded DID authority of the object's canonical URI ([Fedify #832](https://github.com/fedify-dev/fedify/issues/832)). |
-| **`FEP-fe34`** | **Draft** (supersedes `FEP-c7d3`) | Origin-based authentication + `reciprocal claims` + strict embedded-object validation. | Media uploads MUST be served from a separate origin/subdomain; May 2026 update discourages partially embedded objects ([SocialHub FEP-fe34](https://socialhub.activitypub.rocks/t/fep-fe34-origin-based-security-model/4292?page=5)). |
-| **`FEP-ae97`** | **Draft** | Client-side activity signing with user-held keys. | Pairs with `FEP-8b32` + `FEP-ef61` so servers act as untrusted delivery gateways rather than key custodians ([W3C ActivityPub #529](https://github.com/w3c/activitypub/issues/529)). |
+| Proposal       | Status (Late 2026)                       | Core Primitive                                                                                      | Key Security / Interop Rule                                                                                                                                                                                                           |
+| :------------- | :--------------------------------------- | :-------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`FEP-8b32`** | **Final**                                | W3C Data Integrity proofs on ActivityPub objects/activities (`eddsa-jcs-2022`, `mldsa44-jcs-2024`). | Top-level integrity proof MUST take precedence over HTTP Signature; legacy Linked Data `signature` MUST be stripped before verifying `proof` ([FEP-8b32](https://fediverse.codeberg.page/fep/fep/8b32/)).                             |
+| **`FEP-ef61`** | **Draft** (Mitra, Streams, Fedify `2.4`) | `ap://` / `ap+ef61://did:key:...` URIs + `gateways` list + media integrity protection.              | `verificationMethod` MUST be a DID URL whose DID matches the decoded DID authority of the object's canonical URI ([Fedify #832](https://github.com/fedify-dev/fedify/issues/832)).                                                    |
+| **`FEP-fe34`** | **Draft** (supersedes `FEP-c7d3`)        | Origin-based authentication + `reciprocal claims` + strict embedded-object validation.              | Media uploads MUST be served from a separate origin/subdomain; May 2026 update discourages partially embedded objects ([SocialHub FEP-fe34](https://socialhub.activitypub.rocks/t/fep-fe34-origin-based-security-model/4292?page=5)). |
+| **`FEP-ae97`** | **Draft**                                | Client-side activity signing with user-held keys.                                                   | Pairs with `FEP-8b32` + `FEP-ef61` so servers act as untrusted delivery gateways rather than key custodians ([W3C ActivityPub #529](https://github.com/w3c/activitypub/issues/529)).                                                  |
 
 ### `FEP-8b32` Cryptosuites & Post-Quantum Readiness
 
@@ -54,13 +54,13 @@ Fedify enforces six explicit verification outcomes (`not a portable object`, `mi
 
 ## 4. Comparison: ActivityPub `FEP-ef61` vs. AT Protocol, `did:webvh`, Pubky, and Willow
 
-| Dimension | ActivityPub (`FEP-8b32` + `FEP-ef61`) | AT Protocol (`did:plc` + MST) | `did:webvh` (`1.0`–`2.0`) | Willow / Meadowcap (`willow25`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Root Identity** | `did:key` (or composable DID) inside `ap+ef61://` URI | `did:plc` (centralized PLC directory) or `did:web` | Self-certifying DNS-bound log (`did:webvh`) with witnesses | Ed25519 namespace & subspace public keys |
-| **Data Encoding & Canon** | JSON-LD + JCS (`eddsa-jcs-2022` / `mldsa44-jcs-2024`) | DAG-CBOR + MST (Merkle Search Tree) | JSONL verifiable history log | Binary 3D coordinates + BLAKE3/Meadowcap capabilities |
-| **Sync & Offline Model** | Push/pull HTTP inbox + replaceable `gateways` | Append-only repo + Relay firehose / `Tap` | HTTP fetch of verifiable log | True P2P 3D range-based set reconciliation (RBSR) |
-| **Key Rotation** | Weak with raw `did:key`; requires alternative DID method | Built-in (`did:plc` rotation keys + 72h recovery window) | Built-in via pre-rotation + witness log | Capability delegation / attenuation via Meadowcap |
-| **Wasm / Android Fit** | Good (JCS + Ed25519/ML-DSA-44; no RDF canonicalizer needed) | Strong (CBOR + MST verification in Rust/Wasm) | Good (lightweight log verifier) | Native Rust/Go P2P + offline-first |
+| Dimension                 | ActivityPub (`FEP-8b32` + `FEP-ef61`)                       | AT Protocol (`did:plc` + MST)                            | `did:webvh` (`1.0`–`2.0`)                                  | Willow / Meadowcap (`willow25`)                       |
+| :------------------------ | :---------------------------------------------------------- | :------------------------------------------------------- | :--------------------------------------------------------- | :---------------------------------------------------- |
+| **Root Identity**         | `did:key` (or composable DID) inside `ap+ef61://` URI       | `did:plc` (centralized PLC directory) or `did:web`       | Self-certifying DNS-bound log (`did:webvh`) with witnesses | Ed25519 namespace & subspace public keys              |
+| **Data Encoding & Canon** | JSON-LD + JCS (`eddsa-jcs-2022` / `mldsa44-jcs-2024`)       | DAG-CBOR + MST (Merkle Search Tree)                      | JSONL verifiable history log                               | Binary 3D coordinates + BLAKE3/Meadowcap capabilities |
+| **Sync & Offline Model**  | Push/pull HTTP inbox + replaceable `gateways`               | Append-only repo + Relay firehose / `Tap`                | HTTP fetch of verifiable log                               | True P2P 3D range-based set reconciliation (RBSR)     |
+| **Key Rotation**          | Weak with raw `did:key`; requires alternative DID method    | Built-in (`did:plc` rotation keys + 72h recovery window) | Built-in via pre-rotation + witness log                    | Capability delegation / attenuation via Meadowcap     |
+| **Wasm / Android Fit**    | Good (JCS + Ed25519/ML-DSA-44; no RDF canonicalizer needed) | Strong (CBOR + MST verification in Rust/Wasm)            | Good (lightweight log verifier)                            | Native Rust/Go P2P + offline-first                    |
 
 ## 5. Concrete Relevance to `developing-today/code` (`id`, `Launchpad`, `Cloudflare`)
 

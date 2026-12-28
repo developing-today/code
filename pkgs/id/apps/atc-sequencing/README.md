@@ -54,11 +54,11 @@ Landing an arrived plane when `ticks >= runway_free` and `ticks < plane.fuel` aw
 
 At completion the view and `records` show a grade. A win is graded on score (`S` at 230+, then `A`/`B`/`C`/`D` at 210/190/170); a loss is graded on how far the tower got (`F` on shifts 1–2, `D` on shift 3, and `B`/`A`/`S` for losing on endless shift 4/5/6+).
 
-The view header reads `TOWER CONTROL  Shift <w>/3` (or `Shift <w> endless`), followed by tick, score, and landed count (`Landed x/y`), a `GOAL:` line naming the current objective, one row per plane (`b  ARRIVES 0  FUEL 2`, with ` !! ` appended when that plane is arrived, unlanded, and within two ticks of running dry), the runway status, a `DANGER:` warning when a plane has two or fewer ticks of fuel left — or cannot reach the runway before its fuel runs out at all — any refusal notice, a state-aware `Buttons:` row, and a help line. The `Buttons:` row lists only commands that work right now, typed exactly as shown: the letters of planes that can actually land this tick, plus `tick`, `pause`, `retry`, `reset`, and `help` during play; `pause`/`retry`/`reset`/`help` while paused; `n`/`retry`/`reset`/`help` after a win; and `retry`/`reset`/`help` after a loss.
+The view header reads `TOWER CONTROL  Shift <w>/3` (or `Shift <w> endless`), followed by tick, score, and landed count (`Landed x/y`), a `GOAL:` line naming the current objective, one row per plane (`b  ARRIVES 0  FUEL 2`, with `!!` appended when that plane is arrived, unlanded, and within two ticks of running dry), the runway status, a `DANGER:` warning when a plane has two or fewer ticks of fuel left — or cannot reach the runway before its fuel runs out at all — any refusal notice, a state-aware `Buttons:` row, and a help line. The `Buttons:` row lists only commands that work right now, typed exactly as shown: the letters of planes that can actually land this tick, plus `tick`, `pause`, `retry`, `reset`, and `help` during play; `pause`/`retry`/`reset`/`help` while paused; `n`/`retry`/`reset`/`help` after a win; and `retry`/`reset`/`help` after a loss.
 
 ## Controls
 
-Commands are canonicalised before anything is recorded: case-insensitive, surrounding whitespace ignored, one pair of surrounding brackets stripped, and aliases accepted — so `B`, ` [b] `, `land b`, and `b` are the same command, and only the canonical form ever reaches the event tape. Every refused command (unknown, empty, extra words, mistimed, off-roster, or after the game has ended) is answered with an explanatory `Notice:` line and consumes nothing: no tick, no tape entry, no score change.
+Commands are canonicalised before anything is recorded: case-insensitive, surrounding whitespace ignored, one pair of surrounding brackets stripped, and aliases accepted — so `B`, `[b]`, `land b`, and `b` are the same command, and only the canonical form ever reaches the event tape. Every refused command (unknown, empty, extra words, mistimed, off-roster, or after the game has ended) is answered with an explanatory `Notice:` line and consumes nothing: no tick, no tape entry, no score change.
 
 - `a`–`g` (also `land <letter>`, `assign <letter>`, `clear <letter>`): assign the matching plane to land (requires `player > 0`, plane arrived, runway clear, and fuel remaining; letters beyond the current shift's roster are refused with a notice naming the roster).
 - `p` / `pause`: toggle pause/resume during active play (requires `player > 0`; freezes ticks, host `time.tick`, and landings, and clears the `time.tick` subscription while paused). `resume` unpauses and is refused with a notice when the clock is already running.
@@ -87,3 +87,29 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.s
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:37-47`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  via `Inspect.stdio(Game.program)` targeting the native `x64musl` 3-callback
+  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: implements the host capability protocol in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  at `game/Game.roc:478-485`, matching `purity = "impure"` and
+  `permissions = ["time.tick"]` in `app.toml`: emits
+  `{"v":1,"subscribe":["time.tick:<speed>"],"requests":[]}` while
+  `outcome == "in_progress"` and unpaused (`1000` ms on wave 1, `800` ms on
+  wave 2, `600` ms on wave 3, stepping `-50` ms per endless wave down to a
+  `300` ms floor at `wave >= 9`), and `"{}"` when paused, won, or lost.

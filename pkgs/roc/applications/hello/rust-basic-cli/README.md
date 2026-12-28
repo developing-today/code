@@ -40,6 +40,7 @@ and it must be regenerated before the first run:
 
 Rebuilding the host overwrites the archive in place; because it is
 ignored, rebuilds no longer dirty the working tree.
+
 ## Related CI Schedules & Registry
 
 Nightly Roc `rust-basic-cli` platform builds and tests run via the
