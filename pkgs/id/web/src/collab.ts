@@ -531,6 +531,7 @@ export function initCollab(
           // reconnect, so the ProseMirror collab plugin must be re-created to avoid
           // version mismatch errors.
           console.log("[collab] Reconnect: re-initializing editor, server version:", version);
+          const hadFocus = editorInstance.view.hasFocus();
           container.removeEventListener("editor:change", handleEditorChange);
           // The view is about to be destroyed; the image browser overlay
           // would outlive it on document.body (#1381).
@@ -541,6 +542,9 @@ export function initCollab(
           myClientID = editorInstance.clientID;
 
           container.addEventListener("editor:change", handleEditorChange);
+          if (hadFocus) {
+            editorInstance.view.focus();
+          }
 
           // Re-notify that editor is ready (re-enables save button etc.)
           if (onEditorReady) {
