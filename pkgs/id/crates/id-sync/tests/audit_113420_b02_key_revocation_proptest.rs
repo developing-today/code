@@ -135,7 +135,7 @@ proptest! {
         // Verify sweep transitions and byte immutability.
         let r_before = reg.find_record("rec-before").unwrap();
         prop_assert_eq!(
-            r_before.status,
+            r_before.status.clone(),
             RecordStatus::Flagged {
                 flagged_at: eff_until + 5,
                 cause: AffectCause::AdmittedBeforeRevocation,
@@ -147,7 +147,7 @@ proptest! {
 
         let r_during = reg.find_record("rec-during").unwrap();
         prop_assert_eq!(
-            r_during.status,
+            r_during.status.clone(),
             RecordStatus::Quarantined {
                 quarantined_at: eff_until + 5,
                 cause: AffectCause::AdmittedUnderRevocation,
@@ -157,8 +157,8 @@ proptest! {
         prop_assert_eq!(r_during.status.historical_validity(), HistoricalValidity::Indeterminate);
         prop_assert_eq!(r_during.signed_bytes.as_slice(), payload_during.as_slice());
 
-        prop_assert_eq!(reg.find_record("rec-after").unwrap().status, RecordStatus::Accepted);
-        prop_assert_eq!(reg.find_record("rec-other").unwrap().status, RecordStatus::Accepted);
+        prop_assert_eq!(reg.find_record("rec-after").unwrap().status.clone(), RecordStatus::Accepted);
+        prop_assert_eq!(reg.find_record("rec-other").unwrap().status.clone(), RecordStatus::Accepted);
 
         // Earlier revocation escalates Flagged -> Quarantined one-way.
         let rev2 = RevocationRecord {
