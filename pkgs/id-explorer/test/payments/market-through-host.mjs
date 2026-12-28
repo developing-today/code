@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { sign } from "../../src/payments/signing.mjs";
 
-export async function buyGear(page, f, returned, restart, purchase) {
+export async function buyGear(page, f, returned, restart, purchase, interrupted) {
   const { buyer, owner, ledger, currency, state, registry, proposal, gear, home } = f;
   const approvals = [];
   let order;
@@ -57,7 +57,22 @@ export async function buyGear(page, f, returned, restart, purchase) {
   await page.reload();
   await mount();
   await button("Review Maple coat").click();
+  if (interrupted) state.interruptMarket = "fund";
   await button("Confirm purchase").click();
+  if (interrupted) {
+    await button("Check purchase status").click();
+    await page.getByText("Payment received", { exact: true }).waitFor();
+    assert.equal(await button("Confirm purchase").count(), 0);
+    assert.equal((await ledger.account(buyer.id)).available, "20");
+    await button("Back to catalog").click();
+    await button("Review Maple coat").click();
+    await button("Finish delivery").waitFor();
+    assert.equal(await button("Confirm purchase").count(), 0);
+    await restart();
+    await page.reload();
+    await mount();
+    await button("Finish delivery").click();
+  }
   await page.getByText("Purchase complete", { exact: true }).waitFor();
   assert.deepEqual(approvals, ["market-accept", "intent"]);
   assert.equal((await ledger.account(buyer.id)).available, "20");
@@ -79,5 +94,6 @@ export async function buyGear(page, f, returned, restart, purchase) {
   for (const id of [buyer.id, owner.id, "fees"]) assert.equal((await ledger.account(id)).available, "0");
   assert.equal((await currency.account("issuance")).available, "0");
   assert.equal(state.captures, 1);
-  console.log("PASS passkey checkout, catalog, signed acceptance, fee, nontransferable gear, restart and chargeback");
+  if (interrupted) console.log("PASS posted purchase recovered after restart without a second payment signature");
+  else console.log("PASS passkey checkout, catalog, signed acceptance, fee, nontransferable gear, restart and chargeback");
 }

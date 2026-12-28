@@ -43,7 +43,14 @@ export async function marketFixture(t, { passkey = false } = {}) {
   function shop() {
     const source = new MarketListings(catalog, config);
     const market = marketHost(catalog, { env, actor: name => actors.get(name), operator: owner.id,
-      sign: (domain, body) => sign(owner.key, domain, body), active: order => source.active(order),
+      sign(domain, body) {
+        if (domain === "market-order" && state.interruptMarket === body.action) {
+          state.interruptMarket = null;
+          throw Error("interrupted order event");
+        }
+        return sign(owner.key, domain, body);
+      },
+      active: order => source.active(order),
       eligible: grant => grant.object === gear.id && !state.hidden && !state.removed });
     env.MARKET_ORDERS = market.orders;
     state.entitlements = market.grants.entitlements;

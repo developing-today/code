@@ -57,7 +57,7 @@ export function mountPrivateMarket(region, { buyer, operator, home, currency, cu
     parent.append(node);
     return node;
   }
-  function button(title, fn) {
+  function button(title, fn, pending = null) {
     const control = add("button", title);
     control.type = "button";
     control.addEventListener("click", async event => {
@@ -68,6 +68,7 @@ export function mountPrivateMarket(region, { buyer, operator, home, currency, cu
         if (!live()) return close();
         panel.replaceChildren();
         add("p", "Marketplace unavailable. Check the current receipt before trying again.");
+        if (pending) button("Check purchase status", () => receipt(pending), pending);
         button("Back to catalog", () => catalog());
       } finally { busy = control.disabled = false; }
     });
@@ -83,10 +84,31 @@ export function mountPrivateMarket(region, { buyer, operator, home, currency, cu
     if (next) button("Next page", () => catalog(next));
     if (!panel.querySelector("button")) add("p", "No matching instant purchases.");
   }
-  async function receipt(id) {
-    const result = await call("receipt", id);
-    check(result.order === id && result.state === "completed" && graphId(result.tx_id));
+  async function receipt(id, status) {
+    const result = status ?? await call("receipt", id);
+    check(result.order === id);
     panel.replaceChildren();
+    if (result.state === "open" && result.tx_id === null) {
+      add("h2", "Payment not confirmed");
+      button("Check purchase status", () => receipt(id), id);
+      button("Review offer", () => review(result.listing, id));
+      button("Back to catalog", () => catalog());
+      return;
+    }
+    check(graphId(result.tx_id));
+    if (["open", "funded", "delivered"].includes(result.state)) {
+      add("h2", "Payment received");
+      add("p", "Transaction " + result.tx_id);
+      add("p", "Delivery is pending. Finishing delivery won't charge you again.");
+      button("Finish delivery", async () => {
+        const done = await call("recover", { order: id, tx_id: result.tx_id });
+        check(done.tx_id === result.tx_id && done.state === "completed");
+        return receipt(id, done);
+      }, id);
+      button("Back to catalog", () => catalog());
+      return;
+    }
+    check(result.state === "completed");
     add("h2", "Purchase complete");
     add("p", "Transaction " + result.tx_id);
     for (const object of result.objects) {
@@ -112,7 +134,11 @@ export function mountPrivateMarket(region, { buyer, operator, home, currency, cu
     const checked = await reviewedMarket(quote, id, { buyer, operator, home, currency });
     const { terms, price, fee, record, order, registered } = checked;
     check(live() && (!expected || order === expected));
-    if (order && (await call("receipt", order)).state === "completed") return receipt(order);
+    if (order) {
+      const status = await call("receipt", order);
+      check(status.order === order);
+      if (status.state !== "open" || status.tx_id !== null) return receipt(order, status);
+    }
     panel.replaceChildren();
     const facts = add("section");
     add("h2", terms.title, facts);
@@ -151,7 +177,7 @@ export function mountPrivateMarket(region, { buyer, operator, home, currency, cu
       const paid = await call("pay", { order, nonce, signature });
       check(paid.order === order);
       return receipt(order);
-    });
+    }, order);
     button("Back to catalog", () => catalog());
   }
   const ready = (order ? receipt(order) : catalog()).catch(error => { close(); throw error; });

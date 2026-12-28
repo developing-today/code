@@ -75,7 +75,7 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     return orders.commit({ record, signature });
   }
   async function settle(id, proof, current) {
-    let order = orders.head(id);
+    const order = orders.head(id);
     check(env.MARKET_ORDERS === orders && order?.fulfilment === "instant-digital");
     const ledger = cloudflareLedger(env, order.unit);
     if (!receipt(order)) {
@@ -89,6 +89,24 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
         check(tx.status === "settled" && receipt(order)?.tx_id === tx.tx_id);
       } finally { sessions.delete(id); }
     }
+    return deliver(order);
+  }
+  // A settlement can survive a lost reply before the first order event.
+  // This lookup never submits a debit or infers payment from order state.
+  function posted(order) {
+    check(env.MARKET_ORDERS === orders && orders.current(order) && order.fulfilment === "instant-digital");
+    const tx = receipt(order);
+    if (!tx) {
+      check(order.state === "open");
+      return null;
+    }
+    check(!tx.reversed_by && tx.market.buyer === order.buyer && tx.market.seller === order.seller &&
+      tx.market.amount === order.amount && tx.market.fee === order.fee &&
+      tx.at >= order.at && tx.at < order.valid_until && (!order.funding || order.funding === tx.tx_id));
+    return tx.tx_id;
+  }
+  async function deliver(order) {
+    const ledger = cloudflareLedger(env, order.unit);
     const tx = receipt(order);
     check(tx && !tx.reversed_by);
     if (order.state === "open") order = await advance(order, "fund", tx.tx_id, tx.at);
@@ -101,13 +119,24 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     check(order.state === "completed" && order.settlement === tx.tx_id);
     return order;
   }
-  async function checkout(id, proof, current = () => true) {
-    const copy = proof && structuredClone(proof);
-    const run = () => settle(id, copy, current);
+  async function sequence(id, run) {
     const result = (pending.get(id) ?? Promise.resolve()).then(run, run);
     pending.set(id, result);
     try { return await result; }
     finally { if (pending.get(id) === result) pending.delete(id); }
   }
-  return Object.freeze({ orders, grants, checkout, caseFor });
+  function checkout(id, proof, current = () => true) {
+    const copy = proof && structuredClone(proof);
+    return sequence(id, () => settle(id, copy, current));
+  }
+  // Recheck inside the same per-order lane as checkout. There is no
+  // path from here to payment submission, even when no receipt exists.
+  function recover(id, tx_id, current) {
+    return sequence(id, () => {
+      const order = orders.head(id);
+      check(tx_id && posted(order) === tx_id && current() === true);
+      return deliver(order);
+    });
+  }
+  return Object.freeze({ orders, grants, checkout, posted, recover, caseFor });
 }
