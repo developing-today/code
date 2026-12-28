@@ -444,3 +444,45 @@ On a dedicated disposable worker, use the same verified prerequisites
 and run `node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --first`
 to verify that the only history entry is the compiled Checklist package,
 then exercise signed naming, private play, historical replay and withdrawal.
+
+### Author-only browser drafts
+
+Use `previewRocEntry(request, host, runner)` in the private builder with
+the personal draft above. It takes the same authenticated, bounded Roc
+entry upload, charges the attempt and uses the isolated compiler or the
+verified cache. It requires the author's own account. Existing listings
+and group publishers are ineligible for this personal flow.
+
+Keep the returned adapter on the trusted host. Bind its `read` and
+`current` methods to fresh, same-origin, empty POSTs authenticated by
+the original device session. Route them to that session's adapter only.
+The server rechecks the draft, dependency permissions, archived build
+and live status before responding. Only `read` returns bytes, together
+with the admission record and its signature. Use private no-store
+transport. Never send the session cookie, keys, uploader or archive to
+the player. Discard the adapter at its signed expiry or on disconnect.
+
+In the author's trusted page, load the private `store/author-preview.mjs`
+entry and the usual isolated `worker.mjs` beside its browser bundle.
+Call `mountAuthorPreview(parent, options)` with the signed-in `reader`,
+pinned `authority` verification key, library `pins`, host `budget` and
+a `signal` aborted at logout or account change. Pass `preview` containing
+the service's exact `author`, `app`, `build` and `expires` plus the two
+authenticated callbacks. Browser callbacks take the session abort
+signal. Decode the signed bytes and signature as Uint8Array values.
+The optional `observe` callback receives local worker counters.
+
+Each opening lasts at most the remaining minute of the signed admission.
+It shows the build and Wasm digest. A fresh status check guards each run
+and delivery of its result. A worker has no granted effects, graph
+connection, score issuer or server budget. A local snapshot lasts only
+for the preview. No namespace, release, listing or history row is written.
+Publication requires a separate submission through the applicable release
+checks. This private integration adds no public route or group trust grant.
+
+With the same disposable Fleet prerequisites, Node 24 and Playwright
+Chromium installed, run the private browser oracle from `pkgs/id-explorer`.
+
+```sh
+node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --preview
+```

@@ -13,13 +13,13 @@ import { signIn } from "./roc-supervisor-connected.mjs";
 const encode = text => new TextEncoder().encode(text);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-async function setup(t, { group = false, allowances = true, first = false, extra = {} } = {}) {
+async function setup(t, { group = false, allowances = true, first = false, extra = {}, keys } = {}) {
   const f = await fixture();
   const { source, service, files, attest, visits, lookups } = f;
   const storage = catalogDb();
   t.after(storage.close);
   const accounts = new PublisherAccounts(storage);
-  const { reader, request } = await signIn(accounts);
+  const { reader, request } = await signIn(accounts, keys);
   const origin = new URL(request.url).origin;
   const cookie = request.headers.get("cookie");
   const catalog = new Catalog(storage.sql, []);
@@ -319,8 +319,9 @@ test("first release uses real R2 reservation and cleanup, reauthorizing after th
 });
 
 test("private preview oracle: the exact actor and device can open one signed draft without publication", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const { host, accounts, catalog, draft, upload, warm, decision, actor, usage, logout } =
-    await setup(t, { first: true });
+    await setup(t, { first: true, keys });
   const built = await warm();
   const post = (request = upload(), origin = host.origin) => new Request(host.origin, {
     method: "POST", headers: { origin, cookie: request.headers.get("cookie") },
@@ -343,7 +344,9 @@ test("private preview oracle: the exact actor and device can open one signed dra
   assert.equal(next.record, first.record);
   assert.equal(await preview.current(post()), true);
   const { request } = await signIn(accounts);
-  for (const denied of [post(request), post(upload(), "https://elsewhere.invalid"),
+  const otherSession = await signIn(accounts, keys);
+  assert.equal(otherSession.reader, actor.id);
+  for (const denied of [post(request), post(otherSession.request), post(upload(), "https://elsewhere.invalid"),
     new Request(host.origin), upload()]) {
     await assert.rejects(preview.read(denied), /submission-denied/);
     assert.equal(await preview.current(denied), false);
