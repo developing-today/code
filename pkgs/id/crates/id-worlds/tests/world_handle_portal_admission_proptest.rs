@@ -5,6 +5,17 @@
 //! `Unavailable` classification, ungranted delivery refusal, and multi-verb
 //! admission-lock versioning, acyclic vs 2-hop cyclic indirect references,
 //! and authority enforcement under default crate features.
+//!
+//! ABI drift-audit boundary (`Refs #20792`, `Refs #20785`): this Rust
+//! property-test suite exercises in-process `id-worlds` portal grants
+//! (`pkgs/id/crates/id-worlds/src/world/handle/portal.rs`) and admission locks
+//! (`pkgs/id/crates/id-worlds/src/world/handle/admission.rs`) with zero
+//! `extern "C"`, `#[no_mangle]`, or `roc_fx_*` FFI exports; Roc host ABI
+//! contracts remain governed by `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use id_caps::admission_lock::{LockExpr, LockRef, Verb};
 use id_worlds::world::{
