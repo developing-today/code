@@ -196,10 +196,12 @@ public final class AtlasSearchActivity extends Activity {
         AtlasSearchScreen.State next = AtlasSearchScreen.afterSearch(outcome);
         if (next == AtlasSearchScreen.State.SIGNED_OUT || next == AtlasSearchScreen.State.UNVERIFIED) {
             forgetAccount();
+            showState(next);
+            return;
         }
         showState(next);
         if (next == AtlasSearchScreen.State.FAILED) {
-            status.setText("Atlas search failed: " + outcome.error);
+            if (outcome != null) status.setText("Atlas search failed: " + outcome.error);
             return;
         }
         if (next == AtlasSearchScreen.State.EMPTY) {
