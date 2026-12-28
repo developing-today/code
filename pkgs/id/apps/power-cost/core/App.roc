@@ -1163,7 +1163,7 @@ semantic_view_ok : Model, Str -> Bool
 semantic_view_ok = |m, expected| {
     rendered = view(m)
     match RocJson.decode(rendered) {
-        Ok(doc) => RocJson.get(doc, "kind") == Ok(RocJson.String("semantic")) and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
+        Ok(doc) => RocJson.get_string_or(doc, "kind", "") == "semantic" and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
         Err(_) => Bool.False
     }
 }
@@ -1280,7 +1280,7 @@ expect {
     m1.game_status == 1 and m2.game_tries == 2 and m3.game_hints == 1
         and !m4.ok and m4.game_hints == 1 and m4.game_tries == 2
         and snapshot(m4) == snapshot(m3)
-        and Str.contains(view(m1), "Buttons: + | +10 | +100 | - | -10 | -100 | answer | hint | score | quit")
+        and Str.contains(stdio_view(m1), "Buttons: + | +10 | +100 | - | -10 | -100 | answer | hint | score | quit")
         and snapshot(restore(snapshot(m2))) == snapshot(m2)
         and update(m1, 1, "quit").game_status == 0
         and !update(m1, 1, "power 1500 4 30 16.5").ok
@@ -1303,7 +1303,7 @@ expect {
     m1.game_status == 1 and m1.game_level == 1
         and bare.game_level == 2 and bare.game_score == 125 and bare.game_streak == 1
         and hinted.game_level == 2 and hinted.game_score == 110
-        and Str.contains(view(init(0)), "Buttons: challenge | example | presets | history | help")
+        and Str.contains(stdio_view(init(0)), "Buttons: challenge | example | presets | history | help")
         and Str.contains(view(init(0)), "Goal: clear 8 power jobs")
         and snapshot(init(0)) == ""
         and legacy.game_status == 0 and legacy.game_set == 0
@@ -1391,7 +1391,7 @@ expect {
     dialed.game_pick == 131 and nudged.game_pick == 140
         and committed.game_level == 3 and committed.game_score == 285
         and stepped.game_pick == 101 and stepped.has_prev
-        and Str.contains(view(stepped), "| undo |")
+        and Str.contains(stdio_view(stepped), "| undo |")
         and undone.game_pick == 1 and !undone.has_prev
         and !spent.ok and snapshot(spent) == snapshot(undone)
         and update(m2, 1, "-100").game_pick == 1
@@ -1453,7 +1453,7 @@ expect {
         and snapshot(update(won, 1, "answer 4473")) == snapshot(won)
         and !update(won, 1, "hint").ok
         and update(won, 1, "next").game_banked == 1980
-        and Str.contains(view(won), "Buttons: next | challenge | score | quit | example | help")
+        and Str.contains(stdio_view(won), "Buttons: next | challenge | score | quit | example | help")
         and Str.contains(stdio_view(won), "Buttons: next | challenge")
 }
 
