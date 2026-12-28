@@ -81,10 +81,10 @@ Arcade flow (lanes RR + WX): live score (10 per safe cell + clear bonus - hint c
 
 - **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/hex-minesweeper.wasm`) and multi-protocol text adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/hex-minesweeper`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode native `x64musl` CLI entrypoint (`stdio/hex-minesweeper-stdio`) directly from `Game.stdio_program`.
+- [**`roc-stdio`**](../../examples/roc-stdio/README.md) (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode native `x64musl` CLI entrypoint (`stdio/hex-minesweeper-stdio`) directly from `Game.stdio_program`.
 
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:562-563`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Runtime `wants` (`game/Game.roc:562-563`)**: `wants = |_model| "{}"` emits an empty capability request object on every state per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
