@@ -162,11 +162,12 @@ proptest! {
         prop_assert_eq!(decision.refusal(), None);
 
         if let GateDecision::Forward(out) = decision {
-            prop_assert_eq!(out.envelope, env);
+            let relay_id = gate.relay_id();
+            prop_assert_eq!(out.envelope.clone(), env);
             prop_assert_eq!(out.message_id().unwrap(), expected_id);
             prop_assert_eq!(out.hops.len(), 1);
-            prop_assert_eq!(out.hops[0].relay.as_str(), gate.relay_id().as_str());
-            prop_assert_eq!(out.hops[0].previous_hop, None);
+            prop_assert_eq!(out.hops[0].relay.as_str(), relay_id.as_str());
+            prop_assert_eq!(out.hops[0].previous_hop.clone(), None);
             prop_assert!(out.verify_envelope().is_ok());
         }
 
