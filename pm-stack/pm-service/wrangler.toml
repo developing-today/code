@@ -26,6 +26,14 @@
 #   PM_MCPX_OWNER_ACCOUNT = <owner account id>
 #   PM_MCPX_OWNER_BINDING = <owner binding id>
 #   PM_MCPX_OWNER_SUB     = <owner Google OAuth subject>
+#
+# Optional Cloudflare Access JWT fallback (eliminates double-auth behind
+# pm.security.cab while keeping PR #34335 /login?next=... redirect fallback).
+# Fails closed unless all three vars AND the PM_MCPX_OWNER_* vars above are set.
+# Do NOT reuse pkgs/mcpx's ACCESS_AUD here; use the Access app AUD for pm.security.cab:
+#   ACCESS_TEAM_DOMAIN    = <team>.cloudflareaccess.com
+#   ACCESS_AUD            = <pm.security.cab Cloudflare Access application AUD>
+#   ACCESS_OWNER_EMAILS   = <comma-separated lowercase owner email allowlist>
 name = "pm-service"
 main = "src/worker.ts"
 compatibility_date = "2025-09-15"

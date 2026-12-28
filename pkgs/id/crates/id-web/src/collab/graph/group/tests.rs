@@ -9,19 +9,19 @@ use super::*;
 
 mod access_history;
 
-fn signer(n: u8) -> SigningKey {
+pub(super) fn signer(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
 
-fn key(n: u8) -> Key {
+pub(super) fn key(n: u8) -> Key {
     signer(n).verifying_key().to_bytes()
 }
 
-fn group() -> Hash {
+pub(super) fn group() -> Hash {
     Hash::digest(b"verified create")
 }
 
-fn events(changes: &[MemberOp]) -> Result<Vec<Event>> {
+pub(super) fn events(changes: &[MemberOp]) -> Result<Vec<Event>> {
     let mut events = vec![Event {
         id: group(),
         group: None,
@@ -51,11 +51,20 @@ fn events(changes: &[MemberOp]) -> Result<Vec<Event>> {
     Ok(events)
 }
 
-fn projection(changes: &[MemberOp]) -> Result<Projection> {
-    fold(&events(changes)?).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
+pub(super) fn projection(changes: &[MemberOp]) -> Result<Projection> {
+    projection_with(changes, None)
 }
 
-fn setup() -> Result<(GroupAuthority, Session)> {
+pub(super) fn projection_with(
+    changes: &[MemberOp], scheme: Option<id_events::groups::Scheme>,
+) -> Result<Projection> {
+    let mut history = events(changes)?;
+    let Body::Create(create) = &mut history[0].body else { anyhow::bail!("missing group") };
+    create.policy.scheme = scheme;
+    fold(&history).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
+}
+
+pub(super) fn setup() -> Result<(GroupAuthority, Session)> {
     let owner = format!("content/raw-blake3-256.{}", group().to_hex());
     let descriptor = Descriptor::new(&"11".repeat(32), "group", &owner, "rich", &owner, "private")?;
     let session = Session {
@@ -70,11 +79,11 @@ fn setup() -> Result<(GroupAuthority, Session)> {
     Ok((access, session))
 }
 
-fn check(now: u64) -> Check<'static> {
+pub(super) fn check(now: u64) -> Check<'static> {
     Check { now, ceiling: "private" }
 }
 
-fn root() -> Result<GrantV2> {
+pub(super) fn root() -> Result<GrantV2> {
     Ok(GrantV2 {
         grant: delegation::Grant {
             space: SpaceAddress::for_key(key(1))?,

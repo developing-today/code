@@ -11,7 +11,7 @@ import { boardGames, boardHints } from "../player/boards.mjs";
 import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, manageIDs, signOut, approveAndroid, approveSameMachineLink, openSameMachineApprovalListener } from "./account.mjs";
-import { GENRE_CATALOG, publishForm, putRelease } from "./publish.mjs";
+import { GENRE_CATALOG, publicationUsage, publishForm, putRelease } from "./publish.mjs";
 import { revealCovers, showScreens } from "./showcase.mjs";
 import { getSharedAudio } from "../community/audio.mjs";
 import {
@@ -152,7 +152,12 @@ async function api(command, signal) {
     const detail = await res.json().catch(()=>null);
     throw Object.assign(new Error(detail?.error || "Store unavailable"),{retryAfterMs:retryAfter(res)});
   }
-  return command?.op === "download" ? res.blob() : res.json();
+  if (command?.op === "download") return res.blob();
+  const response = await res.json();
+  if (!command && res.headers.get("x-private-publication-allowances") === "1") {
+    response.privateAllowances = true;
+  }
+  return response;
 }
 let app, data, visible, tab = "all", session;
 let saved = new Set();
@@ -3734,6 +3739,60 @@ function curation(x) {
   return section;
 }
 
+function allowanceEditor() {
+  const section = el("section"), namespace = el("input");
+  const label = el("label", "Personal or group namespace");
+  namespace.value = data.actor.id;
+  label.append(namespace);
+  const usage = el("p"), fields = el("fieldset");
+  usage.role = "status";
+  const inputs = {};
+  for (const [key, caption] of [["apps", "Listings"], ["storageBytes", "Package bytes"],
+    ["uploadsPerMinute", "Uploads per minute"]]) {
+    const field = el("label", caption), input = el("input");
+    input.type = "number";
+    input.min = "0";
+    input.step = "1";
+    input.required = true;
+    inputs[key] = input;
+    field.append(input);
+    fields.append(field);
+  }
+  let revision = 0;
+  fields.disabled = true;
+  namespace.oninput = () => {
+    revision++;
+    fields.disabled = true;
+    usage.textContent = "";
+  };
+  async function request(change) {
+    const current = ++revision;
+    const target = namespace.value.trim();
+    fields.disabled = true;
+    usage.textContent = "Checking publication limits…";
+    try {
+      const result = await api({ namespace: target, ...change });
+      if (current !== revision) return;
+      for (const [key, input] of Object.entries(inputs)) input.value = String(result.limits[key]);
+      usage.textContent = (result.overridden ? "Custom limits. " : "Default limits. ") + publicationUsage(result);
+      fields.disabled = false;
+    } catch (error) {
+      if (current === revision) usage.textContent = error.message;
+    }
+  }
+  fields.append(button("Save limits", () => {
+    const limits = {};
+    for (const [key, input] of Object.entries(inputs)) {
+      if (!input.reportValidity()) return;
+      limits[key] = input.valueAsNumber;
+    }
+    return request({ op: "set_allowance", limits });
+  }), button("Restore defaults", () => request({ op: "set_allowance", limits: null })));
+  section.append(el("h3", "Publication limits"), label,
+    button("Load limits", () => request({ op: "allowance" })), usage, fields);
+  return section;
+}
+
 function groups() {
   const box = $("#form"), group = el("input"), member = el("input");
   group.id = "group"; member.id = "member";
@@ -3748,6 +3807,7 @@ function groups() {
   box.replaceChildren(el("h2","Group publishers"),
     el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
     a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
+  if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
   for (const team of data.groups) {
     box.append(el("h3",team.namespace));
     for (const id of team.members) {

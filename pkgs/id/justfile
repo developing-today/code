@@ -308,11 +308,7 @@ alias test-lib := test-unit
 # root-package integration shards (#10329).
 [group('test')]
 test-crate-integration:
-    cargo nextest run --all-features -p id-caps --test roc_import_policy
-    cargo nextest run --all-features -p id-cli --test aliases
-    cargo nextest run --all-features -p id-core --test probe_petname_load
-    cargo nextest run --all-features -p id-store --test store_traits
-    cargo nextest run --all-features -p id-web --test web_router_security
+    cargo nextest run --all-features -p id-caps -p id-cli -p id-core -p id-store -p id-web --test roc_import_policy --test aliases --test probe_petname_load --test store_traits --test web_router_security
 
 # Run the id-native-shell unit + contract transcript tests (#5582): non-default workspace member, so the default-member test recipes never run it.
 [group('test')]

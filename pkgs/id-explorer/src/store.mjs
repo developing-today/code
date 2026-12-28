@@ -1289,6 +1289,10 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
   try {
     check(actor?.id,"Sign in to open the store",403);
     const catalog = storeCatalog(storage);
+    if (options.privatePages === true) {
+      catalog.enablePrivateAllowances();
+      headers["x-private-publication-allowances"] = "1";
+    }
     if (request.method === "PUT") {
       checkTokenScope(actor, "PUT");
       return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});
@@ -1311,6 +1315,20 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         if (typeof options?.waitUntil === "function") options.waitUntil(refreshTask);
       }
       const reqUrl = new URL(request.url);
+      if (reqUrl.searchParams.has("page")) {
+        check(options.privatePages === true && !actor.guest, "Catalog paging is unavailable.", 403);
+        const params = reqUrl.searchParams;
+        const keys = new Set(["page", "q", "category", "genre", "cursor", "limit"]);
+        check(params.get("page") === "1" && [...params.keys()].every(key =>
+          keys.has(key) && params.getAll(key).length === 1), "Invalid catalog page.");
+        const query = Object.fromEntries(params);
+        if (params.has("limit")) {
+          check(/^[1-9][0-9]?$/.test(query.limit), "Invalid catalog page limit.");
+          query.limit = Number(query.limit);
+        }
+        const page = storage.transactionSync(() => catalog.page(actor, query, nowFn()));
+        return Response.json({ ...page, maxPackageBytes: bucket ? MAX_PACKAGE : 1048576 }, {headers});
+      }
       if (reqUrl.searchParams.get("discovery") === "1") {
         const host = reqUrl.searchParams.get("host");
         const snapshot = catalog.read(actor);
@@ -1326,6 +1344,11 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     }
     const command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "allowance" || command.op === "set_allowance") {
+      check(options.privatePages === true, "Private store required.", 403);
+      const result = storage.transactionSync(() => catalog.publicationAllowance(actor, command));
+      return Response.json(result, { headers });
+    }
     if (command.op === "open") {
       if (typeof options?.admitOpen === "function") {
         const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
