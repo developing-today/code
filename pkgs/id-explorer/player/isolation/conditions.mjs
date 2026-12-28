@@ -165,6 +165,11 @@ export function rideAlongPolicy({ user, rules = [], attributes }) {
         required(text(scope.currency));
         data.currency = scope.currency;
         if (op === "currency.charge") {
+          if (scope.purpose !== undefined) {
+            // The verified charge scope and any host policy must agree.
+            required(text(scope.purpose) && (data.purpose === undefined || data.purpose === scope.purpose));
+            data.purpose = scope.purpose;
+          }
           data.cap = number("cap", scope.per_tx);
           data.cumulativeCap = number("cumulativeCap", scope.total);
         }
