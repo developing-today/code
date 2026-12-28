@@ -1,5 +1,6 @@
 // Internal launch host only. The Wasm guest cannot access this private port.
 // The trusted worker waits at a host-effect boundary until each reply.
+import { digest } from "../../graph/pack.mjs";
 import { paymentOp, paymentKey } from "./currency-scope.mjs";
 import { keyOf } from "./scopes.mjs";
 import { createEscalation } from "./escalation.mjs";
@@ -40,7 +41,7 @@ export function permissionChannel(input, host, starting, signal) {
     const kept = grant.lifetime === "standing" ? grant.id : null;
     if (!current(key) || grant.expires <= host.now() ||
         (kept ? grant.session !== null || !host.kept?.valid(key, kept) : grant.session !== session)) return denied;
-    grants.set(key, { key, expires: grant.expires, remaining: grant.maxUses, kept,
+    grants.set(key, { key, grant, expires: grant.expires, remaining: grant.maxUses, kept,
       receipt: receipts.get(grant.id) ?? host.kept?.receipt(key, grant.id) });
     return result;
   }
@@ -99,6 +100,18 @@ export function permissionChannel(input, host, starting, signal) {
       await host.kept.use(key, item.kept, op === "begin");
       await policy.verifiedLaunch(input, policy);
       check(live(item), "capability");
+    }
+    // Count the attempt before any graph I/O. The app signs the exact
+    // installed capability, even when a standing choice survived rotation.
+    if (op === "begin" && host.launchDelegate && !paymentOp(item.grant.scope.op)) {
+      check(item.receipt && host.recordPermission, "capability");
+      const admission = digest(new TextEncoder().encode(input.record));
+      await host.recordPermission(item.receipt, host.launchDelegate, {
+        admission, session, key, grant: item.grant, ceiling: host.permissionScope(key),
+        ordinal: item.grant.maxUses - item.remaining, at: host.now(),
+      }, () => active === item && live(item));
+      await policy.verifiedLaunch(input, policy);
+      check(active === item && live(item), "capability");
     }
     return { expires: item.expires };
   }
