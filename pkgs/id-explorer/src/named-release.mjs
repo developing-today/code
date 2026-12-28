@@ -81,7 +81,22 @@ async function authorizedName(input, host) {
   const current = () => host.home === home && canReadNamespace(stamp.classification, host.ceiling()) &&
     host.current(projection) === true;
   requireRelease(current());
-  return { projection, event, current };
+  return { projection, event, current, timestamp: stamp.timestamp };
+}
+
+// The audit reader is a separate host permission. Knowing a public name
+// or being able to launch it does not disclose actor IDs or grant edges.
+export async function releaseBindingEvidence(input, host) {
+  const hidden = { status: "withheld" };
+  try {
+    const query = releaseQuery(input);
+    if (host.auditAllowed?.(query) !== true) return hidden;
+    const { projection, current, event, timestamp } = await authorizedName(query, host);
+    if (!current() || host.auditAllowed(projection) !== true) return hidden;
+    return Object.freeze({ status: "verified", binding: projection.binding, object: projection.target,
+      actor: event.actor, owner: event.owner, operation: event.operation, at: timestamp,
+      grant: event.grant, namespace: event.namespace, version: event.version });
+  } catch { return { status: "unavailable" }; }
 }
 
 // Construct content only. A manifest is neither a namespace authorization
