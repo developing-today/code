@@ -5,7 +5,7 @@ import { getGraphBlobRange, graphResponse } from "../src/graph.mjs";
 import { resolveName } from "../src/graph-names.mjs";
 import { NamespaceAuthority, operatorClaim } from "../src/namespace-registry.mjs";
 import { AppBindings } from "../src/payments/app-bindings.mjs";
-import { boundApp } from "../src/payments/app-policy.mjs";
+import { boundApp, shopPayment } from "../src/payments/app-policy.mjs";
 import { paymentAuthority, paymentTokenHash } from "../src/payments/authority.mjs";
 import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
 import { createCurrencyLibrary } from "../src/payments/currency-library.mjs";
@@ -378,4 +378,23 @@ test("a platform-only shop refuses world credit before signing and at the commit
   assert.equal(await api.charge(move("local", "10")), "success");
   assert.equal((await balance(unit)).available, "10");
   assert.equal((await ledger.account(shop.id)).available, "10");
+});
+
+test("shop policy uses the pinned world and actual registry identity, independent of display labels", async t => {
+  const { env, registry, root, record, control, operator } = await fixture(t);
+  const other = id("other-world");
+  assert.equal(shopPayment(env, other, platform), root.id);
+  assert.throws(() => shopPayment(env, other, unit));
+  assert.equal(shopPayment(env, world, unit), record.id);
+  env.WORLD_STORE_UNITS = { [other]: unit, [world]: unit };
+  assert.throws(() => shopPayment(env, other, unit));
+  assert.throws(() => shopPayment(env, other, platform));
+  assert.equal(shopPayment(env, world, platform), record.id);
+  assert.equal(registry.accepts(unit, platform), true);
+  await control("freeze", operator);
+  assert.throws(() => shopPayment(env, world, platform));
+  env.WORLD_STORE_UNITS[world] = platform;
+  assert.equal(shopPayment(env, world, platform), root.id);
+  assert.throws(() => shopPayment(env, world, unit));
+  assert.throws(() => shopPayment({ ...env, CURRENCY_REGISTRY: null }, world, platform));
 });
