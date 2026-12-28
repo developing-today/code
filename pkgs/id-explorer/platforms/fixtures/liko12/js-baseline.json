@@ -60,12 +60,7 @@
         "halted": false,
         "paused": false
       },
-      "registersKeys": [
-        "drawColor",
-        "fuelUsed",
-        "globalCount",
-        "rngState"
-      ],
+      "registersKeys": ["drawColor", "fuelUsed", "globalCount", "rngState"],
       "registers": {
         "drawColor": 15,
         "rngState": 2246822507,
@@ -74,10 +69,7 @@
       },
       "memorySize": 28672,
       "vramSize": 24576,
-      "memoryRegions": [
-        "framebuffer",
-        "storage"
-      ]
+      "memoryRegions": ["framebuffer", "storage"]
     },
     "audioEvents": [
       {
@@ -111,16 +103,7 @@
         "muted": true
       }
     ],
-    "storageHead": [
-      5,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0
-    ]
+    "storageHead": [5, 0, 0, 0, 0, 0, 0, 0]
   },
   "timing": {
     "workload": "scout.lk12 (20 warmup + 200 measured frames)",

@@ -36,8 +36,8 @@ use std::sync::OnceLock;
 
 use atlas_core::filters::{Filters, split_csv};
 use atlas_core::shards::{
-    ShardedBackend, TierCeiling, open_content_stores_from_spec, open_keyword_stores_from_spec,
-    open_from_spec_with_options,
+    ShardedBackend, TierCeiling, open_content_stores_from_spec, open_from_spec_with_options,
+    open_keyword_stores_from_spec,
 };
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{

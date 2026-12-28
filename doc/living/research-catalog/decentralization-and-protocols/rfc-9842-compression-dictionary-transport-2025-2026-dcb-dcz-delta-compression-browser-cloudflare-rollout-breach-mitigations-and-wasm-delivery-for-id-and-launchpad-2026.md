@@ -24,14 +24,15 @@ Use-As-Dictionary: match="/assets/app-*.js", match-dest=("script"), id="app-2026
 Cache-Control: public, max-age=31536000, immutable
 ```
 
-| Parameter | Required | Semantics & Constraints |
-| :--- | :--- | :--- |
-| `match` | Yes | A [WHATWG `URLPattern`](https://www.rfc-editor.org/info/rfc9842/) string (relative to the dictionary URL) defining which subsequent request URLs may advertise this dictionary. |
-| `match-dest` | No | Structured Field inner list of Fetch request destinations (e.g., `("document")`, `("script")`, `("style")`). Restricting `match-dest` avoids advertising a JS dictionary on HTML or image fetches. |
-| `id` | No | Opaque server-chosen identifier (up to `1024` characters) echoed back by the client in `Dictionary-ID` to help origins or CDNs locate the dictionary without maintaining a full hash-to-path index. |
-| `type` | No | Dictionary format; defaults to `raw` (an unformatted byte sequence). |
+| Parameter    | Required | Semantics & Constraints                                                                                                                                                                             |
+| :----------- | :------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `match`      | Yes      | A [WHATWG `URLPattern`](https://www.rfc-editor.org/info/rfc9842/) string (relative to the dictionary URL) defining which subsequent request URLs may advertise this dictionary.                     |
+| `match-dest` | No       | Structured Field inner list of Fetch request destinations (e.g., `("document")`, `("script")`, `("style")`). Restricting `match-dest` avoids advertising a JS dictionary on HTML or image fetches.  |
+| `id`         | No       | Opaque server-chosen identifier (up to `1024` characters) echoed back by the client in `Dictionary-ID` to help origins or CDNs locate the dictionary without maintaining a full hash-to-path index. |
+| `type`       | No       | Dictionary format; defaults to `raw` (an unformatted byte sequence).                                                                                                                                |
 
 **Freshness & Precedence Rules:**
+
 1. A stored dictionary MUST be fresh—or permitted to be served stale under RFC 5861—at the time a matching request is issued. Evicting or expiring the HTTP cache entry invalidates the dictionary.
 2. When multiple cached dictionaries match a request URL, RFC 9842 defines deterministic selection precedence: **explicit `match-dest` match > longest `match` pattern > most recently fetched dictionary**.
 
@@ -63,13 +64,13 @@ Omitting `Available-Dictionary` from `Vary` causes shared HTTP caches (CDNs, cor
 
 RFC 9842 defines two distinct content codings so servers and CDNs can choose between Brotli's web ecosystem penetration and Zstandard's fast decompression and bounded-memory streaming ([RFC 9842](https://www.rfc-editor.org/info/rfc9842/), [HTTP Toolkit](https://httptoolkit.com/blog/dictionary-compression-performance-zstd-brotli/), [HTTP.dev](https://http.dev/compression)).
 
-| Property | `dcb` (Dictionary-Compressed Brotli, Sec. 4) | `dcz` (Dictionary-Compressed Zstandard, Sec. 5) |
-| :--- | :--- | :--- |
-| **Fixed Header Size** | `36` bytes (`4`-byte magic + `32`-byte SHA-256) | `40` bytes (`8`-byte magic + `32`-byte SHA-256) |
-| **Magic Bytes** | `0xff, 0x44, 0x43, 0x42` (`\xffDCB`) | `0x5e, 0x2a, 0x4d, 0x18, 0x20, 0x00, 0x00, 0x00` (Zstd skippable frame) |
-| **Digest Verification** | `32`-byte SHA-256 of raw prefix dictionary immediately follows magic | `32`-byte SHA-256 of raw dictionary immediately follows magic |
-| **Window Semantics** | Full raw prefix dictionary is available independent of Brotli's sliding window size | Standard Zstd window applies; setting window to `1.25×` dictionary size enables full delta compression for resources growing up to 25% between releases while bounding client RAM |
-| **Typical Strength** | Highest static pre-compressed ratio on text/JS/CSS when build time is offline | Significantly faster compression/decompression for dynamic or on-the-fly CDN/edge compression and large WASM binaries |
+| Property                | `dcb` (Dictionary-Compressed Brotli, Sec. 4)                                        | `dcz` (Dictionary-Compressed Zstandard, Sec. 5)                                                                                                                                   |
+| :---------------------- | :---------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fixed Header Size**   | `36` bytes (`4`-byte magic + `32`-byte SHA-256)                                     | `40` bytes (`8`-byte magic + `32`-byte SHA-256)                                                                                                                                   |
+| **Magic Bytes**         | `0xff, 0x44, 0x43, 0x42` (`\xffDCB`)                                                | `0x5e, 0x2a, 0x4d, 0x18, 0x20, 0x00, 0x00, 0x00` (Zstd skippable frame)                                                                                                           |
+| **Digest Verification** | `32`-byte SHA-256 of raw prefix dictionary immediately follows magic                | `32`-byte SHA-256 of raw dictionary immediately follows magic                                                                                                                     |
+| **Window Semantics**    | Full raw prefix dictionary is available independent of Brotli's sliding window size | Standard Zstd window applies; setting window to `1.25×` dictionary size enables full delta compression for resources growing up to 25% between releases while bounding client RAM |
+| **Typical Strength**    | Highest static pre-compressed ratio on text/JS/CSS when build time is offline       | Significantly faster compression/decompression for dynamic or on-the-fly CDN/edge compression and large WASM binaries                                                             |
 
 ### Delivery Modes
 
@@ -89,11 +90,11 @@ Per [MDN Web Docs](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Comp
 
 ### 3.1 Browser Support Matrix (Late 2026)
 
-| Engine / Browser | RFC 9842 (`dcb` / `dcz`) Status (Dec 2026) | Operational Notes |
-| :--- | :--- | :--- |
-| **Chromium (Chrome / Edge / Opera / Android WebView)** | **Shipped (`130+`)** | Full `Use-As-Dictionary`, `Available-Dictionary`, `dcb`, `dcz`, and `<link rel="compression-dictionary">` support ([MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Compression_dictionary_transport)). |
-| **Gecko (Firefox)** | **In development (active bug)** | Not yet enabled by default; negotiates standard `zstd`/`br`/`gzip` cleanly. |
-| **WebKit (Safari)** | **Not announced** | No public ship timeline; negotiates standard `br`/`gzip` cleanly. |
+| Engine / Browser                                       | RFC 9842 (`dcb` / `dcz`) Status (Dec 2026) | Operational Notes                                                                                                                                                                                                     |
+| :----------------------------------------------------- | :----------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Chromium (Chrome / Edge / Opera / Android WebView)** | **Shipped (`130+`)**                       | Full `Use-As-Dictionary`, `Available-Dictionary`, `dcb`, `dcz`, and `<link rel="compression-dictionary">` support ([MDN](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Compression_dictionary_transport)). |
+| **Gecko (Firefox)**                                    | **In development (active bug)**            | Not yet enabled by default; negotiates standard `zstd`/`br`/`gzip` cleanly.                                                                                                                                           |
+| **WebKit (Safari)**                                    | **Not announced**                          | No public ship timeline; negotiates standard `br`/`gzip` cleanly.                                                                                                                                                     |
 
 Because RFC 9842 is **not yet Web Platform Baseline**, deployments must treat `dcb`/`dcz` as a progressive enhancement on top of `zstd`/`br`/`gzip`. Non-supporting clients never send `Available-Dictionary` and never advertise `dcb`/`dcz` in `Accept-Encoding`.
 
@@ -119,6 +120,7 @@ Compression side-channel attacks (BREACH and CRIME) exploit length oracles when 
 ### 5.1 `id` & `launchpad` Static/WASM Asset Delivery
 
 For `launchpad` and `id` web frontends served through Cloudflare or a self-hosted Pingora edge:
+
 - **Precomputed Release Deltas (`dcz`):** At build/CI time, keep the last `N` (e.g., `N = 3`) production builds of `app-*.js` and `app-*.wasm` in object storage (R2/GCS). Generate offline `dcz` deltas (with Zstd window `1.25×` dictionary size) from each of the `N` prior versions to the new release, keyed by the prior release's SHA-256 digest (`Available-Dictionary`).
 - **Edge Routing:** When a request arrives with `Accept-Encoding` containing `dcz` and a matching `Available-Dictionary` digest, serve the precomputed `.dcz` object with `Content-Encoding: dcz` and `Vary: Accept-Encoding, Available-Dictionary`. On cache miss or unknown hash, fall back immediately to precomputed `.zst` / `.br` / `.gz` without invoking expensive on-the-fly CPU compression at the edge.
 - **Self-Bootstrapping Headers:** Emit `Use-As-Dictionary: match="/assets/app-*.wasm", match-dest=(""), id="<git-short-sha>"` (note: Fetch `fetch()` WASM requests have empty destination `""`, whereas `<script>` uses `"script"`—verify `match-dest` in Chromium DevTools before locking it down).
@@ -126,6 +128,7 @@ For `launchpad` and `id` web frontends served through Cloudflare or a self-hoste
 ### 5.2 Relationship to P2P, Verified Streaming & Web Bundles
 
 RFC 9842 solves **HTTP client-server edge delta delivery** over standard HTTP/2 and HTTP/3, complementing—rather than replacing—the P2P and local-first protocols tracked in this catalog:
+
 - **vs. Bao / Iroh Verified Streaming** ([`./bao-tree-16kib-outboard-bitfields-and-willow25-range-reconciliation-2026.md`](./bao-tree-16kib-outboard-bitfields-and-willow25-range-reconciliation-2026.md)): Bao/Iroh provides chunk-level cryptographic verification and partial-range P2P sync for large mutable or peer-replicated blobs; RFC 9842 gives ordinary browsers zero-JS delta updates for immutable HTTP/WASM releases.
 - **vs. DASL / MASL Self-Certified Web Bundles** ([`./dasl-masl-stabilising-nov-2026-self-certified-web-bundles-http-headers-and-car-vs-webxdc-for-id-and-roc-arcade-2026.md`](./dasl-masl-stabilising-nov-2026-self-certified-web-bundles-http-headers-and-car-vs-webxdc-for-id-and-roc-arcade-2026.md)): MASL bundles package entire offline-first `roc-arcade` cartridges with content-addressed manifests; RFC 9842 can transport incremental MASL/WASM cartridge patches over HTTPS to Chromium clients with minimal wire overhead.
 - **vs. Braid-HTTP Subscriptions** ([`./braid-http-draft-05-subscriptions-209-multiresponse-dag-versions-and-merge-types-2026.md`](./braid-http-draft-05-subscriptions-209-multiresponse-dag-versions-and-merge-types-2026.md)) and **HTTP/3 MASQUE** ([`./http3-masque-cloudflare-privacy-proxy-mesh-and-envoy-hardening-late-2026-refresh.md`](./http3-masque-cloudflare-privacy-proxy-mesh-and-envoy-hardening-late-2026-refresh.md)): Braid-HTTP models structured state-version DAGs and live subscriptions, while RFC 9842 operates strictly at the HTTP content-coding layer and traverses HTTP/3/MASQUE tunnels transparently as end-to-end HTTPS payloads.

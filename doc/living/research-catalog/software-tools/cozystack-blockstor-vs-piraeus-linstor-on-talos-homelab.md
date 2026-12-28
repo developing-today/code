@@ -23,6 +23,7 @@ related_items:
 Both **Cozystack `Blockstor`** (open-sourced August 4, 2026) and upstream **Piraeus Operator + `linstor-server`** orchestrate the same kernel-level synchronous block replication engine—**DRBD 9.3** (`ghcr.io/siderolabs/drbd 9.3.3` on immutable Talos Linux)—over LVM, LVM-thin, ZFS, ZFS-thin, or file storage pools, and both expose the **LINSTOR REST API** so `linstor-csi`, the `linstor` CLI, and `golinstor` clients work unchanged.
 
 The decisive split is **control-plane architecture vs. production maturity**:
+
 - **Upstream `Piraeus Operator` + `linstor-server`** is the **conservative production default** for Drew's Threadripper Talos homelab today: battle-tested DRBD satellite assembly, mature `ha-controller` failover integration, established Grafana/Prometheus observability, and years of real-world split-brain/recovery mileage—at the cost of a Java-based request/polling controller with its own metadata database and bolted-on failure recovery.
 - **Cozystack `Blockstor`** (written from scratch in Go on `controller-runtime`) eliminates `linstor-server`'s external database, in-memory controller state, and synchronous controller-to-node polling by storing desired and observed state directly in **Kubernetes CRDs** (`Resource`, `ResourceDefinition`, `ResourceGroup`, `StoragePool`, `Snapshot`, `Node`, `PhysicalDevice`) with **Server-Side Apply (SSA)** field-manager separation. However, Cozystack itself explicitly flags `Blockstor` as young (written mostly by one author), lacking a Helm chart and tested `ha-controller` integration, with DRBD kernel-layer edge cases (split-brain, satellite filesystem attachment, real resync) named as its primary remaining risk.
 
@@ -39,17 +40,17 @@ The decisive split is **control-plane architecture vs. production maturity**:
 
 ## 3. Control-Plane Architecture, Quorum & Layer Stack Comparison
 
-| Dimension | Cozystack `Blockstor` (`0.x`, Go) | Upstream `Piraeus Operator v2` + `linstor-server` |
-| :--- | :--- | :--- |
-| **Control-Plane Model** | Declarative Kubernetes CRD reconcilers (`controller-runtime`) + Status SSA | Request-based Java controller polling satellites synchronously |
-| **State & Database** | Pure Kubernetes CRDs (`Spec` = controller, `Status` = satellite field managers) | Embedded/K8s-CRD or SQL DB + controller in-memory state |
-| **Client Compatibility** | LINSTOR REST API (`linstor` CLI, `linstor-csi`, `golinstor`, `piraeus-operator`) | Native LINSTOR API & ecosystem |
-| **Storage Layer Stack** | `DRBD -> LUKS -> STORAGE` (LVM, LVM-thin, ZFS, ZFS-thin, file) + DRBD-free mode | `DRBD -> LUKS -> STORAGE` (LVM, LVM-thin, ZFS, ZFS-thin, NVMe-oF, file) |
-| **Quorum & TieBreaker** | Built-in TieBreaker & quorum policies (heavily tested in 89 Talos+QEMU E2E tests) | Mature DRBD 9 quorum + diskless TieBreaker + `ha-controller` |
-| **Online Resize Safety** | Online expand; shrink disabled by default unless explicit `force=true` | Online resize supported via LINSTOR/CSI |
-| **Snapshots & Shipping** | Create, rollback, clone, restore; intra-cluster `zfs send/recv` & `thin-send-recv` | Snapshots + S3/R2 external backup shipping + intra-cluster shipping |
-| **Packaging & Ops Maturity** | GHCR images; **no Helm chart**, `ha-controller` untested, no official Grafana dashboards | Mature Operator Helm chart, tested `ha-controller`, Prometheus metrics |
-| **Migration Path** | Includes in-place LINSTOR migration tool + VDUSE (`qemu-storage-daemon`) roadmap | Standard upstream upgrade path |
+| Dimension                    | Cozystack `Blockstor` (`0.x`, Go)                                                        | Upstream `Piraeus Operator v2` + `linstor-server`                       |
+| :--------------------------- | :--------------------------------------------------------------------------------------- | :---------------------------------------------------------------------- |
+| **Control-Plane Model**      | Declarative Kubernetes CRD reconcilers (`controller-runtime`) + Status SSA               | Request-based Java controller polling satellites synchronously          |
+| **State & Database**         | Pure Kubernetes CRDs (`Spec` = controller, `Status` = satellite field managers)          | Embedded/K8s-CRD or SQL DB + controller in-memory state                 |
+| **Client Compatibility**     | LINSTOR REST API (`linstor` CLI, `linstor-csi`, `golinstor`, `piraeus-operator`)         | Native LINSTOR API & ecosystem                                          |
+| **Storage Layer Stack**      | `DRBD -> LUKS -> STORAGE` (LVM, LVM-thin, ZFS, ZFS-thin, file) + DRBD-free mode          | `DRBD -> LUKS -> STORAGE` (LVM, LVM-thin, ZFS, ZFS-thin, NVMe-oF, file) |
+| **Quorum & TieBreaker**      | Built-in TieBreaker & quorum policies (heavily tested in 89 Talos+QEMU E2E tests)        | Mature DRBD 9 quorum + diskless TieBreaker + `ha-controller`            |
+| **Online Resize Safety**     | Online expand; shrink disabled by default unless explicit `force=true`                   | Online resize supported via LINSTOR/CSI                                 |
+| **Snapshots & Shipping**     | Create, rollback, clone, restore; intra-cluster `zfs send/recv` & `thin-send-recv`       | Snapshots + S3/R2 external backup shipping + intra-cluster shipping     |
+| **Packaging & Ops Maturity** | GHCR images; **no Helm chart**, `ha-controller` untested, no official Grafana dashboards | Mature Operator Helm chart, tested `ha-controller`, Prometheus metrics  |
+| **Migration Path**           | Includes in-place LINSTOR migration tool + VDUSE (`qemu-storage-daemon`) roadmap         | Standard upstream upgrade path                                          |
 
 ### Failover, Quorum & TieBreaker Mechanics (2-Node vs. 3-Node Homelab)
 
@@ -97,12 +98,14 @@ The decisive split is **control-plane architecture vs. production maturity**:
 ## 8. Related Research & Primary Citations
 
 ### Related Catalog Articles
+
 - [Cozystack `Blockstor` (Aug 2026): CRD-Native LINSTOR-Compatible DRBD 9.3 + LUKS Storage on Talos Linux](./cozystack-blockstor-linstor-compatible-drbd-on-talos-linux-2026.md)
 - [Piraeus v2, LINSTOR & DRBD 9 Quorum / TieBreaker Architecture](./piraeus-v2-linstor-drbd9-quorum-tiebreaker.md)
 - [LINBIT LINSTOR 1.35, DRBD 9.3 & Piraeus Operator v2.11 on Kubernetes (2026)](./linbit-linstor-135-drbd-93-piraeus-operator-v211-k8s-2026.md)
 - [Talos Linux, DRBD, LINSTOR & Blockstor in Cozystack (2026)](./talos-linux-drbd-linstor-blockstor-cozystack-2026.md)
 
 ### Primary External Citations
+
 1. [Cozystack Blog — `Blockstor`: A LINSTOR-Compatible Storage System for Kubernetes, Written from Scratch in Go (Aug 4, 2026)](https://cozystack.io/blog/2026/08/blockstor-linstor-compatible-storage-for-kubernetes/)
 2. [GitHub — `cozystack/blockstor` Repository, Architecture & Compatibility Docs](https://github.com/cozystack/blockstor)
 3. [Cozystack Storage Topics — LINSTOR, DRBD & Cozystack 1.6 Talos Workers](https://cozystack.io/topics/storage/)
