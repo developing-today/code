@@ -602,14 +602,14 @@ proptest! {
             .inspect_channel_updates(&manifest, now)
             .map_err(|err| TestCaseError::fail(format!("inspect_channel_updates failed: {err}")))?;
         prop_assert_eq!(reports.len(), 3);
-        prop_assert_eq!(reports[0].channel_update, ChannelUpdateStatus::UpToDate);
+        prop_assert_eq!(&reports[0].channel_update, &ChannelUpdateStatus::UpToDate);
         prop_assert!(matches!(
             reports[1].channel_update,
             ChannelUpdateStatus::UpdateAvailable(_)
         ));
         prop_assert_eq!(
-            reports[2].channel_update,
-            ChannelUpdateStatus::NoChannelBinding
+            &reports[2].channel_update,
+            &ChannelUpdateStatus::NoChannelBinding
         );
     }
 }

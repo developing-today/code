@@ -516,7 +516,7 @@ proptest! {
             .inspect_channel_updates(&manifest, now)
             .map_err(|err| TestCaseError::fail(format!("inspect_channel_updates failed: {err}")))?;
 
-        prop_assert_eq!(manifest, snapshot_before);
+        prop_assert_eq!(&manifest, &snapshot_before);
         prop_assert_eq!(reports.len(), manifest.len());
 
         for (idx, (report, entry)) in reports.iter().zip(manifest.iter()).enumerate() {
@@ -588,7 +588,7 @@ proptest! {
 
         prop_assert!(res_fwd.is_ambiguous());
         prop_assert_eq!(res_fwd.candidates.len(), target_bytes.len());
-        prop_assert_eq!(res_fwd.candidates, res_rev.candidates);
+        prop_assert_eq!(&res_fwd.candidates, &res_rev.candidates);
         prop_assert_eq!(res_fwd.primary_candidate(), res_fwd.candidates.first());
 
         for pair in res_fwd.candidates.windows(2) {
