@@ -783,7 +783,7 @@ expect {
 }
 expect {
     near = { ..init(1), tiles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 15] }
-    Str.contains(warning_text(near), "CLOSE distance=1 (13/15 home)")
+    Str.contains(warning_text(near), "CLOSE distance=1 (14/15 home)")
     and solved(play(near, ["move 15"]))
     and Str.contains(play(near, ["move 15"]).last_msg, "grade S (par 64)")
     and solved(play({ ..near, moves: 191 }, ["move 15"]))
