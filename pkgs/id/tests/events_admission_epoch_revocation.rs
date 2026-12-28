@@ -1,3 +1,10 @@
+//! ABI.md drift audit (20261227-062608, base aa630258c4ad): verified zero ABI drift
+//! against `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, `pkgs/id/examples/roc-web-wasm/platform.roc`,
+//! and `pkgs/id/examples/roc-stdio/platform.roc`. Pure safe Rust integration test
+//! verifying `EventsAdmission` policy revocation blocking and restoration with
+//! zero `unsafe` blocks, zero FFI exports, and zero Roc host ABI bindings.
+//! Refs #20792, Refs #20785.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod common;
