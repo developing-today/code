@@ -149,6 +149,12 @@ test("Release oracle: Chromium publishes a real Bricks loss, authenticates both 
       await tap("Public standings");
       const rows = page.locator(".verified-scores li");
       await rows.getByText(/Replay checked/).waitFor();
+      // Narrowing directly from a receipt starts in the default "All
+      // ranked" mode. Only live and replay proofs carry a build digest.
+      await page.locator(".verified-scores summary").filter({hasText:/Build /}).first().tap();
+      await tap("Show only this build");
+      await rows.getByText(/Replay checked/).waitFor();
+      assert.equal(await page.getByLabel("Build SHA-256").inputValue(),digest);
       const [offline] = receipts;
       assert.equal(offline.evidenceSha256, sha256HexSync(canonicalRunJson(preview)));
       assert.equal(offline.issuer, origin);

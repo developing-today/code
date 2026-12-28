@@ -232,7 +232,10 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       }));
     },
     async verifiedStandings(friends=false,filters={}) {
-      const {build,revision,since,until,trust="all",aroundViewer=false,limit,offset=0}=filters;
+      const {build,revision,since,until,trust:requested="all",aroundViewer=false,limit,offset=0}=filters;
+      // Only signed receipts bind builds, revisions and server timestamps.
+      const filtered=Boolean(build || revision || since!==undefined || until!==undefined);
+      const trust=filtered && requested==="all" ? "verified_tier" : requested;
       if (!["all","verified_tier","verified","audited"].includes(trust) ||
           build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
           [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
