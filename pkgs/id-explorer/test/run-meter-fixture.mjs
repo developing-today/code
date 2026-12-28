@@ -35,6 +35,8 @@ export async function sqliteMeter(t, tags) {
             }
             const config = { storage: this.storage, scope, tags, now,
               allowed: role => roles.includes(role), ...options };
+            if (roles.includes("private-service"))
+              config.allowContribution = member => member === scope && roles.includes("contribute");
             const ctx = !failSchedule ? this.ctx : {
               blockConcurrencyWhile: f => this.ctx.blockConcurrencyWhile(f),
               storage: { sql: this.storage.sql, transactionSync: f => this.storage.transactionSync(f),
