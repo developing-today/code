@@ -81,3 +81,21 @@ by component and stage and omit trace, deployment and instance IDs.
 Distributions follow the dashboard's minimum sample rules. The newest
 4,096 spans have independent capacity, loss counters and the same expiry
 as the run window. No cross-user directory or external exporter is used.
+
+With the same aggregate grant, `views(windowMs, sites)` computes app,
+deployment, instance and fixed query class summaries from one snapshot.
+Pass at most 16 distinct `{ deployment, instance }` pairs. Each instance
+is scoped to its deployment. The app and query summaries include retired
+sites. The response omits digests, individual spans and trace context.
+Each distribution uses the original samples. The scope remains a single
+authorized principal, release, variant, cache class and budget source.
+
+Use [measurePeerSync](../player/run-peer-sync.mjs) at the receiving host
+with the existing partial sync options. Give the wrapper a trusted peer
+writer as `observe`, a received `header` and the `expected` parent from
+the authorized session. A missing or mismatched parent starts an unrelated
+trace. The wrapper preserves the sync authorization, byte budget and errors.
+Each completed sync counts pull calls, actual metadata and payload bytes,
+and the number and size of verified chunks reused locally. This excludes
+transport framing. Failed syncs omit the counters because a reserved pull
+can exceed the bytes that actually arrived.
