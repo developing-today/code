@@ -151,18 +151,12 @@ proptest! {
             return Err(TestCaseError::fail("matching bound scan must succeed"));
         };
         prop_assert_eq!(envelope.format_name(), "id.release-capability-audit.v1");
-        prop_assert_eq!(
-            envelope.release_blake3(),
-            blake3::Hash::from_bytes(release).to_hex().as_str()
-        );
-        prop_assert_eq!(
-            envelope.program_blake3(),
-            blake3::Hash::from_bytes(program).to_hex().as_str()
-        );
-        prop_assert_eq!(
-            envelope.analyzer_blake3(),
-            Some(blake3::Hash::from_bytes(analyzer).to_hex().as_str())
-        );
+        let release_hex = blake3::Hash::from_bytes(release).to_hex();
+        let program_hex = blake3::Hash::from_bytes(program).to_hex();
+        let analyzer_hex = blake3::Hash::from_bytes(analyzer).to_hex();
+        prop_assert_eq!(envelope.release_blake3(), release_hex.as_str());
+        prop_assert_eq!(envelope.program_blake3(), program_hex.as_str());
+        prop_assert_eq!(envelope.analyzer_blake3(), Some(analyzer_hex.as_str()));
         prop_assert_eq!(envelope.disclosure().requested_caps(), &requested);
 
         // Flip one bit in program digest: must fail closed with TargetMismatch.
