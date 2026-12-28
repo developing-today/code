@@ -64,7 +64,7 @@ proptest! {
             }
         }
 
-        prop_assert_eq!(collected, objects);
+        prop_assert_eq!(&collected, &objects);
 
         // Resuming past the end of the snapshot returns an empty complete page.
         let past_end = u64::try_from(collected.len()).unwrap().saturating_add(5);
