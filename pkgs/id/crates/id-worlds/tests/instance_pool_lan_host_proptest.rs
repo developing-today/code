@@ -188,7 +188,7 @@ proptest! {
             seed,
             port,
             initial_shape,
-            persistence,
+            persistence.clone(),
             initial_path,
             ttl_ms,
         );
@@ -200,7 +200,7 @@ proptest! {
         let instance_id = hosted.instance.instance_id.clone();
         prop_assert_eq!(hosted.instance.world_id.as_str(), world_id.as_str());
         prop_assert_eq!(hosted.instance.hosting_shape, initial_shape);
-        prop_assert_eq!(hosted.instance.persistence, persistence);
+        prop_assert_eq!(hosted.instance.persistence.clone(), persistence);
         prop_assert_eq!(hosted.graduation_snapshot.journal_schema.as_str(), schema.as_str());
         prop_assert!(ctrl.hosted_game(&instance_id).is_some());
         prop_assert_eq!(ctrl.hosted_games().len(), 1);
@@ -224,7 +224,7 @@ proptest! {
 
         prop_assert_eq!(graduated.instance.instance_id.as_str(), instance_id.as_str());
         prop_assert_eq!(graduated.instance.world_id.as_str(), world_id.as_str());
-        prop_assert_eq!(graduated.instance.persistence, persistence);
+        prop_assert_eq!(graduated.instance.persistence.clone(), persistence);
         prop_assert_eq!(graduated.instance.hosting_shape, target_shape);
         prop_assert_eq!(graduated.graduation_snapshot.journal_schema.as_str(), schema.as_str());
 
