@@ -16,8 +16,7 @@ use id_caps::fetch_policy::{
     strip_credential_headers,
 };
 use id_caps::storage_needs::{
-    LOCATION_FIELDS, NeedKind, NeedSpec, Retention, StorageNeedsError,
-    storage_needs_from_app_toml,
+    LOCATION_FIELDS, NeedKind, NeedSpec, Retention, StorageNeedsError, storage_needs_from_app_toml,
 };
 use proptest::prelude::*;
 

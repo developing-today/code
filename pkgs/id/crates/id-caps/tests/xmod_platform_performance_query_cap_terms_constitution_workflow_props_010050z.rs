@@ -116,10 +116,7 @@ fn test_graph(id_byte: u8) -> LogicalGraphId {
 
 fn test_snapshot() -> Snapshot {
     let assertion = StoredAssertion {
-        record: EnvelopeId::from_content_id(ContentId::new(
-            HashProfile::RawBlake3_256,
-            [1_u8; 32],
-        )),
+        record: EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, [1_u8; 32])),
         index: 0,
         graph: test_graph(7),
         triple: Triple::new(
@@ -154,9 +151,8 @@ fn arb_read_mode() -> impl Strategy<Value = ReadMode> {
 fn arb_freshness_contract() -> impl Strategy<Value = FreshnessContract> {
     prop_oneof![
         Just(FreshnessContract::ServeAndName),
-        (1_u64..=600_000_u64).prop_map(|max_age_ms| FreshnessContract::RequireFreshProof {
-            max_age_ms,
-        }),
+        (1_u64..=600_000_u64)
+            .prop_map(|max_age_ms| FreshnessContract::RequireFreshProof { max_age_ms }),
     ]
 }
 

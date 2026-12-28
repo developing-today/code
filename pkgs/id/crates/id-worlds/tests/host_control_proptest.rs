@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use id_worlds::host_control::{CONTROL_SOCKET_NAME, ControlRequest, ControlResponse, parse_source, socket_path};
+use id_worlds::host_control::{
+    CONTROL_SOCKET_NAME, ControlRequest, ControlResponse, parse_source, socket_path,
+};
 use id_worlds::world_session::encode_hex;
 use proptest::prelude::*;
 
@@ -171,5 +173,8 @@ proptest! {
 
 #[test]
 fn socket_path_on_relative_root_joins_host_sock() {
-    assert_eq!(socket_path(Path::new("data-root")), PathBuf::from("data-root/host.sock"));
+    assert_eq!(
+        socket_path(Path::new("data-root")),
+        PathBuf::from("data-root/host.sock")
+    );
 }

@@ -56,7 +56,12 @@ fn reg_key(seed: u8) -> [u8; 32] {
         .to_bytes()
 }
 
-fn publish_single_world(reg_seed: u8, world_seed: u8, seq: u64, published_at: u64) -> SignedRegistryList {
+fn publish_single_world(
+    reg_seed: u8,
+    world_seed: u8,
+    seq: u64,
+    published_at: u64,
+) -> SignedRegistryList {
     let mut reg = make_registry(reg_seed);
     let ann = signed_world(world_seed, "harbor", seq, published_at.saturating_sub(30));
     reg.include(ann, published_at.saturating_sub(10)).unwrap();

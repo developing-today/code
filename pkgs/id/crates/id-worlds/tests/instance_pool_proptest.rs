@@ -37,9 +37,11 @@ fn arb_caps() -> impl Strategy<Value = BTreeSet<String>> {
 fn arb_persistence() -> impl Strategy<Value = InstancePersistenceClass> {
     prop_oneof![
         Just(InstancePersistenceClass::Ephemeral),
-        any::<u64>().prop_map(|checkpoint_interval_secs| InstancePersistenceClass::AutoSaved {
-            checkpoint_interval_secs,
-        }),
+        any::<u64>().prop_map(
+            |checkpoint_interval_secs| InstancePersistenceClass::AutoSaved {
+                checkpoint_interval_secs,
+            }
+        ),
         (arb_non_empty_id(), prop::option::of(arb_non_empty_id())).prop_map(
             |(gc_pin_id, lease_id)| InstancePersistenceClass::PinnedPermanent {
                 gc_pin_id,

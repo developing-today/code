@@ -17,7 +17,10 @@ use id_core::id_shape::{ContentId, HashProfile};
 use proptest::prelude::*;
 
 fn rel_frontier(name: &str, checkpoint: u64) -> Frontier {
-    Frontier::from_inputs(vec![(InputId::new(name), InputFrontier::relation(checkpoint))])
+    Frontier::from_inputs(vec![(
+        InputId::new(name),
+        InputFrontier::relation(checkpoint),
+    )])
 }
 
 proptest! {

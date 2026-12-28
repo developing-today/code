@@ -34,7 +34,12 @@ use serde_json::json;
 fn make_doc(required_caps: &[&str], optional_caps: &[&str]) -> CapRequirementsDoc {
     CapRequirementsDoc {
         schema_version: 1,
-        required: CapExpr::AllOf(required_caps.iter().map(|cap| CapExpr::atom(*cap)).collect()),
+        required: CapExpr::AllOf(
+            required_caps
+                .iter()
+                .map(|cap| CapExpr::atom(*cap))
+                .collect(),
+        ),
         optional: optional_caps
             .iter()
             .enumerate()
@@ -114,11 +119,8 @@ fn make_evidence(
 }
 
 fn hex64_strategy() -> impl Strategy<Value = String> {
-    prop::collection::vec(prop::sample::select(b"0123456789abcdef".to_vec()), 64).prop_map(
-        |bytes| {
-            String::from_utf8(bytes).unwrap_or_else(|_| "0".repeat(64))
-        },
-    )
+    prop::collection::vec(prop::sample::select(b"0123456789abcdef".to_vec()), 64)
+        .prop_map(|bytes| String::from_utf8(bytes).unwrap_or_else(|_| "0".repeat(64)))
 }
 
 proptest! {

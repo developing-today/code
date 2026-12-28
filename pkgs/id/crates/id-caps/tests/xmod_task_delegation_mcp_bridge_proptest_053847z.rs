@@ -29,7 +29,16 @@ fn setup_world(
     board_name: &str,
     agent_byte: u8,
     now: u64,
-) -> Result<(RoleRegistry, WorkSurfaces, SurfaceActor, SurfaceActor, AgentId), TestCaseError> {
+) -> Result<
+    (
+        RoleRegistry,
+        WorkSurfaces,
+        SurfaceActor,
+        SurfaceActor,
+        AgentId,
+    ),
+    TestCaseError,
+> {
     let mut registry = RoleRegistry::new(world_name);
     registry.install_starters("owner", now);
     let agent_id = AgentId([agent_byte; 32]);
@@ -51,7 +60,12 @@ fn setup_world(
     Ok((registry, surfaces, owner, agent_actor, agent_id))
 }
 
-fn open_ledger(agent_id: AgentId, world_name: &str, budget_units: u64, now: u64) -> AgentQuotaLedger {
+fn open_ledger(
+    agent_id: AgentId,
+    world_name: &str,
+    budget_units: u64,
+    now: u64,
+) -> AgentQuotaLedger {
     AgentQuotaLedger::open(
         agent_id.0,
         world_name,

@@ -10,14 +10,16 @@ use id_caps::query_cap::{
     AttenuateError, PathAttenuateError, PathIssueError, QueryCap, QueryPathCap, ServeError, serve,
     serve_path,
 };
-use id_caps::quota_cap::{QuotaCapToken, is_valid_subscope, verify_chain};
 use id_caps::quota_cap::{QuotaCapError, ResourceVector};
+use id_caps::quota_cap::{QuotaCapToken, is_valid_subscope, verify_chain};
 use id_caps::role_config::{QuotaClass, RoleRegistry};
 use id_caps::task_delegation::{
     Assignee, DelegationError, MAX_REASON_BYTES, TASK_ACT_CHARGE, TaskDelegation, delegation_board,
 };
 use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
-use id_core::graph::query::{Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
+use id_core::graph::query::{
+    Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
+};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::jini_lease::{
@@ -118,7 +120,11 @@ fn setup_delegation_world() -> Result<(RoleRegistry, WorkSurfaces, TaskDelegatio
         .clone();
     let mut reviewer = participant_def;
     reviewer.name = String::from("reviewer");
-    if registry.upsert(reviewer, "owner", BASE_TS).decision.is_err() {
+    if registry
+        .upsert(reviewer, "owner", BASE_TS)
+        .decision
+        .is_err()
+    {
         return Err(TestCaseError::fail(String::from("reviewer upsert failed")));
     }
     for (byte, role) in [

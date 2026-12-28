@@ -29,7 +29,10 @@ fn arb_reason() -> impl Strategy<Value = ReasonClass> {
 }
 
 fn arb_posture() -> impl Strategy<Value = AdmissionPosture> {
-    prop_oneof![Just(AdmissionPosture::Open), Just(AdmissionPosture::Reviewed)]
+    prop_oneof![
+        Just(AdmissionPosture::Open),
+        Just(AdmissionPosture::Reviewed)
+    ]
 }
 
 proptest! {

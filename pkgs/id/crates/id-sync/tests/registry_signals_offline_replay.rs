@@ -214,13 +214,19 @@ fn history_tracks_listed_delisted_absent_and_relisted_transitions() {
     let hist = lists.history(&wid);
     assert_eq!(hist.len(), 1);
     assert_eq!(hist[0].events.len(), 4);
-    assert!(matches!(hist[0].events[0].state, HistoryState::Listed { .. }));
+    assert!(matches!(
+        hist[0].events[0].state,
+        HistoryState::Listed { .. }
+    ));
     assert!(matches!(
         hist[0].events[1].state,
         HistoryState::Delisted { .. }
     ));
     assert_eq!(hist[0].events[2].state, HistoryState::Absent);
-    assert!(matches!(hist[0].events[3].state, HistoryState::Listed { .. }));
+    assert!(matches!(
+        hist[0].events[3].state,
+        HistoryState::Listed { .. }
+    ));
     assert!(hist[0].relisted());
 }
 

@@ -19,12 +19,7 @@ use id_caps::world_manifest::{
 use proptest::prelude::*;
 
 const VALID_GRANTS: [&str; 6] = [
-    "time.now",
-    "chat.say",
-    "players",
-    "kv.get",
-    "kv.set",
-    "blob.get",
+    "time.now", "chat.say", "players", "kv.get", "kv.set", "blob.get",
 ];
 
 fn grant_subset_strategy() -> impl Strategy<Value = Vec<String>> {
