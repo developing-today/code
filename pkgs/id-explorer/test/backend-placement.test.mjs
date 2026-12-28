@@ -63,7 +63,16 @@ test("lost delivery is fenced durably before retry, including a delayed original
     assert.equal((await inspect()).checkpoint, before.checkpoint);
   }
   assert.equal(control.launches, 3);
+  // The connected player kept simulation live for five seconds. Preserve
+  // the pending command across all 50 elapsed steps, three at a time.
+  for (let remaining = 47; remaining > 0; remaining -= 3) {
+    const chunk = await turn("call", request(1));
+    assert.equal(chunk.status, "catch-up");
+    assert.equal(chunk.remaining, remaining);
+    assert.equal(JSON.parse((await inspect()).checkpoint).inputs, 0);
+  }
   assert.equal((await turn("call", request(1))).status, "call");
+  assert.equal((await inspect()).through, 5000);
   assert.equal(JSON.parse((await inspect()).checkpoint).inputs, 1);
 });
 
