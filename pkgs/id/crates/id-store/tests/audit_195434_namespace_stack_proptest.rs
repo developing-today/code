@@ -392,7 +392,7 @@ proptest! {
             .expect("inspect succeeds");
         prop_assert_eq!(reports.len(), 1);
         if same_target {
-            prop_assert_eq!(reports[0].channel_update, ChannelUpdateStatus::UpToDate);
+            prop_assert_eq!(&reports[0].channel_update, &ChannelUpdateStatus::UpToDate);
         } else {
             prop_assert!(matches!(
                 reports[0].channel_update,
