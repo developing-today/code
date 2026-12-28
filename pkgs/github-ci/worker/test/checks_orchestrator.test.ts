@@ -110,12 +110,12 @@ function toRow(r: CheckRunRecord): TursoArg[] {
 
 let testKeyB64 = "";
 beforeAll(async () => {
-  const pair = await crypto.subtle.generateKey(
+  const pair = (await crypto.subtle.generateKey(
     { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
     true,
     ["sign", "verify"],
-  );
-  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  )) as CryptoKeyPair;
+  const pkcs8 = new Uint8Array((await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer);
   let bin = "";
   for (const b of pkcs8) bin += String.fromCharCode(b);
   testKeyB64 = btoa(bin);
@@ -176,13 +176,13 @@ describe("orchestrateCheckDispatch", () => {
   it("creates a Check Run, dispatches fleet-check-orchestrator.yml, and persists state", async () => {
     const db = new FakeCheckDb();
     const env = makeEnv(db);
-    let dispatchedBody: Record<string, unknown> | null = null;
+    let dispatchedBody: { inputs: Record<string, string> } | undefined;
     const fetchFn = baseGitHubMock((url, init) => {
       if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
         return jsonResp({ id: 777 }, 201);
       }
       if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
-        dispatchedBody = JSON.parse(String(init?.body));
+        dispatchedBody = JSON.parse(String(init?.body)) as { inputs: Record<string, string> };
         return new Response(null, { status: 204 });
       }
       return null;
@@ -197,8 +197,8 @@ describe("orchestrateCheckDispatch", () => {
     expect(res.runner).toBe("blacksmith");
     expect(res.checkRunId).toBe(777);
     expect(res.dispatched).toBe(true);
-    expect(dispatchedBody).not.toBeNull();
-    expect((dispatchedBody as { inputs: Record<string, string> }).inputs.runner).toBe("blacksmith");
+    expect(dispatchedBody).toBeDefined();
+    expect(dispatchedBody!.inputs.runner).toBe("blacksmith");
     expect(db.rows.size).toBe(1);
   });
 
@@ -249,7 +249,7 @@ describe("reconcileCheckOnWorkflowRun", () => {
       updated_at: NOW.toISOString(),
     });
 
-    let patched: Record<string, unknown> | null = null;
+    let patched: { conclusion: string; output: { summary: string } } | undefined;
     const fetchFn = baseGitHubMock((url, init) => {
       if (url.endsWith("/actions/runs/9001/jobs")) {
         return jsonResp({
@@ -263,7 +263,7 @@ describe("reconcileCheckOnWorkflowRun", () => {
         });
       }
       if (url.endsWith("/repos/developing-today/code/check-runs/555") && init?.method === "PATCH") {
-        patched = JSON.parse(String(init.body));
+        patched = JSON.parse(String(init.body)) as { conclusion: string; output: { summary: string } };
         return jsonResp({ id: 555 });
       }
       return null;
@@ -285,8 +285,9 @@ describe("reconcileCheckOnWorkflowRun", () => {
     );
     expect(out.handled).toBe(true);
     expect(out.action).toBe("completed");
-    expect((patched as { conclusion: string }).conclusion).toBe("failure");
-    expect((patched as { output: { summary: string } }).output.summary).toContain("Run check profile");
+    expect(patched).toBeDefined();
+    expect(patched!.conclusion).toBe("failure");
+    expect(patched!.output.summary).toContain("Run check profile");
     expect(db.rows.get(dispatchId)?.status).toBe("completed");
   });
 
@@ -405,10 +406,10 @@ describe("reportManualCheckRun", () => {
   it("creates a completed Check Run via GitHub App for manual dispatches", async () => {
     const db = new FakeCheckDb();
     const env = makeEnv(db);
-    let posted: Record<string, unknown> | null = null;
+    let posted: { conclusion: string } | undefined;
     const fetchFn = baseGitHubMock((url, init) => {
       if (url.endsWith("/repos/dezren39/darwin-nix/check-runs") && init?.method === "POST") {
-        posted = JSON.parse(String(init.body));
+        posted = JSON.parse(String(init.body)) as { conclusion: string };
         return jsonResp({ id: 888 }, 201);
       }
       return null;
@@ -427,6 +428,7 @@ describe("reportManualCheckRun", () => {
     );
     expect(res.ok).toBe(true);
     expect(res.checkRunId).toBe(888);
-    expect((posted as { conclusion: string }).conclusion).toBe("success");
+    expect(posted).toBeDefined();
+    expect(posted!.conclusion).toBe("success");
   });
 });
