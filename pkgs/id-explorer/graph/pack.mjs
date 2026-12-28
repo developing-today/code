@@ -217,7 +217,8 @@ export function bootMembers(events, listed = []) {
   requireValid(Array.isArray(events) && events.length <= 256 &&
     Array.isArray(listed) && listed.length <= MAX_OBJECTS, "Invalid boot references");
   const refs = new Map();
-  for (const { ref, binding, bytes } of events) {
+  for (const { ref, binding, bytes, error } of events) {
+    requireValid(error === undefined, "A refused graph read cannot supply a boot dependency");
     const id = binding ? binding.object : ref;
     checkId(id);
     const content = binding ? binding.content : digest(bytes);

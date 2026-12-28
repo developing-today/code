@@ -105,11 +105,20 @@ function boundedInput(input, budget) {
   if (replay !== undefined) {
     check(Array.isArray(replay) && replay.length <= budget.effects, "replay");
     let total = 0;
-    recorded = replay.map(({ id, ref: key, bytes: data, binding, offset }) => {
+    recorded = replay.map(({ id, ref: key, bytes: data, binding, offset, scalar, error }) => {
       check(token(id) && ref(key) && data instanceof Uint8Array, "replay");
       total += data.length;
       check(total <= budget.outputBytes, "replay");
       const entry = { id, ref: key, bytes: new Uint8Array(data) };
+      if (scalar !== undefined) {
+        check(ref(scalar) && binding === undefined, "replay");
+        entry.scalar = scalar;
+      }
+      if (error !== undefined) {
+        check(scalar && !data.length &&
+          ["not_found", "unavailable", "result_too_large", "bad_content"].includes(error), "replay");
+        entry.error = error;
+      }
       if (binding !== undefined) {
         const { schema, object, content, start, end, policy } = binding ?? {};
         check(schema === "id.graph.range/v1" && Object.keys(binding).length === 6 &&
@@ -149,12 +158,10 @@ function publicReads(host, admission, signal, replay, permissions) {
       // extracted bytes. Never consult either store on replay.
       if (scalar !== undefined) {
         const file = row.file;
-        if (file) {
-          check(file.kind === "file" && (descriptor(file) === object || file.hash === object), "bad_content");
-          check(file.size <= MAX_ANSWER, "result_too_large");
-        }
-        const pin = { content: file?.hash ?? object, size: file?.size };
-        if (scalar && !replay && host.publicGraph.local) {
+        const id = file && descriptor(file);
+        if (file) check(file.kind === "file" && (id === object || file.hash === object), "bad_content");
+        const pin = { content: file?.hash ?? object, size: file?.size, descriptor: id };
+        if (scalar && !replay && !(pin.size > MAX_ANSWER) && host.publicGraph.local) {
           const input = await host.publicGraph.local(pin.content, MAX_ANSWER, signal);
           check(active() && host.publicGraph.policy === policy, "capability");
           if (input != null) {

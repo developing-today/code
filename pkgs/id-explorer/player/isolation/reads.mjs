@@ -14,7 +14,8 @@ export const sameRequest = (a, b) => a.id === b.id && a.args.ref === b.args.ref 
 // journal independently on the trusted host, then verify each body against
 // its pinned digest in the stream reader before delivering it.
 export const journalRef = events => digest(new TextEncoder().encode(JSON.stringify([
-  "id.graph.worker-journal/v1", events.map(e => [e.id, e.ref, e.binding, e.offset]),
+  "id.graph.worker-journal/v1", events.map(e => e.scalar
+    ? [e.id, e.ref, e.scalar, e.error] : [e.id, e.ref, e.binding, e.offset]),
 ])));
 
 export const workerPolicy = (admission, policy) => digest(new TextEncoder().encode(JSON.stringify([
@@ -22,7 +23,7 @@ export const workerPolicy = (admission, policy) => digest(new TextEncoder().enco
 ]))).slice(-64);
 
 export function workerReads({ graph, admission, budget, replay, spend, debit, refund, progress }) {
-  if (replay?.some(e => e.binding)) check(journalRef(replay) === graph.replayRef, "replay");
+  if (replay?.some(e => e.binding || e.scalar)) check(journalRef(replay) === graph.replayRef, "replay");
   const { port } = graph;
   const handles = new Map();
   const policy = workerPolicy(admission, graph.policy);

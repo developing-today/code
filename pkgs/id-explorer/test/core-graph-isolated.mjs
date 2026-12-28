@@ -37,7 +37,11 @@ for (const ref of [hash, descriptor(file)]) {
   const run = await runIsolated(input, host);
   assert.equal(run.ok, true, run.reason);
   assert.equal(count, 1);
-  assert.deepEqual(run.events, [{ id: "read1", ref, bytes: data }]);
+  assert.equal(run.events.length, 1);
+  const { scalar, ...entry } = run.events[0];
+  assert.deepEqual(entry, { id: "read1", ref, bytes: data });
+  assert.match(scalar, /^content\/raw-blake3-256\.[a-f0-9]{64}$/);
+  host.publicGraph.replayRef = run.journalRef;
   assert.ok(run.results[0].includes(message));
   assert.ok(!run.results[1].includes(message));
   const offline = await runIsolated({ ...input, replay: run.events }, host);
