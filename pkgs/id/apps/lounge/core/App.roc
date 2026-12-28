@@ -10,6 +10,7 @@ import util.Workspace
 ViewMode : [Status, Lines(List(Str))]
 
 Model : {
+    local_only : Bool,
     joins : U64,
     denied : U64,
     cap : RocCap,
@@ -76,8 +77,12 @@ max_ascii_cols = 78
 button_row = "Buttons: [challenge] [play] [help] [status]"
 ws_help = "Lounge: challenge (optional seed) arcade, play (optional seed) also starts the challenge, answer or guess NUMBER, hint, next, restart, quit, plain play hosts a shift (greet, serve, music, quiet, hint), status, example, reset, preset save/load/del NAME, preset defaults, presets, history (optional clear), pin a/b (optional seq), pin clear, compare, undo, redo, export csv/md/json/graph. Buttons rows list exact commands you can type or tap."
 
+offline_seed : U64
+offline_seed = 18446744073709551615
+
 init : U64 -> Model
 init = |seed| {
+    local_only: seed == offline_seed,
     joins: 0,
     denied: 0,
     cap: RocCap.empty,
@@ -93,7 +98,7 @@ init = |seed| {
     game_best: 0,
     game_served: 0,
     game_patience: 0,
-    game_seed: seed % 100000,
+    game_seed: if seed == offline_seed { 0 } else { seed % 100000 },
     game_hint: Bool.False,
     game_debt: 0,
     game_assisted: Bool.False,
@@ -104,7 +109,7 @@ init = |seed| {
     chal_lives: 0,
     chal_streak: 0,
     chal_best: 0,
-    chal_seed: if seed == 0 { 42 } else { seed % 100000 },
+    chal_seed: if seed == 0 or seed == offline_seed { 42 } else { seed % 100000 },
     chal_hints: 0,
     chal_debt: 0,
     chal_assisted: Bool.False,
@@ -157,6 +162,15 @@ buttons_line = |m| {
     }
 }
 
+## Share the model update across workspace tools and game feedback.
+show_lines : Model, List(Str), Bool, Str -> Model
+show_lines = |model, lines, ok, message|
+    { ..model, workspace_view: Lines(lines), ok, message }
+
+workspace_result : Model, Workspace.State, List(Str), Str -> Model
+workspace_result = |model, workspace, lines, message|
+    { ..model, workspace, workspace_view: Lines(lines), ok: Bool.True, message }
+
 ## Refusal feedback that keeps the current game prompt (and, via view,
 ## the button row) on screen instead of silently dropping the player.
 refuse : Model, Str -> Model
@@ -168,7 +182,7 @@ refuse = |model, msg| {
     } else {
         []
     }
-    { ..model, workspace_view: Lines(lines), ok: Bool.False, message: msg }
+    show_lines(model, lines, Bool.False, msg)
 }
 
 status_input : U64, U64, Str -> Str
@@ -186,9 +200,12 @@ record_state = |m, label| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |model, pid, ev| {
     trimmed = Str.trim(ev)
-    if Str.starts_with(trimmed, "{") {
+    host_event = Str.starts_with(trimmed, "{")
+    if model.local_only and (pid == 0 or host_event) {
+        model
+    } else if host_event {
         handle_json_event(model, ev)
     } else if trimmed == "" {
         refuse(model, "Enter a command, like challenge, play, or help.")
@@ -370,7 +387,7 @@ game_hint_cmd = |model| {
     if !game_active(model) {
         refuse(model, "No shift running. Enter play to host one, or challenge for the arcade run.")
     } else if model.game_hint {
-        { ..model, workspace_view: Lines([game_prompt(model)]), ok: Bool.True, message: "Hint already shown for this guest (no extra charge)." }
+        show_lines(model, [game_prompt(model)], Bool.True, "Hint already shown for this guest (no extra charge).")
     } else {
         # Hints are never free: any part the score cannot pay becomes
         # hint debt, repaid out of the next points earned.
@@ -378,7 +395,7 @@ game_hint_cmd = |model| {
         unpaid = 25 - paid
         next = { ..model, game_hint: Bool.True, game_score: model.game_score - paid, game_debt: model.game_debt + unpaid }
         note = if unpaid > 0 { " (${unpaid.to_str()} added to hint debt)" } else { "" }
-        { ..next, workspace_view: Lines([game_prompt(next)]), ok: Bool.True, message: "Hint (-25)${note}." }
+        show_lines(next, [game_prompt(next)], Bool.True, "Hint (-25)${note}.")
     }
 }
 
@@ -659,7 +676,7 @@ chal_hint_cmd = |model| {
         unpaid = cost - paid
         next = { ..model, chal_hints: model.chal_hints + 1, chal_score: model.chal_score - paid, chal_debt: model.chal_debt + unpaid }
         note = if unpaid > 0 { " (${unpaid.to_str()} added to hint debt)" } else { "" }
-        { ..next, workspace_view: Lines([chal_prompt(next)]), ok: Bool.True, message: "Hint ${next.chal_hints.to_str()} (-${cost.to_str()})${note}." }
+        show_lines(next, [chal_prompt(next)], Bool.True, "Hint ${next.chal_hints.to_str()} (-${cost.to_str()})${note}.")
     }
 }
 
@@ -808,20 +825,20 @@ reset_cmd = |model| {
     if model.chal_status == 1 or game_active(model) {
         refuse(model, "A game is running. Quit it before reset, so progress is not wiped by accident.")
     } else {
-        init(0)
+        { ..init(0), local_only: model.local_only }
     }
 }
 
 status_cmd : Model -> Model
 status_cmd = |model| {
     if model.chal_status == 1 {
-        { ..model, workspace_view: Lines([chal_prompt(model)]), ok: Bool.True, message: "" }
+        show_lines(model, [chal_prompt(model)], Bool.True, "")
     } else if game_active(model) {
-        { ..model, workspace_view: Lines([game_prompt(model)]), ok: Bool.True, message: "" }
+        show_lines(model, [game_prompt(model)], Bool.True, "")
     } else if chal_finished(model) and (model.last_game == 2 or !game_finished(model)) {
-        { ..model, workspace_view: Lines([chal_final_line(model), buttons_line(model)]), ok: Bool.True, message: "" }
+        show_lines(model, [chal_final_line(model), buttons_line(model)], Bool.True, "")
     } else if game_finished(model) {
-        { ..model, workspace_view: Lines([game_final_line(model), buttons_line(model)]), ok: Bool.True, message: "" }
+        show_lines(model, [game_final_line(model), buttons_line(model)], Bool.True, "")
     } else {
         { ..model, workspace_view: Status, ok: Bool.True, message: "" }
     }
@@ -836,7 +853,7 @@ help_cmd = |model| {
     } else {
         [ws_help, buttons_line(model)]
     }
-    { ..model, workspace_view: Lines(lines), ok: Bool.True, message: "JSON events: players/joined, time.tick, result." }
+    show_lines(model, lines, Bool.True, "JSON events: players/joined, time.tick, result.")
 }
 
 ## Typed commands are forgiving about case and copied button brackets:
@@ -851,20 +868,8 @@ norm_word : Str -> Str
 norm_word = |word|
     lower_ascii(Str.join_with(Str.split_on(Str.join_with(Str.split_on(word, "["), ""), "]"), ""))
 
-normalize_words : List(Str) -> List(Str)
-normalize_words = |words| {
-    if List.len(words) == 0 {
-        []
-    } else if List.len(words) == 1 {
-        [norm_word(arg(words, 0))]
-    } else {
-        List.concat([norm_word(arg(words, 0)), norm_word(arg(words, 1))], List.drop_first(words, 2))
-    }
-}
-
-usage : Model, Str -> Model
-usage = |model, text| refuse(model, "Use: ${text} (no extra words).")
-
+## Decode each command word once. Avoid matching the entire string list
+## separately for every verb and every invalid argument count in Wasm.
 handle_text_command : Model, Str -> Model
 handle_text_command = |model, trimmed| {
     if Str.count_utf8_bytes(trimmed) > 512 {
@@ -872,79 +877,99 @@ handle_text_command = |model, trimmed| {
     } else if Str.contains(trimmed, "\n") or Str.contains(trimmed, "\r") {
         refuse(model, "Enter one command per line.")
     } else {
-        words = normalize_words(List.drop_if(Str.split_on(trimmed, " "), |w| w == ""))
-        match words {
-            ["challenge"] => challenge_default_cmd(model)
-            ["challenge", seed_str] => start_challenge_cmd(model, seed_str)
-            ["challenge", ..] => usage(model, "challenge with an optional seed")
-            ["answer", value_str] => chal_answer_cmd(model, value_str)
-            ["guess", value_str] => chal_answer_cmd(model, value_str)
-            ["answer", ..] => chal_answer_usage(model)
-            ["guess", ..] => chal_answer_usage(model)
-            ["restart"] => restart_cmd(model)
-            ["restart", ..] => usage(model, "restart")
-            ["quit"] => quit_cmd(model)
-            ["quit", ..] => usage(model, "quit")
-            ["play"] => play_cmd(model)
-            ["play", "challenge"] => challenge_default_cmd(model)
-            ["play", seed_str] => start_challenge_cmd(model, seed_str)
-            ["play", ..] => usage(model, "play with an optional seed")
-            ["game"] => play_cmd(model)
-            ["game", ..] => usage(model, "game")
-            ["greet"] => serve_guest(model, 0)
-            ["greet", ..] => usage(model, "greet")
-            ["serve"] => serve_guest(model, 1)
-            ["serve", ..] => usage(model, "serve")
-            ["music"] => serve_guest(model, 2)
-            ["music", ..] => usage(model, "music")
-            ["quiet"] => serve_guest(model, 3)
-            ["quiet", ..] => usage(model, "quiet")
-            ["hint"] => hint_cmd(model)
-            ["hint", ..] => usage(model, "hint")
-            ["next"] => next_cmd(model)
-            ["next", ..] => usage(model, "next")
-            ["help"] => help_cmd(model)
-            ["help", ..] => usage(model, "help")
-            ["status"] => status_cmd(model)
-            ["status", ..] => usage(model, "status")
-            ["reset"] => reset_cmd(model)
-            ["reset", ..] => usage(model, "reset")
-            ["example"] => apply_example(model)
-            ["example", ..] => usage(model, "example")
-            ["preset", "save", ..] => save_preset(model, join_from(words, 2))
-            ["preset", "load", ..] => load_preset(model, join_from(words, 2))
-            ["preset", "del", ..] => delete_preset(model, join_from(words, 2))
-            ["preset", "defaults"] => load_default_presets(model)
-            ["preset", ..] => refuse(model, "Use: preset save, load, or del plus a name, or preset defaults.")
-            ["presets"] => show_presets(model)
-            ["presets", ..] => usage(model, "presets")
-            ["history"] => show_history(model)
-            ["history", "clear"] => { ..model, workspace: Workspace.clear_history(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared history." }
-            ["history", ..] => refuse(model, "Use: history, or history clear.")
-            ["pin", "a"] => pin_current(model, SlotA)
-            ["pin", "b"] => pin_current(model, SlotB)
-            ["pin", "a", seq_str] => pin_by_seq(model, SlotA, seq_str)
-            ["pin", "b", seq_str] => pin_by_seq(model, SlotB, seq_str)
-            ["pin", "clear"] => { ..model, workspace: Workspace.clear_slots(model.workspace), workspace_view: Lines([]), ok: Bool.True, message: "Cleared comparison slots." }
-            ["pin", ..] => refuse(model, "Use: pin a or pin b with an optional sequence, or pin clear.")
-            ["compare"] => show_compare(model)
-            ["compare", ..] => usage(model, "compare")
-            ["undo"] => do_undo(model)
-            ["undo", ..] => usage(model, "undo")
-            ["redo"] => do_redo(model)
-            ["redo", ..] => usage(model, "redo")
-            ["export", "csv"] => export_workspace(model, Csv)
-            ["export", "md"] => export_workspace(model, Md)
-            ["export", "json"] => export_workspace(model, Json)
-            ["export", "graph"] => export_workspace(model, Graph)
-            ["export", ..] => refuse(model, "Use: export csv, export md, export json, or export graph.")
-            _ => refuse(model, "Unknown command \"${arg(words, 0)}\". Use help, challenge, or play.")
+        words = List.drop_if(Str.split_on(trimmed, " "), |w| w == "")
+        count = List.len(words)
+        verb = norm_word(arg(words, 0))
+        value = norm_word(arg(words, 1))
+        if verb == "challenge" or verb == "play" {
+            if count == 1 and verb == "play" {
+                play_cmd(model)
+            } else if count == 1 or (count == 2 and verb == "play" and value == "challenge") {
+                challenge_default_cmd(model)
+            } else if count == 2 {
+                start_challenge_cmd(model, value)
+            } else {
+                refuse(model, "Use: ${verb} with an optional seed (no extra words).")
+            }
+        } else if verb == "answer" or verb == "guess" {
+            if count == 2 { chal_answer_cmd(model, value) } else { chal_answer_usage(model) }
+        } else if verb == "preset" {
+            name = Str.join_with(List.drop_first(words, 2), " ")
+            match value {
+                "save" => save_preset(model, name)
+                "load" => load_preset(model, name)
+                "del" => delete_preset(model, name)
+                "defaults" if count == 2 => load_default_presets(model)
+                _ => refuse(model, "Use: preset save, load, or del plus a name, or preset defaults.")
+            }
+        } else if verb == "history" {
+            if count == 1 {
+                show_history(model)
+            } else if count == 2 and value == "clear" {
+                workspace_result(model, Workspace.clear_history(model.workspace), [], "Cleared history.")
+            } else {
+                refuse(model, "Use: history, or history clear.")
+            }
+        } else if verb == "pin" {
+            if count == 2 and value == "clear" {
+                workspace_result(model, Workspace.clear_slots(model.workspace), [], "Cleared comparison slots.")
+            } else if (count == 2 or count == 3) and (value == "a" or value == "b") {
+                slot = if value == "a" { SlotA } else { SlotB }
+                if count == 2 { pin_current(model, slot) } else { pin_by_seq(model, slot, arg(words, 2)) }
+            } else {
+                refuse(model, "Use: pin a or pin b with an optional sequence, or pin clear.")
+            }
+        } else if verb == "export" {
+            format = if count == 2 { value } else { "" }
+            match format {
+                "csv" => export_workspace(model, Csv)
+                "md" => export_workspace(model, Md)
+                "json" => export_workspace(model, Json)
+                "graph" => export_workspace(model, Graph)
+                _ => refuse(model, "Use: export csv, export md, export json, or export graph.")
+            }
+        } else {
+            action = match verb {
+                "restart" => Restart
+                "quit" => Quit
+                "game" => Play
+                "greet" => Serve(0.U64)
+                "serve" => Serve(1.U64)
+                "music" => Serve(2.U64)
+                "quiet" => Serve(3.U64)
+                "hint" => Hint
+                "next" => Next
+                "help" => Help
+                "status" => Status
+                "reset" => Reset
+                "example" => Example
+                "presets" => Presets
+                "compare" => Compare
+                "undo" => Undo
+                "redo" => Redo
+                _ => Unknown
+            }
+            match action {
+                Unknown => refuse(model, "Unknown command \"${verb}\". Use help, challenge, or play.")
+                _ if count != 1 => refuse(model, "Use: ${verb} (no extra words).")
+                Restart => restart_cmd(model)
+                Quit => quit_cmd(model)
+                Play => play_cmd(model)
+                Serve(choice) => serve_guest(model, choice)
+                Hint => hint_cmd(model)
+                Next => next_cmd(model)
+                Help => help_cmd(model)
+                Status => status_cmd(model)
+                Reset => reset_cmd(model)
+                Example => apply_example(model)
+                Presets => show_presets(model)
+                Compare => show_compare(model)
+                Undo => do_undo(model)
+                Redo => do_redo(model)
+            }
         }
     }
 }
-
-join_from : List(Str), U64 -> Str
-join_from = |words, start| Str.join_with(List.drop_first(words, start), " ")
 
 arg : List(Str), U64 -> Str
 arg = |parts, index| List.get(parts, index) ?? ""
@@ -984,7 +1009,7 @@ load_default_presets = |model| {
         }
     })
     rows = List.map(Workspace.list_presets(next_ws), |p| "${p.name}: ${p.summary}")
-    { ..model, workspace: next_ws, workspace_view: Lines(rows), ok: Bool.True, message: "Loaded ${List.len(featured_presets).to_str()} featured presets." }
+    workspace_result(model, next_ws, rows, "Loaded ${List.len(featured_presets).to_str()} featured presets.")
 }
 
 parse_status_input : Str -> { joins : U64, denied : U64, last_now : Str }
@@ -1029,8 +1054,8 @@ save_preset = |model, raw_name| {
     input = status_input(model.joins, model.denied, model.last_now)
     summary = status_summary(model.joins, model.denied, model.last_now)
     match Workspace.save_preset(model.workspace, raw_name, input, summary) {
-        Err(EmptyPresetName) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a preset name. Try: preset save <name>" }
-        Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Saved preset \"${name}\"." }
+        Err(EmptyPresetName) => show_lines(model, [], Bool.False, "Enter a preset name. Try: preset save <name>")
+        Ok(next_ws) => workspace_result(model, next_ws, [], "Saved preset \"${name}\".")
     }
 }
 
@@ -1038,10 +1063,10 @@ load_preset : Model, Str -> Model
 load_preset = |model, raw_name| {
     name = Str.trim(raw_name)
     if name == "" {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a preset name. Try: preset load <name>" }
+        show_lines(model, [], Bool.False, "Enter a preset name. Try: preset load <name>")
     } else {
         match Workspace.load_preset(model.workspace, raw_name) {
-            Err(PresetNotFound) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Preset not found: ${name}." }
+            Err(PresetNotFound) => show_lines(model, [], Bool.False, "Preset not found: ${name}.")
             Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Loaded preset \"${name}\".")
         }
     }
@@ -1051,11 +1076,11 @@ delete_preset : Model, Str -> Model
 delete_preset = |model, raw_name| {
     name = Str.trim(raw_name)
     if name == "" {
-        { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a preset name. Try: preset del <name>" }
+        show_lines(model, [], Bool.False, "Enter a preset name. Try: preset del <name>")
     } else {
         match Workspace.delete_preset(model.workspace, raw_name) {
-            Err(PresetNotFound) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Preset not found: ${name}." }
-            Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Deleted preset \"${name}\"." }
+            Err(PresetNotFound) => show_lines(model, [], Bool.False, "Preset not found: ${name}.")
+            Ok(next_ws) => workspace_result(model, next_ws, [], "Deleted preset \"${name}\".")
         }
     }
 }
@@ -1064,10 +1089,10 @@ show_presets : Model -> Model
 show_presets = |model| {
     saved = Workspace.list_presets(model.workspace)
     if List.len(saved) == 0 {
-        { ..model, workspace_view: Lines([]), ok: Bool.True, message: "No saved presets. Use: preset save <name> | preset defaults" }
+        show_lines(model, [], Bool.True, "No saved presets. Use: preset save <name> | preset defaults")
     } else {
         rows = List.map(saved, |p| "${p.name}: ${p.summary}")
-        { ..model, workspace_view: Lines(rows), ok: Bool.True, message: "${List.len(saved).to_str()} preset(s)." }
+        show_lines(model, rows, Bool.True, "${List.len(saved).to_str()} preset(s).")
     }
 }
 
@@ -1076,10 +1101,10 @@ show_history = |model| {
     entries = Workspace.recent_entries(model.workspace)
     count = List.len(entries)
     if count == 0 {
-        { ..model, workspace_view: Lines([]), ok: Bool.True, message: "History is empty." }
+        show_lines(model, [], Bool.True, "History is empty.")
     } else {
         rows = List.map(entries, |e| "#${e.seq.to_str()} [${e.label}] ${e.summary}")
-        { ..model, workspace_view: Lines(rows), ok: Bool.True, message: "${count.to_str()} history entry/entries (newest first)." }
+        show_lines(model, rows, Bool.True, "${count.to_str()} history entry/entries (newest first).")
     }
 }
 
@@ -1099,7 +1124,7 @@ pin_current = |model, slot| {
         SlotA => Workspace.pin_slot_a(model.workspace, entry)
         SlotB => Workspace.pin_slot_b(model.workspace, entry)
     }
-    { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Pinned slot ${slot_label}: ${summary}." }
+    workspace_result(model, next_ws, [], "Pinned slot ${slot_label}: ${summary}.")
 }
 
 pin_by_seq : Model, [SlotA, SlotB], Str -> Model
@@ -1109,10 +1134,10 @@ pin_by_seq = |model, slot, seq_str| {
         SlotB => "B"
     }
     match U64.from_str(seq_str) {
-        Err(_) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Enter a numeric history sequence, like pin a 1." }
+        Err(_) => show_lines(model, [], Bool.False, "Enter a numeric history sequence, like pin a 1.")
         Ok(seq) => match Workspace.pin_recent(model.workspace, slot, seq) {
-            Err(HistoryEntryNotFound) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "History entry #${seq.to_str()} not found." }
-            Ok(next_ws) => { ..model, workspace: next_ws, workspace_view: Lines([]), ok: Bool.True, message: "Pinned history #${seq.to_str()} to slot ${slot_label}." }
+            Err(HistoryEntryNotFound) => show_lines(model, [], Bool.False, "History entry #${seq.to_str()} not found.")
+            Ok(next_ws) => workspace_result(model, next_ws, [], "Pinned history #${seq.to_str()} to slot ${slot_label}.")
         }
     }
 }
@@ -1128,14 +1153,14 @@ signed_delta = |a, b| {
 
 show_compare : Model -> Model
 show_compare = |model| match (model.workspace.slot_a, model.workspace.slot_b) {
-    (Empty, Empty) => { ..model, workspace_view: Lines([]), ok: Bool.True, message: "Both comparison slots are empty. Use: pin a and pin b" }
+    (Empty, Empty) => show_lines(model, [], Bool.True, "Both comparison slots are empty. Use: pin a and pin b")
     (Pinned(a), Empty) => {
         out = ["Slot A: ${a.summary}", "Slot B: (empty)"]
-        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Pin slot B with: pin b" }
+        show_lines(model, out, Bool.True, "Pin slot B with: pin b")
     }
     (Empty, Pinned(b)) => {
         out = ["Slot A: (empty)", "Slot B: ${b.summary}"]
-        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Pin slot A with: pin a" }
+        show_lines(model, out, Bool.True, "Pin slot A with: pin a")
     }
     (Pinned(a), Pinned(b)) => {
         pa = parse_status_input(a.input)
@@ -1145,19 +1170,19 @@ show_compare = |model| match (model.workspace.slot_a, model.workspace.slot_b) {
             "Slot B: ${b.summary}",
             "Delta (B-A): joins ${signed_delta(pa.joins, pb.joins)} denied ${signed_delta(pa.denied, pb.denied)}",
         ]
-        { ..model, workspace_view: Lines(out), ok: Bool.True, message: "Comparing slot A and slot B." }
+        show_lines(model, out, Bool.True, "Comparing slot A and slot B.")
     }
 }
 
 do_undo : Model -> Model
 do_undo = |model| match Workspace.undo(model.workspace) {
-    Err(NothingToUndo) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Nothing to undo." }
+    Err(NothingToUndo) => show_lines(model, [], Bool.False, "Nothing to undo.")
     Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Undid lounge state.")
 }
 
 do_redo : Model -> Model
 do_redo = |model| match Workspace.redo(model.workspace) {
-    Err(NothingToRedo) => { ..model, workspace_view: Lines([]), ok: Bool.False, message: "Nothing to redo." }
+    Err(NothingToRedo) => show_lines(model, [], Bool.False, "Nothing to redo.")
     Ok(next_ws) => apply_snapshot(model, next_ws, next_ws.active.input, "Redid lounge state.")
 }
 
@@ -1165,22 +1190,22 @@ export_workspace : Model, [Csv, Md, Json, Graph] -> Model
 export_workspace = |model, format| match format {
     Csv => {
         text = Workspace.to_csv(model.workspace)
-        { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as CSV." }
+        show_lines(model, Str.split_on(text, "\n"), Bool.True, "Exported workspace as CSV.")
     }
     Md => {
         text = Workspace.to_markdown(model.workspace)
-        { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as Markdown." }
+        show_lines(model, Str.split_on(text, "\n"), Bool.True, "Exported workspace as Markdown.")
     }
     Json => {
         text = Workspace.to_json(model.workspace)
-        { ..model, workspace_view: Lines([text]), ok: Bool.True, message: "Exported workspace as JSON." }
+        show_lines(model, [text], Bool.True, "Exported workspace as JSON.")
     }
     Graph => {
         text = Workspace.to_graph_records(model.workspace, app_id)
         if text == "" {
-            { ..model, workspace_view: Lines([]), ok: Bool.True, message: "No graph records yet." }
+            show_lines(model, [], Bool.True, "No graph records yet.")
         } else {
-            { ..model, workspace_view: Lines(Str.split_on(text, "\n")), ok: Bool.True, message: "Exported workspace as ID-graph records." }
+            show_lines(model, Str.split_on(text, "\n"), Bool.True, "Exported workspace as ID-graph records.")
         }
     }
 }
@@ -1238,19 +1263,24 @@ records = |model| encode_or_crash(
 )
 
 wants : Model -> Str
-wants = |model| encode_or_crash(
-    RocJson.Object([
-        { key: "v", value: RocJson.Number("1") },
-        {
-            key: "subscribe",
-            value: RocJson.Array([
-                RocJson.String("players"),
-                RocJson.String("time.tick:5000"),
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        encode_or_crash(
+            RocJson.Object([
+                { key: "v", value: RocJson.Number("1") },
+                {
+                    key: "subscribe",
+                    value: RocJson.Array([
+                        RocJson.String("players"),
+                        RocJson.String("time.tick:5000"),
+                    ]),
+                },
+                { key: "requests", value: RocJson.Array(RocCap.requests(model.cap)) },
             ]),
-        },
-        { key: "requests", value: RocJson.Array(RocCap.requests(model.cap)) },
-    ]),
-)
+        )
+    }
 
 encode_entry_json : Workspace.Entry -> RocJson
 encode_entry_json = |e|
@@ -1268,8 +1298,8 @@ encode_slot_json = |slot| match slot {
 }
 
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
+snapshot = |model| {
+    fields = [
         { key: "schema", value: RocJson.String("id.lounge-snapshot/v1") },
         { key: "joins", value: RocJson.Number(model.joins.to_str()) },
         { key: "denied", value: RocJson.Number(model.denied.to_str()) },
@@ -1312,8 +1342,12 @@ snapshot = |model| encode_or_crash(
         { key: "last_game", value: RocJson.Number(model.last_game.to_str()) },
         { key: "slot_a", value: encode_slot_json(model.workspace.slot_a) },
         { key: "slot_b", value: encode_slot_json(model.workspace.slot_b) },
-    ]),
-)
+    ]
+    saved = if model.local_only {
+        List.append(fields, { key: "local_only", value: RocJson.Bool(Bool.True) })
+    } else { fields }
+    encode_or_crash(RocJson.Object(saved))
+}
 
 decode_entry_json : RocJson -> Try(Workspace.Entry, [Invalid])
 decode_entry_json = |val| match val {
@@ -1488,6 +1522,7 @@ restore = |text| match RocJson.decode(text) {
                 Err(_) => ws2
             }
             raw = {
+                local_only: bool_field(doc, "local_only"),
                 joins,
                 denied,
                 cap: RocCap.from_pending(counter, reqs),
@@ -2145,4 +2180,47 @@ expect {
     and first_pass.chal_debt == 0
     and update(first_pass, 1, "answer 6").chal_score == 275
     and Str.contains(snapshot(hinted), "\"chal_debt\"")
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "challenge")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    initial = snapshot(local_start)
+    host_join = update(local_start, 0, join_event)
+    participant_join = update(local_start, 1, join_event)
+    initial == snapshot({ ..live_start, local_only: Bool.True })
+    and view(local_start) == view(live_start)
+    and Str.contains(wants(live_start), "time.tick:5000")
+    and Str.contains(wants(live_start), "players")
+    and update(live_start, 0, join_event).joins == 1
+    and snapshot(participant_join) == initial and view(participant_join) == view(local_start)
+    and update(local_start, 1, "reset").local_only
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and snapshot(host_join) == initial and view(host_join) == view(local_start)
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and loaded.chal_status == 1 and loaded.chal_seed == 42
+}
+
+# Every one-word action rejects trailing arguments without touching play.
+expect {
+    active = update(init(0), 1, "play")
+    verbs = ["restart", "quit", "game", "greet", "serve", "music", "quiet", "hint", "next", "help", "status", "reset", "example", "presets", "compare", "undo", "redo"]
+    List.all(verbs, |verb| {
+        result = update(active, 1, Str.concat(verb, " extra"))
+        !result.ok and Str.contains(result.message, "no extra words") and snapshot(result) == snapshot(active)
+    })
+    and !update(active, 1, "pin a 1 extra").ok
+    and !update(active, 1, "export md extra").ok
+    and !update(active, 1, "preset defaults extra").ok
+    and !update(active, 1, "history clear extra").ok
 }
