@@ -102,7 +102,23 @@ async function withExistingStore(idb, dbName, storeName, mode, fn) {
   }
 }
 
-function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CACHE_MAX_RUNS } = {}) {
+// A saved archive and an acknowledged score are separate receipts.
+function settledRun(row) {
+  return row.synced && (row.verified || !row.verifyAfter &&
+    !["verification_pending", "rank_pending", "issuer_unavailable", "board_unavailable", "rate_limited", "error"].includes(row.verificationStatus) &&
+    !(row.verifyAttempts >= 3 && !row.verificationStatus));
+}
+
+function runLabel(row) {
+  if (row.verified) return "verified";
+  if (!row.synced) return "local";
+  if (!settledRun(row)) return row.verificationStatus === "rank_pending" ? "rank pending" : "score check pending";
+  if (["diverged", "divergent"].includes(row.verificationStatus)) return "score rejected · replay differs";
+  if (row.verificationStatus === "offline_replayed") return "offline replay checked · unranked";
+  return row.verifyDone ? "unranked" : "synced";
+}
+
+function createMemoryRunStore({ maxBytes, maxRuns, belongs }) {
   const rows = new Map();
   function totalBytes() {
     let sum = 0;
@@ -112,6 +128,7 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
   return {
     volatile: true,
     async putRun(record) {
+      if (!belongs(record)) return { stored: false, reason: "unavailable" };
       const copy = structuredClone(record);
       copy.updatedAt = copy.updatedAt ?? Date.now();
       const bytes = stampByteLength(copy);
@@ -122,9 +139,9 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
       const evictedRunIds = [];
       let evictedUnsyncedCount = 0;
       const ordered = [...rows.values()].sort(
-        (a, b) => Number(Boolean(b.synced)) === Number(Boolean(a.synced))
+        (a, b) => Boolean(settledRun(b)) === Boolean(settledRun(a))
           ? (a.updatedAt - b.updatedAt) || a.runId.localeCompare(b.runId)
-          : (a.synced ? -1 : 1),
+          : (settledRun(a) ? -1 : 1),
       );
       let curBytes = totalBytes();
       while ((rows.size + 1 > maxRuns || curBytes + bytes > maxBytes) && ordered.length) {
@@ -132,37 +149,40 @@ function createMemoryRunStore({ maxBytes = RUN_CACHE_MAX_BYTES, maxRuns = RUN_CA
         rows.delete(victim.runId);
         curBytes -= victim.byteLength || 0;
         evictedRunIds.push(victim.runId);
-        if (!victim.synced) evictedUnsyncedCount++;
+        if (!settledRun(victim)) evictedUnsyncedCount++;
       }
       rows.set(copy.runId, copy);
       return { stored: true, byteLength: bytes, evictedRunIds, evictedUnsyncedCount };
     },
     async getRun(runId) {
       const r = rows.get(runId);
-      return r ? structuredClone(r) : null;
+      return belongs(r) ? structuredClone(r) : null;
     },
     async listRuns({ appId, limit = 50 } = {}) {
       return [...rows.values()]
-        .filter((r) => !appId || r.appId === appId)
+        .filter((r) => belongs(r) && (!appId || r.appId === appId))
         .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.startedAt - a.startedAt))
         .slice(0, limit)
         .map((r) => structuredClone(r));
     },
     async deleteRun(runId) {
-      return rows.delete(runId);
+      return belongs(rows.get(runId)) && rows.delete(runId);
     },
     async clearRuns() {
-      rows.clear();
+      for (const [id, row] of rows) if (belongs(row)) rows.delete(id);
     },
     async stats() {
       let bytes = 0, syncedCount = 0, syncedBytes = 0, unsyncedCount = 0, unsyncedBytes = 0;
+      let count = 0;
       for (const r of rows.values()) {
+        if (!belongs(r)) continue;
+        count++;
         const b = r.byteLength || byteLengthOf(r);
         bytes += b;
-        if (r.synced) { syncedCount++; syncedBytes += b; }
+        if (settledRun(r)) { syncedCount++; syncedBytes += b; }
         else { unsyncedCount++; unsyncedBytes += b; }
       }
-      return { count: rows.size, bytes, syncedCount, syncedBytes, unsyncedCount, unsyncedBytes };
+      return { count, bytes, syncedCount, syncedBytes, unsyncedCount, unsyncedBytes };
     },
   };
 }
@@ -174,9 +194,16 @@ export function createLocalRunStore({
   idb = safeStorage(() => globalThis.indexedDB),
   maxBytes = RUN_CACHE_MAX_BYTES,
   maxRuns = RUN_CACHE_MAX_RUNS,
+  ownerId = () => "local",
 } = {}) {
+  // Bind a store to the profile that opened it. Losing that profile locks
+  // the handle, including reads already waiting for IndexedDB to complete.
+  // Standalone viewers cannot enumerate a signed-in player's local runs.
+  const owner = ownerId();
+  const belongs = row => Boolean(row && owner && ownerId() === owner &&
+    (row.header ? row.header.participants?.[0]?.playerId : "local") === owner);
   if (!idb || typeof idb.open !== "function") {
-    return createMemoryRunStore({ maxBytes, maxRuns });
+    return createMemoryRunStore({ maxBytes, maxRuns, belongs });
   }
   const open = () =>
     openIdb(idb, RUN_CACHE_DB, (db) => {
@@ -205,21 +232,32 @@ export function createLocalRunStore({
           }
           const allReq = store.getAll();
           allReq.onsuccess = () => {
-            const existing = (allReq.result || []).filter((r) => r.runId !== copy.runId);
+            const all = allReq.result || [];
+            if (!belongs(copy) || all.some(r => r.runId === copy.runId && !belongs(r))) {
+              result = { stored: false, reason: "unavailable" };
+              return;
+            }
+            const existing = all.filter(r => r.runId !== copy.runId);
             let curBytes = existing.reduce((acc, r) => acc + (r.byteLength ?? byteLengthOf(r)), 0);
             let curCount = existing.length;
-            const candidates = [...existing].sort((a, b) => {
-              if (Boolean(a.synced) !== Boolean(b.synced)) return a.synced ? -1 : 1;
+            const candidates = existing.filter(belongs).sort((a, b) => {
+              if (Boolean(settledRun(a)) !== Boolean(settledRun(b))) return settledRun(a) ? -1 : 1;
               return ((a.updatedAt || 0) - (b.updatedAt || 0)) || String(a.runId).localeCompare(String(b.runId));
             });
             while ((curCount + 1 > maxRuns || curBytes + bytes > maxBytes) && candidates.length) {
               const victim = candidates.shift();
-              store.delete(victim.runId);
               curCount--;
               curBytes -= victim.byteLength ?? byteLengthOf(victim);
               result.evictedRunIds.push(victim.runId);
-              if (!victim.synced) result.evictedUnsyncedCount++;
+              if (!settledRun(victim)) result.evictedUnsyncedCount++;
             }
+            // Keep the global byte/count cap without evicting another
+            // account's pending work or disclosing its run IDs.
+            if (curCount + 1 > maxRuns || curBytes + bytes > maxBytes) {
+              result = { stored: false, reason: "cache_full" };
+              return;
+            }
+            for (const id of result.evictedRunIds) store.delete(id);
             store.put(copy);
           };
           tx.oncomplete = () => resolve(result);
@@ -235,7 +273,7 @@ export function createLocalRunStore({
         return await new Promise((resolve, reject) => {
           const tx = db.transaction(RUN_CACHE_STORE, "readonly");
           const req = tx.objectStore(RUN_CACHE_STORE).get(runId);
-          tx.oncomplete = () => resolve(req.result ?? null);
+          tx.oncomplete = () => resolve(belongs(req.result) ? req.result : null);
           tx.onabort = () => reject(tx.error);
         });
       } finally {
@@ -250,7 +288,7 @@ export function createLocalRunStore({
           const req = tx.objectStore(RUN_CACHE_STORE).getAll();
           tx.oncomplete = () => {
             const list = (req.result || [])
-              .filter((r) => !appId || r.appId === appId)
+              .filter((r) => belongs(r) && (!appId || r.appId === appId))
               .sort((a, b) => ((b.updatedAt || 0) - (a.updatedAt || 0)) || ((b.startedAt || 0) - (a.startedAt || 0)))
               .slice(0, limit);
             resolve(list);
@@ -266,8 +304,10 @@ export function createLocalRunStore({
       try {
         return await new Promise((resolve, reject) => {
           const tx = db.transaction(RUN_CACHE_STORE, "readwrite");
-          tx.objectStore(RUN_CACHE_STORE).delete(runId);
-          tx.oncomplete = () => resolve(true);
+          const store = tx.objectStore(RUN_CACHE_STORE);
+          const req = store.get(runId);
+          req.onsuccess = () => { if (belongs(req.result)) store.delete(runId); };
+          tx.oncomplete = () => resolve(belongs(req.result));
           tx.onabort = () => reject(tx.error);
         });
       } finally {
@@ -279,7 +319,11 @@ export function createLocalRunStore({
       try {
         await new Promise((resolve, reject) => {
           const tx = db.transaction(RUN_CACHE_STORE, "readwrite");
-          tx.objectStore(RUN_CACHE_STORE).clear();
+          const store = tx.objectStore(RUN_CACHE_STORE);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            for (const row of req.result || []) if (belongs(row)) store.delete(row.runId);
+          };
           tx.oncomplete = () => resolve();
           tx.onabort = () => reject(tx.error);
         });
@@ -295,11 +339,11 @@ export function createLocalRunStore({
           const req = tx.objectStore(RUN_CACHE_STORE).getAll();
           tx.oncomplete = () => {
             let bytes = 0, syncedCount = 0, syncedBytes = 0, unsyncedCount = 0, unsyncedBytes = 0;
-            const list = req.result || [];
+            const list = (req.result || []).filter(belongs);
             for (const r of list) {
               const b = r.byteLength ?? byteLengthOf(r);
               bytes += b;
-              if (r.synced) { syncedCount++; syncedBytes += b; }
+              if (settledRun(r)) { syncedCount++; syncedBytes += b; }
               else { unsyncedCount++; unsyncedBytes += b; }
             }
             resolve({ count: list.length, bytes, syncedCount, syncedBytes, unsyncedCount, unsyncedBytes });
@@ -339,11 +383,12 @@ export async function measureLocalCache({
   } else {
     const runRows = await withExistingStore(idb, RUN_CACHE_DB, RUN_CACHE_STORE, "readonly", (s) => s.getAll()).catch(() => null);
     if (Array.isArray(runRows)) {
-      runsCount = runRows.length;
       for (const r of runRows) {
+        if (r.header && r.header.participants?.[0]?.playerId !== "local") continue;
+        runsCount++;
         const b = r.byteLength ?? byteLengthOf(r);
         runsBytes += b;
-        if (r.synced) { syncedCount++; syncedBytes += b; }
+        if (settledRun(r)) { syncedCount++; syncedBytes += b; }
         else { unsyncedCount++; unsyncedBytes += b; }
       }
     }
@@ -435,7 +480,7 @@ export async function clearLocalCache({
     if (runStore && typeof runStore.clearRuns === "function") {
       await runStore.clearRuns().catch(() => null);
     } else {
-      await withExistingStore(idb, RUN_CACHE_DB, RUN_CACHE_STORE, "readwrite", (s) => s.clear()).catch(() => null);
+      await createLocalRunStore({ idb }).clearRuns().catch(() => null);
     }
 
     if (includeActivity) {
@@ -575,6 +620,7 @@ export function createRunSyncClient({
   enabled = () => true,
   ownerId = () => null,
   requireOwner = false,
+  scoreGame = () => false,
   // Read at each POST, including automatic retries and explicit verification.
   // Turning sync off must not prevent reading or deleting an existing archive.
   canUpload = () => true,
@@ -628,18 +674,48 @@ export function createRunSyncClient({
     return n;
   }
 
-  async function startRun(header, opts) {
+  // Score replays use the same disclosure subset as publicLiveFrame.
+  // Keep the owner and game-supplied result in the local record only.
+  // The server independently checks the entire grammar and recomputes
+  // the result. Never infer consent or change run IDs during projection.
+  const projected = new Set();
+  function wireFrames(runId, frames) {
+    const end = frames.at(-1);
+    if (!projected.has(runId) || end?.kind !== "end" || !Object.hasOwn(end.payload ?? {}, "app_result")) return frames;
+    const { app_result, ...payload } = end.payload;
+    return [...frames.slice(0, -1), { ...end, payload }];
+  }
+
+  async function startRun(header, opts = {}) {
     // Old exports can carry stale permissions. The server also accepts a
     // nested header, so reject envelopes here before normalizing consent.
     if (header.header !== undefined) throw new Error("Expected a single run header.");
     const publicEligible = !isPoolExcludedId(header.appId);
-    return postJson("/try/runs/start", { ...header, consent: privateConsent(header.consent, { publicEligible }) }, opts);
+    const expectedOwner = opts.expectedOwner ?? ownerId();
+    const body = { ...header, consent: privateConsent(header.consent, { publicEligible }) };
+    const participant = body.participants?.[0];
+    if (!requireOwner || !expectedOwner || !body.consent.privateArchive || !publicEligible ||
+        !scoreGame(header.appId) || body.participants?.length !== 1 || participant?.seat !== 1 ||
+        participant.playerId !== expectedOwner || Object.keys(participant).some(k => !["seat", "playerId"].includes(k)))
+      return postJson("/try/runs/start", body, opts);
+    const options = { ...opts, expectedOwner };
+    const start = await postJson("/try/runs/start", {
+      ...body, participants: [{ seat: 1, playerId: "local" }],
+    }, options);
+    if (start.ok) projected.add(header.runId);
+    if (start.status !== 409) return start;
+    // Previous clients started archives with the owner in the header.
+    // The server must match the original header in full before resuming.
+    const legacy = await postJson("/try/runs/start", body, options);
+    if (legacy.ok) projected.delete(header.runId);
+    return legacy;
   }
 
   return {
     startRun,
     async flushFrames(runId, frames, opts = {}) {
       if (!frames.length) return { ok: true, nextSeq: null };
+      frames = wireFrames(runId, frames);
       let lastRes = { ok: true };
       const expectedOwner = Object.hasOwn(opts, "expectedOwner") ? opts.expectedOwner : ownerId();
       let limit = 64;
@@ -663,6 +739,7 @@ export function createRunSyncClient({
         if (!lastRes.ok) return lastRes;
         i += chunk.length;
       }
+      if (frames.at(-1)?.kind === "end") projected.delete(runId);
       return lastRes;
     },
     verifyRun(runId) {
@@ -725,9 +802,12 @@ export function createRunSyncClient({
       let offset = 0;
       if (expectedOwner && startRes.data?.duplicate && count > 0) {
         if (frames[0]?.seq !== 1) return { ok: false, status: 409 };
-        offset = await committedPrefix(this, header.runId, frames, expectedOwner, count);
+        offset = await committedPrefix(this, header.runId, wireFrames(header.runId, frames), expectedOwner, count);
         if (offset < 1) return { ok: false, status: 409, data: { error: "Stored replay prefix does not match this run." } };
-        if (offset === frames.length) return startRes;
+        if (offset === frames.length) {
+          if (frames.at(-1)?.kind === "end") projected.delete(header.runId);
+          return startRes;
+        }
       }
       return this.flushFrames(header.runId, frames.slice(offset), { ...opts, expectedOwner });
     },
@@ -1751,9 +1831,13 @@ export function mountReplayPanel({
     const locals = runStore ? await runStore.listRuns({ appId, limit: 30 }).catch(() => []) : [];
     if (rev !== listRevision) return;
     for (const item of locals) {
-      if (options.some((o) => o.id === item.runId)) continue;
-      const tag = item.offline ? " *" : "";
-      const st = item.verified ? "verified" : item.synced ? "synced" : "local";
+      const active = options.find(o => o.id === item.runId);
+      if (active) {
+        if (item.summary?.lifecycle === "ended") active.label += " · " + runLabel(item);
+        continue;
+      }
+      const tag = item.offline ? " · offline" : "";
+      const st = runLabel(item);
       options.push({
         kind: "local",
         id: item.runId,

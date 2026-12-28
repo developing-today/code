@@ -1198,3 +1198,39 @@ test("Oracle: one sync switch defaults on for games, protects private-only prefe
     assert.deepEqual(next.view.getConsent(), { privateArchive: true, publicGraph: eligible });
   }
 });
+
+test("Replay cache keeps unacknowledged checks ahead of settled runs and never evicts another owner", async () => {
+  const owner = "u-" + "a".repeat(64);
+  const other = "u-" + "b".repeat(64);
+  const row = (playerId, runId, at, extra) => ({ runId, updatedAt: at, appId: "bricks", synced: true,
+    header: { runId, participants: [{ seat: 1, playerId }] }, ...extra });
+  for (const idb of [null, createMockIndexedDB()]) {
+    let current = owner;
+    const store = createLocalRunStore({ idb, maxRuns: 2, ownerId: () => current });
+    await store.putRun(row(owner, "retry", 1, { verificationStatus: "rank_pending", verifyAfter: 12345 }));
+    await store.putRun(row(owner, "complete", 2, { verified: true }));
+    const write = await store.putRun(row(owner, "newer", 3, { verified: true }));
+    assert.deepEqual(write.evictedRunIds, ["complete"]);
+    assert.equal((await store.stats()).unsyncedCount, 1);
+    const read = store.getRun("retry");
+    current = other;
+    if (idb) assert.equal(await read, null);
+    assert.equal(await store.getRun("retry"), null);
+    assert.equal((await store.listRuns()).length, 0);
+    assert.equal((await store.stats()).count, 0);
+    assert.equal((await store.putRun(row(owner, "retry", 4))).stored, false);
+    assert.equal(await store.deleteRun("retry"), false);
+    await store.clearRuns();
+    if (idb) {
+      const second = createLocalRunStore({ idb, maxRuns: 2, ownerId: () => other });
+      assert.equal((await second.putRun(row(other, "newer", 4))).stored, false);
+      assert.equal((await second.putRun(row(other, "other", 5))).reason, "cache_full");
+      assert.equal((await second.stats()).count, 0);
+      assert.equal((await measureLocalCache({ idb })).runsCount, 0);
+      await clearLocalCache({ idb, includeActivity: false });
+    }
+    current = owner;
+    assert.equal((await store.listRuns()).length, 2);
+    assert.equal((await store.getRun("retry")).verificationStatus, "rank_pending");
+  }
+});
