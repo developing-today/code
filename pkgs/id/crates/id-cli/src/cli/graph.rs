@@ -17,6 +17,59 @@ pub struct GraphArgs {
     pub command: GraphCommand,
 }
 
+/// Owner-authorized local admission of a signed Explorer decision.
+#[derive(Args, Debug)]
+pub struct DocumentMergeArgs {
+    /// Exact authorized descriptor.
+    pub doc: String,
+    /// Signed note heads in reviewed order, left first.
+    pub left: String,
+    /// Signed head on the right.
+    pub right: String,
+    /// Trusted public note owner key, lowercase hex.
+    #[arg(long)]
+    pub note_owner: String,
+    /// Editor build graph ID for the signed batches.
+    #[arg(long)]
+    pub editor_build: String,
+    /// Historical grant ID for every included edit.
+    #[arg(long)]
+    pub authority: String,
+    /// Independently approved catalog home public key.
+    #[arg(long)]
+    pub home: String,
+    /// Authorized namespace owner account.
+    #[arg(long)]
+    pub actor: String,
+    /// Authorized namespace era.
+    #[arg(long)]
+    pub era: String,
+    /// Authorized actor public key, lowercase hex.
+    #[arg(long)]
+    pub signer: String,
+    /// Catalog authorization ID for this merge.
+    #[arg(long)]
+    pub authorization: String,
+    /// Expected signed decision ID from Explorer.
+    #[arg(long)]
+    pub catalog: String,
+    /// Absolute trusted Node 24 executable path.
+    #[arg(long)]
+    pub node: PathBuf,
+    /// Local, approved editor replay bundle.
+    #[arg(long)]
+    pub editor: PathBuf,
+    /// Expected content ID of the exact editor bundle bytes.
+    #[arg(long)]
+    pub editor_pin: String,
+    /// Confirm this preview ID with the existing local note key.
+    #[arg(long, conflicts_with = "verify")]
+    pub review: Option<String>,
+    /// Verify a previously recorded merge head without signing.
+    #[arg(long)]
+    pub verify: Option<String>,
+}
+
 /// Operations on a single portable collection.
 #[derive(Subcommand, Debug)]
 pub enum GraphCommand {
@@ -40,6 +93,8 @@ pub enum GraphCommand {
         #[arg(long)]
         authority: String,
     },
+    /// Preview, explicitly confirm or verify a signed private document decision on stdin.
+    DocumentMerge(Box<DocumentMergeArgs>),
     /// Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.
     Eval,
     /// Apply an app proposal from stdin as a single transaction.

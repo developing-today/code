@@ -108,7 +108,7 @@ async function fixture(storage) {
     const input = process.env.ID_GRAPH_DOCUMENT_INPUT;
     documents = documentFork(alice, input ? JSON.parse(await readFile(input, "utf8")) : undefined);
     documents.authority = { home, actor: alice, ...roots.get(alice),
-      signer: keys.get(alice).publicKey, classification: "private" };
+      signer: keys.get(alice).publicKey, classification: "private", authorization: id(5) };
     trust.documentMerge = documents.documentMerge;
     trust.documentRevision = documents.documentRevision;
     const { base, left, right } = documents;
@@ -128,7 +128,7 @@ async function fixture(storage) {
       const record = await forks.documentDecision(value.target, value.expected, alice);
       if (process.env.ID_GRAPH_DOCUMENT_OUTPUT) {
         await writeFile(process.env.ID_GRAPH_DOCUMENT_OUTPUT,
-          JSON.stringify({ record, authority: documents.authority }), { flag: "wx", mode: 0o600 });
+          JSON.stringify({ record, decision: JSON.stringify(record), authority: documents.authority }), { flag: "wx", mode: 0o600 });
       }
       state.prepared = record.id;
       return record.id;
@@ -152,7 +152,7 @@ async function fixture(storage) {
   return { host, state, documents, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
 }
 
-const storage = catalogDb();
+const storage = catalogDb(process.env.ID_GRAPH_DOCUMENT_CATALOG);
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   const f = await fixture(storage);
