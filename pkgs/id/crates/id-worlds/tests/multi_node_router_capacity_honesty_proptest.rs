@@ -184,7 +184,7 @@ proptest! {
         let Ok(decoded_link) = serde_json::from_str::<ParticipantWorldLink>(&link_json) else {
             return Err(TestCaseError::fail("link deserialization failed"));
         };
-        prop_assert_eq!(decoded_link, *final_b);
+        prop_assert_eq!(&decoded_link, final_b);
     }
 
     #[test]
