@@ -15,6 +15,8 @@ import lib.RocText
 ## answer applies them in order. A host without a clock can be driven with
 ## `now <unix ms>` instead, which is how the stdio build and the tests run.
 ##
+## - `manual <unix ms>` starts a local clock with no host alarms. Use
+##   `now` to advance it and `host` to leave it when idle.
 ## - `start <name> <duration>` counts down, `pause`, `resume` and `cancel`
 ##   take a name, and `clear` drops the timers that have rung.
 ## - `pomodoro [work short long every]` runs work and break phases in
@@ -51,6 +53,7 @@ Model : {
     timers : List(Timer),
     scheduled : List(Sched),
     cap : RocCap,
+    manual : Bool,
     has_now : Bool,
     now_ms : U64,
     next_sid : U64,
@@ -119,6 +122,7 @@ init = |_seed| {
     timers: [],
     scheduled: [],
     cap: RocCap.empty,
+    manual: Bool.False,
     has_now: Bool.False,
     now_ms: 0,
     next_sid: 1,
@@ -163,6 +167,8 @@ update = |model, _pid, raw_ev| {
                 "cancel" => reschedule(handle_cancel(model, arg(cmd.args, 0)))
                 "clear" => handle_clear(model)
                 "now" => handle_clock(model, arg(cmd.args, 0))
+                "manual" => switch_clock(model, Bool.True, cmd.args)
+                "host" => switch_clock(model, Bool.False, cmd.args)
                 "help" => { ..model, last_msg: help_text }
                 "quit" => { ..model, last_msg: "BYE timers" }
                 _ => { ..model, last_msg: "ERROR: unknown_command ${Line.format_line(cmd.command)}" }
@@ -173,13 +179,13 @@ update = |model, _pid, raw_ev| {
 }
 
 help_text : Str
-help_text = "COMMANDS: start <name> <duration like 25m, 90s, 1h30m or minutes> | pause <name> | resume <name> | cancel <name> | clear | pomodoro [work short long every] | skip | now <unix ms> | quit"
+help_text = "COMMANDS: start <name> <duration like 25m, 90s, 1h30m or minutes> | pause <name> | resume <name> | cancel <name> | clear | pomodoro [work short long every] | skip | manual <unix ms> | now <unix ms> | host | quit"
 
 done : Model -> Model
 done = |model| { ..model, steps: model.steps + 1 }
 
-## A command that needs the time: check its words now, then hold it until the
-## host says what time it is.
+## Check timed commands before applying them at the manual clock or
+## queuing them until the host supplies the time.
 queue_timed : Model, Str, List(Str) -> Model
 queue_timed = |model, command, args| {
     problem = check_timed(command, args)
@@ -189,7 +195,11 @@ queue_timed = |model, command, args| {
         done({ ..model, last_msg: "ERROR: busy" })
     } else {
         line = Str.join_with(List.prepend(args, command), " ")
-        done(want_now({ ..model, awaiting: List.append(model.awaiting, line), last_msg: "WAITING ${line}" }))
+        if model.manual {
+            done(settle(apply_timed(model, line)))
+        } else {
+            done(want_now({ ..model, awaiting: List.append(model.awaiting, line), last_msg: "WAITING ${line}" }))
+        }
     }
 }
 
@@ -230,6 +240,32 @@ want_now = |model| {
     } else {
         issued = RocCap.issue(model.cap, "time.now")
         { ..model, cap: RocCap.attach(issued.session, issued.id, RocCap.now_request(issued.id)) }
+    }
+}
+
+## Change clock sources only between sessions. Never abandon a pending
+## result, carry a deadline across clocks or reuse a request or fire id.
+switch_clock : Model, Bool, List(Str) -> Model
+switch_clock = |model, manual, args| {
+    ms = parse_wide_or(arg(args, 0), 0)
+    busy = !List.is_empty(model.timers) or !List.is_empty(model.awaiting)
+        or !List.is_empty(model.scheduled) or !List.is_empty(RocCap.requests(model.cap))
+    if manual and (List.len(args) != 1 or ms == 0) {
+        { ..model, last_msg: "ERROR: manual <unix ms>" }
+    } else if !manual and !List.is_empty(args) {
+        { ..model, last_msg: "ERROR: host takes no arguments" }
+    } else if manual == model.manual {
+        { ..model, last_msg: if manual { "ERROR: already manual (use now <unix ms>)" } else { "ERROR: already host" } }
+    } else if busy {
+        { ..model, last_msg: "ERROR: clock busy (cancel or clear timers and finish pending requests)" }
+    } else {
+        {
+            ..model,
+            manual: manual,
+            has_now: manual,
+            now_ms: ms,
+            last_msg: if manual { "MANUAL clock (use now <unix ms>, no host alarms)" } else { "HOST clock" },
+        }
     }
 }
 
@@ -512,7 +548,10 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
 ## Bring the host's fires in line with the running timers: cancel the ones no
 ## longer wanted, ask for the new ones, and leave the right ones alone.
 reschedule : Model -> Model
-reschedule = |model| {
+reschedule = |model| if model.manual { model } else { schedule_running(model) }
+
+schedule_running : Model -> Model
+schedule_running = |model| {
     desired = List.map(List.keep_if(model.timers, |t| t.state == "running"), |t| { name: t.name, at: t.ends_at })
     same = |s, d| s.name == d.name and s.at == d.at
     keep = List.keep_if(model.scheduled, |s| List.any(desired, |d| same(s, d)))
@@ -558,7 +597,7 @@ timer_line = |model, t| {
 }
 
 clock_text : Model -> Str
-clock_text = |model| if model.has_now { fmt_utc(model.now_ms) } else { "unknown" }
+clock_text = |model| if model.manual { "manual ${fmt_utc(model.now_ms)}" } else if model.has_now { fmt_utc(model.now_ms) } else { "unknown" }
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
@@ -701,7 +740,7 @@ sched_from_json = |doc| {
 
 snapshot : Model -> Str
 snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "v", value: RocJson.String("TMR1") },
+    { key: "v", value: RocJson.String(if model.manual { "TMR1-manual" } else { "TMR1" }) },
     { key: "timers", value: RocJson.Array(List.map(model.timers, timer_json)) },
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, sched_json)) },
     { key: "counter", value: num(RocCap.counter(model.cap)) },
@@ -730,8 +769,11 @@ unique_timers = |timers| List.fold(timers, [], |acc, t| if List.any(acc, |x| x.n
 restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
-    Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "TMR1" {
+    Ok(obj) => {
+        version = RocJson.get_string_or(obj, "v", "")
+        manual = version == "TMR1-manual"
+        ms = json_u64_or(obj, "now_ms", 0)
+        if (version != "TMR1" and !manual) or (manual and ms == 0) {
             init(0)
         } else {
             timers = List.take_first(unique_timers(List.fold(RocJson.get_array_or(obj, "timers", []), [], |acc, item| List.concat(acc, timer_from_json(item)))), max_timers)
@@ -739,12 +781,14 @@ restore = |raw| match RocJson.decode(raw) {
             awaiting = List.take_first(List.keep_if(json_strings(obj, "awaiting"), |line| check_timed(Line.parse_line(line).command, Line.parse_line(line).args) == "" and List.any(["start", "pause", "resume", "pomodoro", "skip"], |c| c == Line.parse_line(line).command)), max_awaiting)
             {
                 timers: timers,
-                scheduled: scheduled,
-                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), RocJson.get_array_or(obj, "requests", [])),
-                has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
-                now_ms: json_u64_or(obj, "now_ms", 0),
+                # A manual save cannot introduce host work, even if edited.
+                scheduled: if manual { [] } else { scheduled },
+                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), if manual { [] } else { RocJson.get_array_or(obj, "requests", []) }),
+                manual: manual,
+                has_now: manual or RocJson.get_bool_or(obj, "has_now", Bool.False),
+                now_ms: ms,
                 next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
-                awaiting: awaiting,
+                awaiting: if manual { [] } else { awaiting },
                 rings: List.take_last(json_strings(obj, "rings"), max_rings),
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
@@ -752,6 +796,7 @@ restore = |raw| match RocJson.decode(raw) {
                 last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY timers")),
             }
         }
+    }
 }
 
 # --- Parsing and formatting helpers ----------------------------------------
@@ -1049,6 +1094,72 @@ expect {
     and List.len(back.awaiting) == 2
     and snapshot(restore("{\"v\":\"TMR1\",\"timers\":[{\"name\":\"<x>\",\"state\":\"running\",\"length\":1}]}")) == snapshot(init(0))
     and snapshot(restore("nope")) == snapshot(init(0))
+}
+
+# The release demo's exact inputs must apply immediately and stay offline
+# at every step. The manual instant is 07:06:40 UTC.
+expect {
+    clock = run(init(13), ["manual 1766560000000"])
+    tea = update(clock, 1, "start tea 4m")
+    both = update(tea, 1, "pomodoro 25 5 15 4")
+    paused = update(both, 1, "pause tea")
+    back = restore(snapshot(paused))
+    advanced = update(back, 1, "now 1766561500000")
+    List.all([clock, tea, both, paused, back, advanced], |m| m.manual and wants(m) == "{}" and List.is_empty(m.awaiting) and List.is_empty(m.scheduled))
+    and tea.last_msg == "STARTED tea 4:00 ends 07:10:40"
+    and both.last_msg == "POMODORO work 1 25:00 ends 07:31:40"
+    and paused.last_msg == "PAUSED tea 4:00 left"
+    and Str.contains(view(paused), "manual 07:06:40")
+    and Str.contains(stdio_view(back), "tea paused 4:00 of 4:00")
+    and Str.contains(stdio_view(back), "pomodoro (work 1) running 25:00 of 25:00 ends 07:31:40")
+    and snapshot(back) == snapshot(paused)
+    and advanced.last_msg == "RING pomodoro work 1 over, short break ends 07:36:40"
+}
+
+# Neither direction can abandon live work. Changing clocks while idle clears
+# the synthetic time, so the first new alarm uses the host's actual answer.
+expect {
+    waiting = run(init(0), ["start tea 4m"])
+    denied = update(waiting, 1, "manual 99")
+    running = run(init(0), ["manual 9999999999999", "start tea 4m", "host"])
+    idle = run(running, ["cancel tea", "host"])
+    live = update(idle, 1, "start tea 4m")
+    !denied.manual and wants(denied) == wants(waiting) and denied.awaiting == waiting.awaiting
+    and running.manual and Str.starts_with(running.last_msg, "ERROR: clock busy")
+    and !idle.manual and !idle.has_now and idle.now_ms == 0
+    and wants(live) == wants(waiting)
+    and wants(update(live, 0, now_result("r0", noon))) == wants(update(waiting, 0, now_result("r0", noon)))
+}
+
+# A cancellation can leave an empty timer list while the host is still
+# answering. Both replies must arrive before the clock can change.
+expect {
+    pending = run(init(0), ["start tea 4m", now_result("r0", noon), "cancel tea"])
+    denied = update(pending, 1, "manual 10")
+    ready = run(denied, ["{\"cap\":\"result\",\"id\":\"r1\",\"ok\":true}", "{\"cap\":\"result\",\"id\":\"r2\",\"ok\":true}", "manual 10"])
+    next = run(restore(snapshot(ready)), ["host", "start tea 4m"])
+    List.is_empty(pending.timers) and List.is_empty(pending.scheduled)
+    and !denied.manual and wants(denied) == wants(pending)
+    and ready.manual and wants(ready) == "{}"
+    and RocCap.answered(next.cap, "r3") == "time.now"
+}
+
+# Malformed commands cannot enter manual mode, rewind it or leave it.
+expect {
+    invalid = ["manual", "manual 0", "manual -1", "manual 1 extra", "manual 9999999999999999999"]
+    clock = run(init(0), ["manual 10", "manual 9", "host extra"])
+    List.all(invalid, |line| !update(init(0), 1, line).manual)
+    and clock.manual and clock.now_ms == 10
+    and update(clock, 1, "now 9").last_msg == "ERROR: clock_backwards"
+}
+
+# An edited manual save cannot smuggle in requests, scheduled fires or
+# commands waiting on a host response.
+expect {
+    back = restore("{\"v\":\"TMR1-manual\",\"now_ms\":10,\"awaiting\":[\"start tea 4m\"],\"requests\":[{\"id\":\"r0\",\"cap\":\"time.now\"}],\"scheduled\":[{\"sid\":\"timer-1\",\"req\":\"r1\",\"name\":\"tea\",\"at\":20}]}")
+    back.manual and wants(back) == "{}"
+    and List.is_empty(back.awaiting) and List.is_empty(back.scheduled)
+    and snapshot(run(back, [now_result("r0", noon), fire("timer-1")])) == snapshot(back)
 }
 
 # Views render without a known time and with one.
