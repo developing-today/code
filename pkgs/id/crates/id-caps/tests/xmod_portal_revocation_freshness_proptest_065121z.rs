@@ -15,7 +15,7 @@ use id_caps::portal::{
 use id_caps::revocation_freshness::{
     FreshnessContract, FreshnessDecision, FreshnessRefusal, NamespaceContracts, PolicyPosition,
 };
-use id_caps::world_facts::Frontier;
+use id_core::freshness::Frontier;
 use proptest::prelude::*;
 
 proptest! {
