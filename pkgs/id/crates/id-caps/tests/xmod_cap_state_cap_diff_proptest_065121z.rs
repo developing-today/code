@@ -18,7 +18,7 @@ use id_caps::cap_diff::{compare, covered_by, maximal_classes, subsumes, uncomput
 use id_caps::cap_state::{
     CAP_STATE_KIND, CAP_STATE_VERSION, CapStateError, CapStateEvent, CapStateOptional,
 };
-use id_caps::want_eval::ShortfallReason;
+use id_caps::cap_expr::ShortfallReason;
 use proptest::prelude::*;
 
 const KNOWN_CLASSES: [&str; 10] = [
@@ -56,7 +56,7 @@ proptest! {
                 reason: if opt_granted {
                     None
                 } else {
-                    Some(ShortfallReason::Unregistered)
+                    Some(ShortfallReason::UnknownCapability)
                 },
                 degrade_note: if opt_granted {
                     None
@@ -216,7 +216,7 @@ proptest! {
             "opt.bad".to_owned(),
             CapStateOptional {
                 granted: true,
-                reason: Some(ShortfallReason::Unregistered),
+                reason: Some(ShortfallReason::UnknownCapability),
                 degrade_note: None,
             },
         );
