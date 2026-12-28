@@ -17,7 +17,8 @@ const target = { doc: "doc", host: "native", session: "current", head: "revision
 const random = () => randomBytes(32).toString("hex");
 
 async function gateway(t) {
-  const host = await graphBinding(editorOrigin);
+  const bearer = random();
+  const host = await graphBinding(editorOrigin, bearer);
   t.after(host.close);
   const dir = await mkdtemp(join(tmpdir(), "graph-tls-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -27,19 +28,18 @@ async function gateway(t) {
   const cert = await readFile(join(dir, "cert"));
   const server = createServer({ cert, key: await readFile(join(dir, "key")) });
   const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
-  const bearer = random();
   let refuseControl = false;
   const paths = [];
   server.on("upgrade", (req, transport, head) => {
     transport.on("error", () => transport.destroy());
     paths.push(req.url);
     const match = /^\/ws\/graph\/(data|control)$/.exec(req.url);
-    if (!match || req.headers.authorization !== "Bearer " + bearer) return transport.destroy();
+    if (!match) return transport.destroy();
     if (refuseControl && match[1] === "control") {
       transport.end("HTTP/1.1 302 Found\r\nLocation: /redirected\r\nContent-Length: 0\r\n\r\n");
       return;
     }
-    void host.upgrade(0, req.headers["x-id-graph-pair"], match[1]).then(result => {
+    void host.forward(match[1], req.headers).then(result => {
       const peer = result.webSocket;
       if (result.status !== 101 || !peer) return transport.destroy();
       if (transport.destroyed) { peer.accept(); return peer.close(); }
@@ -138,4 +138,28 @@ test("closing the editor stops an outstanding grant request", { timeout: 2000 },
   await start.promise;
   controller.abort();
   await assert.rejects(attempt, /connection unavailable/);
+});
+
+test("ending the authority closes the editor and retires unused grants", { timeout: 20000 }, async t => {
+  const { host, origin, bearer, ca } = await gateway(t);
+  const page = new AbortController();
+  t.after(() => page.abort());
+  const issue = async () => ({ bearer, pair: await host.issue(0), target,
+    current: () => true, signal: page.signal });
+  const connect = hostedGraphReplica({ origin, editorOrigin, issue, ca });
+  const local = await connect(page.signal);
+  const sockets = await Promise.all([open(local.data), open(local.control)]);
+  const ended = Promise.all(sockets.map(socket => once(socket, "close")));
+  const unused = await host.issue(1);
+  const during = await host.counts();
+  assert.deepEqual(during.active, [2, 0]);
+  assert.equal(during.pending, 1);
+  await host.end();
+  await ended;
+  const after = await host.counts();
+  assert.deepEqual(after.active, [0, 0]);
+  assert.equal(after.pending, 0);
+  assert.equal((await host.upgrade(1, unused, "data")).status, 403);
+  await assert.rejects(connect(page.signal), /connection unavailable/);
+  assert.equal(page.signal.aborted, false);
 });
