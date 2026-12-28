@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DatabaseSync } from "node:sqlite";
+import { nativeBootStorage } from "../graph/native-boot-storage.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +13,6 @@ import { resolveCachePolicy } from "../graph/cache-policy.mjs";
 import { bootReader, prepareBootRelease } from "../src/release-boot.mjs";
 import { key, setup } from "./release-fixture.mjs";
 
-const exclusive = (_,run) => run();
-
 test("offline policy, exact pins and denials survive a native SQLite reopen", async t => {
   const dir = mkdtempSync(join(tmpdir(),"id-boot-"));
   let db;
@@ -24,15 +22,10 @@ test("offline policy, exact pins and denials survive a native SQLite reopen", as
   });
   function reopen() {
     db?.close();
-    db = new DatabaseSync(join(dir,"graph.db"));
-    db.exec("CREATE TABLE IF NOT EXISTS objects (key TEXT PRIMARY KEY, value BLOB NOT NULL)");
-    return {
-      get: key => db.prepare("SELECT value FROM objects WHERE key = ?").get(key)?.value,
-      set: (key,value) => db.prepare("INSERT OR REPLACE INTO objects VALUES (?,?)").run(key,value),
-      delete: key => db.prepare("DELETE FROM objects WHERE key = ?").run(key),
-    };
+    db = nativeBootStorage(join(dir,"graph.db"));
+    return db.objects;
   }
-  const result = await scenario(reopen,exclusive);
+  const result = await scenario(reopen,(name, run) => db.exclusive(name, run));
   t.diagnostic(JSON.stringify(result));
   assert.equal(result.warm,0);
 });
@@ -78,17 +71,30 @@ test("a reviewed signed release uses a new approved stage on every opening", asy
     release:{ ...status.packet, bytes:wasm.bytes }, ...payload });
   const server = { ...pack, variant:pack.plan.variant, trust, signer, read, authorize };
   await publish(pack.manifest);
-  const objects = new Map(), reports = [];
+  const dir = mkdtempSync(join(tmpdir(),"id-boot-release-"));
+  const reports = [];
+  let db;
+  t.after(() => {
+    db?.close();
+    rmSync(dir,{ force:true, recursive:true });
+  });
   const policy = resolveCachePolicy({ user:{ label:"request", settings:{ pin:true } } });
   let account = "reader", cacheIntent = "install";
-  const cache = createBootCache({ objects, owner:account, account:()=>account, upstream:"test", policy,
-    key:await accountKey(), exclusive, expectedVersion:()=>policy.version,
-    deviceBytes:1<<20, status:()=>"current", allowPin:()=>true });
+  const secret = await accountKey();
+  function reopen() {
+    db?.close();
+    db = nativeBootStorage(join(dir,"graph.db"));
+    return createBootCache({ objects:db.objects, owner:account, account:()=>account, upstream:"test", policy,
+      key:secret, exclusive:db.exclusive, expectedVersion:()=>policy.version,
+      deviceBytes:1<<20, status:()=>"current", allowPin:()=>true });
+  }
+  let cache = reopen();
   const openBoot = bootReader(()=>({ plan:pack.plan, trust, cache, cacheIntent, store:new Map(),
     authorize, request:ids=>serveBootPack(ids,server) }), row=>reports.push(row));
   status.allowed = false;
   const cold = await open({}, { openBoot });
   assert.ok((await cold.checkDemo(demo.id)).summary.replayed);
+  cache = reopen();
   cacheIntent = "open";
   const warm = await open({}, { openBoot });
   assert.deepEqual(reports.map(row=>[row.requests,row.cacheHits]),[[1,0],[0,2]]);

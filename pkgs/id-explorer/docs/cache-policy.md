@@ -100,3 +100,28 @@ cannot establish offline readiness for late references, mutable names,
 source, account saves, run evidence or replay. The store and player must
 still verify the independent minimum offline closure and relevant
 authority. No change here opts a user into sync or publishes a run.
+
+## Native SQLite host
+
+On Node 24.13, open `nativeBootStorage(absolutePath)` from
+`graph/native-boot-storage.mjs` in a host-owned private directory.
+Pass its `objects` and `exclusive` to `createBootCache` with the existing
+trusted account, key, policy, budget, authority and revocation hooks.
+Keep that file separate from public ordered reads. A host without a key,
+permission or current account cannot use this adapter to grant access.
+
+SQLite stores the same sealed inventory and sealed payload rows as the
+browser. A single inventory operation acquires a writer transaction before
+reading its inputs. No network fetch belongs inside one of these operations.
+Transactions across handles or processes wait up to five seconds by default.
+Set `waitMs` from 0 to 30,000 to change the contention deadline. SQLite
+serializes writes to the file, including changes to other accounts.
+Aborted writes roll back together. A busy file does not authorize fallback
+to a different account. Stop accepting new operations and wait for pending
+ones to finish before calling `close()`. Reopen with the account's original
+key. The database never supplies that key.
+
+Run `test/native-boot-storage.test.mjs` and `test/graph-boot-cache.test.mjs`
+in Fleet with Chromium enabled. The first exercises process contention,
+interruption and rollback. The second checks actual account-scoped packs,
+private and public cache isolation, and signed release reopen.
