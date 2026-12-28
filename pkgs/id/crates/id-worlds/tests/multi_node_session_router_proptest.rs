@@ -222,13 +222,16 @@ proptest! {
         let pk_dst = sk_dst.verifying_key().to_bytes();
         prop_assume!(pk_src != pk_impostor);
 
-        let mut store = CrossHostTrustStore::new(CrossHostTrustPolicy::default());
-        let Ok(()) = store.pin_host(pk_src, "src-host") else {
+        // pin_host lives on the policy in the current API (as in
+        // multi_node_session_proptest); the store is built from the policy.
+        let mut policy = CrossHostTrustPolicy::default();
+        let Ok(()) = policy.pin_host(pk_src, "src-host") else {
             return Err(TestCaseError::fail("pin src failed"));
         };
-        let Ok(()) = store.pin_host(pk_impostor, "impostor-host") else {
+        let Ok(()) = policy.pin_host(pk_impostor, "impostor-host") else {
             return Err(TestCaseError::fail("pin impostor failed"));
         };
+        let mut store = CrossHostTrustStore::new(policy);
         let mut router = MultiNodeSessionRouter::new(store);
         let Ok(()) = router.register_world_authority(&src_world, pk_src, true, https_policy()) else {
             return Err(TestCaseError::fail("register src_world failed"));
@@ -310,7 +313,7 @@ proptest! {
         let replay = router.dispatch_cross_world_frame(&frame1, CarrierKind::IrohQuic, now_ms);
         prop_assert!(matches!(
             replay,
-            Err(MultiNodeSessionError::Trust(CrossHostTrustError::NonceReplay { .. }))
+            Err(MultiNodeSessionError::Trust(CrossHostTrustError::ReplayNonce { .. }))
         ), "expected variant match");
 
         let nonce2 = nonce1.saturating_add(nonce_step);
