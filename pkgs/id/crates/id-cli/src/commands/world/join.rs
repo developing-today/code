@@ -141,6 +141,28 @@ pub(super) fn given_module(
     })
 }
 
+/// Build a join module binding from a host `module_info` reply without
+/// requiring a signed release bundle. Used by the SSH frame transport to
+/// match the interactive SSH gateway's `active_module` binding (#19253),
+/// keeping admission's `require_expected_module: true` check intact.
+pub(super) fn module_from_info(info: &id_worlds::world_net::WorldModuleInfo) -> Option<JoinModule> {
+    let module_hash = info.active_module_hash.clone()?;
+    let release_identity = match info.active_module_provenance.as_ref() {
+        Some(id_worlds::world::ModuleProvenance::Bundle(bundle)) => bundle
+            .release_manifest
+            .as_deref()
+            .map(id_worlds::program_bundle::release_manifest_identity),
+        _ => None,
+    };
+    Some(JoinModule {
+        module_hash: Some(module_hash),
+        release_identity,
+        publisher: None,
+        expected_agreement_digest: None,
+        preflight_surface: None,
+    })
+}
+
 /// The module and pre-flight capability agreement a join on `client` is bound
 /// to: the module `given` on the command line, or else the world's verified
 /// release plus live pre-flight synthesis against `cli_terminal`.
@@ -376,7 +398,7 @@ mod tests {
 
     use super::{
         CLI_PREFLIGHT_SURFACE, JoinModule, evaluate_cli_preflight_manifest, given_module,
-        join_frame, negotiate_cli_preflight_frame, preflight_query_frame,
+        join_frame, module_from_info, negotiate_cli_preflight_frame, preflight_query_frame,
     };
 
     #[test]
@@ -408,6 +430,37 @@ mod tests {
         assert_eq!(join["expected_module_hash"], json!("m2"));
         assert!(join.get("expected_release_identity").is_none());
         assert_eq!(given_module(None, Some("r".to_owned())), None);
+    }
+
+    #[test]
+    fn module_from_info_binds_active_hash_and_release_identity() {
+        let empty = id_worlds::world_net::WorldModuleInfo {
+            world_id: "w".to_owned(),
+            active_module_hash: None,
+            active_module_provenance: None,
+            current_sequence: 0,
+        };
+        assert_eq!(module_from_info(&empty), None);
+
+        let bare = id_worlds::world_net::WorldModuleInfo {
+            world_id: "w".to_owned(),
+            active_module_hash: Some("m1".to_owned()),
+            active_module_provenance: None,
+            current_sequence: 1,
+        };
+        let bound = module_from_info(&bare).unwrap();
+        assert_eq!(bound.module_hash.as_deref(), Some("m1"));
+        assert_eq!(bound.release_identity, None);
+        assert_eq!(bound.publisher, None);
+        assert_eq!(
+            join_frame("cap", None, Some(&bound)),
+            json!({
+                "type": "join",
+                "capability": "cap",
+                "after": null,
+                "expected_module_hash": "m1",
+            })
+        );
     }
 
     #[test]
