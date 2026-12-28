@@ -419,7 +419,7 @@ proptest! {
         let signer = SigningKey::from_bytes(&key_seed);
         let author = encode_hex(&signer.verifying_key().to_bytes());
 
-        let p_zeta = make_bundle(&signer, "zeta", 1, b"z1", Some("Star map"), &["Space"])?;
+        let p_zeta = make_bundle(&signer, "zeta", 1, b"z1", Some("Star map"), &["space"])?;
         let p_alpha_2 = make_bundle(&signer, "alpha", 2, b"a2", Some("Orbit tool"), &["space", "sim"])?;
         let p_alpha_1 = make_bundle(&signer, "alpha", 1, b"a1", None, &[])?;
 
