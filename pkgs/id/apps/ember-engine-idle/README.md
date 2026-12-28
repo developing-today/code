@@ -35,26 +35,26 @@ The main view always shows a live `Score … | Grade … | Goal: …` line (grad
 
 ## Controls
 
-| Command                                                   | Effect                                                       |
-| --------------------------------------------------------- | ------------------------------------------------------------ |
+| Command                                                   | Effect                                                                                                                           |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `stoke` / `s`                                             | Burn 1 wood/fuel to warm the hearth and bank embers; cold ash relights to 10 warmth for `5+prestige` embers (too few = run lost) |
-| `gather` / `g`                                            | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth)       |
-| `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +1 warmth (refused when cold) |
-| `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling (stopped when cold; buffers slow cooling, never heat) |
-| `build kiln\|bellows\|trap\|hut\|smelter\|forge`          | Construct workshop upgrades                                  |
-| `assign <gather\|fuel\|smith\|scout\|idle> [n]`           | Assign or reset workshop workers                             |
-| `craft iron\|glass\|coil`                                 | Refine `IRN`, blow `GLS`, wind `COL`                         |
-| `salvage [n]`                                             | Convert 1..20 available ingots into +3 `SCR` each            |
-| `scout [short\|deep]`                                     | Seeded expedition for `REL`, `GLS`, `COL`, and `SCR`         |
-| `trade relic\|iron`                                       | `1 REL -> 4 SCR + 1 GLS` or `4 SCR -> 1 IRN`                 |
-| `beacon frame\|lens\|core`                                | Escrow Signal Beacon assemblies into `beacon` account        |
-| `ignite`                                                  | Ignite the assembled Signal Beacon (warmth >= 40+5*prestige, fuel >= 2) |
-| `next` / `n` / `prestige`                                 | After victory: harder prestige run (warmth & gather bonuses, colder ash); before victory, names the remaining goal |
-| `hint` / `h`                                              | Name the exact next objective command with have/need counts  |
-| `seed <n>`                                                | Fresh deterministic seed `n mod 1_000_000` (prestige cleared) |
-| `ledger` / `inv` / `beacon` / `graph` / `legend` / `help` | Toggle inspection panels                                     |
-| `records`                                                 | Toggle raw JSON export (same toggling/taped path on stdio, text, terminal) |
-| `reset`                                                   | Restart the current seed's run, preserving prestige & victories |
+| `gather` / `g`                                            | `Engine.gather`: +3 ore, +2 wood, +SCR (chills warmth)                                                                           |
+| `fuel` / `f`                                              | `Engine.fuel`: 1 wood -> +4 fuel & +1 warmth (refused when cold)                                                                 |
+| `advance [1..60]` / `wait` / `w` / `tick` / `t`           | Step kiln smelting, traps, workers, smelters, and cooling (stopped when cold; buffers slow cooling, never heat)                  |
+| `build kiln\|bellows\|trap\|hut\|smelter\|forge`          | Construct workshop upgrades                                                                                                      |
+| `assign <gather\|fuel\|smith\|scout\|idle> [n]`           | Assign or reset workshop workers                                                                                                 |
+| `craft iron\|glass\|coil`                                 | Refine `IRN`, blow `GLS`, wind `COL`                                                                                             |
+| `salvage [n]`                                             | Convert 1..20 available ingots into +3 `SCR` each                                                                                |
+| `scout [short\|deep]`                                     | Seeded expedition for `REL`, `GLS`, `COL`, and `SCR`                                                                             |
+| `trade relic\|iron`                                       | `1 REL -> 4 SCR + 1 GLS` or `4 SCR -> 1 IRN`                                                                                     |
+| `beacon frame\|lens\|core`                                | Escrow Signal Beacon assemblies into `beacon` account                                                                            |
+| `ignite`                                                  | Ignite the assembled Signal Beacon (warmth >= 40+5*prestige, fuel >= 2)                                                          |
+| `next` / `n` / `prestige`                                 | After victory: harder prestige run (warmth & gather bonuses, colder ash); before victory, names the remaining goal               |
+| `hint` / `h`                                              | Name the exact next objective command with have/need counts                                                                      |
+| `seed <n>`                                                | Fresh deterministic seed `n mod 1_000_000` (prestige cleared)                                                                    |
+| `ledger` / `inv` / `beacon` / `graph` / `legend` / `help` | Toggle inspection panels                                                                                                         |
+| `records`                                                 | Toggle raw JSON export (same toggling/taped path on stdio, text, terminal)                                                       |
+| `reset`                                                   | Restart the current seed's run, preserving prestige & victories                                                                  |
 
 ## Export & Save Schemas
 

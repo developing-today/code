@@ -86,6 +86,7 @@ import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admi
 import { handleMcpxBootstrapMint, MCPX_BOOTSTRAP_MINT_PATH, type McpxBootstrapBinding } from "./mcpx-bootstrap-mint.ts";
 import { configuredMcpxRegistry, PM_MCPX_ORIGIN, type McpxPmConfiguration } from "./mcpx-client-configuration.ts";
 import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
+import { authenticateCloudflareAccess, type CloudflareAccessEnvironment } from "./cloudflare-access.ts";
 
 export { BoardDO };
 
@@ -108,7 +109,8 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment, McpxPmConfiguration {
+export interface PmServiceEnv
+  extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment, McpxPmConfiguration, CloudflareAccessEnvironment {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;
@@ -225,9 +227,15 @@ export async function handlePmServiceFetch(
           resolveLivePrincipal: browserOAuth.resolveLivePrincipal,
           now: browserOAuth.now,
         });
-        if (!auth.ok) return null;
-        ownerSessionSetCookie = auth.setCookie;
-        return auth.principal;
+        if (auth.ok) {
+          ownerSessionSetCookie = auth.setCookie;
+          return auth.principal;
+        }
+        return await authenticateCloudflareAccess(request, env, {
+          fetchImpl: oauthOptions.fetchImpl,
+          nowMs: oauthOptions.now,
+          tenantPin: browserOAuth.tenantPin,
+        });
       } catch {
         return null;
       }
@@ -266,26 +274,40 @@ export async function handlePmServiceFetch(
   } catch {
     return json({ error: "browser authentication is unavailable" }, 503);
   }
-  if (!auth.ok) {
-    const returnPath = req.method === "GET" || req.method === "HEAD" ? safeReturnPath(path) : null;
-    if (returnPath) {
-      return new Response(null, {
-        status: 302,
-        headers: {
-          location: `/login?next=${encodeURIComponent(returnPath)}`,
-          "cache-control": "no-store",
-        },
-      });
+  let principal: ResolvedPrincipal;
+  if (auth.ok) {
+    // Fail closed on the resolved principal (#12832): a session that
+    // resolves to no binding, or to no live roles, reaches no PM handler.
+    if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
+      return json({ error: "forbidden" }, 403);
     }
-    return json({ error: "unauthenticated" }, 401);
+    principal = auth.principal;
+    sessionSetCookie = auth.setCookie;
+  } else {
+    const accessPrincipal = await authenticateCloudflareAccess(req, env, {
+      fetchImpl: oauthOptions.fetchImpl,
+      nowMs: oauthOptions.now,
+      tenantPin: browserOAuth.tenantPin,
+    });
+    if (!accessPrincipal) {
+      const returnPath = req.method === "GET" || req.method === "HEAD" ? safeReturnPath(path) : null;
+      if (returnPath) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: `/login?next=${encodeURIComponent(returnPath)}`,
+            "cache-control": "no-store",
+          },
+        });
+      }
+      return json({ error: "unauthenticated" }, 401);
+    }
+    if (accessPrincipal.bindingId === "" || accessPrincipal.roles.length === 0) {
+      return json({ error: "forbidden" }, 403);
+    }
+    principal = accessPrincipal;
+    sessionSetCookie = null;
   }
-  // Fail closed on the resolved principal (#12832): a session that
-  // resolves to no binding, or to no live roles, reaches no PM handler.
-  if (auth.principal.bindingId === "" || auth.principal.roles.length === 0) {
-    return json({ error: "forbidden" }, 403);
-  }
-  const principal: ResolvedPrincipal = auth.principal;
-  sessionSetCookie = auth.setCookie;
   // Refresh the sliding cookie expiry on gated responses. Routes
   // below own their responses, so the shared dispatcher wraps the
   // final response here. A WebSocket upgrade response (the BoardDO

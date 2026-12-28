@@ -6,16 +6,16 @@
 
 Every surface — keys, the text box / terminal, and the state-aware **Buttons:** row (tap a card to select it, tap the row to act) — drives the same actions. Each Buttons label is exactly a command the parser accepts verbatim (for example `Buttons: < > suit play hint reset help` at the open), and only commands that are live right now are offered: `draw` only when blocked, `play` only when the selected card fits, `suit` only while you hold an 8, `hint` only while hints remain, and `next` only after a win or draw. Text commands are case-insensitive.
 
-| Action | Keys | Text / button |
-| --- | --- | --- |
-| Move selection | `a` / `d` | `left` / `right`, `<` / `>` |
-| Play selected card | `x` | `play` |
-| Cycle the suit an 8 will call | `w` | `suit` / `call` |
-| Draw (or pass) when blocked | `z` | `draw` / `pass` |
-| Hint | `h` | `hint` |
-| Next deal (earned: win or draw only) | `n` | `next` / `new` / `continue` |
-| Retry this deal | `r` | `reset` / `restart` / `replay` |
-| Help | `?` | `help` / `commands` |
+| Action                               | Keys      | Text / button                  |
+| ------------------------------------ | --------- | ------------------------------ |
+| Move selection                       | `a` / `d` | `left` / `right`, `<` / `>`    |
+| Play selected card                   | `x`       | `play`                         |
+| Cycle the suit an 8 will call        | `w`       | `suit` / `call`                |
+| Draw (or pass) when blocked          | `z`       | `draw` / `pass`                |
+| Hint                                 | `h`       | `hint`                         |
+| Next deal (earned: win or draw only) | `n`       | `next` / `new` / `continue`    |
+| Retry this deal                      | `r`       | `reset` / `restart` / `replay` |
+| Help                                 | `?`       | `help` / `commands`            |
 
 Play a card of the same rank or the active suit (`*` marks playable cards, `>` the selection). An eight is wild: cycle its declared suit with `w`/`suit` **before** playing it. An opening eight uses its printed suit. If no card fits, `z`/`draw` draws one and surrenders the turn; with an empty stock it passes instead. The fox prefers an ordinary match, saves eights and calls the suit of its next card.
 

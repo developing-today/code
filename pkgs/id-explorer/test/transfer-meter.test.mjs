@@ -23,19 +23,40 @@ async function fixture(t) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { transferMeter } from "./src/transfer-meter.mjs";
+      import { durableTransferMeter, transferMeterAlarm } from "./src/durable-transfer-meter.mjs";
       import { deliverTransfer } from "./graph/transfer-delivery.mjs";
       import { resolveTransferPolicy } from "./graph/transfer-policy.mjs";
       import { descriptor, digest } from "./graph/pack.mjs";
       export class Meter {
-        constructor(ctx) { this.storage = ctx.storage; }
+        constructor(ctx) { this.ctx = ctx; this.storage = ctx.storage; }
+        async alarm() { await transferMeterAlarm(this.ctx); }
         async fetch(request) {
-          const { action, permissions, value, scope, now, visible } = await request.json();
+          const { action, permissions, value, scope, now, visible, durable, capacity = 3, retentionMs = 2000 } = await request.json();
           try {
-            const meter = transferMeter({
-              storage: this.storage, scope, now: () => now, capacity: 3, retentionMs: 2000,
+            if (action === "inspect") {
+              const { n } = this.storage.sql.exec("SELECT count(*) AS n FROM transfer_log").one();
+              return Response.json({ n, deadline: await this.storage.getAlarm() });
+            }
+            if (action === "legacy") {
+              const q = sql => this.storage.sql.exec(sql);
+              q("CREATE TABLE transfer_scope(id INTEGER PRIMARY KEY, scope TEXT, dropped INTEGER, overwritten INTEGER)");
+              q("CREATE TABLE transfer_log(seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, data TEXT NOT NULL)");
+              this.storage.sql.exec("INSERT INTO transfer_scope VALUES(1,?,4,3)", scope);
+              this.storage.sql.exec("INSERT INTO transfer_log(at,data) VALUES(?,?)", now, JSON.stringify(value));
+              return Response.json(true);
+            }
+            const clock = now === null ? Date.now : () => now;
+            if (action === "wake") {
+              await transferMeterAlarm(this.ctx, clock);
+              return Response.json(true);
+            }
+            const options = {
+              storage: this.storage, scope, now: clock, capacity, retentionMs,
               allowed: (role, partition) => partition === "${scope}" && permissions.includes(role),
               publicBundle: id => visible && id === "${bundle}",
-            });
+            };
+            const meter = durable ? await durableTransferMeter(this.ctx, options) : transferMeter(options);
+            if (action === "prune") return Response.json(meter.prune());
             if (action === "deliver") {
               const policy = resolveTransferPolicy();
               const bytes = new TextEncoder().encode("private-note");
@@ -51,7 +72,7 @@ async function fixture(t) {
               return Response.json({ observed: result.observed, transferred: result.decision.actualBytes,
                 valid: digest(store.get(file.hash)) === file.hash });
             }
-            if (action === "write") return Response.json(meter.observe(value));
+            if (action === "write") return Response.json(await meter.observe(value));
             return Response.json(meter.report(value));
           } catch { return new Response(null, { status: 403 }); }
         }
@@ -180,4 +201,45 @@ test("a fully held batch, partial failure and a noncontiguous reusable candidate
   const wrong = structuredClone(decisions[2]);
   wrong.inputs.covered = [0, 0];
   assert.equal(await call("write", { decision: wrong }), false);
+});
+
+test("only a writer can pin limits and adopt a legacy log, preserving age and losses", async t => {
+  const call = await fixture(t);
+  const base = Date.now() + 60_000;
+  const mode = { now: base, durable: true };
+  assert.equal(await call("legacy", { bandwidth: 7 }, mode), true);
+  assert.equal(await call("read", {}, { ...mode, permissions: ["aggregate"], retentionMs: 100 }), "refused");
+  const report = await call("read", {}, mode);
+  assert.deepEqual(report.series.network, [[7, null]]);
+  assert.equal(report.dropped, 4);
+  assert.equal(report.overwritten, 3);
+  assert.equal(await call("prune", {}, mode), "refused");
+  assert.equal(await call("read", {}, { ...mode, retentionMs: 100 }), "refused");
+  assert.equal(await call("read", {}, { ...mode, capacity: 99 }), "refused");
+  assert.equal(await call("read", {}, { ...mode, now: base - 1 }), "refused");
+  assert.equal((await call("deliver", {}, { ...mode, now: base + 450 })).observed, true);
+  assert.deepEqual(await call("inspect"), { n: 2, deadline: base + 2000 });
+  await call("wake", {}, { now: base + 2000 });
+  assert.deepEqual(await call("inspect"), { n: 1, deadline: base + 2450 });
+  await call("wake", {}, { now: base + 2450 });
+  assert.deepEqual(await call("inspect"), { n: 0, deadline: null });
+  assert.equal((await call("read", {}, { ...mode, now: base + 3000 })).dropped, 4);
+});
+
+test("workerd deletes the last idle transfer decision without changing the batch", async t => {
+  const call = await fixture(t);
+  const mode = { now: null, durable: true, retentionMs: 1200 };
+  const rogue = { ...mode, permissions: ["aggregate"], scope: "d".repeat(64) };
+  assert.equal(await call("read", {}, rogue), "refused");
+  const { valid, observed, transferred } = await call("deliver", {}, mode);
+  assert.ok(valid && observed && transferred > 12);
+  assert.equal((await call("inspect")).n, 1);
+  let after;
+  const end = Date.now() + 12_000;
+  do {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    after = await call("inspect");
+    if (after.n === 0) break;
+  } while (Date.now() < end);
+  assert.deepEqual(after, { n: 0, deadline: null });
 });

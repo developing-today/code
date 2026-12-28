@@ -159,7 +159,10 @@ export function bindFileListKeyboard(): () => void {
 
   // Keep the current row when revealing extra files before it. If the
   // selected row was hidden, the first visible option becomes the Tab stop.
-  applyActive(rows.findIndex((row) => row.getAttribute("aria-selected") === "true"), false);
+  applyActive(
+    rows.findIndex((row) => row.getAttribute("aria-selected") === "true"),
+    false,
+  );
   list.addEventListener("keydown", onKeydown);
   list.addEventListener("focusin", onFocusIn);
   return () => {

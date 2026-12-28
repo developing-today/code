@@ -85,15 +85,15 @@ Run `python3 -m unittest -v` from the application directory on Fleet for the par
 
 ## Manifest Contract (`app.toml`)
 
-| Field                                 | Declared Value                                                              |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0`                             |
-| `app.primary_genre` / `app.genres`    | `calculator` / `["calculator", "everyday-tool"]`                            |
-| `program.kind` / `program.source`     | `local-service` / `planner.py`                                              |
+| Field                                 | Declared Value                                                                        |
+| ------------------------------------- | ------------------------------------------------------------------------------------- |
+| `app.id` / `app.name` / `app.version` | `meeting-planner` / `Meeting Planner` / `0.1.0`                                       |
+| `app.primary_genre` / `app.genres`    | `calculator` / `["calculator", "everyday-tool"]`                                      |
+| `program.kind` / `program.source`     | `local-service` / `planner.py`                                                        |
 | `interfaces.cli.commands`             | `plan`, `calendar`, `draft`, `portable`, `review`, `prune-expired`, `serve`, `arcade` |
-| `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                               |
-| `resources.files`                     | `meeting.py`, `selection.py`                                                |
-| `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                      |
+| `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                                         |
+| `resources.files`                     | `meeting.py`, `selection.py`                                                          |
+| `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                                |
 
 ## Scheduled CI coverage
 

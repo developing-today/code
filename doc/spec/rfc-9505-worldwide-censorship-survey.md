@@ -57,12 +57,12 @@ After a trigger condition is detected on a flow, stateful middleboxes may tempor
 
 ## 5. Technical Interference Techniques
 
-| Layer | Mechanism | Protocol / Resilience Context |
-| --- | --- | --- |
-| Application (DNS) | On-path DNS mangling, off-path cache poisoning, recursive-resolver DNS lying | Mitigated by DoH (RFC 8484), DoT (RFC 7858), and DNSSEC validation |
-| Transport | Performance degradation / throttling, selective packet dropping (including QUIC), TCP RST injection (on-path, MOTS, blind in-window RST per RFC 9293) | QUIC mitigates spoofed resets via authenticated stateless reset tokens (RFC 9000) |
-| Routing | BGP prefix withdrawal, network disconnection, adversarial BGP hijacking | Mitigated partially by RPKI route origin validation and multi-homing |
-| Multi-Layer | Volumetric/application DDoS flooding, on-path MITM JavaScript injection, layered censorship in depth | Requires end-to-end encryption, authenticated transports, and redundant infrastructure |
+| Layer             | Mechanism                                                                                                                                             | Protocol / Resilience Context                                                          |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Application (DNS) | On-path DNS mangling, off-path cache poisoning, recursive-resolver DNS lying                                                                          | Mitigated by DoH (RFC 8484), DoT (RFC 7858), and DNSSEC validation                     |
+| Transport         | Performance degradation / throttling, selective packet dropping (including QUIC), TCP RST injection (on-path, MOTS, blind in-window RST per RFC 9293) | QUIC mitigates spoofed resets via authenticated stateless reset tokens (RFC 9000)      |
+| Routing           | BGP prefix withdrawal, network disconnection, adversarial BGP hijacking                                                                               | Mitigated partially by RPKI route origin validation and multi-homing                   |
+| Multi-Layer       | Volumetric/application DDoS flooding, on-path MITM JavaScript injection, layered censorship in depth                                                  | Requires end-to-end encryption, authenticated transports, and redundant infrastructure |
 
 ## 6. Non-Technical Interference
 

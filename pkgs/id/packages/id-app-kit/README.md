@@ -86,7 +86,9 @@ and submit button from the `input` object and send `set` followed by a
 space and the new text. The numeric limit counts UTF-8 bytes of the value.
 Still validate the command and the value in the update loop.
 
-Run `roc test tests/package.roc` from the package folder with the pinned compiler. `tests/package.roc` currently exports only `[Consumer]` (90 `expect` assertions); `tests/CampaignSave0110z.roc` (3 `expect` assertions covering `Campaign`: `started`, `save_prev`, `undone`, and `score_text` across all four statuses) is present in `tests/` but is not currently wired into `tests/package.roc`.
+Run `roc test tests/package.roc` with the pinned compiler. The consumer suite
+includes `CampaignSave0110z`, which checks save, undo and score text across all
+four campaign statuses.
 
 ## Settings and RunEnvelope
 

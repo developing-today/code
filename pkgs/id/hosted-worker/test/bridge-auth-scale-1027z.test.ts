@@ -85,7 +85,9 @@ test("high-volume nonce issuance, replay consumption, and TTL expiry fail closed
 
   // Expired nonce fails closed.
   const { nonce: expiredNonce } = issueNonce(store, 50_000);
-  const expiredSig = bytesToHex(await key.sign(authTranscript(BINDING_A, expiredNonce, "heads", bodyHashHex(new Uint8Array(0)))));
+  const expiredSig = bytesToHex(
+    await key.sign(authTranscript(BINDING_A, expiredNonce, "heads", bodyHashHex(new Uint8Array(0)))),
+  );
   assert.equal(
     await verifyProof(store, {
       bindingId: BINDING_A,

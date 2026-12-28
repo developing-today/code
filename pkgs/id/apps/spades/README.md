@@ -14,14 +14,14 @@ The app is pure: it reads no clock and no random source. Each hand's deck is shu
 
 ## Scoring
 
-| Result                        | Points                                         |
-| ----------------------------- | ---------------------------------------------- |
-| Team takes at least its bid   | 10 per bid trick, plus 1 per overtrick (a bag) |
-| Team takes fewer than its bid | Minus 10 per bid trick                         |
-| Nil seat takes no trick       | Plus 100                                       |
-| Nil seat takes any trick      | Minus 100, and those tricks count as bags      |
+| Result                        | Points                                                  |
+| ----------------------------- | ------------------------------------------------------- |
+| Team takes at least its bid   | 10 per bid trick, plus 1 per overtrick (a bag)          |
+| Team takes fewer than its bid | Minus 10 per bid trick                                  |
+| Nil seat takes no trick       | Plus 100                                                |
+| Nil seat takes any trick      | Minus 100, and those tricks count as bags               |
 | Every 10 bags                 | Minus 100 per full ten, bag count drops by 10 each time |
-| Hint (once per turn)          | Minus 5 to the hinting seat's team             |
+| Hint (once per turn)          | Minus 5 to the hinting seat's team                      |
 
 A team's bid is the sum of its seats' bids other than nil, and only those seats' tricks count toward it.
 
@@ -44,17 +44,17 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 
 Commands are case-insensitive, with aliases `view`, `b`, `p`, `auto`, `suggest`, `rematch`, `restart`, `?` and `exit`; extra arguments are refused and a refused command changes no game state, not even the step count. The view declares one verbatim `Buttons: [...]` row whose bracketed texts are exact commands valid in the current state: bid choices or legal plays on your turn, `cpu` while waiting (no peek buttons), and `next`/`reset`/`help` when the match is over. `GOAL:`, `SCORE:` and `GRADE:` lines are always shown.
 
-| Command                    | Effect                                                             |
-| -------------------------- | ------------------------------------------------------------------ |
-| `as n\|e\|s\|w\|spectator` | Choose the viewer                                                  |
-| `bid <1-13\|nil>`          | Bid on your turn during the bidding phase                          |
-| `play <card>`              | Play a card on your turn                                           |
-| `cpu`                      | Bid/play the current seat by CPU (assist for your home team; free for the opposing seats) |
-| `hint`                     | Suggest your bid/card on your turn, for -5 points and an assist    |
+| Command                    | Effect                                                                                                                                  |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `as n\|e\|s\|w\|spectator` | Choose the viewer                                                                                                                       |
+| `bid <1-13\|nil>`          | Bid on your turn during the bidding phase                                                                                               |
+| `play <card>`              | Play a card on your turn                                                                                                                |
+| `cpu`                      | Bid/play the current seat by CPU (assist for your home team; free for the opposing seats)                                               |
+| `hint`                     | Suggest your bid/card on your turn, for -5 points and an assist                                                                         |
 | `next`                     | After a finished match, rematch on the next seed; the target rises by 100 if your home team won and eases by 100 (floor 100) if it lost |
-| `reset`                    | Restart the same seed/target/viewer setup                          |
-| `new <seed> [target]`      | Start a new match; the target is 10 to 2000 points, 500 by default |
-| `help`, `quit`             | Show the commands, or end the session                              |
+| `reset`                    | Restart the same seed/target/viewer setup                                                                                               |
+| `new <seed> [target]`      | Start a new match; the target is 10 to 2000 points, 500 by default                                                                      |
+| `help`, `quit`             | Show the commands, or end the session                                                                                                   |
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`.
 
@@ -84,6 +84,7 @@ as assists); `hint` suggests your bid/card on your turn for -5 points;
 `next` rematches after this match ends (target escalating on a home
 win, easing on a loss) and `reset` replays the same setup. The declared
 `Buttons: [...]` row always lists exact commands valid now.
+
 ## Host ABI & Platform Contracts
 
 - **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)

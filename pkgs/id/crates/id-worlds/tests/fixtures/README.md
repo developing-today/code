@@ -52,6 +52,7 @@ generated once by a lane and checked in.
 Re-run the two commands above; the golden test asserts the structural
 shape (row count, monotonic gradient, adjacent-pixel pairing), not exact
 bytes, so a newer chafa that renders the same gradient still passes.
+
 ## Scheduled verification & fleet registry
 
 - **Workspace test workflow:** [`.github/workflows/id-check.yml`](../../../../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts running the `pkgs/id` workspace test suite, including `id-worlds` golden fixture tests).

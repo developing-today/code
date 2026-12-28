@@ -72,10 +72,7 @@ fn section4_provider_registry_views_preserve_legacy_catalog_prefix_and_uniquenes
     let Some(client_segment) = ordered.get(90..92) else {
         return Err("ordered_names must include the 2 client entries at 90..92");
     };
-    assert_eq!(
-        client_segment,
-        &[CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME]
-    );
+    assert_eq!(client_segment, &[CLIENT_FILE_READ_NAME, CLIENT_NOTIFY_NAME]);
 
     // catalog_names() must be a deduplicated set with cardinality equal to ordered_names().
     let name_set = PROVIDER_REGISTRY.catalog_names();
@@ -104,7 +101,10 @@ fn section4_default_ceiling_counts_and_scoped_sub_registries() {
     // 24 runtime providers + 12 PlatformModules (AudioOut excluded) = 36 entries.
     let global_ceiling = default_ceiling_names();
     assert_eq!(global_ceiling, prod_registry.default_ceiling_names());
-    assert_eq!(global_ceiling, default_ceiling_from(PRODUCTION_CATALOG_ENTRIES));
+    assert_eq!(
+        global_ceiling,
+        default_ceiling_from(PRODUCTION_CATALOG_ENTRIES)
+    );
     assert_eq!(global_ceiling.len(), 36);
 
     let mut included_runtime = 0usize;

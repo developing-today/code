@@ -69,6 +69,7 @@ stream state are untouched by the game.
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/media-viewer-web.wasm"`
 - **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 22 inline `expect` tests)
 - **Build & test:** `roc test apps/media-viewer/core/main.roc`, `program/build.sh` (`program/media-viewer.wasm`), `web/build.sh` (`web/media-viewer-web.wasm`), and `stdio/build.sh` (`stdio/media-viewer-stdio`)
+
 ## Host ABI & Platform Contracts
 
 `media-viewer` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/media-viewer"`, `wasm_bundle = "web/media-viewer-web.wasm"`):

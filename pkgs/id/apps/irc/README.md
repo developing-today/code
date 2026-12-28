@@ -54,3 +54,5 @@ Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule regi
 
 - [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
 - [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
+
+- Opt-in challenge mode (`challenge`, `answer <n>` or bare `1`–`4`, `hint` −25 once/round, `next`, `challenge off`/`quit`): 6 escalating IRC protocol rounds derived from the app's own logic (default port 6667, `/join` unread clearing, `/msg` vs `/say`, `/nick` + `/me` action, `supersede` refusal, reply-target checks), 3 lives, streak scoring, win at ≥4/6 with an S/A/B/C grade, DANGER on the last life, and `next` banking the score into a harder run (fewer lives, rotated choices, scaled points). HUD plus `[Challenge] [Answer 1]…[Answer 4] [Hint] [Next] [Help]` buttons/actions in the view; chat behaviour is untouched while the game is off, and legacy snapshots restore with the game off.

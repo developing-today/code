@@ -103,4 +103,5 @@ cd pkgs/id/packages/id-sim-sdk
 roc test tests/package.roc
 ```
 
-`tests/package.roc` exports 19 test modules (`Consumer`, `ComponentConsumer`, `DenseConsumer`, `EntitiesConsumer`, `FixedConsumer`, `KinematicsConsumer`, `MotionConsumer`, `SimSnapshotConsumer`, `SparseConsumer`, `DistanceConsumer`, `FixedSqrtConsumer`, `MagnitudeConsumer`, `DotConsumer`, `CrossConsumer`, `LerpConsumer`, `RadiusConsumer`, `CircleBoxConsumer`, `FirstMovesConsumer`, `KinematicsVecOpsConsumer`). `tests/Fixed0014z.roc` (3 `expect` assertions covering `sim.Fixed` bounds, rounding modes, checked `abs`/`negate`, and checked `div`/`sqrt`/`hypot`/`sum_products`/`difference_products`) is present in `tests/` but is not currently wired into `tests/package.roc`.
+The [consumer suite](tests/package.roc) includes `Fixed0014z` for fixed-point
+bounds, rounding, checked arithmetic and invalid input handling.

@@ -361,10 +361,10 @@ The project uses Nix flakes for reproducible builds:
 
 ### Build Variants
 
-| Variant | Feature Flags (`composition/variants.toml`) | Assets Required | Output       |
-| ------- | ------------------------------------------- | --------------- | ------------ |
+| Variant | Feature Flags (`composition/variants.toml`)  | Assets Required | Output       |
+| ------- | -------------------------------------------- | --------------- | ------------ |
 | `lib`   | `sandbox-exec`, `world-state` (root default) | No              | CLI binary   |
-| `web`   | `web`, `sandbox-exec`, `ssh`, `world-state` | `web/dist/`     | CLI + web UI |
+| `web`   | `web`, `sandbox-exec`, `ssh`, `world-state`  | `web/dist/`     | CLI + web UI |
 
 The build script (`scripts/build.sh`) tracks the current variant beside its Cargo artifacts: under `CARGO_TARGET_DIR` when set (including a broker-leased shared target), or under `target/` otherwise.
 

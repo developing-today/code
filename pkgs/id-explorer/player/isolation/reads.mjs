@@ -27,14 +27,14 @@ export function workerReads({ graph, admission, budget, replay, spend, debit, re
   const handles = new Map();
   const policy = workerPolicy(admission, graph.policy);
 
-  function ask(object, fragment) {
+  function ask(object, fragment, scalar) {
     return new Promise((resolve, reject) => {
       port.onmessage = ({ data }) => {
         port.onmessage = null;
         if (data.error) reject(new Refusal(data.error));
         else resolve(data);
       };
-      port.postMessage({ object, fragment });
+      port.postMessage({ object, fragment, scalar });
     });
   }
   async function pinned(object) {
@@ -61,7 +61,7 @@ export function workerReads({ graph, admission, budget, replay, spend, debit, re
   });
 
   return {
-    async scalar(object) { await ask(object); },
+    async scalar(object, load = false) { return (await ask(object, undefined, load)).bytes; },
     async next(request) {
       const { id, args: { ref: object, start, end } } = request;
       try {

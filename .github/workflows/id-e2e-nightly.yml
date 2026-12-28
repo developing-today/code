@@ -11,6 +11,12 @@
 # non-aggregate checks in pkgs/id/flake.nix without the 5-6+ hour serial
 # `nix flake check` bottleneck.
 #
+# A `warmup` job builds `pkgs/id#packages.x86_64-linux.id-web` once into
+# magic-nix-cache before the NixOS VM matrix fans out, avoiding a 5x
+# cold-cache thundering herd. The matrix runs on bare `ubuntu-24.04` VMs
+# (not containers) because NixOS VM tests require /dev/kvm, a 16G swapfile,
+# and host disk reclaim.
+#
 # Each matrix job gets 150 minutes (135-minute step timeout) with a
 # 5-minute watchdog heartbeat and uploads its own per-check log artifact
 # (`id-e2e-nightly-<check>-log`).
@@ -72,9 +78,44 @@ jobs:
           echo "Selected checks: $checks"
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
 
+  # Build shared id-web-unchecked package once into magic-nix-cache before the VM
+  # matrix fans out so the 5 nixos-* checks do not race cold on the same
+  # derivation. Best-effort (continue-on-error) so a transient failure here
+  # never suppresses per-check verdicts in the matrix below.
+  warmup:
+    name: "warmup: pre-populate magic-nix-cache (id-web-unchecked)"
+    needs: select-checks
+    if: contains(needs.select-checks.outputs.checks, 'nixos-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            accept-flake-config = true
+            # #774 recurrence (2026-11-12): when the Magic Nix Cache proxy
+            # throttles (HTTP 418), fall back to building from source
+            # instead of hard-failing the check on the narinfo fetch.
+            fallback = true
+            max-jobs = 1
+            cores = 0
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+
+      - name: Warm shared id-web-unchecked derivation into magic-nix-cache
+        continue-on-error: true
+        run: nix build "./pkgs/id#packages.x86_64-linux.id-web-unchecked" --no-link -L
+
   check:
     name: "heavy: ${{ matrix.check }}"
-    needs: select-checks
+    needs: [select-checks, warmup]
+    if: "!cancelled() && needs.select-checks.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:

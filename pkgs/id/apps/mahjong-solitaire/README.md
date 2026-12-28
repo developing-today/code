@@ -49,7 +49,7 @@ Position ids are 1 to 144, in layer, row and column order.
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | stdio, text | `match <id> <id>` removes a free matching pair                                                                                                                  |
 | stdio, text | `select <id>`; selecting a matching free tile removes the pair, the same tile deselects                                                                         |
-| stdio, text | `deselect`, `hint`, `undo`, `shuffle` (only when no free pair matches), `resign`, `next` (after a win or loss), `reset`, `new <seed>`, `help`                     |
+| stdio, text | `deselect`, `hint`, `undo`, `shuffle` (only when no free pair matches), `resign`, `next` (after a win or loss), `reset`, `new <seed>`, `help`                   |
 | web, world  | Primary click selects the topmost tile under the pointer; secondary click deselects. `x` is the half-tile column (0 to 29) and `y` the half-tile row (0 to 15). |
 
 The text view draws the layout from above in half-tile cells: a tile's
