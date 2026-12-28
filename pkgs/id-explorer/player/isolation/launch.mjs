@@ -12,6 +12,12 @@ import { checkJournal } from "./standing-journal.mjs";
 
 const policies = new WeakSet();
 const approvals = new WeakMap();
+// Single-effect handles never cross the Worker port. The private library
+// still verifies the signed decision against the connected wallet's key.
+const payments = new WeakMap();
+export function launchPayment(ticket, user, publisher, app, key) {
+  return payments.get(ticket)?.(user, publisher, app, key);
+}
 // Private library query. No caller can promote a cached list entry, one-off
 // run, expired receipt or stale displayed decision to an active approval.
 export function livePaymentApproval(policy, publisher, app, key) {
@@ -352,12 +358,31 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       // Privileged opt-in belongs to the authenticated launch host. Keep
       // the full host ceiling separate from the initial user selection.
       const extra = host.escalation;
+      async function pay({ key, cap, args, signal: effectSignal, valid }) {
+        const scope = declared.bounds?.[key];
+        const liveEffect = () => valid() && active.get(id) === lease && authorized() &&
+          grant?.selected.includes(key) && source?.authorized(grant.id) && grant.proof &&
+          paymentOp(scope?.op) && now() < scope.expires && now() < claim.expires;
+        check(liveEffect(), "capability");
+        const ticket = Object.freeze({});
+        payments.set(ticket, (actor, issuer, name, requested) =>
+          actor === user && issuer === publisher && name === app && requested === key && liveEffect() ?
+            structuredClone({ decision: grant.id, proof: grant.proof, admission: grant.admission,
+              expires: grant.expires, scope: { ...scope, ...grant.limited?.[key] } }) : null);
+        try {
+          const result = await extra.currency({ cap, args, launch: ticket, signal: effectSignal,
+            valid: () => payments.has(ticket) && liveEffect() });
+          check(liveEffect(), "capability");
+          return result;
+        } finally { payments.delete(ticket); }
+      }
       run.openPermissions = extra ? (starting, abort) => permissionChannel(snapshot, {
         actor: user, keys, now, rideAlong, appKey: extra.appKey, state: extra.state,
         kept: journal && extra.kept?.(abort),
         launchDelegate: host.launchDelegate, recordPermission: journal?.recordPermission,
         permissionScope: key => claim.priv.askedFor.concat(claim.priv.canAskFor).find(s => keyOf(s) === key) ?? null,
         currency: claim.libraries.some(item => item.id === "id.currency") ? extra.currency : undefined,
+        launchCurrency: pay,
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
         timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
         windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
