@@ -58,7 +58,7 @@ proptest! {
     ) {
         let dup = format!("{{\"{k}\": {v1}, \"{k}\": {v2}}}");
         prop_assert!(ShellContract::parse(&dup).is_err());
-        prop_assert!(ShellContract::parse("not valid json {{{").is_err());
+        prop_assert!(ShellContract::parse("not valid json {{{").is_err(), "expected parse error for malformed json");
     }
 
     #[test]

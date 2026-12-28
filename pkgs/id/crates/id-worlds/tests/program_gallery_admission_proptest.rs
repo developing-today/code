@@ -233,20 +233,23 @@ proptest! {
         prop_assert!(
             set_a
                 .apply(tomb_a.clone(), &trusted)
-                .map_err(|err| TestCaseError::fail(format!("apply a failed: {err}")))?
+                .map_err(|err| TestCaseError::fail(format!("apply a failed: {err}")))?,
+            "expected apply a to report a change"
         );
         // Idempotent re-apply returns false.
         prop_assert!(
             !set_a
                 .apply(tomb_a, &trusted)
-                .map_err(|err| TestCaseError::fail(format!("re-apply a failed: {err}")))?
+                .map_err(|err| TestCaseError::fail(format!("re-apply a failed: {err}")))?,
+            "expected idempotent re-apply to report no change"
         );
 
         let mut set_b = TombstoneSet::default();
         prop_assert!(
             set_b
                 .apply(tomb_b, &trusted)
-                .map_err(|err| TestCaseError::fail(format!("apply b failed: {err}")))?
+                .map_err(|err| TestCaseError::fail(format!("apply b failed: {err}")))?,
+            "expected apply b to report a change"
         );
 
         let mut ab = set_a.clone();
