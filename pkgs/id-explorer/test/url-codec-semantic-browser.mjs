@@ -4,12 +4,22 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { assertSemanticDocument } from "./semantic-document-contract.mjs";
 
 const app = "url-codec";
 const origin = "http://localhost";
 const explorer = new URL("../", import.meta.url);
 const web = new URL("../../id/examples/roc-web-wasm/web/", import.meta.url);
 const wasm = await readFile(new URL("../../id/apps/url-codec/web/url-codec-web.wasm", import.meta.url));
+const guest = await WebWasmApp.instantiate(wasm, 0n);
+for (const command of [null, "encode Tavi QA & test?", "challenge", "hint", "lab"]) {
+  if (command) guest.update(1, command);
+  const state = app + " after " + (command ?? "init");
+  assertSemanticDocument(guest.view(), state + " view");
+  assertSemanticDocument(guest.layout(80, 24), state + " layout");
+}
+console.log("URL_CODEC_SEMANTIC_DOCUMENTS_OK");
 const packaged = JSON.parse(await readFile(new URL("src/packaged.json", explorer), "utf8"));
 const entry = packaged.find(item => item.id === app && !item.service);
 assert.ok(entry, "URL Codec is missing from the real bundled catalog");

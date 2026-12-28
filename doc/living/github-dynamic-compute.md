@@ -41,3 +41,6 @@ The fleet's compute is increasingly **dynamic**: GitHub-hosted Actions pools, Bl
 2. Org Team plan ($4/user/mo): buy for org Codespaces + 60 concurrency, or keep Free and keep routing around the 20-slot org queue?
 3. Blacksmith paid overage: hard stop at the 3,000 free pool-minutes (current rule), or a named monthly cap?
 4. Should unspent Codespaces core-hours near cycle end trigger a wider verification matrix automatically (dispatch-only, from the queue), or stay a manual call?
+## Schedule-registry cross-reference
+
+The authoritative inventory of scheduled GitHub Actions workflows on `developing-today/code` lives in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md) under **Surface 4 — GitHub Actions schedules** (94 scheduled `.github/workflows/*.yml` entries verified against workflow `on.schedule` cron triggers at `07be792`). Use that table — together with the registry's **Maintenance rule (same-pass)** — as the baseline for the Actions usage review, concurrency-group audit, and `#5663` trigger-discipline deliverables above whenever workflows are added, paused, or retimed.

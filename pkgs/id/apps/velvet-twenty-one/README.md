@@ -69,14 +69,14 @@ state, not a secret.
 
 ## Host ABI & Platform Contracts
 
-Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the platform adapters:
+Declared in [`app.toml`](app.toml) and verified against `game/Game.roc`, the platform adapters, [ABI.md](../../examples/roc-world/ABI.md), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md):
 
 - **Identity & genres:** `id = "velvet-twenty-one"`, `name = "Velvet Twenty-One"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/velvet-twenty-one"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/velvet-twenty-one-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:394`; 33 inline `expect` checks)
-- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Inspect.stdio(Game.program)` via `id-midway-kit`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants : Model -> Str` / `wants = |_m| "{}"` at `game/Game.roc:393-394`; 33 inline `expect` checks)
+- **Adapter bindings & build scripts:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Inspect.stdio(Game.program)` via `id-midway-kit`. All three `build.sh` scripts delegate to `scripts/build-midway.sh` and reject arguments with exit `2`.
 
 ## Tests and builds
 

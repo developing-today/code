@@ -6,7 +6,7 @@ Use 24-hour start and end times in HH:MM form. An earlier end falls on the next 
 
 The calculation uses whole wall-clock minutes. It sums those minutes before rounding each displayed decimal to the nearest hundredth of an hour. Clocks changing, pay rules and overtime are outside its scope.
 
-Declared in `app.toml` (`id = "shift-hours"`, `name = "Shift Hours"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/shift-hours`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) use the same Roc logic (`wants = |_model| "{}"` at `core/App.roc:37`, 23 inline `expect` tests in `core/App.roc`; checked-in build scripts `program/build.sh`, `web/build.sh`, and `stdio/build.sh`). `example` loads the overnight example. `reset` clears it. A snapshot is the last valid command in normalized form, plus a `game ...` suffix while a challenge campaign is running or finished; legacy snapshots restore unchanged. The app uses no network services or device clock.
+Declared in `app.toml` (`id = "shift-hours"`, `name = "Shift Hours"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/shift-hours`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) use the same Roc logic (`wants = |_model| "{}"` at `core/App.roc:37`, 39 inline `expect` tests in `core/App.roc`; checked-in build scripts `program/build.sh`, `web/build.sh`, and `stdio/build.sh`). `example` loads the overnight example. `reset` clears it. A snapshot is the last valid command in normalized form, plus a `game ...` suffix while a challenge campaign is running or finished; legacy snapshots restore unchanged. The app uses no network services or device clock.
 
 ## Workspace commands
 
@@ -33,7 +33,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "shift-hours"`, `name = "Shift Hours"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/shift-hours"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/shift-hours-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:37` declares `wants = |_model| "{}"`; 23 inline `expect` checks in `core/App.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:37` declares `wants = |_model| "{}"`; 39 inline `expect` checks in `core/App.roc`)
 - **Build & test:** From the repository root:
 
 ```sh
@@ -59,3 +59,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/shift-hours/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) lines 36–37
+  implement `wants = |_model| "{}"` (no host subscriptions or requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
