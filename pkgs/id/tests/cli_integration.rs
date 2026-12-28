@@ -6708,6 +6708,9 @@ fn test_graph_fetch_pin_option() {
     let root = TempDir::new().unwrap();
     let help = run_cmd_success_stdout(&["graph", "fetch", "--help"], root.path());
     assert!(help.contains("--expect-pin"));
+    assert!(help.contains("--operator-relay"));
+    let offer = run_cmd_success_stdout(&["graph", "offer", "--help"], root.path());
+    assert!(offer.contains("--operator-relay"));
     assert!(help.contains("--from"));
     assert!(help.contains("--max-bytes"));
 }

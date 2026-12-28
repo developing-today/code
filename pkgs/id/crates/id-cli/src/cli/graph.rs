@@ -290,6 +290,9 @@ pub struct Transfer {
     /// Enable public N0 relay and discovery for remote devices.
     #[arg(long)]
     pub relay: bool,
+    /// Use only the ID operator relay. Disable direct IP and public discovery.
+    #[arg(long, conflicts_with = "relay")]
+    pub operator_relay: bool,
     /// Time budget for the exchange in seconds.
     #[arg(long, default_value_t=120, value_parser=clap::value_parser!(u64).range(1..=3600))]
     pub timeout: u64,

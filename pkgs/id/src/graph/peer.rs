@@ -85,7 +85,8 @@ pub(super) async fn offer(
             ensure!(id.to_string() == *peer, "expected canonical peer ID");
         }
         let reference = reference_pack(&objects)?;
-        let (endpoint, ticket) = transport::listen(pin, options.relay).await?;
+        let (endpoint, ticket) =
+            transport::listen(pin, options.relay, options.operator_relay).await?;
         let mut tmp = NamedTempFile::new_in(path.parent().context("expected ticket path")?)?;
         serde_json::to_writer(&mut tmp, &ticket)?;
         tmp.flush()?;
@@ -146,6 +147,7 @@ pub(super) async fn fetch(
         let (endpoint, conn, mut send, mut recv, pin) = transport::connect(
             ticket,
             options.transfer.relay,
+            options.transfer.operator_relay,
             &options.from,
             options.expect_pin.as_deref(),
         )

@@ -63,6 +63,7 @@ Failure shapes:
 - `bind` over an existing head without `--replace` naming every head it replaces is a conflict, not an overwrite.
 - `share` and `offer` with `--expect-pin` refuse to export or offer a selection whose reference inventory changed since preview; `--properties` conflicts with `--key`, and namespace (`--owner`) selection rejects `--root`, `--match`, `--aliases`, `--properties`, and `--key`.
 - `unpack` with `--expect-pin` refuses a pack whose reference inventory does not match the pin; `--requested` refuses anything short of a full reply to the saved request.
+- To connect devices through the ID operator relay alone, add `--operator-relay` to both `offer` and `fetch`. This disables direct IP and public discovery. The receiver rejects any ticket containing another route. The flag conflicts with `--relay`. Omitting both uses direct addresses as before.
 - `fetch` requires a trusted ticket and the expected sender (`--from`). To require an exact selection, supply `--expect-pin` with the reference inventory ID from an independently approved `share` preview. A mismatch stops before connecting. A new signed name can change this pin even when the file bytes stay the same. The reference pin differs from a single file hash. It confers no execution rights.
 
 ## Fork lineage subcommands (`id graph fork`)

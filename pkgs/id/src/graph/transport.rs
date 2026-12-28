@@ -28,10 +28,26 @@ struct Ticket {
 }
 
 pub(super) async fn bind(protocol: Option<&[u8]>, relay: bool) -> Result<Endpoint> {
+    bind_route(protocol, relay, false).await
+}
+
+fn operator_only(addr: &EndpointAddr) -> Result<()> {
+    let relay = connectivity::validate_relay_url(connectivity::OPERATOR_RELAY)?;
+    ensure!(
+        addr.addrs.len() == 1 && addr.relay_urls().eq([&relay]),
+        "expected the ID operator relay alone"
+    );
+    Ok(())
+}
+
+async fn bind_route(protocol: Option<&[u8]>, relay: bool, operator: bool) -> Result<Endpoint> {
+    ensure!(!(operator && relay), "select one graph relay mode");
     // Match `id id` on both ends. The default must not publish to pkarr
     // or use public DNS discovery, even when a ticket contains a relay.
     let key = id_store::store::load_or_create_keypair(id_core::KEY_FILE).await?;
-    let mut builder = if relay {
+    let mut builder = if operator {
+        connectivity::operator_relay_builder()?
+    } else if relay {
         connectivity::public_builder(RelayPolicy::N0)
     } else {
         Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
@@ -40,18 +56,32 @@ pub(super) async fn bind(protocol: Option<&[u8]>, relay: bool) -> Result<Endpoin
         builder = builder.alpns(vec![alpn.to_vec()]);
     }
     let endpoint = builder.secret_key(key).bind().await?;
-    if relay && protocol.is_some() {
+    if operator || (relay && protocol.is_some()) {
         connectivity::await_home_relay(&endpoint, connectivity::HOME_RELAY_DEADLINE).await?;
+    }
+    if operator {
+        ensure!(
+            endpoint.bound_sockets().is_empty(),
+            "unexpected direct socket"
+        );
+        operator_only(&endpoint.addr())?;
     }
     Ok(endpoint)
 }
 
 /// Advertise direct interface addresses by default. Include loopback
 /// for two local processes on a machine with no external interface.
-pub(super) async fn listen(pin: &str, relay: bool) -> Result<(Endpoint, Value)> {
+pub(super) async fn listen(
+    pin: &str,
+    relay: bool,
+    operator: bool,
+) -> Result<(Endpoint, Value)> {
     digest(pin)?;
-    let endpoint = bind(Some(ALPN), relay).await?;
-    let addr = address(&endpoint, relay)?;
+    let endpoint = bind_route(Some(ALPN), relay, operator).await?;
+    let addr = address(&endpoint, relay || operator)?;
+    if operator {
+        operator_only(&addr)?;
+    }
     let ticket = serde_json::to_value(Ticket {
         format: FORMAT.to_owned(),
         addr,
@@ -92,6 +122,7 @@ fn check_selection(pin: &str, selected: Option<&str>) -> Result<()> {
 pub(super) async fn connect(
     ticket: &Value,
     relay: bool,
+    operator: bool,
     expected: &str,
     selected: Option<&str>,
 ) -> Result<(Endpoint, Connection, SendStream, RecvStream, String)> {
@@ -106,13 +137,17 @@ pub(super) async fn connect(
         addr.addrs.len() <= MAX_ADDRS,
         "too many graph ticket addresses"
     );
-    addr.addrs.retain(|a| {
-        matches!(a, TransportAddr::Ip(_)) || (relay && matches!(a, TransportAddr::Relay(_)))
-    });
+    if operator {
+        operator_only(&addr)?;
+    } else {
+        addr.addrs.retain(|a| {
+            matches!(a, TransportAddr::Ip(_)) || (relay && matches!(a, TransportAddr::Relay(_)))
+        });
+    }
     ensure!(!addr.addrs.is_empty(), "no usable graph ticket address");
     let target = addr.id;
     ensure!(target.to_string() == expected, "unexpected ticket issuer");
-    let endpoint = bind(None, relay).await?;
+    let endpoint = bind_route(None, relay, operator).await?;
     ensure!(
         endpoint.id() != target,
         "cannot replicate from this same Iroh identity"
@@ -148,8 +183,24 @@ pub(super) fn address(endpoint: &Endpoint, relay: bool) -> Result<EndpointAddr> 
 
 #[cfg(test)]
 mod tests {
-    use super::check_selection;
+    use super::{EndpointAddr, TransportAddr, check_selection, connectivity, operator_only};
     use id_core::portable_graph::cid;
+
+    #[test]
+    fn test_operator_mode_requires_only_the_owned_relay() -> anyhow::Result<()> {
+        let id = iroh::SecretKey::from_bytes(&[7; 32]).public();
+        let owned = connectivity::validate_relay_url(connectivity::OPERATOR_RELAY)?;
+        let mut address = EndpointAddr::new(id).with_relay_url(owned);
+        operator_only(&address)?;
+        address
+            .addrs
+            .insert(TransportAddr::Ip("127.0.0.1:1234".parse()?));
+        assert!(operator_only(&address).is_err());
+        let other = EndpointAddr::new(id).with_relay_url("https://relay.example.org".parse()?);
+        assert!(operator_only(&other).is_err());
+        assert!(operator_only(&EndpointAddr::new(id)).is_err());
+        Ok(())
+    }
 
     #[test]
     fn test_inventory_pin_is_independent_of_ticket() {
