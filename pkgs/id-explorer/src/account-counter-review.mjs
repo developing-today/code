@@ -1,16 +1,19 @@
 // Shared private owner inbox and operator review for #32531 and #32553.
 // Server projections decide who can see a counter. The same signed review
 // commands back each action, with their authoritative window and prior.
-export async function showCounters(operator, ui, after = 0, selected = null) {
+export async function showCounters(operator, ui, after = 0, selected = null, linked = false) {
   const { list, detail, element, labelled, select, button, call, pages, commit } = ui;
   list.replaceChildren();
   detail.replaceChildren();
-  const rows = await call("notices", { review: operator, after, limit: 16 });
+  const fetchOne = decision => call("notices", { review: operator, decision, limit: 1 });
+  const rows = linked ? await fetchOne(selected) : await call("notices", { review: operator, after, limit: 16 });
   list.append(element("h2", operator ? "Counter-notices" : "Takedown notices"));
   if (!rows.length) list.append(element("p", "No notices to show."));
 
-  async function open(row) {
+  async function open(card) {
     detail.replaceChildren();
+    const [row] = await fetchOne(card.decision);
+    if (!row || row.decision !== card.decision) throw Error("Notice unavailable");
     const phase = row.status?.status;
     const title = element("h2", operator ? "Review counter" : "Your notice");
     title.tabIndex = -1;
@@ -19,7 +22,7 @@ export async function showCounters(operator, ui, after = 0, selected = null) {
       detail.append(element("p", "Original report by " + row.accuser, "byline"),
         element("p", "Affected owner · " + row.owner, "hash"));
     }
-    detail.append(element("p", row.rationale + " · " + row.target.scope),
+    detail.append(element("p", (row.grant ? "Grant" : "Suspension") + " · " + row.rationale + " · " + row.target.scope),
       element("p", row.target.id, "hash"),
       element("p", "Decision · " + row.decision, "hash"));
     if (row.target.namespace) detail.append(element("p", "Namespace · " + row.target.namespace, "hash"));
@@ -31,6 +34,10 @@ export async function showCounters(operator, ui, after = 0, selected = null) {
     detail.append(element("p", "Current state · " + row.effect));
     if (row.status) {
       detail.append(element("p", (row.status.round ? "Appeal" : "Counter") + " · " + phase));
+      if (phase === "decided") {
+        const outcome = row.effect === "clear" ? "Restored" : "Takedown upheld";
+        detail.append(element("p", outcome + (row.status.round ? " · Final appeal decision" : "")));
+      }
       if (row.status.deadline && phase === "evidence")
         detail.append(element("p", "Evidence deadline · " + new Date(row.status.deadline).toLocaleString()));
     }
@@ -52,7 +59,7 @@ export async function showCounters(operator, ui, after = 0, selected = null) {
       await commit("review", "review-takedown", {
         action, decision: row.decision, prior: row.prior, details,
       });
-      await showCounters(operator, ui, after, row.decision);
+      await showCounters(operator, ui, after, row.decision, linked);
       return message;
     }
     function textAction(title, field, perform) {
@@ -117,6 +124,7 @@ export async function showCounters(operator, ui, after = 0, selected = null) {
     card.append(button(operator ? "Review counter" : "View notice", () => open(row)));
     list.append(card);
   }
+  if (linked) list.append(button("All takedown notices", () => showCounters(operator, ui)));
   if (rows.length === 16) list.append(button("More notices", () => showCounters(operator, ui, rows.at(-1).seq)));
   if (after) list.append(button("First notices", () => showCounters(operator, ui)));
   const current = selected && rows.find(row => row.decision === selected);

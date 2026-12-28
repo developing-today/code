@@ -342,13 +342,15 @@ export class TakedownIntake {
     const session = await this.#authenticated(request);
     check(typeof pending === "boolean" && typeof review === "boolean" && !(pending && review) &&
       (bucket === null || (pending && ["due", "held"].includes(bucket))) &&
-      (decision === null || (pending && graph(decision) && after === 0)) &&
+      (decision === null || (graph(decision) && after === 0)) &&
       Number.isSafeInteger(after) && after >= 0 &&
       Number.isInteger(limit) && limit > 0 && limit <= 64);
     const { sql, atomic } = this.#authority;
     return atomic(() => {
       if (pending || review) this.#operator(session);
-      return notices(sql, this.#trust, this.#session(session), pending, after, limit, review, bucket, decision);
+      const rows = notices(sql, this.#trust, this.#session(session), pending, after, limit, review, bucket, decision);
+      if (decision && !pending) check(rows.length === 1);
+      return rows;
     });
   }
 

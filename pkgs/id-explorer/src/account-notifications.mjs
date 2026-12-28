@@ -5,6 +5,7 @@ import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { stableId } from "./namespace-registry.mjs";
 import { initializeEvents, record } from "./account-notification-events.mjs";
+import { deliverTakedowns, takedownOwnerCard } from "./takedown-counters.mjs";
 import { deliverPending, ownerNotice } from "./namespace-owner-notices.mjs";
 import { activeAccount, initializeControl } from "./namespace-state.mjs";
 
@@ -97,7 +98,8 @@ export class AccountNotifications {
     if (!canReadNamespace(row.classification, ceiling)) return null;
     const result = { id: row.id, ref: row.ref, kind: row.kind, at: row.at, read: row.seen !== null };
     if (row.recipient !== null) {
-      const notice = ownerNotice(sql, trust, actor, row, ceiling);
+      const notice = takedownOwnerCard(sql, trust, actor, row, ceiling) ??
+        ownerNotice(sql, trust, actor, row, ceiling);
       return notice ? { ...result, ...notice } : null;
     }
     if (community.has(row.kind)) {
@@ -195,7 +197,10 @@ export class AccountNotifications {
       }
       if (command.op === "inbox" || command.op === "priority") {
         check(Object.keys(command).every(key => ["op", "owner", "before", "limit"].includes(key)));
-        if (command.op === "inbox" && command.before == null) deliverPending(sql);
+        if (command.op === "inbox" && command.before == null) {
+          deliverPending(sql);
+          deliverTakedowns(sql, this.#trust, actor);
+        }
         return this.#inbox(actor, command);
       }
       exact(command, ["op", "owner", "id", "read"]);

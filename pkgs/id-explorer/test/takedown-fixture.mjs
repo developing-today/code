@@ -76,6 +76,9 @@ export async function fixture(t, { circles = false } = {}) {
             ...(this.circles?.bindings() ?? { ...activity, notificationSource: activity.reviewSource }),
             canReadReview: (actor, ref) => ref !== this.revoked,
             goodStanding: () => !this.badStanding,
+            membership: (group, actor, operation, ref, era) =>
+              operation === "counter-takedown" && ref === era && this.represent?.actor === actor &&
+              this.represent.group === group && this.represent.ref === ref ? proof(60) : null,
             objectOwner: () => this.owner ?? "${operator}",
             ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
             publicText: text => text === "reviewed",
@@ -193,6 +196,7 @@ export async function fixture(t, { circles = false } = {}) {
             else if (op === "clock") offset = value;
             else if (op === "fraud") this.fraud = value;
             else if (op === "owner") this.owner = value;
+            else if (op === "represent") this.represent = value;
             else if (op === "seal") this.sealed = value;
             else if (op === "no-rights") this.noRights = value;
             else if (op === "collision") this.collision = value;

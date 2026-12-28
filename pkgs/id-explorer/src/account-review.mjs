@@ -8,7 +8,7 @@ import { showCounters } from "./account-counter-review.mjs";
 const names = {
   activity: "New activity", comment: "New comment", content: "Content report", namespace: "Namespace report",
   user: "Account report", copyright: "Copyright report", "dmca-form": "Official DMCA claim",
-  "dmca-email": "Priority DMCA review",
+  "dmca-email": "Priority DMCA review", "takedown-owner": "Takedown notice", "takedown-update": "Takedown update",
 };
 const ownerTitles = {
   screen: "Namespace dispute opened", extend: "Evidence deadline extended", detect: "Dormancy recorded",
@@ -142,6 +142,11 @@ export function mountAccountReview(root, { app, host, signal }) {
       const active = await notify({ op: "resolve", id: item.id });
       if (active.id !== item.id || active.ref !== item.ref || active.kind !== item.kind ||
           active.destination !== item.destination) throw Error("Record unavailable");
+      if (active.destination === "takedown-owner") {
+        if (active.decision !== item.decision) throw Error("Notice changed");
+        await display("owner", active.decision);
+        return "Showing the current decision and counter options.";
+      }
       if (active.destination === "namespace-owner") {
         const heading = element("h2", ownerTitles[active.reason]);
         heading.tabIndex = -1;
@@ -321,7 +326,13 @@ export function mountAccountReview(root, { app, host, signal }) {
         if (item.kind === "namespace-dispute") card.append(element("p", deadlineLabel(item)));
       }
       const choices = element("div", undefined, "actions");
-      const title = owner ? "View namespace notice" : item.destination === "screening" ? "Screen filing" :
+      if (item.destination === "takedown-owner") {
+        const reason = { grant: "Grant", suspended: "Suspension", screen: "Screening", extend: "Deadline extended",
+          "decide-lift": "Temporary lift decision", decide: "Dispute outcome" }[item.reason];
+        card.append(element("p", reason + " · " + item.decision.slice(-12)));
+      }
+      const title = item.destination === "takedown-owner" ? "Open takedown notice" :
+        owner ? "View namespace notice" : item.destination === "screening" ? "Screen filing" :
         item.destination === "priority" ? "Open priority review" :
         item.destination === "activity" ? "Open activity" : "Review report";
       if (item.destination === "reviewed") choices.append(element("p", "Screening complete"));
@@ -567,7 +578,7 @@ export function mountAccountReview(root, { app, host, signal }) {
   ]);
   const navigation = new Map();
   let view = "inbox";
-  async function display(name) {
+  async function display(name, decision = null) {
     view = name;
     heading.textContent = views.get(name);
     for (const [key, control] of navigation) control.hidden = name === key;
@@ -580,7 +591,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     else if (name === "outbox") await showOutbox({ list, detail, element, labelled, button, call, commit });
     else await showCounters(name === "operator", {
       list, detail, element, labelled, select, button, call, pages, commit,
-    });
+    }, 0, decision, !!decision);
   }
   bar.append(brand, heading, button("Refresh", () => display(view)));
   for (const [key, name] of views) {
