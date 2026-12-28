@@ -96,6 +96,22 @@ public final class PlayerActivity extends Activity {
     private ViewerControls viewer;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
+    private PermissionDialog permissions;
+
+    // Called only by the trusted native admission host. No intent, URL,
+    // guest message or normal offline page load can provision this port.
+    void attachPermissions(String app, String publisher, String build) {
+        detachPermissions();
+        if (history == null || app == null || !app.equals(history.current()) || player == null || !hasWindowFocus()) {
+            throw new IllegalStateException("No active admitted player");
+        }
+        permissions = new PermissionDialog(this, player, app, publisher, build);
+    }
+
+    void detachPermissions() {
+        if (permissions != null) permissions.close();
+        permissions = null;
+    }
     private GamepadBridge gamepad;
     private Object backCallback;
     private WebView player;
@@ -704,6 +720,7 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            detachPermissions();
             cancelExit();
             files.detach();
             if (downloads != null) downloads.detach();
@@ -795,6 +812,7 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        detachPermissions();
         if (audio != null) audio.pause();
         if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
@@ -818,6 +836,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private void destroyPlayer() {
+        detachPermissions();
         cancelExit();
         files.destroy();
         if (downloads != null) downloads.destroy();
