@@ -84,3 +84,6 @@ Drew's rulings in the redesign:
 - Tracking epic: developing-today/code#8805
 - Design artifact: cron job `boot-init-todo-check` + schedule-state.json
   (path above)
+- Canonical schedule inventory: [`../fleet-schedule-registry.md`](../fleet-schedule-registry.md)
+  (Surface 1 Muse crons: `boot-init-todo-check` at `interval@30m` and
+  `airthings-alerts` at `interval@12h`, both recorded as enabled)
