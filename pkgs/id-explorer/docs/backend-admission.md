@@ -58,3 +58,26 @@ previous checkpoint stays in custody.
 Production publisher identity, review routing, placement, compilation,
 transport and alarm bindings are outside this private integration. Review
 and admission never activate live infrastructure.
+
+## Private browser form
+
+The host mounts `mountBackendSubmission` with an authenticated account,
+a proposed server project and an abort signal. Load `publisher-form.css`
+in the same private, top-level document. The form shows the immutable
+artifact, clients, requested interval and privileged dependencies.
+The service `describe` call returns an acknowledgment bound to the
+publisher, scope and signed origin. Any change to the disclosed request
+invalidates that acknowledgment. The server independently checks
+licenses, evidence, privileges and review requirements on submission.
+
+Use `mountBackendDecision` for the independent reviewer. Render private
+evidence only in the host's protected viewer after a fresh evidence
+authorization check. The viewer must treat bytes as untrusted and never
+fetch embedded resources. The browser never receives a signing key or an
+execution handle. Abort and clear the page when the identity changes.
+
+Run the isolated browser test with Chromium and the package dependencies.
+
+```sh
+CHROME_BIN=/path/to/chromium node --experimental-transform-types test/backend-publisher-browser.mjs
+```
