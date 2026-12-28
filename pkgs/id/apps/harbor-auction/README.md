@@ -68,6 +68,7 @@ replays the same deal at the same setup. New expects play solo
 auctions to a win and a loss using only the advertised button labels
 (`Auto`/`Advance`). Snapshot format and CPU policy are unchanged, so
 legacy snapshots restore exactly as before.
+
 ## Host ABI & Platform Contracts
 
 `harbor-auction` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/harbor-auction"`, `wasm_bundle = "web/harbor-auction-web.wasm"`):

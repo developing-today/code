@@ -45,10 +45,9 @@ test("rebind route fails closed on prefix, method, content-type, and unconfigure
   assert.equal((await unknown.json()).error, "not_found");
 
   // Wrong HTTP method returns 405
-  const wrongMethod = await handleRebindRequest(
-    makeRebindRequest(null, { method: "PUT" }),
-    { REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX },
-  );
+  const wrongMethod = await handleRebindRequest(makeRebindRequest(null, { method: "PUT" }), {
+    REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX,
+  });
   assert.equal(wrongMethod.status, 405);
   assert.equal((await wrongMethod.json()).error, "method_not_allowed");
 

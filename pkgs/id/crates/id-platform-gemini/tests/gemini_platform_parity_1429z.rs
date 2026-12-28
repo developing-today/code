@@ -92,7 +92,7 @@ fn gemtext_compat_html_sanitization_and_tls_acceptor_build() -> Result<(), Strin
             identity.sha256_fingerprint.len()
         ));
     }
-    let _acceptor = build_tls_acceptor(&identity)
-        .map_err(|e| format!("build_tls_acceptor failed: {e}"))?;
+    let _acceptor =
+        build_tls_acceptor(&identity).map_err(|e| format!("build_tls_acceptor failed: {e}"))?;
     Ok(())
 }

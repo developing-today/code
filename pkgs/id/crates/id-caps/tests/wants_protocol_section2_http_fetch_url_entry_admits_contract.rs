@@ -66,7 +66,9 @@ fn validate_http_fetch_url_exact_2048_byte_boundary_scheme_and_creds() {
 #[test]
 fn validate_http_fetch_entry_exact_2048_boundary_port_and_forbidden_shapes() {
     assert_eq!(
-        validate_http_fetch_entry("API.Example.COM.").ok().as_deref(),
+        validate_http_fetch_entry("API.Example.COM.")
+            .ok()
+            .as_deref(),
         Some("api.example.com")
     );
     assert_eq!(
@@ -96,10 +98,9 @@ fn validate_http_fetch_entry_exact_2048_boundary_port_and_forbidden_shapes() {
         let err = validate_http_fetch_entry(url_shaped);
         assert!(err.is_err());
         if let Err(e) = err {
-            assert!(
-                format!("{e}")
-                    .contains("http fetch source entry must be a host with an optional port, not a url")
-            );
+            assert!(format!("{e}").contains(
+                "http fetch source entry must be a host with an optional port, not a url"
+            ));
         }
     }
 
@@ -160,8 +161,8 @@ fn http_fetch_entry_admits_default_port_explicit_port_and_exact_host_match() {
 }
 
 #[test]
-fn http_fetch_source_admits_and_serde_deny_unknown_fields()
--> Result<(), Box<dyn std::error::Error>> {
+fn http_fetch_source_admits_and_serde_deny_unknown_fields() -> Result<(), Box<dyn std::error::Error>>
+{
     let source = HttpFetchSource {
         entry: String::from("api.example.com"),
         capture_lifetime_ms: None,
@@ -181,9 +182,8 @@ fn http_fetch_source_admits_and_serde_deny_unknown_fields()
         "https://api.example.com:8443/data"
     ));
 
-    let unknown_field = serde_json::from_str::<HttpFetchSource>(
-        r#"{"entry":"api.example.com","extra":true}"#,
-    );
+    let unknown_field =
+        serde_json::from_str::<HttpFetchSource>(r#"{"entry":"api.example.com","extra":true}"#);
     assert!(unknown_field.is_err());
 
     Ok(())

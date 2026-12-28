@@ -167,7 +167,9 @@ the same pinned-first order as projected pages, without wrapping. Hidden,
 filtered-out, and missing anchors return the same `NotVisible` error.
 `Boundary` means the visible anchor has no adjacent row in the requested
 direction. The helper does not choose which quests a caller may see.
+
 ### Module constants and panel queries
+
 - `Composer`: `max_limit` (`4096` UTF-8 bytes); `can_send(panel)` is true only
   for `Status.Ready`; `is_blocked(panel)` is true for `NoConversation`,
   `ReadOnly`, and `AlreadySending`; `is_overflowing(panel)` checks
@@ -190,9 +192,12 @@ direction. The helper does not choose which quests a caller may see.
 - `TurnOrder`: `max_entries` (`64`); `has_active(panel)` and
   `active_entry(panel)` (`Try(Entry, [NoActive])`) inspect the active actor;
   `waiting_count(panel)` and `out_count(panel)` count `Waiting` and `Out` rows.
+
 ## Exported constants, helpers, and nominal types
+
 The prose above covers the primary projection and transition entry points. Each
 module also exports the following helpers, constants, and nominal types:
+
 - `Meter`
   - Types: `Thresholds := { critical_bps, warning_bps }`, `Band := [Empty, Critical, Low, Normal, Full]`, `Projection`, `Failure := [BadCapacity, BadThresholds, BadSegments]`, `Segmented := { meter, fills }`, `Transition := { change_bps, band_changed, overflow_changed, scale_changed }`.
 - `QuestLog`

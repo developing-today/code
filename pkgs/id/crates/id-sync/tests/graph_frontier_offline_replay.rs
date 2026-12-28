@@ -8,13 +8,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use id_core::hex::hex_encode;
 use id_core::membership::AuthId;
 use id_core::waiting::{AuthorKey, WaitingLimits};
 use id_events::event_store::EventStore;
 use id_store::chain::{ChainExt, Event, sign};
 use id_store::store_traits::SharedEventStore;
 use id_sync::graph_frontier::GraphFrontier;
-use id_core::hex::hex_encode;
 use id_sync::relay_gate::MembershipFrontier;
 use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};
@@ -78,7 +78,9 @@ fn open_store_with_group(
     };
     let (event, body) = group_op(alice, 0, None, vec![], None, &create);
     let group = event.id;
-    store.ingest_with_body(&event.bytes, Some(&body), 0).unwrap();
+    store
+        .ingest_with_body(&event.bytes, Some(&body), 0)
+        .unwrap();
     assert!(store.event_applied(&group).unwrap());
     (dir, store, group)
 }
@@ -167,8 +169,7 @@ fn cloned_frontier_observes_live_membership_ingests_via_shared_store() {
         member: individual(&carol),
         access: Access::read(),
     };
-    let (add_ev, add_body) =
-        group_op(&alice, 1, Some(group), vec![group], Some(group), &add_carol);
+    let (add_ev, add_body) = group_op(&alice, 1, Some(group), vec![group], Some(group), &add_carol);
     frontier
         .store()
         .write(|s| {

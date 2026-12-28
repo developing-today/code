@@ -96,8 +96,7 @@ test("parseB02SnapshotWire enforces size cap, UTF-8, version, duplicate IDs, and
   );
   assert.throws(
     () => parseB02SnapshotWire(dupWire),
-    (err: unknown) =>
-      err instanceof FailClosed && err.status === 409 && err.code === "bridge_revocation_conflict",
+    (err: unknown) => err instanceof FailClosed && err.status === 409 && err.code === "bridge_revocation_conflict",
   );
 
   const badInterval = new TextEncoder().encode(
@@ -121,8 +120,7 @@ test("parseB02SnapshotWire enforces size cap, UTF-8, version, duplicate IDs, and
   );
   assert.throws(
     () => parseB02SnapshotWire(badInterval),
-    (err: unknown) =>
-      err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation",
+    (err: unknown) => err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation",
   );
 });
 

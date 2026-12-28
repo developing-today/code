@@ -36,6 +36,7 @@ It shows no gameplay moves after delivery or at the turn limit.
 Implemented in [`main.roc`](main.roc) with [`build.sh`](build.sh) and
 [`smoke.py`](smoke.py): `scores` prints `SCORES causeway=<n|-> sluice=<n|-> viaduct=<n|->`,
 and `moves` prints `MOVES <csv>` or `MOVES none`.
+
 ## Host ABI & Platform Contract
 
 - Targets the native `x64musl` 3-callback stdio platform in

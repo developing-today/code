@@ -31,20 +31,20 @@ Hanabi inverts the usual projection. Every view is for one viewer, picked with `
 
 ## Commands
 
-| Command                                                    | Effect                                          |
-| ---------------------------------------------------------- | ----------------------------------------------- |
-| `as p1..p5\|spectator`                                     | Choose the viewer                               |
-| `seats <2-5>`                                              | Set the number of seats before play starts      |
-| `solo` \| `cpu on\|off`                                     | CPU partners for every seat except p1, or hotseat |
-| `hint\|clue <seat> <red\|yellow\|green\|blue\|white\|1-5>` | Give a hint (a colour's first letter works too) |
-| `play <slot>`                                              | Play the card in a slot, counted from 1         |
-| `discard <slot>`                                           | Discard the card in a slot                      |
-| `suggest` \| `auto`                                        | Name a move for the seat on turn, or make it        |
-| `play1`..`play5`, `discard1`..`discard5`                   | Slot aliases for `play <slot>` / `discard <slot>`   |
-| `next`                                                     | After game over: new game, seed + 1, same seats/CPU |
-| `rematch`                                                  | Any time: new game, seed + 1, same seats/CPU        |
+| Command                                                    | Effect                                                 |
+| ---------------------------------------------------------- | ------------------------------------------------------ |
+| `as p1..p5\|spectator`                                     | Choose the viewer                                      |
+| `seats <2-5>`                                              | Set the number of seats before play starts             |
+| `solo` \| `cpu on\|off`                                    | CPU partners for every seat except p1, or hotseat      |
+| `hint\|clue <seat> <red\|yellow\|green\|blue\|white\|1-5>` | Give a hint (a colour's first letter works too)        |
+| `play <slot>`                                              | Play the card in a slot, counted from 1                |
+| `discard <slot>`                                           | Discard the card in a slot                             |
+| `suggest` \| `auto`                                        | Name a move for the seat on turn, or make it           |
+| `play1`..`play5`, `discard1`..`discard5`                   | Slot aliases for `play <slot>` / `discard <slot>`      |
+| `next`                                                     | After game over: new game, seed + 1, same seats/CPU    |
+| `rematch`                                                  | Any time: new game, seed + 1, same seats/CPU           |
 | `reset`                                                    | Start a new game with the same seats (and CPU setting) |
-| `help`, `quit`                                             | Show the commands, or end the session           |
+| `help`, `quit`                                             | Show the commands, or end the session                  |
 
 ## Manifest, wants, records, and snapshots
 

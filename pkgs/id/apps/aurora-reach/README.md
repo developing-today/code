@@ -7,10 +7,10 @@ Launch [the live game](https://id-launchpad.developing-today.workers.dev/try/rea
 - Calm gives you 48 seconds and five hearts. Arcade gives 35 and three. Storm gives 25 and two.
 - Bring home one, two or three passengers in one trip for 100, 300 or 600 points. Each pearl adds 80 points, two seconds and a fresh dash. The first three stuns per bay earn 40 each. Earn ten per whole second left plus 150 for a crossing without damage.
 - Bank all three to advance. Pick an upgrade, then clear the
-next bay. After three bays, bank your score or start a faster
-lap with `again`. Losing offers `again` as a retry of the same
-level and seed with the score reset; `restart` does the same
-at any time, so neither can farm pearls or cargo. Points carry over, but upgrades reset. The next-bay forecast shows the hunters, reefs, warning time, and hunter speed.
+  next bay. After three bays, bank your score or start a faster
+  lap with `again`. Losing offers `again` as a retry of the same
+  level and seed with the score reset; `restart` does the same
+  at any time, so neither can farm pearls or cargo. Points carry over, but upgrades reset. The next-bay forecast shows the hunters, reefs, warning time, and hunter speed.
 - The real-time mode runs in a browser. The host resolves steering and contacts at a fixed 60 Hz. Roc updates the rescue counters and cooldowns on contacts and a 10 Hz clock. Each save combines a bounded WR1 rules checkpoint with at most 3,240 steering samples since the last bay launch. On reload, the game replays those samples before displaying a pause screen.
 
 ### Retry, inspect the finish, and share scores
@@ -27,9 +27,9 @@ Launch [the rescue campaign](https://id-launchpad.developing-today.workers.dev/t
 - Capital letters jump two tiles. Skip a reef or sail through a strike unhurt. Only the landing tile counts. Try `a` then `A` on the first chart to rescue Pip. The jump costs one charge and he returns two.
 - Rue adds four fuel and Bo adds a heart. A can holds six fuel. The pearl is worth 300 points. Each passenger adds 150 and all three together earn a further 200 on docking. Reaching port adds 500 plus ten per unused fuel.
 - Docking with two aboard ends that bay immediately. Choose
-`tank`, `jets` or `armor` for the rest of the voyage. `rescue`
-restarts the same chart; `ocean` starts Free Sail. Blocked or
-unknown commands cost no fuel and say why in a Note line.
+  `tank`, `jets` or `armor` for the rest of the voyage. `rescue`
+  restarts the same chart; `ocean` starts Free Sail. Blocked or
+  unknown commands cost no fuel and say why in a Note line.
 - The browser saves locally. Its logbook can race a completed voyage turn by turn. Each LR1 replay carries a chart number and accepted actions, capped at 256 bytes. The guest reconstructs the score. A replay does not authenticate who sailed.
 
 Run `node apps/aurora-reach/test-rescue.mjs` from `pkgs/id` on Fleet after building the web guest. The pilot plans routes with a separate model, checks the forecast and score after each action, and reopens checkpoints in a second instance.

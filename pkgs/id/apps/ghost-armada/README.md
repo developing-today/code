@@ -47,7 +47,7 @@ Build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) all del
   alert and +1 ATK per 2 alert. Campaign win/lose locks `engage`/`step` until
   `restart`. Grades run F–S by score (S ≥ 1200, reachable on a strong sweep).
 - **Scoring**: first win against each rival pays `100 + surviving HP +
-  20×rival + 25×alert + speed bonus`; a draw pays 20 once per rival, a loss
+20×rival + 25×alert + speed bonus`; a draw pays 20 once per rival, a loss
   pays 0 and adds a strike. Re-seeding or stance/order/fleet permutations
   against an already-scored rival pay nothing.
 - **4 Seeded Rival Fleet Ghosts** (each strictly 100 pts, difficulty ladder) + **Self-Ghosts**:
@@ -76,7 +76,7 @@ Build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) all del
 | `overlay` / `replay [tick\|step\|back\|play\|loop\|speed N\|filter F]` | Toggle and control simultaneous multi-replay overlay                 |
 | `graph` / `export` / `legend` / `help`                                 | Toggle `id.ghost-armada/v1` triples, export summary, legend, or help |
 | `records`                                                              | Toggle raw JSON export (`stdio_program` and `view`)                  |
-| `reset` / `restart`                                                    | Restage the current battle / fresh campaign — both keep your setup  |
+| `reset` / `restart`                                                    | Restage the current battle / fresh campaign — both keep your setup   |
 | `close` / `status`                                                     | Leave an inspect view / show goal + grade                            |
 | `next`                                                                 | Advance to the next rival ghost                                      |
 

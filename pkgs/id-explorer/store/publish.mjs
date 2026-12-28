@@ -201,6 +201,14 @@ export function bindReleasePreview(input, preview, inspect = inspectPackageFile)
 
 // The server rechecks publisher rights and every field when saving. Namespace
 // choices and locks here keep updates targeted to the intended listing.
+export function publicationUsage({ usage, limits }) {
+  return [
+    `${usage.apps} of ${limits.apps} listings`,
+    `${usage.storageBytes} of ${limits.storageBytes} package bytes`,
+    `${usage.uploadsPerMinute} of ${limits.uploadsPerMinute} uploads in the last minute`,
+  ].join(" · ") + ". Includes pending reservations.";
+}
+
 export function publishForm(container, data, submit, existing, apiCall) {
   const form = document.createElement("form");
   form.className = "pub-form";
@@ -275,6 +283,25 @@ export function publishForm(container, data, submit, existing, apiCall) {
     for (const page of existing.pages ?? []) appendPage(page);
   } else {
     field("namespace").value = data.actor.id;
+  }
+  if (data.privateAllowances && apiCall) {
+    const usage = document.createElement("p");
+    usage.setAttribute("role", "status");
+    form.querySelector(".pub-limit").after(usage);
+    let request = 0;
+    async function loadUsage() {
+      const current = ++request;
+      const namespace = field("namespace").value;
+      usage.textContent = "Checking publication limits…";
+      try {
+        const result = await apiCall({ op: "allowance", namespace });
+        if (current === request) usage.textContent = publicationUsage(result);
+      } catch {
+        if (current === request) usage.textContent = "Publication limits unavailable.";
+      }
+    }
+    field("namespace").addEventListener("change", loadUsage);
+    void loadUsage();
   }
   function updateHelp() {
     const group = field("namespace").value !== data.actor.id;

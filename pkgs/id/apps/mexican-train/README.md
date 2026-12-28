@@ -30,20 +30,20 @@ Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as
 
 ## Commands
 
-| Command                           | Effect                                             |
-| --------------------------------- | -------------------------------------------------- |
-| `solo`, `cpu` (`single`, `computer`) | Toggle computer seats after `p1` before the first move and before viewing another hand (viewer becomes `p1`) |
-| `as p1\|p2\|p3\|p4\|spectator` (`watch`) | Choose the viewer                             |
-| `play <tile> [mine\|mex\|mexican\|p1..p4]` (`put`/`place`/`lay`/`drop`; `me`/`my`/`own` for your train, `centre`/`middle` for the Mexican train) | Play a tile on a train (your own by default) |
-| `draw` (`d`)                      | Draw from the boneyard when you have no play       |
-| `pass` (`skip`)                   | End a turn with no play and put out your marker    |
-| `hint` (`suggest`)                | Name your best play and pips shed, or draw / pass / waiting (3 a seat a round) |
-| `auto` (`autopilot`)              | Make your best play, or draw, or pass (lowers the grade) |
-| `rematch` (`again`, `replay`)     | After a match is done, escalate: +2 rounds to 13, then +1 seat to 4, cpu level +1 (seed + 1, streak kept) |
-| `next`                            | After a match is done, start another at the same table and cpu level (seed + 1, streak kept) |
-| `reset` (`restart`)               | Redeal the same table any time (seed + 1, setup and cpu level kept, streak broken) |
-| `new <seed> [players] [rounds]`   | Start a new match for 2 to 4 seats, 1 to 13 rounds (streak reset) |
-| `help` (`?`, `h`, `commands`), `quit` | Show the commands, or end the session          |
+| Command                                                                                                                                          | Effect                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `solo`, `cpu` (`single`, `computer`)                                                                                                             | Toggle computer seats after `p1` before the first move and before viewing another hand (viewer becomes `p1`) |
+| `as p1\|p2\|p3\|p4\|spectator` (`watch`)                                                                                                         | Choose the viewer                                                                                            |
+| `play <tile> [mine\|mex\|mexican\|p1..p4]` (`put`/`place`/`lay`/`drop`; `me`/`my`/`own` for your train, `centre`/`middle` for the Mexican train) | Play a tile on a train (your own by default)                                                                 |
+| `draw` (`d`)                                                                                                                                     | Draw from the boneyard when you have no play                                                                 |
+| `pass` (`skip`)                                                                                                                                  | End a turn with no play and put out your marker                                                              |
+| `hint` (`suggest`)                                                                                                                               | Name your best play and pips shed, or draw / pass / waiting (3 a seat a round)                               |
+| `auto` (`autopilot`)                                                                                                                             | Make your best play, or draw, or pass (lowers the grade)                                                     |
+| `rematch` (`again`, `replay`)                                                                                                                    | After a match is done, escalate: +2 rounds to 13, then +1 seat to 4, cpu level +1 (seed + 1, streak kept)    |
+| `next`                                                                                                                                           | After a match is done, start another at the same table and cpu level (seed + 1, streak kept)                 |
+| `reset` (`restart`)                                                                                                                              | Redeal the same table any time (seed + 1, setup and cpu level kept, streak broken)                           |
+| `new <seed> [players] [rounds]`                                                                                                                  | Start a new match for 2 to 4 seats, 1 to 13 rounds (streak reset)                                            |
+| `help` (`?`, `h`, `commands`), `quit`                                                                                                            | Show the commands, or end the session                                                                        |
 
 Aliases are canonicalised before anything is recorded: `put 12/3 mexican` is kept in the move list as `play 12-3 mex`, so snapshots only ever hold canonical moves.
 

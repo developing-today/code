@@ -18,6 +18,7 @@ test("an approved name opens only its pinned Wasm, verifies authored demos and s
   assert.equal(release.binding, pin.binding);
   assert.equal(release.manifest, pin.target);
   assert.equal(release.artifact, wasm.id);
+  assert.equal(release.compiledBytes, wasm.bytes.length);
   assert.equal(release.sourceLabel, "source not available");
   assert.equal(release.source, null);
   await assert.rejects(release.readSource(), /release-unavailable/);

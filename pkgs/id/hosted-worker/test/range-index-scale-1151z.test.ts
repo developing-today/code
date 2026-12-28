@@ -20,9 +20,7 @@ test("flightAuthorSpans handles empty, all-skip, unbounded, and 500-entry altern
   ];
   assert.deepEqual(flightAuthorSpans(allSkip), []);
 
-  const unboundedSingle: RangeEntry[] = [
-    { upper: null, mode: { t: "fp", fp: new Uint8Array(16), count: 10 } },
-  ];
+  const unboundedSingle: RangeEntry[] = [{ upper: null, mode: { t: "fp", fp: new Uint8Array(16), count: 10 } }];
   assert.deepEqual(flightAuthorSpans(unboundedSingle), [{ from: null, to: null }]);
 
   // 500 entries: alternating skip and fp produces 250 disjoint spans.
@@ -50,9 +48,7 @@ test("summarizeRangeBuckets aggregates empty, single, and 2,000-bucket multi-aut
     minBucketCount: 0,
   });
 
-  const single: RangeBucket[] = [
-    { author: authorHex(1), bucket: 0, count: 17, fp: [0, 0, 0, 0] },
-  ];
+  const single: RangeBucket[] = [{ author: authorHex(1), bucket: 0, count: 17, fp: [0, 0, 0, 0] }];
   assert.deepEqual(summarizeRangeBuckets(single), {
     bucketCount: 1,
     totalKeys: 17,

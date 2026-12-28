@@ -340,14 +340,14 @@ bun run test src/collab-graph.test.ts src/prosemirror-step-corpus.test.ts src/co
 
 A full integration run must additionally verify these outcomes.
 
-| Path | Required observation |
-| --- | --- |
-| Web create and CLI lookup | `id cat` by descriptor and by bound name returns the same authorized checkpoint. A rebind preserves the old pin. |
-| Two steps in one batch | One author operation, one session position, PM version +2. The cold fold matches the saved PM bytes and hash. |
-| Valid prefix then invalid position | Rejection at index 1 leaves the prior PM bytes, version, op log and changelog intact. |
-| Concurrent writers | Catch-up follows the host sequence. Reordering, a bad signer or altered body fails at the affected batch. Preserve competing heads through range sync. |
-| Session close and retry | Exactly one host-signed entry, correct batch range or null, and no cursor graph objects. |
-| Replay labels | Live is captured-only. Complete verified closed history is class 1. Name the missing range for class 2 when state survives elsewhere. Lost state is class 3. Withheld evidence and invalid signatures are separate from lost state. |
+| Path                               | Required observation                                                                                                                                                                                                                |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web create and CLI lookup          | `id cat` by descriptor and by bound name returns the same authorized checkpoint. A rebind preserves the old pin.                                                                                                                    |
+| Two steps in one batch             | One author operation, one session position, PM version +2. The cold fold matches the saved PM bytes and hash.                                                                                                                       |
+| Valid prefix then invalid position | Rejection at index 1 leaves the prior PM bytes, version, op log and changelog intact.                                                                                                                                               |
+| Concurrent writers                 | Catch-up follows the host sequence. Reordering, a bad signer or altered body fails at the affected batch. Preserve competing heads through range sync.                                                                              |
+| Session close and retry            | Exactly one host-signed entry, correct batch range or null, and no cursor graph objects.                                                                                                                                            |
+| Replay labels                      | Live is captured-only. Complete verified closed history is class 1. Name the missing range for class 2 when state survives elsewhere. Lost state is class 3. Withheld evidence and invalid signatures are separate from lost state. |
 
 ### Fleet proof for the private host
 

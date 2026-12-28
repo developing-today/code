@@ -20,10 +20,14 @@ use id_core::graph::term::Term;
 use id_core::hash_profile::ProfileDispatch;
 use id_core::hex::hex_encode;
 use id_core::signed_envelope::{Envelope, EnvelopeId};
-use id_events::groups::{Key, Projection, Role};
-use id_grants::{Delegation, Duration, Grant, GrantId, GrantSet, Operation, Requester, Scope, Subject};
+use id_events::groups::{Key, Policy, Projection, Role};
+use id_grants::{
+    Delegation, Duration, Grant, GrantId, GrantSet, Operation, Requester, Scope, Subject,
+};
 use id_store::collab_graph::{Descriptor, Session};
 use p2panda_core::Hash;
+
+pub mod delivery;
 
 /// Per-document resource bounds. Never evict a nonce or revocation to fit more.
 const MAX_GRANTS: usize = 4096;
@@ -46,6 +50,7 @@ pub struct GroupAuthority {
     descriptor: Descriptor,
     doc: String,
     members: BTreeMap<Key, Role>,
+    policy: Option<Policy>,
     records: HashMap<EnvelopeId, GrantV2>,
     nonces: HashMap<(Key, Vec<u8>), EnvelopeId>,
     grants: GrantSet,
@@ -56,7 +61,9 @@ fn grant_id(id: EnvelopeId) -> GrantId {
 }
 
 fn level(name: &str) -> Option<usize> {
-    ["public", "internal", "private", "sensitive"].iter().position(|s| *s == name)
+    ["public", "internal", "private", "sensitive"]
+        .iter()
+        .position(|s| *s == name)
 }
 
 impl GroupAuthority {
@@ -74,6 +81,7 @@ impl GroupAuthority {
             descriptor: descriptor.clone(),
             doc,
             members: BTreeMap::new(),
+            policy: None,
             records: HashMap::new(),
             nonces: HashMap::new(),
             grants: GrantSet::new(),
@@ -98,6 +106,7 @@ impl GroupAuthority {
             }
         }
         self.members = members.cloned().unwrap_or_default();
+        self.policy = next.map(|v| v.policy.clone());
     }
 
     fn cleared(&self, check: Check<'_>) -> bool {
@@ -107,14 +116,20 @@ impl GroupAuthority {
     }
 
     fn covers(&self, record: &GrantV2, now: u64) -> bool {
-        let Ok(time) = i64::try_from(now) else { return false };
+        let Ok(time) = i64::try_from(now) else {
+            return false;
+        };
         let grant = &record.grant;
         let point = AreaPoint {
             namespace: self.descriptor.owner.id.clone(),
             path: vec!["docs".into(), self.doc.clone()],
             time,
         };
-        let path = point.path.iter().map(|p| Term::typed(1, p.as_bytes().to_vec())).collect::<Vec<_>>();
+        let path = point
+            .path
+            .iter()
+            .map(|p| Term::typed(1, p.as_bytes().to_vec()))
+            .collect::<Vec<_>>();
         record.namespace_kind == NamespaceKind::Communal
             && self.members.get(grant.space.key()) == Some(&Role::Admin)
             && grant.permissions.has(Permission::Read)
@@ -127,14 +142,20 @@ impl GroupAuthority {
     /// The signed envelope remains the only source of scope and permissions.
     /// A repeated, live envelope is idempotent. A revoked nonce stays spent.
     pub fn admit(&mut self, envelope: &Envelope, check: Check<'_>) -> Result<EnvelopeId> {
-        ensure!(self.cleared(check) && envelope.payload.len() <= MAX_PAYLOAD, "access refused");
+        ensure!(
+            self.cleared(check) && envelope.payload.len() <= MAX_PAYLOAD,
+            "access refused"
+        );
         let record = GrantV2::open(envelope, &ProfileDispatch::default())?;
         let id = envelope.id(ID_PROFILE)?;
         let grant = &record.grant;
         ensure!(self.covers(&record, check.now), "grant outside authority");
         let nonce = (grant.grantor_key, grant.nonce.clone());
         if let Some(prior) = self.nonces.get(&nonce) {
-            ensure!(*prior == id && self.grants.is_live(&grant_id(id), check.now), "grant replay");
+            ensure!(
+                *prior == id && self.grants.is_live(&grant_id(id), check.now),
+                "grant replay"
+            );
             return Ok(id);
         }
         ensure!(self.records.len() < MAX_GRANTS, "grant limit");
@@ -149,12 +170,19 @@ impl GroupAuthority {
             scopes: BTreeSet::from([Scope::Object(self.doc.clone())]),
             operations: BTreeSet::from([Operation::Read, Operation::Subscribe]),
             duration: Duration::ExpiresAt(grant.expires),
-            delegation: Delegation { may_delegate: delegate, may_redelegate: delegate },
+            delegation: Delegation {
+                may_delegate: delegate,
+                may_redelegate: delegate,
+            },
             parent: grant.predecessor.map(grant_id),
         };
         if grant.predecessor.is_some() {
-            let issuer = Requester { identity: projected.issuer.clone(), ..Default::default() };
-            self.grants.insert_delegated(projected, &issuer, check.now)?;
+            let issuer = Requester {
+                identity: projected.issuer.clone(),
+                ..Default::default()
+            };
+            self.grants
+                .insert_delegated(projected, &issuer, check.now)?;
         } else {
             self.grants.insert_root(projected)?;
         }
@@ -168,10 +196,16 @@ impl GroupAuthority {
         let mut current = record;
         loop {
             let grant = &current.grant;
-            ensure!(seen.len() <= Profile::INITIAL.max_depth, "grant chain too deep");
+            ensure!(
+                seen.len() <= Profile::INITIAL.max_depth,
+                "grant chain too deep"
+            );
             ensure!(seen.insert(grant.grantor_key), "delegation cycle");
             let Some(parent) = grant.predecessor else {
-                ensure!(&grant.grantor_key == grant.space.key(), "invalid grant root");
+                ensure!(
+                    &grant.grantor_key == grant.space.key(),
+                    "invalid grant root"
+                );
                 return Ok(());
             };
             let prior = self.records.get(&parent).context("unknown parent")?;
@@ -246,8 +280,12 @@ impl GroupAuthority {
         if let Some(role) = self.members.get(actor) {
             return *role >= if read { Role::Read } else { Role::Write };
         }
-        let Some(id) = leaf.filter(|_| read) else { return false };
-        let Some(record) = self.records.get(&id) else { return false };
+        let Some(id) = leaf.filter(|_| read) else {
+            return false;
+        };
+        let Some(record) = self.records.get(&id) else {
+            return false;
+        };
         // Full containment was checked before insertion. Therefore a
         // current point in the leaf is in every ancestor too. GrantSet
         // checks all revocations and expiries for exactly this lineage.
@@ -256,6 +294,8 @@ impl GroupAuthority {
             && self.grants.is_live(&grant_id(id), check.now)
     }
 }
+
+pub mod history;
 
 #[cfg(test)]
 mod tests;

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use id_grants::{
     AccessRequest, ClassLevel, Decision, DiscoveryMode, Duration, GrantSet, Operation,
-    PublishError, PublishRequest, Publications, Scope, ShareId, UNLISTED_LABEL, UNPUBLISH_NOTICE,
+    Publications, PublishError, PublishRequest, Scope, ShareId, UNLISTED_LABEL, UNPUBLISH_NOTICE,
 };
 
 fn base_request(discovery: DiscoveryMode, title: &str) -> PublishRequest {
@@ -62,13 +62,14 @@ fn publish_unpublish_purge_and_listing_enforce_atomicity_and_non_reuse() {
         assert!(rec.operations.contains(&Operation::Subscribe));
     }
 
-    assert!(pubs
-        .publish(
+    assert!(
+        pubs.publish(
             &mut grants,
             unlisted_id.clone(),
             base_request(DiscoveryMode::Unlisted, "Direct Link Only"),
         )
-        .is_ok());
+        .is_ok()
+    );
 
     // Anonymous requester is authorized via the public grant.
     let anon_read = AccessRequest {
@@ -134,7 +135,9 @@ fn publish_refuses_empty_scope_and_classification_ceiling_violations_without_mut
 
     let secret_scope = Scope::Object("secret-doc".to_owned());
     let mut item_too_high = base_request(DiscoveryMode::Unlisted, "Secret Leak");
-    item_too_high.scope.insert(secret_scope.clone(), ClassLevel(4));
+    item_too_high
+        .scope
+        .insert(secret_scope.clone(), ClassLevel(4));
     assert_eq!(
         pubs.publish(&mut grants, ShareId::mint([0x43; 32]), item_too_high),
         Err(PublishError::AboveCeiling(secret_scope))

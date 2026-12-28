@@ -67,22 +67,22 @@ commands work everywhere.
 - `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no cells exist).
 - Subject identifiers use `id.notebook/v1:cell:<encoded_id>` with percent-encoding for bytes outside `[A-Za-z0-9._-]`.
 
+## Host ABI & Platform Contracts
+
+Declared in `pkgs/id/apps/notebook/app.toml` and verified against `core/App.roc` and the host adapters (see the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "notebook"`, `name = "Notebook"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/notebook"`), `wasm_bundle = "web/notebook-web.wasm"`.
+- **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity, Permissions & `wants`:** `app.toml` declares `purity = "impure"` and `permissions = ["exec.python", "graph", "graph.read"]`, while `core/App.roc:147` currently returns `wants = |_model| "{}"` (asserted at `core/App.roc:2418`; cells evaluate inside the built-in Roc expression evaluator and emit passive `graph_records` / `graph export` triples rather than host capability requests; 16 inline `expect` tests).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
+
 ## Build & Test
 
-`core/App.roc` defines 16 inline `expect` tests. From `pkgs/id/apps/notebook/` inside the pinned `pkgs/id` Nix development shell:
+`core/App.roc` defines 16 inline `expect` tests. From repository root:
 
 ```bash
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/notebook/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/notebook/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/notebook/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/notebook/stdio/build.sh
 ```
-
-## Platforms and manifest
-
-Declared in `app.toml` and `core/App.roc`:
-
-- **Identity & genres**: `id = "notebook"`, `name = "Notebook"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
-- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/notebook"`), `wasm_bundle = "web/notebook-web.wasm"`
-- **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
-- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["exec.python", "graph", "graph.read"]`; `core/App.roc:147` currently returns `wants = |_model| "{}"` (cells evaluate inside the built-in Roc expression evaluator and emit passive `graph_records` / `graph export` triples).

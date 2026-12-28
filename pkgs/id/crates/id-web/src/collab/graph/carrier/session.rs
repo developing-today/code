@@ -6,7 +6,10 @@
 //! No route is installed here. The owner supplies the independently verified
 //! target and checks current transport authorization on every exchange.
 
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -22,11 +25,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 
-use super::{Guard, IO_LIMIT, LiveCarrier, LiveReader, scope};
 use super::super::GraphDocument;
-use super::super::presence::{self, GossipPeer};
 use super::super::catchup::{Page, Resume, Start};
 use super::super::directory::{Carrier, Target};
+use super::super::presence::{self, GossipPeer};
+use super::{Guard, IO_LIMIT, LiveCarrier, LiveReader, scope};
 
 const JOIN_TIMEOUT: Duration = Duration::from_secs(15);
 const IDLE: Duration = Duration::from_secs(30 * 60);
@@ -90,14 +93,19 @@ impl Output {
         ensure!((1..=RESPONSE).contains(&bytes.len()), "control length");
         timeout(IO_LIMIT, async {
             match self {
-                Self::Browser(ws) => ws.send(Message::Text(String::from_utf8(bytes)?.into())).await?,
+                Self::Browser(ws) => {
+                    ws.send(Message::Text(String::from_utf8(bytes)?.into()))
+                        .await?
+                }
                 Self::Peer(tx) => {
-                    tx.write_all(&u32::try_from(bytes.len())?.to_be_bytes()).await?;
+                    tx.write_all(&u32::try_from(bytes.len())?.to_be_bytes())
+                        .await?;
                     tx.write_all(&bytes).await?;
                 }
             }
             Ok::<_, anyhow::Error>(())
-        }).await?
+        })
+        .await?
     }
 }
 
@@ -154,7 +162,9 @@ impl Replies<'_> {
     }
 
     fn cursor(&self, frame: &[u8]) -> Result<bool> {
-        let Some(msg) = presence::cursor(frame) else { return Ok(false) };
+        let Some(msg) = presence::cursor(frame) else {
+            return Ok(false);
+        };
         // Peer presence never transits the host's QUIC edit stream.
         ensure!(self.guard.connection.is_none(), "unexpected peer cursor");
         self.current()?;
@@ -165,9 +175,7 @@ impl Replies<'_> {
         Ok(true)
     }
 
-    async fn proposals(
-        &self, mut input: Input, mut data: LiveReader, mut next: u64,
-    ) -> Result<()> {
+    async fn proposals(&self, mut input: Input, mut data: LiveReader, mut next: u64) -> Result<()> {
         loop {
             let cmd = tokio::select! {
                 command = input.command(&self.guard, IDLE) => command?,
@@ -179,7 +187,10 @@ impl Replies<'_> {
             let Command::Reserve { header } = cmd else {
                 bail!("expected reservation");
             };
-            ensure!((1..=MAX_FRAME_BYTES).contains(&header.len()), "header length");
+            ensure!(
+                (1..=MAX_FRAME_BYTES).contains(&header.len()),
+                "header length"
+            );
             self.send(Response::Reserved).await?;
             // The binary and control channels are independently ordered.
             // A cursor racing a reservation neither consumes its header nor
@@ -191,7 +202,8 @@ impl Replies<'_> {
                         return Ok::<_, anyhow::Error>(frame);
                     }
                 }
-            }).await??;
+            })
+            .await??;
             let signed = SignedBatch { header, frame };
             self.current()?;
             let accepted = tokio::task::block_in_place(|| {
@@ -206,9 +218,9 @@ impl Replies<'_> {
             next = match accepted {
                 Ok(batch) => batch.sequence + 1,
                 Err(error) => match error.downcast_ref::<DocumentConflict>() {
-                    Some(DocumentConflict { rebase_at: Some(position) }) if *position >= next => {
-                        *position + 1
-                    }
+                    Some(DocumentConflict {
+                        rebase_at: Some(position),
+                    }) if *position >= next => *position + 1,
                     _ => return Err(error),
                 },
             };
@@ -237,20 +249,30 @@ impl SessionCarrier {
     /// and one-time session ticket. The embedding host must consume that pair
     /// atomically. Never infer the principal from a frame or a browser URL.
     pub fn websocket(
-        data: WebSocket, control: WebSocket, target: &Target, local_host: [u8; 32],
-        peer: [u8; 32], authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
+        data: WebSocket,
+        control: WebSocket,
+        target: &Target,
+        local_host: [u8; 32],
+        peer: [u8; 32],
+        authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
         let live = LiveCarrier::websocket(data, target, local_host, peer, authorize)?;
         let (tx, rx) = control.split();
         Ok(Self {
-            live, target: target.clone(), dialer: None, input: Input::Browser(rx), output: Output::Browser(tx),
+            live,
+            target: target.clone(),
+            dialer: None,
+            input: Input::Browser(rx),
+            output: Output::Browser(tx),
         })
     }
 
     /// Dial the pinned iroh host. The control stream must belong to the same
     /// authenticated QUIC connection as the edit stream.
     pub async fn connect(
-        node: &Endpoint, address: EndpointAddr, target: &Target,
+        node: &Endpoint,
+        address: EndpointAddr,
+        target: &Target,
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
         let live = LiveCarrier::connect(node, address, target, authorize).await?;
@@ -260,7 +282,8 @@ impl SessionCarrier {
     /// Explicitly use the owned relay with a relay-only endpoint. No URL
     /// from the document, peer or directory is accepted.
     pub async fn connect_operator(
-        node: &Endpoint, target: &Target,
+        node: &Endpoint,
+        target: &Target,
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
         let address = super::operator_address(node, target.host)?;
@@ -269,7 +292,12 @@ impl SessionCarrier {
     }
 
     async fn pair(node: &Endpoint, target: &Target, live: LiveCarrier) -> Result<Self> {
-        let connection = live.reader.guard.connection.as_ref().context("missing connection")?;
+        let connection = live
+            .reader
+            .guard
+            .connection
+            .as_ref()
+            .context("missing connection")?;
         let pin = scope(target)?;
         let (tx, rx) = timeout(IO_LIMIT, async {
             let (mut tx, mut rx) = connection.open_bi().await?;
@@ -278,18 +306,33 @@ impl SessionCarrier {
             rx.read_exact(&mut ack).await?;
             ensure!(ack == pin, "wrong control session");
             Ok::<_, anyhow::Error>((tx, rx))
-        }).await??;
+        })
+        .await??;
         live.reader.guard.check()?;
-        Ok(Self { live, target: target.clone(), dialer: Some(*node.id().as_bytes()), input: Input::Peer(rx), output: Output::Peer(tx) })
+        Ok(Self {
+            live,
+            target: target.clone(),
+            dialer: Some(*node.id().as_bytes()),
+            input: Input::Peer(rx),
+            output: Output::Peer(tx),
+        })
     }
 
     /// Accept two streams from the expected iroh identity on the host.
     pub async fn accept(
-        connection: Connection, target: &Target, host: [u8; 32], peer: [u8; 32],
+        connection: Connection,
+        target: &Target,
+        host: [u8; 32],
+        peer: [u8; 32],
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
         let live = LiveCarrier::accept(connection, target, host, peer, authorize).await?;
-        let connection = live.reader.guard.connection.as_ref().context("missing connection")?;
+        let connection = live
+            .reader
+            .guard
+            .connection
+            .as_ref()
+            .context("missing connection")?;
         let pin = scope(target)?;
         let (tx, rx) = timeout(IO_LIMIT, async {
             let (mut tx, mut rx) = connection.accept_bi().await?;
@@ -299,8 +342,15 @@ impl SessionCarrier {
             live.reader.guard.check()?;
             tx.write_all(&pin).await?;
             Ok::<_, anyhow::Error>((tx, rx))
-        }).await??;
-        Ok(Self { live, target: target.clone(), dialer: None, input: Input::Peer(rx), output: Output::Peer(tx) })
+        })
+        .await??;
+        Ok(Self {
+            live,
+            target: target.clone(),
+            dialer: None,
+            input: Input::Peer(rx),
+            output: Output::Peer(tx),
+        })
     }
 
     /// Run a single authorized host subscription. Use a multithreaded Tokio
@@ -308,36 +358,61 @@ impl SessionCarrier {
     /// Failure, lag, a second join or a partial frame requires a fresh pair.
     pub async fn serve(self, document: &GraphDocument) -> Result<()> {
         ensure!(self.dialer.is_none(), "expected accepted connection");
-        ensure!(tokio::runtime::Handle::current().runtime_flavor()
-            == tokio::runtime::RuntimeFlavor::MultiThread, "multithreaded runtime required");
-        let Self { live, target, mut input, output, .. } = self;
+        ensure!(
+            tokio::runtime::Handle::current().runtime_flavor()
+                == tokio::runtime::RuntimeFlavor::MultiThread,
+            "multithreaded runtime required"
+        );
+        let Self {
+            live,
+            target,
+            mut input,
+            output,
+            ..
+        } = self;
         let viewer = live.peer();
         let (data, mut writer) = live.split();
-        let replies = Replies { document, guard: Arc::clone(&data.guard), out: Mutex::new(output) };
+        let replies = Replies {
+            document,
+            guard: Arc::clone(&data.guard),
+            out: Mutex::new(output),
+        };
         let mut termination = document.termination.subscribe();
         replies.current()?;
         let session = async {
-            let Command::Join { resume } = input.command(&replies.guard, JOIN_TIMEOUT).await? else {
+            let Command::Join { resume } = input.command(&replies.guard, JOIN_TIMEOUT).await?
+            else {
                 bail!("expected join");
             };
             let resume = resume.as_deref().map(|cursor| Resume {
-                snapshot: &cursor.snapshot, through: cursor.through.as_ref(),
+                snapshot: &cursor.snapshot,
+                through: cursor.through.as_ref(),
             });
-            let mut cursor = tokio::task::block_in_place(|| {
-                document.catch_up_routed(viewer, resume, &target)
-            })?;
+            let mut cursor =
+                tokio::task::block_in_place(|| document.catch_up_routed(viewer, resume, &target))?;
             let route = Route {
-                doc: &target.doc, host: hex_encode(&target.host),
-                session: &target.session, head: &target.head,
+                doc: &target.doc,
+                host: hex_encode(&target.host),
+                session: &target.session,
+                head: &target.head,
             };
             document.admit_editor(viewer)?;
             let mut live_from = cursor.start().start;
-            replies.send(Response::Start { target: route, start: cursor.start() }).await?;
+            replies
+                .send(Response::Start {
+                    target: route,
+                    start: cursor.start(),
+                })
+                .await?;
             loop {
                 let command = input.command(&replies.guard, JOIN_TIMEOUT).await?;
                 ensure!(matches!(command, Command::Page), "expected page");
                 let page = tokio::task::block_in_place(|| cursor.next_page())?;
-                replies.send(Response::Page { page: page.as_ref() }).await?;
+                replies
+                    .send(Response::Page {
+                        page: page.as_ref(),
+                    })
+                    .await?;
                 let Some(page) = page else { break };
                 live_from = page.end;
             }
@@ -358,9 +433,12 @@ impl SessionCarrier {
                             continue;
                         }
                     };
-                    replies.send(Response::Evidence {
-                        batch: &update.batch, header: &update.signed.header,
-                    }).await?;
+                    replies
+                        .send(Response::Evidence {
+                            batch: &update.batch,
+                            header: &update.signed.header,
+                        })
+                        .await?;
                     replies.current()?;
                     writer.send(&update.signed.frame).await?;
                 }
@@ -388,13 +466,28 @@ impl SessionCarrier {
     /// admission cut is observed on the host control stream before a single
     /// presence frame may enter or leave the authorized browser context.
     pub async fn bridge_with_presence(
-        self, data: WebSocket, control: WebSocket, local: [u8; 32],
+        self,
+        data: WebSocket,
+        control: WebSocket,
+        local: [u8; 32],
         gossip: Option<Arc<GossipPeer>>,
     ) -> Result<()> {
-        ensure!(gossip.as_ref().is_none_or(|peer| peer.matches(local, &self.target)), "wrong presence peer");
-        ensure!(self.dialer == Some(local) && self.target.carrier == Carrier::Iroh,
-            "wrong local editor");
-        let Self { live, mut input, mut output, .. } = self;
+        ensure!(
+            gossip
+                .as_ref()
+                .is_none_or(|peer| peer.matches(local, &self.target)),
+            "wrong presence peer"
+        );
+        ensure!(
+            self.dialer == Some(local) && self.target.carrier == Carrier::Iroh,
+            "wrong local editor"
+        );
+        let Self {
+            live,
+            mut input,
+            mut output,
+            ..
+        } = self;
         let (mut reader, mut writer) = live.split();
         let guard = Arc::clone(&reader.guard);
         let (mut tx, mut rx) = data.split();

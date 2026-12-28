@@ -10,7 +10,14 @@ fn pinner_strategy() -> impl Strategy<Value = &'static str> {
 }
 
 fn key_strategy() -> impl Strategy<Value = &'static str> {
-    prop_oneof![Just("k0"), Just("k1"), Just("k2"), Just("k3"), Just("k4"), Just("k5")]
+    prop_oneof![
+        Just("k0"),
+        Just("k1"),
+        Just("k2"),
+        Just("k3"),
+        Just("k4"),
+        Just("k5")
+    ]
 }
 
 #[derive(Clone, Debug)]
@@ -25,7 +32,13 @@ enum Op {
 fn op_strategy() -> impl Strategy<Value = Op> {
     prop_oneof![
         (pinner_strategy(), 0u64..=5_000u64).prop_map(|(p, q)| Op::SetQuota(p, q)),
-        (pinner_strategy(), key_strategy(), 1u64..=2_500u64, 0u64..=10_000u64, 0u64..=10_000u64)
+        (
+            pinner_strategy(),
+            key_strategy(),
+            1u64..=2_500u64,
+            0u64..=10_000u64,
+            0u64..=10_000u64
+        )
             .prop_map(|(p, k, b, u, n)| Op::Pin(p, k, b, u, n)),
         (key_strategy(), 0u64..=10_000u64).prop_map(|(k, n)| Op::NoteHit(k, n)),
         key_strategy().prop_map(Op::Revoke),

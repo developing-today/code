@@ -1058,7 +1058,11 @@ export type SendCursorFn = (head: number, anchor: number) => void;
  * @param myClientID - This client's ID (to filter out own cursor)
  * @param sendCursor - Callback to send cursor updates to server
  */
-export function createCursorPlugin(myClientID: string | number | null, sendCursor: SendCursorFn, privateSession = false): Plugin {
+export function createCursorPlugin(
+  myClientID: string | number | null,
+  sendCursor: SendCursorFn,
+  privateSession = false,
+): Plugin {
   let lastSentSelection = { head: -1, anchor: -1 };
   let sendTimeout: ReturnType<typeof setTimeout> | null = null;
   let refreshInterval: ReturnType<typeof setInterval> | null = null;
@@ -1140,7 +1144,9 @@ export function createCursorPlugin(myClientID: string | number | null, sendCurso
                 lastSentSelection = { head: -1, anchor: -1 };
                 if (currentView) {
                   const state = getViewState(currentView);
-                  state.hoverRestoreTimers.forEach(timer => clearTimeout(timer));
+                  state.hoverRestoreTimers.forEach((timer) => {
+                    clearTimeout(timer);
+                  });
                   state.hoverRestoreTimers.clear();
                   state.displayStates.clear();
                   state.lifecycleLogged.clear();

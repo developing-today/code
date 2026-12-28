@@ -111,6 +111,7 @@ Declared in `app.toml`:
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lending-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:826` returns `wants = |_model| "{}"` and `core/App.roc` includes 13 inline `expect` tests)
+
 ## Host ABI & Platform Contracts
 
 - **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:826`), matching `app.toml` (`purity = "pure"`, `permissions = []`).

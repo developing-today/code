@@ -2,7 +2,7 @@
 
 **GOAL:** fly the copter (`H`) 240 columns out of a cave that narrows the further you go, then take **Next cave** to bank the win. **DANGER:** touching the ceiling or floor (`#`) ends the flight (`*`), as does spending all 600 inputs. Hold the Thrust button in the browser to climb and release it to fall; for keyboard or terminal play, Thrust (X/W/Up/Space) toggles the engine. While the engine runs the copter climbs a little faster every beat; while it is off it falls a little faster, up to three quarter rows a beat either way. The view always shows `GOAL:`, a live `DANGER:` line (rows to rock above/below, when the gap next closes, beat speed), your grade, and a `NOTICE:` line.
 
-The gap between ceiling and floor starts at 8 rows and closes by one every 50 columns, down to 5 rows on Easy, 4 on Normal and 3 on Hard. Level (V) before launch picks Easy/Normal/Hard. The ceiling drifts up or down by at most one row every second column, from a stream seeded by the run, so the cave is a pure function of the seed, the level, the streak and the distance, and the same inputs always replay the same flight. The first Thrust starts the beat, one column every 250 ms on cave 1; in the terminal, `Tick` (or `tick`/`.`) steps one beat.
+The gap between ceiling and floor starts at 8 rows and closes by one every 40 columns, down to 5 rows on Easy (column 120), 4 on Normal (column 160) and 3 on Hard (column 200), all before the 240-column finish; each banked cave also shifts that schedule 25 columns earlier. Level (V) before launch picks Easy/Normal/Hard. The ceiling drifts up or down by at most one row every second column, from a stream seeded by the run, so the cave is a pure function of the seed, the level, the streak and the distance, and the same inputs always replay the same flight. The first Thrust starts the beat, one column every 250 ms on cave 1; in the terminal, `Tick` (or `tick`/`.`) steps one beat.
 
 ## Buttons, refusals, hint
 
@@ -22,7 +22,7 @@ Score is 10 points per column plus 500 for getting out, scaled by level (Easy 3/
 
 | Command | Action                                                                                                 |
 | ------- | ------------------------------------------------------------------------------------------------------ |
-| `retry` | Archive the current flight into the overlay timeline and restart the same seed, difficulty and streak |
+| `retry` | Archive the current flight into the overlay timeline and restart the same seed, difficulty and streak  |
 | `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
 | `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan`                                 |
 

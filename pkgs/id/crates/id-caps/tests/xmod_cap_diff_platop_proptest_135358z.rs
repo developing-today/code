@@ -19,7 +19,9 @@ use id_caps::cap_class::{
     CLASS_LAYOUT_PAGES, CLASS_NET_OUT, CLASS_NONE, CLASS_UNKNOWN, CLASS_WORLD_RECORDS,
     CLASS_WORLD_SCHEDULE,
 };
-use id_caps::cap_diff::{compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff};
+use id_caps::cap_diff::{
+    compare, covered_by, maximal_classes, message_set, subsumes, uncomputable_diff,
+};
 use id_caps::composition_purity::{CapabilityProfile, CompositionMode};
 use id_caps::declaration::{ContractVersion, ProviderIdentity};
 use id_caps::platform_declaration::{PLATFORM_FORMAT_VERSION, PlatformDeclaration};
@@ -310,6 +312,12 @@ fn uncomputable_diff_and_ladder_transitivity_hold() {
     assert!(!subsumes(CLASS_LAYOUT_PAGE, CLASS_LAYOUT_BACKGROUND));
     assert!(subsumes(CLASS_FS_READ_ARBITRARY, CLASS_FS_SANDBOX));
     assert!(!subsumes(CLASS_FS_SANDBOX, CLASS_FS_READ_ARBITRARY));
-    assert!(subsumes(CLASS_DEVICE_MICROPHONE_CAPTURE, CLASS_DEVICE_MICROPHONE));
-    assert!(!subsumes(CLASS_DEVICE_MICROPHONE, CLASS_DEVICE_MICROPHONE_CAPTURE));
+    assert!(subsumes(
+        CLASS_DEVICE_MICROPHONE_CAPTURE,
+        CLASS_DEVICE_MICROPHONE
+    ));
+    assert!(!subsumes(
+        CLASS_DEVICE_MICROPHONE,
+        CLASS_DEVICE_MICROPHONE_CAPTURE
+    ));
 }

@@ -26,7 +26,7 @@ Commands are ASCII case-insensitive and capped at 200 UTF-8 bytes (inputs over
 - `next` (or `new`) deals the next puzzle from the current one, including
   after a win; `reset` clears the current puzzle back to a fresh board,
   keeping the seed and puzzle. The view declares a `[Hint] [Undo] [Next]
-  [Reset]` button row; the buttons send those same text commands.
+[Reset]` button row; the buttons send those same text commands.
 
 The status line carries a live score computed from the visible board only
 (never the hidden shading): 100 per satisfied number, minus 75 per touching
@@ -73,7 +73,7 @@ rather than the hidden shading.
   (string), `clues` (comma-separated string of 49 numbers, `0` for blank),
   `cells` (49-character `#`/`o`/`.` string), `shaded`, `clues_off`,
   `touching`, `white_parts`, `moves`, `hints`, `score`, `won`, `message`,
-`board`, `hash`
+  `board`, `hash`
   (string), `history_length`, and `app_result` (`app_id: "kuromasu"`,
   `result_kind: "puzzle"`, `players: ["player"]`,
   `outcome` in `"won" | "in_progress"`, `summary`). The hidden shading never

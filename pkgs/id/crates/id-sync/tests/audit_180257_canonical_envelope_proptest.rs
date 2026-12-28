@@ -10,9 +10,9 @@ use std::collections::BTreeSet;
 
 use ed25519_dalek::SigningKey;
 use id_sync::canonical_envelope::{
-    AudienceV1, BodyKindV1, CapabilityChainV1, CanonicalEnvelopeV1, ENV_VERSION,
-    EnvelopeError, EnvelopeFieldsV1, JournalLinkV1, PayloadV1, ReplyRouteV1,
-    check_carrier_floor, check_reply_route_floor,
+    AudienceV1, BodyKindV1, CanonicalEnvelopeV1, CapabilityChainV1, ENV_VERSION, EnvelopeError,
+    EnvelopeFieldsV1, JournalLinkV1, PayloadV1, ReplyRouteV1, check_carrier_floor,
+    check_reply_route_floor,
 };
 use proptest::prelude::*;
 
@@ -21,7 +21,10 @@ fn signing_key(seed: u8) -> SigningKey {
 }
 
 fn sorted_scope(raw: Vec<String>) -> Vec<String> {
-    raw.into_iter().collect::<BTreeSet<_>>().into_iter().collect()
+    raw.into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 fn arb_scope() -> impl Strategy<Value = Vec<String>> {
@@ -35,12 +38,14 @@ fn arb_reply_route() -> impl Strategy<Value = ReplyRouteV1> {
         any::<u8>(),
         prop::option::of(prop::collection::vec(any::<u8>(), 0..16)),
     )
-        .prop_map(|(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
-            adapter,
-            address,
-            min_security_tier,
-            correlation,
-        })
+        .prop_map(
+            |(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
+                adapter,
+                address,
+                min_security_tier,
+                correlation,
+            },
+        )
 }
 
 fn arb_audience() -> impl Strategy<Value = AudienceV1> {
@@ -65,10 +70,8 @@ fn arb_body_kind() -> impl Strategy<Value = BodyKindV1> {
 fn arb_payload() -> impl Strategy<Value = PayloadV1> {
     prop_oneof![
         prop::collection::vec(any::<u8>(), 0..64).prop_map(PayloadV1::Inline),
-        (any::<[u8; 32]>(), any::<u64>()).prop_map(|(blake3, len)| PayloadV1::BlobRef {
-            blake3,
-            len,
-        }),
+        (any::<[u8; 32]>(), any::<u64>())
+            .prop_map(|(blake3, len)| PayloadV1::BlobRef { blake3, len }),
     ]
 }
 
