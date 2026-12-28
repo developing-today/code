@@ -51,7 +51,7 @@ async function fixture(storage) {
   const trust = {
     active: actor => actor === alice && state.active,
     key: actor => keys.get(actor).publicKey, ceiling: () => "private",
-    object: target => originals.get(target), canRead: target => known.has(target),
+    object: target => originals.get(target), canRead: target => known.has(target) && target !== state.hidden,
     authorize: () => id(5), bindings: target => bindings.filter(row => row.target === target),
     merge: mergeRevisions, policy: () => id(6), eligible: () => true, exists: target => known.has(target),
     normalize: raw => ({ raw, normalized: raw.toLowerCase(), skeleton: raw.toLowerCase() }),
@@ -145,7 +145,7 @@ async function fixture(storage) {
       return result;
     }
     if (operation === "resolve") return journal.resolve(value.parent, value.options);
-    if (operation === "choices") return journal.choices(value);
+    if (operation === "currentChoices") return journal.currentChoices(value);
     if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
@@ -183,7 +183,7 @@ try {
       preview: async input => decode(await catalog("preview", input)),
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
-      remember: record => catalog("remember", record), choices: parent => catalog("choices", parent),
+      remember: record => catalog("remember", record), currentChoices: parent => catalog("currentChoices", parent),
       prepareDocument: (target, expected) => catalog("decision", { target, expected }),
       similar: parent => catalog("similar", parent),
     });
@@ -244,6 +244,32 @@ try {
   await click("Open pinned");
   await wait(left.id);
   await open(base.id);
+
+  // After withdrawal, both former choices remain readable but neither is current.
+  await click("Pin " + short(right.id));
+  await wait("Saved exact pin · " + short(right.id));
+  f.state.hidden = right.id;
+  assert.ok(await open(base.id));
+  assert.equal(await button("Open pinned").count(), 0);
+  assert.equal(await button("Open ranked").count(), 0);
+  f.state.hidden = null;
+  assert.ok(await open(base.id));
+  await click("Pin " + short(left.id));
+  await wait("Saved exact pin · " + short(left.id));
+  for (let i = 0; i < 32; i++) {
+    const { target, rule, trace } = await reopened.resolve(base.id, { query });
+    await reopened.remember({ parent: base.id, target, rule, trace });
+  }
+  const afterFollows = f.state.rankings;
+  await click("Refresh");
+  await click("Open pinned");
+  await wait(left.id);
+  assert.equal(f.state.rankings, afterFollows);
+  await open(base.id);
+  await click("Open ranked");
+  await wait(right.id);
+  await open(base.id);
+  console.log("PASS current pin survives 32 ranked choices and withdrawn choices do not restore older children");
 
   await click("Review merge");
   await heading("Three-way merge").waitFor();
