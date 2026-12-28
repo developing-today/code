@@ -49,7 +49,7 @@ const assertFits = async page => assert.equal(await page.evaluate(() =>
   [...document.querySelectorAll("button")].every(button => !button.offsetHeight || button.offsetHeight >= 44)), true);
 
 test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 90000 }, async t => {
-  const { a, b, operator, send, form, login, signInFrom } = await fixture(t);
+  const { a, b, operator, send, form, login, signInFrom, people } = await fixture(t);
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: app },
     bundle: true, write: false, format: "esm", platform: "browser",
@@ -463,6 +463,14 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal((await signInFrom("one", a)).status, 200);
     await id.getByRole("combobox", { name: "Sign-in subject", exact: true }).selectOption(a.actor);
     assert.equal(await id.getByLabel("Block duration").count(), 0);
+    await people(a, { op: "profile", owner: a.actor, alias: "Moss", hue: 30 });
+    const profile = async () => (await people(b, { op: "lookup", ids: [a.actor] })).people[0];
+    assert.equal((await profile()).alias, "Moss");
+    await id.getByLabel("Profile visibility reason").fill("Review submitted");
+    await button(id, "Sign profile hide").tap();
+    await status(id, "Profile hidden.");
+    assert.equal((await profile()).alias, "");
+    assert.equal((await signInFrom("two", a)).status, 200);
     await id.getByLabel("Access reason").fill("Account review");
     await button(id, "Sign block").tap();
     await status(id, "Sign-in blocked.");
@@ -471,6 +479,11 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(pm, "Refresh").click();
     await ready(pm);
     await pm.getByRole("combobox", { name: "Sign-in subject", exact: true }).selectOption(a.actor);
+    await pm.getByLabel("Profile visibility reason").fill("Review complete");
+    await button(pm, "Sign profile restoration").click();
+    await status(pm, "Profile restored.");
+    assert.equal((await profile()).alias, "Moss");
+    assert.equal((await signInFrom("two", a)).status, 403);
     await pm.getByLabel("Access reason").fill("Review complete");
     await button(pm, "Sign restoration").click();
     await status(pm, "Sign-in restored.");
