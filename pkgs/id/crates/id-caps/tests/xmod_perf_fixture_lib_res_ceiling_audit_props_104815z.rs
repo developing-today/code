@@ -461,7 +461,7 @@ proptest! {
             PurityLevel::UnscopedImpure
         };
         let with_purity = audit_default_registry_with_purity_ceiling(threshold);
-        prop_assert_eq!(with_purity.entries, first.entries);
+        prop_assert_eq!(&with_purity.entries, &first.entries);
         prop_assert!(with_purity.findings.len() >= first.findings.len());
         for finding in with_purity.purity_findings() {
             prop_assert!(finding.is_purity_finding());
