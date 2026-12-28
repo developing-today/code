@@ -78,7 +78,13 @@ proptest! {
         {
             let (mut journal, initial) =
                 FileJournal::open_with_ack_mode(&path, "world-prop", mode).unwrap();
-            prop_assert!(initial.is_empty());
+            // A fresh journal is created with exactly its `Created` header
+            // entry (current production contract); no user entries exist yet.
+            prop_assert_eq!(initial.len(), 1);
+            prop_assert!(matches!(
+                &initial[0],
+                JournalEntry::Created { world_id, .. } if world_id == "world-prop"
+            ));
             prop_assert_eq!(journal.ack_mode(), mode);
             prop_assert_eq!(journal.unsynced_appends(), 0);
 
@@ -104,7 +110,10 @@ proptest! {
         }
 
         let (_reopened, entries) = FileJournal::open(&path, "world-prop").unwrap();
-        prop_assert_eq!(entries, appended);
+        // Reopen returns the `Created` header followed by the appended entries.
+        prop_assert_eq!(entries.len(), appended.len() + 1);
+        prop_assert!(matches!(&entries[0], JournalEntry::Created { .. }));
+        prop_assert_eq!(&entries[1..], appended.as_slice());
     }
 
     #[test]
@@ -128,7 +137,9 @@ proptest! {
         let (journal, entries) =
             FileJournal::open_in_partition(&path, "world-p", &jurisdiction, JournalAckMode::Sync)
                 .unwrap();
-        prop_assert!(entries.is_empty());
+        // Fresh partitioned journal likewise holds only its `Created` header.
+        prop_assert_eq!(entries.len(), 1);
+        prop_assert!(matches!(&entries[0], JournalEntry::Created { .. }));
         drop(journal);
 
         prop_assert!(world_bound_to_partition(dir.path(), "world-p", &jurisdiction));
@@ -153,7 +164,8 @@ proptest! {
         let (_reopened, entries_after) =
             FileJournal::open_in_partition(&path, "world-p", &jurisdiction, JournalAckMode::Sync)
                 .unwrap();
-        prop_assert!(entries_after.is_empty());
+        prop_assert_eq!(entries_after.len(), 1);
+        prop_assert!(matches!(&entries_after[0], JournalEntry::Created { .. }));
     }
 }
 
