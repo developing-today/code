@@ -25,7 +25,6 @@ async function getSharedBrowser() {
     const target = await getTarget();
     sharedBrowserPromise = openBrowserSession(target, {
       viewport: { width: 1280, height: 800 },
-    permissions: options.permissions ?? [],
       defaultTimeoutMs: 15000,
     });
   }
@@ -172,6 +171,7 @@ async function openBrowserAt(auth, options = {}) {
     ignoreHTTPSErrors: true,
     serviceWorkers: "block",
     viewport: { width: 1280, height: 800 },
+    permissions: options.permissions ?? [],
   });
   const eq = auth.cookie.indexOf("=");
   await context.addCookies([
