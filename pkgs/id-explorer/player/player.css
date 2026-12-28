@@ -2554,6 +2554,17 @@ body[data-cabinet="play"] #controls #keys button {
 body[data-cabinet="play"] #controls #keys .direction-pad button {
   min-height: 0;
 }
+/* Bubble Keep's labeled actions need room even in the narrow cabinet rail. */
+body[data-midway="bubble-keep"] #controls #keys {
+  flex-wrap: wrap;
+}
+body[data-midway="bubble-keep"] #controls #keys button[data-key] {
+  flex-shrink: 0;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
 @media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
   body[data-cabinet="play"][data-state="ready"] main:not(.bc) {
     grid-template-areas: "field pad";

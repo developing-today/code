@@ -22,6 +22,10 @@ try {
           return route.fulfill({ contentType: "text/javascript", path: "player/commands.mjs" });
         },
       );
+      await context.route(
+        url => url.origin === origin && url.pathname === "/try/player/player.css",
+        route => route.fulfill({ contentType: "text/css", path: "player/player.css" }),
+      );
       await context.addInitScript(() => {
         const buttons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
         Object.defineProperty(navigator, "getGamepads", {
@@ -58,7 +62,7 @@ try {
         const evidence = name + " on " + (touch ? "touch" : "desktop") + ": " + JSON.stringify(details);
         assert.equal(details.label || details.text, name, evidence);
         assert.equal(await page.getByRole("button", { name, exact: true }).count(), 1, evidence);
-        assert.ok(details.width >= 24 && details.height >= 24, evidence);
+        assert.ok(details.width >= 44 && details.height >= 44, evidence);
       }
       await press(jump);
       assert.equal((await records()).scene.bubbles.length, 0, "Jump must not blow a bubble");
