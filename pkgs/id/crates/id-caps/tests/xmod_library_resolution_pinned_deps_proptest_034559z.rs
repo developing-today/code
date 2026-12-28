@@ -122,10 +122,13 @@ proptest! {
             resolve_import_with_url_bytes(&reg, &req, surface.clone(), &tampered),
             Err(UrlPinError::DigestMismatch)
         ));
-        prop_assert!(matches!(
-            url_import.verify(&dispatch, &tampered),
-            Err(PinnedDepError::Mismatch { .. })
-        ));
+        prop_assert!(
+            matches!(
+                url_import.verify(&dispatch, &tampered),
+                Err(PinnedDepError::Mismatch { .. })
+            ),
+            "expected Mismatch"
+        );
         prop_assert_eq!(url_import.status(), RequirementStatus::DeclaredNotChecked);
 
         let Ok(verified_rec) = resolve_import_with_url_bytes(&reg, &req, surface, &payload) else {
@@ -190,10 +193,11 @@ proptest! {
 
         prop_assert_eq!(c1.closure_key(), c2.closure_key());
         prop_assert_ne!(c1.closure_key(), c3.closure_key());
-        prop_assert_eq!(c1.dep_read().by_name(&dep_name), Some(dep_bytes.as_slice()));
-        prop_assert_eq!(c1.dep_read().by_digest(&cid_dep), Some(dep_bytes.as_slice()));
-        prop_assert_eq!(c1.dep_read().by_digest(&cid_other), None);
-        prop_assert_eq!(c1.dep_read().by_name("unpinned-ambient-dep"), None);
+        let reader = c1.dep_read();
+        prop_assert_eq!(reader.by_name(&dep_name), Some(dep_bytes.as_slice()));
+        prop_assert_eq!(reader.by_digest(&cid_dep), Some(dep_bytes.as_slice()));
+        prop_assert_eq!(reader.by_digest(&cid_other), None);
+        prop_assert_eq!(reader.by_name("unpinned-ambient-dep"), None);
     }
 
     /// Dependency cycles and conflicting catalog pins are refused explicitly
@@ -230,10 +234,13 @@ proptest! {
         };
         let cycle_rec = resolve_import(&reg, &cycle_req, None);
         prop_assert!(!cycle_rec.is_resolved());
-        prop_assert!(matches!(
-            cycle_rec.outcome,
-            ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })
-        ));
+        prop_assert!(
+            matches!(
+                cycle_rec.outcome,
+                ResolutionOutcome::Refused(ResolutionRefusal::Cycle { .. })
+            ),
+            "expected Refused Cycle"
+        );
 
         let mut conflict_reg = MapRegistry::default();
         conflict_reg.entries.insert(
