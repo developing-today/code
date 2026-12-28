@@ -2,7 +2,7 @@ import {accountSuffix} from "./identity.mjs";
 import { competitionKey } from "./competition.mjs";
 // The local scorebook caches personal-best records. Reloading a save or
 // drawing a frame twice cannot duplicate a win. Hosted runs sync to Cloudflare automatically.
-import { bricksCombo, bricksPolicy, hasSoloBoard, mergeHistory, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
+import { bricksCombo, bricksPolicy, hasSoloBoard, mergeHistory, pacifismLevel, scoreHistory, soloFinished, soloPoints } from "./app-services.mjs";
 import { isPoolExcludedId as isPoolApp } from "../replay-viewer.mjs";
 
 const avatars = ["fox","owl","cat","frog"];
@@ -17,12 +17,7 @@ const pacifismBoards = new Map([
   [25,"Shepard · Classic · Ramp"], [26,"Shepard · Safe walls · Ramp"],
   [27,"Shepard · Classic · Legacy"], [28,"Shepard · Safe walls · Legacy"],
 ]);
-export function pacifismLevel(records) {
-  const {walls,curve}=records?.initial ?? {}, mode=records?.mode;
-  if (!["pacifism","shepard"].includes(mode) || !["classic","safe"].includes(walls) ||
-      (curve!==undefined && curve!=="ramp-v1")) return null;
-  return 21+(walls==="safe"?1:0)+(curve===undefined?2:0)+(mode==="shepard"?4:0);
-}
+export { pacifismLevel };
 const levelOf = (id,records) => hasSoloBoard(id) ? 2 : id==="pacifism" ? pacifismLevel(records) :
   [1,2,3].includes(records.difficulty) ? records.difficulty : 2;
 const validScore = score => Number.isSafeInteger(score) && score >= 0 && score <= 1e9;
@@ -565,7 +560,9 @@ export function mountScorebook({id,game,host,redraw,services,eligible=()=>false,
     }
     try {
       const activeTrust=selectedFilters.trust || "all";
-      const data=await services.verifiedStandings(friends,{...selectedFilters,trust:activeTrust,aroundViewer:true,offset});
+      const data=await services.verifiedStandings(friends,{
+        ...selectedFilters, ...(pacifism ? {ruleset:level} : {}), trust:activeTrust, aroundViewer:true, offset,
+      });
       if (generation!==token) return;
       const {
         rows=[],selfReportedRows=[],stepAssistedRows=[],offlineRows=[],
