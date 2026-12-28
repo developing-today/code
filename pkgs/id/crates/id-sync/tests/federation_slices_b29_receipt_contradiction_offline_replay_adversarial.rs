@@ -130,7 +130,7 @@ fn offline_replay_commitment_verify_rejects_shape_binding_tamper_and_time_bounds
     );
     assert!(matches!(
         verify_commitment(&registry, &oversized_signed, NOW),
-        Err(CommitmentError::TooManyRecipients { count }) if count == MAX_RECIPIENTS + 1
+        Err(CommitmentError::TooManyRecipients { len }) if len == MAX_RECIPIENTS + 1
     ));
 
     // Inverted validity interval fails closed.
