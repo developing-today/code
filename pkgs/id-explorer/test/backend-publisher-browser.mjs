@@ -90,7 +90,7 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   await field(mobile, "Why submit Wasm directly?").fill("Custom build toolchain");
   await field(mobile, "Wasm license").fill("Custom terms");
   await field(mobile, "Source license").fill("MIT");
-  await field(mobile, "Rights to publish").selectOption("licensed");
+  await mobile.getByRole("combobox", { name: "Rights to publish", exact: true }).selectOption("licensed");
   await field(mobile, "Why should this license be allowed?").fill("Author provided a redistribution grant");
   await field(mobile, "Why is distribution safe?").fill("The author approved <img src=x>");
   await field(mobile, "I affirm that I have the rights to submit this work").check();
@@ -118,7 +118,7 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   assert.deepEqual(opened, [new Uint8Array(evidence)]);
   await button(desktop, "Record decision").click();
   await status(desktop, "give a reason");
-  await field(desktop, "Decision").selectOption("accepted");
+  await desktop.getByRole("combobox", { name: "Decision", exact: true }).selectOption("accepted");
   await field(desktop, "Review reason").fill("License, source, effects and scope checked");
   await fits(desktop);
   await button(desktop, "Record decision").click();
