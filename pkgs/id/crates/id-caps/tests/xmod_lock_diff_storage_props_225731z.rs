@@ -334,7 +334,7 @@ proptest! {
         prop_assert!(matches!(
             storage_needs_from_app_toml(&invalid_doc),
             Err(StorageNeedsError::InvalidValue { field: "retention", .. })
-        ));
+        ), "expected InvalidValue retention");
     }
 
     #[test]
@@ -384,11 +384,11 @@ proptest! {
                     store: store_name.clone(),
                     offered: StoreDurability::Ephemeral,
                     floor: expected_floor,
-                }));
+                }), "expected DurabilityBelowNeed shortfall");
                 prop_assert!(reasons.contains(&Shortfall::OrderingNotOffered {
                     store: store_name,
                     wanted: ordering,
-                }));
+                }), "expected OrderingNotOffered shortfall");
             } else {
                 prop_assert!(false, "expected Shortfall outcome");
             }
