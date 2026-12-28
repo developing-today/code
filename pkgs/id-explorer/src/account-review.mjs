@@ -1,6 +1,7 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { showOutbox } from "./account-notice-outbox.mjs";
 import { showCounters } from "./account-counter-review.mjs";
 
 const names = {
@@ -514,7 +515,7 @@ export function mountAccountReview(root, { app, host, signal }) {
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
     ...(host.administration === true ? [
-      ["priority", "Priority review"], ["operator", "Counter review"], ["admin", "Administration"],
+      ["priority", "Priority review"], ["outbox", "Notice outbox"], ["operator", "Counter review"], ["admin", "Administration"],
     ] : []),
   ]);
   const navigation = new Map();
@@ -529,6 +530,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (followControls) followControls.hidden = name !== "inbox";
     if (admin) await administration();
     else if (name === "inbox" || name === "priority") await refresh();
+    else if (name === "outbox") await showOutbox({ list, detail, element, labelled, button, call, commit });
     else await showCounters(name === "operator", {
       list, detail, element, labelled, select, button, call, pages, commit,
     });
