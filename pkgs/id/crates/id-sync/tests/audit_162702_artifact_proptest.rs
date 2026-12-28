@@ -83,7 +83,7 @@ proptest! {
         let doc_json = serde_json::to_vec(&signed_doc).unwrap();
         prop_assert_eq!(record_profile(&doc_json), Ok(RecordProfile::LegacyArtifactJson));
         let round_tripped: SignedArtifact = serde_json::from_slice(&doc_json).unwrap();
-        prop_assert_eq!(round_tripped, signed_doc);
+        prop_assert_eq!(round_tripped.clone(), signed_doc);
 
         let tag = Kind::Tag(Tag {
             subject: hex_lower(&subject_bytes),
@@ -165,7 +165,7 @@ proptest! {
         let h = hex_lower(&hash_seed);
 
         // seq == 0 is refused.
-        prop_assert!(SignedArtifact::sign(&key, 0, "", "custom_kind", serde_json::json!({})).is_err());
+        prop_assert!(SignedArtifact::sign(&key, 0, "", "custom_kind", serde_json::json!({})).is_err(), "expected seq 0 to be refused");
 
         // Duplicate hash in `after` is refused.
         prop_assert!(
@@ -177,7 +177,8 @@ proptest! {
                 serde_json::json!({}),
                 vec![h.clone(), h.clone()],
             )
-            .is_err()
+            .is_err(),
+            "expected duplicate hash in after to be refused"
         );
 
         // Exceeding MAX_AFTER is refused.
@@ -193,7 +194,8 @@ proptest! {
                 serde_json::json!({}),
                 too_many,
             )
-            .is_err()
+            .is_err(),
+            "expected exceeding MAX_AFTER to be refused"
         );
 
         // Non-NFC document media_type is refused.
