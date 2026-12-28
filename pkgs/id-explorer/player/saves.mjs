@@ -105,6 +105,31 @@ export async function stageCopy(snapshot, instantiate) {
   return candidate;
 }
 
+// CHIP-8 v1 predates cartridge metadata. The guest already restores v1,
+// but writes v2 afterwards. Project only the exact defaults it adds back
+// out, retaining every historic byte (including 64-bit numeric tokens).
+export async function stageChip8Activity(snapshot, instantiate) {
+  bounded(snapshot);
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  const nope = () => new SaveError("The app could not reopen this exact copy.");
+  if (!candidate.view()) throw nope();
+  if (next === snapshot) return candidate;
+  const oldPrefix = '{"v_ver":1,';
+  const newPrefix = '{"v_ver":2,';
+  if (!snapshot.startsWith(oldPrefix) || !next.startsWith(newPrefix)) throw nope();
+  const rng = /,"rng":(0|[1-9]\d{0,19}),"demo":[0-3],/.exec(next)?.[1];
+  if (rng === undefined) throw nope();
+  const extension = ',"cart_id":"","cart_digest":"","cart_profile":"chip8","cart_rom":"","cart_seed":' +
+    rng + ',"running":false,"tickrate":10';
+  const start = next.indexOf(extension);
+  if (start < 0 || !/^(?:\}|,"chal_phase":)/.test(next.slice(start + extension.length))) throw nope();
+  const without = oldPrefix + next.slice(newPrefix.length, start) + next.slice(start + extension.length);
+  if (without !== snapshot) throw nope();
+  return candidate;
+}
+
 // Subnet Calculator's v0.1.0 workspace predates Panel.keep_status. Let
 // only that exact legacy body acquire the status emitted by the current
 // guest; a reset, different command, schema drift or lost field still fails.
