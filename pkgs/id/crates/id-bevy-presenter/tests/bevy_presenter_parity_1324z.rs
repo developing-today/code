@@ -4,6 +4,7 @@
 
 use std::error::Error;
 
+use id_bevy_bridge::{Intent, Proposal};
 use id_bevy_presenter::host::{
     ARENA_HALF_EXTENT, ArenaHost, OUTSIDE_ARENA, arena_genesis, outside_arena,
 };
@@ -46,9 +47,31 @@ fn arena_host_boundary_detection_separates_interior_from_out_of_bounds() {
     assert!(!surfaces.is_empty());
     let _host = ArenaHost::demo(surfaces);
 
-    let origin = json!({ "position": [0.0, 0.0] });
+    // outside_arena decodes shell-contract input frames on current main
+    // (host.rs via Intent::from_input_frame); a bare position object is not
+    // a frame and never counts as outside.
+    let origin = Intent {
+        intent_id: 1,
+        based_on: None,
+        proposal: Proposal::Upsert {
+            id: "avatar".to_owned(),
+            values: vec![("position".to_owned(), json!([0.0, 0.0]))],
+        },
+    }
+    .to_input_frame();
     assert!(!outside_arena(&origin, ARENA_HALF_EXTENT));
 
-    let beyond = json!({ "position": [ARENA_HALF_EXTENT + 5.0, 0.0] });
+    let beyond = Intent {
+        intent_id: 2,
+        based_on: None,
+        proposal: Proposal::Upsert {
+            id: "avatar".to_owned(),
+            values: vec![(
+                "position".to_owned(),
+                json!([ARENA_HALF_EXTENT + 5.0, 0.0]),
+            )],
+        },
+    }
+    .to_input_frame();
     assert!(outside_arena(&beyond, ARENA_HALF_EXTENT));
 }

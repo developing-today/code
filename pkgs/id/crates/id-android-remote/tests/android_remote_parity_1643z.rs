@@ -30,7 +30,9 @@ fn text_frame_enforces_max_text_bytes_and_remote_key_frames_stay_valid()
 -> Result<(), Box<dyn Error>> {
     let at_limit = "a".repeat(MAX_TEXT_BYTES);
     let ok_frame = text_frame(&at_limit)?;
-    assert_eq!(ok_frame["type"], "input");
+    // Text frames carry type "paste" on current main (text_input.rs); key
+    // frames below keep "input".
+    assert_eq!(ok_frame["type"], "paste");
 
     let over_limit = "a".repeat(MAX_TEXT_BYTES + 1);
     assert!(text_frame(&over_limit).is_err());

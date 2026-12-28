@@ -58,10 +58,13 @@ fn tap_pointer_frames_classify_click_threshold_and_validate_against_contract() -
 
 #[test]
 fn parse_view_and_session_updates_handle_views_and_input_refusals() -> Result<(), String> {
+    // The embedded shell contract now requires `view_revision` on view
+    // frames (production's own fixtures carry it).
     let view_frame = json!({
         "type": "view",
         "sequence": 42,
-        "data": "hello android"
+        "data": "hello android",
+        "view_revision": 1
     });
     let parsed_view = parse_view_frame(&view_frame)
         .map_err(|err| format!("parse_view_frame failed: {err}"))?

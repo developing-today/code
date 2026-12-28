@@ -97,7 +97,9 @@ fn remote_keys_text_resize_and_resume_drop_classification_parity() -> Result<(),
 
     assert!(text_frame("").is_err());
     let ok_text = text_frame("hello roc")?;
-    assert_eq!(ok_text["type"], "input");
+    // Text frames carry type "paste" on current main (text_input.rs); key
+    // frames above keep "input".
+    assert_eq!(ok_text["type"], "paste");
 
     let ok_resize = resize_frame(MAX_GRID_COLUMNS, MAX_GRID_ROWS)?;
     assert_eq!(ok_resize["type"], "resize");

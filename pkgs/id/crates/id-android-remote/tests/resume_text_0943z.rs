@@ -56,8 +56,9 @@ fn text_resize_and_grid_enforce_upper_and_lower_bounds() -> Result<(), String> {
         .map_err(|err| format!("valid text_frame failed: {err}"))?;
     let kind = check_client_frame(&ok_text)
         .map_err(|err| format!("check_client_frame rejected text_frame: {err}"))?;
-    if kind != "input" {
-        return Err(format!("expected input frame, got {kind}"));
+    // Text frames carry kind "paste" on current main (text_input.rs).
+    if kind != "paste" {
+        return Err(format!("expected paste frame, got {kind}"));
     }
 
     let ok_resize = resize_frame(80, 24)

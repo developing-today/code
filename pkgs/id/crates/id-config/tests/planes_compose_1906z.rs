@@ -63,7 +63,8 @@ fn decide_separates_peer_authorization_from_link_carrier_availability() {
     {
       "peer_id": "peer-alpha",
       "class": "fully_trusted",
-      "operations": ["sync_send"]
+      "operations": ["sync.send"],
+      "policy_version": 1
     }
   ]"#;
     let resolved_no_links = ConfigDocument::parse(&doc_with_peers_and_links(no_links))
@@ -93,7 +94,8 @@ fn decide_separates_peer_authorization_from_link_carrier_availability() {
     {
       "peer_id": "peer-alpha",
       "class": "fully_trusted",
-      "operations": ["sync_send"]
+      "operations": ["sync.send"],
+      "policy_version": 1
     }
   ],
   "links": {

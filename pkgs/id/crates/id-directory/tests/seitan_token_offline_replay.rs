@@ -40,9 +40,12 @@ fn debug_formatting_always_redacts_secret_token_material() {
 
 #[test]
 fn parser_rejects_v1_plus_position_duplicate_plus_and_excluded_lookalikes() {
-    // V1 token puts '+' at index 5 instead of index 6.
+    // V1 token puts '+' at index 5 instead of index 6. On current main the
+    // parser scans left to right and a '+' outside PLUS_INDEX is an invalid
+    // alphabet symbol (token.rs); PlusPosition is reserved for the char at
+    // PLUS_INDEX not being '+'.
     let v1_shaped = "abcde+fghjkmnpqrsu";
-    assert_eq!(Token::parse(v1_shaped), Err(TokenError::PlusPosition));
+    assert_eq!(Token::parse(v1_shaped), Err(TokenError::Symbol('+')));
 
     // Missing '+' at index 6 altogether.
     let no_plus = "abcdef2ghjkmnpqrsu";

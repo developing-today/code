@@ -39,6 +39,11 @@ fn fanout_remote_timeout_fallback_and_deadline_clamping() {
 fn config_document_rejects_unknown_duplicate_and_unaskable_remotes() {
     let unknown_peer = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "fanout": {
             "remotes": [{ "peer_id": "ghost", "priority": 0 }]
         }
@@ -52,7 +57,12 @@ fn config_document_rejects_unknown_duplicate_and_unaskable_remotes() {
 
     let send_only_remote = r#"{
         "schema_version": 1,
-        "peers": [{ "peer_id": "sink", "class": "send_only" }],
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
+        "peers": [{ "peer_id": "sink", "class": "send_only", "policy_version": 1 }],
         "fanout": {
             "remotes": [{ "peer_id": "sink", "priority": 0 }]
         }
@@ -65,10 +75,16 @@ fn config_document_rejects_unknown_duplicate_and_unaskable_remotes() {
 
     let duplicate_remote = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "peers": [{
             "peer_id": "hub",
             "class": "fully_trusted",
-            "operations": ["query.out"]
+            "operations": ["query.out"],
+            "policy_version": 1
         }],
         "fanout": {
             "remotes": [
@@ -88,11 +104,17 @@ fn config_document_rejects_unknown_duplicate_and_unaskable_remotes() {
 fn config_document_enforces_relay_grant_timeout_bounds_and_priority_ordering() {
     let ungranted_relay = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "peers": [{
             "peer_id": "edge",
             "class": "fully_trusted",
             "operations": ["query.out"],
-            "relay_granted": false
+            "relay_granted": false,
+            "policy_version": 1
         }],
         "fanout": {
             "remotes": [{ "peer_id": "edge", "priority": 0, "relay": true }]
@@ -107,10 +129,16 @@ fn config_document_enforces_relay_grant_timeout_bounds_and_priority_ordering() {
     let over_timeout = format!(
         r#"{{
             "schema_version": 1,
+            "config_id": "cfg-2000z",
+            "revision": 1,
+            "mode": "single-node",
+            "protocol_versions": ["id/1.0"],
+            "ceilings": {{ "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 }},
             "peers": [{{
                 "peer_id": "edge",
                 "class": "fully_trusted",
-                "operations": ["query.out"]
+                "operations": ["query.out"],
+                "policy_version": 1
             }}],
             "fanout": {{
                 "remotes": [{{
@@ -134,10 +162,15 @@ fn config_document_enforces_relay_grant_timeout_bounds_and_priority_ordering() {
 
     let valid = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "peers": [
-            { "peer_id": "slow", "class": "fully_trusted", "operations": ["query.out"], "timeout_ms": 9000, "scope": "s-slow" },
-            { "peer_id": "fast-a", "class": "fully_trusted", "operations": ["query.out"], "relay_granted": true, "scope": "s-a" },
-            { "peer_id": "fast-b", "class": "accept_signed_from", "operations": ["query.out"], "scope": "s-b" }
+            { "peer_id": "slow", "class": "fully_trusted", "operations": ["query.out"], "timeout_ms": 9000, "scope": "s-slow", "policy_version": 1 },
+            { "peer_id": "fast-a", "class": "fully_trusted", "operations": ["query.out"], "relay_granted": true, "scope": "s-a", "policy_version": 1 },
+            { "peer_id": "fast-b", "class": "accept_signed_from", "operations": ["query.out"], "scope": "s-b", "policy_version": 1 }
         ],
         "fanout": {
             "deadline_ms": 5000,

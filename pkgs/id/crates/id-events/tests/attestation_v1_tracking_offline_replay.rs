@@ -382,7 +382,10 @@ fn tracking_duplicate_position_id_preserves_first_write_deterministically()
     let frontier_after_first = set.frontier();
     let added_conflict = set.ingest(&conflicting_batch.as_evidence());
 
-    assert_eq!(added_first, 0);
+    // ingest returns the number of newly added entries on current main:
+    // the first write of the position counts 1; the conflicting duplicate
+    // id is refused (first write wins) and counts 0.
+    assert_eq!(added_first, 1);
     assert_eq!(added_conflict, 0);
     assert_eq!(set.frontier(), frontier_after_first);
     Ok(())

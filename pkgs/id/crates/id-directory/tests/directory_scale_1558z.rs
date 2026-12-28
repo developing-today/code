@@ -6,7 +6,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use id_directory::directory_auth::{
-    DirectoryAuth, Principal, ReplayGuard, SESSION_TTL_MS, SIGNED_WINDOW_MS,
+    DirectoryAuth, Principal, ReplayGuard, SESSION_TTL_MS, SIGNED_WINDOW_MS, Signed, verify_signed,
 };
 
 #[test]
@@ -63,8 +63,22 @@ fn replay_guard_blocks_duplicate_nonces_and_enforces_boot_and_skew_windows()
     assert_eq!(guard.tracked_key_count(), 2);
     assert_eq!(guard.tracked_nonce_count(), 2);
 
-    // Stale timestamp outside SIGNED_WINDOW_MS must be rejected.
+    // Stale timestamp outside SIGNED_WINDOW_MS must be rejected. On current
+    // main the skew window is enforced by verify_signed (its window_ok check
+    // runs before the guard or the signature are touched); accept() itself
+    // covers the boot window, duplicates and limits.
     let stale_at = now.saturating_sub(SIGNED_WINDOW_MS + 1);
-    assert!(guard.accept("key-a", "nonce-stale", stale_at, now).is_err());
+    let stale = Signed {
+        key: "00".repeat(32),
+        at: stale_at,
+        nonce: "nonce-stale".to_owned(),
+        signature: "00".repeat(64),
+    };
+    let err = verify_signed(&mut guard, &stale, "GET", "/directory", b"", now)
+        .expect_err("stale signed request must be refused");
+    assert!(
+        err.to_string().contains("outside its time window"),
+        "unexpected refusal: {err}"
+    );
     Ok(())
 }

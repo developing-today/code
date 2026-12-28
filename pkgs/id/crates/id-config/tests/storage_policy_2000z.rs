@@ -62,6 +62,11 @@ fn explicit_overrides_preserve_defaults_for_absent_fields() {
 fn config_document_rejects_unadvertised_storage_adapter_and_durability() {
     let bad_adapter = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "storage": {
             "local_store": { "adapter": "sqlite" }
         }
@@ -76,6 +81,11 @@ fn config_document_rejects_unadvertised_storage_adapter_and_durability() {
 
     let bad_durability = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "storage": {
             "event_log": { "adapter": "redb", "durability": "relaxed" }
         }
@@ -92,6 +102,11 @@ fn config_document_rejects_unadvertised_storage_adapter_and_durability() {
 fn config_document_rejects_empty_retention_class_and_unadvertised_object_store() {
     let empty_retention = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "storage": {
             "object_store": { "adapter": "r2", "retention_class": "   " }
         }
@@ -104,6 +119,11 @@ fn config_document_rejects_empty_retention_class_and_unadvertised_object_store()
 
     let unadvertised_obj = r#"{
         "schema_version": 1,
+        "config_id": "cfg-2000z",
+        "revision": 1,
+        "mode": "single-node",
+        "protocol_versions": ["id/1.0"],
+        "ceilings": { "max_hops": 4, "max_bytes": 1048576, "max_time_ms": 5000, "max_fan_out": 4 },
         "storage": {
             "object_store": { "adapter": "r2", "retention_class": "archive" }
         }
