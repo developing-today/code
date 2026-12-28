@@ -13,10 +13,49 @@ function yachtComplete(record) {
   return record.total===scores.reduce(sum,bonus);
 }
 
+// Both Bricks releases report appVersion 0.1.0. Select the record contract
+// from the pinned guest's simulation, never from an upload or a version label.
+// Even a partial campaign record must not fall back to the classic formula.
+const classic = "bricks-classic-v1";
+export const bricksCombo = "bricks-combo-v2";
+const campaignFields = ["level","best_combo","paused","won","grade","hint_debt","mode","forfeited"];
+export function bricksPolicy(record) {
+  return campaignFields.some(field => Object.hasOwn(record, field)) ? bricksCombo : classic;
+}
+
+// Each successive hit in a rally adds five points up to the ninth hit.
+// A wall clear resets the rally. The first championship ends ranked play.
+function comboBonus(hits) {
+  const ramp = Math.min(hits, 9);
+  return 5 * (ramp * (ramp - 1) / 2 + 8 * (hits - ramp));
+}
+const comboMax = 5 * (40 * 10 + comboBonus(40)) + 50 * 15 + 4 * 100;
+
+function bricksTerminal(record) {
+  const { score, lives, bricks_left:left, level, best_combo:best, ticks, won } = record;
+  if (!Number.isInteger(lives) || lives < 0 || !Number.isInteger(left) || left < 0 || left > 40 ||
+      (lives === 0) === (left === 0)) return false;
+  if (bricksPolicy(record) === classic) return lives <= 3 && score === (40 - left) * 10;
+
+  if (record.paused !== false || record.forfeited !== false || record.hint_debt !== 0 ||
+      record.mode !== "normal" || !Number.isInteger(level) || level < 1 || level > 5 ||
+      won !== (left === 0) || won && (level !== 5 || lives > 4) ||
+      record.grade !== (won ? "S" : score >= 100 ? "D" : "F") ||
+      !Number.isSafeInteger(ticks) || ticks <= 0 || ticks > 9999999999) return false;
+
+  // Exact rally order comes from replay. Independently bound its bonus by
+  // one longest rally below and as many such rallies as fit per wall above.
+  const broken = level * 40 - left;
+  if (!Number.isInteger(best) || best < 1 || best > Math.min(40, broken) || broken > ticks * 2) return false;
+  const base = 10 * broken + 25 * level * (level - 1) + (won ? 50 * level + 100 * lives : 0);
+  const maxBonus = hits => Math.floor(hits / best) * comboBonus(best) + comboBonus(hits % best);
+  return score >= base + comboBonus(best) &&
+    score <= base + (level - 1) * maxBonus(40) + maxBonus(40 - left);
+}
+
 const solo = new Map([
   ["bricks", { player:"player", outcome:"finished", max:400,
-    terminal:r=>(r.lives===0 || r.bricks_left===0) && Number.isInteger(r.bricks_left) &&
-      r.score===(40-r.bricks_left)*10 }],
+    terminal:bricksTerminal }],
   ["yacht", { player:"player", outcome:"finished", max:375, terminal:yachtComplete, field:"total" }],
   ["asteroids",      { player:"pilot",  phase:"lost", outcome:"game_over" }],
   ["space-invaders", { player:"player", phase:"lost", outcome:"game_over" }],
@@ -35,7 +74,9 @@ export const hasSuperBoard = id => superBoards.has(id);
 export const superBoardRule = id => superBoards.get(id) ?? null;
 export const maxPoints = id => solo.get(id)?.max ?? superBoards.get(id)?.max ?? 1e9;
 
-export function validPoints(id, score) {
+export function validPoints(id, score, policy) {
+  if (id === "bricks" && policy !== undefined && policy !== classic)
+    return policy === bricksCombo && Number.isSafeInteger(score) && score >= 0 && score <= comboMax && score % 5 === 0;
   if (typeof score !== "number" || !Number.isSafeInteger(score) || score < 0 || score > maxPoints(id)) {
     return false;
   }
@@ -57,7 +98,7 @@ export function soloPoints(id, record) {
   if (!soloFinished(id, record)) return null;
   const r = record.app_result, score = record[solo.get(id).field ?? "score"];
   if (r.result_kind !== "score" || !Array.isArray(r.players) || r.players.length !== 1 ||
-      r.players[0] !== solo.get(id).player || !validPoints(id, score)) return null;
+      r.players[0] !== solo.get(id).player || !validPoints(id, score, id === "bricks" ? bricksPolicy(record) : undefined)) return null;
   if ("run_schema" in record) {
     if (record.run_schema !== "id.run/v1" || record.app_id !== id || record.ranked !== true ||
         record.next_tick_assisted !== false || record.offline !== false || record.adjusted !== false ||
@@ -104,8 +145,14 @@ export function terminalPoints(id, record, settings = {}) {
 export const scoreSimulation = createScoreAdapter(terminalPoints);
 
 export function eligibleRun(session, restored) {
-  return Boolean(session && !restored && session.offline === false && session.nextTickAssisted === false &&
-    session.settingsChanged === false && session.truncated === false);
+  if (!session || restored || session.offline !== false || session.nextTickAssisted !== false ||
+      session.settingsChanged !== false || session.truncated !== false) return false;
+  // Hint debt can already be repaid at the finish. A personal best must
+  // still stay in practice if the input log contains a hint or restart.
+  if (session.header?.appId !== "bricks") return true;
+  const frames = session.frames;
+  return Array.isArray(frames) && frames.every(frame => frame.kind !== "restart" &&
+    (frame.kind !== "input" || ["a","d"].includes(frame.payload?.text)));
 }
 
 // Project each action onto the public wire format. Never forward a record,
@@ -157,7 +204,7 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
   async function matches(receipt,runId,viewer,keys) {
     return !!receipt && receipt.appId===id && receipt.playerId===viewer && typeof viewer==="string" &&
       typeof runId==="string" && /^[a-zA-Z0-9_-]{8,128}$/.test(runId) && runId===receipt.runId &&
-      receipt.metric==="points" && ["replay","live"].includes(receipt.mode) && validPoints(id,receipt.score) &&
+      receipt.metric==="points" && ["replay","live"].includes(receipt.mode) && validPoints(id,receipt.score,receipt.scoringPolicy) &&
       ![receipt.buildSha256,receipt.validatorSha256].some(x=>typeof x!=="string" || !/^[a-f0-9]{64}$/.test(x)) &&
       Number.isSafeInteger(receipt.receivedAt) && receipt.receivedAt>0 && receipt.receivedAt<=8640000000000000 &&
       Number.isSafeInteger(receipt.elapsedMs) && receipt.elapsedMs>=0 &&
@@ -185,7 +232,10 @@ export function createAppServices({ id, hosted = false, params = new URLSearchPa
       }));
     },
     async verifiedStandings(friends=false,filters={}) {
-      const {build,revision,since,until,trust="all",aroundViewer=false,limit,offset=0}=filters;
+      const {build,revision,since,until,trust:requested="all",aroundViewer=false,limit,offset=0}=filters;
+      // Only signed receipts bind builds, revisions and server timestamps.
+      const filtered=Boolean(build || revision || since!==undefined || until!==undefined);
+      const trust=filtered && requested==="all" ? "verified_tier" : requested;
       if (!["all","verified_tier","verified","audited"].includes(trust) ||
           build && !/^[0-9a-f]{64}$/.test(build) || revision && !/^[0-9a-f]{40}$/.test(revision) ||
           [since,until].some(n=>n!==undefined && (!Number.isSafeInteger(n) || n<0 || n>8640000000000000)) ||
@@ -357,8 +407,9 @@ const byPoints = (a,b) => b.score-a.score || byTime(a,b);
 
 // A bounded union preserves personal records as recent games roll off.
 // Persist only display data. No account IDs, inputs, snapshots or run IDs.
-export function scoreHistory(rows, id, player, top = false) {
-  const mine = rows.filter(r => r.id===id && r.player===player && (!top || !r.practice));
+export function scoreHistory(rows, id, player, top = false, policy) {
+  const mine = rows.filter(r => r.id===id && r.player===player && (!top || !r.practice) &&
+    (id!=="bricks" || (r.scoringPolicy ?? classic)===(policy ?? classic)));
   return mine.sort(top ? byPoints : byTime).slice(0,top ? 5 : 10);
 }
 
@@ -367,21 +418,22 @@ export function mergeHistory(...sources) {
   for (const rows of sources) {
     if (!Array.isArray(rows)) continue;
     for (const row of rows) {
-      if (!row || !solo.has(row.id) || !validPoints(row.id,row.score) ||
+      if (!row || !solo.has(row.id) || !validPoints(row.id,row.score,row.scoringPolicy) ||
           !Number.isInteger(row.player) || row.player<0 || row.player>3 ||
           !Number.isSafeInteger(row.at) || row.at<=0 || row.at>8640000000000000 ||
           typeof row.practice!=="boolean") continue;
       const {id,player,score,at,practice}=row;
-      const key=id+"/"+player;
+      const version=id==="bricks" && row.scoringPolicy===bricksCombo ? {scoringPolicy:bricksCombo} : {};
+      const key=id+"/"+player+"/"+(version.scoringPolicy ?? "");
       if (!groups.has(key)) groups.set(key,new Map());
-      groups.get(key).set(at+"/"+score+"/"+practice,{id,player,score,at,practice});
+      groups.get(key).set(at+"/"+score+"/"+practice,{id,player,score,at,practice,...version});
     }
   }
   const kept=[];
   for (const group of groups.values()) {
     const rows=[...group.values()];
-    const {id,player}=rows[0];
-    kept.push(...new Set([...scoreHistory(rows,id,player),...scoreHistory(rows,id,player,true)]));
+    const {id,player,scoringPolicy}=rows[0];
+    kept.push(...new Set([...scoreHistory(rows,id,player,false,scoringPolicy),...scoreHistory(rows,id,player,true,scoringPolicy)]));
   }
   return kept;
 }

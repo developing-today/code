@@ -3,7 +3,7 @@
 import { canonicalRunJson, sha256HexSync, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { WebWasmApp, parseTickIntervals } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 export { terminalPoints } from "../player/club/app-services.mjs";
-import { hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
+import { bricksCombo, bricksPolicy, hasSoloBoard, scoreSimulation } from "../player/club/app-services.mjs";
 import { publicScoreRun } from "../player/club/score-proof.mjs";
 
 const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -255,9 +255,16 @@ export async function verifyScore(bundle, env, context = null) {
   // immutable header (including the replication permission) in evidence below.
   const { privateArchive, publicGraph } = header.consent;
   const input = { header: { ...header, consent: { privateArchive, publicGraph } }, frames, format: header.format };
+  let scoringPolicy;
   const replay = await verifyRunTranscript(input, {
     expectedBuildSha256: release.buildSha256, requireEffects: true, parseTickIntervals,
-    createGuest: seed => WebWasmApp.fromModule(release.module, seed, { buildSha256: release.buildSha256 }),
+    createGuest: async seed => {
+      const guest = await WebWasmApp.fromModule(release.module, seed, { buildSha256: release.buildSha256 });
+      // Pin the contract before the first input. Never let a terminal
+      // record downgrade the selected build from campaign to classic.
+      if (id === "bricks") scoringPolicy = bricksPolicy(guest.records());
+      return guest;
+    },
     // Steps only, never wall-clock time, so a score never depends on host load.
     maxSteps: 4096, yieldAsync: false,
   });
@@ -265,9 +272,12 @@ export async function verifyScore(bundle, env, context = null) {
   if (!replay.verified || !replay.ended || replay.status !== "verified") return reject(replay.status);
   if (!permitted(env, historical)) return reject("ineligible_practice");
   const score = scoreSimulation(header, replay);
-  if (score === null) return reject("ineligible_practice", 200, {
-    replayed: true, validatorId, revision: release.revision, ...effectProvenance,
-  });
+  if (score === null || id === "bricks" && scoringPolicy !== bricksPolicy(replay.records) ||
+      scoringPolicy === bricksCombo && replay.ticks !== replay.records.ticks) {
+    return reject("ineligible_practice", 200, {
+      replayed: true, validatorId, revision: release.revision, ...effectProvenance,
+    });
+  }
   if (!context || !env.RUN_ISSUER || !env.signRunReceipt) return reject("issuer_unavailable", 200, {
     replayed: true, validatorId, revision: release.revision, ...effectProvenance,
   });
@@ -285,6 +295,7 @@ export async function verifyScore(bundle, env, context = null) {
     ...(historical && { validatorRelease: historical }),
     settings: header.settings, settingsHash: header.settingsHash,
     gameMode: id === "pacifism" ? replay.records.mode : "solo",
+    ...(scoringPolicy ? { scoringPolicy } : {}),
     elapsedMs: frames.at(-1).nowMs - header.startedAt, score, metric: "points",
     seed: header.seed, initialStateHash: frames[0].stateHash, finalStateHash: replay.finalStateHash,
     evidenceSha256: hash(evidence), replayUrl: "/try/runs/" + header.runId + "?format=html",

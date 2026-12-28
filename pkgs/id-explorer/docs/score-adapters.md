@@ -34,6 +34,17 @@ Bound a host verifier by `maxSteps` only. Do not pass `maxCpuMs`: workerd freeze
 
 Zero is a valid score. Null means no eligible score. A host must also check legal inputs and settings, allowed version, canonical terminal state and disclosure policy. Import the same rule in both the comparison worker and the publisher.
 
+### Bricks scoring
+
+Both releases report `0.1.0`. The verifier selects the scoring contract from the initial record of the exact host-pinned guest, checks the terminal record against the same contract and signs `scoringPolicy` alongside the build and validator digests.
+
+- `bricks-classic-v1` awards ten points per brick on one wall. A win clears all 40 bricks. A loss exhausts the lives.
+- `bricks-combo-v2` adds five points per consecutive hit up to a 50-point hit, then pays 50 times the level on a clear. The first championship pays another 100 per surviving life. Only a natural loss or that championship in normal mode qualifies. The recorded controls exclude hints even after repayment, forfeits and restarts.
+
+Verified standings default to the installed Bricks build. Use an explicit build digest or source revision to inspect a previous release. The two rulesets, pre-policy receipts and distinct settings have separate ranks. Unversioned self-reports retain the classic limit.
+
+Set `ID_BRICKS_WASM` to the current release and `ID_EARLIER_BRICKS_WASM` to the classic release for the paired replay oracle. To exercise a classic-only stage in either the release or Chromium test, set `ID_BRICKS_CLASSIC=1` and point the current artifact paths at that stage. The same seed and 89 ticks yield 50 classic points and 65 combo points.
+
 ### Register a public game
 
 1. Stage the guest with `bash build-starter.sh` and check its digest against the staged `built/try/player/catalog.json`. Register the static module in `src/realms-release.ts`. Never dynamically execute submitted JavaScript or use graph uploads as official validators.
