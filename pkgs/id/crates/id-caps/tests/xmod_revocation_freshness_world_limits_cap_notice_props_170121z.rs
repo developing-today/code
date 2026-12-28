@@ -112,7 +112,7 @@ proptest! {
         prop_assert_eq!(bounded.label(), "max-age");
         let unc_dec = decide("ns-bounded", &bounded, &unconfirmed, now);
         prop_assert_eq!(
-            unc_dec,
+            unc_dec.clone(),
             FreshnessDecision::Refuse(FreshnessRefusal::NeverConfirmed)
         );
         if let Some(refusal) = unc_dec.refusal() {
