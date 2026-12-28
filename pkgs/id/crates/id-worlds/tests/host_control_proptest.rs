@@ -119,6 +119,8 @@ proptest! {
             );
             let decoded: ControlRequest = serde_json::from_value(val.clone())
                 .map_err(|err| TestCaseError::fail(format!("deserialize failed: {err}")))?;
+            // Computed before `req` is moved into the equality assert below.
+            let is_unit_variant = matches!(req, ControlRequest::List | ControlRequest::ReplicaList);
             prop_assert_eq!(decoded, req);
 
             // Injecting an unknown field must fail due to #[serde(deny_unknown_fields)]
@@ -126,7 +128,6 @@ proptest! {
             // serde's internally-tagged representation cannot deny unknown
             // fields on a unit variant, so there is nothing to assert there
             // (verified per-variant against the current production enum).
-            let is_unit_variant = matches!(req, ControlRequest::List | ControlRequest::ReplicaList);
             if !is_unit_variant {
                 if let Some(map) = val.as_object_mut() {
                     map.insert("unexpected_extra_field".to_owned(), serde_json::json!(true));
