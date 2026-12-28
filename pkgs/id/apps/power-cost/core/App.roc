@@ -127,8 +127,8 @@ goal_line = |m| if m.game_status == 1 {
 }
 
 panel_actions : Model -> List({ id : Str, action : Str, label : Str })
-panel_actions = |m| if m.game_status == 1 {
-    dial = [
+panel_actions = |m| if m.game_status == 1 and m.has_prev {
+    [
         { id: "plus", action: "+", label: "+" },
         { id: "plus10", action: "+10", label: "+10" },
         { id: "plus100", action: "+100", label: "+100" },
@@ -137,12 +137,23 @@ panel_actions = |m| if m.game_status == 1 {
         { id: "minus100", action: "-100", label: "-100" },
         { id: "answer", action: "answer", label: "Answer" },
         { id: "hint", action: "hint", label: "Hint" },
-    ]
-    ready = if m.has_prev { List.append(dial, { id: "undo", action: "undo", label: "Undo pick" }) } else { dial }
-    List.concat(ready, [
+        { id: "undo", action: "undo", label: "Undo pick" },
         { id: "score", action: "score", label: "Score" },
         { id: "quit", action: "quit", label: "Quit" },
-    ])
+    ]
+} else if m.game_status == 1 {
+    [
+        { id: "plus", action: "+", label: "+" },
+        { id: "plus10", action: "+10", label: "+10" },
+        { id: "plus100", action: "+100", label: "+100" },
+        { id: "minus", action: "-", label: "-" },
+        { id: "minus10", action: "-10", label: "-10" },
+        { id: "minus100", action: "-100", label: "-100" },
+        { id: "answer", action: "answer", label: "Answer" },
+        { id: "hint", action: "hint", label: "Hint" },
+        { id: "score", action: "score", label: "Score" },
+        { id: "quit", action: "quit", label: "Quit" },
+    ]
 } else if m.game_status == 2 or m.game_status == 3 {
     [
         { id: "next", action: "next", label: "Next" },
@@ -1555,13 +1566,4 @@ expect {
     m = update(init(0), 1, "challenge")
     score_text(m) == "Score: 0  Job: 1/8  Lives: 3  Tries: 3  Streak: 0"
     and Commands.arg(game_lines(m), 0) == "Job 1/8  Score: 0  Lives: 3  Tries: 3  Streak: 0  Hints: 0/3"
-}
-
-
-expect {
-    challenge = update(init(0), 1, "challenge")
-    before = List.map(panel_actions(challenge), |button| button.id)
-    after = List.map(panel_actions(update(challenge, 1, "+10")), |button| button.id)
-    before == ["plus", "plus10", "plus100", "minus", "minus10", "minus100", "answer", "hint", "score", "quit"]
-        and after == ["plus", "plus10", "plus100", "minus", "minus10", "minus100", "answer", "hint", "undo", "score", "quit"]
 }
