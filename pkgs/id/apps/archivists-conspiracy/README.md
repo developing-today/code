@@ -73,15 +73,16 @@ Single-line JSON object containing:
 
 ## Verification
 
-```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
-roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
-roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
-roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
-bash pkgs/id/apps/archivists-conspiracy/program/build.sh
-bash pkgs/id/apps/archivists-conspiracy/web/build.sh
-bash pkgs/id/apps/archivists-conspiracy/stdio/build.sh
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/archivists-conspiracy/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/archivists-conspiracy/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/archivists-conspiracy/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
 ```
 

@@ -39,6 +39,12 @@ export function commandPad(id) {
       keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
       hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Paste ROM hex below to load a program.",
     };
+    case "bubble-keep": return {
+      // Explicit tokens for the guest's legend, never arbitrary painted text.
+      keys:[["left","Left"],["right","Right"],["jump","Jump"],["bubble","Bubble"],
+        ["down","Fast fall"],["p","Pause / resume"],["help","Help"],["next","Next stage"],reset],
+      hint:"Move, jump and blow bubbles. Keyboard: A/D or arrows, Space to jump, F to bubble. Controller: A to jump, B or X to bubble.",
+    };
     case "basalt-borough": return boroughPad;
     case "cells": return {
       keys:[["step","Step"],["clear","Clear"],reset],
@@ -175,6 +181,7 @@ const gamepadButtonOverrides = {
     [0,"1"],[1,"2"],[2,"3"],[3,"c"],[4,"step"],[5,"frame"],[6,"sample"],[9,"reset"],
     [12,"4"],[13,"5"],[14,"6"],[15,"d"],
   ],
+  "bubble-keep": [[0,"jump"],[1,"bubble"],[2,"bubble"],[3,"help"],[9,"p"]],
   "cloud-cobbler": [[3,"w"]],
   "orbit": [[3,"n"]],
   "sokoban": [[4,"undo"],[9,"restart"]],
@@ -300,6 +307,13 @@ export function commands(id, token, records) {
     if (key === "wait" || key === "w") return ["wait"];
     if (key === "reset" || key === "r") return ["reset"];
     return [];
+  }
+  if (id === "bubble-keep") {
+    // Keyboard and controller arrows go through the same guest actions.
+    const direction = new Map([
+      ["arrowleft","left"],["arrowright","right"],["arrowup","jump"],["arrowdown","down"],
+    ]).get(key);
+    return [direction ?? token];
   }
   if (id === "cells") {
     if (["step"," ","enter","s"].includes(key)) return ["step"];

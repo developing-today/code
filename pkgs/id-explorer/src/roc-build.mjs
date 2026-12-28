@@ -1,6 +1,7 @@
 // Internal #32439 boundary. This module has no compiler, process launcher,
 // network fallback or public route. Only the trusted host supplies service.
 // A signed isolated build can enter #32438. It cannot grant guest effects.
+import { privileges } from "../player/isolation/scopes.mjs";
 import { descriptor, digest, MAX_PACK, pack, unpack } from "../graph/pack.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
 
@@ -225,6 +226,10 @@ async function prepareRocBuildInternal(source, service, generalized) {
     ? profile.platformImportPath
     : computeRelativePlatformPath(entry, profile.platformPath);
   const budget = limits(service.budget);
+  // Snapshot the trusted publisher declaration before any asynchronous
+  // lookup. A change requires a fresh builder signature and cache key.
+  const priv = service.priv === undefined ? undefined : privileges(service.priv);
+  requireBuild(!priv || JSON.stringify(priv).length <= 32768, "privileges");
   const pending = new Set(hasHost ? [source, platform, host] : [source, platform]);
   const objects = new Map(), blobs = new Map(), paths = new Set(), libraries = new Set();
   const inputs = [];
@@ -289,6 +294,7 @@ async function prepareRocBuildInternal(source, service, generalized) {
     ? {
       schema: "id.roc.recipe/v1", app, publisher, scope, source, inputs, platform, host, abi: profile.abi, compiler,
       ...(sourceRoot === app ? {} : { sourceRoot }),
+      ...(priv ? { priv } : {}),
       options,
       isolation: { isolate, builder, network: false, hostAccess: false, budget },
     }
@@ -298,6 +304,7 @@ async function prepareRocBuildInternal(source, service, generalized) {
       ...(profile.outputFormat !== "wasm" ? { outputFormat: profile.outputFormat } : {}),
       compiler,
       ...(service.entryPath !== undefined ? { entryPath: entry } : (sourceRoot === app ? {} : { sourceRoot })),
+      ...(priv ? { priv } : {}),
       options,
       isolation: { isolate, builder, network: false, hostAccess: false, budget },
     };
@@ -483,19 +490,43 @@ async function readArchive(plan, object) {
   const proof = JSON.parse(decode.decode(blobs.get(record.hash)));
   const verified = await verify(plan, { record: proof.record, signature: proof.signature, bytes: blobs.get(output.hash) });
   requireBuild(objects.has(verified.evidence.id) && objects.has(verified.wasm.id), "build-archive");
-  return verified;
+  const file = objects.get(plan.recipe.source);
+  return { ...verified, entry: { id: plan.recipe.source, file, bytes: blobs.get(file.hash) } };
 }
 
 // The bucket must be private. Every hit repeats the entire authorization
 // walk and verifies the immutable graph pack and builder signature. Missing
 // proof never falls through to the host's compiler or a catalog build script.
 export async function admitRocBuild(source, service, proof) {
+  return (await verifiedBuild(source, service, proof)).packet;
+}
+
+// Builder side only. A cache-only opening never compiles or accepts
+// caller-supplied results. Project only the same verified pack's entry,
+// result and signed evidence. Other input files stay in private storage.
+export async function reopenRocBuild(source, service) {
+  return verifiedBuild(source, service);
+}
+
+// Builder-only probe. A missing object is a value, never an error string.
+// Return no file or signing material on a miss. On a hit use the identical
+// verification, status check and fresh admission as an ordinary reopening.
+export async function lookupRocBuild(source, service) {
+  const { packet, miss } = await verifiedBuild(source, service, undefined, true);
+  return miss ? { miss } : { packet };
+}
+
+async function verifiedBuild(source, service, proof, probe = false) {
   const plan = await prepareRocBuild(source, service);
   const key = "private-roc-builds/v1/" + plan.key;
   const { archive } = service;
   const candidate = proof === undefined ? null : await verify(plan, proof);
   let stored = await archive.get(key);
-  if (!stored) {
+  if (stored == null) {
+    if (probe) {
+      requireBuild(Date.now() < plan.expires, "dependency-denied");
+      return { miss: { key: plan.key, expires: plan.expires } };
+    }
     requireBuild(candidate, "isolated-build-required");
     const objects = new Map(plan.objects), blobs = new Map(plan.blobs);
     for (const { id, file, bytes } of [candidate.wasm, candidate.evidence]) {
@@ -506,7 +537,7 @@ export async function admitRocBuild(source, service, proof) {
     await archive.put(key, pack({ objects, blobs }, true), { onlyIf: { etagDoesNotMatch: "*" } });
     stored = await archive.get(key);
   }
-  const { evidence, wasm, buildSha256 } = await readArchive(plan, stored);
+  const { evidence, wasm, entry, buildSha256 } = await readArchive(plan, stored);
   requireBuild(!candidate || candidate.wasm.id === wasm.id, "non-reproducible-build");
   const { app, publisher, scope, compiler, inputs, abi: recipeAbi } = plan.recipe;
   requireBuild(await service.status({ app, publisher, scope, build: evidence.id, result: wasm.id }) === "active",
@@ -517,8 +548,9 @@ export async function admitRocBuild(source, service, proof) {
   const record = JSON.stringify({
     schema: "id.roc.admission/v1", app, publisher, expires, abi: recipeAbi, route: "service-roc", buildSha256,
     source: inputs.find(item => item.id === source).sha256, compiler, build: evidence.id.split(".").at(-1),
-    libraries, priv: { askedFor: [], canAskFor: [], noAdditional: true },
+    libraries, priv: plan.recipe.priv ?? { askedFor: [], canAskFor: [], noAdditional: true },
   });
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", service.admissionKey, utf8.encode(record)));
-  return { bytes: wasm.bytes, record, signature, build: evidence.id, artifact: wasm.id };
+  const packet = { bytes: wasm.bytes, record, signature, build: evidence.id, artifact: wasm.id };
+  return { packet, wasm, evidence, entry };
 }

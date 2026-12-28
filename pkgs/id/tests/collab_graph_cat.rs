@@ -2,7 +2,7 @@
 //! on-disk format. No web server, remote fallback or ambient data store.
 use std::process::Command;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ed25519_dalek::SigningKey;
 use id::graph::{GraphStore, document::LOG_FILE};
 use id_core::portable_graph::cid;
@@ -73,8 +73,12 @@ fn cat_reads_verified_editor_revision() -> Result<()> {
     let root = std::path::PathBuf::from(std::env::var("ID_GRAPH_COLLECTION")?);
     let receipt: serde_json::Value =
         serde_json::from_slice(&std::fs::read(std::env::var("ID_GRAPH_EDITOR_READ")?)?)?;
-    let id = receipt["initial"]["doc"].as_str().unwrap();
-    let head = receipt["checkpoint"]["head"].as_str().unwrap();
+    let id = receipt["initial"]["doc"]
+        .as_str()
+        .context("receipt missing initial.doc string")?;
+    let head = receipt["checkpoint"]["head"]
+        .as_str()
+        .context("receipt missing checkpoint.head string")?;
     let key = *p2panda_core::SigningKey::from_bytes(&[10; 32])
         .verifying_key()
         .as_bytes();

@@ -1,7 +1,7 @@
 // Private, host-owned controls for an admitted text-command release.
 // The named connection rechecks the signed build at every action. The
 // guest supplies text and a snapshot, never HTML, handlers or a transport.
-export function appendReleasePlayer(parent, release, { observe }, current, signal) {
+export function appendReleasePlayer(parent, release, { observe, trackFrames }, current, signal) {
   const doc = parent.ownerDocument;
   const region = doc.createElement("section");
   region.setAttribute("aria-label", "Isolated app");
@@ -66,7 +66,12 @@ export function appendReleasePlayer(parent, release, { observe }, current, signa
     busy = start.disabled = true;
     enable(false);
     state.textContent = "Running…";
-    let result, firstInteractive;
+    let result, firstInteractive, finishFrames;
+    // Exclude the start and restart prompts. Only measure already
+    // admitted commands. Never give the observer access to their text.
+    if (op) {
+      try { finishFrames = trackFrames?.(); } catch { /* optional measurement */ }
+    }
     try {
       result = await release.run({ actions });
       if (signal.aborted || !region.isConnected || !current()) return;
@@ -87,6 +92,7 @@ export function appendReleasePlayer(parent, release, { observe }, current, signa
     } catch {
       if (!signal.aborted && current()) state.textContent = "Run unavailable";
     } finally {
+      try { finishFrames?.(); } catch { /* optional measurement */ }
       busy = false;
       if (!signal.aborted && current()) {
         start.disabled = false;

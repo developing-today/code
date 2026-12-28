@@ -73,3 +73,10 @@ views and record documents against the same modules in the browser runtime
 on Node, and tests drafts, stale callbacks and queued clipboard isolation.
 Neither test certifies physical displays, assistive technology, IME or
 other desktop operating systems. See [#22795](https://github.com/developing-today/code/issues/22795).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `roc-semantic-desk` desktop host example (`pkgs/id/examples/roc-semantic-desk`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

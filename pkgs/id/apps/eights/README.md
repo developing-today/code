@@ -97,14 +97,15 @@ Declared in `app.toml`:
 - **Web Interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/eights"`, `wasm_bundle = "web/eights-web.wasm"`
 - **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `game/Game.roc:865` and 103 inline `expect` tests in `game/Game.roc`)
 
-Build and check from `pkgs/id/apps/eights/`:
+Build and check from the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/eights/game/main.roc  # 103 inline expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/eights && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/eights && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/eights && bash stdio/build.sh'
 ```
+
 ## Host ABI & Platform Contracts
 
 - **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).

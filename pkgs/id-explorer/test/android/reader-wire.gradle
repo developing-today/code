@@ -1,0 +1,13 @@
+// Only loaded by the Fleet reader interoperability test. Resolve the
+// actual test dependency using Gradle instead of guessing its cache path.
+gradle.projectsEvaluated {
+    def app = rootProject.project(':launchpad')
+    app.tasks.register('readerWireJson') {
+        def tests = app.tasks.named('testDebugUnitTest')
+        dependsOn(tests)
+        doLast {
+            def json = tests.get().classpath.filter { it.name == 'json-20240303.jar' }.singleFile
+            new File(System.getenv('ID_READER_JSON_PATH')).text = json.absolutePath
+        }
+    }
+}

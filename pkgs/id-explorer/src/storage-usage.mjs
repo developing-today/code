@@ -73,6 +73,11 @@ export class StorageUsage {
       namespace TEXT NOT NULL, account TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>=0),
       PRIMARY KEY(namespace,account))`);
     this.#sql("CREATE INDEX IF NOT EXISTS storage_owner ON storage_gauges(account)");
+    this.#sql(`CREATE TABLE IF NOT EXISTS storage_uploads (
+      id TEXT PRIMARY KEY, namespace TEXT NOT NULL, object TEXT NOT NULL, account TEXT NOT NULL,
+      bytes INTEGER NOT NULL, expires INTEGER NOT NULL, UNIQUE(namespace,object))`);
+    this.#sql("CREATE INDEX IF NOT EXISTS storage_upload_owner ON storage_uploads(account)");
+    this.#sql("CREATE INDEX IF NOT EXISTS storage_upload_expiry ON storage_uploads(expires)");
     this.#sql(`CREATE TABLE IF NOT EXISTS storage_events (
       id TEXT PRIMARY KEY, namespace TEXT NOT NULL, account TEXT NOT NULL, at INTEGER NOT NULL,
       kind TEXT NOT NULL, bytes INTEGER NOT NULL, pending INTEGER NOT NULL)`);
@@ -93,8 +98,10 @@ export class StorageUsage {
   #usage(column, value, at, reserved = false, account) {
     const where = account === undefined ? column + "=?" : column + "=? AND account=?";
     const args = account === undefined ? [value] : [value, account];
-    const { stored } = this.#sql(`SELECT coalesce(sum(bytes),0) AS stored FROM storage_gauges
+    let { stored } = this.#sql(`SELECT coalesce(sum(bytes),0) AS stored FROM storage_gauges
       WHERE ${where}`, ...args)[0];
+    if (reserved) stored += this.#sql(`SELECT coalesce(sum(bytes),0) AS reserved FROM storage_uploads
+      WHERE ${where}`, ...args)[0].reserved;
     const { egress, replicas, pins } = this.#sql(`SELECT coalesce(sum(bytes),0) AS egress,
       count(*) FILTER(WHERE kind='replica') AS replicas, count(*) FILTER(WHERE kind='pin') AS pins
       FROM storage_events WHERE ${where} AND at>? AND pending<=?`, ...args, at - this.#window, +reserved)[0];
@@ -121,20 +128,32 @@ export class StorageUsage {
       SELECT id FROM storage_events WHERE at<=? ORDER BY at LIMIT 256)`, this.#clock() - day);
   }
 
-  #record(raw, admit, pending) {
+  #record(raw, admit, pending, upload) {
     const { id, namespace, kind, object, bytes } = event(raw);
     const fingerprint = stamp([namespace, kind, object, bytes, pending]);
     return this.#storage.transactionSync(() => {
       const at = this.#clock(), owner = this.#publisher(namespace);
       check(principal(owner), "storage-publisher");
+      // Remove the reservation inside the same transaction that admits
+      // the verified descriptor. Failed admission rolls this back.
+      if (upload === "finish") {
+        const held = this.#sql("SELECT * FROM storage_uploads WHERE id=?", id)[0];
+        check(held && held.namespace === namespace && held.object === object && held.account === owner &&
+          held.bytes === bytes && held.expires > at, "storage-upload");
+        this.#sql("DELETE FROM storage_uploads WHERE id=?", id);
+      }
       const existing = this.#sql("SELECT fingerprint FROM storage_receipts WHERE id=?", id)[0];
       if (existing) {
         // Replaying a receipt never grants a second transfer budget.
-        check(!pending && existing.fingerprint === fingerprint, "storage-replay");
+        check(!pending && !upload && existing.fingerprint === fingerprint, "storage-replay");
         return Object.freeze({ id, namespace, account: owner, kind, at, delta: counters(), duplicate: true });
       }
       const item = ["store", "drop"].includes(kind) && this.#sql(
         "SELECT account,bytes FROM storage_items WHERE namespace=? AND object=?", namespace, object)[0];
+      if (upload) check(!item && kind === "store", "storage-upload");
+      if (kind === "store" && !upload)
+        check(!this.#sql("SELECT 1 FROM storage_uploads WHERE namespace=? AND object=?", namespace, object).length,
+          "storage-upload");
       if (kind === "store" && item) check(item.bytes === bytes, "storage-size");
       const account = kind === "drop" && item ? item.account : owner;
       const stored = kind === "store" && !item ? bytes : kind === "drop" && item?.bytes ? -item.bytes : 0;
@@ -147,11 +166,18 @@ export class StorageUsage {
       if (pending || !["drop", "egress"].includes(kind)) {
         const request = Object.freeze({
           id, namespace, account, kind, bytes, at, delta, namespaceUsage, accountUsage,
+          ...(upload === "finish" && { completing: true }),
         });
         admissions.set(request, { usage: this, storage: this.#storage });
         try { check(typeof admit === "function" && admit(request) === true, "storage-denied"); }
         finally { admissions.delete(request); }
         check(this.#publisher(namespace) === owner, "storage-publisher");
+      }
+      if (upload === "start") {
+        const expires = at + 900_000;
+        check(natural(expires));
+        this.#sql("INSERT INTO storage_uploads VALUES(?,?,?,?,?,?)", id, namespace, object, account, bytes, expires);
+        return expires;
       }
       this.#sql("INSERT INTO storage_receipts(id,fingerprint) VALUES(?,?)", id, fingerprint);
       if (kind === "store" && !item)
@@ -178,6 +204,18 @@ export class StorageUsage {
     const result = this.#record(input, admit, false);
     if (!result.duplicate && meter) publish(meter, { storage: result.delta });
     return result;
+  }
+
+  // The trusted host verifies persisted content before atomically
+  // committing the descriptor. Reserve before requesting any bytes.
+  beginUpload({ id, namespace, object, bytes }, admit) {
+    const event = { id, namespace, object, bytes, kind: "store" };
+    const expires = this.#record(event, admit, false, "start");
+    return Object.freeze({ expires, finish: (commit, meter) => {
+      const result = this.#record(event, commit, false, "finish");
+      publish(meter, { storage: result.delta });
+      return result.id;
+    } });
   }
 
   // For direct graph puts the host has verified both descriptor and

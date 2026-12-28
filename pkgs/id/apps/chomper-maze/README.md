@@ -92,7 +92,7 @@ valid compact JSON containing:
 
 ### `wants`
 
-`Game.program.wants` (`game/Game.roc:1042`) unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` — zero runtime capability subscriptions or requests. Note the code-level discrepancy that `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` alongside static `graph_records` output in `records`.
+`Game.program.wants` (`game/Game.roc:1042`) unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` under the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) — zero runtime capability subscriptions or requests. Note the code-level discrepancy that `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` alongside static `graph_records` output in `records`.
 
 ### `snapshot` / `restore`
 
@@ -177,3 +177,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app chomper-maze
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:1042` emits an empty
+  [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) envelope
+  (`{"v":1,"subscribe":[],"requests":[]}`); `app.toml` currently declares
+  `purity = "pure"` with `permissions = ["graph", "graph.read"]`.

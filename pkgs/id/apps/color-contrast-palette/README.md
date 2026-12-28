@@ -157,3 +157,10 @@ win only at round 9 with the goal met net of debt.
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
 - **Runtime `wants` (`core/App.roc:56-57`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

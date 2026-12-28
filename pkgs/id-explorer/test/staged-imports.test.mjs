@@ -44,7 +44,11 @@ function missing({ dir, generated }) {
 
 test("oracle: every static import of the player, store, Super and platforms is staged by build-starter.sh", () => {
   const staged = stage();
-  try { assert.deepEqual(missing(staged), []); }
+  try {
+    assert.deepEqual(missing(staged), []);
+    for (const entry of ["sandbox", "worker"])
+      assert.ok(staged.generated.has("player/isolation/" + entry + ".mjs"), "missing isolation bundle " + entry);
+  }
   finally { rmSync(staged.dir, { recursive: true, force: true }); }
 });
 

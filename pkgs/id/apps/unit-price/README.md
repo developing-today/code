@@ -97,3 +97,10 @@ bash program/build.sh         # builds program/unit-price.wasm
 bash web/build.sh             # builds web/unit-price-web.wasm
 bash stdio/build.sh           # builds stdio/unit-price-stdio
 ```
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

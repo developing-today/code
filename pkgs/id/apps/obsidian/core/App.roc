@@ -544,7 +544,7 @@ challenge_command = |model, text| {
         } else {
             started = {
                 ..model,
-                seed: model.seed + 1,
+                seed: (model.seed + 1) % 1000003,
                 challenge: {
                     phase: "playing",
                     round: 1,
@@ -555,7 +555,7 @@ challenge_command = |model, text| {
                     cleared: 0,
                     hint_used: Bool.False,
                     hint_penalty: 0,
-                    variant: model.seed,
+                    variant: model.seed % 4,
                     message: "CHALLENGE START: 3 lives, streaks pay bonus points. Good hunting!",
                 },
             }
@@ -1122,10 +1122,12 @@ snapshot = |model| {
     # fields) restore as idle.
     ch = model.challenge
     hint_flag = if ch.hint_used { 1 } else { 0 }
+    # Feedback is transient and is never trusted on restore.
+    # Preserve the legacy field while writing its canonical empty value.
     challenge_json = if ch.phase == "idle" {
         ""
     } else {
-        ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_variant\":${U64.to_str(ch.variant)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_message\":${Line.json_quote(ch.message)}"
+        ",\"ch_phase\":${Line.json_quote(ch.phase)},\"ch_round\":${U64.to_str(ch.round)},\"ch_score\":${U64.to_str(ch.score)},\"ch_lives\":${U64.to_str(ch.lives)},\"ch_streak\":${U64.to_str(ch.streak)},\"ch_best\":${U64.to_str(ch.best_streak)},\"ch_cleared\":${U64.to_str(ch.cleared)},\"ch_hint\":${U64.to_str(hint_flag)},\"ch_penalty\":${U64.to_str(ch.hint_penalty)},\"ch_variant\":${U64.to_str(ch.variant)},\"ch_seed\":${U64.to_str(model.seed)},\"ch_message\":${Line.json_quote("")}"
     }
     "{\"v\":\"OBS1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"active\":${Line.json_quote(model.active_note)},\"notes\":[${notes_j}]${challenge_json}}"
 }
@@ -1809,3 +1811,11 @@ expect Str.contains(practice_reply("graphquiz 3 36"), "correct!")
 expect Str.contains(practice_reply("graphquiz 4 72"), "correct!")
 expect Str.contains(practice_reply("graphquiz 5 42"), "correct!")
 expect Str.contains(practice_reply("graphquiz 6 90"), "correct!")
+
+expect {
+    started = stdio_update(stdio_init(1766560007919), "challenge")
+    answered = stdio_update(started, "4")
+    saved = snapshot(answered)
+    answered.challenge.message != "" and snapshot(restore(saved)) == saved
+    and restore(saved).challenge.variant == started.challenge.variant
+}

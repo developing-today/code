@@ -159,7 +159,7 @@ mercy/hint-cap/preview rules above).
 - **App**: `id = "arc-sling"`, `name = "Arc Sling"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "physics", "puzzle", "replay-overlay"]`
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/arc-sling"`, `wasm_bundle = "web/arc-sling-web.wasm"`
-- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:2045` returns `wants = |_m| "{}"`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`)
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:2044-2045` returns `wants = |_m| "{}"`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`)
 
 ## Verification
 
@@ -187,11 +187,11 @@ All 56 authored `expect` tests pass (covering aiming bounds with at-bound feedba
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio
+  (`Game.stdio_program`, `game/Game.roc:135`) targeting the native `x64musl` 3-callback stdio
   platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:2044-2045` returns `"{}"` (no live
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
-  in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+  in `app.toml` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and the
+  [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol).

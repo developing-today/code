@@ -34,12 +34,14 @@ One command language on every surface: the declared `Buttons:` row, the host tex
 
 ## Build & Test
 
-```bash
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-python3 core/eval_py.py --self-test
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sheets/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/sheets/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sheets/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sheets/stdio/build.sh
+python3 pkgs/id/apps/sheets/core/eval_py.py --self-test
 ```
 
 Remove one literal or formula with `UNSET A1` or `{"cmd":"UNSET","cell":"A1"}` (a missing cell answers `UNSET_OK A1 (already empty)`). Dependent formulas recalculate using the normal sparse-cell rules. `CLEAR` still empties the whole sheet outside a challenge and reports `CLEARED cells=<N>`.
@@ -58,4 +60,4 @@ This app binds to the three canonical Roc host platforms via thin entrypoints:
 - **Native world host (`program/main.roc` -> `App.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
 - **Browser WASM host (`web/main.roc` -> `App.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/sheets-web.wasm` for route `/sheets` (`[interfaces.web] mode = "adapter"`).
 - **Stdio host (`stdio/main.roc` -> `App.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & `wants`:** `core/App.roc` (line 146) returns `wants = |_model| "{}"`, while `app.toml` declares `purity = "impure"`, `permissions = ["exec.python"]` (for the optional host Python helper `core/eval_py.py`), `default_surface = "semantic"`, and `line_mode = true`.
+- **Capabilities & `wants` (`core/App.roc:146`):** `wants = |_model| "{}"` emits no runtime capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), whereas `app.toml` declares `purity = "impure"`, `permissions = ["exec.python"]` (code-level discrepancy for the optional host Python helper `core/eval_py.py`), `default_surface = "semantic"`, and `line_mode = true`.

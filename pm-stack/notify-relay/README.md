@@ -20,7 +20,8 @@ and recorded on the issue.
 
 The aggregator on the laptop POSTs a heartbeat every ~60s and
 mirrors its push-subscription set here. A single Durable Object
-(`PmNotify`, singleton) holds that mirror and one alarm:
+(`PmNotify`, bound as `PM_NOTIFY` in `wrangler.toml`, singleton `"pm-notify"`)
+holds that mirror and one alarm:
 
 - Every heartbeat re-arms the alarm at last-beat + 150s.
 - An alarm fire with no intervening beat opens a **silent
@@ -154,7 +155,7 @@ No secret value lives in this repo. Custody (design §4):
 
 ## Scheduling, CI & production release
 
-- **Scheduling (`wrangler.toml`):** No Cloudflare `[triggers]` cron is declared. The sole edge scheduler is the singleton `PmNotify` Durable Object alarm re-armed at `last-beat + 150s` by the laptop aggregator's 60s heartbeat ([`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 6 for the laptop heartbeat; Surface 7 for the edge DO alarm; update the registry in the same pass whenever the heartbeat cadence or alarm window changes).
+- **Scheduling (`wrangler.toml`):** No Cloudflare `[triggers]` cron is declared. The sole edge scheduler is the singleton `PmNotify` Durable Object (`PM_NOTIFY`, SQLite migration `v1`) alarm re-armed at `last-beat + 150s` by the laptop aggregator's 60s heartbeat ([`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 6 for the laptop heartbeat; Surface 7 for the edge DO alarm; update the registry in the same pass whenever the heartbeat cadence or alarm window changes).
 - **Production release ([`.github/workflows/pm-notify-deploy.yml`](../../.github/workflows/pm-notify-deploy.yml)):** Triggers on pushes to `main` touching `pm-stack/notify-relay/**` or `.github/workflows/pm-notify-deploy.yml` (and `workflow_dispatch`), delegating to [`.github/workflows/cf-worker-versions-release.yml`](../../.github/workflows/cf-worker-versions-release.yml) (`worker: pm-notify`). The gate verifies `/version` and `/status` before recording the promoted commit in `pm-stack/platform/workers.json`.
 - **Secrets (one-time / rotation via wrangler):**
 

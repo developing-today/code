@@ -138,3 +138,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
   stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:809-810` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  while `app.toml` declares `purity = "pure"` alongside
+  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:27`,
+  63 inline `expect` checks).

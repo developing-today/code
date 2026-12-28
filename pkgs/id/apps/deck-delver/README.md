@@ -128,7 +128,7 @@ Starter deck (10 cards): 4× `Strike`, 4× `Defend`, 1× `Quick Jab`, 1× `Ember
 `route = "/deck-delver"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`,
 `line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`,
-`permissions = ["graph", "graph.read"]`). `game/Game.roc:1944` defines `wants = |_m| "{}"`
+`permissions = ["graph", "graph.read"]`). `game/Game.roc:1943-1944` defines `wants = |_m| "{}"` (see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 and contains 75 inline `expect` checks. All three build scripts (`program/build.sh`, `web/build.sh`,
 and `stdio/build.sh`) delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
@@ -149,6 +149,7 @@ and `stdio/build.sh`) delegate to [`../../scripts/build-midway.sh`](../../script
   stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:1943-1944`, checked by inline `expect`s at `game/Game.roc:2231` and `game/Game.roc:2237`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:64`, 75 inline `expect` checks).
 
 ## Verification
 

@@ -114,8 +114,8 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app prism-match
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
+- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), [`roc-stdio` README](../../examples/roc-stdio/README.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
 - **Manifest (`app.toml`):** `id = "prism-match"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/prism-match"`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/prism-match-web.wasm"`
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Target bindings:** `program/main.roc` (`Game.program` on `roc-world`), `web/main.roc` (`Game.program` on `roc-web-wasm`), and `stdio/main.roc` (`Game.stdio_program` on `roc-stdio`)
-- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `game/Game.roc` declares `wants = |_m| "{}"` (no host capability requests or runtime ABI drift)
+- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `game/Game.roc:1297-1298` declares `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol) (no host capability requests or runtime ABI drift)

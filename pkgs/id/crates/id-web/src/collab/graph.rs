@@ -19,6 +19,7 @@ use tokio::sync::{broadcast, watch};
 
 use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 
+pub mod audit;
 pub mod carrier;
 pub mod catchup;
 pub mod directory;
@@ -480,19 +481,15 @@ impl GraphDocument {
     }
 
     fn fold(&self, state: &View, batch: &Batch, steps: &[Value], frame: &[u8]) -> Result<Value> {
-        ensure!(batch.base_version == state.version, "stale editor version");
-        let schema = StepSchema::for_mode(self.mode).ok_or_else(|| anyhow!("editor schema"))?;
-        let model = DocModel::from_doc(&state.pm, self.mode);
-        let staged = check_steps_in_doc(schema, &model, steps).map_err(|e| anyhow!("{e}"))?;
-        let pm = self
-            .host
-            .fold(&self.descriptor, &state.pm, state.version, frame)?;
-        canonical(self.host.as_ref(), &self.descriptor, &pm)?;
-        ensure!(
-            staged.content_size() == DocModel::from_doc(&pm, self.mode).content_size(),
-            "editor position mismatch"
-        );
-        Ok(pm)
+        fold_frame(
+            self.host.as_ref(),
+            &self.descriptor,
+            self.mode,
+            state,
+            batch,
+            steps,
+            frame,
+        )
     }
 
     /// Commit one author-signed batch. A retry returns the original receipt
@@ -647,6 +644,29 @@ impl GraphDocument {
         state.checkpoint = saved.clone();
         Ok(saved)
     }
+}
+
+// Shared by live admission, local restore and detached audit.
+fn fold_frame(
+    host: &dyn GraphHost,
+    d: &Descriptor,
+    editor: ContentMode,
+    state: &View,
+    batch: &Batch,
+    steps: &[Value],
+    frame: &[u8],
+) -> Result<Value> {
+    ensure!(batch.base_version == state.version, "stale editor version");
+    let schema = StepSchema::for_mode(editor).ok_or_else(|| anyhow!("editor schema"))?;
+    let model = DocModel::from_doc(&state.pm, editor);
+    let staged = check_steps_in_doc(schema, &model, steps).map_err(|e| anyhow!("{e}"))?;
+    let pm = host.fold(d, &state.pm, state.version, frame)?;
+    canonical(host, d, &pm)?;
+    ensure!(
+        staged.content_size() == DocModel::from_doc(&pm, editor).content_size(),
+        "editor position mismatch"
+    );
+    Ok(pm)
 }
 
 fn advance(state: &mut View, batch: &Batch, pm: Value) {

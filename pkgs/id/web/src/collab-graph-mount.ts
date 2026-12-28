@@ -1,5 +1,6 @@
 // Revocable, single-document entry point for a trusted local shell. Neither
 // the document nor navigation parameters provide an identity or address.
+import { type AuditLaunch, historyPanel, liveLabel } from "./collab-graph-audit";
 import type { SavedDocument } from "./collab-graph";
 import { requireGraph } from "./collab-graph-frame";
 import { type LiveHost, openGraphLive } from "./collab-graph-live";
@@ -18,12 +19,40 @@ export interface GraphLaunch {
 type Session = Awaited<ReturnType<typeof openGraphLive>>;
 declare global {
   interface Window {
+    openIdGraphAudit?: (launch: AuditLaunch) => Promise<{ close(): void }>;
     openIdGraph?: (launch: GraphLaunch) => Promise<Pick<Session, "read" | "disconnect" | "close">>;
   }
 }
 
 export function installGraphEditor(root: HTMLElement) {
   let active = false;
+  window.openIdGraphAudit = async ({ read, signal }) => {
+    signal.throwIfAborted();
+    requireGraph(!active && root.isConnected && !root.childElementCount, "history unavailable");
+    active = true;
+    let panel: HTMLElement | undefined,
+      closed = false;
+    function close() {
+      if (closed) return;
+      closed = true;
+      signal.removeEventListener("abort", close);
+      window.removeEventListener("pagehide", close);
+      panel?.remove();
+      active = false;
+    }
+    signal.addEventListener("abort", close, { once: true });
+    window.addEventListener("pagehide", close, { once: true });
+    try {
+      const report = await read();
+      requireGraph(!closed && root.isConnected && !root.childElementCount, "history withdrawn");
+      panel = historyPanel(report);
+      root.append(panel);
+      return { close };
+    } catch {
+      close();
+      throw Error("Unable to verify this document history");
+    }
+  };
   window.openIdGraph = async ({ saved, pm, opening, host, connect, signal }) => {
     signal.throwIfAborted();
     requireGraph(!active && root.isConnected && !root.childElementCount && host.enabled, "editor unavailable");
@@ -69,16 +98,7 @@ export function installGraphEditor(root: HTMLElement) {
     function update() {
       if (closed || !admitted || !live) return;
       button.hidden = live.status !== "offline";
-      status.textContent =
-        live.status === "offline"
-          ? pending()
-            ? "Offline · Unsynced changes on this device"
-            : "Offline"
-          : live.status === "joining"
-            ? "Rejoining…"
-            : pending()
-              ? "Syncing…"
-              : "Live";
+      status.textContent = liveLabel(live.status, pending());
     }
     async function rejoin() {
       if (closed || live?.status !== "offline") return;

@@ -279,8 +279,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   membership never enables production access. The binding is kept
   separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
 - **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
-  the PM stack's hosted path to the message bridge, over the same
-  service binding and PM credential the console's edge Worker uses.
+  the PM stack's hosted path to the message bridge, over the
+  `BRIDGE` service binding (`service = "message-bridge"` in
+  `wrangler.toml`) and `BRIDGE_PM_TOKEN` secret (the same service
+  binding and PM credential pattern the console's edge Worker uses).
   `POST /v1/bridge/send` takes `{to, body, kind?}` — one message or
   command to an agent, a group, or all — delivered by the bridge as
   `service:pm-stack`; `GET /v1/bridge/agents` answers the registered
@@ -348,7 +350,12 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   refused here, and a decisions-scoped token is refused at every
   other door. Store: namespaced `decisions_*` tables in the
   `QUEUE_D1` binding's database when declared, else the fixture
-  store (local/dev semantics); no store wired → 503. The
+  store (local/dev semantics); no store wired → 503. Event
+  publishing (#18231): when `DECISION_EVENTS_WEBHOOK_URL` and the
+  `DECISION_EVENTS_WEBHOOK_SECRET` Worker secret are configured,
+  set definitions and `set.created` push events are dispatched
+  through the `DECISION_EVENTS` service binding (`service =
+  "decision-events"` in `wrangler.toml`, `src/worker.ts`). The
   seat-side client is `decisions-cli.ts` (submit resolution
   order: this door → local aggregator → laptop; plus the
   door-only `list`, `import --store <path>`, `draft` and
@@ -457,6 +464,23 @@ so it does not appear in the capabilities `doors` list.
   writer and source. The query door's fallback scan is bounded
   (10 pages of 100 per repo); ingestion (#12590) is the
   completeness mechanism.
+
+## Environment and bindings (`HostedEnv`)
+
+All Worker vars, secrets, and bindings are declared in `src/config.ts` (`HostedEnv`):
+
+| Group | Names | Notes |
+| --- | --- | --- |
+| Build & auth | `VERSION`, `RP_ISSUER`, `RP_AUDIENCE`, `RP_JWKS_URI` | `VERSION` (#15793) is stamped per deploy by `cf-worker-versions-release.yml` for `/version`; absent reports `"unknown"`. |
+| Tenancy | `TENANCY_FIXTURE_JSON`, `TENANCY_EXTRA_JSON`, `TENANCY_EXTRA_2_JSON`, `TENANCY_EXTRA_3_JSON`, `TENANCY_EXTRA_4_JSON`, `TENANCY_EXTRA_5_JSON`, `TENANCY_EXTRA_6_JSON`, `TENANCY_EXTRA_7_JSON`, `TENANCY_D1` | Additive fixture sources are consulted in order; `TENANCY_D1` (#19904) is the authoritative membership/namespace-owner D1 binding. |
+| Stamp signing | `STAMP_SIGNING_KEY_PKCS8`, `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON` | Ed25519 signing/verification material for provenance stamps (#12586). |
+| GitHub pool & ingestion | `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`, `GITHUB_APP_DEVTODAY_ID`, `GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8`, `GITHUB_APP_DEVTODAY_INSTALLATION_IDS`, `GITHUB_APP_BACKUP_ID`, `GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_BACKUP_INSTALLATION_IDS`, `GITHUB_PERSONAL_TOKEN`, `GITHUB_PERSONAL_HOSTS_YML`, `GITHUB_POOL_ORDER`, `GITHUB_WEBHOOK_SECRET`, `INGESTION_REPOS` | 4-credential GitHub rotation pool (#12585, #32361, #13310) plus webhook HMAC secret and standing sweeper repo scope (#12590). |
+| Direct-read mint | `METADATA_DB_ID`, `QUEUE_DB_ID`, `DIRECT_READ_SIGNING_KEY_PKCS8`, `DIRECT_READ_SIGNING_KEY_ID`, `DIRECT_READ_VERIFY_KEYS_JSON`, `DIRECT_READ_MAX_TTL_SECONDS` | Scoped read-only metadata DB mint (#12592); `DIRECT_READ_MAX_TTL_SECONDS` defaults to `3600` and `QUEUE_DB_ID` is refused by name. |
+| Queue & config stores | `QUEUE_D1`, `QUEUE_LIBSQL_URL`, `QUEUE_LIBSQL_AUTH_TOKEN`, `QUEUE_LIBSQL_FILE`, `FLEET_CONFIG_D1` | `QUEUE_D1` (#14866) takes precedence over `QUEUE_LIBSQL_URL` (#14592) and `QUEUE_LIBSQL_FILE`; `FLEET_CONFIG_D1` backs `ainventory_sources`. |
+| KV & blobs | `KV_LIBSQL_URL`, `KV_LIBSQL_AUTH_TOKEN`, `KV_GROUP_LIBSQL_URLS`, `KV_GROUP_LIBSQL_AUTH_TOKENS`, `KV_BLOBS`, `KV_BLOB_CAPABILITY_KEY` | Central and group KV Hrana endpoints (#13316) plus R2 blob bucket and read-capability signing secret (#13318). |
+| Actions-exec | `ACTIONS_EXEC_JWKS_URL`, `ACTIONS_EXEC_APPLY_KEY`, `ACTIONS_EXEC_ALERTS_URL`, `ACTIONS_EXEC_ALERTS_TOKEN` | Optional OIDC JWKS override, signed-decision apply key, and extension-alert intake pair (#18230). |
+| Bridge, decisions & feed | `BRIDGE`, `BRIDGE_PM_TOKEN`, `DECISION_EVENTS`, `DECISION_EVENTS_WEBHOOK_URL`, `DECISION_EVENTS_WEBHOOK_SECRET`, `SECRETS_KV`, `FEED_KV` | Service bindings, shared secrets, and KV namespaces for bridge (#14373), decisions (#18224, #18231), secrets (#17180), and feed (#18229). |
+| MCP tools & replica | `MCP_ALLOWED_REPOS`, `MCP_SERVICE_POLICIES_JSON`, `REHOST_BASE_URL` | Optional repo and per-service-token ceilings for typed `fleet.*` MCP tools (#32235) and replica freshness API base URL (`https://git.security.cab` default, #32234). |
 
 ## Develop
 

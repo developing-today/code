@@ -11,7 +11,7 @@ use super::*;
 /// (UTC) is used. `--out <path>` also writes the document to a
 /// file, which is how the daily producer publishes it. `--summary`
 /// prints a single current-window line for the morning readout/log.
-pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
+pub(in crate::client) fn cmd_lane_share(rest: &[String]) -> i32 {
     let args = parse_verb_args(
         "lane-share",
         rest,

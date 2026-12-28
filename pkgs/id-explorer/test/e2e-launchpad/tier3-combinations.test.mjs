@@ -298,7 +298,9 @@ describe("Tier 3 — Cross-Feature Pairwise Combinations (T3-01 through T3-18)",
 
     // Confirm the hidden listing still exists with recorded M2 stats for admins,
     // and that default buildIndex() strips hidden entries even if handed an admin catalog.
-    const adminCatalog = (await h.getCatalog(h.actors.admin)).body.listings;
+    const visibleToAdmin = (await h.getCatalog(h.actors.admin)).body.listings;
+    assert.ok(!visibleToAdmin.some(x => x.id === hiddenId));
+    const adminCatalog = (await h.getCatalog(h.actors.admin, "mode=moderate")).body.listings;
     const hiddenRecord = adminCatalog.find((x) => x.id === hiddenId);
     assert.ok(hiddenRecord?.hidden, "Admin catalog must retain hidden listing for auditability");
     assert.ok(hiddenRecord.opens >= 1, "Hidden listing must retain recorded M2 opens stat");

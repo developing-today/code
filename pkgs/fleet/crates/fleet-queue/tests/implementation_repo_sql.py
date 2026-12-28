@@ -104,7 +104,7 @@ class ImplementationRepoSQL(unittest.TestCase):
             )
 
     def test_idle_claim_counts_use_existing_status_index_without_changing_counts(self):
-        lifecycle = (_SRC_DIR / "lifecycle.rs").read_text()
+        lifecycle = (_SRC_DIR / "lifecycle_budget.rs").read_text()
         pattern = r'fn no_claim_counts_sql\(scope_sql: &str\) -> String \{\s*format!\(\s*"(.*?)"\s*\)'
         raw = re.search(pattern, lifecycle, re.S).group(1)
         optimized = re.sub(r"\\\n\s*", "", raw).format(

@@ -289,10 +289,29 @@
       "related_issues": [34294]
     },
     {
+      "id": "id.rust.id-import-local.integration",
+      "paths": ["pkgs/id/crates/id-import-local/tests/manifest_intake_0009z.rs"],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-import-local --test manifest_intake_0009z",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "native-formats / Run local intake manifest tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [34626, 6188],
+      "notes": "The root integration shards do not enumerate this member's tests. Manual dispatch selects the manifest target explicitly."
+    },
+    {
       "id": "id.rust.pcap-vectors",
       "paths": [
         "pkgs/id/crates/id-pcap/tests/conformance_vectors.rs",
-        "pkgs/id/crates/id-pcap/tests/pcap_observability_1342z.rs"
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_1342z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_1509z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_observability_1558z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_receipts_observability_1259z.rs",
+        "pkgs/id/crates/id-pcap/tests/pcap_wire_capture_1202z.rs",
+        "pkgs/id/crates/id-pcap/tests/wire_commitments_2152z.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --locked -p id-wire -p id-pcap --tests",
       "venue": {
@@ -308,9 +327,12 @@
     {
       "id": "id.rust.id-wire.integration",
       "paths": [
+        "pkgs/id/crates/id-wire/tests/thin_codec_bounds_0502z.rs",
         "pkgs/id/crates/id-wire/tests/thin_codec_contract_1707z.rs",
+        "pkgs/id/crates/id-wire/tests/thin_frame_edge_0207z.rs",
         "pkgs/id/crates/id-wire/tests/wire_bounds_2056z.rs",
         "pkgs/id/crates/id-wire/tests/wire_core_contract_1216z.rs",
+        "pkgs/id/crates/id-wire/tests/wire_framing_0952z.rs",
         "pkgs/id/crates/id-wire/tests/wire_perf_hardening_1342z.rs",
         "pkgs/id/crates/id-wire/tests/wire_protocol_contract_1118z.rs",
         "pkgs/id/crates/id-wire/tests/wire_standards_1618z.rs",
@@ -432,6 +454,20 @@
       "status": "uncovered",
       "related_issues": [6185],
       "reason": "No continuous test step confirmed for these paths. Track venue wiring and execution evidence under #6185. The invocation is for direct verification."
+    },
+    {
+      "id": "id.scripts.vendor-sync",
+      "paths": ["pkgs/id/scripts/test_vendor_sync.py"],
+      "invocation": "python3 -I -m unittest discover -s pkgs/id/scripts -p 'test_vendor_sync.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/vendor-sync.yml",
+        "job_step": "vendor-sync / Run license & vendor unit tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [6188],
+      "notes": "The weekly and manual workflow runs this isolated unittest suite before the vendor operation."
     },
     {
       "id": "id.scripts.wasm-size",
@@ -714,6 +750,20 @@
       "notes": "Manual dispatch with Chromium and locked Playwright. The job builds the Study Cards WASM module before serving it."
     },
     {
+      "id": "id.roc.world.native-rebuild",
+      "paths": ["pkgs/id/examples/roc-world/test_build_native.sh", "pkgs/id/examples/roc-world/test_rebuild_native.sh"],
+      "invocation": "nix develop ./pkgs/id --command bash -c 'bash pkgs/id/examples/roc-world/test_build_native.sh && bash pkgs/id/examples/roc-world/test_rebuild_native.sh'",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "world-contract / Verify native platform inputs and reproducible Roc builds",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [34390, 32439, 6188],
+      "notes": "On fresh builds, shard 2 checks the native builder shell contract and compares all five generated x64musl link inputs and the counter executable across two isolated trees, including a warm Roc cache."
+    },
+    {
       "id": "id.roc.bridge",
       "paths": [
         "pkgs/id/apps/bridge/core/App.roc",
@@ -937,6 +987,8 @@
       "paths": [
         "pkgs/id/src/**",
         "pkgs/id/crates/id-core/src/**",
+        "pkgs/id/crates/id-events/src/event_store/resolve/feed.rs",
+        "pkgs/id/crates/id-events/src/event_store/validity.rs",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
         "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
@@ -947,10 +999,13 @@
         "pkgs/id/crates/id-caps/src/platform_performance.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/history.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/signed.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/signed/browser.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/tests.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/tests/access_history.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/presence.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/recorded.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/session.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
@@ -1495,6 +1550,19 @@
       "related_issues": [6370]
     },
     {
+      "id": "id.hosted-worker.graph-binding",
+      "paths": ["pkgs/id/hosted-worker/smoke/graph-binding.test.mjs"],
+      "invocation": "cd pkgs/id/hosted-worker && npm install && node --test smoke/graph-binding.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Test hosted graph service bindings in workerd",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [34609, 34301, 6188]
+    },
+    {
       "id": "id.native-shell.transcript",
       "paths": ["pkgs/id/crates/id-native-shell/tests/*.rs", "pkgs/id/crates/id-native-shell/src/tag_suggestions.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-native-shell runs cargo nextest -p id-native-shell)",
@@ -1551,15 +1619,17 @@
     {
       "id": "id.rust.id-hw-shell.integration",
       "paths": [
+        "pkgs/id/crates/id-hw-shell/tests/capability_error_0329z.rs",
         "pkgs/id/crates/id-hw-shell/tests/live_wake.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_contract_1142z.rs",
+        "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1245z.rs",
         "pkgs/id/crates/id-hw-shell/tests/hw_shell_parity_1530z.rs"
       ],
-      "invocation": "nix flake check ./pkgs/id (check test-hw-shell runs cargo nextest -p id-hw-shell)",
+      "invocation": "nix build ./pkgs/id#checks.x86_64-linux.test-hw-shell --no-link -L",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
-        "job_step": "full-flake-check / Run full nix flake check (test-hw-shell)",
+        "job_step": "check-matrix / Run flake check test-hw-shell",
         "state": "active",
         "dispatchable": true
       },
@@ -6612,7 +6682,7 @@
     {
       "id": "id-explorer.tool-restore-browser",
       "paths": ["pkgs/id-explorer/test/tool-restore-browser.mjs"],
-      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
+      "invocation": "cd pkgs/id-explorer && nix-shell starter-tools.nix --arg browser true --run 'npm install --no-audit --no-fund && cd ../id && bash examples/roc-web-wasm/build-apps.sh subnet-cidr resistor-code ohms-led-divider && cd ../id-explorer && CHROME_BIN=$(command -v chromium) node --experimental-transform-types test/tool-restore-browser.mjs'",
       "venue": {
         "workflow": ".github/workflows/id-explorer-deploy.yml",
         "job_step": "apps / Build and check browser apps before releasing the Worker",
@@ -6621,7 +6691,7 @@
       },
       "status": "mapped",
       "related_issues": [31541],
-      "notes": "Builds only the two fixture apps, then stages the actual player sources and WASM in an isolated test tree. A real browser reloads the same local session and checks restored job, submitted values and result; reset and invalid submissions must leave committed recovery intact."
+      "notes": "Builds all three fixture apps, then stages the actual player sources and WASM in an isolated test tree. A real browser reloads the same local session and checks restored job, submitted values and result; reset and invalid submissions must leave committed recovery intact."
     },
     {
       "id": "id-explorer.seed-germination-planner-browser",

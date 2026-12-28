@@ -18,6 +18,21 @@ async function validate(account, intent, context) {
     op.actor.mode === "delegated" && op.actor.signer === op.to &&
     id(op.actor.chain_hash) && identifier(op.actor.capability_id);
   const proposal = context.proposal;
+  if (op.kind === "purchase") {
+    const { actor } = op;
+    const direct = actor.mode === "direct" && actor.signer === account && Object.keys(actor).length === 3;
+    const delegated = actor.mode === "delegated" && actor.signer === context.appKey &&
+      id(actor.chain_hash) && identifier(actor.capability_id) && Object.keys(actor).length === 5;
+    // Match the trusted host binding before displaying the proposal.
+    return context.role === "payer" && account === op.from && (direct || delegated) &&
+      publicKey(context.appKey) && context.appKey !== account &&
+      id(op.listing_id) && id(op.quote_id) && !Object.hasOwn(op, "fee") &&
+      Array.isArray(context.path) && Array.isArray(op.path) && context.path.length === op.path.length &&
+      context.path.every((part, i) => identifier(part) && part === op.path[i] && part !== "." && part !== "..") &&
+      op.proposal?.app === context.app && op.proposal.world === context.world &&
+      op.proposal.key === context.appKey && proposal?.signer === context.appKey &&
+      await verifies(context.appKey, proposal.signature, "proposal", intent);
+  }
   return op.kind === "transfer" && op.actor.mode === "direct" && op.actor.signer === op.from &&
     (context.role === "sender" && account === op.from || context.role === "recipient" && account === op.to) &&
     op.proposal?.app === context.app && op.proposal.world === context.world &&
@@ -26,7 +41,8 @@ async function validate(account, intent, context) {
 
 function modal(doc, intent, context) {
   const op = intent.ops[0], dialog = doc.createElement("dialog");
-  const title = context.role === "recipient" ? "Accept transfer" :
+  const purchase = op.kind === "purchase";
+  const title = purchase ? "Approve purchase" : context.role === "recipient" ? "Accept transfer" :
     context.role === "sender" ? "Send transfer" : "Approve charge";
   dialog.setAttribute("aria-label", title);
   dialog.style.cssText = "font:1rem/1.45 system-ui;max-inline-size:min(86vw,32rem);max-block-size:85dvh;" +
@@ -38,13 +54,22 @@ function modal(doc, intent, context) {
     return node;
   }
   el(dialog, "h2", title).style.margin = "0";
-  el(dialog, "p", "Amounts are in minor units. The fee comes out of the sender’s payment.");
+  el(dialog, "p", purchase ? "Check the seller and quote. The price is in minor units." :
+    "Amounts are in minor units. The fee comes out of the sender’s payment.");
   const facts = el(dialog, "dl", "");
   const fee = op.fee ?? "0";
   for (const [label, value] of [
-    ["Currency", intent.unit], ["Sender pays", op.amount], ["Fee", fee],
-    ["Recipient gets", String(BigInt(op.amount) - BigInt(fee))],
-    ["Sender", op.from], ["Recipient", op.to], ["Proposing app", context.app], ["World", context.world],
+    ["Currency", intent.unit],
+    ...(purchase ? [
+      ["You pay", op.amount], ["Seller", op.to], ["Buyer", op.from], ["Listing", op.listing_id],
+      ["Quote", op.quote_id], ["Authorization", op.actor.mode === "direct" ? "Direct" : "Delegated with confirmation"],
+      ...(op.actor.mode === "delegated" ? [["Grant", op.actor.capability_id]] : []),
+      ["App path", "/" + op.path.join("/")],
+    ] : [
+      ["Sender pays", op.amount], ["Fee", fee], ["Recipient gets", String(BigInt(op.amount) - BigInt(fee))],
+      ["Sender", op.from], ["Recipient", op.to],
+    ]),
+    ["Proposing app", context.app], ["World", context.world],
     ["Expires", new Date(intent.valid_until).toISOString()],
   ]) {
     el(facts, "dt", label).style.fontWeight = "bold";

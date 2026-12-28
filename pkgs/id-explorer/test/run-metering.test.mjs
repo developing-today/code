@@ -4,7 +4,9 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { matchRunParent, measureRunStage, newRunSpan, runTraceParent } from "../player/run-trace.mjs";
-import { createRunMeter } from "../player/run-metering.mjs";
+import { createRunMeter, runOutcomeLabels } from "../player/run-metering.mjs";
+import { graphPageSnapshot } from "../player/graph-pages.mjs";
+import { digest } from "../graph/pack.mjs";
 import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -14,8 +16,8 @@ const source = "metering-test";
 const tags = { appId: "fixture", buildSha256: sha("build"), variantHash: sha("variant"), cache: "cold", source };
 const complete = { source, elapsedMs: 3.5, partial: false, outcome: "complete", fuel: 5 };
 
-function createWorker() {
-  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
+function createWorker(workerData = {}) {
+  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData });
   const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
   thread.on("message", data => adapter.onmessage({ data }));
   thread.on("error", error => adapter.onerror(error));
@@ -461,4 +463,199 @@ test("idle maintenance follows the persisted deadline through bursts, access cha
   assert.equal(empty.lifetimeLoss.droppedFrames, 3);
   assert.equal(await call("frame", [12], { ...mode, at: base + 3000 }), true);
   assert.equal((await inspect()).deadline, base + 5000);
+});
+
+test("workerd builds redacted deployment, instance and query views from one authorized window", async t => {
+  const call = await sqliteMeter(t, tags);
+  const site = (deployment, instance) => ({ deployment: sha(deployment), instance: sha(instance) });
+  const sites = [site("one", "a"), site("one", "b"), site("two", "a"), site("retired", "c")];
+  const trace = newRunSpan();
+  const add = (i, query, elapsedMs, outcome = "complete") =>
+    call("span", [{ component: "peer", ...sites[i] }, { query, elapsedMs, stage: "sync",
+      outcome, trace: newRunSpan(trace), ...(outcome === "complete" && { requests: 1, transferredBytes: elapsedMs }) }],
+    { roles: ["write", "span"] });
+  for (const event of [[0, "pull", 11], [0, "push", 1], [2, "pull", 5, "failed"], [1, "pull", 3]])
+    assert.equal(await add(...event), true);
+  const args = [1000, sites], reader = { roles: ["aggregate"], at: 4100 };
+  for (const roles of [[], ["receipts"], ["write", "span"]])
+    assert.equal(await call("views", args, { roles }), "refused");
+  for (const bad of [[sites[0], sites[0]], [{ ...sites[1], deployment: "private" }], Array(17).fill(sites[0])])
+    assert.equal(await call("views", [1000, bad], reader), "refused");
+  assert.equal(await call("views", args, { ...reader, tags: { ...tags, cache: "warm" } }), "refused");
+  assert.equal(await call("views", args, { ...reader, scope: sha("other") }), "refused");
+  const result = await call("views", args, reader);
+  assert.deepEqual([result.tags, result.since, result.through], [tags, 3100, 4100]);
+  for (const secret of [trace.traceId, "spanId", "traceId", "private", ...sites.flatMap(Object.values)])
+    assert.equal(JSON.stringify(result).includes(secret), false);
+  const [app, first, a, b, second, otherA, retired, c, pull, push] = result.views;
+  assert.deepEqual(result.views.map(view => view.n), [4, 3, 2, 1, 1, 1, 0, 0, 3, 1]);
+  assert.deepEqual([app.level, first.level, a.level, b.instanceNumber, second.deploymentNumber,
+    otherA.instanceNumber, retired.level, c.level, pull.query, push.query],
+  ["app", "deployment", "instance", 2, 2, 3, "deployment", "instance", "pull", "push"]);
+  assert.deepEqual(app.series[0].metrics.elapsedMs, { n: 4, p50: 3, p90: null, p99: null });
+  assert.equal(pull.series[0].failed, 1);
+  assert.equal(pull.series[0].totals.transferredBytes, 14);
+  assert.equal(otherA.series[0].totals.transferredBytes, null);
+  assert.equal(a.series[0].totals.transferredBytes, 12);
+  assert.equal((await call("views", args, { ...reader, at: 5000 })).views.every(view => view.n === 0), true);
+});
+
+test("workerd limits current totals to admitted pairs and keeps app and query history", async t => {
+  const call = await sqliteMeter(t, tags);
+  const site = (a, b) => ({ deployment: sha(a), instance: sha(b) });
+  const first = site("one", "a"), retired = site("one", "b"), second = site("two", "a");
+  const write = (origin, at, elapsedMs) => call("span", [{ component: "graph", ...origin },
+    { stage: "query", query: "get", trace: newRunSpan(), outcome: "complete", elapsedMs, transferredBytes: elapsedMs }],
+  { at, roles: ["write", "span"] });
+  for (const sample of [[first, 4000, 100], [retired, 4100, 200], [first, 4200, 11], [second, 4300, 13]])
+    assert.equal(await write(...sample), true);
+  const sites = [{ ...retired, admittedAt: 0, expiresAt: 4400 },
+    { ...first, admittedAt: 4200, expiresAt: 4500 }, second,
+    { ...site("future", "d"), admittedAt: 4500, expiresAt: 4600 }];
+  const read = (instances, args = [1000], roles = ["aggregate", "roster"], at = 4400) =>
+    call("views", args, { at, roles, options: { retentionMs: 2000, capacity: 3, frameCapacity: 4, sites: instances } });
+  for (const bad of [undefined, null, [...sites, retired], [{ ...first, admittedAt: 1 }],
+    [{ ...first, expiresAt: 2 }], [{ ...first, admittedAt: 2, expiresAt: 2 }],
+    [{ ...first, admittedAt: -1, expiresAt: 2 }], [{ ...first, admittedAt: 0, expiresAt: 3.5 }]])
+    assert.equal(await read(bad), "refused");
+  assert.equal(await read(sites, [1000, [retired]]), "refused");
+  assert.equal(await read(sites, [1000], ["roster", "receipts"]), "refused");
+  assert.equal(await read(sites, [1000], ["roster", "aggregate", "withdraw"]), "refused");
+  const result = await read(sites);
+  assert.deepEqual(result.views.map(v => v.n), [4, 1, 1, 1, 1, 4]);
+  assert.deepEqual(result.views.map(v => v.series[0].totals.transferredBytes), [324, 11, 11, 13, 13, 324]);
+  assert.deepEqual(result.views.filter(v => v.level === "instance").map(v => v.instanceNumber), [1, 2]);
+  for (const hidden of ["admittedAt", "expiresAt", first.deployment, retired.instance, second.deployment])
+    assert.equal(JSON.stringify(result).includes(hidden), false);
+  assert.deepEqual((await read([])).views.map(v => v.n), [4, 4]);
+  assert.deepEqual((await read(sites, [1000], ["aggregate", "roster"], 4500)).views.map(v => v.n),
+    [4, 1, 1, 0, 0, 4]);
+});
+
+// Browser samples use a separate grant. The durable actor owns all tags,
+// persistence, ingestion times and lifetime. This is a private fixture.
+test("listing actor accepts only the admitted epoch and measured fields across restarts", async t => {
+  const send = await sqliteMeter(t, tags);
+  const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 8 };
+  const mode = { at: null, durable: true, roles: ["write", "listing"], options };
+  const row = { elapsedMs: 9.5, partial: false, outcome: "complete", fuel: 321, firstInteractiveMs: 10,
+    fetchMs: 3, requests: 1, transferredBytes: 700, initMs: 2.5 };
+  assert.equal(await send("listing", [tags, row], mode), true);
+  for (const override of [{ appId: "other" }, { source: "other" }, { cache: "warm" },
+    { buildSha256: sha("other") }, { variantHash: sha("other") }, { browser: "private" }]) {
+    assert.equal(await send("listing", [{ ...tags, ...override }, row], mode), false);
+  }
+  for (const extra of [{ action: "private" }, { at: 42 }, { traceId: "a".repeat(32) },
+    { elapsedMs: -1 }, { partial: true }, { requests: -1 }, { fetchMs: 99 }]) {
+    assert.equal(await send("listing", [tags, { ...row, ...extra }], mode), false);
+  }
+  for (const roles of [["write"], ["listing"], []]) {
+    assert.equal(await send("listing", [tags, row], { ...mode, roles }), false);
+  }
+  assert.equal(await send("report", [], mode), "refused");
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.equal(report.n, 1);
+  assert.equal(report.metrics.firstInteractiveMs.n, 1);
+  assert.equal(report.totals.transferredBytes, 700);
+  assert.equal(report.outcomes.complete, 1);
+  const stats = await send("inspect", [], mode);
+  assert.equal(stats.rows, 1);
+  assert.ok(stats.deadline >= stats.oldest);
+});
+
+test("listing frame batches preserve exact intervals under both grants and reject invalid inputs atomically", async t => {
+  const send = await sqliteMeter(t, tags);
+  const options = { retentionMs: 900_000, capacity: 12, frameCapacity: 512 };
+  const mode = { at: null, durable: true, roles: ["write", "listing"], options };
+  const frames = Array.from({ length: 256 }, (_, i) => 8 + i / 10);
+  assert.equal(await send("listing-frames", [tags, frames], mode), true);
+  for (const override of [{ appId: "other" }, { source: "other" }, { cache: "warm" },
+    { buildSha256: sha("other") }, { variantHash: sha("other") }, { user: "private" }])
+    assert.equal(await send("listing-frames", [{ ...tags, ...override }, [5]], mode), false);
+  for (const invalid of [[], null, "text", [7, 0], [7, -1], [7, { at: 1 }], [7, "private"], [...frames, 1]])
+    assert.equal(await send("listing-frames", [tags, invalid], mode), false);
+  for (const roles of [["write"], ["listing"], []])
+    assert.equal(await send("listing-frames", [tags, [5]], { ...mode, roles }), false);
+  const read = await send("read", [], { ...mode, roles: ["receipts"] });
+  assert.deepEqual(read.frames.map(row => row.frameMs), frames);
+  assert.equal(read.receipts.length, 0);
+  const report = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.deepEqual(report.metrics.frameMs,
+    { n: 256, p50: frames[127], p90: frames[230], p99: frames[253] });
+  assert.equal(report.n, 0);
+  assert.equal(report.fps, 1000 * frames.length / frames.reduce((a, b) => a + b, 0));
+  assert.equal((await send("inspect", [], mode)).rows, 256);
+});
+
+test("oracle: real graph and admission refusals survive the listing grant without exposing request data", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const encode = value => new TextEncoder().encode(value);
+  const query = "search:private-query", item = digest(encode("private-item"));
+  const snapshot = graphPageSnapshot(query, [item], 2), ref = snapshot.ref;
+  const page = { ref, query, limit: 1, cursor: null };
+  const scope = { op: "graph.get", ref };
+  const graph = { policy: "test", resolve: () => ({ visibility: "public" }),
+    pages: { maxPageSize: 2, visible: () => true, resolve: () => snapshot } };
+  async function run(code, { args = page, budget, publicGraph = graph, askedFor = [scope] } = {}) {
+    const wants = JSON.stringify({ requests: [{ cap: "graph.get", id: "private-request", args }] });
+    const bytes = buildSyntheticRocWasmBytes({}, { wants });
+    const record = JSON.stringify({ schema: "id.roc.admission/v1", app: tags.appId, publisher: "test",
+      expires: Date.now() + 60_000, abi: "id.roc-web-wasm/v1", route: "first-party", libraries: [],
+      buildSha256: sha(bytes), approval: sha(bytes), priv: { askedFor, canAskFor: [], noAdditional: true } });
+    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, encode(record)));
+    const identity = { ...demoMeterScope(record), source, cache: "unknown" };
+    const meter = createRunMeter(identity);
+    const outcome = await runIsolated({ record, signature, bytes, actions: [{ op: "effects" }] }, {
+      authority: keys.publicKey, status: () => "active", grants: new Set([ref]), publicGraph,
+      budget: { source, ...budget }, observe: meter.observe, createWorker: () => createWorker({ missing: true }),
+    });
+    assert.equal(outcome.reason, code);
+    assert.equal(outcome.metering.outcome, code);
+    if (budget?.source) {
+      assert.equal(outcome.metering.source, undefined);
+      assert.equal(meter.report().n, 0);
+      return;
+    }
+    assert.equal(outcome.metering.source, source);
+    assert.deepEqual(meter.report().outcomes, { [code]: 1 });
+    assert.equal(meter.report().lifetimeLoss.droppedRuns, 0);
+    const [{ at, ...row }] = meter.read().receipts;
+    return { identity, row };
+  }
+
+  await run("budget", { budget: { pages: 0 } });
+  await run("budget", { budget: { source: "private/budget" } });
+  await run("duplicate-scope", { askedFor: [scope, scope] });
+  await run("not_found", { args: { ref }, publicGraph: null });
+  await run("cursor", { args: { ...page, cursor: { position: "1", context: ref } } });
+  await run("bad_page", { publicGraph: { ...graph, pages: { ...graph.pages, resolve: () => null } } });
+  const { identity, row } = await run("maxObjectBytes", { budget: { maxObjectBytes: 1 } });
+  const call = await sqliteMeter(t, identity);
+  const request = (action, args, roles) => call(action, args, { roles, durable: true, at: null,
+    options: { retentionMs: 900000, capacity: 8, frameCapacity: 8 } });
+  const publish = sample => request("listing", [identity, sample], ["write", "listing"]);
+  assert.equal(await publish(row), true);
+  for (const outcome of ["private/error", "__proto__", "constructor", ["cursor"]])
+    assert.equal(await publish({ ...row, outcome }), false);
+  assert.equal(await request("report", [], ["write", "listing"]), "refused");
+  assert.equal(await request("read", [], ["aggregate"]), "refused");
+  const report = await request("report", [], ["aggregate"]);
+  assert.deepEqual(report.outcomes, { maxObjectBytes: 1 });
+  assert.equal(report.metrics.elapsedMs.n, 1);
+  assert.equal(report.metrics.effects.n, 1);
+  assert.equal(report.lifetimeLoss.droppedRuns, 0);
+  for (const secret of [query, ref, item, "private-request", "private/error"])
+    assert.ok(!JSON.stringify(report).includes(secret));
+});
+
+test("oracle: each dashboard outcome is legal only with its assigned completion state", () => {
+  const interrupted = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
+  const meter = createRunMeter(tags);
+  for (const [outcome, label] of Object.entries(runOutcomeLabels)) {
+    assert.ok(typeof label === "string" && label.length);
+    const partial = interrupted.has(outcome);
+    assert.equal(meter.observe({ ...complete, outcome, partial }), true, outcome);
+    assert.equal(meter.observe({ ...complete, outcome, partial: !partial }), false, outcome);
+  }
+  assert.deepEqual(Object.keys(meter.report().outcomes).sort(), Object.keys(runOutcomeLabels).sort());
 });

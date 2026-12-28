@@ -48,7 +48,7 @@ Declared in `app.toml`:
 - **Identity:** `id = "coral-casino"`, `name = "Coral Casino"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/coral-casino"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/coral-casino-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:418` declares `wants = |_m| "{}"`; 43 inline `expect` checks in `game/Game.roc`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:417-418` declares `wants = |_m| "{}"`; 43 inline `expect` checks in `game/Game.roc`)
 - **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh` (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`). From the repository root:
 
 ```sh
@@ -76,3 +76,9 @@ Buttons words (`deal humans level auto reset`, then `hit stand double auto reset
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:417-418` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)),
+  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:16-26`, 43 inline `expect` checks).

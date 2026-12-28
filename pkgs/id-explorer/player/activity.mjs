@@ -34,8 +34,13 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     if (head===undefined) throw offline();
     if (storage().getItem(key)!==head) throw conflict();
   }
+  // An unscoped slot is also a prefix of other players’ scoped slots.
+  // Only accept the single UUID issued by this slot's large-body writer.
+  const prefixForBody=large+id+"/";
+  const owned=value=>value?.startsWith(prefixForBody) &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.slice(prefixForBody.length));
   function prune(value) {
-    if (external(value)) body(value,null).catch(()=>{});
+    if (owned(value)) body(value,null).catch(()=>{});
   }
   function commit(value) {
     check();
@@ -51,7 +56,7 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     async read() {
       head=storage().getItem(key);
       if (!external(head)) return head;
-      if (!head.startsWith(large+id+"/")) throw invalid();
+      if (!owned(head)) throw invalid();
       const value=await body(head);
       check();
       if (typeof value!=="string") throw invalid();

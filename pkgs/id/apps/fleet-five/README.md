@@ -62,5 +62,5 @@ Build and test commands (from `pkgs/id/`):
 
 - **Server / multi-surface host (`program/main.roc` -> `Game.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `Game.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
-- **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the `roc-stdio` interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
-- **Host subscriptions & capability requests**: `game/Game.roc` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the [`roc-stdio`](../../examples/roc-stdio/README.md) interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
+- **Host subscriptions & capability requests**: `game/Game.roc` (lines 271–272) defines `wants = |_m| "{}"` under [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.

@@ -1,4 +1,4 @@
-// Private Explorer publication policy. Run changes and admissions inside the
+// Per-store publication policy. Run changes and admissions inside the
 // owning catalog's transactionSync, alongside the release or R2 reservation.
 export const DEFAULT_ALLOWANCE = Object.freeze({
   apps: 64, storageBytes: 128 * 1024 * 1024, uploadsPerMinute: 60,
@@ -10,7 +10,10 @@ function requireValue(ok, message, status = 400) {
 }
 
 export class PublicationAllowances {
-  constructor(catalog) {
+  constructor(catalog, publicPages = false) {
+    // Keep existing private keys stable. A slash cannot occur in a valid
+    // namespace, even when test bindings share the same SQLite storage.
+    this.key = namespace => publicPages ? "public/" + namespace : namespace;
     this.catalog = catalog;
     catalog.rows(`CREATE TABLE IF NOT EXISTS publication_allowances (
       namespace TEXT PRIMARY KEY, apps INTEGER NOT NULL, storageBytes INTEGER NOT NULL,
@@ -37,14 +40,14 @@ export class PublicationAllowances {
       LEFT JOIN package_objects o ON o.release_id=r.id
       WHERE p.namespace=? AND p.name<>? AND p.phase IN ('ready','writing')`, namespace, except);
     const { uploads } = one(`SELECT count(*) AS uploads FROM publication_uploads
-      WHERE namespace=? AND at>?`, namespace, now - WINDOW);
+      WHERE namespace=? AND at>?`, this.key(namespace), now - WINDOW);
     return { apps: live.apps + pending.apps, storageBytes: live.bytes + pending.bytes,
       uploadsPerMinute: uploads, reservedApps: pending.apps, reservedBytes: pending.bytes };
   }
 
   #override(namespace) {
     return this.catalog.one(`SELECT apps, storageBytes, uploadsPerMinute
-      FROM publication_allowances WHERE namespace=?`, namespace);
+      FROM publication_allowances WHERE namespace=?`, this.key(namespace));
   }
 
   describe(namespace, now) {
@@ -55,7 +58,7 @@ export class PublicationAllowances {
 
   configure(namespace, limits) {
     if (limits === null) {
-      this.catalog.rows("DELETE FROM publication_allowances WHERE namespace=?", namespace);
+      this.catalog.rows("DELETE FROM publication_allowances WHERE namespace=?", this.key(namespace));
       return;
     }
     const keys = Object.keys(DEFAULT_ALLOWANCE);
@@ -66,7 +69,7 @@ export class PublicationAllowances {
     this.catalog.rows(`INSERT INTO publication_allowances(namespace,apps,storageBytes,uploadsPerMinute)
       VALUES(?,?,?,?) ON CONFLICT(namespace) DO UPDATE SET apps=excluded.apps,
       storageBytes=excluded.storageBytes, uploadsPerMinute=excluded.uploadsPerMinute`,
-    namespace, limits.apps, limits.storageBytes, limits.uploadsPerMinute);
+    this.key(namespace), limits.apps, limits.storageBytes, limits.uploadsPerMinute);
   }
 
   admit(namespace, name, size, now, chargeUpload) {
@@ -82,6 +85,6 @@ export class PublicationAllowances {
     // fails. Completing a reserved transfer does not consume a second one.
     this.catalog.rows(`DELETE FROM publication_uploads WHERE rowid IN
       (SELECT rowid FROM publication_uploads WHERE at<=? ORDER BY at LIMIT 128)`, now - WINDOW);
-    this.catalog.rows("INSERT INTO publication_uploads(namespace,at) VALUES(?,?)", namespace, now);
+    this.catalog.rows("INSERT INTO publication_uploads(namespace,at) VALUES(?,?)", this.key(namespace), now);
   }
 }

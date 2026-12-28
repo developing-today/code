@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::MAX_INDEX;
 
-const STEP_BYTES: usize = 1024 * 1024 - 4096;
+pub(super) const STEP_BYTES: usize = 1024 * 1024 - 4096;
 
 pub(super) struct Frame {
     pub base: u64,

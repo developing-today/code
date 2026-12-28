@@ -26,6 +26,7 @@ node_modules/.bin/esbuild pages/app.mjs --bundle --format=esm \
 mkdir -p "$dest/graph"
 cp graph/{index.html,graph.css} "$dest/graph/"
 node_modules/.bin/esbuild graph/pack.mjs --bundle --format=esm --outfile="$dest/graph/pack.mjs"
+node_modules/.bin/esbuild graph/browser-ordered.mjs --bundle --format=esm --outfile="$dest/graph/browser-ordered.mjs"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
 mkdir -p "$dest/super/avatars"
 cp super/avatars/actions.mjs "$dest/super/avatars/"
@@ -77,7 +78,8 @@ cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps" "$dest/player/replays"
 # Isolated execution is staged for admission checks only. No upload becomes runnable here.
 mkdir -p "$dest/player/isolation"
-cp player/isolation/{instrument,sandbox}.mjs "$dest/player/isolation/"
+cp player/isolation/instrument.mjs "$dest/player/isolation/"
+node_modules/.bin/esbuild player/isolation/sandbox.mjs --bundle --format=esm --outfile="$dest/player/isolation/sandbox.mjs"
 node_modules/.bin/esbuild player/isolation/worker.mjs --bundle --format=esm --outfile="$dest/player/isolation/worker.mjs"
 cp player/replays/{index.html,library.css,evidence.mjs,library.mjs} "$dest/player/replays/"
 cp src/replay-library.mjs "$dest/player/"
@@ -89,7 +91,7 @@ cp player/club/{gallery,view,tap,boards,board-engine,casino,cards,dice,arcade,co
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,live-session.mjs,run-replay.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,progress,graph-sync,graph-read,hold,default-controls,virtual-stick,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,graph-sync,graph-read,hold,default-controls,virtual-stick,boards,board-bot,checklist,checklist-localization,cloud,vault,notebook,activity,audio-bridge,run-trail,replay-viewer,replay-overlay,private-history}.mjs "$dest/player/"
 cp player/{boards,checklist,vault,replay}.css "$dest/player/"
 mkdir -p "$dest/player/locales/checklist"
 cp ../id/apps/checklist/locales/{catalogue.json,en-US.ftl,ar.example.ftl} "$dest/player/locales/checklist/"
@@ -137,6 +139,9 @@ cp reach/wake-worker.mjs "$dest/reach/"
 node_modules/.bin/esbuild "$dest/reach/wake-worker.mjs" --bundle --format=esm --outfile="$stage/wake-validator.mjs"
 mv "$stage/wake-validator.mjs" "$dest/reach/wake-worker.mjs"
 node test/catalog-runtime.mjs "$dest"
+# Validate every staged digest and its metered form before publishing.
+# Compiler vectorization can change even when the app source is identical.
+ID_OWNED_PLAYER="$dest/player" node test/browser-metering.mjs
 # Play each app: none may crash, lose its save, or be too heavy to compile.
 node test/play-catalog.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.

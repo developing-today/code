@@ -143,6 +143,44 @@ function checkBundle(record) {
     same(record.bundle, { id: record.bundle.id, objects }));
 }
 
+// Ordinary sales post the gross debit, net credit and a separate fee in
+// leg order. A rotated app key can post to its original treasury address.
+// Address history is checked separately by the custody and issuance audits.
+const paymentKinds = new Set(["transfer", "charge", "grant", "marketplace-order"]);
+function checkPaymentAmounts(record, result) {
+  if (record.bundle || record.visibility !== "public") return;
+  const legs = record.legs.filter(item => paymentKinds.has(item.kind));
+  const lines = record.postings.filter(line => paymentKinds.has(line.kind) || line.kind === "fee");
+  // A standalone marketplace escrow release also posts a fee.
+  if (!legs.length) {
+    check(lines.every(line => line.kind === "fee"));
+    return;
+  }
+  if (legs.length === record.legs.length) check(lines.length === record.postings.length);
+  let pos = 0;
+  for (const leg of legs) {
+    const amount = amountOf(leg.amount), fee = amountOf(leg.fee ?? "0", true);
+    const debit = lines[pos++], credit = lines[pos++];
+    check(fee <= amount && publicKey(leg.from) && publicKey(leg.to) && leg.from !== leg.to &&
+      debit?.kind === leg.kind && credit?.kind === leg.kind &&
+      publicKey(debit.account) && publicKey(credit.account) && debit.account !== credit.account &&
+      debit.balance === "available" && debit.amount === "-" + leg.amount &&
+      credit.balance === "available" && credit.amount === String(amount - fee));
+    if (result.market) {
+      const market = result.market;
+      check(leg.kind === "marketplace-order" && market.buyer === leg.from && market.seller === leg.to &&
+        market.order === leg.order_id && market.listing === (leg.listing_id ?? null) &&
+        market.amount === leg.amount && market.fee === leg.fee);
+    }
+    // Historical outputs without a signed receipt policy can omit a zero fee.
+    if (!result.receipt && !fee && lines[pos]?.kind !== "fee") continue;
+    const cost = lines[pos++];
+    check(cost?.kind === "fee" && cost.account === "fees" && cost.balance === "available" &&
+      cost.amount === String(fee));
+  }
+  check(pos === lines.length);
+}
+
 // A public purchase cannot promise one amount and issue another. Escrow
 // exchanges reserve from the holder and settle from held escrow. Historical
 // direct conversions and clawbacks still debit an available balance.
@@ -293,6 +331,7 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
     legs: bundled ? parts.map(cycle ? cycleLeg : bundleLeg) : ops.map(op => leg(op, !approved, unit, result.receipt === undefined)),
     postings: approved ? null : postings(result.outputs), settlement: settlementLink, checkpoint: anchor };
   shape(record);
+  checkPaymentAmounts(record, result);
   const proof = await sign(secret, "recording", record);
   check(await verifies(authority, proof, "recording", record));
   return { record, signature: proof };
@@ -530,7 +569,11 @@ export async function verifyRecording(object, { unit, tx_id, authority, operator
         for (const phase of record.phases) {
           const leg = record.legs.find(item => item.kind === "release" && item.hold_id === phase.hold_id);
           const prior = await fetchProof(lookup, unit, phase.previous);
-          const event = prior?.receipts?.find(item => item.account === leg.from)?.evidence;
+          if (!prior) {
+            elements.outputs = "missing";
+            return report;
+          }
+          const event = prior.receipts?.find(item => item.account === leg.from)?.evidence;
           check(event?.hash === phase.after && prior.record.unit === unit &&
             prior.record.tx_id === phase.previous && prior.record.authority === authority &&
             prior.record.status === "settled" && prior.record.receipt.class === "B" &&
@@ -552,8 +595,11 @@ export async function verifyRecording(object, { unit, tx_id, authority, operator
       } else if (original.receipt) check(record.legs.every(item => same(item, leg(item, true, unit))));
       elements.outputs = "verified";
       elements.amounts = "broken";
-      check(same(record.postings, postings(original.outputs)));
-      elements.amounts = "verified";
+      try {
+        check(same(record.postings, postings(original.outputs)));
+        checkPaymentAmounts(record, original);
+        elements.amounts = "verified";
+      } catch { /* The signed output set and party evidence can still be checked independently. */ }
     }
     check(epoch(now));
     await inspectEvents(report, record, current, now);

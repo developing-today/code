@@ -58,12 +58,24 @@ its own iroh (or paired-node) transport.
 - `tests/hw_shell_contract.rs`: contract check on `CONTRACT_NAME`,
   `CONTRACT_VERSION`, `capability_statement()`, initial `HwShell`
   state, and `join_frame()` / `resume_frame()` behavior;
+- `tests/capability_error_0329z.rs`: capability statement frame and
+  named-exclusion pins plus `HwError` classification/formatting
+  invariants;
 - `tests/hw_shell_contract_1142z.rs`: capability-statement frame and
   exclusion pins (`join`/`form_result`, empty `providers_declared`,
   the four named exclusions) and `HwError::is_exclusion()` checks;
+- `tests/hw_shell_parity_0243z.rs` (#10929, #27689, #28004):
+  `WireProfile::Thin` single-room occupancy, atomic presence-delta
+  rollback, and display-strip budget parity checks;
+- `tests/hw_shell_parity_1245z.rs` (#10929): wake/join/fold
+  lifecycle, confirm-without-choice refusal, and free-text exclusion
+  parity checks;
 - `tests/hw_shell_parity_1530z.rs`: capability-statement exclusion
   parity, `HwError` classification, and `ThinClient` initial-state
   parity checks;
+- `tests/hw_thin_profile_1105z.rs` (`S3.16`): `ThinClient` initial
+  state, single-room subscribe/unsubscribe frame round-trips, and
+  guard errors (`AlreadySubscribed`, `WrongRoom`, invalid room IDs);
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
@@ -84,6 +96,6 @@ cargo test -p id-hw-shell
 `pkgs/id/crates/id-hw-shell` is a `pkgs/id` workspace member exercised by
 [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
 on the nightly `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch`
-(`10–360 min` timeout per job). This schedule is inventoried in
+(`5–60 min` timeout per job). This schedule is inventoried in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 under Surface 4.

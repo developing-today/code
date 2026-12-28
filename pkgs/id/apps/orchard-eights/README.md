@@ -45,6 +45,7 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
 - **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).

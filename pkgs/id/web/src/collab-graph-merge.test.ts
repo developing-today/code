@@ -3,6 +3,7 @@ import { type Node } from "prosemirror-model";
 import { ReplaceStep, Step, Transform } from "prosemirror-transform";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type GraphDivergence, mergeGraphDocument } from "./collab-graph-merge";
+import { previewDocumentFork } from "./collab-graph-native";
 import { getSchema } from "./editor";
 
 const pack = new Packr({ useRecords: false, structuredClone: false });
@@ -59,6 +60,23 @@ afterEach(() => {
 });
 
 describe("graph document branch transforms (#32509)", () => {
+  it("reviews disjoint native edits without a choice and rejects malformed byte arrays", () => {
+    const data = input(replace(1, 2, "A"), replace(6, 7, "F"));
+    const wire = JSON.parse(JSON.stringify(data, (_, value) => (value instanceof Uint8Array ? [...value] : value)));
+    const preview = previewDocumentFork(wire, []);
+    expectFold(preview, document("AbcdeFgh"));
+    expect(preview.previewOnly).toBe(true);
+    expect(preview.original).toEqual(data.base.pm);
+    expect(preview.left).toEqual(data.left.pm);
+    expect(preview.right).toEqual(data.right.pm);
+    expect(() => previewDocumentFork(wire, ["--left"])).toThrow(/Expected/);
+    expect(() => previewDocumentFork(wire, ["--right", "unknown"])).toThrow();
+    for (const bad of [-1, 256, 0.5, "0", null]) {
+      wire.left.batches[0].frame[0] = bad;
+      expect(() => previewDocumentFork(wire, [])).toThrow(/Bad native frame/);
+    }
+  });
+
   it("matches string splicing for every pair of disjoint one-character edits, in either order", () => {
     for (let i = 0; i < text.length; i++) {
       for (let j = 0; j < text.length; j++) {

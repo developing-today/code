@@ -16,7 +16,11 @@ const bundle = async options => Buffer.from((await build({ ...options, write: fa
 const exportKey = async key => [...new Uint8Array(await crypto.subtle.exportKey("raw", key))];
 
 test("the signed cold boot listing measures a real offline demo and a warm reopening", async t => {
-  const { wasm: module } = await owned();
+  const { wasm: module, buildSha256 } = await owned();
+  // Only authorized lengths from the owned build. The raw module is
+  // delivered via the signed pack, never an extra browser test channel.
+  const sourceLengths = await Promise.all(["web/main.roc", "core/main.roc", "core/App.roc"]
+    .map(async name => (await readFile("../id/apps/checklist/" + name)).byteLength));
   const { host, status, wasm, payload, publish, graph, query } = await setup(t, "reviewed", false, {
     bytes: module.bytes, actions: [{ op: "input", text: "add a Milk", participant: 1 },
       { op: "touch", text: "check a", participant: 1 }],
@@ -66,6 +70,7 @@ test("the signed cold boot listing measures a real offline demo and a warm reope
     const authority = await importKey(data.admission), issuer = await importKey(data.issuer);
     const decodeBrotli = await createBrotliDecoder(new Uint8Array(await (await fetch("/decoder")).arrayBuffer()), pin);
     const store = new Map(), samples = window.samples = [];
+    window.sessions = [];
     const options = { store, plan, decodeBrotli, trust: { actor: "publisher", role: "publisher", key: issuer },
       authorize: () => "public",
       request(ids) {
@@ -81,9 +86,11 @@ test("the signed cold boot listing measures a real offline demo and a warm reope
       admission: () => ({ record, signature: new Uint8Array(data.signature) }),
       read: id => id === manifest.id ? { file: manifest.file, bytes: new Uint8Array(manifest.bytes) } : null,
       openBoot: bootReader(() => options, row => samples.push(row)),
+      releaseSourceLengths: identity => identity.buildSha256 === data.buildSha256 ? data.sourceLengths : undefined,
+      observeReleaseSession: row => window.sessions.push(row),
       createWorker: () => new Worker("/worker.mjs", { type: "module" }),
     });
-  }, { query, binding, home: host.home, plan: pack.plan, pin, manifest: { ...pack.manifest, bytes: [...pack.manifest.bytes] },
+  }, { query, binding, buildSha256, sourceLengths, home: host.home, plan: pack.plan, pin, manifest: { ...pack.manifest, bytes: [...pack.manifest.bytes] },
     admission: await exportKey(host.authority), issuer: await exportKey(trust.key),
     record: status.packet.record, signature: [...status.packet.signature] });
   for (const kind of ["cold", "warm"]) {
@@ -98,8 +105,27 @@ test("the signed cold boot listing measures a real offline demo and a warm reope
     assert.equal(report.requests, Number(kind === "cold"));
     assert.equal(report.cacheHits, kind === "cold" ? 0 : 2);
     assert.equal(report.bootPackBytes, kind === "cold" ? pack.bundle.bytes.length : 0);
-    t.diagnostic(JSON.stringify({ kind, ...report }));
+    await page.waitForFunction(cache => window.sessions.at(-1)?.cache === cache, kind, { timeout: 10000 });
+    const session = await page.evaluate(() => window.sessions.at(-1));
+    assert.equal(session.buildSha256, buildSha256);
+    assert.equal(session.variantHash, pack.plan.variant.variantHash);
+    assert.equal(session.sizes.compiledBytes, module.bytes.length);
+    assert.equal(session.sizes.sourceBytes, sourceLengths.reduce((a,b)=>a+b));
+    assert.equal(session.sizes.sourceFiles, 3);
+    assert.ok(session.sizes.gzipBytes > 0);
+    assert.equal(session.transfer.requests, report.requests);
+    assert.equal(session.transfer.cacheHits, report.cacheHits);
+    assert.equal(session.transfer.bootPackBytes, report.bootPackBytes);
+    assert.equal(session.transfer.transferredBytes, report.bootPackBytes);
+    assert.equal(session.demo.steps, 2);
+    assert.equal(session.demo.graphBytes, 0);
+    assert.equal(session.demo.graphPulls, 0);
+    assert.ok(session.startup.firstViewMs >= 0);
+    assert.equal(session.startup.fetchMs === null, kind === "warm");
+    assert.equal(session.startup.packVerificationMs === null, kind === "warm");
+    t.diagnostic(JSON.stringify(session));
   }
+  assert.equal(await page.evaluate(() => window.sessions.length), 2);
   assert.deepEqual(downloads, [[wasm.id, ...payload.demos].sort()]);
   assert.deepEqual(errors, []);
 });

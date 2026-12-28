@@ -6,6 +6,8 @@ use id_store::collab_graph::{AccessChange, AccessOp};
 
 use super::super::super::history::{record, replay};
 use super::super::super::tests::events;
+use super::super::audit::{Admission, Evidence};
+use super::*;
 use super::*;
 
 #[test]
@@ -135,9 +137,85 @@ fn cold_access_history_controls_delivery_after_revocation_and_removal() -> Resul
         session: Some(previous),
         author: None,
     };
+    // Resolve the old authority from the complete signed record after the
+    // revocation and removal. No encryption key is available to this check.
+    let evidence = Evidence {
+        log: &reopened,
+        descriptor,
+        group: group(),
+        verified: &feed,
+        ceiling: "private",
+    };
+    let original = Admission {
+        opening: &opening,
+        position: Position::default(),
+        authority: &initial.current,
+        at_ms: 30_500,
+    };
+    let cleared = |_: &Key, tier: &str| tier == "private";
+    assert_eq!(old.audit_history(evidence, original, cleared)?, previous);
+    assert!(
+        old.audit_history(evidence, original, |actor, _| actor != &key(2))
+            .is_err()
+    );
+    for invalid in [
+        Admission {
+            authority: &state.current,
+            ..original
+        },
+        Admission {
+            at_ms: 29_999,
+            ..original
+        },
+        Admission {
+            at_ms: 31_001,
+            ..original
+        },
+        Admission {
+            position,
+            ..original
+        },
+    ] {
+        assert!(old.audit_history(evidence, invalid, cleared).is_err());
+    }
+    let mut altered = feed.clone();
+    altered[1].at = Some(17);
+    for invalid in [
+        Evidence {
+            verified: &feed[..1],
+            ..evidence
+        },
+        Evidence {
+            verified: &altered,
+            ..evidence
+        },
+        Evidence {
+            ceiling: "internal",
+            ..evidence
+        },
+    ] {
+        assert!(old.audit_history(invalid, original, cleared).is_err());
+    }
+    let mut broken = Packet::decode(&old.encode()?, true)?;
+    let Body::Encrypted { signature, .. } = &mut broken.body else {
+        anyhow::bail!("expected ciphertext")
+    };
+    signature[0] ^= 1;
+    assert!(broken.audit_history(evidence, original, cleared).is_err());
+
     let second = after.sign(&owner, position, &frame(1)?)?;
     let packet = after.protect(&second, &owner, Some(admin))?;
     assert_eq!(packet.audit_at(true, position)?.1.authority, state.current);
+    let current = Admission {
+        opening: &opening,
+        position,
+        authority: &state.current,
+        at_ms: 33_000,
+    };
+    let audited = packet.audit_history(evidence, current, cleared)?;
+    assert_eq!(audited.author, hex_encode(&key(1)));
+    assert_eq!(audited.previous_batch.as_ref(), Some(&previous.operation));
+    assert!(packet.audit_history(evidence, original, cleared).is_err());
     assert_eq!(
         after.open(&packet, position, &key(3), Some(reader))?,
         second

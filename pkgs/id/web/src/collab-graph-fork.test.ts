@@ -4,6 +4,19 @@ import { savedPM } from "./collab-graph";
 import { documentFork } from "./test-fixtures/document-fork";
 
 describe("private Explorer document proposals (#32509)", () => {
+  it("requires current native evidence for each private catalog branch", () => {
+    const { base, left, right, documentRevision, revoke } = documentFork("reader");
+    const input = { base, output: left, classification: "private" };
+    expect(documentRevision(input, "reader")).toBe(true);
+    expect(documentRevision({ ...input, output: right }, "reader")).toBe(true);
+    expect(documentRevision({ ...input, base: right }, "reader")).toBe(false);
+    expect(documentRevision({ ...input, classification: "public" }, "reader")).toBe(false);
+    expect(documentRevision({ ...input, output: { ...left, bytes: right.bytes } }, "reader")).toBe(false);
+    expect(() => documentRevision(input, "stranger")).toThrow();
+    revoke();
+    expect(() => documentRevision(input, "reader")).toThrow();
+  });
+
   it("shows source ranges and binds the selected fold with both signed heads", () => {
     const { base, left, right, documentMerge, path } = documentFork("reader");
     const inputs = { base, left, right, resolutions: [] };

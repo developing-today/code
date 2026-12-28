@@ -3415,7 +3415,7 @@
     "version": "0.1.0",
     "description": "Rummager collections, Cobweb live and snapshot transclusion, and multi-parent graph objects addressed via id:// URIs.",
     "service": false,
-    "permissions": ["graph", "graph.read"],
+    "permissions": ["graph", "graph.read", "graph.get"],
     "platforms": [
       "Web",
       "roc-world",

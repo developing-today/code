@@ -17,6 +17,7 @@ import {
 } from "../store/publish.mjs";
 import { defaultRegistry } from "../platforms/system-registry.mjs";
 import { catalogDb } from "./catalog-db.mjs";
+import { fetchPublishedCartridges, mergeAndFilterCartridges } from "../system/system.mjs";
 
 const COMMIT_A = "a".repeat(40);
 const COMMIT_B = "b".repeat(40);
@@ -830,4 +831,18 @@ test("oracle: store/publish.mjs .pub-compile-btn calls compile_source and submit
   assert.equal(submitted[0].dtRepo, "https://git.security.cab/developing-today/code.git");
   assert.equal(submitted[0].commit, COMMIT_A);
   assert.equal(submitted[0].licenseFiles.length, 1);
+});
+
+test("an off-page cartridge link resolves by ID even when the first window has the same slug", async () => {
+  const requests = [];
+  const listing = id => ({ kind:"cartridge", systemId:"chip8", id, cartridgeSlug:"same" });
+  const fetchImpl = async path => {
+    requests.push(path);
+    return Response.json({ listings: path.endsWith("?id=last") ? [listing("last")] : [listing("first")] });
+  };
+  const published = await fetchPublishedCartridges("chip8", "last", fetchImpl);
+  assert.deepEqual(requests, ["/try/store/api?kind=cartridge&systemId=chip8", "/try/store/api?id=last"]);
+  assert.equal(mergeAndFilterCartridges({ published })[0].appId, "last");
+  const refetched = await fetchPublishedCartridges("chip8", "last", async () => Response.json({listings:[]}));
+  assert.ok(!refetched.some(row => row.appId === "last"));
 });

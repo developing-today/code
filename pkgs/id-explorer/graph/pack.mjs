@@ -217,10 +217,13 @@ export function bootMembers(events, listed = []) {
   requireValid(Array.isArray(events) && events.length <= 256 &&
     Array.isArray(listed) && listed.length <= MAX_OBJECTS, "Invalid boot references");
   const refs = new Map();
-  for (const { ref, binding } of events) {
-    const id = binding ? binding.object : ref;
+  for (const { ref, binding, bytes, error } of events) {
+    requireValid(error === undefined, "A refused graph read cannot supply a boot dependency");
+    // A page pins the immutable result snapshot, never just its first slice.
+    const snapshot = binding?.schema === "id.graph.page/v1" ? binding.snapshot : undefined;
+    const id = snapshot ?? (binding ? binding.object : ref);
     checkId(id);
-    const content = binding ? binding.content : ref;
+    const content = snapshot ?? (binding ? binding.content : digest(bytes));
     checkId(content);
     requireValid(!refs.has(id) || refs.get(id).content === content, "Conflicting boot observations");
     refs.set(id, { ref: id, content, observed: true, listed: false });

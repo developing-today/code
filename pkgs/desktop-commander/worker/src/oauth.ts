@@ -181,6 +181,8 @@ function isRegistrableRedirectUri(value: string): boolean {
   } catch {
     return false;
   }
+  // OAuth 2.1 §2.3.1 / RFC 6749 §3.1.2 forbid fragments; also reject embedded userinfo.
+  if (url.hash !== "" || url.username !== "" || url.password !== "") return false;
   if (url.protocol === "https:") return true;
   // Loopback http is allowed for native / desktop clients (RFC 8252).
   if (url.protocol === "http:") {
@@ -334,6 +336,7 @@ interface AccessClaims {
   email?: string;
   aud?: string | string[];
   exp?: number;
+  nbf?: number;
   iss?: string;
   [key: string]: unknown;
 }
@@ -354,6 +357,7 @@ async function fetchJwks(teamDomain: string): Promise<JsonWebKey[] | null> {
 }
 
 export async function verifyAccessAssertion(request: Request, env: OAuthEnv): Promise<AccessClaims | null> {
+  if (!env.ACCESS_AUD || !env.ACCESS_TEAM_DOMAIN) return null;
   const jwt = request.headers.get("Cf-Access-Jwt-Assertion");
   if (!jwt) return null;
   const parts = jwt.split(".");
@@ -391,7 +395,10 @@ export async function verifyAccessAssertion(request: Request, env: OAuthEnv): Pr
   if (!verified) return null;
 
   const now = Math.floor(Date.now() / 1000);
-  if (typeof claims.exp !== "number" || claims.exp <= now) return null;
+  if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp) || claims.exp <= now) return null;
+  if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || !Number.isFinite(claims.nbf) || claims.nbf > now)) {
+    return null;
+  }
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (!audiences.includes(env.ACCESS_AUD)) return null;
   if (claims.iss !== `https://${env.ACCESS_TEAM_DOMAIN}`) return null;
@@ -563,7 +570,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       return oauthError("invalid_grant", "client_id does not match the authorization request");
     if (record.redirect_uri !== redirectUri)
       return oauthError("invalid_grant", "redirect_uri does not match the authorization request");
-    if ((await sha256Base64url(verifier)) !== record.code_challenge) {
+    if (!timingSafeEqual(await sha256Base64url(verifier), record.code_challenge)) {
       return oauthError("invalid_grant", "PKCE code_verifier does not match the challenge");
     }
     return issueTokens(env, clientId, record.scope);
@@ -592,6 +599,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
 // /mcp bearer validation.
 
 export async function isValidAccessToken(env: OAuthEnv, token: string): Promise<boolean> {
+  if (!token || /[\s\x00-\x1f\x7f]/.test(token)) return false;
   const record = await env.OAUTH_KV.get<TokenRecord>(`at:${await sha256Hex(token)}`, "json");
   return record !== null && record.exp > Math.floor(Date.now() / 1000);
 }

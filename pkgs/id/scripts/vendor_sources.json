@@ -36,12 +36,7 @@
       "licenseEvidence": "exoticorn/microw8 UNLICENSE places the runtime and example cartridges in the public domain.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "examples/**/*.uw8",
-          "examples/wat/*.wat",
-          "examples/c/cart.c",
-          "examples/zig/main.zig"
-        ],
+        "includePatterns": ["examples/**/*.uw8", "examples/wat/*.wat", "examples/c/cart.c", "examples/zig/main.zig"],
         "excludePatterns": ["examples/include/**"]
       }
     },
@@ -68,10 +63,7 @@
           "demos/bunny/*.py",
           "templates/nim/**/*.tic"
         ],
-        "excludePatterns": [
-          "demos/wasm/src/tic80.zig",
-          "demos/bunny/wasmmark/src/tic80.zig"
-        ]
+        "excludePatterns": ["demos/wasm/src/tic80.zig", "demos/bunny/wasmmark/src/tic80.zig"]
       }
     },
     {
@@ -89,10 +81,7 @@
       "discovery": {
         "mode": "glob",
         "includePatterns": ["python/pyxel/examples/[0-9][0-9]_*.py"],
-        "excludePatterns": [
-          "python/pyxel/examples/cube/tools/**",
-          "python/tests/**"
-        ]
+        "excludePatterns": ["python/pyxel/examples/cube/tools/**", "python/tests/**"]
       }
     },
     {
@@ -110,10 +99,7 @@
       "discovery": {
         "mode": "glob",
         "includePatterns": ["src/OS/DiskOS/Demos/*.lk12"],
-        "excludePatterns": [
-          "src/BIOS/Splash/*.lk12",
-          "src/OS/DiskOS/APIS/*.lua"
-        ]
+        "excludePatterns": ["src/BIOS/Splash/*.lk12", "src/OS/DiskOS/APIS/*.lua"]
       }
     },
     {
@@ -130,10 +116,7 @@
       "licenseEvidence": "timoinutilis/lowres-nx LICENSE grants Zlib License for core and bundled .nx programs.",
       "discovery": {
         "mode": "glob",
-        "includePatterns": [
-          "programs/*.nx",
-          "programs test/*.nx"
-        ],
+        "includePatterns": ["programs/*.nx", "programs test/*.nx"],
         "excludePatterns": ["platform/**"]
       }
     },
@@ -151,17 +134,8 @@
       "licenseEvidence": "vircon32/ConsoleSoftware License.md licenses source code under BSD-3-Clause and assets under CC-BY-4.0.",
       "discovery": {
         "mode": "project-dir",
-        "includePatterns": [
-          "Games/*/Make.sh",
-          "GameDemos/*/Make.sh",
-          "TechnicalDemos/*/bin/*.v32"
-        ],
-        "excludePatterns": [
-          "Bios/**",
-          "Libraries/**",
-          "TestPrograms/**",
-          "Tutorials/**"
-        ]
+        "includePatterns": ["Games/*/Make.sh", "GameDemos/*/Make.sh", "TechnicalDemos/*/bin/*.v32"],
+        "excludePatterns": ["Bios/**", "Libraries/**", "TestPrograms/**", "Tutorials/**"]
       }
     },
     {
@@ -179,10 +153,7 @@
       "discovery": {
         "mode": "project-dir",
         "includePatterns": ["examples/*/Makefile"],
-        "excludePatterns": [
-          "examples/Makefile",
-          "examples/overlays/*/**"
-        ]
+        "excludePatterns": ["examples/Makefile", "examples/overlays/*/**"]
       }
     },
     {
@@ -218,11 +189,7 @@
       "discovery": {
         "mode": "glob",
         "includePatterns": ["sample/**/out/release/rom.bin"],
-        "excludePatterns": [
-          "project/template/**",
-          "tools/**",
-          "sample/linkcable/pacman/**"
-        ]
+        "excludePatterns": ["project/template/**", "tools/**", "sample/linkcable/pacman/**"]
       }
     },
     {

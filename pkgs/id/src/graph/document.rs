@@ -13,6 +13,10 @@ use id_store::collab_graph::{Descriptor, DocumentLog};
 
 use super::{GraphStore, Objects};
 
+mod history;
+pub(super) mod merge;
+pub use history::history;
+
 /// The graph collection holds descriptors and signed names. The private
 /// document log stores the checked snapshots and signed author batches.
 pub const LOG_FILE: &str = "collab.redb";
@@ -52,6 +56,34 @@ impl GraphStore {
     }
 }
 
+fn note_public_key(note_owner: &str) -> Result<[u8; 32]> {
+    let key = id_groups::groups::log::key_from_hex(note_owner)?;
+    ensure!(
+        id_core::hex::hex_encode(&key) == note_owner,
+        "noncanonical note owner"
+    );
+    Ok(key)
+}
+
+/// Project an exact namespace fork for read-only private review. The caller
+/// supplies trusted pins independently of the content. This local adapter
+/// accepts only owner edits under a single approved historical grant.
+pub fn fork(
+    root: &Path,
+    doc: &str,
+    parents: [&str; 2],
+    note_owner: &str,
+    editor_build: &str,
+    authority: &str,
+) -> Result<id_store::collab_graph::witness::divergence::Divergence> {
+    let key = note_public_key(note_owner)?;
+    let log = DocumentLog::open_existing(root.join(LOG_FILE))?;
+    authorized(&log, doc)?;
+    log.verified_divergence(doc, parents, key, "private", editor_build, |batch| {
+        batch.doc == doc && batch.author == note_owner && batch.authority == authority
+    })
+}
+
 /// Read exact saved bytes, with no automatic winner for conflicting heads.
 /// A signed name is scoped to the requested owner. A direct ID needs no
 /// graph index, so the original document remains readable after a rebind.
@@ -62,11 +94,7 @@ pub fn read(
     revision: Option<&str>,
     note_owner: &str,
 ) -> Result<Vec<u8>> {
-    let key = id_groups::groups::log::key_from_hex(note_owner)?;
-    ensure!(
-        id_core::hex::hex_encode(&key) == note_owner,
-        "noncanonical note owner"
-    );
+    let key = note_public_key(note_owner)?;
     let doc = if let Some(owner) = owner {
         let graph = GraphStore::open_read_only(root)?;
         let bindings = graph.names(owner, Some(source), None, None, None)?;

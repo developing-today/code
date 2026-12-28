@@ -2,7 +2,7 @@
 
 Amber (A, the challenger) and Blue (B) share a five-by-five orchard. Each takes six turns to lay translucent glass over pairs of fruit. The number on each fruit is its value. Only the top color earns those points, so covering fruit steals it from whoever held it. The player with the higher total after turn 12 wins. Equal scores draw. Either player may instead concede mid-match and lose at once. The view states the GOAL and the DANGER (a cover steals both fruits; a rack flips only when used; edge panes are rejected; hint/retry raise the grade bar; concede loses at once, grade F) on every turn.
 
-The host seed picks one of 25 fruit layouts (`seed % 25`); layout 0 is the canonical board used in the examples below, and the other layouts permute the same fruit, so a memorised opening line only works on the layout it was memorised for. Each rematch also advances to the next layout.
+By default the host seed picks one of 25 fruit layouts (`seed % 25`); layout 0 is the canonical board used in the examples below, and the other layouts permute the same fruit, so a memorised opening line only works on the layout it was memorised for. Each rematch also advances to the next layout.
 
 ## Play
 
@@ -27,6 +27,12 @@ Hosts queuing moves can send one event containing the turn (1 to 12), rack (`x` 
 
 A version 3 checkpoint holds both seat IDs, the cursor, up to twelve placements, the round, the hint count, the current notice, the layout seed, the retry count and the conceded side. Replay rebuilds the racks (including an even round's slanted start), visible layers and totals; only notices the game itself can set are accepted back, a hint notice only comes back paid for with the cursor where the hint left it (otherwise it would be a free oracle), and a concede only comes back mid-match from a side that could really concede (the cpu never concedes). Version 2 checkpoints (no seed/retries/conceded) and version 1 checkpoints (seat IDs, cursor and placements only) still restore, as layout 0 with no retries and no concede, version 1 also as round 1 with no hints and no notice. On a fresh layout-0 board, play `xzdxzsxzdxzsxzdxz` one key at a time for a Blue win, 18 to 2 (grade S). For an Amber win, send the numbered moves `1z7 2x0 3z8 4x0 5z3 6x5 7z18 8x5 9z16 10x10 11z13 12x10` for 23 to 17 (grade A, or B if a hint was used first).
 
+## Local replay
+
+Start the game with the unsigned seed `18446744073709551615` (`18446744073709551615n` in JavaScript) for the seed-zero opening driven by participant commands. This preset requests no subscriptions and ignores host events. The game keeps this preset across resets, rematches and save restores. Seed zero itself retains the ordinary subscriptions.
+
+Try `x` then `z` to open on the canonical fruit layout. Rematches advance the layout normally. Only local saves include `"local_only":1`.
+
 ## Platforms & Capabilities
 
 `app.toml` declares the runtime contract for `glass-orchard` (`id = "glass-orchard"`, `name = "Glass Orchard"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/glass-orchard"`):
@@ -35,7 +41,7 @@ A version 3 checkpoint holds both seat IDs, the cursor, up to twelve placements,
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/glass-orchard-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["players"]`
-- **Host capability subscription (`wants`) & tests:** `game/Game.roc:459` unconditionally emits `{"v":1,"subscribe":["players"],"requests":[]}` and `game/Game.roc` defines 40 `expect` checks.
+- The default `wants` response subscribes to `players`. Inline `expect` tests in `game/Game.roc` cover ordinary play and local replay.
 
 Build each target from `pkgs/id` using `bash apps/glass-orchard/program/build.sh`, `bash apps/glass-orchard/web/build.sh`, and `bash apps/glass-orchard/stdio/build.sh`.
 
@@ -55,3 +61,4 @@ Build each target from `pkgs/id` using `bash apps/glass-orchard/program/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants and capability parity** — The default `players` subscription follows the [host protocol](../../crates/id-caps/WANTS_PROTOCOL.md) and the permissions in `app.toml`.

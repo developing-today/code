@@ -6,6 +6,8 @@ import { NamespaceAuthority, verifyActionReceipt } from "../src/namespace-regist
 import { NamedClaims } from "../src/namespace-claims.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
 import { NamespaceControl } from "../src/namespace-control.mjs";
+import { NamespaceFederation } from "../src/namespace-federation.mjs";
+import { GlobalRegistry } from "../src/namespace-global.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 
@@ -93,7 +95,7 @@ test("signed acceptance keeps an exact historical binding and opens a clean owne
 });
 
 test("freeze covers control, marks publication, preserves resolution until emergency, and applies combined remedies atomically", async t => {
-  const { control, delegates, submit, sign, act, claims, name, ns, clock } = await fixture(t);
+  const { authority, control, delegates, submit, sign, act, claims, name, ns, clock, trust } = await fixture(t);
   const offer = await submit(a, "offer", { recipient: b });
   const { id: caseId } = await submit(reporter, "file", { ground: "abuse", evidence: id(3) });
   const rationale = "Reviewed";
@@ -129,10 +131,25 @@ test("freeze covers control, marks publication, preserves resolution until emerg
   assert.equal(view[0].rationale, rationale);
   for (const secret of [reporter, id(3)]) assert.ok(!JSON.stringify(view).includes(secret));
   await assert.rejects(claims.claim(b,"Studio"));
+  const catalog = catalogDb();
+  t.after(catalog.close);
+  const { normalize } = trust;
+  const registry = new GlobalRegistry(new NamespaceAuthority(catalog), {
+    registry: id(52), operators: [trust.key(a), trust.key(b)], normalize,
+  });
+  const federation = new NamespaceFederation(authority, { registry, normalize, pin: () => false });
+  const alias = await federation.prepare("studio", "public");
+  const current = await federation.prepare("NewStudio", "public");
+  assert.equal(alias.root.namespace, ns);
+  assert.equal(alias.current(), true);
   clock.now = decision.outcome.redirectUntil;
+  assert.equal(alias.current(), false);
+  assert.equal(current.current(), true);
   await assert.rejects(claims.resolve("studio","public"));
   const newer = await claims.claim(b,"Studio");
   assert.notEqual(newer.genesis.id, ns);
+  assert.equal(alias.current(), false);
+  assert.equal((await federation.resolve("studio", "public")).namespace, newer.genesis.id);
   assert.equal((await claims.resolve("NewStudio","public")).genesis.id, ns);
   assert.equal(delegates.history(ns,path,"public")[0].id, bound.id);
   t.diagnostic(JSON.stringify({ screened: 1, marked: 1, combinedRollback: true, redirectMonths: 12 }));

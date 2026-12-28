@@ -32,7 +32,7 @@ pub mod session;
 /// Register only on a node explicitly hosting graph collaboration.
 pub const ALPN: &[u8] = b"/id-collab/1";
 /// Explicit opt-in only. The ID relay contract names this operator service.
-pub const OPERATOR_RELAY: &str = "https://relay.security.cab";
+pub use id_core::connectivity::OPERATOR_RELAY;
 
 /// Build a single pinned relay route. Reject a direct-capable, offline or
 /// differently homed endpoint instead of silently choosing another path.
