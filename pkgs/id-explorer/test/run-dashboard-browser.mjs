@@ -74,13 +74,14 @@ const css = await readFile("player/run-dashboard.css");
 let dispose;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
-  const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+  const context = await browser.newContext({ viewport: { width: 1100, height: 850 } });
+  const page = await context.newPage();
   const errors = [];
   let downloads = 0;
   const root = newRunSpan(), server = [];
   const observe = component => input => server.push({ component, input });
   page.on("pageerror", error => errors.push(String(error)));
-  await page.context().route("**/*", async route => {
+  await context.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin !== "https://metrics.test") return route.abort();
     if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
@@ -224,7 +225,7 @@ try {
   }, { app, buildSha256, root, sourceLengths });
   // A fresh peer downloads the real captured demo, including its manifest
   // and group. Only the independently pinned descriptor crosses Playwright.
-  const peer = await page.context().newPage();
+  const peer = await context.newPage();
   peer.on("pageerror", error => errors.push(String(error)));
   await peer.goto("https://metrics.test/");
   const channel = randomUUID();
