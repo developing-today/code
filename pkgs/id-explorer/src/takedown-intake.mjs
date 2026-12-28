@@ -225,8 +225,10 @@ export class TakedownIntake {
       if (moderate) moderationSource(sql, event, this.#operator(session));
       if (workflow) reviewSource(sql, this.#trust, event);
       if (decision) decisionCase(sql, event.data.filing, this.#operator(session));
-      const row = sql(`SELECT id,signed FROM takedown_filings WHERE actor=?1 AND nonce=?2
-        UNION ALL SELECT id,signed FROM account_reports WHERE actor=?1 AND nonce=?2
+      // workerd caps a compound SELECT at five terms. Both reads are
+      // inside the same transaction and share the same nonce space.
+      const row = sql("SELECT id,signed FROM account_reports WHERE actor=? AND nonce=?", actor, nonce)[0] ??
+        sql(`SELECT id,signed FROM takedown_filings WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_holds WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_moderation WHERE actor=?1 AND nonce=?2
         UNION ALL SELECT id,signed FROM takedown_review_events WHERE actor=?1 AND nonce=?2
