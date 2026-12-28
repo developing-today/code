@@ -525,58 +525,70 @@ stdio_view = |model| {
 
 # --- Records, snapshot, restore -------------------------------------------------
 
+## Both wire formats have fixed nesting (at most three containers).
+## Keep the generic JSON byte limit and quote strings without applying
+## the screen's sanitation, which would change the saved journal.
+bounded_json : List(Str) -> Str
+bounded_json = |fields| {
+    text = "{${Str.join_with(fields, ",")}}"
+    if Str.count_utf8_bytes(text) <= RocJson.max_output_bytes { text } else { "{}" }
+}
+
+frame_json : List(U64) -> Str
+frame_json = |tiles| "[${Str.join_with(List.map(tiles, |tile| U64.to_str(tile)), ",")}]"
+
+strings_json : List(Str) -> Str
+strings_json = |lines| "[${Str.join_with(List.map(lines, Line.json_quote), ",")}]"
+
+counts_json : Model -> Str
+counts_json = |m| "\"moves\":${U64.to_str(m.moves)},\"hints\":${U64.to_str(m.hints)},\"undos\":${U64.to_str(m.undos)}"
+
+journal_json : Model -> Str
+journal_json = |m| "\"journal\":${strings_json(m.journal)},\"steps\":${U64.to_str(m.steps)},\"last_msg\":${Line.json_quote(m.last_msg)}"
+
 ## The puzzle has no hidden information: records show the whole frame.
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
-    { key: "app_id", value: RocJson.String("fifteen-puzzle") },
-    { key: "deal", value: num(model.seed) },
-    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
-    { key: "rows", value: RocJson.from_strings(rows_text(model.tiles)) },
-    { key: "moves", value: num(model.moves) },
-    { key: "hints", value: num(model.hints) },
-    { key: "undos", value: num(model.undos) },
-    { key: "in_place", value: num(in_place(model)) },
-    { key: "distance", value: num(manhattan(model.tiles)) },
-    { key: "par", value: num(par(model)) },
-    { key: "budget", value: num(move_budget(model)) },
-    { key: "moves_left", value: num(moves_left(model)) },
-    { key: "grade", value: RocJson.String(grade(model)) },
-    { key: "score", value: num(score(model)) },
-    { key: "level", value: num(model.level + 1) },
-    { key: "solved", value: RocJson.Bool(solved(model)) },
-    { key: "failed", value: RocJson.Bool(failed(model)) },
-    { key: "journal", value: RocJson.from_strings(model.journal) },
-    { key: "steps", value: num(model.steps) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
-    {
-        key: "app_result",
-        value: RocJson.Object([
-            { key: "app_id", value: RocJson.String("fifteen-puzzle") },
-            { key: "result_kind", value: RocJson.String("score") },
-            { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
-            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else if failed(model) { "failed" } else { "in_progress" }) },
-            { key: "summary", value: RocJson.String("${U64.to_str(in_place(model))} of 15 tiles in place after ${U64.to_str(model.moves)} moves (par ${U64.to_str(par(model))}, grade ${grade(model)})") },
-        ]),
-    },
-]), "{}")
-
-num : U64 -> RocJson
-num = |n| RocJson.Number(U64.to_str(n))
+records = |model| {
+    home = U64.to_str(in_place(model))
+    goal = U64.to_str(par(model))
+    rank = grade(model)
+    won = solved(model)
+    lost = failed(model)
+    outcome = if won { "solved" } else if lost { "failed" } else { "in_progress" }
+    summary = "${home} of 15 tiles in place after ${U64.to_str(model.moves)} moves (par ${goal}, grade ${rank})"
+    bounded_json([
+        "\"app_id\":\"fifteen-puzzle\"",
+        "\"deal\":${U64.to_str(model.seed)}",
+        "\"tiles\":${frame_json(model.tiles)}",
+        "\"rows\":${strings_json(rows_text(model.tiles))}",
+        counts_json(model),
+        "\"in_place\":${home}",
+        "\"distance\":${U64.to_str(manhattan(model.tiles))}",
+        "\"par\":${goal}",
+        "\"budget\":${U64.to_str(move_budget(model))}",
+        "\"moves_left\":${U64.to_str(moves_left(model))}",
+        "\"grade\":${Line.json_quote(rank)}",
+        "\"score\":${U64.to_str(score(model))}",
+        "\"level\":${U64.to_str(model.level + 1)}",
+        "\"solved\":${if won { "true" } else { "false" }}",
+        "\"failed\":${if lost { "true" } else { "false" }}",
+        journal_json(model),
+        "\"app_result\":{\"app_id\":\"fifteen-puzzle\",\"result_kind\":\"score\",\"players\":[\"p1\"]",
+        "\"outcome\":${Line.json_quote(outcome)}",
+        "\"summary\":${Line.json_quote(summary)}}",
+    ])
+}
 
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
-    { key: "v", value: RocJson.String("FIFTEEN1") },
-    { key: "seed", value: num(model.seed) },
-    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
-    { key: "moves", value: num(model.moves) },
-    { key: "hints", value: num(model.hints) },
-    { key: "undos", value: num(model.undos) },
-    { key: "level", value: num(model.level) },
-    { key: "past", value: RocJson.Array(List.map(model.past, |tiles| RocJson.Array(List.map(tiles, num)))) },
-    { key: "journal", value: RocJson.from_strings(model.journal) },
-    { key: "steps", value: num(model.steps) },
-    { key: "last_msg", value: RocJson.String(model.last_msg) },
-]), "{}")
+snapshot = |model| bounded_json([
+    "\"v\":\"FIFTEEN1\"",
+    "\"seed\":${U64.to_str(model.seed)}",
+    "\"tiles\":${frame_json(model.tiles)}",
+    counts_json(model),
+    "\"level\":${U64.to_str(model.level)}",
+    "\"past\":[${Str.join_with(List.map(model.past, frame_json), ",")}]",
+    journal_json(model),
+])
 
 ## A restore refuses a frame that does not hold 0 to 15 once each, or that
 ## cannot be solved, and deals 1 instead.
@@ -928,4 +940,92 @@ expect {
         and layout(state, 0, 0) == view(state)
         and layout(state, 41, 17) == reference_layout(state, 41, 17)
     })
+}
+
+# Test-only oracles: the original recursive encoders, including member order.
+reference_records : Model -> Str
+reference_records = |model| RocJson.encode_or(RocJson.Object([
+    { key: "app_id", value: RocJson.String("fifteen-puzzle") },
+    { key: "deal", value: num(model.seed) },
+    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
+    { key: "rows", value: RocJson.from_strings(rows_text(model.tiles)) },
+    { key: "moves", value: num(model.moves) },
+    { key: "hints", value: num(model.hints) },
+    { key: "undos", value: num(model.undos) },
+    { key: "in_place", value: num(in_place(model)) },
+    { key: "distance", value: num(manhattan(model.tiles)) },
+    { key: "par", value: num(par(model)) },
+    { key: "budget", value: num(move_budget(model)) },
+    { key: "moves_left", value: num(moves_left(model)) },
+    { key: "grade", value: RocJson.String(grade(model)) },
+    { key: "score", value: num(score(model)) },
+    { key: "level", value: num(model.level + 1) },
+    { key: "solved", value: RocJson.Bool(solved(model)) },
+    { key: "failed", value: RocJson.Bool(failed(model)) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+    {
+        key: "app_result",
+        value: RocJson.Object([
+            { key: "app_id", value: RocJson.String("fifteen-puzzle") },
+            { key: "result_kind", value: RocJson.String("score") },
+            { key: "players", value: RocJson.Array([RocJson.String("p1")]) },
+            { key: "outcome", value: RocJson.String(if solved(model) { "solved" } else if failed(model) { "failed" } else { "in_progress" }) },
+            { key: "summary", value: RocJson.String("${U64.to_str(in_place(model))} of 15 tiles in place after ${U64.to_str(model.moves)} moves (par ${U64.to_str(par(model))}, grade ${grade(model)})") },
+        ]),
+    },
+]), "{}")
+
+num : U64 -> RocJson
+num = |n| RocJson.Number(U64.to_str(n))
+
+reference_snapshot : Model -> Str
+reference_snapshot = |model| RocJson.encode_or(RocJson.Object([
+    { key: "v", value: RocJson.String("FIFTEEN1") },
+    { key: "seed", value: num(model.seed) },
+    { key: "tiles", value: RocJson.Array(List.map(model.tiles, num)) },
+    { key: "moves", value: num(model.moves) },
+    { key: "hints", value: num(model.hints) },
+    { key: "undos", value: num(model.undos) },
+    { key: "level", value: num(model.level) },
+    { key: "past", value: RocJson.Array(List.map(model.past, |tiles| RocJson.Array(List.map(tiles, num)))) },
+    { key: "journal", value: RocJson.from_strings(model.journal) },
+    { key: "steps", value: num(model.steps) },
+    { key: "last_msg", value: RocJson.String(model.last_msg) },
+]), "{}")
+
+expect {
+    start = init(1)
+    moved = play(start, ["move 9", "hint", "left"])
+    states = [
+        start,
+        moved,
+        play(moved, ["undo", "status"]),
+        deal_at(7, 2),
+        { ..start, tiles: solved_tiles },
+        { ..start, moves: 192 },
+        { ..start, past: [[], [12, 99], solved_tiles], journal: [] },
+        { ..start, journal: List.repeat("a\"b\\c\n\t\u(1b) ✓", max_journal), last_msg: "ERROR: \r\u(8)\u(c)" },
+    ]
+    List.all(states, |m| records(m) == reference_records(m) and snapshot(m) == reference_snapshot(m))
+}
+
+# The byte limit is inclusive, measured after quoting. A multibyte suffix
+# crosses it even though the number of characters still fits.
+expect {
+    initial = init(1)
+    base = { ..initial, last_msg: "" }
+    save_room = RocJson.max_output_bytes - Str.count_utf8_bytes(reference_snapshot(base))
+    record_room = RocJson.max_output_bytes - Str.count_utf8_bytes(reference_records(base))
+    full_save = { ..base, last_msg: Str.repeat("x", save_room) }
+    full_record = { ..base, last_msg: Str.repeat("x", record_room) }
+    big_save = { ..base, last_msg: Str.concat(Str.repeat("x", save_room - 1), "é") }
+    big_record = { ..base, last_msg: Str.concat(Str.repeat("x", record_room - 1), "\"") }
+    Str.count_utf8_bytes(snapshot(full_save)) == RocJson.max_output_bytes
+    and snapshot(full_save) == reference_snapshot(full_save)
+    and Str.count_utf8_bytes(records(full_record)) == RocJson.max_output_bytes
+    and records(full_record) == reference_records(full_record)
+    and snapshot(big_save) == "{}" and snapshot(big_save) == reference_snapshot(big_save)
+    and records(big_record) == "{}" and records(big_record) == reference_records(big_record)
 }
