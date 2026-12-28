@@ -1,0 +1,127 @@
+// #32530. Private, server-local adapter for a catalog initialized by
+// TakedownIntake. The host supplies authorized graph IDs, never a caller's
+// claimed mappings. A policy can restrict the host's existing permissions,
+// never grant them. Remote notices have no effect on these reads.
+import { serveBatch } from "../graph/batch.mjs";
+import { pack, unpack } from "../graph/pack.mjs";
+import { canReadNamespace } from "./namespace-policy.mjs";
+import { rankNamespaces } from "./namespace-ranking.mjs";
+import { stableId } from "./namespace-registry.mjs";
+
+function check(ok) {
+  if (!ok) throw Error("Invalid takedown projection");
+}
+const graph = id => typeof id === "string" && stableId.test(id);
+const suspended = mark => mark.state === "suspended";
+const distinct = marks => [...new Map(marks.map(mark => [JSON.stringify(mark), mark])).values()];
+
+export class TakedownPolicy {
+  #sql;
+  constructor(authority) {
+    this.#sql = authority.sql;
+  }
+
+  #marks(scope, id, namespace = "") {
+    check(graph(id));
+    // One lift never cancels an independent suspension on the same target.
+    // Return the bounded public vocabulary only. No case, operator, reporter,
+    // reason text, receipt, counts or evidence escape into the resolver.
+    const rows = this.#sql(`SELECT DISTINCT coalesce(d.state,i.initial) AS state,
+      coalesce(d.rationale,i.rationale) AS rationale FROM takedown_items i
+      LEFT JOIN takedown_decisions d ON d.seq=(SELECT max(seq) FROM takedown_decisions
+        WHERE filing=i.filing AND item=i.item)
+      WHERE i.scope=? AND i.subject=? AND i.namespace=? ORDER BY state,rationale`, scope, id, namespace);
+    return rows.filter(row => row.state !== "clear").map(({ state, rationale }) => ({
+      scope, state, rationale, ...(state === "annotated" ? { label: "under takedown review" } : {}),
+    }));
+  }
+
+  // Check the descriptor and content hash when both are available. A bare
+  // object lookup intentionally does not inherit any name's restrictions.
+  inspect({ target, hash, namespace, nameId, binding }) {
+    const objects = this.#marks("object", target);
+    if (hash !== undefined && hash !== target) objects.push(...this.#marks("object", hash));
+    const marks = [...objects];
+    if ([namespace, nameId, binding].some(value => value !== undefined)) {
+      check([namespace, nameId, binding].every(graph));
+      marks.push(...this.#marks("binding", binding, namespace), ...this.#marks("name", nameId, namespace),
+        ...this.#marks("namespace-resolution", namespace, namespace));
+    }
+    const withheld = objects.some(suspended), blocked = marks.some(suspended);
+    const resolution = withheld ? "withhold-object" :
+      marks.some(m => suspended(m) && m.scope === "namespace-resolution") ? "unresolved-namespace" :
+      marks.some(m => suspended(m) && m.scope === "name") ? "unresolved-name" :
+      blocked ? "skip-binding" : "allow";
+    return { resolution, withheld, eligible: !blocked, takedowns: distinct(marks) };
+  }
+
+  // Call inside the publishing transaction with the complete authorized
+  // closure. A single withdrawn dependency disqualifies the release.
+  canPublish(closure, admit) {
+    check(Array.isArray(closure) && closure.length > 0 && typeof admit === "function");
+    return closure.every(row => admit(row) === true && this.inspect(row).eligible);
+  }
+
+  // rankNamespaces retains authority for visibility, ranking and ordering.
+  // Apply this gate before accessing any candidate's scoring signals.
+  rank(input, candidates, options) {
+    const marks = [];
+    const result = rankNamespaces(input, candidates, {
+      ...options,
+      admit: (candidate, query) => {
+        if (options.admit(candidate, query) !== true ||
+          !canReadNamespace(candidate.signals?.classification, options.ceiling ?? "public") ||
+          candidate.name !== query.name ||
+          (query.namespace !== null && query.namespace !== candidate.namespace) ||
+          (query.kind !== null && query.kind !== candidate.kind) ||
+          (query.signature !== null && query.signature !== candidate.signature)) return false;
+        const policy = this.inspect(candidate);
+        marks.push(...policy.takedowns);
+        return policy.eligible;
+      },
+    });
+    return { ...result, trace: { ...result.trace, takedowns: distinct(marks) } };
+  }
+
+  // For NamespaceOverrides.local: preserve the recorded ID, offline
+  // inventory and safety gate. A retracted replay cannot publish its score.
+  local(target, status, hash) {
+    check(typeof status?.retracted === "boolean");
+    const { withheld } = this.inspect({ target, hash });
+    return withheld ? { ...status, retracted: true, publishable: false } : status;
+  }
+
+  // Reuse graph/batch's preflight, per-payload and per-fragment checks.
+  // The trusted host supplies immutable identifiers for a resolved name.
+  batch(body, options) {
+    return serveBatch(body, { ...options, authorize: async (row, signal) => {
+      if (await options.authorize(structuredClone(row), signal) !== true) return false;
+      if (row.status !== "ok") return true;
+      const { binding, nameId, namespace } = row.args.ref ? {} : options.identify(structuredClone(row));
+      if (!row.args.ref && ![binding, nameId, namespace].every(graph)) return false;
+      return this.inspect({ target: row.object, hash: row.hash, binding, nameId, namespace }).eligible;
+    } });
+  }
+
+  pack(state, full = false) {
+    // Validate and detach the authorized collection before taking its
+    // closure. Dropping a file must drop all dependent links/properties too.
+    const { objects } = unpack(pack(state, false));
+    for (const [target, obj] of objects) {
+      if (this.inspect({ target, hash: obj.kind === "file" ? obj.hash : undefined }).withheld)
+        objects.delete(target);
+    }
+    let removed;
+    do {
+      removed = false;
+      for (const [id, obj] of objects) {
+        if ((obj.kind === "link" && (!objects.has(obj.from) || !objects.has(obj.to))) ||
+          (obj.kind === "property" && !objects.has(obj.subject))) {
+          objects.delete(id);
+          removed = true;
+        }
+      }
+    } while (removed);
+    return pack({ objects, blobs: state.blobs }, full);
+  }
+}

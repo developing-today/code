@@ -1,20 +1,23 @@
-// Private #32529 intake. Only the account catalog supplies the session,
-// trust projections and signing authority. Reports are not dispute commands:
-// this module has no freeze, suspension, publication or notification sender.
+// Private #32529 intake and #32530 operator decisions. Only the account
+// catalog supplies session, trust projections and signing authority.
+// Neither a report nor a notice can suspend a target or freeze control.
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
+import { appendDecision, assessDecision, decisionCase, indexFiling,
+  initializeDecisions, validateDecision } from "./takedown-decisions.mjs";
 
 const graph = s => typeof s === "string" && stableId.test(s);
 const hex = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const key = pin => crypto.subtle.importKey("raw", Uint8Array.from(pin.match(/../g), h => parseInt(h, 16)),
   "Ed25519", false, ["verify"]);
-const requestId = signed => graphRecord({ schema: "id.takedown.request/v1", signed }).id;
+const requestId = signed => graphRecord({ schema: signed.event.operation === "decide-takedown" ?
+  "id.takedown.operator/v1" : "id.takedown.request/v1", signed }).id;
 const reviewId = review => graphRecord({ schema: "id.takedown.assessment/v1", review }).id;
 const eventId = (signed, review, receipt) =>
-  graphRecord({ schema: "id.takedown.filing/v1", signed, review, receipt }).id;
+  graphRecord({ schema: review.decision ? "id.takedown.decision/v1" : "id.takedown.filing/v1", signed, review, receipt }).id;
 const ladder = Object.freeze(["provenance", "first-publish", "statement", "ownership"]);
 
 function check(ok) {
@@ -76,6 +79,7 @@ export class TakedownIntake {
     sql("CREATE INDEX IF NOT EXISTS filings_by_case ON takedown_filings(case_id,seq)");
     for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_filing_${op}
       BEFORE ${op} ON takedown_filings BEGIN SELECT RAISE(ABORT,'immutable filing'); END`);
+    initializeDecisions(this.#authority);
   }
 
   #session(session) {
@@ -149,9 +153,18 @@ export class TakedownIntake {
     return session;
   }
 
-  async file(request, input) {
+  file(request, input) {
+    return this.#record(request, input, false);
+  }
+
+  decide(request, input) {
+    return this.#record(request, input, true);
+  }
+
+  async #record(request, input, decision) {
     const signed = snapshotControl(input), { event } = signed;
-    validate(event);
+    if (decision) validateDecision(event);
+    else validate(event);
     const session = await this.#authenticated(request);
     const { sql, atomic } = this.#authority;
     const { actor, nonce } = event;
@@ -160,9 +173,13 @@ export class TakedownIntake {
     check(hex(pin) && await verifyControl(await key(pin), signed));
     const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
     check(hex(home));
+    const assess = () => decision ? assessDecision(sql, this.#trust, event, this.#operator(session)) :
+      this.#assessment(event);
     const previous = () => {
       this.#identity(session, event, pin, home);
-      const row = sql("SELECT id,signed FROM takedown_filings WHERE actor=? AND nonce=?", actor, nonce)[0];
+      if (decision) decisionCase(sql, event.data.filing, this.#operator(session));
+      const row = sql(`SELECT id,signed FROM takedown_filings WHERE actor=?1 AND nonce=?2
+        UNION ALL SELECT id,signed FROM takedown_decisions WHERE actor=?1 AND nonce=?2`, actor, nonce)[0];
       if (!row) return null;
       check(JSON.stringify(signed) === row.signed);
       return { id: row.id };
@@ -170,7 +187,7 @@ export class TakedownIntake {
     const before = atomic(() => {
       const result = previous();
       if (result) return { result };
-      return { review: this.#assessment(event) };
+      return { review: assess() };
     });
     if (before.result) return before.result;
     const { review } = before, at = Date.now();
@@ -185,7 +202,11 @@ export class TakedownIntake {
     return atomic(() => {
       const result = previous();
       if (result) return result;
-      check(Date.now() >= at && same(this.#assessment(event), review));
+      check(Date.now() >= at && same(assess(), review));
+      if (decision) {
+        appendDecision(sql, id, signed, review, receipt);
+        return { id };
+      }
       const caseId = graphRecord({ schema: "id.takedown.case/v1", matter: review.matter }).id;
       const row = sql(`INSERT INTO takedown_cases(id,matter,classification,opened,filings) VALUES(?,?,?,?,1)
         ON CONFLICT(matter) DO UPDATE SET filings=filings+1,
@@ -195,6 +216,7 @@ export class TakedownIntake {
       sql(`INSERT INTO takedown_filings(id,case_id,actor,nonce,signed,review,receipt)
         VALUES(?,?,?,?,?,?,?)`, id, caseId, actor, nonce,
       JSON.stringify(signed), JSON.stringify(review), JSON.stringify(receipt));
+      indexFiling(sql, id, event, review);
       // Never disclose a match with another filer or an assessment.
       return { id };
     });
@@ -220,38 +242,57 @@ export class TakedownIntake {
     });
   }
 
-  async reports(request, caseId, { after = 0, limit = 8 } = {}) {
+  reports(request, caseId, page) {
+    return this.#history(request, caseId, false, page);
+  }
+
+  decisions(request, filing, page) {
+    return this.#history(request, filing, true, page);
+  }
+
+  async #history(request, subject, decision, { after = 0, limit = 8 } = {}) {
     const session = await this.#authenticated(request);
-    check(graph(caseId) && Number.isSafeInteger(after) && after >= 0 &&
+    check(graph(subject) && Number.isSafeInteger(after) && after >= 0 &&
       Number.isInteger(limit) && limit > 0 && limit <= 16);
     const { sql, atomic } = this.#authority;
     const read = () => atomic(() => {
       const ceiling = this.#operator(session);
+      const caseId = decision ? decisionCase(sql, subject, ceiling).case_id : subject;
       const row = sql("SELECT matter,classification FROM takedown_cases WHERE id=?", caseId)[0];
       check(row && canReadNamespace(row.classification, ceiling));
       const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
-      const filings = sql("SELECT * FROM takedown_filings WHERE case_id=? AND seq>? ORDER BY seq LIMIT ?",
-        caseId, after, limit);
-      return { home, ...row, filings };
+      const query = decision ? "SELECT * FROM takedown_decisions WHERE filing=?" :
+        "SELECT * FROM takedown_filings WHERE case_id=?";
+      const filings = sql(query + " AND seq>? ORDER BY seq LIMIT ?", subject, after, limit);
+      return { home, caseId, ...row, filings };
     });
     const state = read();
     const reports = [];
     for (const row of state.filings) {
       const signed = snapshotControl(JSON.parse(row.signed));
       const review = JSON.parse(row.review), receipt = JSON.parse(row.receipt), stamp = receipt.event;
-      validate(signed.event);
+      if (decision) {
+        validateDecision(signed.event);
+        const { filing, item, state: effect, rationale } = signed.event.data;
+        check(filing === subject && row.item === item && row.state === effect && row.rationale === rationale &&
+          review.decision === true && review.caseId === state.caseId);
+      } else {
+        validate(signed.event);
+        check(review.matter === state.matter);
+      }
       check(row.actor === signed.event.actor && row.nonce === signed.event.nonce &&
-        eventId(signed, review, receipt) === row.id && review.matter === state.matter &&
+        eventId(signed, review, receipt) === row.id &&
         canReadNamespace(review.classification, state.classification) &&
         stamp.classification === review.classification && stamp.action === requestId(signed) &&
         stamp.member === null && stamp.underDispute === undefined &&
         stamp.chain === reviewId(review) && stamp.timestamp >= signed.event.at &&
         await verifyActionReceipt(receipt, state.home) && await verifyControl(await key(stamp.key), signed));
-      reports.push({ accuser: row.actor, seq: row.seq, id: row.id, review, signed, receipt });
+      const role = decision ? { operator: row.actor } : { accuser: row.actor };
+      reports.push({ ...role, seq: row.seq, id: row.id, review, signed, receipt });
     }
     // Includes an operator, ceiling and active session recheck. A report
     // merging a private target while the page was checked seals the case.
     check(same(read(), state));
-    return { caseId, ladder, reports };
+    return decision ? { caseId: state.caseId, decisions: reports } : { caseId: state.caseId, ladder, reports };
   }
 }
