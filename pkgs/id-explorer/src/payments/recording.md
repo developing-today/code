@@ -115,3 +115,19 @@ pins against the same bytes verified by `verifyPublicConversion`.
 An incomplete decision or a missing counterpart recording prevents
 replay. Retry after the normal checkpoint publisher catches up. No
 replay step submits a settlement or publishes the private order nonce.
+
+## Public purchase return check
+
+For a hosted reversal, call `verifyPublicReturn` with the verified policy,
+buyer public key, purchase ID, issuance transaction ID and `revocations`
+in settlement order. Supply the same public readers as for conversion.
+The result reports each verification separately. Aggregate verification
+requires that the revocation postings cover the exact original amount,
+refer to that specific issuance descriptor and use one signed observation
+inside the method window. A delayed debit can still satisfy that rule.
+
+This check covers up to 64 revocation transactions per request. Missing
+batches, an incomplete amount or missing publications cannot establish
+the aggregate. Read each report's contest and signature status separately.
+The check covers currency postings only. Entitlement withdrawals and the
+complete private allocation trace have their own authorities.
