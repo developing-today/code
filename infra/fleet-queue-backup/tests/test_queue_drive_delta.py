@@ -58,7 +58,8 @@ class DeltaTests(unittest.TestCase):
             else:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
-                self.uploads.append(dst)
+                if dst.is_relative_to(self.drive):
+                    self.uploads.append(dst)
             return b""
         if verb == "cat":
             data = Path(args[-1]).read_bytes()
