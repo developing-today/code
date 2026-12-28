@@ -2228,5 +2228,8 @@ test("Bricks rank oracle: policy and settings separate signed scores before shar
   for (const shards of [[rows],[rows.slice(3),rows.slice(0,3)]]) {
     const ranked=mergeShardStandings(shards);
     assert.deepEqual(ranked.map(r=>[r.score,r.rank]),[[80,1],[80,1],[70,1],[60,1],[55,1],[45,3]]);
+    const live={...entry(6,50,"bricks-combo-v2"),trust:"audited"};
+    const byScore=mergeShardStandings([...shards,[live]]).sort((a,b)=>b.score-a.score);
+    assert.deepEqual(byScore.map(r=>r.rank),[1,1,1,1,1,3,4]);
   }
 });

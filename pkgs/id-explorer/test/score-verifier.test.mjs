@@ -198,6 +198,11 @@ test("Oracle: Bricks release and policy are signed, independently ranked and nev
     return Response.json({ schema:"id.validator.release/v1", revision:release.revision, abi:release.abi,
       apps:[{ appId:"bricks", buildSha256, validatorSha256:buildSha256 }] });
   }};
+  const wrongTicks = await run("wrong-ticks", true, env.RUN_VALIDATORS.bricks, 88);
+  const mismatch = await verifyScore(wrongTicks, env, {owner,receivedAt:8000});
+  assert.equal(mismatch.result.status, "ineligible_practice");
+  assert.equal(mismatch.result.replayed, true);
+  assert.equal(mismatch.result.receipt, undefined);
   const current = await run("combo-game", true, env.RUN_VALIDATORS.bricks, 89);
   await post("start", current.header);
   for (let i=0; i<current.frames.length; i+=10)
@@ -236,6 +241,53 @@ test("Property oracle: nonterminal bricks records, stale challenges and clock vi
   }
 });
 
+
+// Recorded legal controls for seed 2. Each key counts completed 100 ms
+// ticks and the value gives consecutive paddle taps (negative left).
+// Exercise a real championship without restoring or editing a snapshot.
+if (process.env.ID_BRICKS_WASM && process.env.ID_BRICKS_CLASSIC !== "1")
+test("Release oracle: the normal five-wall Bricks championship fits the existing proof budget", async t => {
+  const { readFile } = await import("node:fs/promises");
+  const { env, published } = harness(t);
+  const bytes = await readFile(process.env.ID_BRICKS_WASM), buildSha256=sha256HexSync(bytes);
+  const module = new WebAssembly.Module(bytes);
+  env.RUN_VALIDATORS.bricks = { ...release, module, buildSha256, validatorSha256:buildSha256 };
+  const guest = await WebWasmApp.fromModule(module, 2n, {buildSha256});
+  const session = new RunSession({
+    runId:"bricks-championship", appId:"bricks", appVersion:"0.1.0", settings:{appVersion:"0.1.0"}, seed:2n,
+    buildSha256, modeRoot:"player", startedAt:1000, offline:true, guest,
+    participants:[{seat:1,playerId:"local"}], consent:{publicGraph:false,privateArchive:true},
+  });
+  const moves = {
+    24:-6,52:6,78:4,106:-5,138:3,166:1,192:-11,220:10,252:-1,280:-6,310:7,342:-6,368:1,394:10,
+    422:-9,480:1,512:-2,542:8,574:-9,600:12,628:-11,684:9,725:-13,766:15,796:-12,845:13,882:-16,
+    928:14,965:-12,1002:10,1039:-2,1060:-10,1082:9,1128:1,1154:-7,1176:5,1208:1,1235:-5,1256:12,
+    1278:-11,1329:5,1376:-8,1422:8,1472:-8,1503:11,1524:-13,1553:14,1583:-12,1612:10,1642:-8,
+    1680:1,1701:1,1747:1,1767:-4,1788:3,1807:7,1828:-6,1910:-1,1988:-3,2007:13,2042:-14,2070:10,
+    2097:-8,2139:9,2166:-10,2194:8,2221:-12,2240:13,2261:-11,2280:9,2311:1,2334:-7,2351:1,2368:10,
+    2387:-9,2406:-2,2423:12,2442:-13,2462:12,2483:-13,2500:13,2529:-16,2558:15,2578:-11,2600:12,
+    2626:-15,2644:14,2669:-12,2694:10,2711:-4,2730:3,2747:-2,2788:-1,2816:-4,2843:5,2871:-9,2885:9,
+    2898:1,2928:-7,2942:5,2961:1,2978:-5,2991:12,3005:-11,3053:-3,3082:8,3113:-6,3136:11,3159:-14,
+    3178:12,3191:-7,
+  };
+  session.start();
+  let now=1000;
+  for (let tick=0; tick<3199; ++tick) {
+    const taps=moves[tick] ?? 0;
+    for (let i=0; i<Math.abs(taps); ++i) session.input(taps<0?"a":"d",{nowMs:now});
+    session.tick({interval:100,now:now+=100});
+  }
+  session.end({nowMs:now});
+  const end=guest.records();
+  const {header,frames}=session.exportBundle();
+  delete frames.at(-1).payload.app_result;
+  assert.deepEqual([end.won,end.level,end.lives,end.bricks_left,end.best_combo,frames.length],[true,5,4,0,18,4086]);
+  const {result}=await verifyScore({header,frames},env,{owner,receivedAt:now});
+  assert.equal(result.score,200*10 + 1680 + 50*(1+2+3+4+5) + 4*100);
+  assert.equal(result.receipt.scoringPolicy,"bricks-combo-v2");
+  assert.equal(result.receipt.mode,"replay");
+  assert.equal(published.length,0);
+});
 
 // Optional digest-checked guests. Both identify themselves as 0.1.0.
 // Seed 1 breaks five bricks in 89 ticks. Only the campaign game awards

@@ -184,7 +184,8 @@ export function compareLeaderboardRows(a, b) {
 // A combined browse page can contain multiple signed Bricks rulesets. A
 // score on a different board must not consume a rank, even across shards.
 function bricksBoard(row) {
-  return row?.receipt?.appId === "bricks" ? competitionKey(row.receipt, row.cohort) : null;
+  return row?.receipt?.appId === "bricks" && (row.trust === "audited" || row.trust === "verified")
+    ? competitionKey(row.receipt, row.cohort) : null;
 }
 
 function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
@@ -192,11 +193,8 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
   for (let i = 0; i < rows.length; i++) {
     const board = bricksBoard(rows[i]);
     if (board !== null) {
-      const previous = boards.get(board);
-      const count = (previous?.count ?? 0) + 1;
-      rows[i].rank = previous && previous.score === rows[i].score ? previous.rank : count;
-      boards.set(board, { count, score: rows[i].score, rank: rows[i].rank });
-      continue;
+      if (!boards.has(board)) boards.set(board, []);
+      boards.get(board).push(rows[i]);
     }
     const prev = i > 0 ? rows[i - 1] : null;
     const tied = prev && prev.score === rows[i].score && (
@@ -208,6 +206,15 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
       )
     );
     rows[i].rank = tied ? prev.rank : i + 1;
+  }
+  // Browse order prioritizes evidence tiers. Within a signed competition
+  // the high score wins whether it was live-witnessed or replay-verified.
+  for (const group of boards.values()) {
+    group.sort((a,b) => b.score - a.score);
+    for (let i = 0; i < group.length; ++i) {
+      const previous = group[i - 1];
+      group[i].rank = previous && previous.score === group[i].score ? previous.rank : i + 1;
+    }
   }
   return rows;
 }
