@@ -196,8 +196,9 @@ proptest! {
         prop_assert_eq!(prober.expire(t0 + timeout), vec!["peer-b".to_owned()]);
         let ev = prober.evidence("peer-b", t0 + timeout).unwrap();
         prop_assert_eq!(ev.status, LinkStatus::Unreachable);
+        let obs_after_expire = prober.observation(t0 + timeout).unwrap();
         prop_assert_eq!(
-            prober.observation(t0 + timeout).unwrap().links.get("peer-b"),
+            obs_after_expire.links.get("peer-b"),
             Some(&LinkStatus::Unreachable)
         );
 
