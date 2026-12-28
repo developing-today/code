@@ -84,17 +84,25 @@ test("RegistryStampCheck coalesces concurrent misses, honors write maxAgeMs, and
 
   // Subsequent check within write maxAgeMs avoids another central read; past write maxAgeMs rereads.
   nowMs += 500;
-  await checker.check(stamp, async () => {
-    reads++;
-    return binding;
-  }, REGISTRY_WRITE_VERIFY_MAX_AGE_MS);
+  await checker.check(
+    stamp,
+    async () => {
+      reads++;
+      return binding;
+    },
+    REGISTRY_WRITE_VERIFY_MAX_AGE_MS,
+  );
   assert.equal(reads, 1);
 
   nowMs += 600;
-  await checker.check(stamp, async () => {
-    reads++;
-    return binding;
-  }, REGISTRY_WRITE_VERIFY_MAX_AGE_MS);
+  await checker.check(
+    stamp,
+    async () => {
+      reads++;
+      return binding;
+    },
+    REGISTRY_WRITE_VERIFY_MAX_AGE_MS,
+  );
   assert.equal(reads, 2);
 
   // drop() invalidates cached verification and stale stamp rejects with 409.

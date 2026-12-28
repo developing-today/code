@@ -211,10 +211,7 @@ export function allowedMigrationEvents(state: MigrationState): readonly Migratio
 }
 
 /** Deterministically fold a sequence of migration events from a validated initial state. */
-export function applyMigrationEvents(
-  initial: MigrationState,
-  events: readonly MigrationEvent[],
-): MigrationState {
+export function applyMigrationEvents(initial: MigrationState, events: readonly MigrationEvent[]): MigrationState {
   assertState(initial);
   let current = initial;
   for (const event of events) {

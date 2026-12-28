@@ -559,6 +559,36 @@ pub fn survivor_dist_stmt(vec_table: &str, qvec_json: &str, survivors: &[i64]) -
     )
 }
 
+/// Exact distances for shard index-branch survivors (#32979). The
+/// shard form of [`survivor_dist_stmt`]: it joins the shard's
+/// `chunks` table so the published-sensitivity filter is enforced
+/// in the statement, exactly as the shard scan statement enforces
+/// it — shard hits carry no sensitivity for a later filter stage.
+pub fn shard_survivor_dist_stmt(
+    vec_table: &str,
+    filters: &Filters,
+    qvec_json: &str,
+    survivors: &[i64],
+    pool: usize,
+) -> Stmt {
+    let allowed = filters.allowed_published_sens();
+    let mut args = vec![Value::text(qvec_json)];
+    args.extend(survivors.iter().map(|i| Value::Integer(*i)));
+    args.extend(allowed.iter().map(|s| Value::text(*s)));
+    args.push(Value::Integer(pool as i64));
+    Stmt::new(
+        format!(
+            "SELECT v.chunk_id AS cid, vector_distance_cos(v.vec, vector32(?)) AS dist \
+             FROM {vec_table} v JOIN chunks c ON c.id = v.chunk_id \
+             WHERE v.chunk_id IN ({}) AND c.sensitivity IN ({}) \
+             ORDER BY dist ASC LIMIT ?",
+            placeholders(survivors.len()),
+            placeholders(allowed.len())
+        ),
+        args,
+    )
+}
+
 /// The Python's `details_sql` with the placeholder list expanded.
 pub fn details_sql(shape: BackendShape, n_ids: usize) -> String {
     format!(

@@ -57,8 +57,7 @@ fn sample_identity(version: u64) -> ProgramIdentity {
         author: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_owned(),
         name: "world-app".to_owned(),
         version,
-        content_hash: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
-            .to_owned(),
+        content_hash: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".to_owned(),
     }
 }
 

@@ -28,8 +28,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-/// The tic-tac-toe program, exactly as an app package would ship it.
-const PACKAGE_WASM: &[u8] = include_bytes!("../apps/tic-tac-toe/program/tic-tac-toe.wasm");
+/// The pinned v1 tic-tac-toe program retained by commit `0b974aff40`: this PoC
+/// asserts the 9-byte board frontier format (`"---------"`, `"XXXOO----"`,
+/// `"XXO-O----"`) rather than the v2/T2 snapshot envelope.
+const PACKAGE_WASM: &[u8] = include_bytes!("fixtures/tic-tac-toe-v1.wasm");
 /// The package version the posts in this file name. A bump is a new hash, and
 /// old posts keep running the version they named.
 const PACKAGE_VERSION: &str = "0.1.0";

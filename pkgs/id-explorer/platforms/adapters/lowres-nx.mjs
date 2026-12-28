@@ -2018,6 +2018,56 @@ function createLowresNxVm(program, maxFuel) {
     stepFrame,
     serializeState,
     restoreState,
+    getDebugInfo: () => ({
+      pc,
+      gosubDepth: gosubStack.length,
+      forDepth: forStack.length,
+      ink,
+      cursorX,
+      cursorY,
+      joyMask,
+      waitFrames,
+      frameCount,
+      fuelUsed,
+      halted,
+      varCount: vars.size,
+    }),
+    readMemory(offset, length) {
+      const fbLen = fb.length;
+      const palLen = palette.length;
+      const totalSize = fbLen + palLen + storage.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      const out = new Uint8Array(end - start);
+      let pos = start;
+      let outPos = 0;
+      if (pos < fbLen) {
+        const take = Math.min(end - pos, fbLen - pos);
+        out.set(fb.subarray(pos, pos + take), outPos);
+        pos += take;
+        outPos += take;
+      }
+      if (pos < end && pos < fbLen + palLen) {
+        const palOff = pos - fbLen;
+        const take = Math.min(end - pos, palLen - palOff);
+        out.set(palette.subarray(palOff, palOff + take), outPos);
+        pos += take;
+        outPos += take;
+      }
+      if (pos < end) {
+        const storageOff = pos - fbLen - palLen;
+        const take = end - pos;
+        out.set(storage.subarray(storageOff, storageOff + take), outPos);
+      }
+      return out;
+    },
   };
 }
 
@@ -2277,6 +2327,60 @@ export function createLowresNxAdapter(options = {}) {
     },
     getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
     getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
+    getDebugState() {
+      if (!loaded || !vm) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: FB_PIXELS,
+          regions: [],
+        };
+      }
+      const info = vm.getDebugInfo();
+      return {
+        pc: info.pc,
+        sp: info.gosubDepth,
+        registers: {
+          ink: info.ink,
+          cursorX: info.cursorX,
+          cursorY: info.cursorY,
+          joyMask: info.joyMask,
+          waitFrames: info.waitFrames,
+          forDepth: info.forDepth,
+          varCount: info.varCount,
+          fuelUsed: info.fuelUsed,
+        },
+        flags: {
+          halted: info.halted,
+          paused,
+        },
+        cycleCount: 0,
+        frameCount: info.frameCount,
+        memorySize: FB_PIXELS + 48 + STORAGE_BYTES,
+        vramSize: FB_PIXELS,
+        regions: [
+          { name: "framebuffer", offset: 0, size: FB_PIXELS },
+          { name: "palette", offset: FB_PIXELS, size: 48 },
+          { name: "storage", offset: FB_PIXELS + 48, size: STORAGE_BYTES },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !vm) return new Uint8Array(0);
+      return vm.readMemory(offset, length);
+    },
+    getVramSnapshot() {
+      return {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: loaded && vm ? vm.getRgba() : new Uint8Array(0),
+      };
+    },
   });
 }
 

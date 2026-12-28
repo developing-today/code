@@ -927,6 +927,129 @@ export function createChip8Adapter({
     };
   }
 
+  function decodeHexByteAt(hexStr, byteIdx) {
+    const charIdx = byteIdx * 2;
+    if (charIdx + 2 > hexStr.length) return 0;
+    const val = Number.parseInt(hexStr.slice(charIdx, charIdx + 2), 16);
+    return Number.isNaN(val) ? 0 : val & 0xff;
+  }
+
+  function getDebugState() {
+    const rec = cachedRecords ?? (hasHost() ? refreshRecords() : null);
+    if (!loaded || !rec) {
+      return {
+        pc: 0x200,
+        sp: 0,
+        registers: {},
+        flags: {},
+        cycleCount: 0,
+        frameCount,
+        memorySize: 0,
+        vramSize: 0,
+        regions: [],
+      };
+    }
+    const registers = {};
+    if (Array.isArray(rec.v)) {
+      for (let i = 0; i < rec.v.length && i < 16; i++) {
+        registers[`V${i.toString(16).toUpperCase()}`] = Number(rec.v[i]) & 0xff;
+      }
+    }
+    registers.I = typeof rec.i === "number" ? rec.i >>> 0 : 0;
+    registers.DT = typeof rec.dt === "number" ? rec.dt & 0xff : 0;
+    registers.ST = typeof rec.st === "number" ? rec.st & 0xff : 0;
+    registers.planes = typeof rec.planes === "number" ? rec.planes : 1;
+    registers.pitch = typeof rec.pitch === "number" ? rec.pitch : 64;
+    const desc = currentDescriptor();
+    const memSize =
+      typeof rec.mem_size === "number" && rec.mem_size > 0
+        ? rec.mem_size
+        : desc.limits.maxMemoryBytes;
+    const spec = getProfileSpec(activeProfileId);
+    const fbW = typeof rec.fb_w === "number" ? rec.fb_w : spec?.width ?? 64;
+    const fbH = typeof rec.fb_h === "number" ? rec.fb_h : spec?.height ?? 32;
+    return {
+      pc: typeof rec.pc === "number" ? rec.pc >>> 0 : 0x200,
+      sp: typeof rec.sp === "number" ? rec.sp >>> 0 : 0,
+      registers,
+      flags: {
+        halted: Boolean(rec.halted),
+        hires: Boolean(rec.hires),
+        paused,
+        profile: activeProfileId,
+      },
+      cycleCount: typeof rec.cycles === "number" ? rec.cycles : 0,
+      frameCount,
+      memorySize: memSize,
+      vramSize: fbW * fbH,
+      regions: [
+        { name: "font", offset: 0x0000, size: Math.min(0x0200, memSize) },
+        { name: "program_ram", offset: 0x0200, size: Math.max(0, memSize - 0x0200) },
+      ],
+    };
+  }
+
+  function readMemory(offset, length) {
+    if (!loaded || !hasHost()) return new Uint8Array(0);
+    const desc = currentDescriptor();
+    const rec = cachedRecords ?? refreshRecords();
+    const memSize =
+      typeof rec?.mem_size === "number" && rec.mem_size > 0
+        ? rec.mem_size
+        : desc.limits.maxMemoryBytes;
+    if (!Number.isFinite(offset) || !Number.isFinite(length) || memSize <= 0) {
+      return new Uint8Array(0);
+    }
+    const start = Math.trunc(offset);
+    const len = Math.trunc(length);
+    if (start < 0 || len <= 0 || start >= memSize) {
+      return new Uint8Array(0);
+    }
+    const end = Math.min(memSize, start + len);
+    const out = new Uint8Array(end - start);
+    try {
+      const snapDoc = parseJsonObject(host.snapshot());
+      const memHex = typeof snapDoc?.mem === "string" ? snapDoc.mem : "";
+      const decodedBytes = Math.floor(memHex.length / 2);
+      const copyEnd = Math.min(end, decodedBytes);
+      for (let addr = start; addr < copyEnd; addr++) {
+        out[addr - start] = decodeHexByteAt(memHex, addr);
+      }
+      // Trailing bytes beyond decodedBytes remain zero-padded up to memSize.
+      return out;
+    } catch {
+      return new Uint8Array(0);
+    }
+  }
+
+  function getVramSnapshot() {
+    const spec = getProfileSpec(activeProfileId);
+    const rec = cachedRecords;
+    const width = typeof rec?.fb_w === "number" ? rec.fb_w : spec?.width ?? 64;
+    const height = typeof rec?.fb_h === "number" ? rec.fb_h : spec?.height ?? 32;
+    if (!loaded || !hasHost()) {
+      return { width, height, pixels: new Uint8Array(0) };
+    }
+    try {
+      const snapDoc = parseJsonObject(host.snapshot());
+      const fbHex = typeof snapDoc?.fb === "string" ? snapDoc.fb : "";
+      const fb2Hex =
+        activeProfileId === "xochip" && typeof snapDoc?.fb2 === "string" ? snapDoc.fb2 : "";
+      const totalPixels = width * height;
+      const pixels = new Uint8Array(totalPixels);
+      for (let i = 0; i < totalPixels; i++) {
+        const byteIdx = i >> 3;
+        const bitShift = 7 - (i & 7);
+        const p0 = (decodeHexByteAt(fbHex, byteIdx) >> bitShift) & 1;
+        const p1 = fb2Hex ? (decodeHexByteAt(fb2Hex, byteIdx) >> bitShift) & 1 : 0;
+        pixels[i] = p0 | (p1 << 1);
+      }
+      return { width, height, pixels };
+    } catch {
+      return { width, height, pixels: new Uint8Array(0) };
+    }
+  }
+
   return Object.freeze({
     describe: currentDescriptor,
     validate,
@@ -947,6 +1070,9 @@ export function createChip8Adapter({
     restore,
     getDiagnostics,
     getRecords: () => cachedRecords,
+    getDebugState,
+    readMemory,
+    getVramSnapshot,
   });
 }
 

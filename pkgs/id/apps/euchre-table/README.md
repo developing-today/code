@@ -4,21 +4,21 @@ Four players share a 24-card deck. P1 partners with P3, and P2 partners with P4.
 
 ## Controls
 
-| Key      | Action                                                                                    |
-| -------- | ----------------------------------------------------------------------------------------- |
-| `u`      | Cycle the human count before the first bid or pass                                        |
-| `v`      | Cycle Easy, Normal and Hard before the first bid or pass                                  |
-| `x`      | Reveal your hand after a handoff, order up, name trump, discard or play the selected card |
-| `a`, `d` | Move left or right through the allowed suits or cards                                     |
-| `z`      | Pass during bidding, unless the dealer must call                                          |
-| `f`      | Call the displayed suit and play alone                                                    |
-| `c`      | Run every computer seat until a human is to act (or the match ends)                       |
-| `b`      | `[B auto]`: let the computer choose one action for a human seat, spending one of 6 assists per match (never for a hidden hotseat hand; stepping a computer seat is free) |
-| `h`, `hint` | One-shot private hint for the revealed human seat on turn; turning it on spends one of 6 assists per match and any committed decision switches it off |
-| `w`, `undo` | Undo the last human decision and any computer replies after it (3 per match, never after the match ends, never refunds an assist) |
-| `next`   | After the match, deal a fresh match on the next seed, keeping humans; a P1+P3 win raises the CPU level (to Hard at most) |
-| `rematch` | After the match, deal a fresh match on the next seed, keeping humans and CPU level |
-| `reset`  | Abandon the match for a fresh deal sequence (seed jumps, so no replaying a memorised shoe), keeping humans/CPU level |
+| Key         | Action                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `u`         | Cycle the human count before the first bid or pass                                                                                                                       |
+| `v`         | Cycle Easy, Normal and Hard before the first bid or pass                                                                                                                 |
+| `x`         | Reveal your hand after a handoff, order up, name trump, discard or play the selected card                                                                                |
+| `a`, `d`    | Move left or right through the allowed suits or cards                                                                                                                    |
+| `z`         | Pass during bidding, unless the dealer must call                                                                                                                         |
+| `f`         | Call the displayed suit and play alone                                                                                                                                   |
+| `c`         | Run every computer seat until a human is to act (or the match ends)                                                                                                      |
+| `b`         | `[B auto]`: let the computer choose one action for a human seat, spending one of 6 assists per match (never for a hidden hotseat hand; stepping a computer seat is free) |
+| `h`, `hint` | One-shot private hint for the revealed human seat on turn; turning it on spends one of 6 assists per match and any committed decision switches it off                    |
+| `w`, `undo` | Undo the last human decision and any computer replies after it (3 per match, never after the match ends, never refunds an assist)                                        |
+| `next`      | After the match, deal a fresh match on the next seed, keeping humans; a P1+P3 win raises the CPU level (to Hard at most)                                                 |
+| `rematch`   | After the match, deal a fresh match on the next seed, keeping humans and CPU level                                                                                       |
+| `reset`     | Abandon the match for a fresh deal sequence (seed jumps, so no replaying a memorised shoe), keeping humans/CPU level                                                     |
 
 The public browser player advances computer seats automatically and disables the `b` assist for ranked play. The development player and line host support it within the assist cap. The screen always shows the remaining budgets as `Assists n/6  Undos n/3`; any assist or undo caps the end-of-match grade at B.
 
@@ -62,11 +62,12 @@ bash stdio/build.sh
 ```
 
 Aliases: `[<][>]`/`left`/`right` move, `play`/`call`/`pass`/`alone`/`reveal`/`auto` words, any capitalisation of any label, legal cards marked `*`, bidding shows hand value, and `c`/`cpu` runs all computer seats to your turn.
+
 ## Host ABI & Platform Contract
 
 `euchre-table` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/euchre-table` (`wasm_bundle = "web/euchre-table-web.wasm"`).
 
-- **`roc-world` native host (`program/main.roc` -> `Game.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-world` Plaza guest (`program/main.roc` -> `Game.program`):** binds `../../../examples/roc-world/platform.roc` to export linear `memory` and the 16 `plaza_*` Wasm32 symbols (Plaza guest ABI v1, wired to the 8-callback Roc `Program` record) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** binds `../../../examples/roc-web-wasm/platform.roc` to export an import-free Wasm32 linear-memory module with the 14 `web_*` symbols (12 required + 2 optional diagnostics) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **`roc-stdio` line host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **`wants` capability contract (`game/Game.roc:631`):** returns `"{}"` (no host subscriptions or capability requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **`wants` capability contract (`game/Game.roc:631`):** returns `"{}"` (no host subscriptions or capability requests; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), matching `purity = "pure"` and `permissions = []` in `app.toml`.

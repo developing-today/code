@@ -70,7 +70,8 @@ export function installGraphEditor(root: HTMLElement) {
     active = true;
 
     let live: Session | undefined, editor: EditorInstance | undefined;
-    let closed = false, admitted = false;
+    let closed = false,
+      admitted = false;
     function close() {
       if (closed) return;
       closed = true;
@@ -100,8 +101,11 @@ export function installGraphEditor(root: HTMLElement) {
     }
     async function rejoin() {
       if (closed || live?.status !== "offline") return;
-      try { await live.connect(); }
-      catch { /* Keep the same view and allow another explicit attempt. */ }
+      try {
+        await live.connect();
+      } catch {
+        /* Keep the same view and allow another explicit attempt. */
+      }
       update();
     }
     signal.addEventListener("abort", close, { once: true });
@@ -110,8 +114,15 @@ export function installGraphEditor(root: HTMLElement) {
     try {
       const through = saved.snapshot.through;
       const version = through?.session === opening.session ? through.version : opening.initialVersion;
-      editor = initEditor(body, pm, version, saved.descriptor.mode,
-        (head, anchor) => live?.sendCursor(head, anchor), undefined, "graph");
+      editor = initEditor(
+        body,
+        pm,
+        version,
+        saved.descriptor.mode,
+        (head, anchor) => live?.sendCursor(head, anchor),
+        undefined,
+        "graph",
+      );
       live = await openGraphLive(editor, saved, opening, host, replicaTransport(connect), body, update);
       if (closed) {
         live.close();

@@ -34,24 +34,24 @@ The challenge belongs to the participant who started it: only they can `check`, 
 
 ## Commands
 
-| Command                                  | Effect                                      |
-| ---------------------------------------- | ------------------------------------------- |
-| `note <x> <y> <color> <text>`            | Place a note                                |
-| `frame <x> <y> <w> <h> <title>`          | Place a frame, 1 to 2000 units on each side |
-| `link <from> <to> [label]`               | Link two notes or frames                    |
-| `move <id> <x> <y>`                      | Move a note or frame                        |
-| `edit <id> <text>`, `color <id> <color>` | Change the text or colour                   |
-| `delete <id>`                            | Delete an element, its links and its dots   |
-| `lock <id>`, `unlock <id>`               | Hold or release an element                  |
-| `vote <id>`                              | Put a dot on an element, or take it back    |
-| `cursor <x> <y>`                         | Share where you are pointing                |
-| `ingest <clock> <author> <operation>`    | Take an operation from another replica      |
-| `play` / `challenge start`               | Start the six-round challenge               |
-| `check` / `answer` / `guess`             | Judge the current challenge round           |
-| `hint`                                   | Challenge hint, costs points (max 2/round)  |
-| `next`                                   | Advance a cleared challenge round           |
-| `as <1-99>`                              | Choose the participant (stdio only)         |
-| `help`, `quit`                           | Show the commands; quit ends a running challenge, else the session       |
+| Command                                  | Effect                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| `note <x> <y> <color> <text>`            | Place a note                                                       |
+| `frame <x> <y> <w> <h> <title>`          | Place a frame, 1 to 2000 units on each side                        |
+| `link <from> <to> [label]`               | Link two notes or frames                                           |
+| `move <id> <x> <y>`                      | Move a note or frame                                               |
+| `edit <id> <text>`, `color <id> <color>` | Change the text or colour                                          |
+| `delete <id>`                            | Delete an element, its links and its dots                          |
+| `lock <id>`, `unlock <id>`               | Hold or release an element                                         |
+| `vote <id>`                              | Put a dot on an element, or take it back                           |
+| `cursor <x> <y>`                         | Share where you are pointing                                       |
+| `ingest <clock> <author> <operation>`    | Take an operation from another replica                             |
+| `play` / `challenge start`               | Start the six-round challenge                                      |
+| `check` / `answer` / `guess`             | Judge the current challenge round                                  |
+| `hint`                                   | Challenge hint, costs points (max 2/round)                         |
+| `next`                                   | Advance a cleared challenge round                                  |
+| `as <1-99>`                              | Choose the participant (stdio only)                                |
+| `help`, `quit`                           | Show the commands; quit ends a running challenge, else the session |
 
 Coordinates run from -10000 to 10000. Colours are yellow, blue, green, pink, orange, purple and gray. Text is 1 to 120 bytes and keeps every word as typed.
 

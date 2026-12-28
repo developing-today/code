@@ -20,17 +20,17 @@ A refused command changes nothing, consumes nothing, and says why, for example `
 
 ## Commands
 
-| Command                    | Effect                                                                 |
-| -------------------------- | ---------------------------------------------------------------------- |
-| `move <from> <to> [count]` | Move cards between piles 1 to 10; `m` is short for `move`              |
-| `deal`                     | Deal one card from the stock onto every pile (`d`)                     |
-| `hint`                     | Name a useful move, or say to deal or concede; 10 points, 5 per game   |
-| `undo`                     | Take back the last move or deal; 5 points, 3 per game (`u`)            |
-| `concede`                  | Lose the game (`resign`)                                               |
-| `next`                     | After a win or a loss: the next seed, suits escalated or eased         |
-| `new [seed] [suits]`       | Start a new game with 1, 2 or 4 suits, or the next seed                |
-| `restart`                  | Deal the same seed and suits again                                     |
-| `help`, `quit`             | Show the commands, or end the session                                  |
+| Command                    | Effect                                                               |
+| -------------------------- | -------------------------------------------------------------------- |
+| `move <from> <to> [count]` | Move cards between piles 1 to 10; `m` is short for `move`            |
+| `deal`                     | Deal one card from the stock onto every pile (`d`)                   |
+| `hint`                     | Name a useful move, or say to deal or concede; 10 points, 5 per game |
+| `undo`                     | Take back the last move or deal; 5 points, 3 per game (`u`)          |
+| `concede`                  | Lose the game (`resign`)                                             |
+| `next`                     | After a win or a loss: the next seed, suits escalated or eased       |
+| `new [seed] [suits]`       | Start a new game with 1, 2 or 4 suits, or the next seed              |
+| `restart`                  | Deal the same seed and suits again                                   |
+| `help`, `quit`             | Show the commands, or end the session                                |
 
 With no count, a move onto a card carries the part of the run that fits it, and a move onto an empty pile carries the whole run. Give a count, as in `move 2 5 4`, to move part of a run onto an empty pile.
 

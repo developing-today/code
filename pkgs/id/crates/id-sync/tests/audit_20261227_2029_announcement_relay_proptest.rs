@@ -5,9 +5,7 @@
 //! canonical [`DEVELOPING_TODAY_RELAY`] endpoint, and [`PublishReport`]
 //! aggregation invariants across arbitrary [`SinkOutcome`] vectors.
 
-use id_sync::announcement_relay::{
-    DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome,
-};
+use id_sync::announcement_relay::{DEVELOPING_TODAY_RELAY, PublishReport, RelaySinks, SinkOutcome};
 use proptest::prelude::*;
 
 fn ascii_label_strategy() -> impl Strategy<Value = String> {

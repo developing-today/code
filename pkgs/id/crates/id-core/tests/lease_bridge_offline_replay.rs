@@ -37,14 +37,8 @@ fn offline_replay_anchors_renewal_on_holder_clock_independent_of_grantor_skew() 
         assert_eq!(map.expires_at(lease.id.0), Some(10_800));
 
         let answers = renew_against(
-            &mut map,
-            "alice",
-            &mut table,
-            45_000, // capped to max_renew_ttl_ms = 30_000
-            2_000,
-            5_001_000,
-            2_350,
-            150,
+            &mut map, "alice", &mut table, 45_000, // capped to max_renew_ttl_ms = 30_000
+            2_000, 5_001_000, 2_350, 150,
         );
         assert_eq!(answers.len(), 1);
         assert_eq!(answers[0].0, lease.id);
@@ -101,7 +95,10 @@ fn offline_replay_expired_grantor_lease_prunes_holder_on_subsequent_round() {
         assert_eq!(round1.len(), 1);
         assert_eq!(
             round1[0],
-            (lease.id, BatchRenewal::Failed(LeaseError::Expired(lease.id)))
+            (
+                lease.id,
+                BatchRenewal::Failed(LeaseError::Expired(lease.id))
+            )
         );
         // Holder clamps local expiry to holder_now (500).
         assert_eq!(map.expires_at(lease.id.0), Some(500));
@@ -168,7 +165,10 @@ fn offline_replay_mixed_batch_preserves_deterministic_key_order_and_isolates_fai
         ));
         assert!(matches!(
             answers[1].1,
-            BatchRenewal::Renewed { deadline: 4_100, .. }
+            BatchRenewal::Renewed {
+                deadline: 4_100,
+                ..
+            }
         ));
         assert!(matches!(
             answers[2].1,

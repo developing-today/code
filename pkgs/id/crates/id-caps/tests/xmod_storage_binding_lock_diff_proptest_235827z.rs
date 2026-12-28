@@ -38,29 +38,24 @@ fn arb_lock_expr() -> impl Strategy<Value = LockExpr> {
 }
 
 fn arb_facts() -> impl Strategy<Value = AdmissionFacts> {
-    (
-        any::<[u8; 32]>(),
-        any::<bool>(),
-        any::<bool>(),
-    )
-        .prop_map(|(agent, has_visitor, has_tag)| {
-            let mut roles = BTreeSet::new();
-            if has_visitor {
-                roles.insert("visitor".to_owned());
-            }
-            let mut tags = BTreeSet::new();
-            if has_tag {
-                tags.insert("verified".to_owned());
-            }
-            AdmissionFacts {
-                agent,
-                keys: BTreeSet::new(),
-                roles,
-                tags,
-                members: BTreeSet::new(),
-                scopes: None,
-            }
-        })
+    (any::<[u8; 32]>(), any::<bool>(), any::<bool>()).prop_map(|(agent, has_visitor, has_tag)| {
+        let mut roles = BTreeSet::new();
+        if has_visitor {
+            roles.insert("visitor".to_owned());
+        }
+        let mut tags = BTreeSet::new();
+        if has_tag {
+            tags.insert("verified".to_owned());
+        }
+        AdmissionFacts {
+            agent,
+            keys: BTreeSet::new(),
+            roles,
+            tags,
+            members: BTreeSet::new(),
+            scopes: None,
+        }
+    })
 }
 
 proptest! {

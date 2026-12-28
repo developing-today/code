@@ -93,8 +93,8 @@ relying on color.
 ## Platform contract, state, and records
 
 [`app.toml`](./app.toml) registers `loom-loop` (`name = "Loom Loop"`,
-`version = "0.1.0"`, `primary_genre = "indie"`,
-`genres = ["indie", "strategy"]`) with `[program]` (`kind = "roc-world"`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`,
+`genres = ["puzzle", "logic"]`) with `[program]` (`kind = "roc-world"`,
 `source = "program/"`) and `[interfaces.web]` (`mode = "adapter"`,
 `route = "/loom-loop"`). Under `[platforms]`, it declares
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,

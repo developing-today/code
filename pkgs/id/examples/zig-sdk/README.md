@@ -75,6 +75,7 @@ cd pkgs/id && cargo test --locked -p id-worlds --all-features sandbox::tests::co
 This runs the host ABI, ownership, restore, and capability checks over the
 checked-in guests. It does not rebuild the Zig SDK or guest module. Pinning and
 wiring the separate SDK build script into shared CI is not part of this result.
+
 ## Host ABI & Platform Contract
 
 - Targets the Plaza ABI v1 wire contract in

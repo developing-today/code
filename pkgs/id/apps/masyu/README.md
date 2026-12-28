@@ -22,17 +22,17 @@ GOAL and DANGER lines, a live arcade score (100 a pearl met, 25 off a dead end, 
 
 ## Commands
 
-| Command                                    | Effect                                       |
-| ------------------------------------------ | -------------------------------------------- |
-| `as p1\|spectator`                         | Choose the viewer                            |
-| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour        |
-| `reset`                                    | Erase lines, keep setup; retry after solve/loss |
-| `check`                                    | Count pearls met, dead ends and branches     |
+| Command                                    | Effect                                                |
+| ------------------------------------------ | ----------------------------------------------------- |
+| `as p1\|spectator`                         | Choose the viewer                                     |
+| `link <row> <col> <up\|down\|left\|right>` | Draw or erase the line to a neighbour                 |
+| `reset`                                    | Erase lines, keep setup; retry after solve/loss       |
+| `check`                                    | Count pearls met, dead ends and branches              |
 | `hint`                                     | Erase one wrong line or draw one right line (limited) |
-| `undo`                                     | Take back the last link, reset or hint       |
-| `next`                                     | Deal the next puzzle once solved or lost     |
-| `new <seed>`                               | Start a new match                            |
-| `help`, `quit`                             | Show the commands, or end the session        |
+| `undo`                                     | Take back the last link, reset or hint                |
+| `next`                                     | Deal the next puzzle once solved or lost              |
+| `new <seed>`                               | Start a new match                                     |
+| `help`, `quit`                             | Show the commands, or end the session                 |
 
 ## Host ABI & Platform Contracts
 

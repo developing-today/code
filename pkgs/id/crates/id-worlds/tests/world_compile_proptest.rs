@@ -2,7 +2,7 @@
 
 use id_worlds::world_compile::{
     CompileSpec, FUNCTION_INTERFACE_DOMAIN, FunctionBinding, FunctionInterface, FunctionShape,
-    MAX_COMPILE_FILES, MAX_COMPILE_FILE_BYTES, MAX_COMPILE_TOTAL_BYTES, check_imports,
+    MAX_COMPILE_FILE_BYTES, MAX_COMPILE_FILES, MAX_COMPILE_TOTAL_BYTES, check_imports,
     validate_spec,
 };
 use proptest::prelude::*;

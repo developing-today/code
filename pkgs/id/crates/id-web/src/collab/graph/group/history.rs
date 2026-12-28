@@ -23,44 +23,72 @@ pub struct AccessHistory {
 }
 
 pub(super) fn rebuild(
-    d: &Descriptor, group: Hash, verified: &[Event], changes: &[AccessEvent], ceiling: &str,
+    d: &Descriptor,
+    group: Hash,
+    verified: &[Event],
+    changes: &[AccessEvent],
+    ceiling: &str,
 ) -> Result<AccessHistory> {
-    ensure!((1..=MAX_MEMBERSHIP_EVENTS).contains(&verified.len()), "membership history limit");
+    ensure!(
+        (1..=MAX_MEMBERSHIP_EVENTS).contains(&verified.len()),
+        "membership history limit"
+    );
     let mut authority = GroupAuthority::new(d, group)?;
     let mut projection = None;
     let mut count = 0;
     for change in changes {
         match &change.op {
             AccessOp::Membership(bytes) => {
-                let next = verified.get(count).context("missing authenticated group event")?;
+                let next = verified
+                    .get(count)
+                    .context("missing authenticated group event")?;
                 let bound = if count == 0 {
                     next.id == group && next.group.is_none() && matches!(next.body, Body::Create(_))
                 } else {
                     next.group == Some(group) && !matches!(next.body, Body::Create(_))
                 };
-                ensure!(bound && next.author == change.actor && event::encode(next)? == *bytes,
-                    "document and group history disagree");
+                ensure!(
+                    bound && next.author == change.actor && event::encode(next)? == *bytes,
+                    "document and group history disagree"
+                );
                 count += 1;
                 let prefix = &verified[..count];
                 let settled = fold(prefix)
                     .map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))?;
-                ensure!(prefix.iter().all(|e| settled.outcome(&e.id) == Some(&Outcome::Applied)),
-                    "refused membership operation");
+                ensure!(
+                    prefix
+                        .iter()
+                        .all(|e| settled.outcome(&e.id) == Some(&Outcome::Applied)),
+                    "refused membership operation"
+                );
                 authority.membership(&settled);
                 projection = Some(settled);
             }
             AccessOp::Grant(envelope) => {
-                authority.admit(envelope, Check { now: change.at_ms / 1000, ceiling })?;
+                authority.admit(
+                    envelope,
+                    Check {
+                        now: change.at_ms / 1000,
+                        ceiling,
+                    },
+                )?;
             }
             AccessOp::Revoke(envelope) => {
                 authority.revoke(envelope)?;
             }
         }
     }
-    ensure!(count == verified.len(), "incomplete document access history");
+    ensure!(
+        count == verified.len(),
+        "incomplete document access history"
+    );
     Ok(AccessHistory {
         authority,
-        current: changes.last().context("empty access history")?.authority.clone(),
+        current: changes
+            .last()
+            .context("empty access history")?
+            .authority
+            .clone(),
         projection: projection.context("missing group")?,
     })
 }
@@ -68,17 +96,31 @@ pub(super) fn rebuild(
 /// Reconstruct from the retained signed chain and the complete verified,
 /// ordered group history. The host must first authorize access to history.
 pub fn replay(
-    log: &DocumentLog, d: &Descriptor, group: Hash, verified: &[Event], ceiling: &str,
+    log: &DocumentLog,
+    d: &Descriptor,
+    group: Hash,
+    verified: &[Event],
+    ceiling: &str,
 ) -> Result<AccessHistory> {
-    rebuild(d, group, verified, &log.access_history(d, ceiling)?, ceiling)
+    rebuild(
+        d,
+        group,
+        verified,
+        &log.access_history(d, ceiling)?,
+        ceiling,
+    )
 }
 
 /// Enter a signed decision only if the entire proposed history agrees with
 /// the independently authenticated group feed through this transition.
 /// Serialize changes to that feed with admission and live use of the result.
 pub fn record(
-    log: &DocumentLog, d: &Descriptor, group: Hash, verified: &[Event],
-    op: AccessOp, change: AccessChange<'_>,
+    log: &DocumentLog,
+    d: &Descriptor,
+    group: Hash,
+    verified: &[Event],
+    op: AccessOp,
+    change: AccessChange<'_>,
 ) -> Result<AccessHistory> {
     let mut updated = None;
     log.record_access(d, op, change, |proposed| {

@@ -7,3 +7,34 @@ Dispatch the existing fleet-queue D1 backup workflow with both `verify_only=true
 The bundle is stored in the existing dedicated backup Drive, subdirectory `fleet-queue/d1-snapshots/<run id>-<attempt>`. The archive contains SQL and can hold private work data; never attach it to a public CI run. The committed marker is `verified.json`, written only after the gzip passed a disposable SQLite restore and Drive download verification. A folder with only the gzip is an incomplete attempt. Check the SHA-256 in the manifest before use, and restore to a fresh scratch SQLite instance before any recovery write. The SQL dump and the manifest retain full table counts but no separate public task data.
 
 The first real Drive proof, run 52104725129 on commit a7b71fe0, restored 48 tables (1,321,871 rows), then verified the 94,452,698-byte file by downloading and hashing it. Its legacy D1 export job was skipped. The scheduled workflow does not import to D1 or Turso. An interrupted upload without a commit manifest does not count as fresh; the newest committed backup must be within 32 hours and its Drive file size must agree with the manifest. Keep recovery artifacts intact; retention is a separate decision. No R2 cold copy.
+
+## Format 2: incremental Drive publication
+
+The source remains a full, read-only logical export because event history,
+updated rows, deletions and schema changes must all restore without depending
+on a brittle D1 query watermark. Drive now receives only the missing chunks.
+Use the same workflow inputs for a manual run. The first incremental run
+seeds the chunk store and necessarily uploads a full baseline.
+
+Each format-2 snapshot has a separately committed immutable manifest in the
+same run folder. It lists the ordered, SHA-256-addressed gzip chunks from
+`fleet-queue/d1-snapshots/delta-chunks-v2`; unchanged chunks are reused across
+runs. The publish job downloads and hashes every referenced chunk and restores
+the reconstructed SQL to fresh SQLite before writing the manifest. The
+low-cost freshness check verifies that every referenced Drive chunk exists
+and matches its component size, not that the SQL was re-downloaded each time.
+Do not remove individual chunks or introduce retention without tracing every
+surviving manifest (including older snapshots). Format 1 stays recoverable.
+
+For a format-2 scratch restore, use the approved private rclone remote, a
+fresh local path on an authorized machine, and the explicit run directory:
+
+```sh
+python3 infra/fleet-queue-backup/bin/queue_drive_delta.py reconstruct \
+  'gdrive:R2 Migration (2026-12-21)/supabase-backups/fleet-queue/d1-snapshots' \
+  '<run id>-<attempt>' /private/path/queue.sql.gz
+```
+
+The output is published only after whole-SQL digest, SQLite integrity,
+foreign keys, and emitted row counts pass. No restoration command writes to
+D1 or Turso. A successful source merge alone is not a live restore receipt.
