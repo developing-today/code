@@ -13,8 +13,8 @@ name: id hosted-worker tests
 # jurisdiction-restricted namespace only, no unrestricted fallback)
 # could regress with no signal.
 #
-# This workflow runs the package's own test script (npm test =
-# node --test test/routing.test.ts) on a nightly schedule
+# The package's npm test discovers the top-level test/*.test.ts files.
+# This workflow runs that suite on a nightly schedule
 # (17 7 * * *, 07:17 UTC) and on workflow_dispatch (switched off
 # push triggers on 2026-11-16 per .github/ci-policy.md "Nightly
 # main CI"). Main tier only: not a merge gate.
@@ -24,7 +24,9 @@ name: id hosted-worker tests
 # wrangler dev for both the application worker and the test-only
 # UserDO harness). It was previously run by no workflow. The step
 # installs the package devDependencies first (wrangler), which the
-# routing suite does not need.
+# routing suite does not need. The graph binding smoke (#34609) uses
+# the same installation to run local service Workers and migrated D1.
+# Both smoke entry points live outside npm test discovery.
 #
 # The run step first fails if the suite or the package manifest is
 # missing, so a green run can never be a silently skipped suite.
@@ -76,3 +78,6 @@ jobs:
           npm install --no-audit --no-fund
           npm run typecheck
           npm run smoke
+      - name: Test hosted graph service bindings in workerd
+        working-directory: pkgs/id/hosted-worker
+        run: node --test smoke/graph-binding.test.mjs
