@@ -61,8 +61,13 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `GRAPH_SESSION_SERVICE` binding, and dedicated graph context settings
   (`GRAPH_CALLER_CONTEXT_SECRET` of at least 32 UTF-8 bytes,
   `GRAPH_CALLER_CONTEXT_ISSUER`, and `GRAPH_CALLER_CONTEXT_AUDIENCE`).
-  World settings cannot substitute for graph settings. The diagnostic
-  never contacts the service. Live readiness still requires independent
+  Use a distinct signing key and audience for graph sessions. Sharing
+  the issuer is allowed. If either key bytes or audience match the
+  corresponding world setting, both upgrades return 503 and the
+  diagnostic reports `graph_caller_context_misconfigured`. The check
+  also applies during partial provisioning. Graph-only deployments do
+  not need world settings. The diagnostic never contacts the service.
+  Live readiness still requires independent
   checks of tenancy, membership, pairing and revocation on both upgrades.
 - `src/routing.ts` — the only module that touches the raw `USERS`
   namespace. Objects are named by the stable `binding_id` minted at
