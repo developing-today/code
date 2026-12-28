@@ -170,7 +170,7 @@ proptest! {
             now + max_future_skew + 1,
         );
         let future_err = gate.admit(path, &future_env, now).unwrap_err();
-        prop_assert_eq!(future_err, RejectReason::FutureSkew);
+        prop_assert_eq!(future_err.clone(), RejectReason::FutureSkew);
         prop_assert!(future_err.is_freshness_error());
         prop_assert!(!future_err.is_replay());
 
@@ -184,7 +184,7 @@ proptest! {
             now - max_age - 1,
         );
         let stale_err = gate.admit(path, &stale_env, now).unwrap_err();
-        prop_assert_eq!(stale_err, RejectReason::Stale);
+        prop_assert_eq!(stale_err.clone(), RejectReason::Stale);
         prop_assert!(stale_err.is_freshness_error());
         prop_assert!(!stale_err.is_replay());
 
@@ -206,7 +206,7 @@ proptest! {
 
         // 10. Replay on any ingress path -> Replay.
         let replay_err = gate.admit(replay_path, &valid_env, now).unwrap_err();
-        prop_assert_eq!(replay_err, RejectReason::Replay);
+        prop_assert_eq!(replay_err.clone(), RejectReason::Replay);
         prop_assert!(replay_err.is_replay());
         prop_assert!(!replay_err.is_freshness_error());
         prop_assert_eq!(gate.admitted_count(), 1);
