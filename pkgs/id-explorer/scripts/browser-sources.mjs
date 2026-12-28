@@ -72,15 +72,16 @@ export async function browserSources(root) {
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(storeId), "store");
     const dir = browserFolder(slug);
     const main = dir + "/web/main.roc";
+    const compact = slug === "rain-harvest-calc" || slug === "launchpad";
     let linkedHost = host;
-    if (expectedBuild !== undefined || slug === "rain-harvest-calc") {
+    if (expectedBuild !== undefined || compact) {
       // The output is an admitted module and can exceed one graph pack.
       // Do not cache module buffers across a full registry.
       const output = dir + "/web/" + slug + "-web.wasm";
       const build = sha(await readFile(await local(output, false, defaultBudget.moduleBytes)));
       if (expectedBuild !== undefined) check(expectedBuild === build, output);
       // Only the final module digest selects the compact linked host.
-      if (slug === "rain-harvest-calc") linkedHost = dir + "/web/.review-host-" + build + ".wasm";
+      if (compact) linkedHost = dir + "/web/.review-host-" + build + ".wasm";
     }
     const records = new Map(), visiting = new Set();
     async function visit(name) {

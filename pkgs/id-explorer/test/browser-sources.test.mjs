@@ -79,7 +79,7 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
       assert.equal(vendor.vendorRevision, row.vendorRevision);
     }
     if (id === "abyss-ledger") assert.ok(files.some(item => item.path === "scripts/build-midway.sh"));
-    if (id === "rain-harvest-calc") {
+    if (id === "rain-harvest-calc" || id === "launchpad") {
       const linked = files.find(item => /\.review-host-[0-9a-f]{64}\.wasm$/.test(item.path));
       assert.ok(linked);
       assert.ok(!files.some(item => item.path === "examples/roc-web-wasm/targets/wasm32/host.wasm"));
@@ -101,7 +101,8 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
   console.log("Browser build inputs", JSON.stringify({ apps: rows.length, total, unique: objects.size, largest }));
 });
 
-test("the private module digest selects Rain Harvest Calc's linked host and respects the execution ceiling", async t => {
+for (const id of ["rain-harvest-calc", "launchpad"])
+test(id + " pins its private linked host to the final module digest and respects the execution ceiling", async t => {
   const root = await mkdtemp(join(tmpdir(), "source-review-linked-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const put = async (name, value) => {
@@ -109,12 +110,12 @@ test("the private module digest selects Rain Harvest Calc's linked host and resp
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, value);
   };
-  const id = "rain-harvest-calc", base = "apps/" + id, web = "examples/roc-web-wasm";
+  const base = "apps/" + id, web = "examples/roc-web-wasm";
   const output = base + "/web/" + id + "-web.wasm";
   const bytes = new Uint8Array(MAX_PACK + 1);
   const build = createHash("sha256").update(bytes).digest("hex");
   await put(output, bytes);
-  await put(base + "/app.toml", '[app]\nid = "rain-harvest-calc"');
+  await put(base + "/app.toml", '[app]\nid = "' + id + '"');
   await put(base + "/web/main.roc",
     'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc", core: "../core/main.roc" }');
   await put(base + "/core/main.roc", "package [App] {}");
@@ -126,9 +127,13 @@ test("the private module digest selects Rain Harvest Calc's linked host and resp
   const driver = web + "/build-apps.sh";
   await put(driver, "cold compiler cache");
   const host = base + "/web/.review-host-" + build + ".wasm";
+  // Neither the shared host nor a sidecar for another build proves the link.
+  await put(web + "/targets/wasm32/host.wasm", "shared host");
+  await put(base + "/web/.review-host-" + "0".repeat(64) + ".wasm", "stale host");
+  await assert.rejects((await browserSources(root))(id), error => error.code === "ENOENT" && error.path.endsWith("/" + host));
   await put(host, "private linked host");
   const inspect = await browserSources(root);
-  await assert.rejects(inspect(id, undefined, "0".repeat(64)), /builtin-source: .*rain-harvest-calc-web.wasm/);
+  await assert.rejects(inspect(id, undefined, "0".repeat(64)), { message: "builtin-source: " + output });
   const { files, platform } = await inspect(id, undefined, build);
   assert.deepEqual(files.find(row => row.id === platform).dependencies, [files.find(row => row.path === host).id]);
   // Reconstruct the same catalog and keep the output, platform and Roc
@@ -142,11 +147,11 @@ test("the private module digest selects Rain Harvest Calc's linked host and resp
   const verify = async () => (await browserRebuild({ root, registry }, pins, catalog))(id, reviewed.inputs);
   await verify();
   await put(driver, "shared compiler cache");
-  await assert.rejects(verify(), /builtin-source: rain-harvest-calc/);
+  await assert.rejects(verify(), { message: "builtin-source: " + id });
   await rm(join(root, driver));
   await assert.rejects(verify(), /ENOENT/);
   await symlink(join(root, base, "web/build.sh"), join(root, driver));
   await assert.rejects(verify(), /builtin-source: .*build-apps/);
   await truncate(join(root, output), (24 << 20) + 1);
-  await assert.rejects((await browserSources(root))(id), /builtin-source: .*rain-harvest-calc-web.wasm/);
+  await assert.rejects((await browserSources(root))(id), { message: "builtin-source: " + output });
 });

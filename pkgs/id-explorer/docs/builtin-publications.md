@@ -121,12 +121,19 @@ with its actual wasm32 host and generated sprite Gallery in place. Keep
 the review tree separate from the candidate files it will be compared
 against. Use a new reader after any rebuild.
 
-In the private build environment run `bash packages/id-sprites/ensure-gallery.sh`
-and `ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh`
-from `pkgs/id` before freezing the tree. Rain Harvest Calc builds a separate
-compact host. Its private review copy is keyed by the final module SHA-256.
-The inventory binds its ID to a distinct platform descriptor. A missing
-copy stops review. Keep the copy out of public player assets.
+In the private build environment run these commands from `pkgs/id` before
+freezing the tree.
+
+```sh
+bash packages/id-sprites/ensure-gallery.sh
+ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh
+ID_BUILTIN_SOURCES=1 bash apps/launchpad/web/build.sh
+```
+
+Rain Harvest Calc and Launchpad each build a compact host. Each private
+review copy is keyed by the final module SHA-256. The inventory binds
+the exact linked host to the platform descriptor. A missing copy stops
+review. Keep these copies out of public player assets.
 
 ```js
 import { browserSources } from "./scripts/browser-sources.mjs";
@@ -167,7 +174,7 @@ publishes those inputs in a private fixture and reads them back by ID.
 Pass `rebuild: { root, registry }` to `publishReviewedCatalog` to check the
 candidate against a second build before any promotion. Use the independent
 checkout's absolute `pkgs/id` directory for `root`. Build every browser
-target there, including the Notes Wall tutorial and the compact host above.
+target there, including the Notes Wall tutorial and both compact hosts above.
 Keep each final module in the app's own `web` directory. Regenerate
 `pkgs/id-explorer/src/packaged.json` with `python3 catalog.py --write` at
 the approved revision and pass its parsed array as `registry`. Check that
