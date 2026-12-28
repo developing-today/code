@@ -337,3 +337,7 @@ export async function runIsolated(input, host) {
   try { Promise.resolve(host.observe?.(structuredClone(metering))).catch(() => {}); } catch {}
   return { ...result, metering };
 }
+
+// Staged hosts must create pinned projections in the same module instance
+// as pageReaders, which recognizes only its own immutable snapshots.
+export { graphPageSnapshot, projectGraphPages } from "../graph-pages.mjs";
