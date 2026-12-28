@@ -141,7 +141,7 @@ proptest! {
         prop_assert_eq!(active, vec![1, 2]);
         let snap = lineage.snapshot_at(rot_at);
         prop_assert_eq!(snap.total_generations, 2);
-        prop_assert_eq!(snap.active_generations_at, 2);
+        prop_assert_eq!(snap.active_at_count, 2);
         prop_assert_eq!(snap.current_generation, Some(2));
     }
 
