@@ -287,6 +287,10 @@ fn prefix_prune_payload_rejects_invalid_boundaries_and_zero_anchor_digest() {
     .expect("valid prune payload");
     assert_eq!(valid.retained_from_seq, 2);
 
+    // Zero boundary is rejected at construction. `from_anchor` surfaces
+    // `compute_anchor_digest`'s anchor_seq check (InvalidField) before
+    // `validate`'s InvalidPruneBoundary check is reached; the fail-closed
+    // outcome is the contract asserted here.
     assert!(matches!(
         PrefixPrunePayload::from_anchor(
             genesis.id,
@@ -299,8 +303,8 @@ fn prefix_prune_payload_rejects_invalid_boundaries_and_zero_anchor_digest() {
             None,
             "zero boundary"
         ),
-        Err(HandoverError::InvalidPruneBoundary {
-            pruned_through_seq: 0,
+        Err(HandoverError::InvalidField {
+            field: "anchor_seq",
             ..
         })
     ));

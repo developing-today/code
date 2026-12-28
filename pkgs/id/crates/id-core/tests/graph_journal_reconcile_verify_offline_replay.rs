@@ -294,16 +294,12 @@ fn offline_replay_rejects_reintegration_plan_with_silently_dropped_entry() {
     if let Some(plan) = payload.reintegration_plan.as_mut() {
         plan.steps.pop();
     }
-    let res = JournalForkResolution::sign(payload, &[&fx.op1, &fx.op2], &fx.policy).unwrap();
-    let err = verify_fork_resolution(
-        &fx.genesis,
-        &fx.report,
-        fx.common_ancestor_acc,
-        &res,
-        &fx.policy,
-    )
-    .unwrap_err();
-    assert!(!err.to_string().is_empty());
+    // The dropped-entry plan is rejected fail-closed: `sign` validates the
+    // payload (bijective reintegration coverage) before signing, so the
+    // rejection surfaces at sign time as ReintegrationMismatch rather than
+    // later in verify_fork_resolution.
+    let err = JournalForkResolution::sign(payload, &[&fx.op1, &fx.op2], &fx.policy).unwrap_err();
+    assert!(matches!(err, ReconcileError::ReintegrationMismatch { .. }));
 }
 
 #[test]
