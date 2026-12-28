@@ -37,7 +37,7 @@ fn carrier_strategy() -> impl Strategy<Value = DeliveryCarrier> {
 }
 
 fn host_label_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9]{0,8}\.example\.com"
+    r"[a-z][a-z0-9]{0,8}\.example\.com"
 }
 
 fn protocol_token_strategy() -> impl Strategy<Value = String> {
@@ -125,7 +125,8 @@ proptest! {
         let entry = format!("{http_scheme}://{host}/");
         let protocol_vec: Vec<String> = protocols.into_iter().collect();
 
-        prop_assert_eq!(validate_ws_url(&url).as_deref(), Some(host.as_str()));
+        let validated_url = validate_ws_url(&url);
+        prop_assert_eq!(validated_url.as_deref(), Some(host.as_str()));
         prop_assert!(ws_entry_admits(&entry, &url));
 
         let args = json!({
@@ -137,7 +138,7 @@ proptest! {
         let validated = validate_ws_connect(&args);
         prop_assert!(validated.is_ok());
         if let Ok(conn) = validated {
-            prop_assert_eq!(conn.host, host);
+            prop_assert_eq!(&conn.host, &host);
             prop_assert_eq!(conn.max_message_bytes, max_message_bytes);
             prop_assert_eq!(conn.idle_timeout_ms, idle_timeout_ms);
             prop_assert_eq!(conn.protocols, protocol_vec);
