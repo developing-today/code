@@ -49,7 +49,17 @@ try {
       const press = button => touch ? button.tap() : button.click();
       const records = async () => JSON.parse(await page.locator("#records").textContent());
       const until = condition => page.waitForFunction(condition, undefined, { timeout: 5000 });
-      if ((await page.locator("#pause").textContent()).trim() === "Pause") await page.locator("#pause").click();
+      // Host pause is only fixture setup. Activate it via its keyboard
+      // path so the separately layered site header can't intercept it.
+      const pauseHostClock = async () => {
+        const pause = page.locator("#pause");
+        if ((await pause.textContent()).trim() === "Pause") {
+          await pause.focus();
+          await pause.press("Enter");
+          assert.equal((await pause.textContent()).trim(), "Resume");
+        }
+      };
+      await pauseHostClock();
       assert.equal((await records()).scene.bubbles.length, 0);
       for (const [key, name] of [[jump, "Jump"], [bubble, "Bubble"]]) {
         await key.waitFor({ state: "visible" });
@@ -76,7 +86,7 @@ try {
       await until(() => JSON.parse(document.querySelector("#records").textContent).scene.bubbles.length === 1);
       if (!touch) {
         await press(page.locator('#keys [data-key="reset"]'));
-        if ((await page.locator("#pause").textContent()).trim() === "Pause") await page.locator("#pause").click();
+        await pauseHostClock();
         await page.bringToFront();
         await page.locator("#surface").focus();
         await page.evaluate(() => window.setBubbleTestButton(1, true));
