@@ -166,7 +166,7 @@ fn result_event_key_sets_and_json_escaping_across_ok_err_and_oversized() -> Resu
 fn cap_ledger_decide_delegation_and_location_precision_ceiling_wire_contract() -> Result<(), String>
 {
     let mut ledger = CapLedger::new(string_set(&["*"]), true);
-    ledger.set_allowed(string_set(&["players", "loc.current"]));
+    ledger.set_allowed(string_set(&["players", "loc.position"]));
 
     assert_eq!(ledger.decide("no.such.cap"), Decision::Deny(CapError::unknown()));
     assert_eq!(
@@ -175,7 +175,7 @@ fn cap_ledger_decide_delegation_and_location_precision_ceiling_wire_contract() -
     );
     assert_eq!(ledger.decide("players"), Decision::Allow);
     assert_eq!(
-        ledger.decide("loc.current"),
+        ledger.decide("loc.position"),
         Decision::Deny(CapError::consent_required())
     );
 

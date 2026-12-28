@@ -14,7 +14,8 @@ use id_caps::agent_delegation::AgentId;
 use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{OfferRefusal, SharedEditQueue, SharedOp};
 use id_caps::work_surfaces::{
-    BoardDefinition, ConflictModel, DocumentDefinition, ItemDraft, SurfaceActor, WorkSurfaces,
+    BoardDefinition, ConflictModel, DocumentDefinition, ItemDraft, SurfaceActor, SurfaceError,
+    WorkSurfaces,
 };
 use id_caps::world_limits::{
     JOURNAL_ENTRY_OVERHEAD_BYTES, RuntimeLimits, WorldExecutionProfile, WorldMemoryBudget,
@@ -149,6 +150,23 @@ proptest! {
         prop_assert_eq!(
             queue.offer(&surfaces, &registry, "owner", &observer, op.clone(), T0),
             Err(OfferRefusal::QueueingOff)
+        );
+
+        // Under the current offer contract, the edit must first be
+        // attempted on the surfaces and refused as not_permitted; only
+        // that refusal event can be held (shared_review.rs offer()).
+        prop_assert_eq!(
+            surfaces.create_item(
+                &registry,
+                &archivist,
+                BOARD,
+                ItemDraft {
+                    title: format!("queued-{title_suffix}"),
+                    ..ItemDraft::default()
+                },
+                T0,
+            ),
+            Err(SurfaceError::NotPermitted)
         );
 
         let req_id = queue

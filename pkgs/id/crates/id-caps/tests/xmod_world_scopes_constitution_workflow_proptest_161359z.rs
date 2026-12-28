@@ -42,9 +42,13 @@ proptest! {
             prop_assert!(a.contains(a.intersect(b)));
             prop_assert!(a.difference(b).intersect(b).is_empty());
 
-            // Attenuation requires DELEGATE and subset of implied().
+            // Attenuation requires DELEGATE, a requested set that keeps
+            // JOIN, and a subset of implied() (world_scopes.rs attenuate).
             let att = a.attenuate(b);
-            if a.contains(WorldScopes::DELEGATE) && a.implied().contains(b) {
+            if a.contains(WorldScopes::DELEGATE)
+                && b.contains(WorldScopes::JOIN)
+                && a.implied().contains(b)
+            {
                 prop_assert_eq!(att, Some(b));
             } else {
                 prop_assert_eq!(att, None);
@@ -112,7 +116,12 @@ proptest! {
     fn pre_approval_queue_reject_prevents_publication(
         item_id in 1u64..100_000u64,
     ) {
-        let charter = Charter::default();
+        // The default charter opts out of pre-approval; the queue only
+        // queues (and can therefore reject) under an opted-in charter.
+        let charter = Charter {
+            pre_approval: true,
+            ..Charter::default()
+        };
         let mut queue = PreApprovalQueue::new();
         prop_assert_eq!(queue.state(item_id), None);
         prop_assert!(!queue.is_published(item_id));

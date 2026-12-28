@@ -52,9 +52,15 @@ proptest! {
         prop_assert!(imp.contains(a));
         prop_assert_eq!(imp.implied(), imp);
 
-        // Attenuation never widens beyond implied(a) and always succeeds for subsets of a.
+        // Attenuation never widens beyond implied(a); under the current
+        // governance contract it succeeds for subsets of a exactly when
+        // the holder carries DELEGATE (governance.rs attenuate).
         let sub = a.intersect(b);
-        prop_assert_eq!(a.attenuate(sub), Some(sub));
+        if a.contains(GovernanceScopes::DELEGATE) {
+            prop_assert_eq!(a.attenuate(sub), Some(sub));
+        } else {
+            prop_assert_eq!(a.attenuate(sub), None);
+        }
         if let Some(att) = a.attenuate(b) {
             prop_assert!(a.implied().contains(att));
             prop_assert_eq!(att, b);

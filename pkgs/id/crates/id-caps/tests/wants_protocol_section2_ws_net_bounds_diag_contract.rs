@@ -30,8 +30,13 @@ fn validate_ws_url_and_allowlist_enforce_exact_2048_byte_ceiling_and_reject_user
     let exact_url = ws_url_of_len("wss://example.com/", MAX_HTTP_FETCH_URL_BYTES)?;
     assert_eq!(exact_url.len(), MAX_HTTP_FETCH_URL_BYTES);
     assert_eq!(validate_ws_url(&exact_url), Some(String::from("example.com")));
-    assert!(ws_entry_admits("example.com", &exact_url));
-    assert!(ws_entry_admits("example.com:443", &exact_url));
+    // Entry admission matches the URL as its https twin (ws_connect.rs
+    // ws_entry_admits), and the twin's scheme is two bytes longer, so the
+    // largest wss URL an entry admits is MAX_HTTP_FETCH_URL_BYTES - 2.
+    let admitted_url = ws_url_of_len("wss://example.com/", MAX_HTTP_FETCH_URL_BYTES - 2)?;
+    assert!(ws_entry_admits("example.com", &admitted_url));
+    assert!(ws_entry_admits("example.com:443", &admitted_url));
+    assert!(!ws_entry_admits("example.com", &exact_url));
 
     let over_url = ws_url_of_len("wss://example.com/", MAX_HTTP_FETCH_URL_BYTES + 1)?;
     assert_eq!(over_url.len(), MAX_HTTP_FETCH_URL_BYTES + 1);
