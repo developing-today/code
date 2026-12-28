@@ -205,7 +205,7 @@ proptest! {
         prop_assert!(out.is_stopped());
         prop_assert_eq!(out.stopped, Some(StopReason::LimitReached));
         prop_assert_eq!(out.result_count(), 2);
-        prop_assert_eq!(out.not_asked, vec!["p3".to_owned()]);
+        prop_assert_eq!(&out.not_asked, &vec!["p3".to_owned()]);
         prop_assert!(out.has_gaps());
         prop_assert!(out
             .results
@@ -236,9 +236,9 @@ proptest! {
 
         let out = search.outcome();
         prop_assert!(out.local_not_found);
-        prop_assert_eq!(out.absent_at, vec!["p1".to_owned()]);
-        prop_assert_eq!(out.failed_at, vec!["p2".to_owned()]);
-        prop_assert_eq!(out.pending, None);
+        prop_assert_eq!(&out.absent_at, &vec!["p1".to_owned()]);
+        prop_assert_eq!(&out.failed_at, &vec!["p2".to_owned()]);
+        prop_assert_eq!(&out.pending, &None);
         prop_assert_eq!(out.stopped, Some(StopReason::Deadline));
         prop_assert!(out.has_gaps());
     }
