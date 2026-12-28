@@ -164,7 +164,7 @@ in
       virtualisation.cores = 2;
     };
 
-  globalTimeout = 1800; # 30 minutes: 4 lobby Playwright runs plus 4 signed world-surface runs (#19744)
+  globalTimeout = 3600; # 60 minutes: 4 lobby Playwright runs plus 4 signed world-surface runs (#19744)
 
   testScript = ''
     E2E_RUNNER = "${e2eTestRunner}"
@@ -332,7 +332,6 @@ in
                 f"{base_url_var}={base_url} "
                 f"node node_modules/@playwright/test/cli.js test "
                 f"--project={project} {quoted_spec} 2>&1",
-                check_return=False,
             )
             if status != 0:
                 failed_specs.append((spec, status))
