@@ -1,6 +1,8 @@
 // The trusted caller supplies policy. An uploaded manifest never chooses the
 // worker, the admission key, the grants, the budget or the status provider.
 import { descriptor } from "../../graph/pack.mjs";
+import { pageArgs, pageReaders } from "../graph-pages.mjs";
+import { workerPolicy } from "./reads.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
 
@@ -119,7 +121,14 @@ function boundedInput(input, budget) {
           ["not_found", "unavailable", "result_too_large", "bad_content"].includes(error), "replay");
         entry.error = error;
       }
-      if (binding !== undefined) {
+      if (binding?.schema === "id.graph.page/v1") {
+        const { schema, query, limit, snapshot, policy, position } = binding;
+        check(Object.keys(binding).length === 6 && token(policy) && offset === 0 && data.length <= MAX_ANSWER &&
+          pageArgs({ query, limit, ref: snapshot, cursor: position === null ? null :
+            { context: snapshot, position } }), "replay");
+        entry.binding = { schema, query, limit, snapshot, policy, position };
+        entry.offset = 0;
+      } else if (binding !== undefined) {
         const { schema, object, content, start, end, policy } = binding ?? {};
         check(schema === "id.graph.range/v1" && Object.keys(binding).length === 6 &&
           ref(object) && ref(content) && token(policy) && Number.isSafeInteger(start) &&
@@ -140,12 +149,14 @@ function workerForRun() {
 
 // One port per run. Only trusted worker code can use it. Keep the viewer,
 // transport configuration and all policy callbacks outside the worker.
-function publicReads(host, admission, signal, replay, permissions) {
+function publicReads(host, admission, signal, replay, permissions, budget) {
   const { policy, resolve, pull, replayRef } = host.publicGraph;
   check(token(policy) && typeof resolve === "function", "capability");
   const { app, publisher, buildSha256, expires, allowed } = admission;
+  const pages = host.publicGraph.pages;
+  const expected = workerPolicy(admission, policy);
   const { port1, port2 } = new MessageChannel();
-  port1.onmessage = async ({ data: { object, fragment, scalar } }) => {
+  port1.onmessage = async ({ data: { object, fragment, scalar, page } }) => {
     const active = () => !signal.aborted && Date.now() < expires && ref(object) &&
       ((allowed.includes(object) && host.grants?.has(object)) || permissions?.allows(object));
     try {
@@ -154,6 +165,39 @@ function publicReads(host, admission, signal, replay, permissions) {
       // on replay. A digest by itself grants no access to a descriptor.
       const row = await resolve({ app, publisher, buildSha256, policy, object, replay }, signal);
       check(active() && host.publicGraph.policy === policy && row?.visibility === "public", "capability");
+      if (page) {
+        const { binding, op, value } = page;
+        check(pages && binding?.snapshot === object && binding.policy === expected &&
+          typeof pages.visible === "function" && typeof pages.resolve === "function", "capability");
+        const live = () => active() && host.publicGraph.policy === policy && host.publicGraph.pages === pages;
+        const source = pageReaders({
+          maxPageSize: pages.maxPageSize, maxObjectBytes: budget.maxObjectBytes,
+          resolve: (b, signal) => pages.resolve(b, signal),
+          async visible(b, id, signal) {
+            if (!live() || await pages.visible(b, id, signal) !== true || !live()) return false;
+            // Check each item separately. Snapshot membership does not
+            // assert that an item is still public or still available.
+            if (id === object) return true;
+            const item = await resolve({ app, publisher, buildSha256, policy, object: id, replay }, signal);
+            return live() && item?.visibility === "public";
+          },
+        });
+        try {
+          let reply;
+          if (op === "read" && !replay) reply = await source.pageSource(binding, signal);
+          else if (op === "verify") reply = { ok: await source.verifyPage(binding, value, signal) };
+          else {
+            check(op === "authorize", "replay");
+            reply = { ok: await source.authorize(binding, signal) };
+          }
+          check(live() && reply.ok !== false, "capability");
+          return port1.postMessage(reply);
+        } catch (error) {
+          if (error instanceof Refusal) throw error;
+          throw new Refusal(["cursor", "bad_page", "maxObjectBytes"].includes(error?.code)
+            ? error.code : "capability");
+        }
+      }
       // Apply visibility and use checks to host-shipped files and
       // extracted bytes. Never consult either store on replay.
       if (scalar !== undefined) {
@@ -257,7 +301,7 @@ export async function runIsolated(input, host) {
             transfer.push(permissions.port);
           }
           if (host.publicGraph) {
-            reads = publicReads(host, admission, controller.signal, payload.replay !== undefined, permissions);
+            reads = publicReads(host, admission, controller.signal, payload.replay !== undefined, permissions, budget);
             payload.graph = { port: reads.port2, policy: reads.policy, replayRef: reads.replayRef };
             transfer.push(reads.port2);
           }

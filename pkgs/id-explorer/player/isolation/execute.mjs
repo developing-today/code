@@ -4,6 +4,7 @@ import { WebWasmApp, computeWasmSha256, parseTickIntervals } from "../../../id/e
 import { digest } from "../../graph/pack.mjs";
 import { MAX_ANSWER, createGraphReader, validGraphRequest } from "../graph-read.mjs";
 import { check, instrument, Refusal } from "./instrument.mjs";
+import { pageArgs } from "../graph-pages.mjs";
 import { journalRef, rangeArgs, sameRequest, workerPolicy, workerReads } from "./reads.mjs";
 
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -126,7 +127,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
         check(permissionPort && request.args && JSON.stringify(request).length <= 4096, "capability");
       } else {
         check(request.cap === "graph.get" &&
-          (validGraphRequest(request.args) || (reads && rangeArgs(request.args))) &&
+          (validGraphRequest(request.args) || (reads && (rangeArgs(request.args) || pageArgs(request.args)))) &&
           known(request.args.ref), "capability");
       }
       ids.add(request.id);
@@ -189,11 +190,13 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     const { ref } = request.args;
     if (additional.has(ref)) await authorize("begin", ref);
     const recorded = replay?.[events.length];
-    if (rangeArgs(request.args)) {
+    const page = pageArgs(request.args);
+    if (rangeArgs(request.args) || page) {
       if (replay) check(recorded?.binding && recorded.id === id, "replay");
       const event = await reads.next(request);
-      spend("outputBytes", event.value.size);
-      debit(event.value.size);
+      const size = page ? new TextEncoder().encode(JSON.stringify(event.value)).length : event.value.size;
+      spend("outputBytes", size);
+      debit(size);
       if (additional.has(ref)) await authorize("deliver", ref);
       check(Date.now() < admission.expires, "revoked");
       app.sendHostEvent(event);
