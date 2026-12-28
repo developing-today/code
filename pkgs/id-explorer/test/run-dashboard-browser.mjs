@@ -195,6 +195,13 @@ try {
       show([failed], lease.signal);
     };
     window.reopen = () => show(variants, lease.signal);
+    window.refusalReport = () => {
+      const stopped = createRunMeter({ ...control, source, cache: "unknown" });
+      for (const outcome of ["cursor", "bad_page", "maxObjectBytes", "not_found", "duplicate-scope"])
+        if (!stopped.observe({ ...receipt, outcome })) throw Error("missing refusal");
+      if (stopped.observe({ ...receipt, outcome: "private/error" })) throw Error("unknown refusal");
+      show([{ variantHash: control.variantHash, unknown: stopped.report }], lease.signal);
+    };
     window.transferOnly = tuning => show([{ variantHash: control.variantHash,
       tuning: { unknown: () => tuning } }], lease.signal);
     window.fromStore = (report, views, tuning) => show([{ ...variants[0], cold: () => report,
@@ -340,6 +347,11 @@ try {
   await page.evaluate(args => window.fromStore(...args), [persisted, views,
     { ...tuning, tags: { ...tags, variantHash: "2".repeat(64) } }]);
   assert.equal(await region.innerText(), "Run metrics unavailable");
+  await page.evaluate(() => window.refusalReport());
+  assert.deepEqual(await region.locator(".run-outcomes li").allTextContents(),
+    ["Invalid page cursor", "Invalid page", "Object size limit", "Object missing", "Duplicate permission scope"]
+      .map(label => label + " · 1"));
+  assert.doesNotMatch(await region.textContent(), /private\/error/);
   // The control partition has transfer observations but no run handle.
   // Keep its synthetic load curve separate from the recorded transport.
   const curve = {
