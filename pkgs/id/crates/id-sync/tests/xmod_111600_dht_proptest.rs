@@ -75,15 +75,15 @@ proptest! {
 
         // Reject missing colon, empty name, uppercase characters, and >64-byte names.
         prop_assert!(validate(&valid_name).is_err());
-        prop_assert!(validate(&format!("{kind}:")).is_err());
-        prop_assert!(validate(&format!("{kind}:{upper_char}{valid_name}")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "empty name must be rejected");
+        prop_assert!(validate(&format!("{kind}:{upper_char}{valid_name}")).is_err(), "uppercase name must be rejected");
 
         let overlong_name = format!("{valid_name:a<64}{overlong_tail}");
         prop_assert!(overlong_name.len() > 64);
-        prop_assert!(validate(&format!("{kind}:{overlong_name}")).is_err());
+        prop_assert!(validate(&format!("{kind}:{overlong_name}")).is_err(), "overlong name must be rejected");
 
         // Reject unknown kinds.
-        prop_assert!(validate(&format!("custom:{valid_name}")).is_err());
+        prop_assert!(validate(&format!("custom:{valid_name}")).is_err(), "unsupported topic kind must be rejected");
 
         // Directory::new accepts 1..=32 valid selectors.
         let batch: Vec<String> = (0..count)
