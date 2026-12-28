@@ -33,7 +33,7 @@ async function setup(t,bytes) {
   const service = privateOfflineService({
     storage:db,accounts,home:host.home,authority:host.authority,signingKey:signer.privateKey,
     archive:{
-      read:(_,id)=>host.read(id),admission:(_,id)=>host.admission(id),
+      read:(_,id)=>state.manifest??host.read(id),admission:(_,id)=>host.admission(id),
       status:()=>state.status,
     },
     entry:{ ...record,title:"Checklist" },
@@ -97,6 +97,13 @@ test("signed session required for plans and every pack, including after an async
   assert.equal((await query("status",check,cookie)).status,410);
   assert.equal((await query("pack",pack,cookie)).status,410);
   state.blocked = null;
+  state.manifest = { status:"denied" };
+  assert.equal((await query("status",check,cookie)).status,410);
+  state.manifest = { status:"unavailable" };
+  assert.equal((await query("status",check,cookie)).status,503);
+  state.manifest = null;
+  state.status = "unavailable";
+  assert.equal((await query("status",check,cookie)).status,503);
   state.status = "revoked";
   assert.equal((await query("status",check,cookie)).status,410);
   state.status = "active";
