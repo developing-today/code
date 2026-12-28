@@ -190,12 +190,12 @@ proptest! {
                 prop_assert!(Holding::Receipt(Box::new(v_acc.clone())).admits_content());
                 prop_assert!(!Holding::Receipt(Box::new(v_ret.clone())).admits_content());
                 prop_assert!(!Holding::Receipt(Box::new(v_pres.clone())).admits_content());
-                prop_assert!(!Holding::StoredUnverified(InventoryObservation {
+                let unverified = Holding::StoredUnverified(InventoryObservation {
                     payload_digest: digest,
                     observed_at: issued_at,
                     location: "disk".to_owned(),
-                })
-                .admits_content());
+                });
+                prop_assert!(!unverified.admits_content());
 
                 let mut ledger = ReceiptLedger::new();
                 prop_assert!(ledger.is_empty());
