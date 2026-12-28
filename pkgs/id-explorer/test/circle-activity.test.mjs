@@ -28,6 +28,8 @@ test("workerd: authorized Circles posts index once across follows, restarts and 
   const choices = await topics(a);
   assert.deepEqual(choices.map(x => x.kind), ["chatroom", "thread", "user"]);
   assert.equal(choices[2].subject, b.actor);
+  const states = () => inbox(a, "follow-state", { topics: choices.map(({ kind, subject }) => ({ kind, subject })) });
+  assert.deepEqual(await states(), [false, false, false]);
   for (const { kind } of choices) {
     assert.deepEqual(await follow(operator, kind), denied);
     assert.equal((await follow(a, kind)).enabled, true);
@@ -52,8 +54,10 @@ test("workerd: authorized Circles posts index once across follows, restarts and 
   await inbox(a, "mark", { id: seen.id, read: true });
   await restart();
   assert.deepEqual(await inbox(a), [{ ...seen, read: true }]);
+  assert.deepEqual(await states(), [true, true, true]);
   assert.deepEqual(await open(a, seen.id), route);
   await send(operator, "restrict", true);
+  assert.deepEqual(await states(), [null, null, null]);
   assert.deepEqual(await topics(a), denied);
   assert.deepEqual(await inbox(a), []);
   assert.deepEqual(await open(a, seen.id), denied);
@@ -62,6 +66,7 @@ test("workerd: authorized Circles posts index once across follows, restarts and 
   assert.deepEqual(await inbox(a), []);
   await send(operator, "revoke", null);
   await circle(b, { op: "remove", circle: id, member: a.actor });
+  assert.deepEqual(await states(), [null, null, null]);
   assert.deepEqual(await topics(a), denied);
   assert.deepEqual(await inbox(a), []);
   assert.deepEqual(await open(a, seen.id), denied);

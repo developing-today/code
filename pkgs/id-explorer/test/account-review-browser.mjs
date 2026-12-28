@@ -216,12 +216,29 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
 
   await t.test("follow all topic kinds, deduplicate, page and mark across two surfaces", async () => {
     const reader = await surface(a, "id", "/account", true);
+    const labels = page => page.getByLabel("Follow activity").locator("option").allTextContents();
+    const following = topics.map(({ kind, label }) => "Following · " + kind + " · " + label);
+    const inactive = topics.map(({ kind, label }) => "Not following · " + kind + " · " + label);
+    assert.deepEqual(await labels(reader), inactive);
+    assert.equal(await button(reader, "Unfollow").count(), 0);
     for (const [i] of topics.entries()) {
       await reader.getByLabel("Follow activity").selectOption(String(i));
       await button(reader, "Follow").tap();
       await ready(reader);
       await status(reader, "Following.");
+      assert.equal(await reader.getByLabel("Follow activity").inputValue(), String(i));
+      assert.equal(await button(reader, "Follow").count(), 0);
+      assert.equal(await button(reader, "Unfollow").count(), 1);
     }
+    await reader.reload();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), following);
+    await send(operator, "unfollowable", topics[1].subject);
+    await button(reader, "Refresh").tap();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), [following[0], following[2]]);
+    assert.equal((await reader.locator("main").textContent()).includes(topics[1].label), false);
+    await send(operator, "unfollowable", null);
     for (let n = 101; n < 118; n++) {
       const shared = n === 101;
       await send(operator, "source", { ref: proof(n), source: "community", actor: b.actor,
@@ -240,6 +257,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(reader, "Mark read").tap();
     await ready(reader);
     const pm = await surface(a, "pm", "/account");
+    assert.deepEqual(await labels(pm), following);
+    assert.equal(await button(pm, "Follow").count(), 0);
     await button(pm, "Older notifications").click();
     await button(card(pm, "New comment"), "Mark unread").waitFor();
     await assertFits(reader);
@@ -248,7 +267,20 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       await button(reader, "Unfollow").tap();
       await ready(reader);
       assert.equal(await reader.getByRole("article").count(), i === 2 ? 0 : 1);
+      assert.equal(await button(reader, "Unfollow").count(), 0);
     }
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.deepEqual(await labels(pm), inactive);
+    await button(pm, "Follow").click();
+    await ready(pm);
+    assert.equal(await button(pm, "Unfollow").count(), 1);
+    await button(reader, "Refresh").tap();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), [following[0], inactive[1], inactive[2]]);
+    await button(pm, "Unfollow").click();
+    await ready(pm);
+    assert.deepEqual(await labels(pm), inactive);
     await reader.close();
     await pm.close();
   });
@@ -1001,6 +1033,14 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(pm, "Refresh").click();
     await ready(pm);
     assert.equal(await pm.getByRole("article").count(), 0);
+    for (const page of [id, pm]) {
+      assert.equal(await page.getByLabel("Follow activity").count(), 0);
+      assert.equal((await page.locator("main").textContent()).includes("Camera group"), false);
+    }
+    await pm.reload();
+    await ready(pm);
+    assert.equal(await pm.getByLabel("Follow activity").count(), 0);
+    assert.equal((await pm.locator("main").textContent()).includes("Camera group"), false);
     await Promise.all([pm.close(), id.close()]);
   });
   await t.test("reviewers see scoped peer decisions without a local enforcement control", async t => {
