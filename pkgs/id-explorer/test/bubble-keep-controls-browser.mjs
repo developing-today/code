@@ -15,6 +15,7 @@ try {
     try {
       await context.route("**/*", route => route.request().method() === "GET" ? route.continue() : route.abort());
       let commandModuleLoaded = false;
+      let padStylesLoaded = false;
       await context.route(
         url => url.origin === origin && url.pathname === "/try/player/commands.mjs",
         route => {
@@ -24,7 +25,10 @@ try {
       );
       await context.route(
         url => url.origin === origin && url.pathname === "/try/player/player.css",
-        route => route.fulfill({ contentType: "text/css", path: "player/player.css" }),
+        route => {
+          padStylesLoaded = true;
+          return route.fulfill({ contentType: "text/css", path: "player/player.css" });
+        },
       );
       await context.addInitScript(() => {
         const buttons = Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 }));
@@ -42,6 +46,7 @@ try {
       await page.goto(origin + "/try/player/?app=bubble-keep", { waitUntil: "domcontentloaded" });
       await page.locator('body[data-state="ready"]').waitFor({ timeout: 30000 });
       assert.equal(commandModuleLoaded, true, "candidate command module loaded");
+      assert.equal(padStylesLoaded, true, "candidate player styles loaded");
       const control = token => page.locator('#keys button[data-key="' + token + '"]');
       const jump = control("jump");
       const bubble = control("bubble");
@@ -67,7 +72,7 @@ try {
           const { width, height } = element.getBoundingClientRect();
           const label = element.getAttribute("aria-label");
           const text = element.textContent.trim();
-          return { label, text, width, height, markup: element.outerHTML.slice(0, 240) };
+          return { label, text, width, height, minWidth: getComputedStyle(element).minWidth, midway: document.body.dataset.midway, markup: element.outerHTML.slice(0, 240) };
         });
         const evidence = name + " on " + (touch ? "touch" : "desktop") + ": " + JSON.stringify(details);
         assert.equal(details.label || details.text, name, evidence);
