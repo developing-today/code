@@ -4,6 +4,7 @@ import { digest } from "../graph/pack.mjs";
 import { observationStore, observeGraphFile } from "../src/graph-provenance.mjs";
 import { closureArchive, stageClosure, verifyClosure } from "../src/public-closure.mjs";
 import { encode, file, key, setup, owner, sha } from "./release-fixture.mjs";
+import { prepareBootRelease } from "../src/release-boot.mjs";
 import { worker } from "./launchpad-fixture.mjs";
 
 const hash = name => digest(encode(name));
@@ -73,7 +74,7 @@ async function scenario(t, bucket = memory()) {
     describe: id => rows.get(id),
     obtain(id) { transfers.push(id); return f.graph.get(id); },
   };
-  return { ...f, host, release, plan, transfers, rows, add, shared, child, effect, verifierFile, bucket,
+  return { ...f, namesHost: f.host, host, release, plan, transfers, rows, add, shared, child, effect, verifierFile, bucket,
     stop() { active = false; }, stage: () => stageClosure(release, host) };
 }
 
@@ -165,7 +166,7 @@ test("publication evidence carries no score claim. Cross-purpose and forged rele
   assert.equal(receipt.purpose, "publish");
   assert.equal(f.transfers.includes(f.verifierFile.id), false);
   f.plan.purpose = "rank";
-  await assert.rejects(verifyClosure(f.release, receipt.id, f.host), /closure-missing/);
+  await assert.rejects(verifyClosure(f.release, receipt.id, f.host), /closure-purpose/);
   await assert.rejects(stageClosure({ ...f.release }, f.host), /closure-release/);
   f.plan.purpose = "publish";
   f.host.current = () => false;
@@ -177,4 +178,35 @@ test("revocation during a peer fetch prevents the corresponding write", async t 
   f.host.obtain = id => { f.stop(); return f.graph.get(id); };
   await assert.rejects(f.stage(), /closure-stale/);
   assert.equal(await f.host.archive.read(f.manifest.id), null);
+});
+
+test("the pinned boot plan, exact wire bytes and all members survive a verified publication", async t => {
+  const f = await scenario(t);
+  const pair = await key();
+  const prepared = await prepareBootRelease({
+    ...f.payload, host: f.namesHost, release: { ...f.status.packet, bytes: f.wasm.bytes },
+    signer: { role: "publisher", actor: "release", issued: Date.now(), key: pair.privateKey },
+    authorize: () => "public", resolve: id => f.graph.get(id)?.file,
+    read: hash => [...f.graph.values()].find(x => x.file.hash === hash)?.bytes,
+  });
+  const { manifest, bundle, plan } = prepared;
+  const wire = file("bundle", bundle.bytes);
+  const spec = file("boot", encode(JSON.stringify(["id.boot/v1", plan])), "record");
+  assert.equal(spec.file.hash, prepared.id);
+  assert.equal(wire.file.hash, plan.hash);
+  await f.publish(manifest);
+  await f.add(manifest, ["manifest"], [spec]);
+  await f.add(spec, ["dependency"], [wire, f.wasm, f.demo]);
+  await f.add(wire, ["dependency"]);
+  f.rows.get(f.wasm.id).roles.push("dependency");
+  f.rows.get(f.demo.id).roles.push("dependency");
+  f.rows.get(manifest.id).bootObject = spec.id;
+  f.rows.get(spec.id).bundle = wire.id;
+  f.plan.purpose = "publish";
+  const release = await f.open();
+  const evidence = await stageClosure(release, f.host);
+  assert.deepEqual((await evidence.read(wire.id)).bytes, bundle.bytes);
+  assert.equal(await f.host.verifier.read(f.source.id), null);
+  f.rows.get(spec.id).dependencies = [wire.id, f.wasm.id];
+  await assert.rejects(verifyClosure(release, evidence.id, f.host), /closure-boot/);
 });

@@ -192,6 +192,7 @@ async function walk(release, host, restore) {
     "closure-boot");
   const result = document({ schema, scope, policy: plan.policy, purpose: plan.purpose,
     binding: release.binding, manifest: release.manifest, artifact: release.artifact, objects: objects.sort(order) });
+  requireProof(result.bytes.length <= 1 << 20, "closure-budget");
   return { result, current, fresh };
 }
 
@@ -216,6 +217,7 @@ export async function verifyClosure(release, id, host) {
   requireProof(doc.schema === schema && doc.manifest === release.manifest &&
     doc.binding === release.binding && Array.isArray(doc.objects) && doc.objects.length <= limit,
   "closure-history");
+  requireProof(doc.purpose === host.plan(release).purpose, "closure-purpose");
   const restore = new Map(doc.objects.map(row => [row.id, row.hold]));
   const { result, current, fresh } = await walk(release, host, restore);
   requireProof(result.id === id, "closure-history");
