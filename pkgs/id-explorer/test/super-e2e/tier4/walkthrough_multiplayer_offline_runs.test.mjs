@@ -1147,7 +1147,7 @@ defineSuperCase(
         const assets = failedAssets.map(({ url, status }) => `${status} ${new URL(url).pathname}`);
         throw new Error(`Player replay panel did not mount: ${JSON.stringify({ pageErrors, consoleErrors, assets })}`, { cause: error });
       }
-      await page.locator("#replay-panel summary").click();
+      await page.locator("#replay-panel > summary").click();
       await page.locator("#replay-play").waitFor({ state: "visible", timeout: 10000 });
       await page.locator("#replay-step").waitFor({ state: "visible" });
       await page.locator("#replay-scrubber").waitFor({ state: "visible" });
