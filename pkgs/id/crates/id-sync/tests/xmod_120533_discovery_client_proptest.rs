@@ -129,7 +129,7 @@ proptest! {
         prop_assert_eq!(hosted.relay_disclosure(), None);
 
         hosted.unsubscribe(&curated);
-        prop_assert_eq!(hosted, ClientDiscoveryConfig::default());
+        prop_assert_eq!(&hosted, &ClientDiscoveryConfig::default());
         prop_assert!(hosted.is_invite_only());
         prop_assert_eq!(hosted.subscription_count(), 0);
     }
