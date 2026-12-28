@@ -1,3 +1,4 @@
+import { openApp, publisherApp } from "./payments-private-app-fixture.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 import { escalationState } from "../player/isolation/escalation.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
@@ -74,6 +75,39 @@ async function setup(t, options) {
   return { ...f, runtimeHost: f.host, broker, service, release, host, user, operator, authority, ledger, api,
     calls, grants, wallet, spend, scope, binding };
 }
+
+test("#32555 private publisher rotation preserves wallet consent and retires stale currency calls", async t => {
+  const f = await setup(t);
+  const app = await publisherApp(t, f, { currency: f.host });
+  assert.equal(app.binding, f.binding.id);
+  const { service } = await openApp(t, f, app);
+  const api = await service.currency();
+  await assert.rejects(api.charge(charge("no-permission")), refused);
+  f.grants.set("charge", f.spend);
+  const next = await app.rotate();
+  assert.ok(service.signal.aborted);
+  await assert.rejects(api.charge(charge("stale-key")), refused);
+  const fresh = await publisherApp(t, f, { currency: f.host });
+  assert.equal(fresh.binding, next.id);
+  const connected = await openApp(t, f, fresh);
+  const current = await connected.service.currency();
+  assert.equal(await current.charge(charge("renewed")), "success");
+  assert.equal((await f.ledger.account(next.key)).available, "3");
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+  const submission = f.calls.find(p => p.intent.idempotency_key === "renewed");
+  const signed = f.custody.log(f.id).find(row => row.key === next.key && row.domain === "intent");
+  assert.ok(await f.custody.verify(signed, submission.intent));
+  const lookup = { unit, account: f.user.id };
+  await assert.rejects(current.balance.read(lookup), refused);
+  f.grants.set("balance.read", await link(f.user, { ...f.scope, id: "read", kinds: ["balance.read"] }));
+  assert.deepEqual(await current.balance.read(lookup), { unit, available: "27", held: "0" });
+  assert.ok(f.custody.log(f.id).some(row => row.key === next.key && row.domain === "currency-call"));
+  await f.transition("suspend");
+  await assert.rejects(current.balance.read(lookup), refused);
+  await assert.rejects(current.charge(charge("suspended")), refused);
+  assert.ok(await f.custody.verify(signed, submission.intent));
+  assert.equal((await f.ledger.account(f.user.id)).available, "27");
+});
 
 test("a connected app uses its admitted key and a separate wallet grant on the ledger", async t => {
   const f = await setup(t);
