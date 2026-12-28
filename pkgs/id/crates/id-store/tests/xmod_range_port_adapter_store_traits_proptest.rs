@@ -468,16 +468,32 @@ proptest! {
         let author: AuthorKey = *verifying.as_bytes();
         let topic = Hash::from_bytes(topic_bytes);
 
+        let next_seq_num = match next_seq.try_into() {
+            Ok(seq) => seq,
+            Err(err) => {
+                prop_assert!(false, "next_seq conversion failed: {err}");
+                return Ok(());
+            }
+        };
+        let member_seq_num = match member_seq.try_into() {
+            Ok(seq) => seq,
+            Err(err) => {
+                prop_assert!(false, "member_seq conversion failed: {err}");
+                return Ok(());
+            }
+        };
         let mut backend = MockBackend::default();
         backend.chains.insert(
             author,
             Chain {
-                next_seq: next_seq.try_into().unwrap(),
+                next_seq: next_seq_num,
                 head: None,
                 frozen: false,
             },
         );
-        backend.group_members.insert(topic, vec![(author, member_seq.try_into().unwrap())]);
+        backend
+            .group_members
+            .insert(topic, vec![(author, member_seq_num)]);
 
         let store = SharedEventStore::new(backend);
 
@@ -505,7 +521,14 @@ proptest! {
             prop_assert_eq!(heights, None);
         } else {
             let mut expected = BTreeMap::new();
-            expected.insert(ChainLog, (next_seq - 1).try_into().unwrap());
+            let expected_seq = match (next_seq - 1).try_into() {
+                Ok(seq) => seq,
+                Err(err) => {
+                    prop_assert!(false, "expected height conversion failed: {err}");
+                    return Ok(());
+                }
+            };
+            expected.insert(ChainLog, expected_seq);
             prop_assert_eq!(heights, Some(expected));
         }
 
@@ -609,7 +632,14 @@ proptest! {
         };
         let store = SharedEventStore::new(backend);
 
-        let mut stream = LogEntries::new(store.clone(), author, Some(after_seq.try_into().unwrap()), None, 4);
+        let after_seq_num = match after_seq.try_into() {
+            Ok(seq) => seq,
+            Err(err) => {
+                prop_assert!(false, "after_seq conversion failed: {err}");
+                return Ok(());
+            }
+        };
+        let mut stream = LogEntries::new(store.clone(), author, Some(after_seq_num), None, 4);
         let first_item = block_on(stream.next());
         { let __pa = matches!(first_item, Some(Err(TraitStoreError::Stalled))); prop_assert!(__pa); };
         // Once stalled, stream marks itself done and terminates cleanly.
