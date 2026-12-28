@@ -38,6 +38,14 @@ export function recipient(host) {
   return Object.freeze({ app, namespace, world, path: Object.freeze([...path]) });
 }
 
+// Persistence without a fixed expiry is an explicit, signed choice for
+// broker-backed graph and clock scopes only. Plain session selections
+// and currency approvals cannot become durable by omitting an expiry.
+export function walletLifetimeEligible(declared) {
+  return !!declared.recipient && declared.asked.length > 0 &&
+    declared.asked.every(key => key === "time.tick" || hash(key));
+}
+
 function operations(declared, selected, limited) {
   return selected.flatMap(key => {
     const scope = declared.bounds?.[key] ??
