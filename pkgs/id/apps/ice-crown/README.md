@@ -58,3 +58,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:564-565` returns
+  `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` (zero runtime host
+  subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:21`, 14 inline `expect` checks).

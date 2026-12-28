@@ -63,8 +63,12 @@ export async function issueWalletGrants(permissions, binding, owner, record, cur
     if (kind === "charge") {
       grant.per_tx = scope.per_tx;
       grant.total = scope.total;
+      const conditions = [];
       if (scope.approval !== "standing")
-        grant.conditions = [{ approval: scope.approval === "always" ? "always" : { above: scope.approval } }];
+        conditions.push({ approval: scope.approval === "always" ? "always" : { above: scope.approval } });
+      if (scope.purpose !== undefined)
+        conditions.push({ require: { field: "purpose", is: scope.purpose } });
+      if (conditions.length) grant.conditions = conditions;
     }
     const recheck = async () => {
       await current();

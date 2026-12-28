@@ -98,6 +98,7 @@ export async function createEscalation(input, host) {
     return host.grants?.has(ask.key) === true && (!scope || activeScope(scope, admission, host, now()));
   }
   const appId = JSON.stringify([actor, publisher, app]);
+  const queue = host.requestLimits?.(publisher, app, maxRequests, windowMs);
   const entries = [], lifetime = new AbortController();
   const signal = AbortSignal.any([lifetime.signal, host.signal, host.releaseSignal].filter(Boolean));
   let running = false;
@@ -123,7 +124,10 @@ export async function createEscalation(input, host) {
     const grant = choice?.action === "standing" && host.allowStanding === false
       ? null : narrow(ask, choice, at, session);
     const permanent = choice?.action === "never";
-    if (!grant) state.denials.set(pair, permanent ? "never" : at + cooldownMs);
+    if (!grant) {
+      item.cooldown = at + cooldownMs;
+      state.denials.set(pair, permanent ? "never" : item.cooldown);
+    }
     const event = {
       schema: "id.privilege.escalation/v1", actor, appKey, app, publisher, buildSha256, admission: recordId,
       session, at, nonce: crypto.randomUUID(), scope: ask.scope,
@@ -209,6 +213,9 @@ export async function createEscalation(input, host) {
       finally {
         for (const item of batch) {
           state.waiting.delete(item.pair);
+          try {
+            if (item.finish && !item.finish(now(), item.cooldown ?? 0)) item.result = denied;
+          } catch { item.result = denied; }
           const expired = item.result?.capability && item.result.capability.expires <= now();
           item.resolve(signal.aborted || expired || admission.expires <= now() ||
             !permitted(item.ask) || !stillPermitted(item) ? denied : item.result ?? denied);
@@ -239,6 +246,8 @@ export async function createEscalation(input, host) {
     const pair = JSON.stringify([appId, ask.key]), blocked = state.denials.get(pair);
     if (blocked === "never" || at < blocked) return denied;
     if (state.waiting.has(pair)) return pending;
+    const status = queue?.inspect([ask.key], at);
+    if (status) return status === "pending" ? pending : denied;
     if (charge) {
       const history = recent(at);
       if (history.length >= maxRequests || entries.length >= maxRequests) return denied;
@@ -270,9 +279,17 @@ export async function createEscalation(input, host) {
     });
   }
 
+  function reserve(items, at) {
+    if (!queue) return;
+    const { tickets, status } = queue.reserve(items.map(item => item.ask.key), at);
+    if (status) return status === "pending" ? pending : denied;
+    items.forEach((item, index) => { item.finish = tickets[index]; });
+  }
   function request(effect) {
     try {
-      return enqueue(prepare(effect, now(), true));
+      const at = now(), item = prepare(effect, at, true);
+      const refusal = !item.status && reserve([item], at);
+      return refusal ? Promise.resolve(refusal) : enqueue(item);
     } catch { return Promise.resolve(denied); }
   }
 
@@ -287,6 +304,9 @@ export async function createEscalation(input, host) {
       let item;
       try { item = prepare(effect, at, false); } catch { break; }
       if (!item.share || seen.has(item.pair)) break;
+      try {
+        if (queue?.inspect([...group.map(row => row.ask.key), item.ask.key], at)) break;
+      } catch { break; }
       seen.add(item.pair);
       group.push(item);
     }
@@ -298,6 +318,10 @@ export async function createEscalation(input, host) {
   function requestShared(effects) {
     const at = now(), group = prefix(effects, at);
     if (group.length < 2 || group.length !== effects.length) return Promise.resolve(effects.map(() => denied));
+    try {
+      const refusal = reserve(group, at);
+      if (refusal) return Promise.resolve(effects.map(() => refusal));
+    } catch { return Promise.resolve(effects.map(() => denied)); }
     state.rates.set(appId, [...recent(at), ...group.map(() => at)]);
     return Promise.all(group.map(enqueue));
   }

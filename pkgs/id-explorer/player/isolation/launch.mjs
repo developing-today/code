@@ -363,6 +363,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         actor: user, keys, now, rideAlong, appKey: extra.appKey, state: extra.state,
         kept: journal && extra.kept?.(abort),
         launchDelegate: host.launchDelegate, recordPermission: journal?.recordPermission,
+        requestLimits: extra.requestLimits,
         permissionScope: key => claim.priv.askedFor.concat(claim.priv.canAskFor).find(s => keyOf(s) === key) ?? null,
         currency: claim.libraries.some(item => item.id === "id.currency") ? extra.currency : undefined,
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,

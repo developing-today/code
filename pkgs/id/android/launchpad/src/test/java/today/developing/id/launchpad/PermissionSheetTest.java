@@ -108,6 +108,21 @@ public class PermissionSheetTest {
             assertEquals(1, ask.answer(action, "", "", NOW, "bad", "bad").length());
     }
 
+    @Test public void exactPurposeComesOnlyFromTheChargeBinding() throws Exception {
+        JSONObject row = currency("currency.charge", "coins");
+        terms(row).put("purpose", "tool:pickaxe");
+        PermissionSheet sheet = read(row);
+        assertTrue(sheet.asks.get(0).currency.terms.contains("Only for tool:pickaxe"));
+        assertTrue(sheet.later.get(0).contains("Only for tool:pickaxe"));
+        for (Object value : new Object[]{"", "any thing", "x".repeat(129), 7, JSONObject.NULL}) {
+            terms(row).put("purpose", value);
+            assertThrows(JSONException.class, () -> read(row));
+        }
+        JSONObject balance = currency("currency.balance.read", "coins");
+        terms(balance).put("purpose", "tool:pickaxe");
+        assertThrows(JSONException.class, () -> read(balance));
+    }
+
     @Test public void canonicalUnsignedAmountsKeepAllDigits() throws Exception {
         String max = "340282366920938463463374607431768211455";
         JSONObject raw = currency("currency.charge", "coins");

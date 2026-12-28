@@ -556,3 +556,9 @@ Package `pkgs/fleet/hosted-worker/` (`wrangler.toml`, `src/config.ts`,
 #9081; issues #9078, #12583–#12593; platform registry
 `pm-stack/platform/workers.json`. Survey: programme #13900, lane
 FLEET-GAPS-SURVEY, 2026-11-23 (disagreements D31 and D35).
+## Schedule-registry cross-reference
+
+Authoritative cron trigger states and scheduled test workflows for `fleet-hosted` and `fleet-conductor-hosted` are maintained in `doc/fleet-schedule-registry.md` (update that registry in the same pass whenever a `wrangler.toml` `[triggers]` cron or workflow schedule changes):
+
+- **Surface 7 (Cloudflare Worker cron triggers):** `fleet-hosted ingestion sweeper` (`*/15 * * * *`, RETIRED), `fleet-hosted feed builder` (`*/5 * * * *`, declared, `#20764`), and `fleet-conductor-hosted driver cycle` (`*/15 * * * *`, declared, `#16851`).
+- **Surface 4 (GitHub Actions schedules):** `fleet-hosted-worker-tests.yml` (`29 7 * * *` daily UTC + `workflow_dispatch`).

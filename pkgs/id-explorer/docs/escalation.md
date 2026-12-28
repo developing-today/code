@@ -161,3 +161,25 @@ the decision ID and session. The private wallet saves an immutable
 A failed audit write stops the operation. The record contains the signed
 decision and the app proof with no explanation text or graph payload.
 Attempts count even when a later read fails.
+
+## Prompt limits across private player sessions
+
+When an authenticated wallet opens an admitted app with `openPlayer`, its
+private SQLite journal also enforces the request window, denial cooldown
+and pending prompt check. The key includes the account, wallet provider,
+publisher and app. The cooldown and pending state additionally name the
+exact scope. Reopening the wallet or rotating the app key cannot reset
+these checks.
+
+The signed zone and host checks run first. No-additional refusals create
+no queue entries. Planning a shared prompt consumes nothing. A joint
+decision reserves all slots in one transaction or none. Another wallet
+using the same authority sees a pending result for an outstanding scope.
+A reservation becomes inactive on completion. An abandoned reservation
+expires after ten minutes. At most 512 live or cooling entries are kept
+per app and account, and expired entries are reclaimed on the next
+reservation. Storage failure refuses a new prompt. These rows contain
+timers and scope identifiers only and supply no authorization.
+
+Independent wallet stores require a shared authority for cross-device
+limits. Standalone hosts still supply their own `escalationState`.

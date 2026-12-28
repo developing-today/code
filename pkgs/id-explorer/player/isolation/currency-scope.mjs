@@ -25,6 +25,10 @@ export function paymentScope(input) {
         (approval === "always" || approval === "standing" || amountOf(approval) < amountOf(per_tx)), "capability");
     } catch { check(false, "capability"); }
     Object.assign(scope, { per_tx, total, approval });
+    if (Object.hasOwn(input, "purpose")) {
+      check(identifier(input.purpose), "capability");
+      scope.purpose = input.purpose;
+    }
   }
   check(Object.getPrototypeOf(input) === Object.prototype && Object.keys(scope).length === Object.keys(input).length &&
     Object.keys(scope).every(k => Object.hasOwn(input, k)), "capability");
@@ -46,6 +50,6 @@ export function paymentTerms(scope) {
     "Minor units • " + per_tx + " per charge • " + total + " in total • " +
       (approval === "standing" ? "No further confirmation" :
         approval === "always" ? "Confirm each charge" : "Confirm above " + approval);
-  return [terms, "App " + app, "World " + world, "Path /" + path.join("/"),
+  return [terms, ...(scope.purpose ? ["Only for " + scope.purpose] : []), "App " + app, "World " + world, "Path /" + path.join("/"),
     "Until " + new Date(scope.expires).toISOString()].join(" · ");
 }

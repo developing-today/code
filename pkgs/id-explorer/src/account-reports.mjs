@@ -2,7 +2,7 @@
 // resolution target. No report or disposition changes access to it.
 import { record } from "./account-notification-events.mjs";
 import { validPersonID } from "./linked-ids.mjs";
-import { stableId } from "./namespace-registry.mjs";
+import { graphRecord, stableId } from "./namespace-registry.mjs";
 import { activeAccount } from "./namespace-state.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 
@@ -16,6 +16,8 @@ export function initializeAccountReports(sql) {
     "seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,actor TEXT NOT NULL,nonce TEXT NOT NULL," +
     "report TEXT UNIQUE REFERENCES account_reports(id),signed TEXT NOT NULL,review TEXT NOT NULL," +
     "receipt TEXT NOT NULL,UNIQUE(actor,nonce))");
+  sql(`CREATE INDEX IF NOT EXISTS account_reports_by_case
+    ON account_reports(json_extract(review,'$.caseId'),seq) WHERE report IS NULL`);
   for (const op of ["UPDATE", "DELETE"]) sql("CREATE TRIGGER IF NOT EXISTS preserve_account_reports_" + op +
     " BEFORE " + op + " ON account_reports BEGIN SELECT RAISE(ABORT,'immutable account report'); END");
 }
@@ -49,6 +51,37 @@ export function accountReportRows(sql, trust, session, id) {
   return rows;
 }
 
+// Return only authorized report IDs from the same attested matter. The
+// cursor is itself an authorized filing, never a hidden row or count.
+export function relatedAccountReports(sql, trust, session, report, after) {
+  const { caseId } = JSON.parse(report.review);
+  if (caseId === undefined) {
+    check(after === null);
+    return null;
+  }
+  check(graph(caseId));
+  let seq = 0;
+  if (after !== null) {
+    check(after !== report.id);
+    const [anchor] = accountReportRows(sql, trust, session, after);
+    check(JSON.parse(anchor.review).caseId === caseId);
+    seq = anchor.seq;
+  }
+  const items = [];
+  for (;;) {
+    const rows = sql(`SELECT id,seq FROM account_reports WHERE report IS NULL
+      AND json_extract(review,'$.caseId')=? AND seq>? AND id<>? ORDER BY seq LIMIT 16`,
+    caseId, seq, report.id);
+    for (const row of rows) {
+      seq = row.seq;
+      if (trust.canReadReview(session.id, row.id) !== true) continue;
+      if (items.length === 8) return { caseId, items, next: items.at(-1)[0].id };
+      items.push(accountReportRows(sql, trust, session, row.id));
+    }
+    if (rows.length < 16) return { caseId, items, next: null };
+  }
+}
+
 // A trusted projection resolves a current, accessible account. Never
 // infer a reporting right from the presence of an account in storage.
 export function assessAccountReport(sql, trust, event, session, ruling) {
@@ -68,7 +101,13 @@ export function assessAccountReport(sql, trust, event, session, ruling) {
       canReadNamespace(ref.classification, ceiling));
     return ref.proof;
   });
-  return { classification: "private", accountReport: true, report: null, subject: account.proof, evidence };
+  // The same normalized matter used for graph intake can join private
+  // user reports. The filing itself cannot nominate a matter or a case.
+  const matter = trust.accountReportMatter?.(event) ?? null;
+  check(matter === null || graph(matter));
+  const caseId = matter && graphRecord({ schema: "id.takedown.case/v1", matter }).id;
+  return { classification: "private", accountReport: true, report: null, subject: account.proof, evidence,
+    ...(caseId && { caseId }) };
 }
 
 export function appendAccountReport(sql, id, signed, review, receipt) {

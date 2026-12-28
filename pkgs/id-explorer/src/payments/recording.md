@@ -153,6 +153,16 @@ The ledger independently enforces routing. A late acknowledgment and an
 escalation retain the original settlement. An escalation or an elapsed
 deadline never removes a pending item.
 
+A private notification may supply `tx_id` when mounting the inbox.
+The `locate` action takes exactly the wallet account, unit and transaction
+ID. It looks up one unresolved party by transaction ID, using the same
+conditions as the regular queue. It returns only that item and its
+selection cursor, including for receipts beyond page one. A resolved
+or non-applicable receipt returns no item. Verification and escalation
+reopen the authenticated page. Refresh stays on the selected transaction
+even after the party signs or contests. The phase loader and signer must
+also enforce current access and bind the transaction independently.
+
 Queue responses contain only receipt coordinates, timing, publication
 reference and audience status. Select a receipt to check the published
 recording against the operator namespace and current authority response.

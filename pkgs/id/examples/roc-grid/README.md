@@ -38,4 +38,4 @@ Join with SSH or the web page and send the input `set` to claim the centre.
 
 Automated schedules covering `pkgs/id` examples are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
 
-- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`60` min).

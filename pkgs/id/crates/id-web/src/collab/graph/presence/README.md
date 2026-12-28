@@ -52,3 +52,10 @@ sequence per authorized sender. No cursor frame calls the editor fold or
 writes the operation log. The host retains at most 256 distinct admitted
 identities for the signed close record. Use `closed_participants` only after
 termination and reauthorize that historical list before recording it.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

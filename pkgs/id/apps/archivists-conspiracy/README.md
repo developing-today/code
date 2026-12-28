@@ -73,15 +73,16 @@ Single-line JSON object containing:
 
 ## Verification
 
-```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
-roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
-roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
-roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
-bash pkgs/id/apps/archivists-conspiracy/program/build.sh
-bash pkgs/id/apps/archivists-conspiracy/web/build.sh
-bash pkgs/id/apps/archivists-conspiracy/stdio/build.sh
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/archivists-conspiracy/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/archivists-conspiracy/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/archivists-conspiracy/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
 ```
 
@@ -107,7 +108,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capabilities (`wants`)**: `game/Game.roc:1602-1603` unconditionally returns
   `"{}"` (zero live subscriptions or capability requests under
-  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol));
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
   note the manifest-vs-code discrepancy that `app.toml` declares
   `purity = "pure"` alongside `permissions = ["graph", "graph.read"]` even
   though the guest emits no runtime `graph` requests (exporting triples via

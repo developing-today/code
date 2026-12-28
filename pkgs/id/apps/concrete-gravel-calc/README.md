@@ -51,11 +51,11 @@ Type `play` for an 8-pour arcade campaign: order the exact bag count for each sl
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `core/App.roc`:
 
 - **Platform ABI Specs**:
-  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `App.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) guest entry point in `program/main.roc` exporting `App.program` (`[program] kind = "roc-world"`, `source = "program/"`).
   - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `App.program`, built to `web/concrete-gravel-calc-web.wasm` and served via web adapter route `/concrete-gravel-calc`.
-  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `App.stdio_program`.
+  - [**`roc-stdio`**](../../examples/roc-stdio/README.md) — native `x64musl` 3-callback CLI inspection/REPL entry point in `stdio/main.roc` exporting `App.stdio_program`.
 - **Manifest & Surface Contract (`app.toml`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   - `default_surface = "semantic"`, `line_mode = true`
   - `purity = "pure"`, `permissions = []`
-- **Host Effect Subscriptions (`wants`)**: `core/App.roc` defines `wants = |_model| "{}"`, declaring no host subscriptions or outbound requests and matching `purity = "pure"` / `permissions = []` with zero runtime ABI drift.
+- **Host Effect Subscriptions (`wants`, `core/App.roc:33-34`)**: `core/App.roc` defines `wants = |_model| "{}"`, declaring no host subscriptions or outbound requests per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), matching `purity = "pure"` / `permissions = []` with zero runtime ABI drift.

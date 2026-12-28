@@ -9,7 +9,7 @@ The app is pure: it reads no clock and no random source, so the same commands gi
 - **App**: `id = "battleship"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/battleship"`, `wasm_bundle = "web/battleship-web.wasm"`
-- **Platforms & Capabilities**: `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:162` returns `wants = |_model| "{}"`; 75 inline `expect` checks in `core/App.roc`)
+- **Platforms & Capabilities**: `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:162` returns `wants = |_model| "{}"`, conforming to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); 75 inline `expect` checks in `core/App.roc`)
 
 ## How a game goes
 
@@ -75,19 +75,32 @@ bash apps/battleship/web/build.sh
 bash apps/battleship/stdio/build.sh
 ```
 
+The standalone build scripts emit `program/battleship.wasm` and
+`web/battleship-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
+`wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`;
+`web/build.sh` also checks `wasm_size_budget`), plus the native
+`stdio/battleship-stdio` binary (`--target=x64musl`).
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds
   [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  (`App.program` at `core/App.roc:105`) targeting the Wasm32 8-callback Plaza
+  ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **Web (`web/main.roc`)**: binds
   [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  (`App.program`, bundle `web/battleship-web.wasm`) targeting the Web Wasm ABI
+  v1 (`web_*`, v1) specified in
   [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **Stdio (`stdio/main.roc`)**: binds
   [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
+  (`App.stdio_program` at `core/App.roc:112`) targeting the native `x64musl`
+  3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:162` returns `"{}"` (no live
+  subscriptions or capability requests), matching `purity = "pure"` and
+  `permissions = []` in `app.toml` under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (75 inline `expect` checks in `core/App.roc`).

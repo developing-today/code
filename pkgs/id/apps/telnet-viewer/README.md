@@ -50,7 +50,7 @@ Declared in `app.toml`:
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web Interface:** `mode = "adapter"`, `route = "/telnet-viewer"`, `wasm_bundle = "web/telnet-viewer-web.wasm"`
-- **Purity & Permissions (code-level discrepancy):** `app.toml` declares `purity = "impure"` and `permissions = ["net.connect"]`, whereas `core/App.roc:145` unconditionally returns `wants = |_model| "{}"` with zero runtime `net.connect` capability requests.
+- **Purity & Permissions (code-level discrepancy, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `app.toml:22-23` declares `purity = "impure"` and `permissions = ["net.connect"]`, whereas `core/App.roc:144-145` unconditionally returns `wants = |_model| "{}"` with zero runtime `net.connect` capability requests.
 - **Build Outputs & Tests:** `program/build.sh` emits `program/telnet-viewer.wasm`, `web/build.sh` emits `web/telnet-viewer-web.wasm`, and `stdio/build.sh` emits `stdio/telnet-viewer-stdio`; `core/App.roc` carries 22 inline `expect` checks.
 
 From the repository root using the pinned `pkgs/id` Nix development shell:
@@ -78,3 +78,4 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/telnet-viewer/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `core/App.roc:144-145` defines `wants = |_model| "{}"`, emitting no capability requests even though `app.toml:22-23` declares `purity = "impure"` and `permissions = ["net.connect"]`.

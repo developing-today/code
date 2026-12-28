@@ -86,21 +86,22 @@ Emits a single valid JSON object containing:
 - **App**: `id = "orb-merge"`, `name = "Orb Merge"`, `version = "0.1.0"`, `primary_genre = "casual"`, `genres = ["casual", "physics", "merge", "replay-overlay"]`
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/orb-merge"`, `wasm_bundle = "web/orb-merge-web.wasm"`
-- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:1175` `wants = |_m| "{}"`; see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Verification
 
 `game/Game.roc` carries 57 inline `expect` tests (exercised via `roc test pkgs/id/apps/orb-merge/game/main.roc`). Checked-in build scripts live at `program/build.sh`, `web/build.sh`, and `stdio/build.sh`.
 
-```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/orb-merge/game/main.roc
-roc check pkgs/id/apps/orb-merge/program/main.roc
-roc check pkgs/id/apps/orb-merge/web/main.roc
-roc check pkgs/id/apps/orb-merge/stdio/main.roc
-bash pkgs/id/apps/orb-merge/program/build.sh
-bash pkgs/id/apps/orb-merge/web/build.sh
-bash pkgs/id/apps/orb-merge/stdio/build.sh
+From the repository root using the pinned `pkgs/id` Nix development shell:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/orb-merge/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/orb-merge/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/orb-merge/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orb-merge/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/orb-merge/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app orb-merge
 ```
 
@@ -120,3 +121,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app orb-merge
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`game/Game.roc:1175`)**: `wants = |_m| "{}"` declares
+  zero subscriptions or host capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md),
+  matching `purity = "pure"` and `permissions = []` in `app.toml`.
