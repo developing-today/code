@@ -4,12 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
-import { PublisherAccounts } from "../src/identity.mjs";
-import { signControl } from "../src/namespace-control-signatures.mjs";
+import { takedownAccounts } from "./takedown-accounts.mjs";
 import { TakedownIntake } from "../src/takedown-intake.mjs";
 import { TakedownPolicy } from "../src/takedown-policy.mjs";
 import { catalogDb } from "./catalog-db.mjs";
-import { signIn, origin } from "./launchpad-fixture.mjs";
 import { playerFixture } from "./namespace-play-fixture.mjs";
 import { scoreRoutes } from "./namespace-score-fixture.mjs";
 
@@ -21,27 +19,7 @@ test("a restored counter never cancels an independent suspension", t => exercise
 async function exercise(t, mode) {
   const db = catalogDb();
   t.after(db.close);
-  // Adapt numbered SQLite parameters in the account SQL to node:sqlite.
-  const execute = db.sql.exec;
-  db.sql.exec = (query, ...params) => {
-    const bound = [];
-    const positional = query.replace(/\?(\d+)/g, (_, index) => { bound.push(params[index - 1]); return "?"; });
-    return execute(positional, ...(bound.length ? bound : params));
-  };
-  const accounts = new PublisherAccounts(db);
-  async function login(keys) {
-    const pair = keys ?? await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
-    const { actor, cookie } = await signIn({
-      dispatchFetch: (url, init) => accounts.handle(new Request(url, init)),
-    }, pair);
-    const primary = await accounts.namespaces.primary(actor);
-    const request = () => new Request(origin + "/private", { method: "POST", headers: { origin, cookie } });
-    const sign = (operation, data) => signControl(pair.privateKey, {
-      schema: "id.namespace.control/v1", actor, namespace: primary.genesis.id, era: primary.proof.id,
-      at: Date.now(), nonce: crypto.randomUUID(), operation, data,
-    });
-    return { actor, request, sign, pair };
-  }
+  const { accounts, login } = takedownAccounts(db);
   const reporter = await login(), owner = await login();
   let operator = await login(), invalid = true;
   const observations = [];
