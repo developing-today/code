@@ -4,7 +4,7 @@ import { showRideConditions } from "./condition-view.mjs";
 
 const mounted = new WeakMap();
 
-export function showLaunchGrants(region, policy, signal, settings, grantSignal = signal) {
+export function showLaunchGrants(region, policy, signal, settings, grantSignal = signal, kept) {
   const doc = region.ownerDocument;
   if (!doc.defaultView || doc.defaultView !== doc.defaultView.top || region === doc.body || !doc.body?.contains(region) ||
       !region.isConnected || !(signal instanceof AbortSignal) || !(grantSignal instanceof AbortSignal) ||
@@ -40,10 +40,12 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
   const status = add(panel, "p");
   status.setAttribute("role", "status");
   const rows = add(panel, "div");
-  let timer, savedTimer, unsubscribe, rules, editor, operation = 0, page = 0;
+  let timer, unsubscribe, stopKept, rules, editor, operation = 0, page = 0;
+  const savedTimers = new Map();
   function clearSaved() {
     ++page;
-    clearTimeout(savedTimer);
+    for (const delay of savedTimers.values()) clearTimeout(delay);
+    savedTimers.clear();
   }
   const active = () => mounted.get(region) === close && !signal.aborted &&
     region.isConnected && panel.parentNode === region;
@@ -52,6 +54,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     clearTimeout(timer);
     clearSaved();
     unsubscribe?.();
+    stopKept?.();
     signal.removeEventListener("abort", close);
     grantSignal.removeEventListener("abort", retire);
     editor?.close();
@@ -69,6 +72,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     clearTimeout(timer);
     clearSaved();
     unsubscribe?.();
+    stopKept?.();
     reload.hidden = true;
     rows.replaceChildren();
     status.textContent = "Reopen this wallet to review app permissions.";
@@ -83,7 +87,11 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
       scope(scopes, key);
       if (grant.limits?.[key]) add(scopes.lastElementChild, "p", grant.limits[key]);
     }
-    add(article, "p", grant.noAdditional ? "This app cannot request additional access." :
+    if (grant.maxUses) {
+      add(article, "p", "Extra access kept during use. Maximum " + grant.maxUses +
+        (grant.maxUses === 1 ? " attempt." : " attempts across sessions."));
+      if (grant.warning) add(article, "strong", "This access exceeded the app’s declaration.");
+    } else add(article, "p", grant.noAdditional ? "This app cannot request additional access." :
       "Additional requests follow your permission rules.");
 
     const facts = add(article, "dl");
@@ -91,9 +99,9 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     const expiry = add(facts, "dd");
     if (grant.expires === null) expiry.textContent = "When you revoke it";
     else date(expiry, grant.expires);
-    add(facts, "dt", "Successful launches with this grant");
+    add(facts, "dt", grant.maxUses ? "Attempts used" : "Successful launches with this grant");
     add(facts, "dd", String(grant.uses));
-    add(facts, "dt", "Last successful launch");
+    add(facts, "dt", grant.maxUses ? "Last attempt" : "Last successful launch");
     const last = add(facts, "dd");
     if (grant.lastUsed === null) last.textContent = "None yet";
     else date(last, grant.lastUsed);
@@ -108,8 +116,8 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
       status.textContent = "Revoking access…";
       let message;
       try {
-        const revoke = saved ? policy.revokeSaved : policy.revoke;
-        const removed = await revoke(grant.publisher, grant.app, grant.id);
+        const revoke = grant.maxUses ? kept.revoke : saved ? policy.revokeSaved : policy.revoke;
+        const removed = await revoke(grant.publisher, grant.app, grant.id, grant.selected[0]);
         message = removed ? "Grant revoked." : "This grant has changed or expired.";
       } catch {
         // The policy withdraws authority before attempting durable storage.
@@ -123,17 +131,17 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     };
   }
 
-  async function showSaved(target, cursor) {
-    clearSaved();
+  async function showSaved(target, cursor, source = policy) {
+    clearTimeout(savedTimers.get(source));
     const ticket = page;
     const current = () => active() && !grantSignal.aborted && page === ticket && rows.contains(target);
     target.replaceChildren();
     add(target, "p", "Checking saved permissions…");
     try {
-      const { grants, next } = await policy.saved(cursor);
+      const { grants, next } = await source.saved(cursor);
       if (!current()) return;
       target.replaceChildren();
-      add(target, "h3", "Saved permissions from other sessions");
+      add(target, "h3", source === kept ? "Kept during use" : "Saved permissions from other sessions");
       if (!grants.length) add(target, "p", next || cursor ? "No active entries on this page." :
         "No other saved permissions.");
       let expiry = Infinity;
@@ -141,12 +149,12 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
         draw(grant, target, true);
         expiry = Math.min(expiry, grant.expiresInMs);
       }
-      if (Number.isFinite(expiry)) savedTimer = setTimeout(refresh, Math.min(expiry, 2_147_483_647));
+      if (Number.isFinite(expiry)) savedTimers.set(source, setTimeout(refresh, Math.min(expiry, 2_147_483_647)));
       if (next) {
-        const more = add(target, "button", "Next saved permissions");
+        const more = add(target, "button", source === kept ? "Next kept permissions" : "Next saved permissions");
         more.type = "button";
         more.onclick = event => {
-          if (event.isTrusted && current()) showSaved(target, next);
+          if (event.isTrusted && current() && target.contains(more)) showSaved(target, next, source);
         };
       }
     } catch {
@@ -169,6 +177,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
       if (grant.expiresInMs !== null) next = Math.min(next, grant.expiresInMs);
     }
     if (policy.saved) showSaved(add(rows, "section"));
+    if (kept) showSaved(add(rows, "section"), null, kept);
     // The default 30 days exceeds the browser's largest timer delay.
     if (Number.isFinite(next)) timer = setTimeout(refresh, Math.min(next, 2_147_483_647));
   }
@@ -188,6 +197,7 @@ export function showLaunchGrants(region, policy, signal, settings, grantSignal =
     }
     doc.addEventListener("visibilitychange", refresh);
     unsubscribe = policy.subscribe(refresh);
+    stopKept = kept?.subscribe(refresh);
     refresh();
   }
   return Object.freeze({ refresh, close });
