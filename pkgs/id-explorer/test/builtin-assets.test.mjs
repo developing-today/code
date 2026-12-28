@@ -81,7 +81,13 @@ if (process.env.ID_OWNED_CORE) test("Core Graph reads Store artwork through a pr
     const run = await r.run({ seed: 13n, actions: inspect(item) });
     assert.ok(run.ok, run.reason);
     assert.deepEqual(run.events[0].bytes, item.bytes);
-    assert.ok(run.results[0].includes(new TextDecoder().decode(item.bytes).slice(0, 72)));
+    const expected = "Graph text " + item.file.hash + "\n" + new TextDecoder().decode(item.bytes);
+    const values = [];
+    JSON.parse(run.results[0], (_, value) => {
+      if (typeof value === "string") values.push(value);
+      return value;
+    });
+    assert.ok(values.includes(expected), "complete SVG must remain data in a text node");
     return run;
   };
   await read(first, art);
