@@ -95,7 +95,10 @@ fn golden_vectors_are_distinct_and_reject_empty_oversize_and_control_chars()
 
     // Room ID and label validators reject control characters and length + 1.
     assert_eq!(validate_room_id("a"), Ok(()));
-    assert_eq!(validate_room_id(&"x".repeat(THIN_MAX_ROOM_ID_BYTES)), Ok(()));
+    assert_eq!(
+        validate_room_id(&"x".repeat(THIN_MAX_ROOM_ID_BYTES)),
+        Ok(())
+    );
     assert!(validate_room_id("room\rreturn").is_err());
     assert!(validate_room_id(&"x".repeat(THIN_MAX_ROOM_ID_BYTES + 1)).is_err());
 

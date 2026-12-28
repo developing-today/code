@@ -61,7 +61,12 @@ fn make_genesis(
         },
         checkpoint_policy: policy,
     }
-    .sign(LogicalGraphId::new([1; 32]), "test/genesis", "owner", writer)
+    .sign(
+        LogicalGraphId::new([1; 32]),
+        "test/genesis",
+        "owner",
+        writer,
+    )
     .map_err(|err| format!("genesis sign failed: {err}"))
 }
 
@@ -97,8 +102,8 @@ fn build_linear_prefix(
     let mut prev = genesis.id;
     let mut acc = genesis_chain_acc(&genesis.id);
     for idx in 0..len {
-        let seq = u64::try_from(idx.saturating_add(1))
-            .map_err(|err| format!("seq overflow: {err}"))?;
+        let seq =
+            u64::try_from(idx.saturating_add(1)).map_err(|err| format!("seq overflow: {err}"))?;
         let entry = make_entry(genesis, writer, seq, prev, 0, &format!("prefix-{seq}"))?;
         acc = advance_chain_acc(&acc, &entry.id);
         prev = entry.id;

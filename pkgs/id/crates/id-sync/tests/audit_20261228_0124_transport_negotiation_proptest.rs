@@ -10,13 +10,7 @@ use id_sync::transport_negotiation::{
 };
 use proptest::prelude::*;
 
-const TRANSPORTS: [&str; 5] = [
-    "iroh-direct",
-    "iroh-relay",
-    "wss",
-    "https-long-poll",
-    "sse",
-];
+const TRANSPORTS: [&str; 5] = ["iroh-direct", "iroh-relay", "wss", "https-long-poll", "sse"];
 
 fn transport_name(idx: usize) -> String {
     TRANSPORTS

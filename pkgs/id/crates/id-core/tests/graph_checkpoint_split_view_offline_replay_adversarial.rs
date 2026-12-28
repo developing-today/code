@@ -13,7 +13,7 @@ use id_core::content_id::raw_content_id;
 use id_core::graph::checkpoint_split_view::{
     CheckpointSplitView, HeadComparison, compare_checkpoint_heads,
 };
-use id_core::graph::journal::{{JournalCheckpoint, WitnessAttestation}};
+use id_core::graph::journal::{JournalCheckpoint, WitnessAttestation};
 use id_core::id_shape::DIGEST_BYTES;
 use id_core::signed_envelope::EnvelopeId;
 
@@ -25,12 +25,7 @@ fn witness(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
 }
 
-fn make_checkpoint(
-    journal: &[u8],
-    seq: u64,
-    entry: &[u8],
-    acc_byte: u8,
-) -> JournalCheckpoint {
+fn make_checkpoint(journal: &[u8], seq: u64, entry: &[u8], acc_byte: u8) -> JournalCheckpoint {
     JournalCheckpoint {
         journal_id: eid(journal),
         checkpoint_seq: seq,
@@ -42,10 +37,7 @@ fn make_checkpoint(
     }
 }
 
-fn with_attestations(
-    mut cp: JournalCheckpoint,
-    signers: &[&SigningKey],
-) -> JournalCheckpoint {
+fn with_attestations(mut cp: JournalCheckpoint, signers: &[&SigningKey]) -> JournalCheckpoint {
     let digest = cp.attestation_digest();
     cp.witness_sigs = signers
         .iter()
@@ -98,8 +90,14 @@ fn agreement_ignores_optional_snapshot_prev_link_and_witness_set_differences() {
     peer.state_snapshot = Some(eid(b"snapshot-12"));
     peer.prev_checkpoint_id = Some(eid(b"cp-11"));
 
-    assert_eq!(compare_checkpoint_heads(&local, &peer), HeadComparison::Agree);
-    assert_eq!(compare_checkpoint_heads(&peer, &local), HeadComparison::Agree);
+    assert_eq!(
+        compare_checkpoint_heads(&local, &peer),
+        HeadComparison::Agree
+    );
+    assert_eq!(
+        compare_checkpoint_heads(&peer, &local),
+        HeadComparison::Agree
+    );
 
     // Empty witness set on one side and populated on the other still agrees when committed history matches.
     let unsigned_peer = make_checkpoint(b"journal-sync", 12, b"e12", 0xAA);

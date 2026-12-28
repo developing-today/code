@@ -211,8 +211,8 @@ fn section3_location_reading_validate_and_precision_ceiling_refusal_wire() -> Re
 }
 
 #[test]
-fn section3_caps_report_roundtrips_unknown_bucket_and_defaults_omitted_fields()
--> Result<(), String> {
+fn section3_caps_report_roundtrips_unknown_bucket_and_defaults_omitted_fields() -> Result<(), String>
+{
     let legacy_json = json!({
         "granted": ["time.now"],
         "requested": ["time.now", "bogus.cap"],
