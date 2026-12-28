@@ -149,7 +149,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
     },
   };
   const { object: demo } = await captureDemo({ bytes: wasm.bytes, ...status.packet }, host, {
-    seed: "13", actions: owned?.actions ?? [{ op: "touch", participant: 2, text: "left" }],
+    seed: owned?.seed ?? "13", actions: owned?.actions ?? [{ op: "touch", participant: 2, text: "left" }],
   });
   graph.set(demo.id, demo);
   const payload = { record: status.packet.record, artifact: wasm.id, demos: [demo.id],
