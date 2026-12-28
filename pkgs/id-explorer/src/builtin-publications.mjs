@@ -1,6 +1,6 @@
 // Trusted publisher host only. The index is a pointer to evidence, never
 // an admission, a cache of the program or a public lookup by object ID.
-import { isNamedRelease } from "./named-release.mjs";
+import { isNamedRelease, releaseQuery, resolveRelease } from "./named-release.mjs";
 import { stageClosure, verifyClosure } from "./public-closure.mjs";
 import { graphId } from "../graph/read-pull.mjs";
 
@@ -28,7 +28,24 @@ export function builtInPublications(storage) {
   function head(key) {
     return query(select + " ORDER BY seq DESC LIMIT 1", ...key)[0];
   }
-  return Object.freeze({
+  const index = Object.freeze({
+    // Resolve the last promoted binding even if the namespace already
+    // advertises a newer build that has not passed its checks. Current
+    // authority, visibility, admission and closure checks still apply.
+    async latest({ namespace, name }, host) {
+      releaseQuery({ namespace, name });
+      const row = head([host.store.scope, namespace, name]);
+      check(row, "builtin-unknown");
+      const pin = { binding: row.binding, target: row.manifest };
+      const release = await resolveRelease({ namespace, name, pin }, host.names);
+      try {
+        const proof = await index.open(release, host);
+        return Object.freeze({ release, proof });
+      } catch (error) {
+        release.disconnect();
+        throw error;
+      }
+    },
     async promote(release, host, expected) {
       const key = subject(release, host);
       check(expected === null || graphId(expected), "builtin-expected");
@@ -61,4 +78,5 @@ export function builtInPublications(storage) {
       } });
     },
   });
+  return index;
 }

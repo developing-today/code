@@ -103,7 +103,7 @@ export async function releaseBindingEvidence(input, host) {
 // Older manifests omit this section and keep their existing identity.
 function builtInDetails(input, claim, source, boot) {
   requireRelease(claim.route === "first-party" && graph(source) && graph(boot) &&
-    graph(input?.platform) && Array.isArray(input.shared) && input.shared.length <= 48);
+    graph(input?.platform) && input.platform !== source && Array.isArray(input.shared) && input.shared.length <= 48);
   const ids = new Set([source, input.platform]);
   const label = value => typeof value === "string" && value.trim() === value &&
     value.length > 0 && value.length <= 160 && !/[\u0000-\u001f\u007f]/u.test(value);

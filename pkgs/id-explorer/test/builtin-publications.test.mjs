@@ -48,6 +48,7 @@ async function builtIn(t, owned) {
     const pin = { binding: binding.id, target: manifest.id };
     return f.open({ version, pin }, { openBoot });
   }
+  f.host.names.openBoot = openBoot;
   const first = await issue("2");
   return { ...f, first, issue, platform, art, wire, spec, reports, details, pack,
     index: builtInPublications(f.db) };
@@ -86,9 +87,15 @@ test("an incomplete upgrade leaves the previous release available, a successful 
   await assert.rejects(f.index.promote(newer, f.host, previous.binding), /closure-built-in/);
   assert.equal((await f.index.open(f.first, f.host)).binding, previous.binding);
   assert.equal(view.current(), true);
+  const fallback = await builtInPublications(f.db).latest(f.query, f.host);
+  t.after(fallback.release.disconnect);
+  assert.equal(fallback.release.binding, previous.binding);
+  assert.equal(fallback.proof.current(), true);
+  assert.ok((await fallback.release.run({ actions: [{ op: "view" }] })).ok);
   decision.dependencies.push(f.platform.id);
   await f.index.promote(newer, f.host, previous.binding);
   assert.equal(view.current(), false);
+  assert.equal(fallback.proof.current(), false);
   await assert.rejects(view.read(f.wasm.id), /builtin-stale/);
   assert.equal((await f.index.open(newer, f.host)).manifest, newer.manifest);
   const old = await f.index.open(f.first, f.host, { pinned: true });
@@ -96,7 +103,7 @@ test("an incomplete upgrade leaves the previous release available, a successful 
   assert.equal(f.transfers.length, same + 1, "only the new manifest needed transfer");
   await assert.rejects(f.index.promote(newer, f.host, previous.binding), /builtin-conflict/);
   await assert.rejects(f.index.promote(f.first, f.host, newer.binding), /builtin-reused/);
-  assert.deepEqual(f.reports.map(row => row.requests), [1, 0]);
+  assert.deepEqual(f.reports.map(row => row.requests), [1, 0, 0]);
 });
 
 test("built-in promotion requires public authority over every declared object", async t => {
