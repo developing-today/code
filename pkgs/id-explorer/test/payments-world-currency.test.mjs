@@ -350,3 +350,32 @@ test("oracle: a world mint and a later transaction independently resolve the sig
   replaceTreasury();
   await assert.rejects(publish());
 });
+
+test("a platform-only shop refuses world credit before signing and at the commit boundary", async t => {
+  const { env, actor, ledger, mint, treasury, buyer, shop, api, balance } = await fixture(t);
+  await mint(unit, treasury, buyer, "20");
+  // The map identifies a receiving store. The app does not supply it.
+  env.WORLD_STORE_UNITS = { [world]: platform };
+  await assert.rejects(api.charge(move("platform-only", "4")), denied);
+  assert.equal((await balance(unit)).available, "20");
+  assert.equal((await ledger.account(shop.id)).available, "0");
+  env.WORLD_STORE_UNITS[world] = "missing";
+  await assert.rejects(api.charge(move("missing", "4")), denied);
+  env.WORLD_STORE_UNITS[world] = unit;
+  const schedule = actor.schedule.bind(actor);
+  let raced = false;
+  actor.schedule = async at => {
+    actor.schedule = schedule;
+    raced = true;
+    env.WORLD_STORE_UNITS[world] = platform;
+    await schedule(at);
+  };
+  await assert.rejects(api.charge(move("switched", "4")), denied);
+  assert.equal(raced, true);
+  assert.equal((await balance(unit)).available, "20");
+  assert.equal((await ledger.account(shop.id)).available, "0");
+  env.WORLD_STORE_UNITS[world] = unit;
+  assert.equal(await api.charge(move("local", "10")), "success");
+  assert.equal((await balance(unit)).available, "10");
+  assert.equal((await ledger.account(shop.id)).available, "10");
+});
