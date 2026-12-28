@@ -110,11 +110,11 @@ proptest! {
 
         let events = gate.log().events();
         prop_assert_eq!(events[0].visibility, Visibility::LocalOnly);
-        prop_assert_eq!(events[0].key_status, KeyStatus::BoundTo("peer-alpha".to_owned()));
+        prop_assert_eq!(events[0].key_status.clone(), KeyStatus::BoundTo("peer-alpha".to_owned()));
         prop_assert!(!events[0].signed);
         prop_assert_eq!(events[0].prev, GENESIS);
         prop_assert_eq!(events[0].policy_digest, gate.policy_digest());
-        prop_assert_eq!(events[1].key_status, KeyStatus::Unbound);
+        prop_assert_eq!(events[1].key_status.clone(), KeyStatus::Unbound);
         prop_assert_eq!(events[1].prev, events[0].digest());
         prop_assert_eq!(events[2].prev, events[1].digest());
 
@@ -129,7 +129,8 @@ proptest! {
         prop_assert_eq!(snap.counts_by_class.get("unknown_signer"), Some(&1));
         prop_assert_eq!(snap.counts_by_class.get("replay"), Some(&1));
         prop_assert_eq!(gate.log().counts_by_path().values().sum::<u64>(), 3);
-        prop_assert_eq!(gate.log().counts_by_scope().get("sync:write"), Some(&3));
+        let scope_counts = gate.log().counts_by_scope();
+        prop_assert_eq!(scope_counts.get("sync:write"), Some(&3));
     }
 
     #[test]
@@ -150,7 +151,8 @@ proptest! {
         let mut u1 = sign_envelope(&sk, "peer-a", "sync:write", b"a", ev1, now);
         u1.signature = None;
         prop_assert!(gate.admit(IngressPath::Local, &u1, now).is_err());
-        prop_assert_eq!(seen.borrow().as_slice(), &[0]);
+        let seen_snapshot = seen.borrow();
+        prop_assert_eq!(seen_snapshot.as_slice(), &[0]);
 
         let removed = gate.disable_export();
         prop_assert!(removed.is_some());
@@ -159,7 +161,8 @@ proptest! {
         let mut u2 = sign_envelope(&sk, "peer-a", "sync:write", b"b", ev2, now);
         u2.signature = None;
         prop_assert!(gate.admit(IngressPath::Remote, &u2, now).is_err());
-        prop_assert_eq!(seen.borrow().as_slice(), &[0]);
+        let seen_snapshot = seen.borrow();
+        prop_assert_eq!(seen_snapshot.as_slice(), &[0]);
         prop_assert_eq!(gate.log().len(), 2);
         prop_assert_eq!(gate.log().verify_chain(), Ok(()));
 
