@@ -181,6 +181,7 @@ function publicReads(host, admission, signal, replay, permissions) {
 export async function runIsolated(input, host) {
   const start = performance.now(), controller = new AbortController();
   let budget, worker, timer, finish, cancelled, reason, releaseBytes, reads, permissions, counters = {};
+  let authorized;
   const done = new Promise(resolve => { finish = resolve; });
   const stop = code => {
     if (reason) return;
@@ -222,7 +223,6 @@ export async function runIsolated(input, host) {
             if (Date.now() >= admission.expires) return stop("revoked");
             if (data.progress) return;
             if (!data.ok) return stop(data.reason);
-            if (admission.bounded.some(scope => !grants.has(keyOf(scope)))) return stop("capability");
             finish(data);
           };
           // Keep the bounded private snapshot only for a connected cache.
@@ -241,6 +241,7 @@ export async function runIsolated(input, host) {
             const scope = scopes.get(key);
             return host.grants?.has(key) === true && (!scope || activeScope(scope, admission, host));
           } };
+          authorized = () => admission.allowed.every(key => grants.has(key));
           if (host.publicGraph) {
             reads = publicReads({ ...host, grants }, admission, controller.signal, payload.replay !== undefined, permissions);
             payload.graph = { port: reads.port2, policy: reads.policy, replayRef: reads.replayRef };
@@ -261,7 +262,12 @@ export async function runIsolated(input, host) {
   }
   let result = await done;
   // A withdrawal can race the microtask delivering a completed worker reply.
-  // Commit the connected cache and authorize delivery in this same turn.
+  // Recheck all launch grants, even those without a path selector. Do this
+  // after the worker reply and before committing any connected cache.
+  if (result.ok && !reason) {
+    try { if (!authorized()) stop("capability"); }
+    catch { stop("capability"); }
+  }
   if (result.ok && !reason && host.acceptRelease) {
     try { if (host.acceptRelease(releaseBytes) !== true) stop("revoked"); }
     catch { stop("disconnected"); }

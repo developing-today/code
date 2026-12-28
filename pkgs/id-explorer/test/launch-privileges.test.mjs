@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { createLaunchPolicy, DEFAULT_WINDOW_MS, verifiedLaunch, verifyDecision } from "../player/isolation/launch.mjs";
+import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { standingJournal } from "../player/isolation/standing-journal.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -497,4 +498,36 @@ test("the isolated worker charges each clock delivery against its signed launch 
   assert.equal(failed.reason, "capability");
   assert.equal(failed.results, undefined);
   assert.equal(h.policy.list()[0].uses, 1);
+});
+
+test("the final reply cannot deliver or cache bytes after an exact launch grant is revoked", async () => {
+  for (const scope of [tick, read, { ...read, namespace: "album", path: "shared/**" }]) {
+    const { host } = setup(() => assert.fail());
+    const make = host.createWorker;
+    let replied = false, cached = false;
+    host.publicGraph = { policy: "live", resolve: () => ({ visibility: "public" }),
+      scopeFor: () => ({ namespace: "album", path: "shared/image" }) };
+    host.acceptRelease = () => { cached = true; return true; };
+    host.createWorker = () => {
+      const worker = make();
+      const send = worker.postMessage;
+      worker.postMessage = (...args) => {
+        const deliver = worker.onmessage;
+        worker.onmessage = event => {
+          deliver(event);
+          if (event.data.ok) {
+            replied = true;
+            host.grants.clear();
+          }
+        };
+        send(...args);
+      };
+      return worker;
+    };
+    const result = await runIsolated({ ...await signed(zones([scope])), actions: [{ op: "view" }] }, host);
+    assert.equal(replied, true);
+    assert.equal(cached, false);
+    assert.equal(result.reason, "capability");
+    assert.equal(result.results, undefined);
+  }
 });
