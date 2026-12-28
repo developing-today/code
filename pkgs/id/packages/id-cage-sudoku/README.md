@@ -20,3 +20,11 @@ solution. Use it for pencil marks or input hints.
 - `Progress`: `Incomplete` | `Complete`
 - `Failure` (from `Grid.check`): `UnsupportedSize`, `BadBoard`, `BadCage(U64)`, `BadPartition`, `Duplicate(U64)`, `CageConflict(U64)`
 - `CandidateFailure` (from `Grid.candidates`): `InvalidInput(Failure)`, `Outside`, `Occupied`
+
+## Scheduled CI & Fleet Registry
+
+Recurring `pkgs/id` verification schedules are tracked in the repository
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml): scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml): scheduled daily at `41 8 * * *` (UTC).
