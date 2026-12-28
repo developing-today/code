@@ -12,7 +12,9 @@ fn world_slug() -> impl Strategy<Value = String> {
 }
 
 fn valid_message() -> impl Strategy<Value = String> {
-    "[a-zA-Z0-9 .,!?_-]{1,80}"
+    // Production rejects whitespace-only notice text (trimmed-empty check in
+    // check_announcement), so guarantee a leading alphanumeric character.
+    "[a-zA-Z0-9][a-zA-Z0-9 .,!?_-]{0,79}"
 }
 
 proptest! {
