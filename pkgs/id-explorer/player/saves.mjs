@@ -105,6 +105,29 @@ export async function stageCopy(snapshot, instantiate) {
   return candidate;
 }
 
+// Subnet Calculator's v0.1.0 workspace predates Panel.keep_status. Let
+// only that exact legacy body acquire the status emitted by the current
+// guest; a reset, different command, schema drift or lost field still fails.
+export async function stageSubnetActivity(snapshot, instantiate) {
+  const candidate = await instantiate();
+  candidate.restore(snapshot);
+  const next = candidate.snapshot();
+  if (!candidate.view()) throw new SaveError("The app could not reopen this exact copy.");
+  if (next === snapshot) return { candidate, legacyCommand: "" };
+  const marker = "\n#status ";
+  let old;
+  try { old = JSON.parse(snapshot); } catch {}
+  const keys = ["app_id", "command", "pinned", "rev", "schema", "v"];
+  if (!old || Object.keys(old).sort().join(",") !== keys.join(",") ||
+      old.schema !== "id.workspace/v1" || old.v !== 1 || old.app_id !== "subnet-cidr" ||
+      typeof old.command !== "string" || old.command.length > 16384 ||
+      typeof old.pinned !== "boolean" || !Number.isSafeInteger(old.rev) || old.rev < 0 ||
+      !next.startsWith(snapshot + marker) ||
+      !/^[01] [^\r\n]*$/.test(next.slice(snapshot.length + marker.length)))
+    throw new SaveError("The app could not reopen this exact copy.");
+  return { candidate, legacyCommand: old.command };
+}
+
 const moved = "The saved copy changed in another tab. Check the latest copy and try again.";
 
 // Rehearse the original as well as the new session before offering replacement.
