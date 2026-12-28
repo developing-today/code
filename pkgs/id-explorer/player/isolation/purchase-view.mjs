@@ -1,5 +1,6 @@
 // Private authenticated host only. Guests never get the signing callback,
 // the method's routing policy or a way to select a navigation target.
+import { ownerHoldIntent, reviewedOrder } from "../../src/payments/owner-wallet-intent.mjs";
 import { commitment, verifies } from "../../src/payments/signing.mjs";
 import { amountOf, identifier, publicKey } from "../../src/payments/stage.mjs";
 
@@ -64,7 +65,7 @@ const next = {
 // Reuse this exact signed intent after a reload. A retry never creates a new
 // idempotency key. Only a service receipt may say a payment was confirmed.
 export function showPurchase(region, {
-  record: input, buyer, signal, method, service, current, approve, now = Date.now,
+  record: input, buyer, signal, method, service, current, approve, exchange, now = Date.now,
 }) {
   mounted.get(region)?.();
   const doc = region.ownerDocument;
@@ -170,8 +171,63 @@ export function showPurchase(region, {
       }
     }
     if (!message && receipt?.status === "pending" && payable()) button("I returned from " + methodLabel, "return");
+    if (receipt?.status === "issued" && exchange && service.exchangeReview)
+      button("Review currency exchange", "exchange");
     button("Refresh receipt", "refresh");
     if (typeof service.balances === "function") button("View wallet balances", "balances");
+  }
+
+  function showExchange(offer) {
+    if (offer.state === "unavailable") {
+      status.textContent = "This purchase is not available for exchange.";
+      return;
+    }
+    const terms = reviewedOrder(offer, record, exchange.policy);
+    check(label(offer.currencyLabel));
+    const summary = add(details, "section");
+    summary.setAttribute("aria-label", "Currency exchange");
+    add(summary, "h3", "Currency exchange");
+    add(summary, "p", "You give " + terms.take.amount + " " + record.label + " (" + terms.take.unit + ").");
+    add(summary, "p", "You receive " + terms.give.amount + " " + offer.currencyLabel + " (" + terms.give.unit + ").");
+    add(summary, "p", "Currency owner " + terms.issuer);
+    add(summary, "p", "Order ID " + offer.order_id);
+    if (offer.state !== "offered") {
+      const messages = { released: "Exchange complete.", refunded: "Exchange refunded.",
+        settling: "Exchange in progress. Review again to check the result." };
+      check(Object.hasOwn(messages, offer.state));
+      status.textContent = messages[offer.state];
+      return;
+    }
+    add(summary, "p", "Exchange offer expires " + new Date(terms.valid_until).toISOString());
+    add(summary, "p", "Approval signs this order and the matching reservation in your wallet.");
+    status.textContent = "Review the exchange before signing.";
+    controls.replaceChildren();
+    const visible = summary.textContent;
+    const valid = () => summary.parentNode === details && summary.textContent === visible &&
+      summary.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+      [...summary.children].every(child => child.checkVisibility({ visibilityProperty: true, opacityProperty: true })) &&
+      now() < terms.valid_until;
+    button("Confirm exchange", { exchange: true, terms, valid, order: offer.order_id });
+    button("Keep current balance", "refresh");
+  }
+
+  async function confirmExchange(action, ticket) {
+    const { terms, order, valid } = action;
+    check(receipt?.status === "issued" && live(ticket) && valid());
+    const hold = ownerHoldIntent(terms);
+    attempt = new AbortController();
+    const { buyerSignature, holdSignature } = await exchange.approve(structuredClone(terms),
+      structuredClone(hold), attempt.signal);
+    if (!live(ticket)) return;
+    check(await verifies(buyer, buyerSignature, "currency-exchange", terms) &&
+      await verifies(buyer, holdSignature, "intent", hold));
+    if (!live(ticket)) return;
+    check(valid());
+    const result = await service.exchangeAccept({ purchase_id: id, order_id: order, buyerSignature, holdSignature });
+    if (!live(ticket)) return;
+    check(result.order_id === order && result.state !== "offered");
+    draw();
+    showExchange(result);
   }
 
   function showBalances(rows) {
@@ -206,15 +262,27 @@ export function showPurchase(region, {
     const ticket = ++epoch;
     clearTimeout(timer);
     controls.replaceChildren();
+    if (action.exchange) {
+      try { await confirmExchange(action, ticket); }
+      catch { if (live(ticket)) draw("Exchange unavailable. Review the order to check its status."); }
+      return;
+    }
     details.replaceChildren();
     status.textContent = "Checking purchase…";
     if (!live(ticket)) return;
-    const payment = action !== "refresh" && action !== "balances";
+    const payment = !["refresh", "balances", "exchange"].includes(action);
     try {
       if (payment) check(payable());
       const row = await service.status(id, buyer);
       if (!live(ticket)) return;
       accept(row);
+      if (action === "exchange") {
+        if (receipt?.status !== "issued") return draw();
+        const offer = await service.exchangeReview(id);
+        if (!live(ticket)) return;
+        draw();
+        return showExchange(offer);
+      }
       if (action === "balances") {
         const balances = await service.balances();
         if (!live(ticket)) return;
@@ -266,7 +334,8 @@ export function showPurchase(region, {
       status.textContent = "Opening hosted checkout…";
       link.click();
     } catch {
-      if (live(ticket)) draw(action === "balances" ? "Wallet balances unavailable." :
+      if (live(ticket)) draw(action === "exchange" ? "Exchange unavailable. Review the order to check its status." :
+        action === "balances" ? "Wallet balances unavailable." :
         "Purchase unavailable. Refresh the receipt to check its status.");
     }
   }

@@ -129,3 +129,29 @@ and held amounts stay separate for each currency. The host rechecks
 both grants and registry heads before returning either result. Hiding
 or refreshing the wallet clears the display. No purchase action runs
 during a balance read.
+
+## Explicit holder exchange
+
+The private checkout can offer an exchange once the owner policy's
+method window has elapsed. Enable it only with a trusted coordinator,
+the signed owner-order host or an independent conversion verifier,
+and private exchange settings. The settings provide the reference
+actor resolver `ledger(unit)`, the operator-selected offer lifetime in
+milliseconds and a separate `approve(record, buyerSignature)` callback
+for the currency owner. The client needs a trusted copy of the verified
+policy and an `approve(order, hold, signal)` callback in its `exchange`
+option. Neither server nor marketplace receives the holder's key.
+
+The holder reviews the actual units, owner, amount and expiry, then
+signs both the bilateral order and the exact provisional hold. A fresh
+issuance trace limits the offer to the amount still held by that buyer
+from that purchase. The host checks for spending before requesting the
+owner's signature and checks again at admission. A changed offer needs
+a new review. No price desk or automatic exchange runs here.
+
+An admitted order is durable before either currency can reserve funds.
+A private wake processes at most one interrupted order alongside normal
+payment reconciliation. It delivers the existing joint decision or
+requests a refund if no decision survived. Neither outcome can switch
+after the decision is signed and saved. Review the order again after a
+lost reply. The wallet does not expose a half-applied exchange.
