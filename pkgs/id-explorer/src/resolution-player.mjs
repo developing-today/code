@@ -103,13 +103,14 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     const effect = { role, issue: 2, completion: 3, object: target, ref: target, binding, version, via };
     const guard = () => { check(authorized() && fresh(result).version === version); };
     return Object.freeze({
+      view() { guard(); return guest.view(); },
       input(value) { guard(); run.input(value); },
       tick(...values) { guard(); run.tick(...values); },
       finish() {
         guard();
         run.end();
         const { header, frames } = run.exportBundle();
-        check(!run.summary.truncated && frames.at(-1).kind === "end" && frames[2].payload.effect.op === "resolve");
+        check(!run.truncated && frames.at(-1).kind === "end" && frames[2].payload.effect.op === "resolve");
         // Use the same minimal end frame as the score verifier. The guest's
         // own result is not evidence. The validator computes it independently.
         delete frames.at(-1).payload.app_result;
@@ -152,7 +153,8 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
   // The board asks again before and after signing and for each standings
   // read. No cached "verified" result outlives a local withdrawal.
   function eligible(facts) {
-    check(facts.owner === owner && facts.input === input && same(facts.release, release) && current(structuredClone(facts)) === true);
+    check(active() && facts.owner === owner && facts.input === input && same(facts.release, release) &&
+      current(structuredClone(facts)) === true);
     const permission = consent();
     check(permission?.privateArchive === true && permission.publicGraph === true && !permission.replicate);
     const row = link(facts.runId), { target, binding, altered } = row.event;
@@ -166,7 +168,6 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
       (facts.role === undefined || facts.role === role && same(facts.args, args)) &&
       (facts.issue === undefined || facts.issue === row.effect.issue && facts.completion === row.effect.completion) &&
       (facts.effect === undefined || same(facts.effect, row.effect)));
-    return row;
   }
   const competition = scoreBoards({
     profiles: [profile], strengthen,
@@ -191,7 +192,7 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
         if (error.code === "declined") return null;
         throw error;
       }
-      await drive({ input: session.input, tick: session.tick });
+      await drive({ view: session.view, input: session.input, tick: session.tick });
       const { bundle, ...view } = session.finish();
       await save(owner, view.runId, bundle);
       check(active());

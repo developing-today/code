@@ -1,0 +1,81 @@
+# Confirming a changed dependency in a private player
+
+The private host can connect [signed resolution](namespace-overrides.md)
+to an import-free game, its local recording and a [private competition](score-boards.md).
+No public player, route, release or service binding enables this automatically.
+
+This adapter handles one startup `graph.get` of a named UTF-8 scalar.
+The query uses an immutable namespace ID and path. Its signed binding
+identifies raw bytes. The answer uses `via: "kept"` because the host must
+already hold the exact object. The ledger records the actual selection
+rule and reason. Other reads and privileged code admission remain outside
+this adapter.
+
+## Host wiring
+
+Create one `resolutionPlayer` from `src/resolution-player.mjs` for the
+authenticated owner, device, app and approved release. Supply the account
+`authority`, a prepared `trust` as described in the resolver contract,
+the local `TakedownPolicy`, and a synchronous `records()` returning all
+signed preferences. Pin the compiled `module` and competition `profile`
+together at installation. The host must independently authorize execution
+and enforce the release's resource budget. Never install a module supplied
+by a run, a replay or an uploaded preference.
+
+- `allowed()` checks the active identity, device and approved release.
+  `consent()` reads the current private archive and score permissions.
+  Permanent replication is outside this flow.
+- `trust.eligible` checks the binding, name, namespace, visibility and
+  dependency closure for fresh play. `trust.historical` and `trust.local`
+  use the offline issuer pin and the owner's authorized local inventory.
+  The takedown projection can restrict both paths.
+- `held(target, binding)` returns the already verified local bytes and
+  binding version. Missing, unsafe or mismatched data cannot run.
+- The competition uses the host's synchronous `current` and optional
+  `strengthen` policies. Register `player.competition` on the private
+  score host with the observed input setup. Keep that binding across
+  requests. Eligibility is rechecked at issuance and every standings read.
+
+The host connects the trusted player surface as follows.
+
+```js
+const controls = player.controls({ drive, save, load, verify });
+const surface = mountResolutionPlay(region, {
+  ...controls,
+  signal,
+  allowed,
+  history,
+});
+```
+
+Import the mount function from `player/resolution-play.mjs`. Use a
+top-level, host-owned region and a session abort signal. Revoke access and
+abort on logout, application closure or an identity switch. Supply only
+authorized history summaries with `runId` and `altered`. Never pass host
+capabilities to the guest. For separate processes, keep these callbacks
+inside the authenticated host boundary.
+
+The resolver pauses for the signed confirmation request. Cancel and
+Escape decline. After acceptance it rechecks the inputs and signs a new
+ledger before the first answer enters the guest. `drive({view,input,tick})`
+runs the host's normal input loop until completion. Treat view output as
+untrusted app content. `save(owner, runId, bundle)` stores the private
+transcript. `load(owner, runId)` retrieves the same header and frames.
+The optional `verify(owner, runId, bundle)` submits stored evidence to
+the private verifier and returns its result. The host UI receives summaries
+only.
+
+A retracted recording can replay under the offline safety policy with
+held bytes. A missing or quarantined object leaves the ledger available for
+inspection. The host never replaces a recorded dependency, fetches missing
+bytes or refreshes a ranking for replay. Retraction rejects both a fresh
+score request and a previously signed result. An override selecting the
+default bytes remains practice-only on a published default board.
+
+## Verification
+
+Run `node --test test/namespace-play.test.mjs test/namespace-play-browser.mjs`
+with Chromium available. The isolated browser drives an ABI fixture and the
+private run and league handlers. On a combined checkout with the #32530
+account modules installed, run `node --test test/namespace-play-intake.mjs`
+to exercise a device-authenticated report, signed local suspension and lift.

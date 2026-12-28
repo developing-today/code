@@ -19,6 +19,7 @@ export function mountResolutionPlay(region, { signal, allowed, play, replay, sco
   const runs = make("select");
   status.setAttribute("role", "status");
   runs.setAttribute("aria-label", "Saved run");
+  runs.style.maxInlineSize = "100%";
   section.style.overflowWrap = "anywhere";
   section.append(make("h2", "Private play"), fresh, make("h3", "Saved runs"), runs, exact);
   if (score) section.append(check);
@@ -53,7 +54,8 @@ export function mountResolutionPlay(region, { signal, allowed, play, replay, sco
     return new Promise(resolve => {
       const dialog = make("dialog"), facts = make("dl");
       dialog.setAttribute("aria-label", "Review changed dependency");
-      dialog.style.maxInlineSize = "min(38rem, 80vw)";
+      dialog.style.boxSizing = "border-box";
+      dialog.style.maxInlineSize = "min(38rem, 94vw)";
       dialog.style.overflowWrap = "anywhere";
       const cancel = button("Cancel"), accept = button("Use changed target");
       cancel.autofocus = true;

@@ -138,3 +138,42 @@ test("the prompt cannot approve changed records, withdrawn data, revoked access 
   }), { code: "stale" });
   assert.deepEqual(counts(), [1, 1]);
 });
+
+test("a rebinding changes fresh play only, and a click cannot replace privileged material", async t => {
+  const { state, a, b, rows, open, play, select, score, trust } = await resolutionFixture(t);
+  state.records = [];
+  const first = await play();
+  rows.reverse();
+  const second = await play();
+  assert.equal(first.rule, "ranked");
+  assert.equal(first.target, a.target);
+  assert.equal(second.target, b.target);
+  assert.equal((await open().replay(first.bundle)).target, a.target);
+  assert.equal((await score(first)).verified, true);
+  trust.privileged = () => a.target;
+  trust.approved = () => false;
+  select();
+  await assert.rejects(play(() => assert.fail("a click cannot grant code privileges")), { code: "privileged" });
+});
+
+test("private controls bind the archive to its run and stop on lost permission", async t => {
+  const { state, open, play, a } = await resolutionFixture(t);
+  const first = await play(), second = await play();
+  const controls = open().controls({
+    drive(session) {
+      assert.equal(typeof session.view(), "string");
+      session.input("a");
+      state.permission = false;
+    },
+    save: () => assert.fail("archive permission withdrawn"),
+    load: () => second.bundle,
+    verify: () => assert.fail("incorrect private archive entry"),
+  });
+  await assert.rejects(controls.replay(first.runId));
+  await assert.rejects(controls.score(first.runId));
+  await assert.rejects(controls.play(), /Private resolution unavailable/);
+  state.permission = true;
+  const wrong = open({ held: () => ({ bytes: new TextEncoder().encode(a.data), version: "99" }) });
+  await assert.rejects(wrong.start());
+  assert.equal((await wrong.replay(first.bundle)).replayed, false);
+});

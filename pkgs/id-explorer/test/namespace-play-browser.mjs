@@ -35,7 +35,7 @@ test("private Chromium player confirms an altered play, replays exact held data 
   await page.route("**/*", async route => {
     const url = route.request().url();
     if (url === origin + "/") return route.fulfill({
-      contentType: "text/html", headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'" },
+      contentType: "text/html", headers: { "Content-Security-Policy": "default-src 'none'; script-src 'self'" },
       body: '<!doctype html><html lang="en"><title>Private play</title><button id="close">Close</button><main></main><script type="module" src="/start.mjs"></script>',
     });
     if ([origin + "/player.mjs", origin + "/start.mjs"].includes(url))
@@ -44,7 +44,20 @@ test("private Chromium player confirms an altered play, replays exact held data 
     return route.abort();
   });
   const host = open().controls({
-    drive,
+    async drive(session) {
+      assert.equal(typeof session.view(), "string");
+      await page.evaluate(() => new Promise(resolve => {
+        const button = document.createElement("button");
+        button.textContent = "Play turn";
+        button.addEventListener("click", event => {
+          if (!event.isTrusted) return;
+          button.remove();
+          resolve();
+        });
+        document.body.append(button);
+      }));
+      drive(session);
+    },
     save: (_owner, id, bundle) => runs.set(id, bundle),
     load: (_owner, id) => runs.get(id),
     async verify(_owner, id, bundle) {
@@ -71,6 +84,7 @@ test("private Chromium player confirms an altered play, replays exact held data 
     assert.match(await page.getByRole("status").innerText(), text);
   };
   await fresh.click();
+  await button("Play turn").click();
   await status(/^Run saved/);
   const [original] = runs.keys();
   await score.click();
@@ -85,6 +99,7 @@ test("private Chromium player confirms an altered play, replays exact held data 
   for (const value of [a.target, b.target, "rules/block", "user", "Try <b>other</b> rules"]) assert.ok(proposed.includes(value));
   assert.equal(await dialog.locator("b").count(), 0);
   assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  assert.equal(await button("Play turn").count(), 0);
   await button("Use changed target").evaluate(node => node.click());
   assert.equal(await dialog.isVisible(), true);
   await page.keyboard.press("Escape");
@@ -93,7 +108,9 @@ test("private Chromium player confirms an altered play, replays exact held data 
   assert.equal(state.reads, baseline);
   await fresh.click();
   await button("Use changed target").click();
+  await button("Play turn").click();
   await status(/Altered run saved/);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   const changed = [...runs.keys()][1];
   assert.deepEqual(counts(), [2, 2]);
   await score.click();
@@ -133,6 +150,7 @@ test("private Chromium player confirms an altered play, replays exact held data 
   await dialog.waitFor();
   await page.evaluate(() => document.querySelector("#close").click());
   await page.locator("section").waitFor({ state: "detached" });
+  await page.waitForFunction(() => !("reviewFixture" in window));
   assert.deepEqual(counts(), [2, 2]);
   assert.deepEqual(external, []);
   assert.deepEqual(failures, []);
