@@ -7,9 +7,8 @@ import test from "node:test";
 import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
 import { browserRebuild, browserSources } from "../scripts/browser-sources.mjs";
 
-const compactGames = ["boids-flock", "brass-lantern-if", "core-arena", "dragon-inn-door", "fillomino"];
-const compactApps = [...compactGames, "drive-time", "fifteen-puzzle", "file-explorer",
-  "pet-feeding-calc", "race-pace-splits", "whiteboard"];
+const compactGames = ["brass-lantern-if"];
+const compactApps = [...compactGames, "drive-time", "pet-feeding-calc", "race-pace-splits", "whiteboard"];
 const compactBuilder = "examples/roc-web-wasm/build-compact.sh";
 
 test("the browser review accepts only local, complete first-party package headers", async t => {

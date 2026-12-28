@@ -11,10 +11,7 @@ export const browserFolder = slug => slug === "notes-wall" ? "examples/tutorials
 const web = "examples/roc-web-wasm";
 const platform = web + "/platform.roc";
 const compactBuilder = web + "/build-compact.sh";
-const compactApps = new Set([
-  "boids-flock", "brass-lantern-if", "core-arena", "dragon-inn-door", "drive-time",
-  "fifteen-puzzle", "file-explorer", "fillomino", "pet-feeding-calc", "race-pace-splits", "whiteboard",
-]);
+const compactApps = new Set(["brass-lantern-if", "drive-time", "pet-feeding-calc", "race-pace-splits", "whiteboard"]);
 const host = web + "/targets/wasm32/host.wasm";
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const app = /^(?:apps\/[a-z0-9-]+|examples\/tutorials\/notes-wall)\/(?:core|game)\/main\.roc$/;

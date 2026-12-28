@@ -10,29 +10,12 @@ fi
 slug=$1
 source_dir=core
 case "$slug" in
-fifteen-puzzle | whiteboard) packages=() ;;
-file-explorer) packages=(id-layout) ;;
+whiteboard) packages=() ;;
 race-pace-splits) packages=(id-app-kit id-foundation id-utility-kit) ;;
 drive-time | pet-feeding-calc) packages=(id-app-kit id-foundation id-portions id-utility-kit) ;;
-boids-flock)
-  source_dir=game
-  packages=(id-rng)
-  ;;
 brass-lantern-if)
   source_dir=game
   packages=(id-brass-lantern)
-  ;;
-core-arena)
-  source_dir=game
-  packages=(id-foundation id-replay-overlay id-roguelike)
-  ;;
-dragon-inn-door)
-  source_dir=game
-  packages=(id-dragon-inn id-economy id-foundation id-json id-midway-kit id-rpg-core)
-  ;;
-fillomino)
-  source_dir=game
-  packages=()
   ;;
 *)
   printf 'Unknown compact app ID: %s\n' "$slug" >&2

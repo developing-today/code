@@ -128,9 +128,11 @@ freezing the tree.
 bash packages/id-sprites/ensure-gallery.sh
 ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh
 ID_BUILTIN_SOURCES=1 bash apps/launchpad/web/build.sh
+ID_BUILTIN_SOURCES=1 bash examples/roc-web-wasm/build-apps.sh \
+  brass-lantern-if drive-time pet-feeding-calc race-pace-splits whiteboard
 ```
 
-Rain Harvest Calc and Launchpad each build a compact host. Each private
+These seven apps build compact hosts in isolated directories. Each private
 review copy is keyed by the final module SHA-256. The inventory binds
 the exact linked host to the platform descriptor. A missing copy stops
 review. Keep these copies out of public player assets.
