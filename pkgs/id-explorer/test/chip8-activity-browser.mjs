@@ -5,7 +5,8 @@ import {readFile} from "node:fs/promises";
 import {chromium} from "playwright-core";
 import {WebWasmApp} from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 const origin="https://id.test";
-const path="/try/player/?app=chip8&offline=1";
+// A normal local session owns a device slot. The offline edition skips it.
+const path="/try/player/?app=chip8";
 const key="id-activity/v1/chip8";
 const mime={html:"text/html",css:"text/css",mjs:"text/javascript",wasm:"application/wasm",json:"application/json",svg:"image/svg+xml"};
 const bytes=await readFile("built/try/player/apps/chip8-web.wasm");
@@ -53,7 +54,7 @@ async function loadRom(page,hex) {
 try {
   const original=envelope(legacy);
   const page=await setup(original,390);
-  await page.waitForSelector('#activity[data-recovered]');
+  await page.waitForSelector('#activity[data-recovered]',{state:"attached"});
   assert.equal((await getState(page)).pc,legacyInfo.pc);
   assert.equal((await getState(page)).cycles,legacyInfo.cycles);
   assert.equal(await getStored(page),original);
@@ -72,7 +73,7 @@ try {
   const saved=await getStored(page);
   const before=JSON.parse(JSON.parse(saved).state);
   await page.reload();
-  await page.waitForSelector('#activity[data-recovered]');
+  await page.waitForSelector('#activity[data-recovered]',{state:"attached"});
   assert.equal((await getState(page)).pc,before.pc);
   assert.equal((await getState(page)).cycles,before.cycles);
   assert.equal(await getStored(page),saved);
