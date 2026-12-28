@@ -32,9 +32,8 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     await once(server,"listening");
     t.after(()=>server.close());
     const origin = "http://127.0.0.1:"+server.address().port;
-    const browser = await chromium.launch({ executablePath:process.env.CHROME_BIN });
-    t.after(()=>browser.close());
-    const context = await browser.newContext();
+    const context = await chromium.launchPersistentContext("",{ executablePath:process.env.CHROME_BIN });
+    t.after(()=>context.close());
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror",error=>errors.push(String(error)));

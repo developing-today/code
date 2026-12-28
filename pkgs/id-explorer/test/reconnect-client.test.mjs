@@ -154,3 +154,25 @@ test("service-worker retries use only the current authenticated host and wait fo
   close();
   assert.equal(dispatch(tag),undefined);
 });
+
+test("a browser refusing Background Sync cannot erase work before the next foreground starts", async t=>{
+  const { host,state,intent,ledger,pending } = await scenario(t);
+  let refused = 0;
+  state.online = false;
+  const first = startReconnect({ ...host,background:{
+    async register() { refused++; throw new DOMException("disabled","NotAllowedError"); }
+  } });
+  await first.started;
+  await first.queue("held",await intent("offline without background scheduling"));
+  await first.wake();
+  assert.ok(refused>0);
+  first.close();
+  assert.equal(ledger.size,0);
+  assert.equal(pending().length,1);
+  state.online = true;
+  const next = startReconnect(host);
+  t.after(next.close);
+  assert.equal((await next.started).completed,1);
+  assert.deepEqual(pending(),[]);
+  assert.equal(ledger.size,1);
+});
