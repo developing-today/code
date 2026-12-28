@@ -89,6 +89,12 @@ function install({ signal, reader, publisher, app, query: input, home,
     appSurface.replaceChildren(surface);
     region.append(button, state, appSurface, dashboard, permissions);
     let view;
+    // Store inserts the selected listing at the end of this render. Restore
+    // its wallet controls once attached, even if the release is now offline.
+    queueMicrotask(() => {
+      if (!lifetime.aborted && permissions.isConnected && policy?.list().length)
+        view ??= showLaunchGrants(permissions, policy, lifetime);
+    });
 
     button.addEventListener("click", async event => {
       if (!event.isTrusted || button.disabled || lifetime.aborted || !region.isConnected) return;
