@@ -45,7 +45,7 @@ proptest! {
         prop_assert!(matches!(
             lineage.rotate(vk2, t0, overlap1),
             Err(LifecycleError::NonMonotonicRotation { .. })
-        ));
+        ), "expected NonMonotonicRotation for non-monotonic rotate");
         // Duplicate key rotation must fail.
         prop_assert_eq!(lineage.rotate(vk1, t1, overlap1), Err(LifecycleError::DuplicateKey));
 
