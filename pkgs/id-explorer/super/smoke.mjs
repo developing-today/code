@@ -1,4 +1,4 @@
-// Usage from pkgs/id-explorer: node super/smoke.mjs (no arguments).
+// Usage from pkgs/id-explorer: node super/smoke.mjs [--startup-only].
 // Oracle: the real offline client receives pointer and keyboard input, draws the
 // floor, crosses the plant passage and opens a cabinet from a standing position.
 import assert from 'node:assert/strict'
@@ -8,7 +8,9 @@ import { mkdir, readFile } from 'node:fs/promises'
 import { resolve, sep, extname } from 'node:path'
 import { chromium } from 'playwright-core'
 
-if (process.argv.length !== 2) throw new Error('Usage: node super/smoke.mjs')
+const args=process.argv.slice(2)
+const startupOnly=args.length===1&&args[0]==='--startup-only'
+if(args.length&&!startupOnly)throw new Error('Usage: node super/smoke.mjs [--startup-only]')
 const root=process.cwd()
 const out=resolve(root,'../../target/fleet-output')
 const contentTypes={
@@ -99,6 +101,10 @@ async function check(browser,url,mobile) {
     assert.ok(start.completedByFirstFrame>0,'No same-origin request finished by the first rendered frame')
     assert.ok(start.transferredByFirstFrameBytes>0,'Missing same-origin transfer sizes')
     console.log('SUPER_STARTUP_SAMPLE',JSON.stringify({fixture:'cold-loopback-offline',viewport:mobile?'phone':'desktop',catalogRequests:apiRequests,...start}))
+    if(startupOnly){
+      assert.deepEqual(errors,[])
+      return
+    }
     await controls()
     assert.equal((await report()).y,2950)
     const colors=await world.evaluate(c=>{
@@ -272,7 +278,7 @@ let browser
 try{
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',headless:true})
   const url='http://127.0.0.1:'+server.address().port+'/try/super/'
-  await checkText(browser,url)
+  if(!startupOnly)await checkText(browser,url)
   const results=await Promise.allSettled([check(browser,url,false),check(browser,url,true)])
   for(const result of results)if(result.status==='rejected')throw result.reason
 }finally{
