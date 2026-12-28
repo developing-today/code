@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
-import { createGraphReader, httpUpstream, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
-import { exportRunJson, reimportRunBundle, RunSession, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { canDeliverGraph, createGraphReader, httpUpstream, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
+import { canonicalRunJson, exportRunJson, reimportRunBundle, RunSession, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 
 const utf8 = new TextEncoder();
 const bytes = utf8.encode("a small red hat"), ref = digest(bytes);
@@ -157,6 +157,43 @@ test("the player answers graph.get only for apps that declare it", () => {
   assert.match(player, /permissions\?\.includes\("graph\.get"\)\) readGraph\(\)/);
 });
 
+test("the scalar bound applies to warm content, descriptors and offline names", async () => {
+  const big = new Uint8Array(MAX_ANSWER + 1), hash = digest(big);
+  const row = { ...file, size: big.length, hash }, target = descriptor(row);
+  const held = memory();
+  held.map.set(hash, big);
+  held.map.set(target, { file: row });
+  held.map.set("name:" + name + "@", { binding: { target, version: "2.0" } });
+  const read = reader([], held);
+  for (const args of [{ ref: hash }, { ref: target }, { name }])
+    await assert.rejects(read(args), refused("result_too_large"));
+});
+
+test("a descriptor must agree with the byte count both online and offline", async () => {
+  const held = memory();
+  assert.throws(() => descriptor({ ...file, size: String(bytes.length) }), /Invalid content size/);
+  for (const size of [0, bytes.length + 1]) {
+    const row = { ...file, size }, target = descriptor(row);
+    const remote = upstream({ object: async () => bytes, describe: async () => row });
+    await assert.rejects(reader([remote], held)({ ref: target }), refused("bad_content"));
+    assert.equal(held.map.has(target), false);
+    held.map.set(ref, bytes);
+    held.map.set(target, { file: row });
+    await assert.rejects(reader([], held)({ ref: target }), refused("bad_content"));
+    assert.equal((await reader([], held)({ ref })).size, bytes.length);
+  }
+});
+
+test("queued graph answers require the same request and a current permission", () => {
+  const request = { cap: "graph.get", id: "r", args: { ref } };
+  const ready = (rows, grants = ["graph.get"]) => canDeliverGraph(grants, request, rows, canonicalRunJson);
+  assert.equal(ready([{ id: "r", args: { ref }, cap: "graph.get" }]), true);
+  assert.equal(ready([]), false);
+  assert.equal(ready([request], []), false);
+  assert.equal(ready([{ ...request, args: { ref: objectId } }]), false);
+  assert.equal(ready([{ ...request, cap: "other" }]), false);
+});
+
 test("kept hash, descriptor and offline alias use the same scalar limit without evicting large files", async () => {
   const objects = memory(), online = upstream();
   const small = new Uint8Array(MAX_ANSWER).fill(127), large = new Uint8Array(MAX_ANSWER + 1).fill(128);
@@ -183,7 +220,7 @@ test("a descriptor with the right digest and incorrect length cannot become a sc
   const key = descriptor(bad), objects = memory();
   objects.map.set(key, { file: bad });
   objects.map.set(ref, bytes);
-  await assert.rejects(reader([], objects)({ ref: key }), refused("not_found"));
+  await assert.rejects(reader([], objects)({ ref: key }), refused("bad_content"));
   const peer = upstream({ object: () => bytes, describe: () => bad });
   await assert.rejects(reader([peer], objects)({ ref: key }), refused("bad_content"));
 });

@@ -41,6 +41,7 @@ bash stdio/build.sh
 Lane RQ: cursor wraps around every edge; arrows/`hjkl`/`left`/`right`/`up`/`down`, `open`/`dig`, `flag`/`mark` aliases; `reset` keeps the chosen level and `next` deals the next seed at the same level; too-many-flags warning.
 
 Arcade-quarter second pass: verbatim state-aware `Buttons: [...]` row with labels that work as typed in any case (brackets optional), canonicalised before the tape; every rejection explained and free; GOAL/DANGER line; capped, costed one-square Hint; S/A/B/C/F grade; Next escalates after a win while Reset preserves seed and level; typed key runs; legacy `MS1` snapshots preserved with `i` as the only new tape letter.
+
 ## Host ABI & Platform Contracts
 
 - **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
