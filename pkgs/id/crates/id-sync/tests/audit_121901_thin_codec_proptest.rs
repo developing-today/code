@@ -173,7 +173,7 @@ proptest! {
         prop_assert_eq!(meta.profile, WireProfile::Thin);
         prop_assert_eq!(meta.qos, qos);
         prop_assert_eq!(meta.sync_state, ss);
-        prop_assert_eq!(meta.interest, InterestScope::SingleRoom(room_id));
+        prop_assert_eq!(meta.interest, Some(InterestScope::SingleRoom(room_id)));
         prop_assert_eq!(decoded_msg, msg);
     }
 
@@ -251,12 +251,10 @@ proptest! {
         prop_assert!(
             matches!(
                 err,
-                ThinCodecError::Oversized {
-                    actual,
-                    limit,
-                } if actual == THIN_MAX_FRAME_BYTES + extra_len && limit == THIN_MAX_FRAME_BYTES
+                ThinCodecError::Oversized(actual)
+                    if actual == THIN_MAX_FRAME_BYTES + extra_len
             ),
-            "expected Oversized with actual/limit"
+            "expected Oversized with actual"
         );
     }
 
