@@ -110,3 +110,46 @@ staged catalog with Checklist and Launchpad. It loads the host shell
 before disconnecting, supplies the host worker locally and rejects any
 offline pack fetch. This does not test cold navigation to an uncached
 shell, discovery sets, remote outcome verification or a live deployment.
+
+## Review a selected set before downloading
+
+An authenticated host can add **Recommended**, **Popular** and **Complete
+set** to **Offline apps** in Super. Supply two additional library inputs.
+
+- `selection(kind, signal)` returns `{ kind, scope, count, ids }` for
+  `recommended`, `popular` or `complete`. Use an approved snapshot of
+  the full selected scope. The host supplies the ranking, membership,
+  ordered exact installation IDs and independent count. The scope is a
+  short user-facing description such as “Algebra course, fall term”.
+  Include only releases eligible for the current account and device.
+  Never derive the complete list from a visible page of search results.
+- `setLimit` is the host's operational budget for releases per review.
+  Empty, duplicate, truncated and over-budget selections are refused.
+  Scope a large library more narrowly before trying again. Each release
+  keeps its existing limit of one boot and up to 63 late plans.
+
+`previewOfflineSet(kind, runtime)` verifies the plans and checks the
+encrypted inventory without requesting pack bodies. Review the scope,
+versions, decoded storage required, missing bytes and savings from
+shared files. Two files count once only within the same cache tier and
+scope. The preview checks the aggregate pin budget, current policy and
+inventory size. A transfer's wire size depends on compression and the response.
+Free space can change while a transfer is in progress.
+
+After a deliberate user action, pass the original review and the same
+active cache to `acquireOfflineSet(review, runtime, onProgress)`. The host
+rechecks the selection and available storage first. A change to the scope,
+membership, ordering, policy or an increase in missing bytes requires
+another review. A review grants no authority. Pause with the caller's
+abort signal and request a new preview to resume. Previously verified
+packs stay pinned even if another file is interrupted or refused. A fully
+pinned set is still subject to each app's individual signed release,
+admission and availability checks before opening. Remove any copy through
+the existing per-release control.
+
+[Set tests](../test/offline-sets.test.mjs) use two different signed apps
+and a shared account cache to check cross-app reuse, isolation across
+cache tiers, refusal under cumulative pressure and resumption. The
+Chromium case uses two signed versions of Checklist. The private test host
+chooses a different version for each ranked set and both for the complete
+scope. No public ranking, catalog API or deployment changes are required.

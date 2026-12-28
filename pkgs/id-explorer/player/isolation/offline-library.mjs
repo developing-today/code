@@ -1,12 +1,16 @@
 // Optional private host only. Catalog fields, guest messages and room
 // state cannot select a trust root, authorize a pin or grant execution.
 import { installedBootIds } from "../../graph/boot-cache.mjs";
-import { lastInstallation, offlineInstallation, offlinePlan, removeInstallation } from "../../src/offline-install.mjs";
+import { acquireOfflineSet, previewOfflineSet, lastInstallation, offlineInstallation, offlinePlan, removeInstallation } from "../../src/offline-install.mjs";
 import { appendReleasePlayer } from "./release-player.mjs";
 import { requireListingRegion } from "./source-listing.mjs";
 
 const bytes = value=>value.toLocaleString("en-US")+" bytes";
 const messages = {
+  "cache-metadata":"Offline storage cannot hold this many records. Remove some copies or choose a smaller set.",
+  "offline-set":"This selection is unavailable or incomplete. Ask for a current catalog.",
+  "offline-set-limit":"This scope is too large to review in one set. Choose a smaller scope.",
+  "offline-set-changed":"The selection or storage changed. Review the set before continuing.",
   "pin-refused":"Your current policy does not allow this pin.",
   "cache-quota":"Not enough space. Remove a copy or review your storage allowance.",
   "storage-pressure":"Storage is full. Free space and resume this download.",
@@ -115,6 +119,14 @@ export function createOfflineLibrary(runtime) {
           return;
         }
         const ids = await installedBootIds(cache);
+        if (!present() || generation!==turn) return;
+        if (typeof runtime.selection==="function") {
+          const sets = make("div");
+          sets.style.cssText = "display:flex;flex-wrap:wrap;gap:0.5rem";
+          for (const [kind,label] of [["recommended","Recommended"],["popular","Popular"],["complete","Complete set"]])
+            button(sets,label,()=>showSet(kind,label));
+          view.append(make("h3","Offline sets"),sets);
+        }
         let unavailable = 0;
         for (const id of ids) {
           let row, last;
@@ -128,6 +140,8 @@ export function createOfflineLibrary(runtime) {
             row.title+" · "+row.record.query.version+(last===id?" · Last used":"") : "Unavailable app";
           button(line,label,()=>{
             if (generation!==turn) return;
+            // A later row may still be waiting for its catalog metadata.
+            ++generation;
             status.textContent = "";
             view.replaceChildren();
             button(view,"All offline apps",refresh);
@@ -141,6 +155,74 @@ export function createOfflineLibrary(runtime) {
       } catch {
         if (present() && generation===turn) status.textContent = "Offline storage unavailable. Check your account.";
       }
+    }
+
+    function showSet(kind,heading) {
+      const turn = ++generation;
+      clearCard?.();
+      const cardLife = new AbortController();
+      clearCard = ()=>cardLife.abort();
+      const alive = AbortSignal.any([cardLife.signal,lifetime]);
+      const current = ()=>!alive.aborted && generation===turn && present();
+      view.replaceChildren();
+      button(view,"All offline apps",refresh,alive);
+      const region = make("section");
+      region.setAttribute("aria-label","Offline set");
+      region.style.overflowWrap = "anywhere";
+      const title = make("h3",heading), summary = make("p"), members = make("ul"), actions = make("div");
+      region.append(title,summary,members,actions);
+      view.append(region);
+      const retry = ()=>button(actions,"Review set",()=>showSet(kind,heading),alive);
+      function failed(error) {
+        if (!current()) return;
+        summary.textContent = "";
+        members.replaceChildren();
+        actions.replaceChildren();
+        status.textContent = messages[error?.code] ?? "Could not check this set. Review it before continuing.";
+        retry();
+      }
+      function display(review) {
+        if (!current()) return;
+        actions.replaceChildren();
+        members.replaceChildren();
+        summary.textContent = review.scope+" · "+review.count+(review.count===1?" release":" releases")+
+          " · Storage after decoding · "+bytes(review.requiredBytes)+" total · "+bytes(review.missingBytes)+" missing · "+
+          bytes(review.sharedBytes)+" saved by reusing files · "+review.completed+" of "+
+          review.required+" packs pinned";
+        for (const row of review.members)
+          members.append(make("li",row.title+" · "+row.version+" · Build "+row.build.slice(0,12)));
+        if (review.quotaConflict) status.textContent = messages["cache-quota"];
+        else if (review.metadataConflict) status.textContent = messages["cache-metadata"];
+        else if (review.pinConflict) status.textContent = messages["pin-refused"];
+        else if (review.completed===review.required) {
+          status.textContent = "Set pinned. Select each app to check whether it can open.";
+          return;
+        } else {
+          status.textContent = "Review the included releases and required storage before downloading.";
+          button(actions,review.completed ? "Resume set download" : "Keep set offline",()=>{
+            actions.replaceChildren();
+            const pause = new AbortController();
+            const signal = AbortSignal.any([alive,pause.signal]);
+            status.textContent = "Rechecking the set…";
+            button(actions,"Pause set download",()=>pause.abort(),signal);
+            acquireOfflineSet(review,{ ...runtime,signal },row=>{
+              if (current()) status.textContent = "Pinned "+row.completed+" of "+row.required+" packs.";
+            }).then(display,error=>{
+              if (!current()) return;
+              if (!pause.signal.aborted) return failed(error);
+              actions.replaceChildren();
+              summary.textContent = "";
+              members.replaceChildren();
+              status.textContent = "Download paused. Review the set to resume from verified files.";
+              retry();
+            });
+          },alive);
+          return;
+        }
+        retry();
+      }
+      status.textContent = "Checking the set and available storage…";
+      previewOfflineSet(kind,{ ...runtime,signal:alive }).then(display,failed);
     }
 
     function card({ record,title }) {
@@ -229,6 +311,8 @@ export function createOfflineLibrary(runtime) {
           if (row.pinConflict) state.textContent += " This pin conflicts with your current policy.";
           action("Open offline",open);
         } else if (row.quotaConflict) state.textContent = messages["cache-quota"];
+        else if (row.metadataConflict) state.textContent = messages["cache-metadata"];
+        else if (row.pinConflict) state.textContent = messages["pin-refused"];
         else {
           state.textContent = row.lost ? "Some pinned files were lost. Resume to restore this copy." :
             !row.missingBytes ? "Files are cached but not pinned for this version." :

@@ -11,6 +11,7 @@ import { fixture } from "./offline-install-fixture.mjs";
 import { owner } from "./release-fixture.mjs";
 import { owned } from "./owned-checklist-fixture.mjs";
 import { createOfflineLibrary } from "../player/isolation/offline-library.mjs";
+import { offlinePlan } from "../src/offline-install.mjs";
 
 test("offline controls require a matching active account and reject a guest or withdrawn lifetime",()=>{
   const live = new AbortController();
@@ -33,6 +34,9 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
       { op:"input",text:"add a Milk",participant:1 },{ op:"touch",text:"check a",participant:1 },
     ] });
     const { host,boot,extra,record,binding,status,trust,app,wasm,db } = f;
+    const second = await f.publish(boot.manifest,"2");
+    const newer = offlinePlan({ ...record,query:{ ...record.query,version:"2",
+      pin:{ binding:second.id,target:boot.manifest.id } } });
     const actor = { id:owner };
     db.transactionSync(()=>host.catalog.write(actor,{ op:"publish",
       listing:{ namespace:owner,name:"test",version:"1",title:"Checklist",description:"Published test release",
@@ -42,7 +46,7 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     assert.ok(catalog.listings.some(row=>row.id===app && row.sha256===record.variant.buildSha256));
     const decoder = await readFile("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
     const data = {
-      owner, binding, home:host.home, record, app, secret:[...randomBytes(32)], signed:status.packet.record,
+      owner, binding, second, home:host.home, record, newer, app, secret:[...randomBytes(32)], signed:status.packet.record,
       signature:[...status.packet.signature], manifest:{ ...boot.manifest,bytes:[...boot.manifest.bytes] },
       plans:[boot.plan,extra.plan],issuer:await exportKey(trust.key),admission:await exportKey(host.authority),
       decoderPin:createHash("sha256").update(decoder).digest("hex"),
@@ -65,8 +69,9 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     context.on("page",page=>page.on("pageerror",error=>errors.push(error.message)));
     await context.routeWebSocket("**/*",socket=>socket.close());
     const late = Promise.withResolvers(), unlock = Promise.withResolvers();
-    let first = true, disconnected = false;
-    t.after(()=>unlock.resolve());
+    const held = Promise.withResolvers(), release = Promise.withResolvers();
+    let first = true, pauseSet = false, disconnected = false;
+    t.after(()=>{ unlock.resolve();release.resolve(); });
     const origin = "https://offline.test";
     await context.route("**/*",async route=>{
       const url = new URL(route.request().url());
@@ -86,6 +91,12 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
           first = false;
           late.resolve();
           await unlock.promise;
+          return route.abort().catch(()=>{});
+        }
+        if (pauseSet && key===extra.id) {
+          pauseSet = false;
+          held.resolve();
+          await release.promise;
           return route.abort().catch(()=>{});
         }
         const response = await f.pack(key).request(url.searchParams.getAll("id"));
@@ -112,7 +123,9 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
         const { createBootCache,resolveCachePolicy,createOfflineLibrary,browserObjects,createBrotliDecoder } =
           await import("/private.mjs");
         const shell = await import(surface==="store"?"/try/store/store.mjs":"/try/super/main.mjs");
-        const { owner,record,binding,manifest,plans } = data;
+        const { owner,record,newer,binding,second,manifest,plans } = data;
+        const bindings = new Map([[binding.id,binding],[second.id,second]]);
+        const records = new Map([[record.id,record],[newer.id,newer]]);
         const importKey = raw=>crypto.subtle.importKey("raw",new Uint8Array(raw),"Ed25519",false,["verify"]);
         const key = await crypto.subtle.importKey("raw",new Uint8Array(data.secret),"AES-GCM",false,["encrypt","decrypt"]);
         const decodeBrotli = await createBrotliDecoder(new Uint8Array(await (await fetch("/decoder")).arrayBuffer()),
@@ -127,17 +140,26 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
           expectedVersion:()=>policy.version });
         const host = {
           authority,home:data.home,releaseSignal:active.signal,ceiling:()=>"public",status:()=>"active",
-          resolve:()=>binding,current:projection=>projection.binding===binding.id && state.account===owner,
+          resolve:query=>bindings.get(query.pin.binding),
+          current:projection=>bindings.has(projection.binding) && projection.target===manifest.id && state.account===owner,
           catalog:{ published:()=>state.account===owner,watchPublication:()=>()=>{} },
           budget:{ timeMs:15000,source:"offline-test" },createWorker:()=>new Worker("/worker.mjs",{ type:"module" }),
           admission:()=>({ record:data.signed,signature:new Uint8Array(data.signature) }),
           read:id=>id===manifest.id?{ file:manifest.file,bytes:new Uint8Array(manifest.bytes) }:null,
         };
         const library = createOfflineLibrary({
-          owner,account,cache,host,signal:active.signal,
+          owner,account,cache,host,signal:active.signal,setLimit:8,
+          selection:kind=>{
+            const ids = kind==="complete"?[record.id,newer.id]:[kind==="recommended"?newer.id:record.id];
+            return { kind,scope:"Checklist versions",count:ids.length,ids };
+          },
           forListing:item=>item.id===data.app ? record.id : null,
-          lookup:id=>id===record.id ? { ...record,title:"Checklist" } : null,
-          authorized:plan=>state.allowed && plan.id===record.id && account()===owner,
+          lookup:id=>{
+            const row = records.has(id) ? { ...records.get(id),title:"Checklist" } : null;
+            if (id!==newer.id || !state.hold) return row;
+            return new Promise(resolve=>{ state.release=()=>{ state.hold=false; resolve(row); }; });
+          },
+          authorized:plan=>state.allowed && records.has(plan.id) && account()===owner,
           pack:id=>{
             const part = [record.boot,...record.late].indexOf(id);
             return { plan:plans[part],decodeBrotli,authorize:()=>"public",
@@ -175,10 +197,11 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await card.getByRole("button",{ name:"Keep offline" }).evaluate(node=>node.click());
     assert.deepEqual(downloads,[]);
     await tap(store,"Keep offline");
-    await Promise.race([late.promise,new Promise((_,reject)=>{
+    const requested = gate=>Promise.race([gate.promise,new Promise((_,reject)=>{
       const timer = setTimeout(()=>reject(Error("late pack not requested")),12000);
       timer.unref();
     })]);
+    await requested(late);
     await tap(store,"Pause download");
     unlock.resolve();
     await tap(store,"Inspect storage");
@@ -236,9 +259,46 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await tap(superPage,"Remove offline copy");
     await tap(superPage,"Remove this copy");
     await superPage.getByText(/No offline copies yet/).waitFor();
-    await superPage.evaluate(()=>{ testAccount.account=null;testAccount.active.abort(); });
-    assert.equal(await superPage.getByText(/No offline copies yet/).count(),0);
     assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
+    disconnected = false;
+    await superPage.evaluate(()=>{ testAccount.answer="current";testAccount.allowed=true; });
+    const preview = superPage.getByRole("region",{ name:"Offline set" });
+    for (const kind of ["Recommended","Popular","Complete set"]) {
+      await tap(superPage,kind);
+      await preview.getByRole("button",{ name:"Keep set offline" }).waitFor();
+      const text = await preview.innerText();
+      assert.match(text,/Checklist versions.*bytes total.*bytes missing/);
+      const versions = await preview.getByRole("listitem").allTextContents();
+      const expected = kind==="Complete set" ? ["1","2"] : [kind==="Popular" ? "1" : "2"];
+      assert.deepEqual(versions,expected.map(v=>"Checklist · "+v+" · Build "+record.variant.buildSha256.slice(0,12)));
+      if (kind==="Complete set") assert.match(text,/2 releases.*[1-9][0-9,]* bytes saved by reusing files/);
+      assert.ok(await preview.evaluate(node=>node.scrollWidth<=node.clientWidth));
+      assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
+      if (kind!=="Complete set") await tap(superPage,"All offline apps");
+    }
+    pauseSet = true;
+    await tap(superPage,"Keep set offline");
+    await requested(held);
+    await tap(superPage,"Pause set download");
+    release.resolve();
+    await tap(superPage,"Review set");
+    await preview.getByText(/1 of 4 packs pinned/).waitFor();
+    await tap(superPage,"Resume set download");
+    await superPage.getByText(/Set pinned. Select each app/).waitFor();
+    assert.match(await preview.innerText(),/0 bytes missing.*4 of 4 packs pinned/);
+    await superPage.evaluate(()=>{ testAccount.hold=true; });
+    await tap(superPage,"All offline apps");
+    await superPage.waitForFunction(()=>typeof testAccount.release==="function");
+    await tap(superPage,"Checklist · 1");
+    await superPage.evaluate(()=>testAccount.release());
+    await superPage.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.equal(await superPage.getByRole("button",{ name:"Checklist · 2" }).count(),0);
+    await tap(superPage,"All offline apps");
+    await tap(superPage,"Checklist · 2");
+    await superPage.getByText("Ready offline.",{ exact:true }).waitFor();
+    await superPage.evaluate(()=>{ testAccount.account=null;testAccount.active.abort(); });
+    assert.equal(await superPage.getByRole("region",{ name:"Offline copy" }).count(),0);
+    assert.deepEqual(downloads,[boot.id,extra.id,extra.id,boot.id,extra.id,extra.id]);
     assert.deepEqual(errors,[]);
-    t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, withdrawal and removal");
+    t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, withdrawal, removal and scoped sets");
   });
