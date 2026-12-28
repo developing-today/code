@@ -86,6 +86,27 @@ browser controller), `web/live-controls.mjs` (5-bit input mask sampler),
 See [ABI.md](ABI.md) for the `web_*` v1 host/guest contract exported by
 `host/src/host.zig`.
 
+## Rebuild the owned Checklist for comparison
+
+In a Linux Fleet checkout, run `bash examples/roc-web-wasm/rebuild-checklist.sh`
+from `pkgs/id`. To keep both compared files, pass a new directory as the
+only argument. An existing directory is refused. Use the pinned Roc nightly,
+Zig 0.16.0, Binaryen 125 and wasm-tools 1.239.0. Record the tool binaries,
+source revision and printed SHA-256 values with the result.
+
+The command uses separate source roots and Zig caches. It compiles the
+host with `zig build --release=small` so an absolute checkout path does
+not enter the input object. It warms the second Roc cache deliberately.
+Checklist uses `--no-cache` for its final compiler invocation. Both builds
+run the normal optimizer, validation and strict app size budget. The command
+compares the full host objects and final modules before copying either file.
+
+This comparison is specific to the release host and toolchain above. The
+general catalog can still use a development host or a previously built host.
+Preserve each previously authorized artifact under its original digest.
+A different host, compiler option or module needs its own build record.
+The comparison grants no execution permission.
+
 ## Scheduled CI & Fleet Registry
 
 Recurring CI checks for `pkgs/id` examples are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
