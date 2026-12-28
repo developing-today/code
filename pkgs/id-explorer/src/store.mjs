@@ -2000,6 +2000,20 @@ export async function semanticSearchResponse(request, env, options = {}) {
   }
 }
 
+// Select one trusted server transport before sending anything. Never retry
+// a bound request (including its credential and query) over the network.
+function atlasDoorTransport(env, options) {
+  const service = env?.PM_SEARCH_DOOR_SVC;
+  if (service !== undefined) {
+    if (typeof service?.fetch !== "function") return null;
+    return (init) => service.fetch("https://pm-search-door.internal/search", init);
+  }
+  const base = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  if (!base) return null;
+  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
+  return (init) => fetchFn(`${base}/search`, init);
+}
+
 /**
  * GET / POST /try/store/api/atlas
  * Same-origin proxy to pm-search door (/search) using Launchpad scope (#30921).
@@ -2043,9 +2057,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], authenticated: false }, { status: 401, headers: privateHeaders });
   }
 
-  const doorBase = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  const requestDoor = atlasDoorTransport(env, options);
   const doorToken = isValidSecretToken(env?.ATLAS_DOOR_TOKEN) ? env.ATLAS_DOOR_TOKEN.trim() : null;
-  if (!doorBase || !doorToken) {
+  if (!requestDoor || !doorToken) {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
   }
 
@@ -2088,13 +2102,12 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], source: "atlas-live" }, { status: 200, headers: privateHeaders });
   }
 
-  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
   const timeoutMs = clampInt(options.timeoutMs, ATLAS_DEFAULT_TIMEOUT_MS, 50, 30000);
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs) : null;
 
   try {
-    const upstream = await fetchFn(`${doorBase}/search`, {
+    const upstream = await requestDoor({
       method: "POST",
       redirect: "error",
       signal: controller?.signal,
