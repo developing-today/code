@@ -136,6 +136,16 @@ and limit for the method windows and volume. A report only points to work.
 The authenticated status query remains decisive, and a background check
 cannot capture an approved order. Failed checks rejoin the durable queue.
 
+A method that caches authenticated reversals calls the fourth argument of
+`check(intent, reference, flags, observe)` synchronously once it verifies
+the result. Call `observe(storage, save)` with the same private journal and
+a synchronous function that writes the cache entry and returns the verified
+reason. The host commits this write, its own observation time and pending
+reconciliation together. An in-window reversal remains queued after the
+deadline and blocks exchange until the provisional posting is resolved.
+Reports, browser returns and method-supplied timestamps cannot backdate it.
+Methods without a cache can return the authenticated result directly.
+
 ## Trusted wallet integration
 
 `privateCheckout` in `private-checkout.mjs` opens the alarm-backed host.
