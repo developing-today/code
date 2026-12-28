@@ -51,3 +51,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/obsidian/stdio/build.sh
 ```
 
 `core/App.roc` includes 19 inline `expect` checks covering frontmatter, wikilinks, backlinks, graph triple export, and the arcade mode (win and lose played to completion, a button-only JSON win, seed-rotated answer positions across restarts, hint cost including carry-over into a retry, `next` harder/retry, grade-band reachability, mid-run snapshot round-trip, forged-snapshot rejection, legacy snapshot restore, idle snapshot/records identity, case-insensitive commands, explanatory rejection of invalid input, and world/JSON command routing).
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
+- **Manifest (`app.toml`):** `id = "obsidian"`, `name = "Vault"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/obsidian"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/obsidian-web.wasm"`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
+- **Purity & host wants:** `purity = "impure"`, `permissions = ["notes", "graph", "graph.read", "layout.self"]`; `core/App.roc:1034` declares `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"` (subscribing to `notes` with empty `requests`, within the declared permission set)

@@ -51,3 +51,12 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Host ABI & Platform Contract
+
+`moving-load-estimator` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/moving-load-estimator` (`wasm_bundle = "web/moving-load-estimator-web.wasm"`).
+
+- **`roc-world` Plaza guest (`program/main.roc` -> `App.program`):** binds `../../../examples/roc-world/platform.roc` to export linear `memory` and the 16 `plaza_*` Wasm32 symbols (Plaza guest ABI v1, wired to the 8-callback Roc `Program` record) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** binds `../../../examples/roc-web-wasm/platform.roc` to export an import-free Wasm32 linear-memory module with the 14 `web_*` symbols (12 required + 2 optional diagnostics) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`core/App.roc:83`):** returns `"{}"` (no host subscriptions or capability requests; see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), matching `purity = "pure"` and `permissions = []` in `app.toml`.

@@ -129,10 +129,10 @@ pre-win points at a win) restores a new game.
 (`mode = "adapter"`, `route = "/backgammon"`), and `[platforms]`
 (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`,
-`purity = "pure"`, `permissions = []`; `game/Game.roc` implements `wants = |_model| "{}"`).
-All 93 `expect` tests live in `game/Game.roc`; `program/build.sh`,
-`web/build.sh`, and `stdio/build.sh` (delegating to
-`pkgs/id/scripts/build-midway.sh`) are all checked in.
+`purity = "pure"`, `permissions = []`; `game/Game.roc:984` implements `wants = |_model| "{}"`).
+All 93 `expect` tests live in `game/Game.roc`; `program/build.sh` and
+`web/build.sh` are standalone Wasm build scripts, while `stdio/build.sh`
+delegates to `pkgs/id/scripts/build-midway.sh`.
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
@@ -150,3 +150,33 @@ bash stdio/build.sh
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:106-116`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  via `Inspect.stdio_resettable(Game.program)` targeting the native `x64musl`
+  3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:983-984` returns `"{}"` (no live
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (93 inline `expect` checks in `game/Game.roc`).
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).

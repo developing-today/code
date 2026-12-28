@@ -47,7 +47,7 @@ makes the game completable from an empty deck. Reference-only cards are never
 used, since their answers are unavailable offline.
 
 Each run starts at 100 points (the quarter credit) and 3 lives. Rounds
-escalate: a correct answer in round *r* awards `100 + (r − 1) × 50` plus a
+escalate: a correct answer in round _r_ awards `100 + (r − 1) × 50` plus a
 10-point streak bonus per consecutive correct answer, while a hint costs
 `20 + (r − 1) × 10` points, deducted immediately and only once per round —
 a hint is never free, and it shows only the answer's initial (for answers
@@ -109,15 +109,18 @@ From `app.toml` and `core/App.roc`:
 - **Identity & genres**: `id = "study"`, `name = "Study Cards"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/study"`), `wasm_bundle = "web/study-web.wasm"`
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
-- **Capabilities**: `purity = "pure"`, `permissions = []`, `wants = "{}"`
+- **Capabilities**: `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` (`core/App.roc:124`)
 - **JSON event actions**: `apply_json_event` matches `action_id` or `kind` for `add_card`, `import_deck`, `restore_progress`, and `answer` (with a `guess` value), and matches `action_id` only for `next`, `show`, `remember`, `miss`, `deck`, `progress`, `challenge`, `quiz`, `start`, `play`, `hint`, `reveal`, `restart`, `reset`, `undo`, `status`, and `help`
 - **Bounds**: up to `100` cards (`max_cards`), `2048` UTF-8 bytes per `front` or `back` (`max_text_bytes`), study day up to `365000` (`max_day`), Leitner boxes `0`–`5` (`max_box`), and challenge runs of at most `5` rounds (`quiz_max_rounds`) starting at `100` points and `3` lives
 
-Run the 15 inline `expect` tests in `core/App.roc` from `pkgs/id` with
-`roc test apps/study/core/main.roc`, and build the world WebAssembly, browser
-WebAssembly, and native line-oriented stdio hosts with the `build.sh` scripts
-beside their respective `main.roc` files (`program/build.sh`, `web/build.sh`,
-`stdio/build.sh`).
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 15 inline `expect` tests):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/study/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/study/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/study/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/study/stdio/build.sh
+```
 
 Run the end-to-end model and compiled-host scenario with `bash verify.sh`.
 It exercises the same add, reveal, miss, next-day recall, deck export, progress
@@ -134,3 +137,9 @@ fields. Legacy session-1 snapshots without those fields still restore.
 A [metric-prefix practice deck and Anki Basic text export walkthrough](examples/README.md) show how to transfer authored cards. Session snapshots include both deck and review progress for private host restarts.
 
 After running the web build, serve the ID directory with `python3 -m http.server --directory pkgs/id` from the repository root and open `http://localhost:8000/apps/study/web/`. The browser keeps the full session in local storage. To transfer to another device, export the deck and personal progress separately.
+
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:124`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/study-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/study"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

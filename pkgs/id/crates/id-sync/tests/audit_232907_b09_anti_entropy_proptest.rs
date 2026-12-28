@@ -31,7 +31,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use b07_conflict_report::{ConflictStore, ObjectId, RetentionPolicy};
 use b08_sync_scope::SyncScopeConfig;
-use b09_anti_entropy::{Inventory, Replica, diverged_objects, divergence, object_digest, reconcile};
+use b09_anti_entropy::{
+    Inventory, Replica, diverged_objects, divergence, object_digest, reconcile,
+};
 use b32_ingest_gate::{Envelope, EventId, FreshnessWindow, SignerAuthorization, sign_envelope};
 use ed25519_dalek::SigningKey;
 use proptest::prelude::*;
@@ -111,18 +113,14 @@ fn make_signed_root(
 }
 
 fn arb_inventory() -> impl Strategy<Value = Inventory> {
-    prop::collection::btree_map(
-        0_u8..5,
-        prop::collection::btree_set(1_u32..16, 1..6),
-        0..5,
-    )
-    .prop_map(|raw| {
-        let mapped: BTreeMap<ObjectId, BTreeSet<EventId>> = raw
-            .into_iter()
-            .map(|(o, evs)| (obj_id(o), evs.into_iter().map(ev_id).collect()))
-            .collect();
-        Inventory::from_object_versions(mapped)
-    })
+    prop::collection::btree_map(0_u8..5, prop::collection::btree_set(1_u32..16, 1..6), 0..5)
+        .prop_map(|raw| {
+            let mapped: BTreeMap<ObjectId, BTreeSet<EventId>> = raw
+                .into_iter()
+                .map(|(o, evs)| (obj_id(o), evs.into_iter().map(ev_id).collect()))
+                .collect();
+            Inventory::from_object_versions(mapped)
+        })
 }
 
 proptest! {

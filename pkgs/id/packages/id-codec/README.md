@@ -141,3 +141,11 @@ a normalized run list. The counts do not imply a serialized wire size.
 - `FrameDelta`
   - Types: `Edit := { index : U64, byte : U8 }`, `Envelope := { size : U64, edits : List(Edit) }`, `Failure := [LengthMismatch, OverBudget, Malformed]`, `Storage := [Raw, Sparse]`, `Measurement := { raw_bytes : U64, sparse_bytes : U64, changed : U64, smaller : Storage }`, `WindowFailure := [InvalidDelta(Failure), Outside]`.
   - Functions: `between`, `apply`, `reverse_edits`, `encode`, `decode`, `apply_envelope`, `decode_and_apply`, `measure_between`, `encoded_len`, `is_noop`, `changed_count`, `invert`, `compose`, `encode_between`, `apply_window`, `decode_and_apply_window`, `envelope_is_noop` (true when an envelope has no replacements), `envelope_wire_len` (`5 + 3 * len(edits)`), `prefers_sparse` (true when sparse delta encoding is strictly smaller than raw), `bytes_saved` (bytes saved relative to raw storage, `0` when raw is smaller or equal).
+
+## Binary framing and checksums
+
+`ByteHeader` reads and writes fixed-width unsigned 16-bit and 32-bit values
+in either byte order. `Checksum` computes and verifies Fletcher-16 and Adler-32.
+The consumer suite exercises these exports, including truncated headers and
+a mutated payload. `CodecEdge1925z` and `FrameDeltaVarint0808z` also exercise
+canonical encodings, edit inversion and malformed inputs.

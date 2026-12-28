@@ -22,13 +22,31 @@ The pure Roc world drives the browser, program and stdio hosts. Snapshots store 
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "citadel-race"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/citadel-race"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/citadel-race-web.wasm"`). In `game/Game.roc`, `wants` returns `"{}"` and 16 inline `expect` checks verify rules and replay, including a solo win and a solo loss played to completion through `update` alone using only verbatim button labels.
+`app.toml` declares `[app]` (`id = "citadel-race"`, `name = "Citadel Race"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/citadel-race"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/citadel-race-web.wasm"`). In `game/Game.roc:580`, `wants = |_m| "{}"` and 16 inline `expect` checks verify rules and replay, including a solo win and a solo loss played to completion through `update` alone using only verbatim button labels. All three build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/citadel-race/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/citadel-race/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/citadel-race/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/citadel-race/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  and [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
+  (`Inspect.stdio(Game.program)`) targeting the native `x64musl` 3-callback
+  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

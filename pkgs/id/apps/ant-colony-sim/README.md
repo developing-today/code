@@ -8,7 +8,7 @@ Each **season** is a race against the clock: store the season goal before the se
 
 - **Season 1:** goal **60** stored in **3000** ticks.
 - **Winning escalates:** goal +15 (75, 90, 105, capped at 110 of 120) and clock −200 ticks (2800, 2600, 2400, floored at 2000), and the stored food is banked into the campaign total. Food placement is re-derived from the same base seed, so a whole campaign is reproducible.
-- **Losing retries:** running out the clock short of the goal banks nothing; `[next season]` retries the *same* season at the same goal/clock on a fresh placement (seed rotation by attempt) with +1 scent debt. `[reset]` restarts the current season/attempt on the *same* placement — it never drops you back to season 1 and never refunds scent debt.
+- **Losing retries:** running out the clock short of the goal banks nothing; `[next season]` retries the _same_ season at the same goal/clock on a fresh placement (seed rotation by attempt) with +1 scent debt. `[reset]` restarts the current season/attempt on the _same_ placement — it never drops you back to season 1 and never refunds scent debt.
 - **Scent debt:** every scent lure spent, and every lost season, adds debt that survives reset and season changes. A season/attempt starts with 5 charges minus debt (capped at −3, so at least 2), so restarting cannot farm free lures.
 - If you bank the goal early you may take the next season immediately instead of waiting out the clock, or keep foraging for a better grade / all 120.
 - **Grades** scale with the goal (season 1 in parentheses): **S** all 120 stored, **A** goal+30 (90), **B** goal (60), **C** within 25 of the goal (35), **D** within 40 (20), **E** within 55 (5), **F** below that. The view's GOAL line always shows the goal, ticks left, attempt, charges, debt, and the grade if the season ended now.
@@ -59,6 +59,15 @@ Declared in `app.toml` (`id = "ant-colony-sim"`, `version = "0.1.0"`, `primary_g
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = false`
 - **WebAssembly bundle:** `web/ant-colony-sim-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:200"],"requests":[]}` while a season is live and unpaused, then `{}` when paused or over (57 inline `expect` checks).
+- **Host capability subscription (`wants`):** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and emits `{"v":1,"subscribe":["time.tick:200"],"requests":[]}` while a season is live and unpaused, then `{}` when paused or over (57 inline `expect` checks).
+- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`subscribe` tick stream matching `purity = "impure"` and `permissions = ["time.tick"]`).
 
-Build each target from `pkgs/id` using `bash apps/ant-colony-sim/program/build.sh`, `bash apps/ant-colony-sim/web/build.sh`, and `bash apps/ant-colony-sim/stdio/build.sh`.
+Build and test from the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ant-colony-sim/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ant-colony-sim/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ant-colony-sim/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ant-colony-sim/stdio/build.sh
+node pkgs/id/apps/ant-colony-sim/test-web.mjs
+```

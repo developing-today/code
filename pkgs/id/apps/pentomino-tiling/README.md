@@ -20,23 +20,33 @@ A live arcade score kept across puzzles (500 a tiled puzzle, 10 a covered cell a
 
 ## Commands
 
-| Command                                   | Effect                                       |
-| ----------------------------------------- | -------------------------------------------- |
-| `as p1\|spectator`                        | Choose the viewer                            |
-| `show <piece>`                            | List a piece's numbered orientations         |
-| `place <piece> <orientation> <row> <col>` | Put a piece on the board                     |
-| `remove <piece>`                          | Take a piece back to the tray                |
-| `undo`                                    | Take back the piece placed last              |
-| `hint`                                    | Fix one wrong piece or place one right piece |
+| Command                                   | Effect                                              |
+| ----------------------------------------- | --------------------------------------------------- |
+| `as p1\|spectator`                        | Choose the viewer                                   |
+| `show <piece>`                            | List a piece's numbered orientations                |
+| `place <piece> <orientation> <row> <col>` | Put a piece on the board                            |
+| `remove <piece>`                          | Take a piece back to the tray                       |
+| `undo`                                    | Take back the piece placed last                     |
+| `hint`                                    | Fix one wrong piece or place one right piece        |
 | `next`                                    | Deal the next puzzle once this one is tiled or lost |
-| `retry`                                   | Redeal this puzzle (not once tiled)          |
-| `new <seed>`                              | Start a new match                            |
-| `help`, `quit`                            | Show the commands, or end the session        |
+| `retry`                                   | Redeal this puzzle (not once tiled)                 |
+| `new <seed>`                              | Start a new match                                   |
+| `help`, `quit`                            | Show the commands, or end the session               |
 
-## Manifest & Platforms
+## Host ABI & Platform Contracts
 
-- **Manifest:** `pkgs/id/apps/pentomino-tiling/app.toml` (`id = "pentomino-tiling"`, `name = "Pentomino Tiling"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`)
-- **Program & web interface:** `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/pentomino-tiling"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pentomino-tiling-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:158`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (29 `expect` checks via `roc test pkgs/id/apps/pentomino-tiling/core/main.roc`)
+Declared in `pkgs/id/apps/pentomino-tiling/app.toml` and verified against `core/App.roc` and the host adapters (see `../../docs/ABI.md` and `../../docs/WANTS_PROTOCOL.md`):
+
+- **Manifest & Routing:** `id = "pentomino-tiling"`, `name = "Pentomino Tiling"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/pentomino-tiling"`), `wasm_bundle = "web/pentomino-tiling-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:158` (29 inline `expect` tests).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
+
+Build and test commands (from repository root):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pentomino-tiling/core/main.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/pentomino-tiling/program && ./build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/pentomino-tiling/web && ./build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/pentomino-tiling/stdio && ./build.sh'
+```

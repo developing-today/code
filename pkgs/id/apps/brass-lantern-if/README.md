@@ -20,7 +20,7 @@ Pure, zero-I/O, deterministic, escape-free (`0x1B`-free, <= 78 columns) line-mod
 
 `app.toml` declares app ID `brass-lantern-if` (`name = "Brass Lantern IF"`, `version = "0.1.0"`, `primary_genre = "interactive-fiction"`, `genres = ["interactive-fiction", "bbs-door", "adventure"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/brass-lantern-if` (`mode = "adapter"`, `wasm_bundle = "web/brass-lantern-if-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc:1496` returns `{}` from `wants` (`wants = |_m| "{}"`), and the module carries 45 inline `expect` checks.
+`game/Game.roc:1816-1817` returns `"{}"` from `wants` (`wants = |_m| "{}"`, per [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)), and the module carries 54 inline `expect` checks.
 
 ## Controls
 
@@ -54,7 +54,7 @@ Pure, zero-I/O, deterministic, escape-free (`0x1B`-free, <= 78 columns) line-mod
 - **Episode 2 (Floodgate):** `read note`, `take wheel`, `fit wheel`, `drain`, `raise gate`, `escort keeper`
 - **Episode 3 (Harbor):** `read log` (`read harbor log`), `take line` (`take rope`), `aim east`, `aim west`, `throw line`
 
-Every view states the current **goal** (next milestone for the active episode) and declares a **button row** in the view text — `Buttons: [look] [hint] [inv] [score] [undo] [goal] [help]`, a `Move:` row, per-episode `Actions:` (e.g. `[take lantern] [take oil] [light lantern] [ring bell]`), and a `Meta:` row (`[episode 1] [episode 2] [episode 3] [reset] [new]`); win/lose states swap in `[new] [reset] [score] [records]` / `[undo] [reset] [new]`. Hosts may lift the `[verb]` tokens as tappable buttons; the typed-command text box always stays live. Aliases collapse to **canonical history keys** in the prompt/undo history (`l`→`look`, `get lantern`→`take lantern`, `go e`→`east`, `x lamp`→`examine lantern`, `ep bell`/`next`→`episode N`), and unknown or malformed commands always answer with guidance instead of a silent no-op (only the host `tick` heartbeat is silent).
+Every view states the current **goal** (next milestone for the active episode) and declares a **button row** in the view text — `Buttons: [look] [hint] [inv] [score] [undo] [goal] [help]`, a `Move:` row, per-episode `Actions:` (e.g. `[take lantern] [take oil] [light lantern] [ring bell]`), and a `Meta:` row (`[episode 1] [episode 2] [episode 3] [reset] [new]`); win/lose states swap in `[new] [reset] [score] [records]` / `[undo] [reset] [new]`. Hosts may lift the `[verb]` tokens as tappable buttons, and bracketed labels typed verbatim (e.g. `[take lantern]`) parse as the bare command; the typed-command text box always stays live. Aliases collapse to **canonical history keys** in the prompt/undo history (`l`→`look`, `get lantern`→`take lantern`, `go e`→`east`, `x lamp`→`examine lantern`, `ep bell`/`next`→`episode N`), and unknown or malformed commands always answer with guidance instead of a silent no-op (only the host `tick` heartbeat is silent).
 
 **Win/lose:** clear all 3 episodes to win. Oil burns on every state-changing move; at 0 oil with episodes uncleared the run is **lost** (`outcome: "lost"`, GAME OVER button row, no further moves or discovery scoring) until `undo`, `reset`, or `new`. Winning on the last drop of oil still wins.
 

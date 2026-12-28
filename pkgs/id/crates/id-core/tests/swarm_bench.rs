@@ -126,7 +126,7 @@ fn drive(holders: Vec<(String, HeldRanges)>, mut fixtures: Vec<Fixture>) -> Run 
         }
         simulated_ms += wave_ms;
         for ev in events {
-            sched.apply(ev);
+            sched.apply(&ev);
         }
         assert!(waves < 10_000, "driver failed to converge");
     }
@@ -169,7 +169,7 @@ fn drive_endgame() -> Run {
                 } else {
                     delivered.push(g);
                 }
-                sched.apply(SchedEvent::Verified {
+                sched.apply(&SchedEvent::Verified {
                     holder: a.holder,
                     range: *r,
                 });

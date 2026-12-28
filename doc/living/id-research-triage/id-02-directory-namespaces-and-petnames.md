@@ -7,6 +7,11 @@
 - **Dedupe evidence**: Checked GitHub issues (`id-directory OR keyset OR seitan OR petname`, open `#21508`, `#21481`, `#194`, closed `#16715`, `#18852`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`2026-12-27`, verified at `1d8725207c`)**: Packet I2-B (`IDEA-0009`) has landed in `pkgs/id/`:
+>
+> - **`IDEA-0009` (Packet I2-B, `#22060` / `#10257`)**: Versioned namespace registry state, resolution cache, owned resolution snapshots, and local-adapter write-policy enforcement landed across `pkgs/id/crates/id-store/src/namespace_registry.rs` (1,450 lines; `MutationKind`, `MutationContext`), `pkgs/id/crates/id-core/src/port.rs` (635 lines; `CapabilityId`, `PortKind`, `PortDescriptor`), and `pkgs/id/crates/id-store/src/port_adapter.rs` (356 lines; `AtomicScope`, `StoreProfile`), verified by lifecycle oracle suites in `pkgs/id/crates/id-store/tests/namespace_resolution_cache.rs`, `pkgs/id/crates/id-store/tests/namespace_resolution_context.rs`, and `pkgs/id/crates/id-store/tests/namespace_local_adapter_write_policy.rs`.
+> - **Still open**: Packet I2-A (`IDEA-0122`, `IDEA-0123`, `IDEA-0124`, `IDEA-0144` directory replication/session persistence/TOFU pinning) and Packet I2-C (`IDEA-0143` open discovery v4 signed curation verdicts).
+
 ## 1. Entry Accounting Table (9 Entries)
 
 | Entry ID    | Tier | Disposition                                                    | Target Packet / Existing Issue / Reason                                                                                                                    |
@@ -52,14 +57,3 @@
 - **Acceptance sketch**:
   1. Define the signed curator verdict object schema covering the four rules.
   2. Add deterministic verdict-composition tests demonstrating zero reliance on a central index.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0009` | 1 | **Clustered -> Packet I2-B** | Namespace resolution contract (authority, namespace identity, handler/schema version, registry generation, offline preservation of unknown handler bytes). |
-     | `IDEA-0122` | 3 | **Clustered -> Packet I2-A** | Directory replication between servers via signed replication log. |
-     | `IDEA-0123` | 3 | **Clustered -> Packet I2-A** | Directory session persistence (`SessionOpened`/`SessionClosed` journal lines with fsync and replay). |
-     | `IDEA-0124` | 3 | **Clustered -> Packet I2-A** | Directory sync between nodes via signed friend envelopes without a central server. |
-     | `IDEA-0143` | 3 | **Clustered -> Packet I2-C** | Open discovery v4: four curation rules (copy, attribution, locality, identity) with signed curator verdict objects. |
-     | `IDEA-0144` | 3 | **Clustered -> Packet I2-A** | Per-server identity key pinned on first contact so envelopes authenticate both account and delivering server. |
-     | `IDEA-0146` | 3 | **Deduped -> open `#21508`** | Petnames with Unicode UTS #39 confusable-skeleton anti-mimicry is already filed in `#21508`. |
-     | `IDEA-0152` | 3 | **Flagged: already tracked (`#1793`) / remainder in `#21508`** | Statement explicitly cites `#1793` for tags provenance and uploaded-file origin; petname local-vs-shared scope is covered by `#21508`. |
-     | `IDEA-0561` | 2 | **Deduped -> open `#21508`** | Generalized petnames, multi-upstream namespace resolver chains, and target-flip anti-hijack diffing is verbatim `#21508`. |

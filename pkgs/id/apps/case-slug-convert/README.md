@@ -31,9 +31,33 @@ Type `play` for a 6-round arcade conversion challenge; the converter above is un
 - While a game is playing, the converter's result lines are hidden (a conversion made before `play` would otherwise display the answer forms); the underlying input, saved entries, and workspace are preserved and reappear after quit/win/lose.
 - Game state (including phrase set, wrong-guess count, tier, and hint debt) is included in snapshots, so a game in progress survives save/restore; snapshots taken with no game on phrase set 1 at tier 0 with no debt are byte-identical to the plain converter's, and the tier/debt suffix is additive (omitted when all zero). Legacy snapshots (including the earlier 16- and 20-column game rows and pre-expansion set-3-to-set-1 rotation rows) still restore, and game rows that live play cannot reach — extra lives/tries/hints, impossible score/streak/tier/debt, mismatched status, tries refunded against the mistake count, a streak kept through a mistake, score below the cheapest-clear floor, a remembered previous state that is not one live transition away (tier/debt relations included), duplicate singleton rows, absurd workspace caps, history/undo/redo rows beyond their caps — are rejected whole rather than restored.
 
-## Manifest, Build, and Test
+## Manifest (`app.toml`), Build, and Test
 
-- **App ID, Genres & Route:** `case-slug-convert` (`name = "Text Case & Slug Converter"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/case-slug-convert"`, `wasm_bundle = "web/case-slug-convert-web.wasm"`).
+- **Manifest (`pkgs/id/apps/case-slug-convert/app.toml`):** `id = "case-slug-convert"`, `name = "Text Case & Slug Converter"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/case-slug-convert"`), `wasm_bundle = "web/case-slug-convert-web.wasm"`.
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
-- **Purity, Wants, Records & Snapshots:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`, `records = |model| Panel.records(panel(model))`, and `ws1` workspace snapshots via `snapshot`/`restore`).
-- **Tests & Build:** `roc test core/main.roc` (71 inline `expect` tests in `core/App.roc`), `bash program/build.sh`, `bash web/build.sh`, and `bash stdio/build.sh` (from `pkgs/id/apps/case-slug-convert/`).
+- **Purity, Wants, Records & Snapshots:** `purity = "pure"`, `permissions = []` (`core/App.roc:88` returns `wants = |_model| "{}"`, `records = |model| Panel.records(panel(model))`, and `ws1` workspace snapshots via `snapshot`/`restore`).
+- **Tests & Build Outputs:** `program/build.sh` emits `program/case-slug-convert.wasm`, `web/build.sh` emits `web/case-slug-convert-web.wasm`, and `stdio/build.sh` emits `stdio/case-slug-convert-stdio`; `core/App.roc` carries 71 inline `expect` checks.
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/case-slug-convert/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/case-slug-convert/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/case-slug-convert/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/case-slug-convert/stdio/build.sh
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

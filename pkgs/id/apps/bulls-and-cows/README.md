@@ -8,7 +8,7 @@ Each guess is scored with **bulls** (right digit, right position, marked `X`) an
 
 | Tier      | Digits | Max Guesses     | Par             | Hints | Base Score (unique / repeats) |
 | --------- | ------ | --------------- | --------------- | ----- | ----------------------------- |
-| `classic` | 4      | 9 (+1 repeats) | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
+| `classic` | 4      | 9 (+1 repeats)  | 6 (+1 repeats)  | 2     | 1000 / 1200                   |
 | `hard`    | 5      | 11 (+1 repeats) | 8 (+1 repeats)  | 3     | 1500 / 1750                   |
 | `master`  | 6      | 13 (+1 repeats) | 10 (+1 repeats) | 4     | 2200 / 2500                   |
 
@@ -64,3 +64,27 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:72`) targeting the Wasm32
+  8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, bundle `web/bulls-and-cows-web.wasm`) targeting the Web Wasm
+  ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native
+  `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:744` returns `"{}"` (no live host
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (59 inline `expect` checks in `game/Game.roc`).

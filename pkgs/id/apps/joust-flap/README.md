@@ -21,3 +21,23 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "joust-flap"`, `name = "Joust Flap"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "platform"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/joust-flap"`, `wasm_bundle = "web/joust-flap-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`; verified against `game/Game.roc:481` (`wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 150)`).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/joust-flap/game/main.roc` (39 inline `expect` checks in `game/Game.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/joust-flap/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/joust-flap/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/joust-flap/stdio/build.sh`
+  - `node pkgs/id/apps/joust-flap/test-web.mjs`
+
+## Host ABI & Platform Contracts
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program`. `program/build.sh` delegates to `../../../scripts/build-midway.sh`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`. `web/build.sh` delegates to `../../../scripts/build-midway.sh` producing `web/joust-flap-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`. `stdio/build.sh` delegates to `../../../scripts/build-midway.sh`.

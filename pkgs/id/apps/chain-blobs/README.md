@@ -19,7 +19,7 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 `app.toml` declares app ID `chain-blobs` (`name = "Chain Blobs"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/chain-blobs` (`mode = "adapter"`, `wasm_bundle = "web/chain-blobs-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` document `{}` (`wants = |_m| "{}"`) and carries 52 inline `expect` checks.
+`game/Game.roc:1833` emits the empty `wants` document `{}` (`wants = |_m| "{}"`) and carries 52 inline `expect` checks.
 
 ## Mechanics
 
@@ -40,25 +40,25 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 ## Controls
 
-| Command                      | Effect                                                                 |
-| ---------------------------- | ---------------------------------------------------------------------- |
-| `left` / `l` / `a`           | Move falling pair left                                                 |
-| `right` / `r` / `d`          | Move falling pair right                                                |
-| `rot` / `cw` / `w`           | Rotate clockwise (with wall kick)                                      |
-| `ccw` / `q`                  | Rotate counter-clockwise (with wall kick)                              |
-| `down` / `s`                 | Soft drop 1 row (locks when blocked)                                   |
-| `drop` / `space`             | Hard drop and resolve cascades                                         |
+| Command                      | Effect                                                                                                                            |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `left` / `l` / `a`           | Move falling pair left                                                                                                            |
+| `right` / `r` / `d`          | Move falling pair right                                                                                                           |
+| `rot` / `cw` / `w`           | Rotate clockwise (with wall kick)                                                                                                 |
+| `ccw` / `q`                  | Rotate counter-clockwise (with wall kick)                                                                                         |
+| `down` / `s`                 | Soft drop 1 row (locks when blocked)                                                                                              |
+| `drop` / `space`             | Hard drop and resolve cascades                                                                                                    |
 | `tick`                       | Host gravity: pair falls 1 row (2 rows at stage 3+ or 20+ pieces), locks when blocked; spawn blockage (col 2 rows 0–1) is top-out |
-| `stage <1..5>`               | Switch to `stage` mode and load stage `1..5`                           |
-| `mode endless\|fever\|stage` | Switch game mode                                                       |
-| `hint`                       | Best drop by greedy simulation: -25 pts, max 3/board, debt at 0        |
-| `pause` / `p` / `resume`     | Toggle / clear pause (tick and moves frozen while paused)              |
-| `next`                       | After clear: next stage / fast endless; after top-out: retry           |
-| `seed <n>`                   | Re-seed deterministically (`n % 1000000`), keeping mode/stage          |
-| `reset`                      | Restart same seed/mode/stage, keeping the attempt record               |
-| `replay`                     | Toggle ASCII replay overlay summary (`id.replay-overlay/v1`)           |
-| `records`                    | Toggle raw JSON export (`program` and `stdio_program`)                 |
-| `help` / `?`                 | Toggle help screen                                                     |
+| `stage <1..5>`               | Switch to `stage` mode and load stage `1..5`                                                                                      |
+| `mode endless\|fever\|stage` | Switch game mode                                                                                                                  |
+| `hint`                       | Best drop by greedy simulation: -25 pts, max 3/board, debt at 0                                                                   |
+| `pause` / `p` / `resume`     | Toggle / clear pause (tick and moves frozen while paused)                                                                         |
+| `next`                       | After clear: next stage / fast endless; after top-out: retry                                                                      |
+| `seed <n>`                   | Re-seed deterministically (`n % 1000000`), keeping mode/stage                                                                     |
+| `reset`                      | Restart same seed/mode/stage, keeping the attempt record                                                                          |
+| `replay`                     | Toggle ASCII replay overlay summary (`id.replay-overlay/v1`)                                                                      |
+| `records`                    | Toggle raw JSON export (`program` and `stdio_program`)                                                                            |
+| `help` / `?`                 | Toggle help screen                                                                                                                |
 
 Input is canonicalised before dispatch and before tape recording: case-insensitive, bracketed button labels (`[rot]`, `[<]`, ...), one-letter aliases, and `hard drop` / `soft drop` all fold to the plain verb. Extra words, empty input, unknown commands, and mistimed commands (moves after a clear, `next` mid-run, moves while paused) get an explanatory notice and change nothing else.
 
@@ -81,11 +81,10 @@ Emits a single valid JSON object containing:
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/chain-blobs/game/main.roc
-roc check pkgs/id/apps/chain-blobs/program/main.roc
-roc check pkgs/id/apps/chain-blobs/web/main.roc
-roc check pkgs/id/apps/chain-blobs/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/chain-blobs/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/chain-blobs/stdio/main.roc
 bash pkgs/id/apps/chain-blobs/program/build.sh
 bash pkgs/id/apps/chain-blobs/web/build.sh
 bash pkgs/id/apps/chain-blobs/stdio/build.sh
@@ -103,3 +102,20 @@ and the paid `hint` is the in-game way to buy that information. Inline
 `expect` tests cover full Fever clears to completion on multiple seeds
 through the real input path, plus a top-out loss, `next` progression,
 and snapshot round-trips of the whole run.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

@@ -32,12 +32,12 @@ bash verify.sh
 Each of the 5 rounds asks for an exact row and stitch target within a move budget, with 3 lives. Moves are the counter's own verbs plus one new one: `row` (+1 row), `repeat` (one repeat per move, +the round's repeat size in rows; `repeat <count>` is refused in a quest so repeats cannot be bundled into one move), `stitch` (+1 stitch) and `increase` (+5 stitches). Overshooting either target frogs the move and costs a life; running out of moves or lives loses the round, and `quit` gives the round up. A DANGER line warns at 1 life, at 2 moves left, or when no spare moves remain (including an unwinnable position).
 
 | Round | Target rows | Target stitches | Repeat size | Move budget |
-| --- | --- | --- | --- | --- |
-| 1 | 8 | 10 | 4 | 6 |
-| 2 | 14 | 17 | 6 | 11 |
-| 3 | 21 | 23 | 7 | 12 |
-| 4 | 30 | 28 | 10 | 13 |
-| 5 | 44 | 37 | 11 | 15 |
+| ----- | ----------- | --------------- | ----------- | ----------- |
+| 1     | 8           | 10              | 4           | 6           |
+| 2     | 14          | 17              | 6           | 11          |
+| 3     | 21          | 23              | 7           | 12          |
+| 4     | 30          | 28              | 10          | 13          |
+| 5     | 44          | 37              | 11          | 15          |
 
 Scoring: live score is banked score + 10 per quest row + 5 per quest stitch, minus hint penalties (floored at 0). `hint` costs 25 points (max 3 per round; the fourth is refused uncharged) and reports the rows/stitches remaining with a suggested move. Clearing a round banks progress points + 25 per unused move + 50 per remaining life (minus penalties) and shows a QUEST COMPLETE banner with a grade (S: no lives lost and at least 2 moves spare; A: either; B: 2 lives left; C: otherwise); losing shows QUEST FAILED and keeps the previously banked score. `next` after a win or a loss starts the next, harder round with the banked score kept; after round 5 it wraps to cycle 2, where round targets grow by 4 rows and 3 stitches per cycle and the budget grows by 2, floored at the exact-play minimum plus 2 spare moves so later cycles stay winnable. `next` mid-round, and `hint`/`next` with no challenge running, are rejected; counter moves are blocked once a round is won or lost until `next` or `challenge`.
 

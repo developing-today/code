@@ -8,7 +8,7 @@ Word frequency lowercases ASCII letters (`A`–`Z`) and strips edge ASCII punctu
 
 Use `example` to try it, `help` to show usage, and `reset` to start over. Each host uses the same pure Roc program and requests no permissions (`wants` returns `"{}"`). A host can save the snapshot string, which is `""` when empty or `"count "` followed by the single-space-joined tokens (`restore` replays strings starting with `"count "` and resets otherwise). Once a challenge has started, the snapshot instead encodes the full challenge state (set, round, score, banked score, tries, streak, hint/active/ok flags, guess, restart attempt, seed, any counted words, and the message) as a `challenge2|...` string that `restore` parses back exactly. Legacy `""`, `"count ..."`, and first-pass `"challenge|..."` snapshots restore unchanged (guess/attempt/seed default to 0). Restore validates the state against what play can reach — a finished set must be at round 5, score/banked must lie within the hint-only floor and perfect-play ceiling for the sets/rounds completed, tries/streak must fit the round — so a forged snapshot cannot bank points never earned; anything outside those bounds resets.
 
-In `app.toml`, `text-counter` (`name = "Text Counter"`, `0.1.0`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`) is declared as a pure `roc-world` program (`source = "program/"`) with a web adapter (`[interfaces.web] mode = "adapter"`, `route = "/text-counter"`, `wasm_bundle = "web/text-counter-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`. `core/App.roc` carries 25 inline `expect` checks (`wants = |_model| "{}"` at `core/App.roc:34`).
+In `app.toml`, `text-counter` (`name = "Text Counter"`, `0.1.0`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`) is declared as a pure `roc-world` program (`source = "program/"`) with a web adapter (`[interfaces.web] mode = "adapter"`, `route = "/text-counter"`, `wasm_bundle = "web/text-counter-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and 8 supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`. `core/App.roc` carries 25 inline `expect` checks (`wants = |_model| "{}"` at `core/App.roc:33-34`; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory (producing `program/text-counter.wasm`, `web/text-counter-web.wasm`, and `stdio/text-counter-stdio`).
 
@@ -40,3 +40,25 @@ Anti-oracle / anti-farming rules: the lab `count` and `example` are paused durin
 - `pin a`, `pin b`, `compare` — pin calculations to A/B slots and compare them side by side.
 - `undo`, `redo` — step backward and forward through committed calculations.
 - `export csv`, `export md`, `export json`, `export graph` — export workspace state.
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "text-counter"`, `name = "Text Counter"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/text-counter"`, `wasm_bundle = "web/text-counter-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `core/App.roc:33-34` (`wants : Model -> Str` / `wants = |_model| "{}"`; see [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/text-counter/core/main.roc` (25 inline `expect` checks in `core/App.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/text-counter/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/text-counter/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/text-counter/stdio/build.sh`
+
+## Host ABI & Platform Contracts
+
+See [ABI.md](../../examples/roc-world/ABI.md) and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) for the shared host ABI and capability-request contracts. All three standalone `build.sh` scripts reject arguments with exit `2`.
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program` (`Panel.keep_status` over `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). Built by standalone `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`) to `program/text-counter.wasm`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`. Built by standalone `web/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` & `validate`, and `wasm_size_budget`) to `web/text-counter-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:21-30`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/text-counter-stdio`.
+- **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.

@@ -18,6 +18,22 @@
 # VERSION is a plain var stamped by the deploy workflow with the
 # full commit SHA on every versions upload (design §4); /health
 # reports it and the deploy's health gate requires the match.
+#
+# Optional MCPX client management (/settings/mcpx-clients,
+# /api/mcpx/clients*, /api/mcpx/bootstrap/mint) fails closed with 404
+# unless all of these non-secret vars are explicitly set:
+#   PM_MCPX_MANAGEMENT    = "enabled"
+#   PM_MCPX_OWNER_ACCOUNT = <owner account id>
+#   PM_MCPX_OWNER_BINDING = <owner binding id>
+#   PM_MCPX_OWNER_SUB     = <owner Google OAuth subject>
+#
+# Optional Cloudflare Access JWT fallback (eliminates double-auth behind
+# pm.security.cab while keeping PR #34335 /login?next=... redirect fallback).
+# Fails closed unless all three vars AND the PM_MCPX_OWNER_* vars above are set.
+# Do NOT reuse pkgs/mcpx's ACCESS_AUD here; use the Access app AUD for pm.security.cab:
+#   ACCESS_TEAM_DOMAIN    = <team>.cloudflareaccess.com
+#   ACCESS_AUD            = <pm.security.cab Cloudflare Access application AUD>
+#   ACCESS_OWNER_EMAILS   = <comma-separated lowercase owner email allowlist>
 name = "pm-service"
 main = "src/worker.ts"
 compatibility_date = "2025-09-15"
@@ -46,6 +62,11 @@ binding = "PM_TENANT_US_D1"
 database_name = "pm-service"
 database_id = "62ba1f0d-1a49-4542-81f0-273685f986fd"
 
+[[services]]
+binding = "MCPX"
+service = "mcpx"
+entrypoint = "McpxBootstrapEntrypoint"
+
 [vars]
 # The PM schema is per-tenant. Never authorize a second tenant merely
 # because it uses the same jurisdiction as a configured Worker binding.
@@ -58,3 +79,9 @@ PM_OAUTH_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 PM_OAUTH_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 PM_OAUTH_CLIENT_ID = "709345419199-91gorg3mupd3m093vc1v7kiu7fv6546m.apps.googleusercontent.com"
 PM_OAUTH_REDIRECT_URI = "https://pm.security.cab/oauth/callback"
+# Public Cloudflare Access application metadata for pm.security.cab
+# (confirmed from live /settings/mcpx-clients Access redirect meta JWT).
+# ACCESS_OWNER_EMAILS is supplied at deploy time from Access policies /
+# secrets.PMCF_OWNER_EMAIL by pm-service-deploy.yml.
+ACCESS_TEAM_DOMAIN = "snowy-sun-58a9.cloudflareaccess.com"
+ACCESS_AUD = "396c746da3498efb318f2c54f633ab275a9f0e313416fc95cc55c1f420bbda55"

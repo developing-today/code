@@ -16,11 +16,11 @@ The score is 10 per kill, plus 20 per life left and the gold left over on a win,
 
 ## Manifest, capabilities, and protocol
 
-Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`) and implemented in `game/Game.roc` (`31` inline `expect` tests):
+Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `version = "0.1.0"`, `primary_genre = "strategy"`, `genres = ["strategy", "tactics"]`) and implemented in `game/Game.roc` (`31` inline `expect` tests):
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/tower-defense-grid"` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
 - **Platforms:** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
-- **Purity & capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`. `wants` subscribes to `time.tick:500` via `RocCap.beat_subscription` only while a wave is running, `phase == "in_progress"`, and unpaused, clearing when paused, between waves, and once the run ends.
+- **Purity & capabilities:** `purity = "impure"`, `permissions = ["time.tick"]`. `game/Game.roc:647` (`wants`) subscribes to `time.tick:500` via `RocCap.beat_subscription` only while a wave is running, `phase == "in_progress"`, and unpaused, clearing when paused, between waves, and once the run ends (`program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`).
 - **Additional commands:** `p` toggles pause, `pause`/`resume` set it; `help`/`?` toggles controls help; `reset`/`restart`/`retry` retries the current seed, difficulty, and campaign (+5 debt mid-run); `quit`/`forfeit`/`q` forfeits the run at grade F; `next`/`rematch` after the run ends deals a new field, harder after a win and easier after a loss; `level`/`v` cycles difficulty before play; in `stdio` mode (`stdio/main.roc`), entering `records` switches the view to the JSON records snapshot until the next input.
 - **Records & snapshots:** `records` emits `seat`, `humans`, `difficulty`, `cpu`, `score`, `p1`, `wave`, `lives`, `kills`, `gold`, `towers`, `beats`, `campaign`, `hints`, `debt`, and `app_result` (`app_id: "tower-defense-grid"`, `result_kind: "completion"`). Snapshots use the `TD1<seed+10><code><path>` replay format (or `TD2` when paused, up to 900 inputs, `.` per beat, `h` per paid hint, `q` for a forfeit) and fall back to `init(0)` if tampered. The code digit is `difficulty + 3 * campaign`: legacy saves carry codes 1-3 (campaign 0) and restore byte-identically, while codes 4-9 are the additive rematch campaigns. Debt rides in an additive `~<debt>.<penalty>` suffix present only when nonzero, so fresh snapshots are byte-identical to the legacy form; restore clamps debt to 90 and penalty to 20, never lets the suffix drop debt below what the tape's own hints accrued, and only ever docks gold.
 
@@ -32,3 +32,12 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contract
+
+`tower-defense-grid` targets the 3 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `[interfaces.web]` `mode = "adapter"` on route `/tower-defense-grid` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
+
+- **`roc-world` Plaza guest (`program/main.roc` -> `Game.program`):** binds `../../../examples/roc-world/platform.roc` to export linear `memory` and the 16 `plaza_*` Wasm32 symbols (Plaza guest ABI v1, wired to the 8-callback Roc `Program` record) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** binds `../../../examples/roc-web-wasm/platform.roc` to export an import-free Wasm32 linear-memory module with the 14 `web_*` symbols (12 required + 2 optional diagnostics) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`game/Game.roc:647`):** calls `RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)` to subscribe to `time.tick:500` only during active unpaused waves (see [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)), matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.

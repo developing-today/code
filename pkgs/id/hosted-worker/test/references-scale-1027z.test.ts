@@ -57,10 +57,20 @@ test("enforces partition isolation and restricted-class requirements across 120 
   for (let i = 1; i <= 120; i += 1) {
     const contentId = parseContentId(cid(i));
     const refClass = i % 2 === 0 ? "restricted" : "standard";
+    const createdBy = i % 3 === 0 ? WRITER_B : WRITER_A;
+    if (refClass === "restricted") {
+      assert.throws(
+        () => storeUs.createReference({ contentId, refClass, createdBy, now: T0 }),
+        (err: unknown) =>
+          err instanceof FailClosed && err.status === 403 && err.code === "restricted_class_not_authorized",
+      );
+      assert.equal(checkAccess({ contentId, partition: restrictedUs, authorizedDbs: [storeUs] }).allowed, false);
+    }
     const { row, created } = storeUs.createReference({
       contentId,
       refClass,
-      createdBy: i % 3 === 0 ? WRITER_B : WRITER_A,
+      createdBy,
+      canMintRestricted: refClass === "restricted",
       now: T0,
     });
     assert.equal(created, true);

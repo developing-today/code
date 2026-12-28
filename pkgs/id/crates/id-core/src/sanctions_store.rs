@@ -802,7 +802,7 @@ mod serde_deny_unknown_fields_tests {
             .as_object_mut()
             .unwrap()
             .insert("extra_lists".to_owned(), serde_json::json!({}));
-        let store_err = serde_json::from_value::<ListVersionStore>(store_val).unwrap_err();
-        assert!(store_err.to_string().contains("unknown field"));
+        let store_value_err = serde_json::from_value::<ListVersionStore>(store_val).unwrap_err();
+        assert!(store_value_err.to_string().contains("unknown field"));
     }
 }

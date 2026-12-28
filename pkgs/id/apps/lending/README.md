@@ -89,13 +89,13 @@ and physical-hardware checks remain separate work under
 
 ## Hosts and checks
 
-Run from this directory inside the pinned ID Nix development environment:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/lending/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/lending/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lending/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lending/stdio/build.sh
 ```
 
 The shared Roc core is used by all three entry points. The web and terminal
@@ -110,4 +110,10 @@ Declared in `app.toml`:
 - **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/lending"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lending-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 13 inline `expect` tests)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:826` returns `wants = |_model| "{}"` and `core/App.roc` includes 13 inline `expect` tests)
+
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** [`core/App.roc`](core/App.roc) exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:826`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` ([`roc-world`](../../examples/roc-world/ABI.md)) and `web/main.roc` ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/lending-web.wasm`) bind `App.program`; `stdio/main.roc` ([`roc-stdio`](../../examples/roc-stdio/README.md)) binds `App.stdio_program`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/lending"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

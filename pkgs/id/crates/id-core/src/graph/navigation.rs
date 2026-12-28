@@ -1380,6 +1380,7 @@ mod tests {
     }
 
     /// Walk every page of an operation and return all items in order.
+    #[allow(clippy::type_complexity)] // one-off operation fn-pointer in a test helper - see #30153
     fn walk(
         op: fn(&NavGraph, &Request, CanSee<'_>, &Bounds) -> Result<Page<Step>, NavError>,
         graph: &NavGraph,

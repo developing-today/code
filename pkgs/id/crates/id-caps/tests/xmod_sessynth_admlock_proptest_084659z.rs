@@ -12,11 +12,11 @@ use id_caps::admission_lock::{
     evaluate, parse_lock_doc, scope_by_name, validate_lock,
 };
 use id_caps::cap_expr::{CapOfferSet, ParamVal};
+use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::session_synth::{
     StorageAccessMode, StorageScopeKind, StorageScopePolicy, cli_terminal_platform_declaration,
     intersect_offer_sets, narrow_client_offers,
 };
-use id_caps::session_synth::platforms::{BuiltinSurface, default_surface_identity};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 

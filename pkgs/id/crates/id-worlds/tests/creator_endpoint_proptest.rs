@@ -2,9 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use id_worlds::creator_dashboard::{
-    AuthorDashboard, DashboardTotals, QueueCounts, WorldDashboard,
-};
+use id_worlds::creator_dashboard::{AuthorDashboard, DashboardTotals, QueueCounts, WorldDashboard};
 use id_worlds::creator_endpoint::{
     CallerAuth, ENDPOINT_SCHEMA_VERSION, EndpointError, EndpointRole, EndpointView,
     OPT_OUT_SCHEMA_VERSION, OptOutList, serve, serve_world, served_world_ids,

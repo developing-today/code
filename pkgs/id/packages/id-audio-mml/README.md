@@ -135,7 +135,9 @@ The timing and rounding convention is the same as `TempoMap.at`.
 the half-open tick range, keeping absolute tick positions. It retains
 explicit equal-tempo boundaries, rejects malformed maps even for an
 empty range, and does not play or rewrite the score.
+
 ### Helper queries and constants
+
 - `Track`: `duration_ticks(length)` returns exact tick duration for a supported
   length; `empty` is the zero-event, zero-tick timeline; `is_empty`,
   `event_count`, `active_ticks`, and `silence_ticks` inspect a lowered
@@ -159,7 +161,9 @@ empty range, and does not play or rewrite the score.
   `0..=128` (returning `0` on invalid input); `transpose_headroom(phrase)`
   returns `Try({ up : U64, down : U64 }, Failure)` before hitting MIDI `0..=127`
   (`{ up: 127, down: 127 }` for a valid silent phrase).
+
 ## Additional exported helpers, constants, and nominal types
+
 - **`Source`**: constants `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`;
   helpers `remaining_bytes(text)`, `is_valid_bpm(bpm)`, `is_valid_source(text)`,
   and `tempo_count(score)`. Exported nominal types: `Failure`
@@ -220,3 +224,13 @@ boundaries are rounded before subtraction.
 - **`Midi`** (type: `Failure`): `encode`, `encode_with_tempos`, `ticks_per_quarter`, `header_size`, `max_ticks`, `max_events`, `is_valid_bpm`, `is_valid_smf`, `encoded_size`, `microseconds_per_quarter`, `vlq_len`, `track_data_size`.
 - **`TempoMap`** (types: `Change`, `Failure`, `Span`): `at`, `span`, `bpm_at`, `tick_at` (`Outside`), `spans`, `is_valid`, `change_count`, `constant`.
 - **`Arrangement`** (types: `Failure`, `Direction`, `TransposeFailure`, `ClipFailure`, `StretchFailure`, `Score`, `TempoFailure`, `ClipScoreFailure`, `StretchScoreFailure`, `PitchBounds`): `repeat`, `repeat_with_tempos`, `max_repeats`, `transpose`, `transpose_headroom`, `stretch`, `stretch_with_tempos`, `max_stretch`, `concat`, `concat_with_tempos`, `clip`, `clip_with_tempos`, `retrograde`, `retrograde_with_tempos`, `is_silent`, `note_count`, `sounding_ticks`, `pitch_bounds`.
+
+## Testing
+
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-audio-mml/tests/package.roc
+```
+
+The test manifest runs `Consumer`, `ArrangementConsumer` and `TempoMap0110z`.

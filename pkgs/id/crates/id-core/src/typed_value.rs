@@ -215,9 +215,9 @@ impl TypedValue {
     /// A tuple value: [`TYPE_TUPLE`] carrying `count u64` followed by
     /// the wire encoding of each element (tag, body, length, bytes),
     /// inheriting this value's profile.
-    pub fn tuple(elements: Vec<Self>) -> Self {
+    pub fn tuple(elements: &[Self]) -> Self {
         let mut payload = (elements.len() as u64).to_be_bytes().to_vec();
-        for element in &elements {
+        for element in elements {
             element.encode_element(&mut payload);
         }
         Self {
@@ -756,7 +756,7 @@ mod tests {
         assert!(int.is_integer());
         assert_eq!(int.payload_len(), 8);
 
-        let tuple = TypedValue::tuple(vec![null, int]);
+        let tuple = TypedValue::tuple(&[null, int]);
         assert!(tuple.is_tuple());
         assert!(tuple.is_builtin());
 

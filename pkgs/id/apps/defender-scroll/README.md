@@ -41,6 +41,7 @@ bash apps/defender-scroll/web/build.sh
 node apps/defender-scroll/test-web.mjs
 bash apps/defender-scroll/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
@@ -48,9 +49,10 @@ This app targets the `id` host ABI contracts and exposes three thin platform wra
 - **Platform ABI Specs**:
   - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
   - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/defender-scroll-web.wasm` and served via web adapter route `/defender-scroll`.
+  - [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — host capability subscription envelope protocol governing `wants`.
   - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Inspect.stdio_full(Game.program, "defender-scroll")`.
 - **Manifest & Surface Contract (`app.toml`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
   - `default_surface = "text"`, `line_mode = false`
   - `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:865-870` returns `{"v":1,"subscribe":["time.tick:80"],"requests":[]}` while `m.phase == "in_progress"` and not paused, and `"{}"` when paused or finished, matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.
+- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:864-870` returns `{"v":1,"subscribe":["time.tick:80"],"requests":[]}` while `m.phase == "in_progress"` and not paused, and `"{}"` when paused or finished, matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.

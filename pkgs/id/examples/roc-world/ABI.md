@@ -2,8 +2,11 @@
 
 This document specifies the byte-level boundary between an `id` world host and
 a Roc world compiled for Wasm32. Version 1 is the interface implemented by
-[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc), and
-the import-free guest runner in [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc) (its
+capability-free `wasm32`-only sibling [`platform-pure.roc`](platform-pure.roc),
+and the `#5957` negative-test fixture [`platform-no-caps.roc`](platform-no-caps.roc)
+which implements the v1 ABI without `RocCap`, `Term`, `Ui`, or `Line`),
+and the import-free guest runner in [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 The Roc platform's module-level functions are described in the
 [world-platform README](README.md).
 
@@ -197,7 +200,10 @@ Core runtime providers in the v1 capability protocol include (see [`../../crates
 
 The `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`,
 and `Line` names are the nine platform modules exposed to Roc source by
-`platform.roc`, not runtime request providers. The full `id-caps` production
+`platform.roc`, not runtime request providers (the capability-free `wasm32`-only
+sibling [`platform-pure.roc`](platform-pure.roc) exposes the eight non-capability
+modules and exports 15 `plaza_*` symbols, omitting `RocCap`, `wants`, `roc_wants`,
+and the optional `plaza_wants` export). The full `id-caps` production
 catalog (`PRODUCTION_CATALOG_ENTRIES`, 90 entries) registers 77 runtime
 providers and 13 `PlatformModule`s (also including `AudioOut`, `LayoutPure`,
 `Qr`, and `Pdf`), plus 2 client-side entries in `CLIENT_CATALOG_ENTRIES`
@@ -211,7 +217,10 @@ outstanding requests after replay.
 ## Source references
 
 - Export implementation and memory/output ownership: [`host/src/host.zig`](host/src/host.zig).
-- Wasm export list and Roc-to-host declarations: [`platform.roc`](platform.roc).
+- Wasm export list and Roc-to-host declarations: [`platform.roc`](platform.roc)
+  (full 16-symbol capability-enabled platform) and
+  [`platform-pure.roc`](platform-pure.roc) (15-symbol capability-free `wasm32`
+  sibling without `RocCap`/`plaza_wants`).
 - Required/optional export checks, memory marshalling, and result handling:
   [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - Full capability protocol specification:

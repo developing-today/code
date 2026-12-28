@@ -301,7 +301,7 @@ impl Scheduler {
             .collect()
     }
 
-    fn endgame_assignments(&mut self) -> Vec<Assignment> {
+    fn endgame_assignments(&self) -> Vec<Assignment> {
         let mut by_holder: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
         for g in 0..self.groups {
             if let GroupState::InFlight(cur) = self.state[group_index(g)] {
@@ -324,8 +324,8 @@ impl Scheduler {
     }
 
     /// Feed one fetch outcome back into the scheduler.
-    pub fn apply(&mut self, ev: SchedEvent) {
-        match ev {
+    pub fn apply(&mut self, ev: &SchedEvent) {
+        match *ev {
             SchedEvent::Verified { holder, range } => {
                 for g in self.groups_in(range) {
                     if self.state[group_index(g)] != GroupState::Done {
@@ -506,7 +506,7 @@ mod tests {
         let a = s.assignments();
         let first = a[0].clone();
         let r = first.ranges[0];
-        s.apply(SchedEvent::BadGroup {
+        s.apply(&SchedEvent::BadGroup {
             holder: first.holder,
             range: r,
         });
@@ -517,7 +517,7 @@ mod tests {
             a2.iter().any(|x| x.ranges.contains(&r)),
             "bad range must be requeued"
         );
-        s.apply(SchedEvent::BadGroup {
+        s.apply(&SchedEvent::BadGroup {
             holder: first.holder,
             range: r,
         });
@@ -535,7 +535,7 @@ mod tests {
             vec![ranges("a", vec![(0, blob(2))]), complete("b")],
         );
         let r = ByteRange::new(0, blob(1));
-        s.apply(SchedEvent::Missing {
+        s.apply(&SchedEvent::Missing {
             holder: 0,
             range: r,
         });
@@ -569,7 +569,7 @@ mod tests {
         // Completing via either copy finishes the fetch.
         for x in &e {
             for r in &x.ranges {
-                s.apply(SchedEvent::Verified {
+                s.apply(&SchedEvent::Verified {
                     holder: x.holder,
                     range: *r,
                 });
@@ -585,11 +585,11 @@ mod tests {
         // other group verifies, the gap is uncovered, not another request.
         let mut s = Scheduler::new(blob(2), vec![("u".into(), HeldRanges::Unknown)]);
         assert_eq!(s.assignments()[0].ranges, vec![ByteRange::new(0, blob(2))]);
-        s.apply(SchedEvent::Missing {
+        s.apply(&SchedEvent::Missing {
             holder: 0,
             range: ByteRange::new(0, blob(1)),
         });
-        s.apply(SchedEvent::Verified {
+        s.apply(&SchedEvent::Verified {
             holder: 0,
             range: ByteRange::new(blob(1), blob(2)),
         });
@@ -615,7 +615,7 @@ mod tests {
         assert!(first.iter().any(|a| a.holder == 2));
         for a in first {
             for range in a.ranges {
-                s.apply(if a.holder == 0 {
+                s.apply(&if a.holder == 0 {
                     SchedEvent::Missing { holder: 0, range }
                 } else {
                     SchedEvent::Verified {
@@ -634,7 +634,7 @@ mod tests {
         );
         for a in retry {
             for range in a.ranges {
-                s.apply(SchedEvent::Verified {
+                s.apply(&SchedEvent::Verified {
                     holder: a.holder,
                     range,
                 });
@@ -655,11 +655,11 @@ mod tests {
                 ranges("known", vec![(blob(3), blob(5))]),
             ],
         );
-        s.apply(SchedEvent::Verified {
+        s.apply(&SchedEvent::Verified {
             holder: 0,
             range: ByteRange::new(0, blob(2)),
         });
-        s.apply(SchedEvent::Missing {
+        s.apply(&SchedEvent::Missing {
             holder: 0,
             range: ByteRange::new(blob(2), blob(3)),
         });
@@ -692,7 +692,7 @@ mod tests {
                     ranges: vec![range]
                 }]
             );
-            s.apply(SchedEvent::Missing { holder, range });
+            s.apply(&SchedEvent::Missing { holder, range });
         }
         assert_eq!(s.assignments(), [] as [crate::swarm::Assignment; 0]);
         assert_eq!(s.uncovered(), Some(range));
@@ -714,7 +714,7 @@ mod tests {
             for (offset, len) in reports {
                 let start = offset % size;
                 let end = (start + len).min(size);
-                s.apply(SchedEvent::Missing { holder: 0, range: ByteRange::new(start, end) });
+                s.apply(&SchedEvent::Missing { holder: 0, range: ByteRange::new(start, end) });
                 for (g, missing) in absent.iter_mut().enumerate() {
                     if (g as u64) <= (end - 1) / CHUNK_GROUP_BYTES
                         && (g as u64) >= start / CHUNK_GROUP_BYTES {
@@ -740,7 +740,7 @@ mod tests {
                 // negative knowledge, so the next report checks the union.
                 for a in assignments {
                     for range in a.ranges {
-                        s.apply(SchedEvent::BadGroup { holder: a.holder, range });
+                        s.apply(&SchedEvent::BadGroup { holder: a.holder, range });
                     }
                 }
             }

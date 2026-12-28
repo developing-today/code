@@ -34,14 +34,14 @@ the same mines.
 Rows are numbered from 1 at the top, and cells from 1 at the left of each
 row.
 
-| Surface     | Action                                                                                                                                    |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Surface     | Action                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | stdio, text | `reveal <row> <place>`, `flag <row> <place>` (toggles), `chord <row> <place>`; aliases `r`/`dig`/`open`, `f`/`mark`, `c`; case-insensitive |
-| stdio, text | `Buttons: [Hint] [Next] [Reset] [Help]` - every label works exactly as typed in the text box / terminal, in any case                     |
-| stdio, text | `hint` reveals one safe cell (frontier first), at most 3 per board at -100 pts each; `help` lists the commands                           |
+| stdio, text | `Buttons: [Hint] [Next] [Reset] [Help]` - every label works exactly as typed in the text box / terminal, in any case                       |
+| stdio, text | `hint` reveals one safe cell (frontier first), at most 3 per board at -100 pts each; `help` lists the commands                             |
 | stdio, text | `next` after a win grows the radius, then adds 2 mines per win past radius 5 (cap 28 mines); after a loss it rematches the same danger     |
 | stdio, text | `reset` keeps the radius and mine count but deals a fresh seed (no memorised-layout replay); `new <seed> [3\|4\|5]` starts a clean setup   |
-| web, world  | Primary click reveals a hidden cell or chords a number; secondary click toggles a flag. Pointer `y` is the row and `x` the place, from 0. |
+| web, world  | Primary click reveals a hidden cell or chords a number; secondary click toggles a flag. Pointer `y` is the row and `x` the place, from 0.  |
 
 Chording a revealed number whose adjacent flags equal it reveals its other
 hidden neighbours. The view shows `#` for hidden cells, `F` for flags, a
@@ -74,3 +74,17 @@ node pkgs/id/apps/hex-minesweeper/test-web.mjs
 Build outputs: `program/hex-minesweeper.wasm`, `web/hex-minesweeper-web.wasm`, and `stdio/hex-minesweeper-stdio`. All game rules live in `game/Game.roc`; the three entrypoints only expose it.
 
 Arcade flow (lanes RR + WX): live score (10 per safe cell + clear bonus - hint costs), `GOAL`/`DANGER` lines, mines-left/safe-left/hints counts with an over-flagged warning, a verbatim `Buttons: [Hint] [Next] [Reset] [Help]` row whose labels work as typed (case-insensitive, with `r`/`f`/`c` aliases for the cell commands), rejection notices for every illegal input, capped/costly hints recorded as `"hint"` in the history, `next` escalating radius then mine count after a win and rematching after a loss, and `reset` preserving radius/mines on a fresh seed.
+
+## Host ABI & Platform Contracts
+
+`hex-minesweeper` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/hex-minesweeper"`, `wasm_bundle = "web/hex-minesweeper-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and multi-protocol text adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/hex-minesweeper`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program`.
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
+- **Runtime `wants` (`game/Game.roc:562-563`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
+- **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

@@ -46,24 +46,24 @@ Alongside catalog navigation, `core/App.roc` (36 inline `expect` tests) supports
 | `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
 | `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
 
-`wants` returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
+`wants` (`core/App.roc:128`, `wants = |_m| "{}"`) returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
 
 ### Challenge: Launch Sequence
 
 An additive arcade mode over the catalog's own domain: identify the hidden
 listing each round. It needs no loaded catalog — it plays over a built-in
-deck of twelve listings, rotated deterministically from the seed (round *r*
+deck of twelve listings, rotated deterministically from the seed (round _r_
 targets deck index `(seed % 12 + (r - 1) * 5) % 12`, so rounds never repeat).
 Keyboard/text commands always work; the declared buttons send the same words.
 
-| Command             | Effect                                                                 |
-| ------------------- | ---------------------------------------------------------------------- |
-| `challenge [seed]`  | Start (alias `play`); default seed 7. While a game is running it refuses to reset it — use `restart`. Replaying a seed already seen carries 150 pt debt; a new seed is clean. |
-| `answer <...>`      | Guess the listing (alias `guess`), case-insensitively. Round 1 accepts the exact ID only (title is the clue), round 2 title/slug only (ID is the clue), rounds 3–5 any form, final round exact ID only. Right listing, wrong form: `NOTICE:`, no life lost. |
-| `hint`              | Escalating hint, costing points: category (−15), title pattern (−30), exact ID (−50). Three per round, six per game; cost the score cannot cover becomes debt eaten by the next award, so hints are never free. |
-| `next`              | Advance after solving a round. Outside a challenge, `next` still moves the catalog cursor. |
-| `restart`           | Restart preserving the seed setup (default seed when never played), with the 150 pt replay debt. |
-| `quit`              | Leave the challenge; the catalog and selection are untouched.          |
+| Command            | Effect                                                                                                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `challenge [seed]` | Start (alias `play`); default seed 7. While a game is running it refuses to reset it — use `restart`. Replaying a seed already seen carries 150 pt debt; a new seed is clean.                                                                               |
+| `answer <...>`     | Guess the listing (alias `guess`), case-insensitively. Round 1 accepts the exact ID only (title is the clue), round 2 title/slug only (ID is the clue), rounds 3–5 any form, final round exact ID only. Right listing, wrong form: `NOTICE:`, no life lost. |
+| `hint`             | Escalating hint, costing points: category (−15), title pattern (−30), exact ID (−50). Three per round, six per game; cost the score cannot cover becomes debt eaten by the next award, so hints are never free.                                             |
+| `next`             | Advance after solving a round. Outside a challenge, `next` still moves the catalog cursor.                                                                                                                                                                  |
+| `restart`          | Restart preserving the seed setup (default seed when never played), with the 150 pt replay debt.                                                                                                                                                            |
+| `quit`             | Leave the challenge; the catalog and selection are untouched.                                                                                                                                                                                               |
 
 Six escalating rounds: title→ID, ID→title, title pattern + category,
 pattern only, category only, then category with the exact ID required.
@@ -93,13 +93,13 @@ before, and a restored app starts with no challenge running.
 Run on Fleet in the ID build environment from this directory.
 
 ```sh
-roc test core/main.roc
-roc test html/main.roc
-bash web/build.sh
-node web/test.mjs
-bash program/build.sh
-bash stdio/build.sh
-printf 'add\tpersonal-1\tSketch\nadd\tgroup-7\tSketch\nnext\nlaunch\n' | stdio/launchpad-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/launchpad/core/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/launchpad/html/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/web/build.sh
+node pkgs/id/apps/launchpad/web/test.mjs
+nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/stdio/build.sh
+printf 'add\tpersonal-1\tSketch\nadd\tgroup-7\tSketch\nnext\nlaunch\n' | pkgs/id/apps/launchpad/stdio/launchpad-stdio
 ```
 
 The final line should request `group-7`. The WebAssembly test also checks
@@ -134,8 +134,25 @@ JS
 | `app.id` / `app.name` / `app.version`        | `launchpad` / `ID Launchpad` / `0.1.0`                                                                    |
 | `app.primary_genre` / `app.genres`           | `productivity` / `["productivity", "dev-tool"]`                                                           |
 | `program.kind` / `program.source`            | `roc-world` / `program/`                                                                                  |
-| `interfaces.web.mode` / `route`              | `adapter` / `/try/store`                                                                                  |
+| `interfaces.web.mode` / `route`              | `adapter` / `/try/store` (intentional ID Explorer catalog route, rather than `/launchpad`)                |
 | `platforms.supported`                        | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` |
 | `platforms.default_surface` / `line_mode`    | `semantic` / `true`                                                                                       |
 | `platforms.wasm_bundle`                      | `web/launchpad-web.wasm`                                                                                  |
 | `platforms.purity` / `platforms.permissions` | `pure` / `[]`                                                                                             |
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

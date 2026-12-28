@@ -44,6 +44,7 @@ panel = |model| { app_id, title, lines: display_lines(model), message: model.mes
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_actions(panel(model), "Try an example", [
+    { id: "practice", action: "practice", label: "Practice" },
     { id: "play", action: "play", label: "Play" },
     { id: "answer", action: "answer", label: "Answer" },
     { id: "plus", action: "+", label: "+" },
@@ -96,7 +97,7 @@ title = "Shift Hours"
 app_id = "shift-hours"
 help = "Enter start, end, unpaid minutes and shifts. Try shift 22:30 06:15 30 4"
 workspace_help = "Workspace: preset save|load|del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
-game_help = "Challenge: play the 8-job arcade campaign (answer <n> or a bare number, + / - sets your pick then answer commits it, hint, undo, next, quit)."
+game_help = "Practice: practice 1-14 [number or hint]. Challenge: play the 8-job arcade campaign (answer <n> or a bare number, + / - sets your pick then answer commits it, hint, undo, next, quit)."
 
 init : U64 -> Model
 init = |_seed| {
@@ -195,6 +196,7 @@ handle_undo_route = |model, words| {
 
 dispatch_calc : Model, List(Str) -> Model
 dispatch_calc = |model, words| match Commands.arg(words, 0) {
+    "practice" => practice_job(model, words)
     "preset" => handle_preset(model, words)
     "presets" => handle_presets(model, words)
     "history" => handle_history(model, words)
@@ -927,3 +929,60 @@ expect {
         and q1.game_status == 0 and snapshot(q1) == "shift 22:30 06:15 30 4"
         and w1.ok and snapshot(w1) == "shift 09:00 17:00 30 5"
 }
+
+## Extra paid-minute drills. Keep the active campaign's calculator lock.
+practice_job : Model, List(Str) -> Model
+practice_job = |model, words| {
+    q = if List.len(words) == 1 { 1 } else { Portions.amount(Commands.arg(words, 1), 0) }
+    if q < 1 or q > 14 or List.len(words) > 3 {
+        { ..model, ok: Bool.False, message: "Use practice 1-14 [number or hint]" }
+    } else {
+        job = match q {
+            1 => { start: "09:00", finish: "17:00", pause: 30, count: 1 }
+            2 => { start: "22:30", finish: "06:15", pause: 30, count: 1 }
+            3 => { start: "09:00", finish: "17:30", pause: 45, count: 5 }
+            4 => { start: "23:45", finish: "00:30", pause: 0, count: 4 }
+            5 => { start: "06:15", finish: "18:45", pause: 60, count: 3 }
+            6 => { start: "20:00", finish: "04:20", pause: 20, count: 6 }
+            7 => { start: "22:45", finish: "06:10", pause: 35, count: 7 }
+            8 => { start: "08:20", finish: "16:50", pause: 25, count: 2 }
+            9 => { start: "21:15", finish: "05:45", pause: 40, count: 3 }
+            10 => { start: "05:30", finish: "19:15", pause: 75, count: 4 }
+            11 => { start: "23:50", finish: "01:05", pause: 0, count: 8 }
+            12 => { start: "07:45", finish: "15:20", pause: 15, count: 6 }
+            13 => { start: "19:30", finish: "03:10", pause: 50, count: 5 }
+            _ => { start: "22:10", finish: "06:55", pause: 55, count: 7 }
+
+        }
+        gross = elapsed(clock(job.start), clock(job.finish))
+        paid = (gross - job.pause) * job.count
+        prompt = "Practice ${q.to_str()}/14  ${job.start}-${job.finish}, break ${job.pause.to_str()} min, x${job.count.to_str()} shifts. Total paid minutes?"
+        reply = match Commands.arg(words, 2) {
+            "" => "${prompt} Use practice ${q.to_str()} <answer> or practice ${q.to_str()} hint"
+            "hint" => "${prompt} Hint: gross ${gross.to_str()} min. Subtract the break before multiplying."
+            value => match U64.from_str(value) {
+                Ok(n) if n == paid => if q == 14 { "Practice correct! Final job. Replay with practice 1" } else { "Practice correct! Next: practice ${(q + 1).to_str()}" }
+                Ok(n) => if n < paid { "${prompt} Too low" } else { "${prompt} Too high" }
+                Err(_) => "Use practice 1-14 [number or hint]"
+            }
+        }
+        { ..model, message: reply, ok: Bool.True, extra_lines: [] }
+    }
+}
+
+expect Str.contains(update(update(init(0), 1, "play"), 1, "practice").message, "paused")
+expect Str.contains(update(init(0), 1, "practice 11 hint").message, "gross 75")
+expect Str.contains(update(init(0), 1, "practice 1 450").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 2 435").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 3 2325").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 4 180").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 5 2070").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 6 2880").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 7 2870").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 8 970").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 9 1410").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 10 3000").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 11 600").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 12 2640").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 13 2050").message, "correct!")
+expect Str.contains(update(init(0), 1, "practice 14 3290").message, "correct!")

@@ -732,15 +732,6 @@ struct LayoutIntrospectReq {
     own_rect: Option<Value>,
 }
 
-const fn session_status_label(status: SessionStatus) -> &'static str {
-    match status {
-        SessionStatus::Foreground => "foreground",
-        SessionStatus::Background => "background",
-        SessionStatus::Detached => "detached",
-        SessionStatus::Destroyed => "destroyed",
-    }
-}
-
 async fn api_layout_introspect(
     State(state): State<AppState>,
     Json(req): Json<LayoutIntrospectReq>,
@@ -937,7 +928,7 @@ async fn api_layout_introspect(
                     json!({
                         "session_id": s.session_id,
                         "app_id": s.app_id,
-                        "state": session_status_label(s.status),
+                        "state": s.status,
                         "ticks": s.tick_count.unwrap_or(0),
                         "last_activity_ms": s.last_active_at.unwrap_or(0),
                         "unread_count": 0u64,
@@ -1110,7 +1101,7 @@ async fn api_layout_workspace(
             json!({
                 "session_id": s.session_id,
                 "app_id": s.app_id,
-                "state": session_status_label(s.status),
+                "state": s.status,
                 "ticks": s.tick_count,
                 "last_activity_ms": s.last_active_at,
                 "page_id": s.page_id,

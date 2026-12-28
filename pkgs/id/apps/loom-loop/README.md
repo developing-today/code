@@ -92,15 +92,19 @@ relying on color.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `loom-loop` (`primary_genre = "indie"`,
-`genres = ["indie", "strategy"]`) on `/loom-loop` (`mode = "adapter"`) for
-`roc-world`, `roc-web-wasm` (`wasm_bundle = "web/loom-loop-web.wasm"`),
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
-`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
-`purity = "pure"`, `permissions = []`, and `[accessibility]` declarations
+[`app.toml`](./app.toml) registers `loom-loop` (`name = "Loom Loop"`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`,
+`genres = ["puzzle", "logic"]`) with `[program]` (`kind = "roc-world"`,
+`source = "program/"`) and `[interfaces.web]` (`mode = "adapter"`,
+`route = "/loom-loop"`). Under `[platforms]`, it declares
+`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
+`default_surface = "text"`, `line_mode = true`,
+`wasm_bundle = "web/loom-loop-web.wasm"`, `purity = "pure"`, and
+`permissions = []`, alongside `[accessibility]` declarations
 (`input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`,
 `colour_dependence = "none"`, `text_alternatives = "full"`). `wants` returns
-`"{}"`.
+`"{}"` ([`game/Game.roc`](./game/Game.roc) lines 504–505), matching
+`purity = "pure"` and `permissions = []`.
 
 The versioned save from `snapshot` is unchanged:
 `LL2:<seed, two digits>:<level>:<score>:<moves>:<loom>`, where the loom uses
@@ -129,6 +133,40 @@ saved level, loom, and score, so they match live play.
 `moves`, `loom`, `solved` (true only once the campaign is won), and
 `app_result` (`app_id: "loom-loop"`, `result_kind: "puzzle"`, `players: []`,
 `outcome: "in_progress" | "lost" | "won"`, `score`, `summary`).
+
+## Host ABI & Platform Contracts
+
+- **Shared Roc core ([`game/Game.roc`](./game/Game.roc))**: Defines
+  `State : Model` (line 30) and exports
+  `program = { init, update, view, layout, records, wants, snapshot, restore }`
+  (lines 31–41), with `wants = |_model| "{}"` (lines 504–505) and 42 inline
+  `expect` tests (lines 738–855).
+- **World host adapter ([`program/main.roc`](./program/main.roc))**: Binds
+  `program = Game.program` against
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  under [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+  [`program/build.sh`](./program/build.sh) is a zero-argument standalone
+  `wasm32` build (`--wasm-memory=8454144`, `wasm-opt -Os --all-features`,
+  `wasm-tools strip` and `validate`) emitting `program/loom-loop.wasm`.
+- **Web WASM adapter ([`web/main.roc`](./web/main.roc))**: Binds
+  `program = Game.program` against
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  under [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+  [`web/build.sh`](./web/build.sh) is a zero-argument standalone `wasm32`
+  pipeline (`wasm-opt`, `wasm-tools`, plus `wasm_size_budget loom-loop loom-loop-web.wasm`
+  via [`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh))
+  emitting `web/loom-loop-web.wasm`.
+- **Stdio line-protocol adapter ([`stdio/main.roc`](./stdio/main.roc))**:
+  Exposes a custom `program = { init, update, view }` adapter (line 10)
+  against
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc),
+  handling `state`, `records`, and `quit`/`exit` directly while forwarding
+  other lines to `(Game.program.update)(model.game, 1, line)`.
+  [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl`
+  native build emitting `stdio/loom-loop-stdio`.
+- **Capabilities & wants ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
+  `wants` returns `"{}"` with no capability requests, matching
+  `purity = "pure"` and `permissions = []` in [`app.toml`](./app.toml).
 
 ## Build and test
 

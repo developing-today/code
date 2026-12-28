@@ -2,7 +2,9 @@
 
 use std::cell::Cell;
 
-use id_core::residency::{Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId, Scope};
+use id_core::residency::{
+    Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId, Scope,
+};
 use id_worlds::world::spill_gate::{SpillDecision, dispatch_spill, evaluate_spill};
 use id_worlds::world::{
     ClientRoute, Coordinator, DO_WRITE_LEASE_HOLDER, ExportReceipt, HandoffOperations,

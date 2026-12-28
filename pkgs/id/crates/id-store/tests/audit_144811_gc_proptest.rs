@@ -5,8 +5,8 @@
 //! Producer batch `144811` (Refs #9137, #10156, #10170, #4405, #20785).
 
 use id_store::gc::{
-    Budget, Candidate, CandidateState, CollectionBasis, CollectionManifest,
-    KeepReason, MANIFEST_SCHEMA, MemoryObjectStore,
+    Budget, Candidate, CandidateState, CollectionBasis, CollectionManifest, KeepReason,
+    MANIFEST_SCHEMA, MemoryObjectStore,
 };
 use id_store::reference_generation::{CanonicalId, GenerationAuthority};
 use proptest::prelude::*;

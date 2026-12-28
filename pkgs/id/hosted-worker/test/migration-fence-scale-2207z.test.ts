@@ -119,18 +119,39 @@ describe("migration-fence scale & hardening (2207z)", () => {
       } else if (mod === 1) {
         // Fresh frozen (age 5_000ms)
         entries.push({
-          fence: { v: 1, migration_id: `m-${i}`, routing_epoch: i + 1, state: "frozen", frozen_at_ms: 95_000, watermark: i },
+          fence: {
+            v: 1,
+            migration_id: `m-${i}`,
+            routing_epoch: i + 1,
+            state: "frozen",
+            frozen_at_ms: 95_000,
+            watermark: i,
+          },
           floor: i,
         });
       } else if (mod === 2) {
         // Stale frozen (age 60_000ms)
         entries.push({
-          fence: { v: 1, migration_id: `m-${i}`, routing_epoch: i + 1, state: "frozen", frozen_at_ms: 40_000, watermark: i },
+          fence: {
+            v: 1,
+            migration_id: `m-${i}`,
+            routing_epoch: i + 1,
+            state: "frozen",
+            frozen_at_ms: 40_000,
+            watermark: i,
+          },
           floor: i,
         });
       } else {
         entries.push({
-          fence: { v: 1, migration_id: `m-${i}`, routing_epoch: i + 2, state: "sealed", frozen_at_ms: 10_000, watermark: i },
+          fence: {
+            v: 1,
+            migration_id: `m-${i}`,
+            routing_epoch: i + 2,
+            state: "sealed",
+            frozen_at_ms: 10_000,
+            watermark: i,
+          },
           floor: i,
         });
       }

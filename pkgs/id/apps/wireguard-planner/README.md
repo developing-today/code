@@ -17,17 +17,17 @@ address gets the next free one. Each peer starts with its own address as a
 `/32`. Changing the subnet is refused while a peer would fall outside it
 or land on its network, interface or broadcast address.
 
-| Command                          | What it does                                     |
-| -------------------------------- | ------------------------------------------------ |
-| `subnet <cidr>`                  | Sets the tunnel network, from `/8` to `/30`.     |
-| `peer <name> [address]`          | Adds a peer at that address or the next free one |
-| `allow <name> <cidr,cidr…>`      | Replaces the peer's AllowedIPs.                  |
-| `endpoint <name> <host:port>`    | Sets where the peer is reached, or `none`.       |
-| `keepalive <name> <secs \| off>` | Sets PersistentKeepalive.                        |
-| `remove <name>`                  | Removes a peer.                                  |
-| `listen <port>`                  | Sets this interface's UDP ListenPort.            |
-| `config` / `summary`             | Switches between the config and the plan.        |
-| `example`                        | Loads the worked example (idle only).            |
+| Command                          | What it does                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------- |
+| `subnet <cidr>`                  | Sets the tunnel network, from `/8` to `/30`.                                    |
+| `peer <name> [address]`          | Adds a peer at that address or the next free one                                |
+| `allow <name> <cidr,cidr…>`      | Replaces the peer's AllowedIPs.                                                 |
+| `endpoint <name> <host:port>`    | Sets where the peer is reached, or `none`.                                      |
+| `keepalive <name> <secs \| off>` | Sets PersistentKeepalive.                                                       |
+| `remove <name>`                  | Removes a peer.                                                                 |
+| `listen <port>`                  | Sets this interface's UDP ListenPort.                                           |
+| `config` / `summary`             | Switches between the config and the plan.                                       |
+| `example`                        | Loads the worked example (idle only).                                           |
 | `help` / `reset`                 | Shows help; reset clears an idle plan, or restarts a campaign keeping the plan. |
 
 Commands are single-line and capped at 512 UTF-8 bytes (`core/App.roc`).
@@ -75,7 +75,7 @@ at most D, however many points were banked.
   15, then 30, then 45 points off that job's award; hints stay spent
   across a lost life, and a fourth hint is refused. A correct answer
   scores `50 + 25×level + 25×(tries left − 1) + 10×streak − hint
-  costs`, so later jobs are worth more.
+costs`, so later jobs are worth more.
 - `undo` restores only an uncommitted pick/step — answers, hints and
   finished campaigns are settled and cannot be refunded or revived.
   `score` reports the campaign, `quit` (alias `stop`) leaves it, and
@@ -109,14 +109,14 @@ Per `app.toml` (`id = "wireguard-planner"`, `name = "WireGuard Peer & AllowedIPs
 `line_mode = true`, `wasm_bundle = "web/wireguard-planner-web.wasm"`, `[interfaces.web]`
 `mode = "adapter"`, `route = "/wireguard-planner"`) targets `roc-world`, `roc-web-wasm`,
 `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
-`roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"`):
+`roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"` at `core/App.roc:53`). From the repository root, through Fleet:
 
 ```sh
-roc test core/main.roc        # 40 in-source expect checks
-bash program/build.sh         # builds program/wireguard-planner.wasm (roc-world)
-bash web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-wasm)
-bash stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)
-node test-web.mjs             # Node.js differential oracle against web/wireguard-planner-web.wasm
+nix develop ./pkgs/id --command roc test pkgs/id/apps/wireguard-planner/core/main.roc        # 40 in-source expect checks
+nix develop ./pkgs/id --command bash pkgs/id/apps/wireguard-planner/program/build.sh         # builds program/wireguard-planner.wasm (roc-world)
+nix develop ./pkgs/id --command bash pkgs/id/apps/wireguard-planner/web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-wasm)
+nix develop ./pkgs/id --command bash pkgs/id/apps/wireguard-planner/stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)
+nix develop ./pkgs/id --command node pkgs/id/apps/wireguard-planner/test-web.mjs             # Node.js differential oracle against web/wireguard-planner-web.wasm
 ```
 
 ## Host ABI & Platform Contracts
