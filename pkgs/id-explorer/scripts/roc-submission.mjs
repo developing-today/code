@@ -6,6 +6,7 @@ import { readBoundedText } from "../src/bounded-body.mjs";
 import { admitRocBuild } from "../src/roc-build.mjs";
 import { firstListing, publishFirstRoc } from "./roc-first-publication.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
+import { bindRocArchive } from "./roc-archive.mjs";
 import { buildOrReuseAuthorized } from "./roc-builder.mjs";
 
 const utf8 = new TextEncoder();
@@ -48,10 +49,10 @@ function scopedService(ctx, check, { published, deadline } = {}) {
       // library slot or authority. Preserve the exact verified bytes.
       const decision = await profile.authorizeEntry({ ...grant, file: structuredClone(file) });
       await check();
-      requireUpload(decision?.allowed === true && decision.library === null, "entry-denied");
-      const expires = Number.isSafeInteger(decision.expires) && deadline !== undefined ?
-        Math.min(decision.expires, deadline) : decision.expires;
-      return { ...decision, expires, file, bytes };
+      requireUpload(decision?.allowed === true && decision.library === null && graphId(decision.evidence) &&
+        Number.isSafeInteger(decision.expires) && decision.expires > Date.now(), "entry-denied");
+      const expires = Math.min(decision.expires, deadline ?? decision.expires);
+      return { ...decision, expires, file, bytes: bytes ?? archive.entry(ctx.key) };
     },
     async status(request) {
       const grant = await authorized(request);
@@ -64,6 +65,7 @@ function scopedService(ctx, check, { published, deadline } = {}) {
     archive: {
       async get(key) {
         await check();
+        requireUpload(!ctx.key || key === ctx.key, "publication-unavailable");
         const value = await archive.get(key);
         await check();
         return value;
@@ -77,30 +79,49 @@ function scopedService(ctx, check, { published, deadline } = {}) {
   };
 }
 
-// Once the ordinary publication gates accept the compiled package, the
-// reader needs an independent grant. Never retain the submitter's cookie
-// or lend its session to the player. Reopen the signed cache read-only.
-function publishedArchive(ctx, { record, build, artifact }) {
+function scopeFor(profile, actor, source) {
+  return digest(utf8.encode(JSON.stringify([
+    "id.roc.upload/v1", profile.scope, profile.app, profile.publisher, actor, source,
+  ])));
+}
+
+// The trusted host can retain this locator with a release. It grants no
+// rights. Reopening needs fresh policy, dependencies and an active package,
+// without the uploader's cookie, request, source bytes or signing keys.
+export async function reopenSubmittedRoc(reference, { catalog, archives, storage, profile }, access) {
+  const { key, actor, file, build, artifact, buildSha256 } = structuredClone(reference);
+  const source = descriptor(file);
+  profile = { ...profile };
+  const { app, publisher } = profile;
+  requireUpload(graphId(profile.scope) && graphId(build) && graphId(artifact), "publication-unavailable");
+  const scope = scopeFor(profile, actor, source);
+  profile.archive = bindRocArchive(archives, storage, { actor, app, publisher, scope, source });
+  const revision = catalog.publicationRevision(app);
+  const current = () => catalog.published(app, publisher, buildSha256, revision) && profile.archive.live(key);
+  const check = () => requireUpload(current(), "publication-unavailable");
+  check();
+  const ctx = { profile, file, source, scope, key, actor: { id: actor } };
+  const service = scopedService(ctx, check, { published: { build, artifact } });
+  const archive = await rocReleaseArchive(source, service, {
+    ...access, allowed: (reader, row) => row.buildSha256 === buildSha256 && current() &&
+      access.allowed(reader, row) === true,
+  });
+  check();
+  return archive;
+}
+
+function publishedArchive({ profile, storage, catalog, archives }, actor, file, packet) {
+  const { record, build, artifact } = packet;
   const { buildSha256 } = JSON.parse(record);
-  return async access => {
-    const revision = ctx.catalog.publicationRevision(ctx.profile.app);
-    const { app, publisher } = ctx.profile;
-    const current = () => ctx.catalog.published(app, publisher, buildSha256, revision);
-    const check = () => requireUpload(current(), "publication-unavailable");
-    check();
-    const service = scopedService(ctx, check, { published: { build, artifact } });
-    const archive = await rocReleaseArchive(ctx.source, service, {
-      ...access, allowed: (...args) => current() && access.allowed(...args) === true,
-    });
-    check();
-    return archive;
-  };
+  const reference = { key: profile.archive.key(), actor, file, build, artifact, buildSha256 };
+  const host = { storage, catalog, archives, profile };
+  return { reference: structuredClone(reference), openArchive: access => reopenSubmittedRoc(reference, host, access) };
 }
 
 // Return to the trusted publisher host only. A candidate is not an
 // executable listing. No request field can name a publisher, app, source
 // path, compiler, cache, signing key, capability or publication policy.
-export async function submitRocEntry(request, { origin, accounts, catalog, storage, profile, draft, bucket }, runner) {
+export async function submitRocEntry(request, { origin, accounts, catalog, storage, profile, draft, bucket, archives }, runner) {
   const url = new URL(request.url);
   const size = request.headers.get("content-length");
   requireUpload(url.protocol === "https:" && url.origin === origin &&
@@ -142,11 +163,13 @@ export async function submitRocEntry(request, { origin, accounts, catalog, stora
   const file = { kind: "file", label: "apps/" + sourceRoot + "/web/main.roc",
     format: "text", hash: digest(bytes), size: bytes.length, sources: [] };
   const source = descriptor(file);
-  const scope = digest(utf8.encode(JSON.stringify(["id.roc.upload/v1", profile.scope, app, publisher, actor.id, source])));
+  const scope = scopeFor(profile, actor.id, source);
+  profile.archive = bindRocArchive(archives, storage, { actor: actor.id, app, publisher, scope, source });
   const ctx = { ...identity, bytes, file, source, scope };
   const result = await buildOrReuseAuthorized(source, scopedService(ctx, check, { deadline: session.expires }), runner);
   await check();
-  const candidate = { ...result, source, openArchive: publishedArchive(ctx, result.packet) };
+  const reader = publishedArchive({ profile, storage, catalog, archives }, actor.id, file, result.packet);
+  const candidate = { ...result, source, ...reader };
   if (draft) {
     const { build, artifact } = result.packet;
     const recheck = async token => {

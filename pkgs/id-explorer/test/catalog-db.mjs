@@ -2,8 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 
 // Mirror the Durable Object SQL subset used by Catalog. Node binds typed
 // arrays and returns Uint8Array values where the Worker uses ArrayBuffers.
-export function catalogDb() {
-  const db = new DatabaseSync(":memory:");
+export function catalogDb(filename = ":memory:") {
+  let db = new DatabaseSync(filename);
   return {
     sql: {
       exec(query, ...args) {
@@ -25,6 +25,11 @@ export function catalogDb() {
         db.exec("ROLLBACK");
         throw error;
       }
+    },
+    reopen() {
+      if (filename === ":memory:") throw Error("Use a disposable file-backed catalog");
+      db.close();
+      db = new DatabaseSync(filename);
     },
     close: () => db.close(),
   };
