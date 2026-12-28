@@ -104,10 +104,10 @@ final class PermissionDialog implements AutoCloseable {
         return label;
     }
 
-    private EditText number(LinearLayout box, String name, String value) {
+    private EditText number(LinearLayout box, String name, String value, int digits) {
         EditText input = new EditText(activity);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(16)});
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(digits)});
         input.setHint(name);
         input.setContentDescription(name);
         input.setText(value);
@@ -118,11 +118,12 @@ final class PermissionDialog implements AutoCloseable {
     private final class Row {
         final PermissionSheet.Ask ask;
         final Spinner choice;
-        final EditText uses, seconds;
+        final EditText uses, seconds, per, total;
 
         Row(LinearLayout box, PermissionSheet.Ask ask, boolean standing) {
             this.ask = ask;
             text(box, ask.title, true);
+            if (ask.currency != null) text(box, ask.currency.terms, false);
             if (ask.warning) text(box, "This exceeds the app’s declared permissions.", true);
             text(box, "Up to " + ask.maxUses + " uses, until " + new Date(ask.expires), false);
             if (!ask.reason.isEmpty() || !ask.context.isEmpty()) {
@@ -137,13 +138,22 @@ final class PermissionDialog implements AutoCloseable {
             choice.setAdapter(new ArrayAdapter<>(activity, android.R.layout.simple_spinner_dropdown_item,
                     Arrays.copyOf(OPTIONS, standing ? 5 : 4)));
             box.addView(choice);
-            uses = number(box, "Maximum uses", Long.toString(ask.maxUses));
-            seconds = number(box, "Optional shorter duration in seconds", "");
+            uses = number(box, "Maximum uses", Long.toString(ask.maxUses), 16);
+            seconds = number(box, "Optional shorter duration in seconds", "", 16);
+            if (ask.currency != null && ask.currency.per != null) {
+                text(box, "Limit per charge in minor units", true);
+                per = number(box, "Limit per charge", ask.currency.per.toString(), 39);
+                text(box, "Total charge limit in minor units", true);
+                total = number(box, "Total charge limit", ask.currency.total.toString(), 39);
+            } else {
+                per = total = null;
+            }
         }
 
         JSONObject read(long now) throws JSONException {
             return ask.answer(ACTIONS[choice.getSelectedItemPosition()],
-                    uses.getText().toString(), seconds.getText().toString(), now);
+                    uses.getText().toString(), seconds.getText().toString(), now,
+                    per == null ? null : per.getText().toString(), total == null ? null : total.getText().toString());
         }
     }
 
@@ -185,7 +195,7 @@ final class PermissionDialog implements AutoCloseable {
                 for (Row row : rows) choices.put(row.read(now));
                 finish(sheet, choices);
             } catch (JSONException invalid) {
-                error.setText("Check the use limits and expiry, or deny access.");
+                error.setText("Check the use limits, charge limits and expiry, or deny access.");
                 scroll.fullScroll(View.FOCUS_DOWN);
             }
         });
