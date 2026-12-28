@@ -48,7 +48,7 @@ RFC 9558 specifies how to use the Russian national cryptographic standards **GOS
 
 IANA registered the following values:
 
-| Registry | Value | Name / Mnemonic | Status / Zone Signing |
-| :--- | :--- | :--- | :--- |
-| DNS Security Algorithm Numbers | `23` | `ECC-GOST12` | Zone Signing: `Y` |
-| Delegation Signer (DS) RR Type Digest Algorithms | `5` | `GOST R 34.11-2012` | `OPTIONAL` |
+| Registry                                         | Value | Name / Mnemonic     | Status / Zone Signing |
+| :----------------------------------------------- | :---- | :------------------ | :-------------------- |
+| DNS Security Algorithm Numbers                   | `23`  | `ECC-GOST12`        | Zone Signing: `Y`     |
+| Delegation Signer (DS) RR Type Digest Algorithms | `5`   | `GOST R 34.11-2012` | `OPTIONAL`            |

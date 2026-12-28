@@ -62,8 +62,8 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use atlas_core::backend::BranchStreamEvent;
@@ -263,10 +263,7 @@ fn write_text(stream: &mut TcpStream, text: &str) -> std::io::Result<()> {
 /// unmasked frame, or a malformed header all read as `Closed` —
 /// the only safe reading of a peer that stops speaking the
 /// protocol is that the search is over.
-fn read_client_message(
-    reader: &mut TcpStream,
-    writer: &Arc<Mutex<TcpStream>>,
-) -> ClientSignal {
+fn read_client_message(reader: &mut TcpStream, writer: &Arc<Mutex<TcpStream>>) -> ClientSignal {
     let mut assembled: Vec<u8> = Vec::new();
     loop {
         let mut h = [0u8; 2];
@@ -325,9 +322,7 @@ fn read_client_message(
                     return ClientSignal::Closed;
                 }
                 if fin {
-                    return ClientSignal::Text(
-                        String::from_utf8_lossy(&assembled).into_owned(),
-                    );
+                    return ClientSignal::Text(String::from_utf8_lossy(&assembled).into_owned());
                 }
             }
             _ => return ClientSignal::Closed,
@@ -436,16 +431,18 @@ pub(super) fn serve_stream(inner: &ServerInner, mut stream: TcpStream, req: &Htt
     {
         let tx = tx.clone();
         let writer = Arc::clone(&writer);
-        std::thread::spawn(move || loop {
-            match read_client_message(&mut reader, &writer) {
-                signal @ ClientSignal::Text(_) => {
-                    if tx.send(LoopMsg::Client(signal)).is_err() {
+        std::thread::spawn(move || {
+            loop {
+                match read_client_message(&mut reader, &writer) {
+                    signal @ ClientSignal::Text(_) => {
+                        if tx.send(LoopMsg::Client(signal)).is_err() {
+                            return;
+                        }
+                    }
+                    ClientSignal::Closed => {
+                        let _ = tx.send(LoopMsg::Client(ClientSignal::Closed));
                         return;
                     }
-                }
-                ClientSignal::Closed => {
-                    let _ = tx.send(LoopMsg::Client(ClientSignal::Closed));
-                    return;
                 }
             }
         });
@@ -638,9 +635,14 @@ mod tests {
     #[test]
     fn sha1_matches_fips_vectors() {
         let hex = |b: [u8; 20]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
-        assert_eq!(hex(sha1(b"abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
         assert_eq!(
-            hex(sha1(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")),
+            hex(sha1(b"abc")),
+            "a9993e364706816aba3e25717850c26c9cd0d89d"
+        );
+        assert_eq!(
+            hex(sha1(
+                b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+            )),
             "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
         );
         assert_eq!(hex(sha1(b"")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");

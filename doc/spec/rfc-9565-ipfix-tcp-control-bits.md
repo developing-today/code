@@ -24,15 +24,15 @@ RFC 9565 obsoletes RFC 7125 by:
 
 ## 2. Revised `tcpControlBits` Information Element (Section 3)
 
-| Field | Value |
-| :--- | :--- |
-| ElementID | `6` |
-| Name | `tcpControlBits` |
-| Abstract Data Type | `unsigned16` |
-| Data Type Semantics | `flags` |
-| Status | `current` |
-| Reference | RFC 9293, RFC 9565 |
-| Revision | `2` |
+| Field               | Value              |
+| :------------------ | :----------------- |
+| ElementID           | `6`                |
+| Name                | `tcpControlBits`   |
+| Abstract Data Type  | `unsigned16`       |
+| Data Type Semantics | `flags`            |
+| Status              | `current`          |
+| Reference           | RFC 9293, RFC 9565 |
+| Revision            | `2`                |
 
 ### 2.1 Encoding and Export Rules
 

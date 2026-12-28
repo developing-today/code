@@ -38,17 +38,21 @@ For `developing-today/code`, Fireproof is **not** a native Rust/Android/Roc stor
 ## Architecture & Data Model
 
 ### 1. Prolly Trees + `Pail` Merkle Clock + MVCC
+
 - **Deterministic Prolly Trees**: Documents are indexed in [Prolly trees](https://use-fireproof.com/docs/architecture/) (probabilistic content-defined B-trees). Because node boundaries are determined by content hashes rather than insertion order, **any two replicas holding the same logical dataset converge to the exact same tree layout and root CID**, regardless of the order in which offline updates arrived.
 - **`Pail` Causal Event Log**: Every mutation appends to `Pail`, a distributed Merkle-clock write-ahead log referencing the hash of its causal predecessors. Merging two diverging offline replicas reduces to merging their Merkle-clock heads, causally sorting events, and applying them to the Prolly tree.
 - **Built-in MVCC & Time Travel**: Because every state transition is content-addressed and immutable, queries read consistent snapshots and applications can inspect deltas (`db.changes(clock)`) or roll back to any historical root CID.
 
 ### 2. Encrypted Immutable CAR Files (`AES-GCM`)
+
 - Each transaction packages only the newly created blocks into a tiny immutable **CAR file** (typically a few kilobytes), encrypted via `codec.encrypt()` using **AES-GCM** (`blocksToEncryptedCarBlock`) ([Fireproof Encryption Docs](https://use-fireproof.com/docs/database-api/encryption/)).
 - An unencrypted outer IPLD graph links the encrypted block CIDs so commodity storage layers (S3, Cloudflare R2, IPFS/Filecoin) can verify, store, and cache CAR files indefinitely without seeing plaintext.
 - Encryption can be explicitly disabled (`fireproof("name", { public: true })`) for public read-only publishing.
 
 ### 3. Split Data Plane vs. Metadata Control Plane (Gateways & Connectors)
+
 Fireproof decouples **blob persistence** from **head discovery** via stackable gateways ([Storage, Sync & Sharing](https://use-fireproof.com/docs/concept-guide/storage-sync-and-sharing-model/)):
+
 - **Data Plane (Immutable CAR Blobs)**: Stored locally (browser IndexedDB / filesystem) and asynchronously uploaded to object storage. Because CAR files are immutable and content-addressed, they work safely on eventually consistent buckets and CDN edge caches.
 - **Metadata Plane (`CRDTEntry` Head Pointers)**: Tracks the latest CAR CIDs and concurrent branch heads so joining devices know which CAR file to fetch first and walk backward on demand.
 - **Pluggable Connectors**:
@@ -72,14 +76,14 @@ Fireproof decouples **blob persistence** from **head discovery** via stackable g
 
 ## Protocol Comparison: Fireproof vs. Automerge `3.6`, Evolu & Iroh `1.x`
 
-| Dimension | Fireproof (`@fireproof/core`) | Automerge `3.6` + Repo `3.0` + Keyhive | Evolu (SQLite + RBSR) | Iroh `1.x` + `iroh-blobs` / Willow |
-| :--- | :--- | :--- | :--- | :--- |
-| **Core Runtime** | Pure TypeScript (**zero Wasm**); browser, Node, Bun, Deno | Rust core + Wasm (browser) + native mobile/desktop | TypeScript + SQLite (Wasm/native) | Pure Rust (QUIC, BLAKE3, Wasm browser support) |
-| **Data Model** | JSON Document ledger + `_files` attachments (Prolly tree) | Fine-grained JSON + rich-text CRDT (Fugue/Hexane) | Relational SQLite + CRDT change log | Content-addressed BLAKE3 blobs + Willow 3D namespaces |
-| **Sync Mechanism** | Immutable CAR blobs + metadata head-pointer (`CRDTEntry`) | Subduction / Sedimentree sync + Durable Objects / Iroh | Range-Based Set Reconciliation (RBSR) over dumb relays | Direct P2P QUIC + Relay v3 + `bao-tree` verified streaming |
-| **E2EE & Key Model** | AES-GCM per CAR; **default connector syncs key in metadata** | Keyhive local-first capabilities + Padmé padding | Always-on E2EE + symmetric PQC; dumb blind relays | TLS 1.3 + Post-Quantum `X25519MLKEM768` transport |
-| **Cloudflare R2 / Workers Fit** | Excellent (`connect.raw` / PartyKit DO + R2 CAR blobs) | Strong (Repo `3.0` Durable Objects adapter) | Strong (generic Evolu Relay) | Relays/blobs on R2; direct QUIC P2P bypasses Workers |
-| **Native Rust / Android / Roc Fit** | Weak (JS/TS only; no native Rust/C-ABI core) | Excellent (native Rust crate) | Moderate (JS/TS + SQLite) | Native first-class (`id` core stack) |
+| Dimension                           | Fireproof (`@fireproof/core`)                                | Automerge `3.6` + Repo `3.0` + Keyhive                 | Evolu (SQLite + RBSR)                                  | Iroh `1.x` + `iroh-blobs` / Willow                         |
+| :---------------------------------- | :----------------------------------------------------------- | :----------------------------------------------------- | :----------------------------------------------------- | :--------------------------------------------------------- |
+| **Core Runtime**                    | Pure TypeScript (**zero Wasm**); browser, Node, Bun, Deno    | Rust core + Wasm (browser) + native mobile/desktop     | TypeScript + SQLite (Wasm/native)                      | Pure Rust (QUIC, BLAKE3, Wasm browser support)             |
+| **Data Model**                      | JSON Document ledger + `_files` attachments (Prolly tree)    | Fine-grained JSON + rich-text CRDT (Fugue/Hexane)      | Relational SQLite + CRDT change log                    | Content-addressed BLAKE3 blobs + Willow 3D namespaces      |
+| **Sync Mechanism**                  | Immutable CAR blobs + metadata head-pointer (`CRDTEntry`)    | Subduction / Sedimentree sync + Durable Objects / Iroh | Range-Based Set Reconciliation (RBSR) over dumb relays | Direct P2P QUIC + Relay v3 + `bao-tree` verified streaming |
+| **E2EE & Key Model**                | AES-GCM per CAR; **default connector syncs key in metadata** | Keyhive local-first capabilities + Padmé padding       | Always-on E2EE + symmetric PQC; dumb blind relays      | TLS 1.3 + Post-Quantum `X25519MLKEM768` transport          |
+| **Cloudflare R2 / Workers Fit**     | Excellent (`connect.raw` / PartyKit DO + R2 CAR blobs)       | Strong (Repo `3.0` Durable Objects adapter)            | Strong (generic Evolu Relay)                           | Relays/blobs on R2; direct QUIC P2P bypasses Workers       |
+| **Native Rust / Android / Roc Fit** | Weak (JS/TS only; no native Rust/C-ABI core)                 | Excellent (native Rust crate)                          | Moderate (JS/TS + SQLite)                              | Native first-class (`id` core stack)                       |
 
 ## Cross-Platform, Wasm, Android & Cloudflare Implications
 

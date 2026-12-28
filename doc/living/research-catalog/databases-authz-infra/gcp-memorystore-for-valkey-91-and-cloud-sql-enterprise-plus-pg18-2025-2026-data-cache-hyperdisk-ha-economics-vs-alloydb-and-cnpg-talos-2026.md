@@ -38,6 +38,7 @@ For `developing-today/code`, understanding the **exact economic cliff** is criti
 ## GCP Memorystore for Valkey (`2025`–`2026` Evolution)
 
 ### Key Milestones ([Official Release Notes](https://docs.cloud.google.com/memorystore/docs/valkey/release-notes))
+
 - **Engine Currency**: Added **Valkey `9.0`** (Jan 23, 2026, Preview) and **Valkey `9.1`** (July 27, 2026), keeping managed Valkey closely aligned with upstream BSD-licensed Valkey rather than legacy Redis.
 - **Security & Networking**:
   - **ACL Policies GA** (Aug 31, 2026): Fine-grained user/service rules scoping key prefixes, commands, operations, and Pub/Sub channels.
@@ -53,11 +54,11 @@ For `developing-today/code`, understanding the **exact economic cliff** is criti
 
 ### Pricing & Unit Economics (`us-central1`, N2, [Official Cloud SQL Pricing](https://cloud.google.com/sql/pricing))
 
-| Resource (N2, `us-central1`) | Enterprise (Zonal) | Enterprise (HA) | Enterprise Plus (Zonal) | Enterprise Plus (HA) |
-| :--- | :--- | :--- | :--- | :--- |
-| **vCPU (per hour)** | \$0.0413 | \$0.0826 | \$0.0537 (~+30%) | \$0.1074 |
-| **Memory (per GiB-hour)** | \$0.0070 | \$0.0140 | \$0.0091 (~+30%) | \$0.0182 |
-| **Data Cache (per GiB-hour)** | N/A | N/A | \$0.000219178 | \$0.000438356 |
+| Resource (N2, `us-central1`)  | Enterprise (Zonal)                              | Enterprise (HA)            | Enterprise Plus (Zonal)                      | Enterprise Plus (HA)           |
+| :---------------------------- | :---------------------------------------------- | :------------------------- | :------------------------------------------- | :----------------------------- |
+| **vCPU (per hour)**           | \$0.0413                                        | \$0.0826                   | \$0.0537 (~+30%)                             | \$0.1074                       |
+| **Memory (per GiB-hour)**     | \$0.0070                                        | \$0.0140                   | \$0.0091 (~+30%)                             | \$0.0182                       |
+| **Data Cache (per GiB-hour)** | N/A                                             | N/A                        | \$0.000219178                                | \$0.000438356                  |
 | **SLA & Planned Maintenance** | 99.95% (excludes maint; 5–10 min, `<`30 s drop) | 99.95% (~60 s HA failover) | **99.99%** (includes maint; **`<`1 s** drop) | **99.99%** (~60 s HA failover) |
 
 - **Committed Use Discounts (CUDs)**: 25% off (1-year) or 52% off (3-year) on vCPU and memory only—excluding storage, network egress, and extended support fees.
@@ -65,6 +66,7 @@ For `developing-today/code`, understanding the **exact economic cliff** is criti
 - **Hidden Multiplier #2 — No `1:4` Shapes on Enterprise Plus**: Enterprise Plus drops `1:4` vCPU:RAM ratios, forcing an 8 vCPU / 32 GB Enterprise instance onto 8 vCPU / 64 GB (estimated ~\$523/month for 2/16 and ~\$1,768/month for 8/64 N2 with Data Cache enabled).
 
 ### Storage, IOPS, Data Cache & Extension Boundaries
+
 1. **Standard SSD vs. Hyperdisk Balanced**:
    - Standard SSD IOPS/throughput are fixed by vCPU count and disk size (2–7 vCPU caps at 15,000 IOPS / 240 MiB/s zonal, and **HA cuts write throughput roughly in half to ~120 MiB/s**).
    - **Hyperdisk Balanced** (C4, C4A, C4D, N4 series) decouples performance: 1–4 TB disks default to 16,000 IOPS and 750 MiB/s, configurable up to 500 IOPS/GB (160,000 max / 100,000 HA; ~\$0.02/IOPS-month above 3,000 baseline, tunable once every 4 hours).
@@ -74,12 +76,12 @@ For `developing-today/code`, understanding the **exact economic cliff** is criti
 
 ## Architecture Comparison: GCP Managed vs. Self-Hosted Talos + LINSTOR
 
-| Dimension | Cloud SQL Enterprise Plus (`PG 18`) | GCP AlloyDB (`PG 19` preview) | CloudNativePG `1.30` (Talos + LINSTOR) | Memorystore for Valkey `9.1` vs. Self-Hosted Valkey `9.2` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Control & Extensions** | `cloudsqlsuperuser` only; fixed allow-list | Managed; columnar engine + ScaNN | **Full `superuser`**, custom ImageVolume extensions | Managed ACLs/PSC/Vector vs. full Valkey `9.2` forkless BGSAVE |
-| **HA & Read Scaling** | 2× bill; standby **unreadable**; ~60 s failover | Shared disaggregated storage; readable pool | Readable standbys; fast lease failover (`CNPG 1.30`) | Up to 5 replicas/primary + cross-region vs. self-managed Sentinel/Cluster |
-| **Storage / IOPS Model** | Provisioned SSD or Hyperdisk Balanced; read-only Data Cache | Distributed log-structured storage | Local NVMe / DRBD-LINSTOR (zero cloud IOPS tax) | Managed RAM nodes (`custom-pico`+) vs. bare-metal RAM |
-| **Best Fit in Our Stack** | Short-term GCP-credit apps needing `<`1 s maint SLA | High-throughput HTAP/vector on GCP | **`Fleet` / `Super` / homelab primary Postgres** | Memorystore `custom-pico`/`micro` for Cloud Run; self-hosted Valkey `9.2` on Talos |
+| Dimension                 | Cloud SQL Enterprise Plus (`PG 18`)                         | GCP AlloyDB (`PG 19` preview)               | CloudNativePG `1.30` (Talos + LINSTOR)               | Memorystore for Valkey `9.1` vs. Self-Hosted Valkey `9.2`                          |
+| :------------------------ | :---------------------------------------------------------- | :------------------------------------------ | :--------------------------------------------------- | :--------------------------------------------------------------------------------- |
+| **Control & Extensions**  | `cloudsqlsuperuser` only; fixed allow-list                  | Managed; columnar engine + ScaNN            | **Full `superuser`**, custom ImageVolume extensions  | Managed ACLs/PSC/Vector vs. full Valkey `9.2` forkless BGSAVE                      |
+| **HA & Read Scaling**     | 2× bill; standby **unreadable**; ~60 s failover             | Shared disaggregated storage; readable pool | Readable standbys; fast lease failover (`CNPG 1.30`) | Up to 5 replicas/primary + cross-region vs. self-managed Sentinel/Cluster          |
+| **Storage / IOPS Model**  | Provisioned SSD or Hyperdisk Balanced; read-only Data Cache | Distributed log-structured storage          | Local NVMe / DRBD-LINSTOR (zero cloud IOPS tax)      | Managed RAM nodes (`custom-pico`+) vs. bare-metal RAM                              |
+| **Best Fit in Our Stack** | Short-term GCP-credit apps needing `<`1 s maint SLA         | High-throughput HTAP/vector on GCP          | **`Fleet` / `Super` / homelab primary Postgres**     | Memorystore `custom-pico`/`micro` for Cloud Run; self-hosted Valkey `9.2` on Talos |
 
 ## Concrete Relevance to `developing-today/code`
 

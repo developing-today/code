@@ -412,13 +412,8 @@ impl BranchPoolExecutor for StreamingBranchExecutor<'_> {
     }
 
     fn branch_pools(&self, query: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
-        self.branch_pools_streaming(
-            query,
-            filters,
-            self.stream.cancel,
-            self.stream.sink,
-        )
-        .map(|(pools, _)| pools)
+        self.branch_pools_streaming(query, filters, self.stream.cancel, self.stream.sink)
+            .map(|(pools, _)| pools)
     }
 
     fn branch_pools_streaming(

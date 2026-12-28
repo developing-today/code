@@ -24,12 +24,12 @@ EDHOC executes between an **Initiator (I)** and a **Responder (R)** using three 
 
 EDHOC supports four asymmetric authentication methods combining digital signatures and ephemeral-static Diffie-Hellman (providing mutual authentication, perfect forward secrecy, and identity protection):
 
-| `METHOD` | Initiator Auth | Responder Auth | `PRK_3e2m` Derivation | `PRK_4e3m` Derivation |
-| --- | --- | --- | --- | --- |
-| `0` | Signature | Signature | `PRK_2e` | `PRK_3e2m` |
-| `1` | Signature | Static DH | `EDHOC_Extract(SALT_3e2m, G_RX)` | `PRK_3e2m` |
-| `2` | Static DH | Signature | `PRK_2e` | `EDHOC_Extract(SALT_4e3m, G_IY)` |
-| `3` | Static DH | Static DH | `EDHOC_Extract(SALT_3e2m, G_RX)` | `EDHOC_Extract(SALT_4e3m, G_IY)` |
+| `METHOD` | Initiator Auth | Responder Auth | `PRK_3e2m` Derivation            | `PRK_4e3m` Derivation            |
+| -------- | -------------- | -------------- | -------------------------------- | -------------------------------- |
+| `0`      | Signature      | Signature      | `PRK_2e`                         | `PRK_3e2m`                       |
+| `1`      | Signature      | Static DH      | `EDHOC_Extract(SALT_3e2m, G_RX)` | `PRK_3e2m`                       |
+| `2`      | Static DH      | Signature      | `PRK_2e`                         | `EDHOC_Extract(SALT_4e3m, G_IY)` |
+| `3`      | Static DH      | Static DH      | `EDHOC_Extract(SALT_3e2m, G_RX)` | `EDHOC_Extract(SALT_4e3m, G_IY)` |
 
 ## 3. Compact Encodings and Credentials
 
