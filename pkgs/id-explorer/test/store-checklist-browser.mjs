@@ -70,6 +70,8 @@ try {
       assert.equal(res.status, 200);
       return route.fulfill({ contentType: "application/json", body: await res.text() });
     }
+    // No game previews are staged for the two-app browser exercise.
+    if (url.pathname === "/try/player/club/openings.mjs") return js("export const scenes = {}; export default {};");
     if (url.pathname === "/try/store/launchpad.wasm")
       return route.fulfill({ contentType: "application/wasm", body: launchpad });
     if (url.pathname === "/try/store/private.mjs") return js(host);
