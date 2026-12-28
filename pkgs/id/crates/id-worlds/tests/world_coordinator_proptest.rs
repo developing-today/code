@@ -328,7 +328,7 @@ proptest! {
         // Mismatched or missing jurisdiction must be rejected.
         prop_assert_eq!(
             coord.register_owner_in_jurisdiction(&entity, &source_region, 1, None),
-            Err(CoordinatorError::OwnerJurisdictionUnassigned)
+            Err(CoordinatorError::WorldJurisdictionUnassigned)
         );
         prop_assert_eq!(
             coord.register_owner_in_jurisdiction(
