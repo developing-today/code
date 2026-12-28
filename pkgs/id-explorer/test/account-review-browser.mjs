@@ -1,0 +1,332 @@
+// Standalone Chromium suite. The only browser resources are the in-memory
+// bundle, stylesheet and .test documents below. Device keys, session cookies
+// and workerd stay in the test host. Nothing opens a live route or mailbox.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+import { signControl } from "../src/namespace-control-signatures.mjs";
+import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
+
+const app = `
+  import { mountTakedownForm } from "./src/takedown-form.mjs";
+  import { mountAccountReview } from "./src/account-review.mjs";
+  const config = await window.hostConfig();
+  const root = document.querySelector("main");
+  const life = new AbortController();
+  window.exitReview = () => life.abort();
+  const host = {
+    principal: () => config.principal,
+    topics: config.topics,
+    sign: event => window.signEvent(event),
+    submit: (path, packet) => window.sendForm(path, packet),
+    resolveClaim: (actor, claim) => window.resolveClaim(actor, claim),
+    call: (op, data) => window.catalog(op, data),
+    open: item => window.openRecord(item),
+  };
+  const { pathname, hostname } = location;
+  if (pathname === "/account")
+    await mountAccountReview(root, { app: hostname === "pm.test" ? "pm" : "id", host, signal: life.signal });
+  else mountTakedownForm(root, pathname, host, life.signal);
+`;
+
+const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+const card = (page, text) => page.getByRole("article").filter({ hasText: text });
+const field = (page, name) => page.locator('[name="' + name + '"]');
+const ready = page => page.locator(".account-review:not([inert])").waitFor();
+const status = (page, text) => page.getByRole("status").filter({ hasText: text }).waitFor();
+const assertFits = async page => assert.equal(await page.evaluate(() =>
+  document.documentElement.scrollWidth <= innerWidth &&
+  [...document.querySelectorAll("button")].every(button => !button.offsetHeight || button.offsetHeight >= 44)), true);
+
+test("Chromium and workerd: private filing, shared review, follows and revocation", { timeout: 90000 }, async t => {
+  const { a, b, operator, send, form, login } = await fixture(t);
+  const { outputFiles } = await build({
+    stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: app },
+    bundle: true, write: false, format: "esm", platform: "browser",
+  });
+  const css = await readFile(new URL("../src/account-review.css", import.meta.url), "utf8");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined,
+    args: ["--disable-dev-shm-usage"] });
+  t.after(() => browser.close());
+  const errors = [], opened = [], signatures = [];
+  const topics = [
+    { kind: "user", subject: b.actor, label: "Example author" },
+    { kind: "thread", subject: proof(20), label: "Thread one" },
+    { kind: "chatroom", subject: proof(21), label: "Music room" },
+  ];
+  const reviewOps = new Set(["notifications", "pending", "reports", "history", "notices",
+    "contact", "moderate", "decide", "review"]);
+  const example = "Example Creator", address = "One Example Street";
+  const statement = "My original work <img src=x>";
+  async function surface(user, app, path, mobile = false, beforeRead = async () => {}) {
+    const page = await browser.newPage({ hasTouch: mobile, serviceWorkers: "block",
+      viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
+    page.setDefaultTimeout(8000);
+    page.on("pageerror", error => errors.push(error.message));
+    const principal = { actor: user.actor, era: user.era, namespace: user.id };
+    await page.exposeFunction("hostConfig", () => ({ principal, topics: user === a ? topics : [] }));
+    await page.exposeFunction("signEvent", event => {
+      assert.equal(event.actor, user.actor);
+      signatures.push(event.operation);
+      return signControl(user.keys.privateKey, event);
+    });
+    await page.exposeFunction("sendForm", (url, packet) => {
+      assert.equal(url, path);
+      return form(user, path, packet);
+    });
+    await page.exposeFunction("resolveClaim", (actor, claim) => {
+      assert.equal(actor, user.actor);
+      assert.equal(claim, proof(71));
+      return { scope: "name", id: proof(8), namespace: user.id };
+    });
+    await page.exposeFunction("catalog", async (op, data) => {
+      assert.ok(reviewOps.has(op));
+      await beforeRead(op);
+      return send(user, op, data);
+    });
+    await page.exposeFunction("openRecord", item => opened.push(item));
+    const site = "https://" + app + ".test";
+    const responses = new Map([
+      [site + path, ["text/html", '<!doctype html><html lang="en"><meta charset="utf-8">' +
+        '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<link rel="stylesheet" href="/review.css"><main data-account-ui></main>' +
+        '<script type="module" src="/view.mjs"></script></html>']],
+      [site + "/review.css", ["text/css", css]],
+      [site + "/view.mjs", ["text/javascript", outputFiles[0].text]],
+    ]);
+    await page.route("**/*", route => {
+      const response = responses.get(route.request().url());
+      if (!response || route.request().method() !== "GET") {
+        errors.push("Unexpected network request");
+        return route.abort();
+      }
+      const [contentType, body] = response;
+      return route.fulfill({ contentType, body, headers: {
+        "content-security-policy": "default-src 'self'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'",
+        "cache-control": "no-store", "referrer-policy": "no-referrer",
+      } });
+    });
+    await page.goto(site + path);
+    if (path === "/account") await ready(page);
+    else await button(page, "Review report").waitFor();
+    return page;
+  }
+
+  await t.test("both URLs resolve and confirm before filing, separate regular and official tracks", async () => {
+    const dedicated = await surface(a, "id", "/dmca", true);
+    await assertFits(dedicated);
+    for (const [name, value] of Object.entries({ target: proof(5), evidence: proof(2),
+      ownership: proof(70), realName: example, reason: statement })) await field(dedicated, name).fill(value);
+    await button(dedicated, "Review report").tap();
+    assert.equal(await dedicated.getByRole("dialog").count(), 0);
+    assert.equal(await field(dedicated, "address").evaluate(input => input.validity.valueMissing), true);
+    await field(dedicated, "address").fill(address);
+    await button(dedicated, "Review report").tap();
+    const modal = dedicated.getByRole("dialog");
+    assert.ok((await modal.innerText()).includes(proof(5)));
+    assert.equal((await modal.innerText()).includes(address), false);
+    await assertFits(dedicated);
+    await button(modal, "Sign and file").evaluate(el => el.click());
+    await button(modal, "Cancel").tap();
+    await status(dedicated, "Nothing was signed");
+    assert.deepEqual(signatures, []);
+    assert.equal((await send(operator, "model")).count, 0);
+    await button(dedicated, "Review report").tap();
+    await button(modal, "Sign and file").tap();
+    await status(dedicated, "submitted");
+    assert.equal(await field(dedicated, "address").inputValue(), "");
+    await dedicated.close();
+
+    const regular = await surface(a, "id", "/takedown");
+    assert.equal(await field(regular, "address").isVisible(), false);
+    await field(regular, "track").selectOption("official");
+    await field(regular, "type").selectOption("T2");
+    for (const [name, value] of Object.entries({ claim: proof(71), evidence: proof(2),
+      ownership: proof(70), realName: example, address, reason: "Separate name" }))
+      await field(regular, name).fill(value);
+    await button(regular, "Review report").click();
+    assert.ok((await regular.getByRole("dialog").innerText()).includes(proof(8)));
+    await button(regular, "Sign and file").click();
+    await status(regular, "submitted");
+    assert.equal(await field(regular, "address").isVisible(), false);
+    await field(regular, "track").selectOption("regular");
+    await field(regular, "type").selectOption("T2");
+    await field(regular, "target").fill(proof(6));
+    await field(regular, "reason").fill("Ordinary copyright");
+    await field(regular, "evidence").fill(proof(2));
+    await button(regular, "Review report").click();
+    await button(regular, "Sign and file").click();
+    await regular.waitForFunction(() => document.querySelector('[name="target"]').value === "");
+    assert.equal((await send(operator, "model")).count, 3);
+    assert.deepEqual(signatures, Array(3).fill("request-takedown"));
+    await regular.close();
+  });
+
+  await t.test("follow all topic kinds, deduplicate, page and mark across two surfaces", async () => {
+    const reader = await surface(a, "id", "/account", true);
+    for (const [i] of topics.entries()) {
+      await reader.getByLabel("Follow activity").selectOption(String(i));
+      await button(reader, "Follow").tap();
+      await ready(reader);
+      await status(reader, "Following.");
+    }
+    for (let n = 101; n < 118; n++) {
+      const shared = n === 101;
+      await send(operator, "source", { ref: proof(n), source: "community", actor: b.actor,
+        kind: shared ? "comment" : "activity", thread: shared ? proof(20) : null,
+        chatroom: shared ? proof(21) : null, classification: "public", at: Date.now() });
+    }
+    await button(reader, "Refresh").tap();
+    await ready(reader);
+    assert.equal(await reader.getByRole("article").count(), 16);
+    await button(reader, "Older notifications").tap();
+    await ready(reader);
+    assert.equal(await reader.getByRole("article").count(), 1);
+    await button(card(reader, "New comment"), "Open activity").tap();
+    await ready(reader);
+    assert.equal(opened.at(-1).ref, proof(101));
+    await button(reader, "Mark read").tap();
+    await ready(reader);
+    const pm = await surface(a, "pm", "/account");
+    await button(pm, "Older notifications").click();
+    await button(card(pm, "New comment"), "Mark unread").waitFor();
+    await assertFits(reader);
+    for (const [i] of topics.entries()) {
+      await reader.getByLabel("Follow activity").selectOption(String(i));
+      await button(reader, "Unfollow").tap();
+      await ready(reader);
+      assert.equal(await reader.getByRole("article").count(), i === 2 ? 0 : 1);
+    }
+    await reader.close();
+    await pm.close();
+  });
+
+  await t.test("PM and ID share admin read state, signed screening, private decisions and owner notices", async () => {
+    await send(operator, "owner", b.actor);
+    const user = await login(await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]));
+    const file = async n => send(user, "file", await submit(user, note(user, "T1", [{ ...object, id: proof(n) }])));
+    for (const n of [12, 13]) {
+      const filing = await file(n);
+      const finding = await submit(operator, { filing: filing.id, item: 0, prior: null,
+        state: "clear", rationale: "bad-faith", reason: "reviewed" }, { operation: "find-bad-faith" });
+      assert.ok((await send(operator, "decide", finding)).id);
+    }
+    assert.ok((await file(77)).id);
+    const multi = await submit(a, note(a, "T4", [{ ...object, id: proof(14) },
+      { scope: "name", namespace: a.id, id: proof(15) }]));
+    assert.ok((await send(a, "file", multi)).id);
+    for (const [kind, source, ref] of [["dmca-email", "retained-delivery", proof(81)],
+      ["user", "account-review", proof(82)]]) {
+      assert.ok((await send(operator, "source", { kind, source, ref, classification: "private", at: Date.now() })).id);
+    }
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    for (const page of [pm, id]) {
+      for (const title of ["Content report", "Namespace report", "Account report",
+        "Copyright report", "Official DMCA claim", "Priority DMCA review"])
+        assert.ok(await card(page, title).count());
+      const visible = await page.locator("body").innerText();
+      for (const hidden of [a.actor, user.actor, example, address, statement]) assert.equal(visible.includes(hidden), false);
+      await assertFits(page);
+    }
+    await button(pm, "Open priority review").click();
+    await ready(pm);
+    assert.equal(opened.at(-1).ref, proof(81));
+    await button(card(pm, "Account report"), "Review report").click();
+    await ready(pm);
+    assert.equal(opened.at(-1).ref, proof(82));
+    const exact = page => card(page, "Official DMCA claim").last();
+    await button(exact(pm), "Mark read").click();
+    await status(pm, "Marked read.");
+    await button(id, "Refresh").tap();
+    await button(exact(id), "Mark unread").waitFor();
+    await button(id, "Screen filing").tap();
+    await ready(id);
+    await id.getByLabel("Decision", { exact: true }).selectOption("accept");
+    await id.getByLabel("Private reason").fill("Verified evidence");
+    await button(id, "Sign decision").tap();
+    await status(id, "Screening decision recorded.");
+    assert.equal((await send(operator, "pending")).length, 0);
+
+    await button(exact(pm), "Review report").click();
+    await ready(pm);
+    assert.equal(await pm.locator(".byline bdi").innerText(), a.actor);
+    assert.equal(await pm.locator(".report-text").innerText(), statement);
+    assert.equal(await pm.locator("img").count(), 0);
+    assert.equal(await pm.locator(".review-detail > form .hash").innerText(), proof(5));
+    assert.equal((await pm.locator("body").innerText()).includes(address), false);
+    await button(pm, "View restricted contact").click();
+    await status(pm, "Contact access recorded.");
+    assert.ok((await pm.locator(".contact").innerText()).includes(address));
+    await button(pm, "Hide contact").click();
+    await status(pm, "Contact hidden.");
+    assert.equal(await pm.locator(".contact").innerText(), "");
+    assert.equal((await send(operator, "contact-counts")).reads, 1);
+    await pm.getByLabel("Decision", { exact: true }).selectOption("grant");
+    await pm.getByLabel("Rationale").selectOption("misattribution");
+    await pm.getByLabel("Private reason").fill("reviewed");
+    await assertFits(pm);
+    await button(pm, "Sign decision").click();
+    await status(pm, "Decision recorded.");
+    assert.deepEqual(await send(b, "notices"), []);
+    await button(exact(id), "Review report").tap();
+    await ready(id);
+    await assertFits(id);
+    await button(id, "Send owner notice").tap();
+    await status(id, "owner’s private inbox");
+    assert.equal(await button(id, "Send owner notice").count(), 0);
+    const notes = await send(b, "notices");
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].target.id, proof(5));
+    assert.equal(JSON.stringify(notes).includes(a.actor), false);
+    assert.deepEqual(signatures.slice(-3), ["screen-takedown", "grant-takedown", "review-takedown"]);
+
+    await send(operator, "demote", true);
+    await button(pm, "View restricted contact").click();
+    await status(pm, "Could not confirm");
+    assert.equal(await pm.locator(".review-detail").innerText(), "");
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 0);
+    assert.equal((await send(operator, "contact-counts")).reads, 1);
+    await send(operator, "demote", false);
+    await pm.close();
+    await id.close();
+  });
+
+  await t.test("leaving a view cancels confirmation and ignores late catalog responses", async () => {
+    const page = await surface(a, "id", "/takedown");
+    const count = signatures.length;
+    await field(page, "target").fill(proof(19));
+    await field(page, "reason").fill("Cancel this");
+    await button(page, "Review report").click();
+    await page.getByRole("dialog").waitFor();
+    await page.evaluate(() => window.exitReview());
+    assert.equal(await page.locator("main").innerText(), "");
+    assert.equal(signatures.length, count);
+    await page.close();
+
+    let pause = false;
+    const waiting = Promise.withResolvers(), resume = Promise.withResolvers();
+    const admin = await surface(operator, "id", "/account", false, async op => {
+      if (pause && op === "contact") {
+        waiting.resolve();
+        await resume.promise;
+      }
+    });
+    await button(card(admin, "Official DMCA claim").last(), "Review report").click();
+    await ready(admin);
+    pause = true;
+    await button(admin, "View restricted contact").click();
+    await waiting.promise;
+    await admin.evaluate(() => window.exitReview());
+    resume.resolve();
+    await admin.waitForFunction(() => !document.querySelector(".account-review"));
+    assert.equal(await admin.locator("main").innerText(), "");
+    await admin.close();
+  });
+  assert.deepEqual(errors, []);
+});

@@ -52,7 +52,7 @@ export function takedownForm(path) {
       <label>Ownership evidence ID<input name="ownership" spellcheck="false" required></label>
       <p>Contact details are restricted to authorized copyright reviewers. Keep them out of your reason.</p>
     </fieldset>
-    <button disabled>Review, sign and submit</button><p role="status" aria-live="polite"></p>
+    <button disabled>Review report</button><p role="status" aria-live="polite"></p>
   </form>`;
 }
 
@@ -81,15 +81,58 @@ export async function formPacket(path, fields, host) {
   const event = { schema: "id.namespace.control/v1", actor, namespace, era,
     operation: "request-takedown", nonce, at: Date.now(), data };
   validateCopyright(event, contact);
-  check(host.principal().actor === actor);
+  const active = host.principal();
+  check(active.actor === actor && active.namespace === namespace && active.era === era);
   return { signed: await host.sign(event), contact };
+}
+
+// Resolve any claim before asking the filer to sign. Render only plain text,
+// and never put the separate contact record in the confirmation or URL.
+function confirmReport(form, event, signal) {
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("aria-labelledby", "confirm-title");
+  dialog.innerHTML = `<h2 id="confirm-title">Confirm private report</h2>
+    <p class="track"></p><p class="hash"></p><p class="report-text"></p>
+    <div class="actions"><button autofocus type="button">Cancel</button>
+    <button type="button" class="accent">Sign and file</button></div>`;
+  const target = event.data.targets[0];
+  dialog.querySelector(".track").textContent = event.data.copyright?.kind === "official" ?
+    "Official DMCA claim" : event.data.copyright ? "Copyright report" : "General takedown";
+  dialog.querySelector(".hash").textContent = [target.scope, target.id, target.namespace].filter(Boolean).join(" · ");
+  dialog.querySelector(".report-text").textContent = event.data.reason;
+  form.after(dialog);
+  return new Promise(resolve => {
+    function cancel() { finish(false); }
+    function finish(accepted) {
+      signal.removeEventListener("abort", cancel);
+      dialog.close();
+      dialog.remove();
+      resolve(accepted);
+    }
+    const [back, submit] = dialog.querySelectorAll("button");
+    back.addEventListener("click", cancel);
+    dialog.addEventListener("cancel", cancel);
+    submit.addEventListener("click", click => { if (click.isTrusted) finish(true); });
+    signal.addEventListener("abort", cancel, { once: true });
+    dialog.showModal();
+  });
 }
 
 export function mountTakedownForm(root, path, host, signal) {
   signal.throwIfAborted();
+  check(window.top === window);
+  const { actor, namespace, era } = host.principal();
   root.innerHTML = takedownForm(path);
   const form = root.querySelector("form"), submit = form.querySelector("button");
   const official = form.querySelector("[data-official]"), status = form.querySelector('[role="status"]');
+  function live() {
+    signal.throwIfAborted();
+    const current = host.principal();
+    if (!root.contains(form) || current.actor !== actor || current.namespace !== namespace || current.era !== era) {
+      form.remove();
+      throw Error("Account changed");
+    }
+  }
   const sync = () => {
     official.hidden = official.disabled = form.elements.namedItem("track").value !== "official";
   };
@@ -99,20 +142,37 @@ export function mountTakedownForm(root, path, host, signal) {
   signal.addEventListener("abort", () => form.remove(), { once: true });
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    if (submit.disabled) return;
+    if (!event.isTrusted || submit.disabled) return;
     submit.disabled = true;
+    form.inert = true;
+    let cancelled = false;
     try {
-      const packet = await formPacket(path, new FormData(form), host);
-      signal.throwIfAborted();
+      live();
+      const packet = await formPacket(path, new FormData(form), {
+        principal: () => host.principal(),
+        resolveClaim: (who, id) => host.resolveClaim(who, id, signal),
+        sign: async event => {
+          live();
+          cancelled = !await confirmReport(form, event, signal);
+          live();
+          check(!cancelled);
+          return host.sign(event, signal);
+        },
+      });
+      live();
       const saved = await host.submit(path, packet, signal);
-      signal.throwIfAborted();
+      live();
       check(saved?.id);
       form.reset();
       sync();
       status.textContent = "Your report was submitted for review.";
     } catch {
-      status.textContent = "The report could not be filed. Check the details and your active account.";
-    } finally { submit.disabled = false; }
+      status.textContent = cancelled ? "Report cancelled. Nothing was signed." :
+        "The report could not be filed. Check the details and your active account.";
+    } finally {
+      submit.disabled = false;
+      form.inert = false;
+    }
   }, { signal });
 }
 
