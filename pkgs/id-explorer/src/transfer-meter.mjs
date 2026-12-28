@@ -1,5 +1,8 @@
 // Internal host telemetry. Isolate each release, variant and principal in
 // its own SQLite Durable Object, with no cross-partition index.
+import { runScope } from "../player/run-metering.mjs";
+import { transferOverview } from "./transfer-overview.mjs";
+
 const natural = n => Number.isSafeInteger(n) && n >= 0;
 const finite = n => Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
 const fraction = n => finite(n) && n <= 1;
@@ -133,7 +136,7 @@ function tuningSeries(rows, publicBundle) {
   return { assembly, edge, compression, network, waste, bloom, diff, ...(storage.length && { storage }) };
 }
 
-export function transferMeter({ storage, scope, allowed, publicBundle = () => false,
+export function transferMeter({ storage, scope, allowed, tagsFor, publicBundle = () => false,
   now = Date.now, retentionMs = 86_400_000, capacity = 1024 }) {
   check(hash(scope) && typeof allowed === "function" && natural(capacity) && capacity > 0 &&
     capacity <= 4096 && natural(retentionMs) && retentionMs > 0 && retentionMs <= 86_400_000);
@@ -214,5 +217,22 @@ export function transferMeter({ storage, scope, allowed, publicBundle = () => fa
     check(allowed("aggregate", scope) === true && (!decisions || allowed("decisions", scope) === true));
     return summary;
   }
-  return Object.freeze({ observe, report, prune });
+  // Resolve tags only through the trusted host's immutable partition map.
+  // A caller cannot select an app, build or variant through a report.
+  function overview(windowMs) {
+    check(natural(windowMs) && windowMs > 0 && windowMs <= retentionMs);
+    function identity() {
+      check(allowed("aggregate", scope) === true && typeof tagsFor === "function");
+      return runScope(tagsFor(scope));
+    }
+    const tags = identity();
+    const through = storage.transactionSync(expire);
+    const since = through - windowMs;
+    const rows = storage.sql.exec("SELECT data FROM transfer_log WHERE at>? AND at<=? ORDER BY seq", since, through);
+    const summary = transferOverview(rows, publicBundle);
+    const { dropped, overwritten } = state();
+    check(JSON.stringify(identity()) === JSON.stringify(tags) && allowed("aggregate", scope) === true);
+    return { tags, since, through, lifetimeLoss: { dropped, overwritten }, ...summary };
+  }
+  return Object.freeze({ observe, report, prune, ...(typeof tagsFor === "function" && { overview }) });
 }
