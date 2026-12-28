@@ -1915,7 +1915,7 @@ mod tests {
             "handle":"fx-12","host_repo":"a/b","workflow":"test.yml",
             "state":"live","run_id":89,"run_attempt":2
         }});
-        let recover = |v| registered_run(v, "fx-12", "a/b", "test.yml");
+        let recover = |v: &Value| registered_run(v, "fx-12", "a/b", "test.yml");
         assert_eq!(recover(&row), Some((89, 2)));
         for (field, value) in [
             ("state", json!("open")),
