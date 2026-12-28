@@ -1,5 +1,6 @@
 // Internal, account-scoped reconnect. Only immutable graph IDs and confirmed
 // heads enter the checkpoint. The host owns the private stores and transport.
+import { measuredPull, reconnectStage } from "./reconnect-trace.mjs";
 import { loadBatch, serveBatch } from "./batch.mjs";
 import { readChunkedObject } from "./chunks.mjs";
 import { descriptor, digest } from "./pack.mjs";
@@ -149,7 +150,7 @@ export async function receiveUpload(host, request, pull) {
   return { ok: true, id, head: receipt.head };
 }
 
-async function upload(ctx, host, row, index) {
+async function upload(ctx, host, row, index, counters) {
   const { object, file } = row;
   const request = { ...ctx.scope, index, ...row };
   let live = true;
@@ -160,7 +161,7 @@ async function upload(ctx, host, row, index) {
   });
   await ctx.gate("upload", object);
   let receipt;
-  try { receipt = await host.upload(structuredClone(request), pull, ctx.signal); }
+  try { receipt = await host.upload(structuredClone(request), measuredPull(pull, counters), ctx.signal); }
   finally { live = false; }
   await ctx.gate("upload", object);
   check(receipt?.ok === true && receipt.id === operation(request) && graphId(receipt.head), "acknowledgement");
@@ -191,7 +192,7 @@ export async function serveReconnectBatch(host, body) {
   });
 }
 
-async function descriptions(ctx, host, targets) {
+async function descriptions(ctx, host, targets, counters) {
   for (const object of targets) await ctx.gate("download", object);
   const batch = await loadBatch({
     items: targets.map((ref, i) => ({ id: "item-" + i, priority: "boot", args: { ref } })),
@@ -202,6 +203,10 @@ async function descriptions(ctx, host, targets) {
       return host.send({ ...body, scope: ctx.scope }, signal);
     },
   });
+  if (counters) {
+    const { requests, bandwidthBytes, cacheHits, cacheBytes } = batch.metering;
+    Object.assign(counters, { requests, transferredBytes: bandwidthBytes, cacheHits, cacheBytes });
+  }
   return batch.items.map((row, i) => {
     check(row.status === "ok" && row.hash === targets[i], "catchup");
     const file = JSON.parse(decoder.decode(row.bytes));
@@ -231,16 +236,24 @@ export async function drainReconnect(host) {
   try {
     while (state.heads.length < outgoing.length) {
       const index = state.heads.length;
-      state.heads.push(await upload(ctx, host, outgoing[index], index));
+      state.heads.push(await reconnectStage(host, "push",
+        counters => upload(ctx, host, outgoing[index], index, counters)));
       await advance();
     }
     const targets = incoming.slice(state.received);
-    const files = targets.length ? await descriptions(ctx, host, targets) : [];
+    const files = targets.length ? await reconnectStage(host, "batch",
+      counters => descriptions(ctx, host, targets, counters)) : [];
     for (const [index, object] of targets.entries()) {
-      await syncPartial({
-        object, file: files[index], store: ctx.scopedStore("download", object),
-        pull: host.pull, authorize: id => ctx.gate("download", id),
-        maxObjectBytes: ctx.maxObjectBytes, signal: ctx.signal, report: host.report,
+      await reconnectStage(host, "pull", async counters => {
+        const { metering } = await syncPartial({
+          object, file: files[index], store: ctx.scopedStore("download", object),
+          pull: measuredPull(host.pull, counters), authorize: id => ctx.gate("download", id),
+          maxObjectBytes: ctx.maxObjectBytes, signal: ctx.signal, report: host.report,
+        });
+        if (counters) {
+          counters.cacheHits = metering.reusedChunks;
+          counters.cacheBytes = metering.reusedBytes;
+        }
       });
       await ctx.gate("download", object);
       state.received++;

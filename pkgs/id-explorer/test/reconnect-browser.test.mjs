@@ -98,13 +98,20 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     await page.waitForFunction(()=>client.state.events.some(row=>row.state==="retry"));
     assert.equal(attempts.length,1);
     assert.equal(attempts[0][0],"foreground");
+    const foreground = await page.evaluate(() => client.state.spans);
+    assert.equal(foreground.length,1);
+    assert.equal(foreground[0].outcome,"failed");
+    assert.ok(foreground[0].transferredBytes >= attempts[0][2].length);
     assert.equal(await page.evaluate(async ()=>{
       client.close();
       const channel = new MessageChannel();
       const ready = new Promise(resolve=>{ channel.port1.onmessage=()=>resolve(); });
       window.workerDone = new Promise(resolve=>{
         navigator.serviceWorker.addEventListener("message",event=>{
-          if (event.data?.type==="drained") resolve(event.data.status);
+          if (event.data?.type==="drained") {
+            window.workerSpans = event.data.spans;
+            resolve(event.data.status);
+          }
         });
       });
       registration.active.postMessage(secret,[channel.port2]);
@@ -120,6 +127,13 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     assert.deepEqual(wake,{ status:{ state:"idle",completed:1,blocked:0 },pending:0 });
     assert.equal(attempts.length,2);
     assert.equal(attempts[1][0],"worker");
+    const worker = await page.evaluate(() => window.workerSpans);
+    assert.equal(worker.length,1);
+    assert.equal(worker[0].query,"push");
+    assert.equal(worker[0].outcome,"complete");
+    assert.equal(worker[0].transferredBytes,foreground[0].transferredBytes);
+    assert.notEqual(worker[0].trace.traceId,foreground[0].trace.traceId);
+    assert.doesNotMatch(JSON.stringify([worker,foreground]),/edit-1|private-progress|browser-private-user|account-history/);
     assert.deepEqual(attempts[0].slice(1),attempts[1].slice(1));
     assert.deepEqual([...ledger.values()],["private-progress"]);
     assert.equal(await page.evaluate(async ()=>{

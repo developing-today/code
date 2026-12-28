@@ -131,3 +131,21 @@ logical edit after an intentionally lost acknowledgement and a worker
 retry. A second edit survives registration refusal and drains on the next
 foreground start. Set `CHROME_BIN` for the browser case. No public endpoint
 or deployed service worker is changed.
+
+## Private sync measurement
+
+The trusted client may pass a `reconnectTrace` with the active run’s
+`parent` and an authorized meter writer as `observe`. A fresh worker
+uses a fresh context unless the host supplies a verified parent.
+Checkpoints and protocol messages contain no trace material.
+
+Each attempted object push or pull and each descriptor batch gets a
+separate sync span. Push and pull count fragment requests at the local
+adapter and actual returned payload bytes, including metadata. A failed
+request does not count a reserved length as bytes transferred. The push
+receipt and transport envelopes are outside this count. On a completed
+pull, cache counters cover verified reused chunks and their bytes.
+Batch counters come from the parser and include its framing. A failed
+batch with no completed measurement leaves its counters absent.
+A completed checkpoint has no further transfers to report. Meter loss
+does not change the checkpoint or retry decision.
