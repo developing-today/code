@@ -9,10 +9,10 @@ use ed25519_dalek::SigningKey;
 use id_worlds::program_bundle::{ProgramSpec, export};
 use id_worlds::shell_listing::{
     CONFORMANCE_REPORT_EVIDENCE, ListingArtifact, ListingContractPin, ListingError,
-    REPRODUCED_OUTCOME, SHELL_VERIFICATION_CATEGORY, SHELL_VERIFICATION_PROFILE,
-    SHELL_VERIFICATION_PROFILE_VERSION, ShellVerification, publish_verification, read_verification,
-    ListingEvidence, ListingSource, ListingStatement, SHELL_LISTING_PROFILE,
-    SHELL_LISTING_PROFILE_VERSION, ShellListing, blake3_digest,
+    ListingEvidence, ListingSource, ListingStatement, REPRODUCED_OUTCOME, SHELL_LISTING_PROFILE,
+    SHELL_LISTING_PROFILE_VERSION, SHELL_VERIFICATION_CATEGORY, SHELL_VERIFICATION_PROFILE,
+    SHELL_VERIFICATION_PROFILE_VERSION, ShellListing, ShellVerification, blake3_digest,
+    publish_verification, read_verification,
 };
 
 fn sample_verification() -> ShellVerification {
@@ -34,7 +34,11 @@ fn sample_verification() -> ShellVerification {
     }
 }
 
-fn sample_listing(artifact: ListingArtifact, contract: ListingContractPin, report_digest: String) -> ShellListing {
+fn sample_listing(
+    artifact: ListingArtifact,
+    contract: ListingContractPin,
+    report_digest: String,
+) -> ShellListing {
     ShellListing {
         profile: SHELL_LISTING_PROFILE.to_owned(),
         profile_version: SHELL_LISTING_PROFILE_VERSION,
@@ -203,7 +207,11 @@ fn parse_and_publish_reject_malformed_profile_outcome_and_digests() {
 #[test]
 fn of_report_rejects_uncited_report_bytes() {
     let doc = sample_verification();
-    let listing = sample_listing(doc.artifact.clone(), doc.contract.clone(), doc.report.clone());
+    let listing = sample_listing(
+        doc.artifact.clone(),
+        doc.contract.clone(),
+        doc.report.clone(),
+    );
 
     // Report bytes whose blake3 digest is not cited by listing.evidence must be refused.
     let uncited_bytes = br#"{"result":"pass","extra":"uncited"}"#;
