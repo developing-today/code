@@ -85,6 +85,31 @@ fn find<'a>(entries: &'a [ChangelogEntry], saved: &Snapshot) -> Result<Option<&'
     }))
 }
 
+/// Check once for the whole private history, in the caller's read view.
+pub(in crate::collab_graph) fn positions(
+    rows: &impl ReadableTable<&'static str, &'static [u8]>,
+    d: &Descriptor,
+    owner: [u8; 32],
+) -> Result<std::collections::BTreeMap<String, Checkpoint>> {
+    let mut result = std::collections::BTreeMap::new();
+    let past = history(rows, &d.id()?, &d.classification, None)?;
+    for entry in past.entries {
+        let signed = entry.signed();
+        if signed.kind() != ChangeKind::Merge {
+            continue;
+        }
+        let Some(EntryRef::Content(id)) = signed.refs().first() else {
+            anyhow::bail!("missing merge reference");
+        };
+        ensure!(signed.actor() == &owner, "unexpected merge actor");
+        ensure!(
+            result.insert(hex::encode(id.digest()), entry.checkpoint()?).is_none(),
+            "repeated merge reference"
+        );
+    }
+    Ok(result)
+}
+
 pub(in crate::collab_graph) fn verify(
     rows: &impl ReadableTable<&'static str, &'static [u8]>,
     saved: &Snapshot,

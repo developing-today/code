@@ -6746,6 +6746,22 @@ fn test_graph_document_merge_requires_host_pins_and_distinct_modes() {
 }
 
 #[test]
+fn test_graph_document_history_requires_authority_without_creating_a_store() {
+    let root = TempDir::new().unwrap();
+    let help = run_cmd_success_stdout(&["graph", "document-history", "--help"], root.path());
+    for flag in ["--note-owner", "--editor-build", "--authority"] {
+        assert!(help.contains(flag));
+    }
+    let args = ["graph", "--store", "missing", "document-history", "doc", "--note-owner", "key",
+        "--editor-build", "build"];
+    let missing = run_cmd(&args, root.path());
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("--authority"));
+    assert!(!root.path().join("missing").exists());
+    assert!(!root.path().join(id_core::KEY_FILE).exists());
+}
+
+#[test]
 fn test_graph_fetch_pin_option() {
     let root = TempDir::new().unwrap();
     let help = run_cmd_success_stdout(&["graph", "fetch", "--help"], root.path());
