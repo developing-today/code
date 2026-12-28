@@ -692,19 +692,22 @@ grade_for = |score, banked, status| {
 
 ## Format changing campaign counters through one loop. Repeating separate
 ## decimal conversion at each interpolation creates large Wasm bodies.
+number_text : List(U64) -> List(Str)
+number_text = |numbers| List.map(numbers, |number| number.to_str())
+
 hud_numbers : Model -> List(Str)
-hud_numbers = |m| List.map([
+hud_numbers = |m| number_text([
     m.game_level, m.game_score, m.game_lives, m.game_tries, m.game_streak,
     m.game_hints, m.game_pick, miss_penalty(m.game_level), hint_cost(m.game_level),
-], |number| number.to_str())
+])
 
-hud_at : List(Str), U64 -> Str
-hud_at = |texts, index| List.get(texts, index) ?? ""
+text_at : List(Str), U64 -> Str
+text_at = |texts, index| List.get(texts, index) ?? ""
 
 score_text : Model -> Str
 score_text = |m| if m.game_status == 1 {
     hud = hud_numbers(m)
-    "Score: ${hud_at(hud, 1)}  Job: ${hud_at(hud, 0)}/8  Lives: ${hud_at(hud, 2)}  Tries: ${hud_at(hud, 3)}  Streak: ${hud_at(hud, 4)}"
+    "Score: ${text_at(hud, 1)}  Job: ${text_at(hud, 0)}/8  Lives: ${text_at(hud, 2)}  Tries: ${text_at(hud, 3)}  Streak: ${text_at(hud, 4)}"
 } else if m.game_status == 2 {
     "YOU WIN! Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked, m.game_status)}). Type next for a harder set with the score banked, or challenge to restart."
 } else if m.game_status == 3 {
@@ -880,9 +883,12 @@ settle_answer : Model, U64 -> Model
 settle_answer = |model, pick| {
     level = model.game_level
     exact = job_answer(level, model.game_set, model.game_seed)
+    unit = job_unit(level)
     if pick == exact {
         award = 50 + 25 * level + 25 * (model.game_tries - 1) + 10 * model.game_streak - hint_cost(level) * model.game_hints
         score = model.game_score + award
+        text = number_text([exact, award, score, level + 1, miss_penalty(level + 1), hint_cost(level + 1)])
+        prefix = "Exact - ${text_at(text, 0)} ${unit}! +${text_at(text, 1)} points."
         if level >= 8 {
             { ..model,
                 game_pick: pick,
@@ -890,7 +896,7 @@ settle_answer = |model, pick| {
                 game_streak: model.game_streak + 1,
                 game_status: 2,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. YOU WIN with ${score.to_str()} points (grade ${grade_for(score, model.game_banked, 2)})! Type next for a harder set (score banked), challenge to restart, or reset to clear.",
+                message: "${prefix} YOU WIN with ${text_at(text, 2)} points (grade ${grade_for(score, model.game_banked, 2)})! Type next for a harder set (score banked), challenge to restart, or reset to clear.",
             }
         } else {
             { ..model,
@@ -901,7 +907,7 @@ settle_answer = |model, pick| {
                 game_hints: 0,
                 game_streak: model.game_streak + 1,
                 ok: Bool.True,
-                message: "Exact - ${exact.to_str()} ${job_unit(level)}! +${award.to_str()} points. Job ${(level + 1).to_str()}/8 is harder: misses cost ${miss_penalty(level + 1).to_str()} and hints ${hint_cost(level + 1).to_str()}.",
+                message: "${prefix} Job ${text_at(text, 3)}/8 is harder: misses cost ${text_at(text, 4)} and hints ${text_at(text, 5)}.",
             }
         }
     } else {
@@ -919,10 +925,11 @@ settle_answer = |model, pick| {
         } else {
             ""
         }
+        text = number_text([pick, exact, deducted, tries, level, if model.game_lives > 1 { model.game_lives - 1 } else { 0 }, score])
         miss = if pick < exact {
-            "Too low: ${pick.to_str()} ${job_unit(level)} falls short.${band}"
+            "Too low: ${text_at(text, 0)} ${unit} falls short.${band}"
         } else {
-            "Too high: ${pick.to_str()} ${job_unit(level)} overshoots.${band}"
+            "Too high: ${text_at(text, 0)} ${unit} overshoots.${band}"
         }
         tries_word = if tries == 1 { "try" } else { "tries" }
         life_danger = if model.game_lives == 2 { " DANGER: last life." } else { "" }
@@ -941,7 +948,7 @@ settle_answer = |model, pick| {
                 game_score: score,
                 game_tries: tries,
                 ok: Bool.False,
-                message: "${miss} -${deducted.to_str()} points, ${tries.to_str()} ${tries_word} left on job ${level.to_str()}/8. Dial with +/+10/+100/-/-10/-100 or answer a new count; answers cannot be undone.${danger}",
+                message: "${miss} -${text_at(text, 2)} points, ${text_at(text, 3)} ${tries_word} left on job ${text_at(text, 4)}/8. Dial with +/+10/+100/-/-10/-100 or answer a new count; answers cannot be undone.${danger}",
             }
         } else if model.game_lives > 1 {
             lives = model.game_lives - 1
@@ -953,7 +960,7 @@ settle_answer = |model, pick| {
                 game_streak: 0,
                 game_lives: lives,
                 ok: Bool.False,
-                message: "${miss} Out of tries - the exact answer was ${exact.to_str()} ${job_unit(level)}. That costs a life; ${lives.to_str()} left.${life_danger} Retry job ${level.to_str()}/8.",
+                message: "${miss} Out of tries - the exact answer was ${text_at(text, 1)} ${unit}. That costs a life; ${text_at(text, 5)} left.${life_danger} Retry job ${text_at(text, 4)}/8.",
             }
         } else {
             { ..model,
@@ -964,7 +971,7 @@ settle_answer = |model, pick| {
                 game_lives: 0,
                 game_status: 3,
                 ok: Bool.False,
-                message: "${miss} Out of tries and out of lives - the exact answer was ${exact.to_str()} ${job_unit(level)}. GAME OVER with ${score.to_str()} points (grade ${grade_for(score, model.game_banked, 3)}). Type next to retry this set, challenge to restart, or reset to clear.",
+                message: "${miss} Out of tries and out of lives - the exact answer was ${text_at(text, 1)} ${unit}. GAME OVER with ${text_at(text, 6)} points (grade ${grade_for(score, model.game_banked, 3)}). Type next to retry this set, challenge to restart, or reset to clear.",
             }
         }
     }
@@ -976,9 +983,9 @@ game_lines = |m| {
         set_part = if m.game_set == 0 { "" } else { " (set ${(m.game_set + 1).to_str()})" }
         hud = hud_numbers(m)
         head = [
-            "Job ${hud_at(hud, 0)}/8${set_part}  Score: ${hud_at(hud, 1)}  Lives: ${hud_at(hud, 2)}  Tries: ${hud_at(hud, 3)}  Streak: ${hud_at(hud, 4)}  Hints: ${hud_at(hud, 5)}/3",
+            "Job ${text_at(hud, 0)}/8${set_part}  Score: ${text_at(hud, 1)}  Lives: ${text_at(hud, 2)}  Tries: ${text_at(hud, 3)}  Streak: ${text_at(hud, 4)}  Hints: ${text_at(hud, 5)}/3",
             job_prompt(m.game_level, m.game_set, m.game_seed),
-            "Pick: ${hud_at(hud, 6)} ${job_unit(m.game_level)}. Answer the exact count! Misses cost ${hud_at(hud, 7)}, hints ${hud_at(hud, 8)} each.",
+            "Pick: ${text_at(hud, 6)} ${job_unit(m.game_level)}. Answer the exact count! Misses cost ${text_at(hud, 7)}, hints ${text_at(hud, 8)} each.",
         ]
         if m.game_tries == 1 and m.game_lives == 1 {
             List.append(head, "DANGER: last life and last try - a miss ends the campaign.")
