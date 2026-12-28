@@ -73,3 +73,61 @@ current host never enables this path.
 
 Run `node --test test/payments-recording.test.mjs` in `pkgs/id-explorer`
 on Fleet or CI.
+
+## Public owner conversion check
+
+Use `verifyPublicConversion` with a registry-pinned verified policy and
+the transaction IDs of the issuance, conversion and release. The lookup,
+name resolver and blob reader have the same interface as
+`verifyPublicPayment`. Use only public reads. No method credentials,
+buyer session, private order, or signing key belongs in this call.
+
+Check the three individual reports as well as `pair`. Each payment
+must independently pass its checkpoint and output verification. Pairing
+also requires a matching issuance ID and policy, the method window,
+opposing holds for one exchange, a shared time, exact amounts,
+and corresponding escrow debits, sink and recipient. Missing evidence
+cannot establish a pair. A verified historical pair confers no right to
+reserve funds, convert again or resume a contract. Those decisions
+still require current authority and a complete journal.
+
+When the two deliveries have different timestamps, supply the trusted
+coordinator public key as `coordinator` and the signed release evidence as
+`proof`. The proof contains only the coordinator's signed decision and
+the two ledger-signed application receipts. The decision must precede
+or coincide with both deliveries. Its time controls the method window.
+A supplied pin or proof always requires this full verification, even if
+the timestamps happen to coincide.
+
+## Historical owner releases
+
+The private purchase host admits both signed sets of terms through
+`ownerOrder` against a fresh, authenticated issuance trace. Reservation
+still requires that exact tip at the provisional participant. Recovery
+does not create an exchange or permit a fresh hold without admission.
+
+When an exchange coordinator is present, replay needs its completed
+release. `completedRelease` authenticates the original holder and owner,
+the two prepared proofs, the signed decision and both application
+receipts. The purchase host checks the signed terms and matches the
+decision time, exchange ID, unit authorities, purchase and descriptor
+pins against the same bytes verified by `verifyPublicConversion`.
+An incomplete decision or a missing counterpart recording prevents
+replay. Retry after the normal checkpoint publisher catches up. No
+replay step submits a settlement or publishes the private order nonce.
+
+## Public purchase return check
+
+For a hosted reversal, call `verifyPublicReturn` with the verified policy,
+buyer public key, purchase ID, issuance transaction ID and `revocations`
+in settlement order. Supply the same public readers as for conversion.
+The result reports each verification separately. Aggregate verification
+requires that the revocation postings cover the exact original amount,
+refer to that specific issuance descriptor and use one signed observation
+inside the method window. A delayed debit can still satisfy that rule.
+
+This check covers up to 64 revocation transactions per request. Missing
+batches, an incomplete amount or missing publications cannot establish
+the aggregate. Read each report's contest and signature status separately.
+The check covers currency postings only. Entitlement withdrawals and the
+complete private allocation trace have their own authorities.

@@ -44,7 +44,8 @@ test("private catalog pages enforce host, member, token, limit and cursor bounda
   const next = await (await api("page=1&limit=2&cursor=" + data.nextCursor)).json();
   assert.equal(next.listings.length, 2);
   assert.equal(new Set([...data.listings, ...next.listings].map(row => row.id)).size, 4);
-  assert.equal((await api("page=1", member, false)).status, 403);
+  assert.equal((await api("page=1", member, false)).status, 200);
+  assert.equal((await api("page=1", { ...member, guest: true }, false)).status, 200);
   assert.equal((await api("page=1", { ...member, guest: true })).status, 403);
   assert.equal((await api("page=1", { ...member, apiToken: true, scopes: ["publish"] })).status, 403);
   for (const invalid of ["page=2", "page=1&page=1", "page=1&limit=0", "page=1&limit=41",
@@ -156,4 +157,174 @@ test("cursor and query limits cannot bypass suspension of two releases sharing o
   assert.deepEqual(next.listings, []);
   assert.equal(next.counts.atLeast.apps, 0);
   assert.equal(page().counts.atLeast.variants, 0);
+});
+
+test("private windows bound normal and discovery reads, deep links and publisher searches", async t => {
+  const { db, catalog, publish, write } = fixture(t);
+  const ids = Array.from({ length: 48 }, (_, i) => publish("Evergreen " + i, "1")).sort();
+  const target = ids.at(-1);
+  const { name } = catalog.lookup(target);
+  write({ op:"alias", id:target, alias:"Garden" });
+  const api = (query = {}, actor = member, privatePages = true) =>
+    storeResponse(new Request("https://host.test/try/store/api?" + new URLSearchParams(query)),
+      db, actor, null, null, { privatePages, now: () => now });
+  const get = async (query, actor) => {
+    const response = await api(query,actor);
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const published = result => result.listings.filter(row=>row.namespace === member.id).map(row=>row.id);
+  const first = await get();
+  assert.deepEqual(published(first),ids.slice(0,40));
+  assert.ok(first.listings.length > 40);
+  assert.equal(first.aliases.Garden,undefined);
+  assert.equal(first.window.counts.observedAt,new Date(now).toISOString());
+  const last = await get({cursor:first.window.nextCursor});
+  assert.equal(last.window.nextCursor,null);
+  assert.equal(last.listings.length,8);
+  assert.deepEqual(published(last),ids.slice(40));
+  for (const query of [{id:target},{alias:"Garden"},{namespace:member.id,name}]) {
+    const focused = await get(query);
+    assert.deepEqual(published(focused),[...ids.slice(0,40),target]);
+    assert.equal(focused.window.nextCursor,first.window.nextCursor);
+    assert.equal(focused.aliases.Garden,target);
+  }
+  const genre = await get({q:"evergreen",category:"community",genre:"arcade"});
+  assert.equal(genre.window.counts.atLeast.apps,48);
+  assert.deepEqual(published(genre),ids.slice(0,40));
+  assert.equal((await get({q:"evergreen",genre:"strategy"})).listings.length,0);
+  const byPublisher = await get({mode:"publisher",publisher:member.id});
+  assert.equal(byPublisher.window.counts.query.publisher,member.id);
+  assert.equal(byPublisher.window.counts.atLeast.apps,48);
+  assert.deepEqual(published(byPublisher),ids.slice(0,40));
+  const discovery = await get({discovery:"1",cursor:first.window.nextCursor});
+  assert.equal(discovery.appCount,8);
+  assert.match(discovery.appCountScope,/this page/);
+  assert.deepEqual(discovery.apps.map(row=>row.id).sort(),ids.slice(40));
+  const guest = { ...member, guest:true };
+  const landing = await (await api({},guest,false)).json();
+  assert.deepEqual(landing.window,first.window);
+  assert.deepEqual(published(landing),published(first));
+  const continuation = await (await api({cursor:landing.window.nextCursor},guest,false)).json();
+  assert.deepEqual(published(continuation),ids.slice(40));
+  assert.equal((await api({mode:"saved"},guest,false)).status,403);
+  assert.equal((await api({mode:"moderate"},guest,false)).status,403);
+  for (const query of [{mode:"other"},{mode:"publisher",publisher:"!"},{cursor:"@"},
+    {cursor:first.window.nextCursor,q:"other"},{mode:"saved",cursor:byPublisher.window.nextCursor},
+    {mode:"moderate",discovery:"1"}]) {
+    assert.equal((await api(query, admin)).status,400);
+  }
+});
+
+test("only explicit authorized moderation can page through hidden listings", t => {
+  const { db, catalog, publish, write } = fixture(t);
+  const ids = Array.from({length:44}, (_, i)=>publish("Hidden test " + i,"1")).sort();
+  const view = (query, actor = member) => db.transactionSync(()=>catalog.storeWindow(actor,query,now));
+  for (const id of ids) db.transactionSync(()=>catalog.write(member,{
+    op:"bookmark",owner:member.id,id,version:"1",digest:"a".repeat(64),saved:true,
+  }));
+  write({op:"hide",id:ids[40],hidden:true});
+  write({op:"alias",alias:"hidden test",id:ids[40]});
+  assert.throws(()=>view({mode:"moderate"}),{status:403});
+  assert.throws(()=>view({}, {...member,guest:true}),{status:403});
+  const bookmarks = view({mode:"saved"});
+  assert.equal(bookmarks.library.length,40);
+  const rest = view({mode:"saved",cursor:bookmarks.window.nextCursor});
+  assert.deepEqual(rest.listings.map(row=>row.id),ids.slice(41));
+  assert.deepEqual(view({mode:"saved"},admin).listings,[]);
+  const moderation = view({mode:"moderate"},admin);
+  const next = view({mode:"moderate",cursor:moderation.window.nextCursor},admin);
+  assert.equal(next.listings[0].id,ids[40]);
+  assert.equal(next.listings[0].hidden,true);
+  assert.equal(next.window.counts,undefined);
+  for (const actor of [admin,member]) {
+    for (const query of [{id:ids[40]},{alias:"hidden test"},{mode:"publisher",publisher:member.id}]) {
+      const snapshot = view(query,actor);
+      assert.equal(snapshot.aliases["hidden test"],undefined);
+      assert.equal(snapshot.window.counts.atLeast.apps,43);
+      assert.equal(snapshot.listings.some(row=>row.id===ids[40]),false);
+    }
+  }
+});
+
+test("pre-publisher indexes upgrade atomically without reviving hidden apps or counting a write twice", t => {
+  const { catalog, db, publish, write, page } = fixture(t);
+  const existing = publish("Existing","1");
+  const hidden = publish("Private","1");
+  write({op:"hide",id:hidden,hidden:true});
+  page();
+  // Reproduce the schema and postings from before publisher windows.
+  catalog.rows("DELETE FROM catalog_hits WHERE term GLOB 'publisher:*'");
+  catalog.rows("DELETE FROM catalog_tallies WHERE term GLOB 'publisher:*'");
+  catalog.rows("DROP TABLE catalog_index_features");
+  const fresh = publish("New","2");
+  const query = { mode:"publisher", publisher:member.id };
+  const read = () => catalog.storeWindow(member,query,now);
+  assert.throws(()=>db.transactionSync(()=>{
+    assert.equal(read().window.counts.atLeast.apps,2);
+    throw Error("rollback upgrade");
+  }),/rollback upgrade/);
+  assert.equal(catalog.one("SELECT count(*) AS n FROM catalog_hits WHERE term GLOB 'publisher:*'").n,1);
+  for (let i=0;i<2;i++) {
+    const result = db.transactionSync(read);
+    assert.deepEqual(result.listings.map(row=>row.id),[existing,fresh].sort());
+    assert.deepEqual(result.window.counts.atLeast,{listings:2,apps:2,versions:2,variants:2});
+  }
+  write({op:"hide",id:hidden,hidden:false});
+  assert.equal(db.transactionSync(read).window.counts.atLeast.apps,3);
+});
+
+test("public migration commits atomically and typed windows use the visible release set", async t => {
+  const db = catalogDb();
+  t.after(db.close);
+  const legacy = new Catalog(db.sql, []);
+  const req = (query = {}, actor = { ...member, guest:true }) => storeResponse(
+    new Request("https://host.test/try/store/api?" + new URLSearchParams(query)), db, actor);
+  const get = async (query, actor) => {
+    const response = await req(query, actor);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const ids = db.transactionSync(() => Array.from({length:43}, (_,i) => {
+    const command = upload("Legacy " + i, "1");
+    Object.assign(command.listing, { kind:"cartridge", systemId:"chip8" });
+    return legacy.publish(member, command).id;
+  })).sort();
+  const hidden = ids.splice(3,1)[0];
+  db.transactionSync(() => legacy.write(admin, {op:"hide",id:hidden,hidden:true}));
+  const exec = db.sql.exec.bind(db.sql);
+  db.sql.exec = (sql,...args) => {
+    if (sql.includes("CREATE TABLE IF NOT EXISTS publication_allowances")) throw Error("interrupt");
+    return exec(sql,...args);
+  };
+  assert.equal((await req()).status,500);
+  db.sql.exec = exec;
+  assert.equal(legacy.one("SELECT 1 FROM sqlite_master WHERE name='catalog_hits'"),undefined);
+  const landing = await get();
+  assert.equal(landing.listings.some(row => row.id === hidden),false);
+  assert.equal((await get({ id:hidden },admin)).listings.some(row => row.id === hidden),false);
+  assert.ok((await get({mode:"moderate"},admin)).listings.some(row => row.id === hidden));
+  // Simulate the earlier index format without type postings. Interleave
+  // a write before first use, then verify no double counts or hidden hits.
+  db.transactionSync(() => {
+    legacy.rows("DELETE FROM catalog_index_features WHERE feature='kind-system'");
+    for (const table of ["catalog_tallies", "catalog_hits"])
+      legacy.rows(`DELETE FROM ${table} WHERE term GLOB 'kind:*' OR term GLOB 'systemId:*'`);
+    const updated = upload("Legacy 42", "2");
+    Object.assign(updated.listing, { kind:"cartridge", systemId:"chip8" });
+    legacy.publish(member, updated);
+  });
+  const filter = {kind:"cartridge",systemId:"chip8"};
+  const first = await get(filter);
+  assert.equal(first.listings.length,40);
+  assert.ok(first.window.nextCursor);
+  const next = await get({...filter,cursor:first.window.nextCursor});
+  assert.equal(next.window.nextCursor,null);
+  assert.deepEqual([...first.listings,...next.listings].map(row=>row.id),ids);
+  assert.equal((await get({systemId:"chip8"})).window.counts.atLeast.listings,42);
+  assert.equal((await req({...filter,systemId:"nes",cursor:first.window.nextCursor})).status,400);
+  db.transactionSync(() => legacy.write(admin, {op:"hide",id:ids[41],hidden:true}));
+  const after = await get({...filter,cursor:first.window.nextCursor});
+  assert.deepEqual(after.listings.map(row=>row.id),[ids[40]]);
+  assert.equal((await get({systemId:"chip8"})).window.counts.atLeast.listings,41);
 });

@@ -68,3 +68,4 @@ Living document · Status: shipped (2026-10-23) · Register entry X10 · Trackin
 - Cron: `globalping-watch`.
 - Tracking epic: developing-today/code#8805.
 - Tracking in the register: NEVER-ISSUED (no GitHub issue).
+- Schedule registry: [`doc/fleet-schedule-registry.md`](../fleet-schedule-registry.md) (Surface 1 — Muse cron, `globalping-watch`, `interval@1h`, enabled).

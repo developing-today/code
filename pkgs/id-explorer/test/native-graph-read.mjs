@@ -17,15 +17,17 @@ const store = {
   getChunk: hash => chunks.get(hash),
   getFragment: (hash, offset, count) => chunks.get(hash).slice(offset, offset + count),
 };
-const { id: object, file } = await storeChunkedObject([bytes], store, { maxBytes: bytes.length });
+const sample = await storeChunkedObject([bytes], store, { maxBytes: bytes.length });
+const empty = await storeChunkedObject([], store, { maxBytes: 0 });
 const budget = { source: "native-conformance", maxObjectBytes: bytes.length, inFlightBytes: READ_WINDOW,
   maxOpen: 1, effects: 32, outputBytes: bytes.length, bandwidthBytes: 1 << 20 };
-const source = createPullSource({
-  authorize: id => id === object, lookup: () => ({ file, store }), maxObjectBytes: bytes.length,
-});
-const pull = webPull("https://id.test/internal/pull", (url, options) => pullResponse(new Request(url, options), source));
+
 const policy = workerPolicy({ publisher: "probe", app: "fixture", buildSha256: "a".repeat(64) }, "worker-grant-v1");
-async function observe(start, end) {
+async function observe(start, end, { id: object, file } = sample) {
+  const source = createPullSource({
+    authorize: id => id === object, lookup: () => ({ file, store }), maxObjectBytes: bytes.length,
+  });
+  const pull = webPull("https://id.test/internal/pull", (url, options) => pullResponse(new Request(url, options), source));
   const host = createGraphStreamHost({
     policy, authorize: binding => binding.object === object, budget, pull,
   });
@@ -40,4 +42,7 @@ async function observe(start, end) {
   assert.deepEqual(new Uint8Array(Buffer.concat(journal.map(e => e.bytes))), bytes.slice(start, end));
   return { frames, journal: journalRef(journal), bandwidth: host.metering().bandwidthBytes };
 }
-process.stdout.write(JSON.stringify({ object, full: await observe(0, bytes.length), range: await observe(7, 26) }));
+process.stdout.write(JSON.stringify({
+  object: sample.id, full: await observe(0, bytes.length), range: await observe(7, 26),
+  eof: await observe(bytes.length, bytes.length), point: await observe(7, 7), empty: await observe(0, 0, empty),
+}));

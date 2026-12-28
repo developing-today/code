@@ -1,3 +1,4 @@
+import { identityFixture } from "./release-identity-fixture.mjs";
 import { fixture } from "./connected-listing-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -224,4 +225,74 @@ test("cancelling the trusted host during a transfer leaves no live channel", asy
   await assert.rejects(openConnectedRelease(client, f.query, f.runtime), refused);
   await stopped(service.signal);
   assert.equal(service.signal.reason, "disconnected");
+});
+
+test("the app-bound port accepts only the exact publisher lease, never an ordinary release", async t => {
+  const f = await identityFixture(t, await fixture(t, "reviewed", true));
+  const { release: ordinary } = await f.open();
+  const { release: appRelease } = await f.admit();
+  for (const candidate of [undefined, null, ordinary, { ...appRelease }]) {
+    await assert.rejects(f.open({ appRelease: candidate }), refused);
+  }
+  const { release } = await f.open({ appRelease });
+  assert.equal((await release.run({ actions: [{ op: "view" }] })).ok, true);
+  assert.equal("currency" in release || "attest" in release || "challenge" in release, false);
+  assert.equal(f.registry.history(f.id).length, 1);
+  release.disconnect();
+  assert.ok(appRelease.current());
+  const pinned = await f.admit({}, { pin: f.pin });
+  await f.publish(f.manifest);
+  await assert.rejects(f.open({ appRelease: pinned.release }), refused);
+  assert.ok((await f.open({ appRelease: pinned.release, query: { ...f.query, pin: f.pin } })).release.current());
+});
+
+test("suspension interrupts remote work even if the publisher is reinstated immediately", async t => {
+  const f = await identityFixture(t, await fixture(t, "reviewed", true));
+  const { release: appRelease } = await f.admit();
+  const begun = Promise.withResolvers(), workers = new Set();
+  const { release, service } = await f.open({ appRelease, runtime: {
+    createWorker() {
+      const worker = { postMessage: () => begun.resolve(), terminate: () => workers.delete(worker) };
+      workers.add(worker);
+      return worker;
+    },
+  } });
+  const rejected = assert.rejects(release.run(), refused);
+  await begun.promise;
+  await f.transition("suspend");
+  assert.ok(service.signal.aborted && appRelease.signal.aborted);
+  await f.transition("reinstate");
+  await rejected;
+  assert.equal(workers.size, 0);
+  assert.equal(release.signal.reason, "revoked");
+  assert.deepEqual(f.receipts.map(r => r.outcome), ["revoked"]);
+  await assert.rejects(f.open({ appRelease }), refused);
+  const fresh = await f.admit();
+  const next = await f.open({ appRelease: fresh.release });
+  assert.ok(next.release.current());
+  await f.transition("revoke");
+  await stopped(next.release.signal);
+  assert.equal(next.release.signal.reason, "revoked");
+  await assert.rejects(f.admit(), refused);
+});
+
+test("a publisher revoke during remote source delivery suppresses the response", async t => {
+  const f = await identityFixture(t, await fixture(t, "service-roc", true));
+  const { release: appRelease } = await f.admit();
+  const { release, service, server } = await f.open({ appRelease });
+  const read = f.archive.read, send = server.postMessage.bind(server);
+  const leaked = [];
+  server.postMessage = packet => {
+    if (packet.value?.bytes) leaked.push(packet.seq);
+    send(packet);
+  };
+  f.archive.read = async (reader, id) => {
+    const row = read(reader, id);
+    if (id === f.source.id) await f.transition("revoke");
+    return row;
+  };
+  await assert.rejects(release.readSource(), refused);
+  await stopped(service.signal);
+  assert.equal(service.signal.reason, "revoked");
+  assert.deepEqual(leaked, []);
 });

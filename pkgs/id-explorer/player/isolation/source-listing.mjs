@@ -56,8 +56,15 @@ export async function showSourceListing(region, query, host) {
   region.replaceChildren(message);
   try {
     release = await resolveRelease(query, host);
+    // A private host may bind its own Store row to the verified release.
+    // Gate the entire surface, including source, demos and player controls.
+    if (host.acceptListing && host.acceptListing(release) !== true) {
+      clear();
+      return clear;
+    }
   } catch {
-    if (own()) message.textContent = "Release unavailable";
+    if (release) clear();
+    else if (own()) message.textContent = "Release unavailable";
     return clear;
   }
   if (!current()) return clear;

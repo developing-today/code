@@ -47,6 +47,7 @@ export function storageClient(allowances, { session, current, signal, operator, 
         check((head?.id ?? null) === previous);
         check((account === null ? head?.id : client.account(account).version) === version);
         if (namespace !== null) check(graph(namespace) && client.namespace(namespace).account === account);
+        return true;
       }
       authorized();
       check(values !== null || (account !== null && client.account(account).scope === "account"));
@@ -54,7 +55,7 @@ export function storageClient(allowances, { session, current, signal, operator, 
         limits: values === null ? null : limits(values) });
       const signature = await approve(record, attempt);
       authorized();
-      const receipt = await allowances.configure({ record, signature });
+      const receipt = await allowances.configure({ record, signature }, authorized);
       live();
       check(graph(receipt.id));
       return receipt.id;

@@ -121,7 +121,7 @@ function abi(r, types, functions, out, fuel) {
 }
 
 // The Roc compiler vectorizes fixed-size copies and integer operations in
-// Checklist. Only accept those SIMD encodings. Original validation already
+// Checklist and Core Graph. Only accept those SIMD encodings. Original validation already
 // checks lane bounds, alignments and types. Never scan literal or shuffle
 // bytes as instructions, even when they resemble a branch or a loop.
 const vectorOps = new Set([
@@ -131,10 +131,11 @@ function vectorInstruction(r) {
   const sub = r.uint();
   if (sub === 0x0c || sub === 0x0d) r.take(16);
   else if ([0x16, 0x17, 0x19, 0x1b, 0x1c, 0x1d, 0x1e].includes(sub)) r.byte();
-  else if ([0, 0x0b, 0x56, 0x5a, 0x5c, 0x5d].includes(sub)) {
+  else if ([0, 0x09, 0x0b, 0x56, 0x58, 0x5a, 0x5c, 0x5d].includes(sub)) {
+    // load32_splat (09) has a memarg. store8_lane (58) adds a lane byte.
     check(r.uint() < 64);
     r.uint();
-    if (sub === 0x56 || sub === 0x5a) r.byte();
+    if (sub === 0x56 || sub === 0x58 || sub === 0x5a) r.byte();
   } else check(vectorOps.has(sub));
 }
 

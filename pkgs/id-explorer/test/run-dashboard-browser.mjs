@@ -1,7 +1,7 @@
 // Browser oracles: real monitored workers, host transfer accounting,
 // exact nearest ranks on a separate control variant, and withdrawal.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
@@ -59,6 +59,11 @@ const bundle = async options => Buffer.from((await build({
 const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
 const host = await bundle({ stdin: { resolveDir: process.cwd(), contents: [
   'export { measureRunStage, newRunSpan, runTraceParent } from "./player/run-trace.mjs";',
+  'export { measurePeerSync } from "./player/run-peer-sync.mjs";',
+  'export { createPullSource } from "./graph/read-pull.mjs";',
+  'export { partialStore } from "./graph/partial.mjs";',
+  'export { storeChunkedObject } from "./graph/chunks.mjs";',
+  'export { digest } from "./graph/pack.mjs";',
   'export { createRunMeter } from "./player/run-metering.mjs";',
   'export { measureReleaseSizes } from "./player/release-sizes.mjs";',
   'export { showRunDashboard } from "./player/run-dashboard.mjs";',
@@ -69,13 +74,14 @@ const css = await readFile("player/run-dashboard.css");
 let dispose;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
-  const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+  const context = await browser.newContext({ viewport: { width: 1100, height: 850 } });
+  const page = await context.newPage();
   const errors = [];
   let downloads = 0;
   const root = newRunSpan(), server = [];
   const observe = component => input => server.push({ component, input });
   page.on("pageerror", error => errors.push(String(error)));
-  await page.route("**/*", async route => {
+  await context.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin !== "https://metrics.test") return route.abort();
     if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
@@ -188,10 +194,72 @@ try {
       show([failed], lease.signal);
     };
     window.reopen = () => show(variants, lease.signal);
-    window.fromStore = report => show([{ ...variants[0], cold: () => report }, variants[1]], lease.signal);
+    window.fromStore = (report, views) => show([{ ...variants[0], cold: () => report,
+      views: { cold: () => views } }, variants[1]], lease.signal);
+    // The private harness supplies the channel and the approved parent
+    // independently of the header delivered over the connection.
+    window.shareDemo = async channel => {
+      const { createPullSource, partialStore, storeChunkedObject } = await import("./host.mjs");
+      const store = partialStore(new Map()), maxObjectBytes = 256 << 10;
+      const { id, file } = await storeChunkedObject([captured.object.bytes], store,
+        { maxBytes: maxObjectBytes, expectedHash: captured.object.file.hash });
+      const pull = createPullSource({ authorize: object => object === id, lookup: () => ({ file, store }), maxObjectBytes });
+      const port = new BroadcastChannel(channel);
+      const host = observations.find(row => row.component === "host").input.trace;
+      let requests = 0, bytes = 0;
+      port.onmessage = async ({ data }) => {
+        if (data === "open") return port.postMessage(runTraceParent(host));
+        const reply = await pull(data);
+        requests++;
+        bytes += reply.bytes.length;
+        port.postMessage(reply);
+      };
+      window.stopSharing = () => {
+        port.close();
+        return { requests, bytes };
+      };
+      return { object: id, file };
+    };
     return { observations, receipts, frames, scope, control, sizes, passes: captured.metering.length + checked.metering.length,
       cold: cold.report().n, warm: warm.report().n, frameCount: cold.report().metrics.frameMs.n };
   }, { app, buildSha256, root, sourceLengths });
+  // A fresh peer downloads the real captured demo, including its manifest
+  // and group. Only the independently pinned descriptor crosses Playwright.
+  const peer = await context.newPage();
+  peer.on("pageerror", error => errors.push(String(error)));
+  await peer.goto("https://metrics.test/");
+  const channel = randomUUID();
+  const pin = await page.evaluate(channel => window.shareDemo(channel), channel);
+  const expected = proof.observations.find(row => row.component === "host").input.trace;
+  const sync = await peer.evaluate(async ({ channel, expected, pin }) => {
+    const { measurePeerSync, digest } = await import("./host.mjs");
+    const port = new BroadcastChannel(channel);
+    const exchange = request => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(Error("peer stopped")), 5000);
+      port.onmessage = event => {
+        clearTimeout(timer);
+        resolve(event.data);
+      };
+      port.postMessage(request);
+    });
+    try {
+      const header = await exchange("open"), rows = [];
+      const { bytes, metering } = await measurePeerSync({ ...pin, store: new Map(), pull: exchange,
+        authorize: id => id === pin.object, maxObjectBytes: 256 << 10, bandwidthBytes: 512 << 10,
+        report: () => { throw Error("unexpected discrepancy"); } },
+      { header, expected, observe: row => rows.push(row) });
+      if (digest(bytes) !== pin.file.hash || rows.length !== 1) throw Error("unverified peer transfer");
+      return { input: rows[0], payload: bytes.length, metadata: metering.metadataBytes };
+    } finally { port.close(); }
+  }, { channel, expected, pin });
+  await peer.close();
+  const sent = await page.evaluate(() => window.stopSharing());
+  assert.equal(sync.payload, pin.file.size);
+  assert.ok(sync.metadata > 0);
+  assert.deepEqual(sent, { requests: 3, bytes: sync.payload + sync.metadata });
+  assert.equal(sync.input.requests, sent.requests);
+  assert.equal(sync.input.transferredBytes, sent.bytes);
+  proof.observations.push({ component: "peer", input: sync.input });
   // Feed the same signed worker receipts and actual server reads into a
   // separate workerd actor and read them back from brand-new handles.
   const tags = { ...proof.scope, source: "owned-dashboard", cache: "cold" };
@@ -199,8 +267,10 @@ try {
   const stored = (action, args, roles) => call(action, args, { tags, roles,
     options: { capacity: 8, frameCapacity: 4096, retentionMs: 900000 }, at: Date.now() });
   const scopeHash = value => createHash("sha256").update(value).digest("hex");
+  const site = component => ({ deployment: scopeHash(component === "peer" ? "peer-proof" : "fleet-proof"),
+    instance: scopeHash(component) });
   for (const { component, input } of [...server, ...proof.observations]) {
-    const origin = { component, deployment: scopeHash("fleet-proof"), instance: scopeHash(component) };
+    const origin = { component, ...site(component) };
     assert.equal(await stored("span", [origin, input], ["write", "span"]), true);
   }
   for (const pair of proof.receipts)
@@ -210,7 +280,8 @@ try {
   const { spans } = await stored("spans", [], ["receipts"]);
   const { receipts } = await stored("read", [], ["receipts"]);
   const byComponent = Object.fromEntries(spans.map(row => [row.component, row]));
-  assert.deepEqual(Object.keys(byComponent).sort(), ["browser", "graph", "host", "server"]);
+  assert.deepEqual(Object.keys(byComponent).sort(), ["browser", "graph", "host", "peer", "server"]);
+  assert.equal(byComponent.peer.parentSpanId, byComponent.host.spanId);
   assert.equal(byComponent.server.parentSpanId, root.spanId);
   assert.equal(byComponent.graph.parentSpanId, byComponent.server.spanId);
   assert.equal(byComponent.host.parentSpanId, root.spanId);
@@ -219,7 +290,7 @@ try {
   assert.equal(receipts.length, 3);
   assert.ok(receipts.every(row => row.parentSpanId === byComponent.host.spanId));
   assert.ok([...receipts, ...spans].every(row => row.traceId === root.traceId));
-  assert.equal(new Set([...receipts, ...spans].map(row => row.spanId)).size, 7);
+  assert.equal(new Set([...receipts, ...spans].map(row => row.spanId)).size, 8);
   assert.doesNotMatch(JSON.stringify({ receipts, spans }), /<b>|private|app\.wasm/);
   const persisted = await stored("report", [600000], ["aggregate"]);
   const stages = await stored("stages", [600000, { query: "batch" }], ["aggregate"]);
@@ -227,13 +298,16 @@ try {
   assert.equal(stages.series[0].totals.requests, 1);
   assert.equal(persisted.metrics.frameMs.n, proof.frameCount);
   assert.equal(persisted.totals.transferredBytes, bytes.length);
-  assert.equal(JSON.stringify([persisted, stages]).includes(root.traceId), false);
-  await page.evaluate(report => window.fromStore(report), persisted);
+  const views = await stored("views", [600000, [site("peer"), site("graph")]], ["aggregate"]);
+  assert.equal(JSON.stringify([persisted, stages, views]).includes(root.traceId), false);
+  assert.doesNotMatch(JSON.stringify(views), /<b>|private|app\.wasm|raw-blake3|spanId|traceId/);
+  await page.evaluate(([report, stages]) => window.fromStore(report, stages), [persisted, views]);
   delete proof.observations;
   delete proof.receipts;
   delete proof.frames;
   proof.linked = { components: spans.length, receipts: receipts.length,
-    graphWireBytes: stages.series[0].totals.transferredBytes, moduleBytes: bytes.length };
+    graphWireBytes: stages.series[0].totals.transferredBytes, moduleBytes: bytes.length,
+    peerPulls: sent.requests, peerBytes: sent.bytes, peerPayload: sync.payload, peerMetadata: sync.metadata };
   const region = page.locator("main");
   const status = region.getByRole("status");
   const select = name => region.getByRole("combobox", { name });
@@ -242,6 +316,27 @@ try {
     .getByRole("cell").allTextContents();
   const rank = label => row("Stage timings (ms)", label);
   const count = n => n.toLocaleString("en-US");
+  const stage = label => row("Stage costs", label);
+  const choose = label => select("Stage view").selectOption({ label });
+  const peerCost = ["1", "0", "Too few", "Too few", "Too few", "3", count(sent.bytes), "0", "0"];
+  assert.deepEqual(await stage("peer · sync"), peerCost);
+  await choose("Deployment 1 · Instance 1");
+  assert.deepEqual(await stage("peer · sync"), peerCost);
+  assert.deepEqual(await stage("graph · query"), []);
+  await choose("Deployment 2");
+  assert.deepEqual(await stage("peer · sync"), []);
+  assert.equal((await stage("graph · query"))[6], count(proof.linked.graphWireBytes));
+  await choose("Query · pull");
+  assert.deepEqual(await stage("peer · sync"), peerCost);
+  await choose("Query · batch");
+  assert.deepEqual(await stage("peer · sync"), []);
+  assert.equal((await stage("graph · query"))[5], "1");
+  assert.equal((await region.textContent()).includes(scopeHash("graph")), false);
+  assert.equal((await region.textContent()).includes(scopeHash("fleet-proof")), false);
+  await page.evaluate(([report, stages]) => window.fromStore(report, stages),
+    [persisted, { ...views, tags: { ...tags, cache: "warm" } }]);
+  assert.equal(await region.innerText(), "Run metrics unavailable");
+  await page.evaluate(([report, stages]) => window.fromStore(report, stages), [persisted, views]);
   assert.equal(downloads, 1);
   assert.deepEqual(await row("Release sizes", "Compiled Wasm"), [count(bytes.length)]);
   assert.ok(proof.sizes.gzipBytes > 0);
@@ -262,6 +357,7 @@ try {
   assert.doesNotMatch(await region.textContent(), /private|a{32}|<img/);
   assert.equal(await region.locator("b,img,script").count(), 0);
   await select("Pass").selectOption("reload");
+  assert.equal(await select("Stage view").count(), 0);
   assert.equal((await rank("First guest view"))[0], "0");
   await select("Pass").selectOption("all");
   await select("Cache").selectOption("warm");

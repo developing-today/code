@@ -238,3 +238,9 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app bastion-turn
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:2338-2339` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  while `app.toml` declares `purity = "pure"` alongside
+  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:19`,
+  `Game.stdio_program` at `game/Game.roc:31`, 51 inline `expect` checks).

@@ -47,11 +47,40 @@ public final class OfflineBundleTest {
         if (!Files.isDirectory(assets.resolve("try/player"))) return; // Directory-only APK.
         Set<String> visited = new HashSet<>();
         visit(assets, "try/player/index.html", visited);
+        // The graph host and replay stylesheet are loaded on demand.
+        for (String path : new String[]{"try/graph/android-ordered.mjs", "try/player/replay.css"}) {
+            assertEquals(path, OfflineAssets.resolve("https://appassets.androidplatform.net/" + path,
+                    false, Set.of()));
+            visit(assets, path, visited);
+        }
+        assertTrue(visited.contains("try/graph/ordered-reads.mjs"));
+        assertTrue(visited.contains("try/graph/blake3.mjs"));
+        assertTrue(visited.contains("try/player/graph-stream.mjs"));
         assertTrue(visited.contains("try/player/player.mjs"));
         assertTrue(visited.contains("try/player/touch/view.mjs"));
         assertTrue(visited.contains("try/player/touch/tool-form.mjs"));
         assertTrue(visited.contains("try/community/target.mjs"));
         assertTrue(Files.isRegularFile(assets.resolve("try/player/catalog.json")));
+    }
+
+    @Test public void graphModulesAreOnlyExactLocalSubresources() {
+        // Oracle: only packaged dependencies, never a graph API or a navigation.
+        String origin = "https://appassets.androidplatform.net/";
+        for (String file : new String[]{"android-ordered", "ordered-reads", "batch", "bundle-manifest",
+                "read-pull", "chunks", "pack", "blake3"}) {
+            String path = "try/graph/" + file + ".mjs";
+            String url = origin + path;
+            assertEquals(path, OfflineAssets.resolve(url, false, Set.of()));
+            assertEquals("text/javascript", OfflineAssets.mime(path));
+            assertNull(OfflineAssets.resolve(url, true, Set.of()));
+            assertNull(OfflineAssets.resolve(url + "?v=1", false, Set.of()));
+            assertNull(OfflineAssets.resolve("https://other.test/" + path, false, Set.of()));
+        }
+        for (String path : new String[]{"try/graph/api", "try/graph/api?blob=id", "try/graph/app.mjs",
+                "try/graph/%70ack.mjs", "try/graph/../graph/pack.mjs", "try/store/store.mjs",
+                "try/community/people.mjs", "try/platforms/private.mjs"}) {
+            assertNull(OfflineAssets.resolve(origin + path, false, Set.of()));
+        }
     }
 
     private static void visit(Path assets, String path, Set<String> visited) throws Exception {

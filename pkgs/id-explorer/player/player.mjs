@@ -49,7 +49,7 @@ import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
-import { browserObjects, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
+import { browserObjects, canDeliverGraph, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -2282,9 +2282,13 @@ function schedule(id,at) {
 let graphReader;
 const graphAnswers = [];
 function askGraph(args) {
-  graphReader ??= import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
-    digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
-  }));
+  // The installed player has an APK-only HTTPS origin. Do not try a
+  // hosted graph endpoint when its local adapter or a dependency is absent.
+  graphReader ??= location.origin === "https://appassets.androidplatform.net"
+    ? import(new URL("../graph/android-ordered.mjs", location.href).href).then(m => m.androidGraphReader())
+    : import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
+        digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
+      }));
   return graphReader.then(read => read(args));
 }
 // Hand each request to the graph and carry on. The recorder keeps the exact
@@ -2311,8 +2315,8 @@ function deliverGraph() {
   for (const { session, call, value, error } of graphAnswers.splice(0)) {
     // The app may have restarted or withdrawn its request since it asked.
     if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
-    const asked = app.wants().requests.some(r => r?.id === call.request.id && r.cap === "graph.get");
-    if (!asked) continue;
+    if (!canDeliverGraph(meta.permissions, call.request, app.wants().requests,
+      liveSessionApi.canonicalRunJson)) continue;
     update(() => {
       const before = suppressAppHook;
       suppressAppHook = true;

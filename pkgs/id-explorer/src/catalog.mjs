@@ -1,7 +1,7 @@
 // SQL and all mutations stay synchronous. The owning Durable Object wraps
 // each write or download in storage.transactionSync, including quota checks.
-import { refreshPageIndex, selectPage } from "./catalog-pages.mjs";
-import { PublicationAllowances } from "./publication-allowances.mjs";
+import { preparePageIndex, refreshPageIndex, selectPage } from "./catalog-pages.mjs";
+import { DEFAULT_ALLOWANCE, PublicationAllowances } from "./publication-allowances.mjs";
 import { DEFAULT_ALIASES } from "./default-aliases.mjs";
 
 const PERSONAL = /^u-[a-f0-9]{64}$/;
@@ -117,12 +117,22 @@ function checkActor(actor) {
   requireValue(personal(actor?.id), "A personal identity is required.", 403);
 }
 
+function groupedGrants(rows) {
+  const groups = new Map();
+  for (const { namespace, member } of rows) {
+    if (!groups.has(namespace)) groups.set(namespace, []);
+    groups.get(namespace).push(member);
+  }
+  return Array.from(groups, ([namespace, members]) => ({ namespace, members }));
+}
+
 export class Catalog {
   #sql;
   #localPackageDecision;
   #counted = false;
   #allowances;
   #drafts = new WeakSet();
+  #publicPages = false;
   #retiredKeys;
   #replaysRefreshed = null;
 
@@ -216,17 +226,13 @@ export class Catalog {
     const namespaces = actor.guest ? [] : [actor.id, ...this.rows(
       "SELECT namespace FROM publishers WHERE member = ? ORDER BY namespace", actor.id
     ).map(row => row.namespace)];
-    const groups = new Map();
-    if (!actor.guest && actor.admin === true) {
-      for (const { namespace, member } of this.rows("SELECT * FROM publishers ORDER BY namespace, member")) {
-        if (!groups.has(namespace)) groups.set(namespace, []);
-        groups.get(namespace).push(member);
-      }
-    }
+    const grants = actor.guest || actor.admin !== true ? { groups: [] } :
+      this.#allowances ? this.publisherGrants(actor) :
+        { groups: groupedGrants(this.rows("SELECT * FROM publishers ORDER BY namespace, member")) };
     return {
       actor: actor.guest ? { id:actor.id, guest:true, admin:false } : { id:actor.id, admin:actor.admin === true },
       namespaces,
-      groups: Array.from(groups, ([namespace, members]) => ({ namespace, members })),
+      ...grants,
     };
   }
 
@@ -318,7 +324,7 @@ export class Catalog {
   // wraps this in transactionSync for consistent counts and first-use setup.
   page(actor, query = {}, now = Date.now()) {
     checkActor(actor);
-    requireValue(!actor.guest, "Sign in to browse the private catalog.", 403);
+    requireValue(this.#publicPages || !actor.guest, "Sign in to browse the private catalog.", 403);
     const { ids, ...page } = selectPage(this, query, visiblePackage, now);
     const view = this.#projection(false, now, ids);
     const byId = new Map(view.listings.map(row => [row.id, row]));
@@ -326,6 +332,74 @@ export class Catalog {
       schema: "id.catalog-page/v1", ...page, ...this.#account(actor),
       listings: ids.map(id => byId.get(id)).filter(Boolean), aliases: view.aliases,
       ...this.#preferences(actor, view, true),
+    };
+  }
+
+  // The landing view keeps the finite, checked-in set (including app links
+  // and saved launch targets). Arbitrarily many uploads never enter a GET.
+  // Subsequent pages and filtered results each contain at most 40 rows.
+  storeWindow(actor, query = {}, now = Date.now()) {
+    checkActor(actor);
+    requireValue(this.#publicPages || !actor.guest, "Sign in to browse the private catalog.", 403);
+    const { q, category, genre, kind, systemId, cursor, mode = "catalog", publisher = "" } = query;
+    const filters = { q, category, genre, kind, systemId, cursor, limit: 40 };
+    const landing = mode === "catalog" && !q && !category && !genre && !kind && !systemId && !cursor;
+    const admin = mode === "moderate";
+    requireValue(!admin || (actor.admin === true && !actor.guest && !actor.apiToken), "Administrator required.", 403);
+    requireValue(mode !== "saved" || (!actor.guest && !actor.apiToken), "Sign in to view bookmarks.", 403);
+    requireValue(!publisher || mode === "publisher", "Invalid catalog view.");
+    let page;
+    if (mode === "publisher") {
+      requireValue(personal(publisher) || GROUP.test(publisher) || publisher === "id", "Invalid publisher.");
+      page = selectPage(this, { ...filters, publisher }, visiblePackage, now);
+    } else if (mode === "catalog") {
+      page = selectPage(this, filters, visiblePackage, now, landing);
+      // A link, newly published listing or saved selection may lie outside
+      // the first release window. Resolve just that target, through the
+      // same visibility filter. Never change the window's continuation.
+      if (landing) {
+        const { alias, namespace, name } = query;
+        let id = query.id;
+        if (namespace && name && name.length <= 512 && namespace.length <= 66) {
+          id = this.one("SELECT id FROM releases WHERE namespace=? AND name=?",
+            namespace, name.normalize("NFC"))?.id;
+        } else if (alias && alias.length <= 512) {
+          const key = alias.normalize("NFC");
+          const row = this.one("SELECT id FROM aliases WHERE name=?", key);
+          id = row ? row.id : this.defaults.get(key);
+        }
+        if (typeof id === "string" && id.length <= 256 && id && !page.ids.includes(id)) page.ids.push(id);
+      }
+    } else {
+      requireValue(!q && !category && !genre && !kind && !systemId, "Invalid catalog view.");
+      requireValue(admin || mode === "saved", "Invalid catalog view.");
+      const encode = value => btoa(encodeURIComponent(JSON.stringify([mode, publisher, value])));
+      let key = "";
+      if (cursor) {
+        try { key = JSON.parse(decodeURIComponent(atob(cursor)))[2]; }
+        catch { requireValue(false, "Invalid continuation."); }
+        requireValue(typeof key === "string" && key.length <= 512 && encode(key) === cursor,
+          "Invalid continuation.");
+      }
+      const rows = mode === "saved" ? this.rows(
+        "SELECT id, id AS key FROM library WHERE actor=? AND id>? ORDER BY id LIMIT 41", actor.id, key
+      ) : this.rows("SELECT id, id AS key FROM releases WHERE id>? ORDER BY id LIMIT 41", key);
+      page = { ids: rows.slice(0,40).map(row => row.id), nextCursor: rows.length > 40 ? encode(rows[39].key) : null };
+      // Keep a newly hidden item available for restoration. Only this
+      // authorized moderation view can include an off-page hidden target.
+      if (admin && !cursor && typeof query.id === "string" && query.id.length <= 256 &&
+          !page.ids.includes(query.id) && this.one("SELECT 1 FROM releases WHERE id=?", query.id)) {
+        page.ids.push(query.id);
+      }
+    }
+    const { ids, ...metadata } = page;
+    const view = this.#projection(admin, now, ids);
+    const byId = new Map(view.listings.map(row => [row.id, row]));
+    return {
+      ...this.#account(actor), aliases: view.aliases,
+      listings: ids.map(id => byId.get(id)).filter(Boolean),
+      ...this.#preferences(actor, view, true),
+      window: { mode, publisher, ...metadata },
     };
   }
 
@@ -340,15 +414,25 @@ export class Catalog {
   // the snapshot synchronously, outside write transactions. Serialize every
   // component with JSON.stringify so untrusted values never become JSON syntax.
   responseBody(actor, maxPackageBytes, now = Date.now()) {
-    if (actor?.admin === true) return JSON.stringify({ ...this.read(actor, now), maxPackageBytes });
+    if (!this.#publicPages && actor?.admin === true) return JSON.stringify({ ...this.read(actor, now), maxPackageBytes });
     const account = this.#account(actor);
     let view = shared.get(this.#sql);
     if (view?.catalog !== this || now < view.since || now >= view.expires) {
-      const { aliases, listings, ...index } = this.#projection(false, now);
-      view = { ...index, catalog:this, since:now, fields:JSON.stringify({ aliases, listings }).slice(1, -1) };
+      // Reuse just the public landing window across viewers. A cached
+      // floor retains the time of its observation, even on a later hit.
+      const { ids, ...page } = this.#publicPages
+        ? selectPage(this, { limit: 40 }, visiblePackage, now, true) : {};
+      const { aliases, listings, ...index } = this.#projection(false, now, ids);
+      const fields = { aliases, listings };
+      if (ids) {
+        const byId = new Map(listings.map(row => [row.id, row]));
+        fields.listings = ids.map(id => byId.get(id)).filter(Boolean);
+        fields.window = { mode: "catalog", publisher: "", ...page };
+      }
+      view = { ...index, catalog:this, since:now, fields:JSON.stringify(fields).slice(1, -1) };
       shared.set(this.#sql, view);
     }
-    const tail = { ...this.#preferences(actor, view), maxPackageBytes };
+    const tail = { ...this.#preferences(actor, view, this.#publicPages), maxPackageBytes };
     return JSON.stringify(account).slice(0, -1) + "," + view.fields + "," + JSON.stringify(tail).slice(1);
   }
 
@@ -439,15 +523,55 @@ export class Catalog {
     });
   }
 
-  // Enabled only by the trusted private store host, never a request field.
+  // Configured once by the trusted host, never selected by a request field.
   enablePrivateAllowances() {
-    this.#allowances ??= new PublicationAllowances(this);
+    this.enableStorePages(false);
+  }
+
+  enableStorePages(publicPages) {
+    if (this.#allowances) {
+      requireValue(this.#publicPages === publicPages, "Store binding changed.", 403);
+      return;
+    }
+    preparePageIndex(this, visiblePackage);
+    this.#allowances = new PublicationAllowances(this, publicPages);
+    this.#publicPages = publicPages;
+    shared.delete(this.#sql);
+  }
+
+  publisherGrants(actor, cursor = "") {
+    checkActor(actor);
+    requireValue(this.#allowances && actor.admin === true && !actor.guest && !actor.apiToken,
+      "Administrator required.", 403);
+    let namespace = "", member = "";
+    if (cursor !== "") {
+      requireValue(typeof cursor === "string" && cursor.length <= 256, "Invalid grants cursor.");
+      try { [namespace, member] = JSON.parse(atob(cursor)); }
+      catch { requireValue(false, "Invalid grants cursor."); }
+      requireValue(typeof namespace === "string" && GROUP.test(namespace) && personal(member) &&
+        btoa(JSON.stringify([namespace,member])) === cursor, "Invalid grants cursor.");
+    }
+    const rows = this.rows(`SELECT namespace,member FROM publishers
+      WHERE (namespace,member) > (?,?) ORDER BY namespace,member LIMIT 41`, namespace, member);
+    return {
+      groups: groupedGrants(rows.slice(0,40)),
+      grantCursor: rows.length > 40 ? btoa(JSON.stringify([rows[39].namespace,rows[39].member])) : null,
+    };
+  }
+
+  // Never count another namespace's releases or manifest bytes. Standalone
+  // catalogs without a configured host retain the default per-owner limit.
+  #checkManifestBudget(namespace, id, size) {
+    const usage = this.one(`SELECT count(*) AS owned, coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes
+      FROM releases WHERE namespace = ? AND id != ?`, namespace, id);
+    requireValue(this.#allowances || usage.owned < DEFAULT_ALLOWANCE.apps, "Publication count allowance reached.", 409);
+    requireValue(usage.bytes + size <= 524288, "Namespace manifest capacity reached.", 409);
   }
 
   publicationAllowance(actor, command, now = Date.now()) {
     checkActor(actor);
     const { namespace, op, limits } = command;
-    requireValue(this.#allowances && !actor.guest && !actor.apiToken, "Private membership required.", 403);
+    requireValue(this.#allowances && !actor.guest && !actor.apiToken, "Publisher membership required.", 403);
     requireValue(typeof namespace === "string" && (personal(namespace) || GROUP.test(namespace)),
       "Choose a personal or group namespace.");
     if (op === "set_allowance") {
@@ -538,14 +662,8 @@ export class Catalog {
     requireValue(size <= 65536, "Manifest exceeds 64 KiB.", 413);
     const existing = this.one("SELECT id, sha256 FROM releases WHERE namespace = ? AND name = ?", namespace, name);
     const id = existing?.id ?? draft?.id ?? crypto.randomUUID();
-    const usage = this.one(`SELECT count(*) AS total, count(*) FILTER(WHERE namespace = ?) AS owned,
-      coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes,
-      coalesce(sum(length(CAST(manifest AS BLOB))) FILTER(WHERE namespace = ?), 0) AS ownedBytes
-      FROM releases WHERE id != ?`, namespace, namespace, id);
+    this.#checkManifestBudget(namespace, id, size);
     this.#allowances?.admit(namespace, name, totalSize, now, !token);
-    requireValue(usage.total < 256 && (this.#allowances || usage.owned < 64) &&
-      usage.ownedBytes + size <= 524288 && usage.bytes + size <= 4194304,
-      "Catalog capacity reached.", 409);
     // Both private first-release paths must bind the current actor's
     // group grant to this exact package in the same write transaction.
     // The host supplies this guard, never the serialized upload.
@@ -625,7 +743,10 @@ export class Catalog {
     requireValue(target, "Release version not found.", 404);
     this.#checkPackage(target.sha256);
     const targetManifest = JSON.parse(target.manifest);
-    this.#allowances?.admit(current.namespace, current.name, target.size, now, false);
+    if (this.#allowances) {
+      this.#checkManifestBudget(current.namespace, id, new TextEncoder().encode(target.manifest).length);
+      this.#allowances.admit(current.namespace, current.name, target.size, now, false);
+    }
     this.checkPublisher(actor, {
       namespace: current.namespace,
       name: current.name,
@@ -834,7 +955,9 @@ export class Catalog {
         "Use a g- group name and a valid personal ID.");
       if (op === "grant") {
         this.rows("INSERT OR IGNORE INTO publishers(namespace, member) VALUES (?, ?)", namespace, member);
-        requireValue(this.one("SELECT count(*) AS n FROM publishers").n <= 4096, "Grant capacity reached.", 409);
+        // Each member's namespace list has its own budget.
+        const grants = this.one("SELECT count(*) AS n FROM publishers WHERE member = ?", member);
+        requireValue(grants.n <= 4096, "Grant capacity reached.", 409);
       } else {
         this.rows("DELETE FROM publishers WHERE namespace = ? AND member = ?", namespace, member);
       }

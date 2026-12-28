@@ -47,23 +47,27 @@ public final class CatalogRouting1841zTest {
 
     @Test
     public void canonicalSuperRouteAndFlagshipLaunchResolveExpectedDestinations() {
-        assertTrue(CatalogRouting.isCanonicalSuperRoute("super", null, 0, ""));
-        assertFalse(CatalogRouting.isCanonicalSuperRoute("super", "main", 0, ""));
-        assertFalse(CatalogRouting.isCanonicalSuperRoute("super", null, 3, ""));
-        assertFalse(CatalogRouting.isCanonicalSuperRoute("super", null, 0, "windward"));
-        assertFalse(CatalogRouting.isCanonicalSuperRoute("irc", null, 0, ""));
+        assertTrue(CatalogRouting.isCanonicalSuperRoute("super", "id", 1, "/try/super/"));
+        assertFalse(CatalogRouting.isCanonicalSuperRoute("super", null, 0, ""));
+        assertFalse(CatalogRouting.isCanonicalSuperRoute("super", "main", 1, "/try/super/"));
+        assertFalse(CatalogRouting.isCanonicalSuperRoute("super", "id", 3, "/try/super/"));
+        assertFalse(CatalogRouting.isCanonicalSuperRoute("super", "id", 1, "/try/windward/"));
+        assertFalse(CatalogRouting.isCanonicalSuperRoute("irc", "id", 1, "/try/super/"));
 
-        assertTrue(CatalogRouting.isFlagshipLaunch("super", CatalogRouting.SUPER_URL));
+        assertTrue(CatalogRouting.isFlagshipLaunch("windward", "/try/live/races/?game=windward"));
+        assertFalse(CatalogRouting.isFlagshipLaunch("super", CatalogRouting.SUPER_URL));
         assertFalse(CatalogRouting.isFlagshipLaunch("irc", CatalogRouting.SUPER_URL));
 
         assertEquals(
                 CatalogRouting.SUPER_URL,
+                CatalogRouting.resolveDestination("super", "id", 1, "/try/super/", null));
+        assertEquals(CatalogRouting.listingUrl("super"),
                 CatalogRouting.resolveDestination("super", null, 0, "", "https://example.invalid/"));
         assertEquals(
-                CatalogRouting.STORE + "irc/play/?room=lobby",
+                CatalogRouting.ORIGIN + "/try/player/?app=irc&room=lobby",
                 CatalogRouting.playerUrl("irc", "lobby"));
         assertEquals(
-                CatalogRouting.STORE + "super/",
+                CatalogRouting.STORE + "?id=super",
                 CatalogRouting.listingUrl("super"));
     }
 
@@ -73,12 +77,14 @@ public final class CatalogRouting1841zTest {
         assertTrue(CatalogRouting.isSuperUrl(CatalogRouting.SUPER_URL));
         assertFalse(CatalogRouting.isHostedOriginUrl("https://evil.example/try/super/"));
 
-        String listing = CatalogRouting.STORE + "windward/";
+        assertFalse(CatalogRouting.isStoreListingUrl(CatalogRouting.STORE + "windward/"));
+        String listing = CatalogRouting.STORE + "?id=windward";
         assertTrue(CatalogRouting.isStoreListingUrl(listing));
         assertEquals("windward", CatalogRouting.extractListingId(listing));
         assertEquals("windward", CatalogRouting.extractListingIdFromStoreUrl(listing));
 
-        String player = CatalogRouting.STORE + "irc/play/?room=general";
+        assertNull(CatalogRouting.extractPlayerAppId(CatalogRouting.STORE + "irc/play/?room=general"));
+        String player = CatalogRouting.ORIGIN + "/try/player/?app=irc&room=general";
         assertEquals("irc", CatalogRouting.extractPlayerAppId(player));
         assertEquals("irc", CatalogRouting.extractAppIdFromPlayerUrl(player));
         assertEquals("general", CatalogRouting.extractPlayerRoom(player));
@@ -97,10 +103,12 @@ public final class CatalogRouting1841zTest {
         assertFalse(CatalogRouting.isSafeLaunchPath("/try/../etc/passwd"));
 
         assertTrue(CatalogRouting.isOfflineEligible(
-                true, "super", null, 0, "", CatalogRouting.SUPER_URL, true));
+                true, "checklist", "app", 1, "/try/player/?app=checklist", null, false));
         assertFalse(CatalogRouting.isOfflineEligible(
-                false, "super", null, 0, "", CatalogRouting.SUPER_URL, true));
+                true, "super", "app", 1, "/try/super/", null, false));
         assertFalse(CatalogRouting.isOfflineEligible(
-                true, "super", null, 0, "", CatalogRouting.SUPER_URL, false));
+                false, "checklist", "app", 1, "/try/player/?app=checklist", null, false));
+        assertFalse(CatalogRouting.isOfflineEligible(
+                true, "checklist", "app", 1, "/try/player/?app=checklist", null, true));
     }
 }

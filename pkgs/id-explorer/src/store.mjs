@@ -1483,6 +1483,20 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
 // Schema setup and seed indexing belong to the Durable Object lifetime.
 // The authenticated actor and request bindings remain request-local.
 const catalogs = new WeakMap();
+// Private policy is a property of the binding. Do not mutate a shared
+// public Catalog handle even if a caller reuses a test storage object.
+const privateCatalogs = new WeakMap();
+const publicCatalogs = new WeakMap();
+function pagedStoreCatalog(storage, privatePages) {
+  const handles = privatePages ? privateCatalogs : publicCatalogs;
+  let catalog = handles.get(storage);
+  if (!catalog) {
+    catalog = new Catalog(storage.sql, seeds);
+    storage.transactionSync(() => catalog.enableStorePages(!privatePages));
+    handles.set(storage, catalog);
+  }
+  return catalog;
+}
 
 // The connected host sees the same committed publication revisions as
 // downloads and moderation. Never retain a request or actor in this cache.
@@ -1503,10 +1517,11 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
     check(actor?.id,"Sign in to open the store",403);
-    const catalog = storeCatalog(storage);
-    if (options.privatePages === true) {
-      catalog.enablePrivateAllowances();
-      headers["x-private-publication-allowances"] = "1";
+    const privatePages = options.privatePages === true;
+    check(!privatePages || !actor.guest, "Private membership required.", 403);
+    const catalog = pagedStoreCatalog(storage, privatePages);
+    if (!actor.guest && !actor.apiToken) {
+      headers[privatePages ? "x-private-publication-allowances" : "x-launchpad-publication-allowances"] = "1";
     }
     if (request.method === "PUT") {
       checkTokenScope(actor, "PUT");
@@ -1531,9 +1546,8 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
       }
       const reqUrl = new URL(request.url);
       if (reqUrl.searchParams.has("page")) {
-        check(options.privatePages === true && !actor.guest, "Catalog paging is unavailable.", 403);
         const params = reqUrl.searchParams;
-        const keys = new Set(["page", "q", "category", "genre", "cursor", "limit"]);
+        const keys = new Set(["page", "q", "category", "genre", "kind", "systemId", "cursor", "limit"]);
         check(params.get("page") === "1" && [...params.keys()].every(key =>
           keys.has(key) && params.getAll(key).length === 1), "Invalid catalog page.");
         const query = Object.fromEntries(params);
@@ -1547,34 +1561,32 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
           : page;
         return Response.json({ ...hydratedPage, maxPackageBytes: bucket ? MAX_PACKAGE : 1048576 }, {headers});
       }
-      if (reqUrl.searchParams.get("discovery") === "1") {
-        const host = reqUrl.searchParams.get("host");
-        const snapshot = catalog.read(actor);
-        return Response.json(discoverCatalog({
-          listings: snapshot.listings,
-          host: host ?? undefined,
-        }), { headers });
+      const params = reqUrl.searchParams;
+      const keys = ["q", "category", "genre", "kind", "systemId", "cursor", "mode", "publisher", "id", "alias", "name", "namespace"];
+      if (privatePages || params.get("discovery") === "1" || keys.some(key => params.has(key))) {
+        check(keys.every(key => params.getAll(key).length <= 1) &&
+          (params.get("cursor")?.length ?? 0) <= 8192, "Invalid catalog window.");
+        const query = Object.fromEntries(keys.filter(key => params.has(key)).map(key => [key, params.get(key)]));
+        const snapshot = storage.transactionSync(() => catalog.storeWindow(actor, query, nowFn()));
+        if (params.get("discovery") === "1") {
+          check(snapshot.window.mode === "catalog", "Discovery requires the visible catalog.");
+          const host = params.get("host") ?? undefined;
+          const landing = !query.cursor && !query.genre && !query.category && !query.q && !query.kind && !query.systemId;
+          const discovery = discoverCatalog({
+            listings: snapshot.listings, host, includeFixtures: landing, includeWorldOnly: landing,
+          });
+          return Response.json({
+            ...discovery, window: snapshot.window, appCountScope: "Discovery records returned on this page",
+          }, { headers });
+        }
+        return Response.json({
+          ...snapshot, listings: snapshot.listings.map(hydrateCartridgeListing),
+          maxPackageBytes: bucket ? MAX_PACKAGE : 1048576,
+        }, { headers });
       }
       const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
-      const kindFilter = reqUrl.searchParams.get("kind");
-      const systemIdFilter = reqUrl.searchParams.get("systemId");
-      if (kindFilter !== null || systemIdFilter !== null) {
-        if (kindFilter !== null) {
-          check(
-            ["app", "platform", "cartridge", "cartridge-machine", "fixture-subset", "fixture"].includes(kindFilter),
-            "Invalid kind filter",
-          );
-        }
-        if (systemIdFilter !== null) {
-          check(typeof systemIdFilter === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(systemIdFilter), "Invalid systemId filter");
-        }
-        const snapshot = catalog.read(actor);
-        let listings = snapshot.listings.map(hydrateCartridgeListing);
-        if (kindFilter !== null) listings = listings.filter(item => item.kind === kindFilter);
-        if (systemIdFilter !== null) listings = listings.filter(item => item.systemId === systemIdFilter);
-        return Response.json({ ...snapshot, listings, maxPackageBytes }, { headers });
-      }
-      let body = catalog.responseBody(actor, maxPackageBytes);
+      // Only the unfiltered public landing can reuse its visible projection.
+      let body = catalog.responseBody(actor, maxPackageBytes, nowFn());
       if (body.includes('"kind":"cartridge"')) {
         const parsed = JSON.parse(body);
         parsed.listings = parsed.listings.map(hydrateCartridgeListing);
@@ -1586,8 +1598,10 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     }
     const command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "publisher_grants") {
+      return Response.json(catalog.publisherGrants(actor,command.cursor), { headers });
+    }
     if (command.op === "allowance" || command.op === "set_allowance") {
-      check(options.privatePages === true, "Private store required.", 403);
       const result = storage.transactionSync(() => catalog.publicationAllowance(actor, command));
       return Response.json(result, { headers });
     }

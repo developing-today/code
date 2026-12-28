@@ -629,6 +629,37 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
             .0,
         saved
     );
+    // Detached readers must retain the intervening merge commitment and
+    // use the explicitly authorized opening on each side of that join.
+    use id_store::collab_graph::audit::{Pins, Recording};
+    for (opening, count) in [(&local, 1), (&later, 0)] {
+        let bundle = Recording::capture(&cold, opening, "private", Some(f.owner))?;
+        let recording = Recording::decode(&bundle.encode()?)?;
+        let (initial, bytes) =
+            cold.verified_snapshot(&f.doc, Some(&opening.initial_head), f.owner, "private")?;
+        let pins = Pins {
+            opening,
+            initial: &initial,
+            head: last.entry.checkpoint()?,
+            ceiling: "private",
+        };
+        assert_eq!(recording.bytes, bytes);
+        assert_eq!(recording.verify(pins, |_| false)?.len(), count);
+        assert!(
+            recording
+                .verify(
+                    Pins {
+                        head: first.entry.checkpoint()?,
+                        ..pins
+                    },
+                    |_| false
+                )
+                .is_err()
+        );
+        let mut bad = recording.clone();
+        bad.chain.remove(1);
+        assert!(bad.verify(pins, |_| false).is_err());
+    }
     drop(cold);
     let db = Database::open(&path)?;
     let tx = db.begin_write()?;
@@ -833,4 +864,103 @@ fn editor_fold(
     ensure!(result.status.success(), "editor refused proof");
     let value: Value = serde_json::from_slice(&result.stdout)?;
     Ok(value["pm"].clone())
+}
+
+// Real CLI crossover. The editor receives only the private projection.
+#[test]
+#[ignore = "requires ID_GRAPH_DOCUMENT_CLI and pinned web editor dependencies"]
+fn native_document_review() -> Result<()> {
+    use std::process::{Command, Stdio};
+
+    let binary = std::env::var_os("ID_GRAPH_DOCUMENT_CLI").context("build id first")?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("collab.redb");
+    let (f, heads) = color_fork(&path, true)?;
+    let owner = hex::encode(f.owner);
+    let doc = f.doc.clone();
+    let base = f.d.origin.clone();
+    drop(f);
+    let read = |key: &str, build: &str, authority: &str, right: &str| {
+        Command::new(&binary)
+            .args(["graph", "--store"])
+            .arg(dir.path())
+            .args([
+                "document-fork",
+                &doc,
+                &heads[0],
+                right,
+                "--note-owner",
+                key,
+                "--editor-build",
+                build,
+                "--authority",
+                authority,
+            ])
+            .output()
+    };
+    for invalid in [
+        read(&"0".repeat(64), &graph("e"), &graph("c"), &heads[1])?,
+        read(&owner, &graph("a"), &graph("c"), &heads[1])?,
+        read(&owner, &graph("e"), &graph("a"), &heads[1])?,
+        read(&owner, &graph("e"), &graph("c"), &heads[0])?,
+        read(&owner, &graph("e"), &graph("c"), &base)?,
+    ] {
+        ensure!(
+            !invalid.status.success() && invalid.stdout.is_empty(),
+            "invalid review"
+        );
+    }
+    let source = read(&owner, &graph("e"), &graph("c"), &heads[1])?;
+    ensure!(
+        source.status.success(),
+        "id failed: {}",
+        String::from_utf8_lossy(&source.stderr)
+    );
+    let propose = |bytes: &[u8], choices: &[&str]| -> Result<Value> {
+        use std::io::Write as _;
+        let mut child = Command::new("bun")
+            .arg("../../web/scripts/review-document-fork.ts")
+            .args(choices)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .context("review input")?
+            .write_all(bytes)?;
+        let result = child.wait_with_output()?;
+        ensure!(result.status.success(), "editor refused input");
+        Ok(serde_json::from_slice(&result.stdout)?)
+    };
+    let preview = propose(&source.stdout, &[])?;
+    assert_eq!(preview["base"], base);
+    assert_eq!(preview["parents"], json!(heads));
+    assert_eq!(preview["original"], pm("a brown cat"));
+    assert_eq!(preview["left"], pm("a blue cat"));
+    assert_eq!(preview["right"], pm("a green cat!"));
+    assert_eq!(preview["conflicts"][0]["reason"], "overlap");
+    assert!(preview["output"].is_null());
+    let id = preview["conflicts"][0]["id"]
+        .as_str()
+        .context("conflict ID")?;
+    let chosen = propose(&source.stdout, &["--left", id])?;
+    assert_eq!(chosen["output"]["pm"], pm("a blue cat!"));
+    assert_eq!(chosen["previewOnly"], true);
+    assert_eq!(
+        propose(&source.stdout, &["--right", id])?["output"]["pm"],
+        pm("a green cat!")
+    );
+    assert!(propose(&source.stdout, &["--left", "stale"]).is_err());
+    assert!(propose(&source.stdout, &["--left", id, "--right", id]).is_err());
+    let mut changed: Value = serde_json::from_slice(&source.stdout)?;
+    changed["left"]["pm"] = pm("different");
+    assert!(propose(&serde_json::to_vec(&changed)?, &[]).is_err());
+    let original = read(&owner, &graph("e"), &graph("c"), &heads[1])?;
+    assert!(original.status.success());
+    assert_eq!(source.stdout, original.stdout);
+    let log = DocumentLog::open_existing(path)?;
+    assert!(log.latest(&doc, "private").is_err());
+    Ok(())
 }
