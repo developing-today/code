@@ -15,16 +15,20 @@ export function firstListing(draft, app, publisher) {
 // packet returned to the caller. The catalog enforces the final package
 // limits and checks for a competing publication inside the write.
 export async function publishFirstRoc({ actor, listing, draft, catalog, profile }, {
-  origin, storage, bucket, recheck, beforeCommit,
+  origin, storage, bucket, recheck, beforeCommit, onPublished,
 }) {
   if (bucket) await scheduleSweep(storage);
   const { record, bytes } = await recheck();
   const { buildSha256: sha256 } = JSON.parse(record);
   const command = { listing, filename: profile.sourceRoot + ".wasm", sha256 };
   if (bytes.length <= (1 << 20)) {
-    return storage.transactionSync(() => catalog.publish(actor, {
-      ...command, bytes: bytes.slice().buffer,
-    }, undefined, Date.now(), draft, beforeCommit));
+    return storage.transactionSync(() => {
+      const result = catalog.publish(actor, {
+        ...command, bytes: bytes.slice().buffer,
+      }, undefined, Date.now(), draft, beforeCommit);
+      onPublished?.(result.id);
+      return result;
+    });
   }
   if (!bucket) throw Error("large-package-unavailable");
   const { upload } = storage.transactionSync(() => reserve(catalog, actor, { ...command, size: bytes.length }));
@@ -32,5 +36,5 @@ export async function publishFirstRoc({ actor, listing, draft, catalog, profile 
     method: "PUT", body: bytes, headers: { origin,
       "content-type": "application/octet-stream", "content-length": String(bytes.length) },
   });
-  return putPackage(request, catalog, storage, actor, bucket, { draft, recheck, beforeCommit });
+  return putPackage(request, catalog, storage, actor, bucket, { draft, recheck, beforeCommit, onPublished });
 }

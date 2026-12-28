@@ -206,20 +206,37 @@ mod tests {
         };
         let (first, bytes) = group_op(&admin, 0, None, vec![], None, &create);
         let group = first.id;
-        store.ingest_with_body(&first.bytes, Some(&bytes), 0).unwrap();
+        store
+            .ingest_with_body(&first.bytes, Some(&bytes), 0)
+            .unwrap();
         let join = GroupAction::Add {
             member: individual(&editor),
             access: p2panda_auth::Access::write(),
         };
         let (add, body) = group_op(&admin, 1, Some(group), vec![], Some(group), &join);
         store.ingest_with_body(&add.bytes, Some(&body), 0).unwrap();
-        assert!(store.event_applied(&add.id).unwrap(), "expected applied join");
-        assert!(store.roster(&group).unwrap().contains(&author(&editor)), "expected roster inclusion");
+        assert!(
+            store.event_applied(&add.id).unwrap(),
+            "expected applied join"
+        );
+        assert!(
+            store.roster(&group).unwrap().contains(&author(&editor)),
+            "expected roster inclusion"
+        );
 
         let intermediate = plain(&admin, 2, Some(add.id), vec![]);
         store.ingest(&intermediate.bytes, 0).unwrap();
-        let remove = GroupAction::Remove { member: individual(&editor) };
-        let (cut, bytes) = group_op(&admin, 3, Some(intermediate.id), vec![], Some(group), &remove);
+        let remove = GroupAction::Remove {
+            member: individual(&editor),
+        };
+        let (cut, bytes) = group_op(
+            &admin,
+            3,
+            Some(intermediate.id),
+            vec![],
+            Some(group),
+            &remove,
+        );
         store.ingest_with_body(&cut.bytes, Some(&bytes), 0).unwrap();
         assert!(store.event_applied(&cut.id).unwrap());
         assert_eq!(store.roster(&group).unwrap(), vec![author(&admin)]);
@@ -278,7 +295,9 @@ mod tests {
         tampered[15] ^= 1;
         store.ingest_with_body(&tampered, Some(&body), 0).unwrap();
         assert!(store.membership_history(&group).unwrap().is_none());
-        store.ingest_with_body(&first.bytes, Some(&body), 0).unwrap();
+        store
+            .ingest_with_body(&first.bytes, Some(&body), 0)
+            .unwrap();
         let join = GroupAction::Add {
             member: individual(&reader),
             access: p2panda_auth::Access::read(),
@@ -291,7 +310,9 @@ mod tests {
         assert_eq!(store.membership_history(&group).unwrap().unwrap().len(), 1);
         store.ingest(&add.bytes, 0).unwrap();
         assert!(store.membership_history(&group).unwrap().is_none());
-        store.ingest_with_body(&add.bytes, Some(&content), 0).unwrap();
+        store
+            .ingest_with_body(&add.bytes, Some(&content), 0)
+            .unwrap();
         let applied = store.membership_history(&group).unwrap().unwrap();
         assert_eq!(applied.len(), 2);
         assert_eq!(applied[1].id, add.id);
@@ -300,7 +321,9 @@ mod tests {
 
         // Injecting the action index without the committed body is never evidence.
         let (_dir2, mut other) = open_temp();
-        other.ingest_with_action(&first.bytes, Some(&create), 0).unwrap();
+        other
+            .ingest_with_action(&first.bytes, Some(&create), 0)
+            .unwrap();
         assert!(other.event_applied(&group).unwrap());
         assert!(other.membership_history(&group).unwrap().is_none());
 
@@ -321,18 +344,25 @@ mod tests {
             ],
         };
         let (first, body) = group_op(&admin, 0, None, vec![], None, &create);
-        store.ingest_with_body(&first.bytes, Some(&body), 0).unwrap();
+        store
+            .ingest_with_body(&first.bytes, Some(&body), 0)
+            .unwrap();
         let group = first.id;
         let promote = GroupAction::Promote {
             member: individual(&reader),
             access: p2panda_auth::Access::write(),
         };
         let (void, bytes) = group_op(&manager, 0, None, vec![group], Some(group), &promote);
-        store.ingest_with_body(&void.bytes, Some(&bytes), 0).unwrap();
+        store
+            .ingest_with_body(&void.bytes, Some(&bytes), 0)
+            .unwrap();
         assert_eq!(store.validity_now(&void.id).unwrap(), Validity::Voided);
         assert_eq!(store.membership_history(&group).unwrap().unwrap().len(), 1);
-        let (approved, bytes) = group_op(&admin, 1, Some(group), vec![void.id], Some(group), &promote);
-        store.ingest_with_body(&approved.bytes, Some(&bytes), 0).unwrap();
+        let (approved, bytes) =
+            group_op(&admin, 1, Some(group), vec![void.id], Some(group), &promote);
+        store
+            .ingest_with_body(&approved.bytes, Some(&bytes), 0)
+            .unwrap();
         let applied = store.membership_history(&group).unwrap().unwrap();
         assert_eq!(applied[1].id, approved.id);
         assert_eq!(applied[1].after, vec![group]);

@@ -15,10 +15,12 @@ import { signIn, ok } from "./launchpad-fixture.mjs";
 import { copyPublicFile } from "../src/public-replica.mjs";
 import { observationStore, observeGraphFile, reviewObservations } from "../src/graph-provenance.mjs";
 
-const dir = await mkdtemp(join(tmpdir(), "local-peers-"));
+const mode = process.env.ID_EXCHANGE_REPLAY;
+assert.ok(mode === undefined || mode === "local" || mode === "cloudflare", "Invalid ID_EXCHANGE_REPLAY");
+const app = mode ? "reversi" : "bricks";
 const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
-const binary = new Uint8Array(await readFile("built/try/player/apps/bricks-web.wasm"));
-const file = { kind: "file", label: "Bricks", format: "bytes", size: binary.length,
+const binary = new Uint8Array(await readFile("built/try/player/apps/" + app + "-web.wasm"));
+const file = { kind: "file", label: mode ? "Reversi" : "Bricks", format: "bytes", size: binary.length,
   hash: digest(binary), sources: [] };
 const target = descriptor(file);
 const pack = { objects: new Map([[target, file]]), blobs: new Map([[file.hash, binary]]) };
@@ -27,7 +29,7 @@ async function peer(id) {
   const endpoint = origin + "/try/graph/api";
   const { cookie, actor } = await signIn(runtime, keys, origin);
   const other = await signIn(runtime, undefined, origin);
-  const name = actor + "/apps/bricks";
+  const name = actor + "/apps/" + app;
   const client = await request.newContext({ ignoreHTTPSErrors: true });
   const get = async path => {
     assert.ok(path.startsWith("/try/graph/api?"));
@@ -64,6 +66,8 @@ async function peer(id) {
   };
 }
 
+const replay = mode ? await (await import("./adapter-replay.mjs")).adapterReplay(binary, mode) : null;
+const dir = await mkdtemp(join(tmpdir(), "local-peers-"));
 let a, b;
 try {
   a = await peer(1);
@@ -76,6 +80,7 @@ try {
   assert.equal((await b.get(missing)).status, 404);
   const incoming = await loadPack(root, true, a.get);
   assert.deepEqual(incoming.blobs.get(file.hash), binary);
+  await replay?.verify("peer", incoming.blobs.get(file.hash));
   await assert.rejects(loadPack(root, true, async path => {
     const damaged = new Uint8Array(await (await a.get(path)).arrayBuffer());
     damaged[damaged.length - 1] ^= 1;
@@ -184,13 +189,18 @@ try {
   assert.equal(report.status, "verified");
   assert.deepEqual(report.observations.map(row => row.operation), ["hold", "pull", "serve", "upload"]);
   assert.deepEqual(report.observations.map(row => row.actor), ["destination", "destination", "source", "uploader"]);
-  assert.doesNotMatch(JSON.stringify(report), /cookie|privateKey|Bricks/);
+  assert.doesNotMatch(JSON.stringify(report), /cookie|privateKey|Bricks|Reversi/);
   assert.equal(await b.target(), target);
-  assert.deepEqual((await loadPack(root, true, b.get)).blobs.get(file.hash), binary);
+  const restart = (await loadPack(root, true, b.get)).blobs.get(file.hash);
+  assert.deepEqual(restart, binary);
+  await replay?.verify("restart", restart);
   assert.equal((await b.get("/try/graph/api?blob=" + digest(new Uint8Array([90])))).status, 404);
   a = await peer(1);
   assert.equal(await a.target(), target);
-  assert.deepEqual((await loadPack(root, true, a.get)).blobs.get(file.hash), binary);
+  const rejoin = (await loadPack(root, true, a.get)).blobs.get(file.hash);
+  assert.deepEqual(rejoin, binary);
+  await replay?.verify("rejoin", rejoin);
+  await replay?.finish();
   console.log("PASS independent homes, transfer, signed custody after receiver restart, verified bytes after peer exit and rejoin", root, binary.length);
 } finally {
   await Promise.all([a?.close(), b?.close()]);

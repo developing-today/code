@@ -171,7 +171,12 @@ impl SessionRecord {
         }
     }
 
-    pub(super) fn verify(&self, doc: &str, classification: &str, entry: &ChangelogEntry) -> Result<()> {
+    pub(super) fn verify(
+        &self,
+        doc: &str,
+        classification: &str,
+        entry: &ChangelogEntry,
+    ) -> Result<()> {
         let signed = entry.signed();
         ensure!(
             self.schema == SCHEMA

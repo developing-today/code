@@ -3,8 +3,10 @@
 This internal module has no public entry point. The host supplies the
 #32570 admission verifier and decision signer, the wallet actor, a pinned
 app public key, session identity and the original host policy ceiling.
-The ceiling uses exact content refs and `time.tick`. A missing permission
-in that ceiling cannot be granted. The user's narrower launch selection
+The ceiling uses exact content refs, `time.tick` and currency operations
+with a signed app, world and path. Currency permissions require the pinned
+library and its trusted host binding. A missing permission in that
+ceiling cannot be granted. The user's narrower launch selection
 does not replace the host ceiling.
 
 The sole guest input to `request` is a decoded `permission.request` effect
@@ -54,15 +56,34 @@ consent and waiting. A timeout or withdrawal closes the channel and
 signals the private retention callback.
 
 The launch host tracks each new session or one-off grant privately by
-exact object or tick. It charges one use per attempted scalar read,
-range window or tick, checks live authorization before starting and
-before delivery, and clears the table when the run ends. This profile
-refuses standing choices and overlapping launch permissions. The general
-decision module retains its explicit standing option for future hosts.
+exact object, tick or currency operation. It charges one use per attempt,
+checks live authorization before starting and before delivery, and clears
+the table when the run ends. It refuses overlapping launch permissions.
+Only a host with a verified kept-grant handler offers a standing choice.
+Replay of a permission effect remains unsupported.
 
-Activation still needs durable private grant storage, general capability
-enforcement, app key binding, native UI and the authoring surface. Replay
-of a permission effect remains unsupported.
+## Private Android host
+
+The trusted admission owner must bind the exact publisher, app, build
+and packaged player page before attaching the native dialog. Give the
+top-level host the private port and call `androidEscalationPrompt(surface, port)`.
+Keep both endpoints outside the guest. Drop the channel on pause,
+navigation, withdrawal and teardown. This adapter does not attach
+itself to arbitrary apps or create a public permission endpoint.
+
+The host sends the signed currency scopes in the launch and later
+declarations. Each requested currency operation names its exact key.
+The native sheet resolves the app, world, path, approval rule, expiry
+and original ceilings from that declaration. App explanations stay in
+the labelled quote. A balance read never offers charge controls.
+
+For charges, the user can lower the per-charge and cumulative limits in
+minor units. The dialog and harness both validate the canonical decimal
+strings, including the full unsigned 128-bit range. An absent or widened
+limit denies the ask. The native host never signs a grant or moves
+funds. The existing wallet signs the final choice and checks the
+capability again at use. Scope cooldowns remain distinct by operation
+and currency across builds within the wallet session.
 
 ## Private permanent denials (#32793)
 

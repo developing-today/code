@@ -112,11 +112,38 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
     0x41,0, 0x41,0, 0xfd,0x09,2,0xa8,0x1f, // load32_splat offset=4008
     0xfd,0x58,0,0xff,0x12,3, // store8_lane offset=2431, lane byte resembles loop
   ];
-  const run = await runIsolated(await fixture(body(...copy)), host());
-  assert.equal(run.ok, true, run.reason);
-  await refused("fuel", await fixture(body(...copy, 3,0x40,0x0c,0,0x0b)),
+  // Each form consumes its own exact operands. Compare the fuel delta
+  // to the number of opcodes, independent of immediate or LEB width.
+  const v = [0x20,1];
+  const pairs = [0x23,0x24,0x25,0x28,0x2c,0x37,0x4f,0x51,0x66,0x79,0x86,0xb5,0xce,0xd1,0xd5,0xd6,0xd7,0xd8,0xd9];
+  const unary = [0x4d,0x53,0x64,0x83,0x84,0x89,0xa3,0xa4,0xa7,0xa9,0xc7,0xc9];
+  const shifts = [0x6b,0x6c,0x6d,0x8b,0x8c,0x8d,0xac,0xcb,0xcc,0xcd];
+  const code = op => op < 128 ? [0xfd,op] : [0xfd,op,1];
+  const forms = [
+    [3, [0x41,1, 0xfd,0x0f, 0x1a]],
+    [3, [0x41,0, ...v, 0xfd,0x5b,3,0x80,1,1]],
+    [3, [0x41,1, 0xfd,0x10, 0x1a]],
+    [3, [0x41,0, 0xfd,0x07,0,0x8c,1, 0x1a]],
+    [4, [...v, 0x41,1, 0xfd,0x1a,3, 0x1a]],
+    [4, [0x41,0, ...v, 0xfd,0x54,0,0x80,1,0x0c, 0x1a]],
+    [4, [0x41,0, ...v, 0xfd,0x57,3,0x80,1,1, 0x1a]],
+    [3, [0x41,0, ...v, 0xfd,0x59,1,0x80,1,3]],
+    ...pairs.map(op => [4, [...v, ...v, ...code(op), 0x1a]]),
+    ...unary.map(op => [3, [...v, ...code(op), 0x1a]]),
+    ...shifts.map(op => [4, [...v, 0x41,1, ...code(op), 0x1a]]),
+  ];
+  const extra = forms.flatMap(([, bytes]) => bytes);
+  const base = await runIsolated(await fixture(body(...copy)), host());
+  assert.ok(base.ok, base.reason);
+  const run = await runIsolated(await fixture(body(...copy, ...extra)), host());
+  assert.ok(run.ok, run.reason);
+  assert.equal(run.metering.fuel - base.metering.fuel, forms.reduce((n, [cost]) => n + cost, 0));
+  await refused("fuel", await fixture(body(...copy, ...extra, 3,0x40,0x0c,0,0x0b)),
     host({}, { budget: { fuel: 1000 } }));
-  await refused("profile", await fixture(body(0x20,1, 0xfd,0x4d, 0x1a))); // v128.not
+  // v128.not is emitted by a shipped module. Keep the negative
+  // boundary on unobserved, well-typed integer and float operations.
+  for (const op of [0x60, 0xe0]) // i8x16.abs, f32x4.abs
+    await refused("profile", await fixture(body(...v, ...code(op), 0x1a)));
 });
 
 test("oracle: the compiler weight limit includes every generated control block", () => {

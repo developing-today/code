@@ -128,7 +128,7 @@ function builtInDetails(input, claim, source, boot) {
 // Construct content only. A manifest is neither a namespace authorization
 // nor an admission. Renewal can change expiry but not the variant (compiler,
 // closure, privileges, privileged pins or exact reviewer approval).
-export function releaseManifest({ record, artifact, source = null, demos, boot = null, builtIn = null }) {
+export function releaseManifest({ record, artifact, source = null, demos, boot = null, builtIn = null, services = [] }) {
   const { variantHash, buildSha256, appId: app } = demoMeterScope(record);
   const claim = JSON.parse(record);
   requireRelease(graph(artifact) && Array.isArray(demos) && demos.length > 0 && demos.length <= 64 &&
@@ -138,8 +138,13 @@ export function releaseManifest({ record, artifact, source = null, demos, boot =
     (source === null ? claim.sourceId == null && claim.source == null :
       graph(source) && claim.sourceId === source && hex(claim.source)));
   requireRelease(boot === null || graph(boot));
+  // Service pins are independent of the Wasm digest and its admission.
+  // Omit empty lists to preserve the identity of earlier releases.
+  requireRelease(Array.isArray(services) && services.length <= 32 &&
+    services.every(graph) && new Set(services).size === services.length);
   const bytes = encode({ schema, app, publisher: claim.publisher, buildSha256, variantHash, artifact, source, demos,
     ...(boot === null ? {} : { boot }),
+    ...(services.length ? { services } : {}),
     ...(builtIn === null ? {} : { builtIn: builtInDetails(builtIn, claim, source, boot) }) });
   requireRelease(bytes.length <= 65536);
   const file = { kind: "file", format: "record", label: schema, hash: digest(bytes), size: bytes.length, sources: [] };
@@ -264,9 +269,14 @@ async function open(input, host, trusted) {
   const claim = JSON.parse(first.record);
   const { app, publisher, buildSha256, expires, route } = claim;
   const identity = { app, publisher, buildSha256 };
+  const services = Object.freeze(manifest.services ?? []);
+  // Recheck exact service versions throughout a live lease. A callback
+  // can also reject a second binding that stripped the reviewed pins.
+  const servicesCurrent = () => !services.length && host.servicesCurrent === undefined ||
+    host.servicesCurrent?.(slot.target, { ...identity }, [...services]) === true;
   const approved = () => permitted() && Date.now() < expires &&
     catalog.published(app, publisher, buildSha256, revision) === true &&
-    claim.libraries.every(pin => host.pins?.get(pin.id) === pin.sha256);
+    servicesCurrent() && claim.libraries.every(pin => host.pins?.get(pin.id) === pin.sha256);
   requireRelease(approved());
   const sourcePath = await provenance(host, manifest, claim);
   requireRelease(approved());
@@ -371,6 +381,7 @@ async function open(input, host, trusted) {
     ...identity, route, namespace: slot.namespace, name: slot.name, version: event.version,
     binding: slot.binding, manifest: slot.target, artifact, source, compiledBytes: result.bytes.byteLength,
     ...(packed ? { bootBytes: packed.wireBytes } : {}),
+    ...(services.length ? { services } : {}),
     ...(manifest.builtIn ? { builtIn: builtInDetails(manifest.builtIn, claim, manifest.source, manifest.boot) } : {}),
     sourceLabel: source ? "source" : "source not available", demos: Object.freeze(demos),
     signal, expires, current, disconnect,

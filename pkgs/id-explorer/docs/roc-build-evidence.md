@@ -581,3 +581,63 @@ prerequisites above, run the group oracle from `pkgs/id-explorer`.
 ```sh
 node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --group-preview
 ```
+
+### Private review and package updates
+
+Keep the review adapter, signing authority and reviewer controls on
+the private host. The public Store has no route to them. Review never
+signs a name, grants an effect or starts a hosted service.
+
+1. Use the publisher upload profile and private allowances above. Set
+   `host.review` to an object with lists of immutable `demos` and
+   `services` graph IDs, with an optional `boot` ID. Use an empty service
+   list for client-only code. For updates supply the complete app
+   `listing` in that object. First releases use the existing catalog
+   draft. Group publishers also need the current scoped grant above.
+2. Supply the admission authority, pins, status and isolated workers in
+   `host.runtime`. Provide `host.readDemo(id)` for each retained demo.
+   The host can capture demos of a signed build before submission.
+   The service and declaration pins belong to the trusted host.
+3. Call `reviewRocEntry(request, host, runner)` for a signed-in Roc
+   upload. For a prebuilt package use `reviewPrebuiltRoc(request, host)`
+   with a bodyless same-origin POST. Only the host's
+   `readPrebuilt(app, publisher)` can supply the record, signature, bytes
+   and artifact ID. The reviewed or first-party admission must preexist.
+   Both paths return a private handle with the review and manifest IDs.
+4. Call `handle.submit(request, id)` with a fresh bodyless same-origin
+   POST from that session. The service checks signed provenance and
+   replays every pinned demo in isolation. A local source-only build
+   without declared effects, additional permissions or services passes
+   automatically. Prebuilts, additional effects, hosted topology and
+   services require independent review. The previous package stays live.
+5. Use `readRocReviews(request, host, before)` for up to 16 recent entries,
+   passing the last row's sequence for the next page.
+   `decideRocReview(request, host, id, state, reason)` records an independent
+   approval, rejection or revocation. Use synchronous
+   `reviewer(person, app, role)` checks for read, decide and revoke.
+   A published withdrawal also requires `administrator(person)`.
+   Services require `servicesAdmitted(id, manifest, services)` at approval
+   and publication. These hooks must return true explicitly. The
+   [private review view](../store/release-review.mjs) renders an authorized
+   row and relays explicit actions through host callbacks. Always
+   authorize the caller independently at the host.
+6. Use a separate publisher action `handle.publish(request, id)` only
+   after approval. It reopens the build, rechecks grants, demo availability
+   and predecessor, and writes the package and review history in one
+   transaction. For large packages verification repeats after transfer.
+   The signed namespace and execution checks above still apply separately.
+
+Each entry includes the exact release manifest ID and a distinct review
+ID covering listing metadata, service and effect pins, actor, grant
+lineage and predecessor. The private queue retains up to 256 proposals
+per app. At that bound it refuses new rows. Reopening an unchanged
+proposal returns the durable decision. A lost first-listing draft still
+requires a fresh catalog draft.
+
+On a dedicated disposable Fleet worker with the prerequisites above
+and Chromium, run
+`node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --review`.
+The owned Checklist integration rejects a proposed service from a
+second signed-in browser context, publishes a separately checked
+client update on a real tap, and verifies the same manifest against
+the signed namespace, connected replay and withdrawal.

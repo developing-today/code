@@ -20,6 +20,7 @@ export function caseReview(caseId, ui) {
       card.append(element("h3", entry.action + " · " + entry.status),
         element("time", new Date(entry.at).toLocaleString()), element("p", entry.reason));
       if (entry.hash) card.append(element("p", entry.scope + " · " + entry.hash, "hash"));
+      if (entry.namespace) card.append(element("p", "Namespace · " + entry.namespace, "hash"));
       if (entry.username) card.append(element("p", "Target username · " + entry.username));
       card.append(element("p", "Receipt · " + entry.provenance, "hash"));
       preview.append(card);
