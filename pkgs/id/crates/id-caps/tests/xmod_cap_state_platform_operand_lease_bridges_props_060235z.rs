@@ -303,7 +303,7 @@ proptest! {
                 prop_assert_eq!(err.platform.as_str(), plat_name.as_str());
                 prop_assert_eq!(err.missing.len(), 1);
                 if !has_component {
-                    prop_assert_eq!(err.missing[0].why, Absence::MissingComponent);
+                    prop_assert_eq!(err.missing[0].why.clone(), Absence::MissingComponent);
                 } else {
                     prop_assert!(matches!(err.missing[0].why, Absence::MissingCapabilities(_)));
                 }
