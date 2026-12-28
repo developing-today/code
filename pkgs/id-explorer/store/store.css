@@ -2406,3 +2406,24 @@ header button,
     outline: 3px solid Highlight;
   }
 }
+
+.catalog-window {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+.catalog-window form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.catalog-window input {
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+.catalog-window input[type="search"] {
+  flex-basis: 15rem;
+}
+.catalog-window small {
+  overflow-wrap: anywhere;
+}
