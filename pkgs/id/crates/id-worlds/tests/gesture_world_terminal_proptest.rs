@@ -204,11 +204,13 @@ proptest! {
     fn terminal_profile_and_display_mode_invariants(
         profile in arb_profile(),
     ) {
-        let outcome = ProbeOutcome {
-            profile,
-            replay: Vec::new(),
-            ..ProbeOutcome::default()
-        };
+        // `ProbeOutcome::conflicted` is pub(crate) by design, so the
+        // struct-update literal cannot be used from an integration test;
+        // build the same value (profile set, replay empty, conflicted
+        // default false) by mutating the public fields of a default.
+        let mut outcome = ProbeOutcome::default();
+        outcome.profile = profile;
+        outcome.replay = Vec::new();
         let expected_tier = if (profile.kitty_graphics || profile.sixel_graphics)
             && profile.synchronized_output
         {
