@@ -27,7 +27,7 @@ function retainedPages(replay, replayRef, budget) {
   return events;
 }
 
-export function createPageSession({ admission, policy, budget, active, visible, resolve, maxPageSize,
+function pageHost({ admission, policy, budget, active, visible, resolve, maxPageSize,
   replay, replayRef }) {
   requireRead(typeof active === "function" && typeof visible === "function" &&
     typeof policy === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(policy), "forbidden");
@@ -40,6 +40,30 @@ export function createPageSession({ admission, policy, budget, active, visible, 
     visible: (binding, id, signal) => granted(binding.snapshot) && visible(binding, id, signal) });
   const host = createGraphStreamHost({ ...readers, budget,
     policy: workerPolicy(admission, policy), replay: retained });
+  return { host, granted, maxOpen };
+}
+
+// A completed RunSession already has its guest-visible answers. Recover
+// them independently from the host journal, in delivery order, including
+// the exact continuation context. There is no live mode on this path.
+export async function replayPageAnswers(options, requests) {
+  const { replay, replayRef } = options;
+  requireRead(Array.isArray(replay) && replay.length === requests.length && graphId(replayRef), "replay");
+  const { host, granted } = pageHost({ ...options, replay, replayRef });
+  const answers = [];
+  for (const { id, args } of requests) {
+    requireRead(pageArgs(args) && granted(args.ref), "forbidden");
+    const { ref: snapshot, query, limit, cursor } = args;
+    const answer = await host.page(id, { snapshot, query, limit, cursor });
+    requireRead(granted(snapshot), "forbidden");
+    answers.push(answer.value);
+  }
+  host.finish();
+  return answers;
+}
+
+export function createPageSession(options) {
+  const { host, granted, maxOpen } = pageHost(options);
   let busy = false, failed = false;
   async function issue(run, signal) {
     requireRead(!busy && !failed, "bad_state");
