@@ -71,6 +71,10 @@ after the write. The panel shows that ID to the owner. This step rechecks
 the actor, namespace, input proofs, exact step decisions and output. It
 never signs a note, changes a namespace binding or supplies a trusted
 verification key. The note owner must check the decision independently.
+For the local signed save and later replay use the
+[owner-device instructions](../../id/book/reference/cli-graph.md#confirm-an-explorer-decision-on-the-owner-device).
+Only send the signed record on stdin. Supply trusted authorizations and
+keys from the host, independently of the record.
 
 ## Trusted host callbacks
 
