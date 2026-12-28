@@ -73,6 +73,11 @@ function roots(release, plan) {
     ...release.demos.map(id => [id, "demo"]),
     ...plan.effects.map(id => [id, "effect"]),
   ];
+  if (release.builtIn) {
+    requireProof(graphId(release.source) && release.bootBytes > 0, "closure-built-in");
+    entries.push([release.source, "source"], [release.builtIn.platform, "platform"],
+      ...release.builtIn.shared.map(item => [item.object, item.kind]));
+  }
   if (ranking) entries.push([plan.validator, "validator"], [plan.ledger, "ledger"]);
   return entries;
 }
@@ -127,6 +132,18 @@ async function walk(release, host, restore) {
     requireProof(row.roles.every(role => row.decision.roles.includes(role)), "closure-denied");
   }
 
+  if (release.builtIn && !restore) {
+    // A listed demo is only a proposal until the actual admitted app
+    // restores and replays it. This route requires first-party admission.
+    requireProof((await release.readSource()).id === release.source, "closure-source");
+    fresh();
+    for (const id of release.demos) {
+      const { summary } = await release.checkDemo(id);
+      fresh();
+      requireProof(summary.restored && summary.replayed, "closure-demo");
+    }
+  }
+
   let remaining = 32 << 20;
   let boot;
   const objects = [];
@@ -160,6 +177,11 @@ async function walk(release, host, restore) {
       const manifest = JSON.parse(decode.decode(exact.bytes));
       requireProof(manifest.artifact === release.artifact && manifest.buildSha256 === release.buildSha256 &&
         (!manifest.boot || dependencies.includes(decision.bootObject)), "closure-manifest");
+      if (release.builtIn) {
+        requireProof(manifest.source === release.source && manifest.boot &&
+          [release.source, release.builtIn.platform, ...release.builtIn.shared.map(item => item.object)]
+            .every(root => dependencies.includes(root)), "closure-built-in");
+      }
       if (manifest.boot) boot = { id: decision.bootObject, hash: manifest.boot };
     }
     if (boot?.id === id) {
