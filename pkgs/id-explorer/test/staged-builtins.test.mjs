@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { stageClosure } from "../src/public-closure.mjs";
 import { publishReviewedCatalog, verifyReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
-import { stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
+import { readStagedCatalog, stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
 import { builtInPublications } from "../src/builtin-publications.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
 import { browserSources } from "../scripts/browser-sources.mjs";
@@ -268,6 +268,43 @@ test("interrupted catalogs resume committed slots and reject changes during fina
   assert.equal(first.transfers.length, count);
 });
 
+test("the final scan checks the short tail of a large module and honors cancellation", async t => {
+  const { directory, path, rows, write } = await catalogFixture(t);
+  const bytes = new Uint8Array((128 << 10) + 3).fill(7);
+  const options = await write([rows[0], { ...rows[1], wasmSha256: sha(bytes) }]);
+  await writeFile(path("first"), bytes);
+  const controller = new AbortController();
+  const stage = await readStagedCatalog(directory, { ...options, signal: controller.signal });
+  const sizes = [{ compiledBytes: bytes.length }];
+  await stage.finish(sizes);
+  bytes[bytes.length - 1] ^= 1;
+  await writeFile(path("first"), bytes);
+  await assert.rejects(stage.finish(sizes), /builtin-artifact/);
+  await assert.rejects(stage.finish([{ compiledBytes: bytes.length + 1 }]), /builtin-artifact/);
+  controller.abort();
+  await assert.rejects(stage.finish(sizes), { name: "AbortError" });
+});
+
+test("changing an earlier module during the last proof read blocks the receipt without losing commits", async t => {
+  const { first, second, bindings, stage, path } = await catalogFixture(t);
+  const target = bindings.get("second"), index = target.index;
+  const bad = new Uint8Array(first.wasm.bytes);
+  bad[0] ^= 1;
+  target.index = { ...index, async open(...args) {
+    const proof = await index.open(...args);
+    await writeFile(path("first"), bad);
+    return proof;
+  } };
+  await assert.rejects(stage(), /builtin-artifact/);
+  const counts = [first.transfers.length, second.transfers.length];
+  assert.ok(counts.every(n => n > 0));
+  target.index = index;
+  await writeFile(path("first"), first.wasm.bytes);
+  const retry = await stage();
+  assert.ok(retry.current());
+  assert.deepEqual([first.transfers.length, second.transfers.length], counts);
+});
+
 function review(f, id, release = f.first, version = release.version) {
   return { storage: f.db, host: f.host, current: (selection, inputs) => Object.isFrozen(selection) &&
     Object.isFrozen(inputs) && inputs.every(item => Object.isFrozen(item) && Object.isFrozen(item.dependencies)),
@@ -315,6 +352,22 @@ test("the operator reopens every head, honors withdrawal and releases the catalo
   active = false;
   assert.equal(firstReceipt.current(), false);
   await assert.rejects(publish(), /builtin-gate/);
+});
+
+test("reviewed publication checks the stage after reopening promoted heads", async t => {
+  const { first, second, directory, options, path } = await catalogFixture(t);
+  const a = review(first, "first"), b = review(second, "second");
+  const names = b.host.names, bad = new Uint8Array(first.wasm.bytes);
+  bad[0] ^= 1;
+  let manifests = 0;
+  b.host = { ...b.host, names: { ...names, async read(id) {
+    // The first resolve reads this manifest for admission. The second
+    // reopens the promoted head, after both slots have been appended.
+    if (id === second.first.manifest && ++manifests === 2) await writeFile(path("first"), bad);
+    return names.read(id);
+  } } };
+  await assert.rejects(publishReviewedCatalog(directory, { ...options, reviews: [a, b] }), /builtin-artifact/);
+  assert.equal(manifests, 2);
 });
 
 test("a thin entry point cannot substitute for the reviewed source tree", async t => {
@@ -452,6 +505,13 @@ test("read-only audit requires approved rebuilt inputs and retained evidence wit
     host: { ...host, verifier: { scope, read } } }] });
   await assert.rejects(intercept((id, opts) =>
     id === f.platform.id ? null : host.verifier.read(id, opts)), /closure-unavailable/);
+  await assert.rejects(intercept(async (id, opts) => {
+    const item = await host.verifier.read(id, opts);
+    if (id === f.platform.id) await writeFile(staged, bad);
+    return item;
+  }), /builtin-artifact/);
+  await writeFile(staged, f.wasm.bytes);
+  assert.deepEqual(await audit(), result);
   let active = true;
   await assert.rejects(intercept(async (id, opts) => {
     const item = await host.verifier.read(id, opts);
