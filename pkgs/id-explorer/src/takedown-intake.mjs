@@ -8,7 +8,7 @@ import { activeAccount, catalogRoot, initializeControl } from "./namespace-state
 import { AccountNotifications, notifyIntake } from "./account-notifications.mjs";
 import { assessCopyright, initializeCopyright, readContact, saveContact, validateCopyright } from "./takedown-copyright.mjs";
 import { appendModeration, assessModeration, holdFiling, initializeTransparency, logDecision, moderationSource,
-  pendingFilings, screenFiling, transparency, validateModeration } from "./takedown-transparency.mjs";
+  pendingFilings, screenFiling, transparency, usernameHidden, validateModeration } from "./takedown-transparency.mjs";
 import { appendReview, assessReview, initializeCounters, notices, reviewSource, validateReview } from "./takedown-counters.mjs";
 import { appendDecision, assessDecision, decisionCase, indexFiling,
   initializeDecisions, validateDecision } from "./takedown-decisions.mjs";
@@ -295,6 +295,26 @@ export class TakedownIntake {
   publicLog(page) {
     const { sql, atomic } = this.#authority;
     return atomic(() => transparency(sql, this.#trust, page));
+  }
+
+  // Private admin control metadata must never be inferred from, or
+  // attached to, a public receipt. The latest action may itself be hidden.
+  async logReview(request, { caseId, after = null, prior = null }) {
+    const session = await this.#authenticated(request);
+    check(graph(caseId) && ((after === null && prior === null) || (graph(after) && graph(prior))));
+    const { sql, atomic } = this.#authority;
+    return atomic(() => {
+      const ceiling = this.#operator(session);
+      const row = sql("SELECT classification,filings FROM takedown_cases WHERE id=?", caseId)[0];
+      check(row && canReadNamespace(row.classification, ceiling));
+      const head = sql("SELECT event FROM takedown_log WHERE case_id=? ORDER BY seq DESC LIMIT 1", caseId)[0]?.event ?? null;
+      if (after !== null) check(prior === head &&
+        sql("SELECT 1 FROM takedown_log WHERE case_id=? AND event=?", caseId, after).length === 1);
+      const page = transparency(sql, this.#trust, { caseId, after, limit: 17 });
+      const entries = page.cases[0]?.entries ?? [];
+      return { caseId, filings: row.filings, prior: head, anonymous: usernameHidden(sql, caseId),
+        entries: entries.slice(0, 16), next: entries.length > 16 ? entries[15].provenance : null };
+    });
   }
 
   #operator(session) {

@@ -173,3 +173,28 @@ the enforcement decision or counter process.
 Run `node --experimental-transform-types --test test/account-notice-outbox.test.mjs`
 and the Chromium exercise in [account-notifications.md](account-notifications.md)
 in the isolated Fleet checkout.
+
+## Filer findings and the case log
+
+A reviewer can record a finding against the filer from an opened
+report. The selected item is cleared. The private reason and one of
+the two finding classes are required. The action is distinct from
+clearing a restriction. The first finding suppresses automatic
+annotation of future reports. Further findings require operator
+screening before a new case opens.
+
+**Review case log** previews the current public entries for the merged
+case. The operator still sees the selected reporter outside that
+preview. Each page checks the operator, case clearance and log head.
+A filing or pending screen contributes no public decision. Case
+classification and per-target eligibility still govern visibility.
+
+A signed operator action hides or restores target usernames across the
+case. A later log entry invalidates a stale action. The private reason
+does not appear in the public projection. Earlier hashes and decisions
+remain in the log. Additional disclosures stay disabled. This private
+panel supplies no public endpoint or policy enabling disclosure.
+
+Run `node --experimental-transform-types --test test/account-case-review.test.mjs`
+and the Chromium exercise in [account-notifications.md](account-notifications.md)
+in Fleet.
