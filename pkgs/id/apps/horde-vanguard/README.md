@@ -166,10 +166,10 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza ABI v1), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md) (line-oriented `roc-stdio` host), and [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (`wants` capability envelope protocol).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (Wasm32 8-callback Plaza ABI v1), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), [roc-stdio/README.md](../../examples/roc-stdio/README.md) (line-oriented `roc-stdio` host), [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md), and [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) (`wants` capability envelope protocol).
 - **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
+  - `program/main.roc` — binds `Game.program` (`game/Game.roc:21-31`) to the `roc-world` platform.
+  - `web/main.roc` — binds `Game.program` (`game/Game.roc:21-31`) to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
   - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
