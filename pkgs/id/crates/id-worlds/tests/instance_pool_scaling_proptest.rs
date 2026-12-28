@@ -275,17 +275,22 @@ proptest! {
         })
         .map_err(|e| TestCaseError::fail(format!("register proof: {e}")))?;
 
-        let observed = pool.observe_spill_peer(
-            "peer-spill",
-            1,
-            true,
-            true,
-            true,
-            journal_tip,
-            journal_tip,
-            1,
-        );
-        prop_assert!(observed);
+        // Current eligibility contract: a spill peer must be observed at
+        // the journal tip for READER_OBSERVATION_CYCLES consecutive renewal
+        // cycles before select_successor will pick it.
+        for cycle in 1..=10_u64 {
+            let observed = pool.observe_spill_peer(
+                "peer-spill",
+                cycle,
+                true,
+                true,
+                true,
+                journal_tip,
+                journal_tip,
+                1,
+            );
+            prop_assert!(observed);
+        }
 
         pool.set_overload_level(OverloadLevel::Warning);
         let decisions = pool.evaluate_scaling("raid", journal_tip, 1000, 1000);
