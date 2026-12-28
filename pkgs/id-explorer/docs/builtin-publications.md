@@ -114,6 +114,50 @@ opens the reviewed version and binding against the host's signed names,
 checks the entire non-service inventory before any append, and reopens
 the promoted heads from storage before returning the receipt.
 
+### Prepare the inputs for independent review
+
+Start from a trusted, immutable copy of `pkgs/id` at the release revision
+with its actual wasm32 host and generated sprite Gallery in place. Keep
+the review tree separate from the candidate files it will be compared
+against. Use a new reader after any rebuild.
+
+In the private build environment run `bash packages/id-sprites/ensure-gallery.sh`
+and `ID_BUILTIN_SOURCES=1 bash apps/rain-harvest-calc/web/build.sh`
+from `pkgs/id` before freezing the tree. Rain Harvest Calc builds a separate
+compact host. Its private review copy is keyed by the final module SHA-256.
+The inventory binds its ID to a distinct platform descriptor. A missing
+copy stops review. Keep the copy out of public player assets.
+
+```js
+import { browserSources } from "./scripts/browser-sources.mjs";
+
+const inspect = await browserSources(root);
+const { source, platform, files, inputs } = await inspect(catalogId, storeId);
+```
+
+The first argument selects the repository layout for the app. An optional
+Store UUID changes only the entry descriptor label to match an existing
+admission. Compare both returned root IDs and every input edge with the
+independent review before handing `inputs` to the publication host.
+`files` contains the paths, descriptors and bytes for private inspection.
+Each path starts under `pkgs/id`. Share identical objects by ID after
+classification and review.
+
+The inventory covers the first-party Roc headers, the capitalized modules
+in each package, the web recipe and shared build helpers, the linked host,
+its Zig sources and the generated gallery inputs where applicable.
+It includes sibling modules conservatively. Review their visibility too.
+The reader rejects unknown package paths, missing exposed modules, symlinks
+and cyclic package references. It never executes these files. Independent
+build verification still covers external tools, compiler versions, custom
+recipe behavior and any new input layout. This inventory grants no right
+to upload or run anything.
+
+On Fleet, set `ID_BUILTIN_SOURCES=1` and run
+`node --test test/browser-sources.test.mjs` to inspect every non-service
+app in `src/packaged.json`. The separate staged Checklist test also
+publishes those inputs in a private fixture and reads them back by ID.
+
 ### Retain the reviewed source tree
 
 Each operator review also supplies `inputs`, the independent build inventory

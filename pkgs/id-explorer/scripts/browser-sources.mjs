@@ -1,5 +1,6 @@
 // Private release review. Read one immutable, trusted pkgs/id build tree.
 // Never execute a build script or turn the files into a publication approval.
+import { createHash } from "node:crypto";
 import { lstat, readdir, readFile, realpath } from "node:fs/promises";
 import { posix as path } from "node:path";
 import { digest, descriptor } from "../graph/pack.mjs";
@@ -22,7 +23,10 @@ function imports(text, name, entry) {
   const header = /^(app|package)\s+\[([\w,\s]+)\]\s*(?:\{([^{}]*)\})?/.exec(code);
   check(header && header[1] === (entry ? "app" : "package"), name);
   const rest = code.slice(header[0].length).trim();
-  check(entry ? !rest.startsWith("{") : !rest, name);
+  const exposed = header[2].split(",").map(x => x.trim()).filter(Boolean);
+  // Some package roots import one of their own exposed modules.
+  const local = /^import\s+([A-Z]\w*)$/.exec(rest);
+  check(entry ? !rest.startsWith("{") : !rest || (local && exposed.includes(local[1])), name);
   const edges = new Map();
   for (const item of (header[3] ?? "").split(",")) {
     if (!item.trim()) continue;
@@ -33,7 +37,7 @@ function imports(text, name, entry) {
     edges.set(field[1], target);
   }
   if (entry) check(edges.get("pf") === platform && [...edges.values()].some(file => app.test(file)), name);
-  return { exposed: header[2].split(",").map(x => x.trim()).filter(Boolean), edges: [...new Set(edges.values())] };
+  return { exposed, edges: [...new Set(edges.values())] };
 }
 
 export async function browserSources(root) {
@@ -49,7 +53,7 @@ export async function browserSources(root) {
   async function read(name) {
     if (!cache.has(name)) {
       const bytes = new Uint8Array(await readFile(await local(name)));
-      const format = name === host ? "bytes" : "text";
+      const format = name.endsWith(".wasm") ? "bytes" : "text";
       const file = { kind: "file", format, label: name, size: bytes.length, hash: digest(bytes), sources: [] };
       if (name.endsWith(".roc")) check(!/^\s*import\s+"/m.test(utf8.decode(bytes)), name);
       cache.set(name, { file, bytes });
@@ -65,6 +69,14 @@ export async function browserSources(root) {
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(storeId), "store");
     const dir = slug === "notes-wall" ? "examples/tutorials/notes-wall" : "apps/" + slug;
     const main = dir + "/web/main.roc";
+    let linkedHost = host;
+    if (slug === "rain-harvest-calc") {
+      // The web recipe compiles its own small host in a temporary root.
+      // A missing review artifact must never select the shared host.
+      const output = await local(dir + "/web/" + slug + "-web.wasm");
+      const build = createHash("sha256").update(await readFile(output)).digest("hex");
+      linkedHost = dir + "/web/.review-host-" + build + ".wasm";
+    }
     const records = new Map(), visiting = new Set();
     async function visit(name) {
       if (records.has(name)) return records.get(name).id;
@@ -79,16 +91,32 @@ export async function browserSources(root) {
         const siblings = (await readdir(await local(parent, true))).filter(x => /^[A-Z]\w*\.roc$/.test(x)).sort();
         if (name !== main) check(exposed.every(x => siblings.includes(x + ".roc")), name);
         for (const sibling of siblings) children.push(path.join(parent, sibling));
-        if (name === main) children.push(dir + "/web/build.sh", "nix/roc-version", "examples/roc-toolchain.sh",
-          "examples/wasm-size-budget.sh", "examples/wasm-size-budgets.txt");
-      } else if (name === platform) children.push(host);
-      else if (name === host) children.push(...["build-host.sh", "host/build.zig", "host/build.zig.zon",
-        "host/src/host.zig", "host/src/roc_platform_abi.zig"].map(child => web + "/" + child));
+        if (name === main) children.push(dir + "/web/build.sh");
+      } else if (name === dir + "/web/build.sh" || name === "scripts/build-midway.sh") {
+        if (name !== "scripts/build-midway.sh" && utf8.decode(bytes).includes("/scripts/build-midway.sh")) children.push("scripts/build-midway.sh");
+        else {
+          children.push("nix/roc-version", "examples/roc-toolchain.sh");
+          if (slug !== "notes-wall") children.push("examples/wasm-size-budget.sh", "examples/wasm-size-budgets.txt");
+        }
+      } else if (name === "packages/id-sprites/Gallery.roc") {
+        children.push(...["ensure-gallery.sh", "generate.mjs", "web/art.mjs", "web/assets.mjs", "web/codec.mjs"]
+          .map(child => "packages/id-sprites/" + child));
+      } else if (name === platform) children.push(linkedHost);
+      else if (name === linkedHost) {
+        if (linkedHost === host) children.push(web + "/build-host.sh");
+        children.push(...["host/build.zig", "host/build.zig.zon", "host/src/host.zig", "host/src/roc_platform_abi.zig"]
+          .map(child => web + "/" + child));
+      }
       check(children.length <= 64, name);
       const dependencies = [];
       for (const child of children.sort()) dependencies.push(await visit(child));
       const object = structuredClone(file);
       if (name === main && storeId) object.label = "apps/" + storeId + "/web/main.roc";
+      if (linkedHost !== host) {
+        if (name === linkedHost) object.label = host;
+        // Same Roc source, different platform dependency and identity.
+        if (name === platform) object.sources = [...dependencies];
+      }
       const id = descriptor(object);
       records.set(name, { id, path: name, file: object, bytes: bytes.slice(), dependencies: dependencies.sort() });
       visiting.delete(name);

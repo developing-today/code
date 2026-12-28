@@ -58,6 +58,17 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
       objects.add(item.id);
       total++;
     }
+    if (["pacifism", "sprite-studio"].includes(id)) {
+      const gallery = files.find(item => item.path === "packages/id-sprites/Gallery.roc");
+      assert.ok(gallery.dependencies.includes(files.find(item => item.path === "packages/id-sprites/generate.mjs").id));
+    }
+    if (id === "abyss-ledger") assert.ok(files.some(item => item.path === "scripts/build-midway.sh"));
+    if (id === "rain-harvest-calc") {
+      const linked = files.find(item => /\.review-host-[0-9a-f]{64}\.wasm$/.test(item.path));
+      assert.ok(linked);
+      assert.ok(!files.some(item => item.path === "examples/roc-web-wasm/targets/wasm32/host.wasm"));
+      assert.deepEqual(files.find(item => item.id === platform).file.sources, [linked.id]);
+    }
     if (id === "checklist") {
       const names = files.map(file => file.path);
       for (const path of ["packages/id-sync/OrderedLog.roc", "examples/roc-web-wasm/host/src/host.zig",
@@ -69,7 +80,7 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
     }
   }
   assert.equal(sources.size, rows.length);
-  assert.equal(platforms.size, 1);
+  assert.equal(platforms.size, 2);
   assert.ok(objects.size < total);
   console.log("Browser build inputs", JSON.stringify({ apps: rows.length, total, unique: objects.size, largest }));
 });
