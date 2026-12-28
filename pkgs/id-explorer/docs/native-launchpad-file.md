@@ -44,3 +44,33 @@ replays the original startup, restore, typing and touch steps against the
 received file in fresh workers while the sender is gone and after a signed
 name change. The test proves byte and replay compatibility for each build.
 It does not establish deployed graph admission or production key custody.
+
+## Two hosts on separate networks
+
+Use `--operator-relay` on both the offer and the fetch to select the ID
+operator's relay exclusively. This mode uses no direct sockets or public
+discovery. It rejects a ticket with a different or additional route.
+Choose this mode explicitly on both hosts. It cannot be combined with
+the public `--relay` mode. All normal ticket, sender, receiver, name
+and inventory checks still apply.
+
+For a two-machine Fleet exercise, build the approved Checklist fixture
+on both hosts. On the sender add the module with label `Checklist` and
+bind `apps/checklist` to it. Select the exact signed head and use the
+pinned offer and fetch above. On the receiver, once the sender has exited,
+use the following command with the independent owner, binding and inventory
+from the reviewed selection. Use absolute paths to the binary, receiving
+identity directory and private graph store. Keep the identities and the
+ticket in their respective temporary test directories.
+
+```sh
+node test/native-launchpad-file.mjs "$ID_BINARY" --kept \
+  "$DIRECTORY" "$STORE" "$OWNER" "$BINDING" "$INVENTORY"
+```
+
+The local build supplies the expected file descriptor, execution grant
+and replay oracle. The fresh worker replays the received bytes. Repeat
+with a new ticket to confirm the warm path transfers zero content bytes.
+After a rebind, check the prior selection is refused and review the new
+one before repeating the comparison. A successful relay exercise does
+not imply a direct connection between those machines.

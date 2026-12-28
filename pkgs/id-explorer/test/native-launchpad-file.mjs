@@ -1,5 +1,7 @@
 // Usage: node test/native-launchpad-file.mjs ABSOLUTE_ID_BINARY [--hosted]
-// Uses private temporary identities on one host. No relay or public write.
+// Or: ... ABSOLUTE_ID_BINARY --kept DIRECTORY STORE OWNER BINDING INVENTORY
+// Uses local temporary identities by default. --kept reads a prior signed
+// transfer in a private fixture. Neither mode makes a public write.
 // Default: ID_OWNED_PLAYER. --hosted: GET the pinned public build on Fleet.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -15,8 +17,14 @@ import { firstFrame, launch, owned } from "./owned-checklist-fixture.mjs";
 import { nativeFileReader } from "../scripts/native-launchpad-file.mjs";
 
 const execute = promisify(execFile);
-const [binary, mode] = process.argv.slice(2);
-assert.ok(isAbsolute(binary) && (mode === undefined || mode === "--hosted") && process.argv.length <= 4);
+const [binary, mode, ...kept] = process.argv.slice(2);
+assert.ok(isAbsolute(binary));
+if (mode === "--kept") {
+  assert.equal(kept.length, 5);
+  assert.ok(isAbsolute(kept[0]) && isAbsolute(kept[1]));
+} else {
+  assert.ok((mode === undefined || mode === "--hosted") && !kept.length);
+}
 
 const localBuild = "8877b1ef1245e40e58e6f5e22ee1f4b05a44e65e9953e831ee02645088b08028";
 const hostedBuild = "751b6c7e5427d026d8efb69cffce489bdcfd200ec106d108290a9a50bd4e22c5";
@@ -59,7 +67,7 @@ async function exercise() {
   const source = join(process.env.ID_OWNED_PLAYER, "apps/checklist-web.wasm");
   const bytes = new Uint8Array(await readFile(source));
   const build = sha(bytes);
-  assert.equal(build, mode ? hostedBuild : localBuild);
+  assert.equal(build, mode === "--hosted" ? hostedBuild : localBuild);
   const fixture = await owned();
   const [catalog, admission] = fixture.resources;
   const rows = module => [
@@ -83,6 +91,21 @@ async function exercise() {
   const file = { kind: "file", label, format: "bytes", size: bytes.length, hash, sources: [] };
   const object = descriptor(file);
   const root = digest(pack({ objects: new Map([[object, file]]) }));
+  if (mode === "--kept") {
+    // Keep owner and inventory independent of the receiver's local store.
+    // Derive all file IDs from the separately built and pinned local oracle.
+    const [directory, store, owner, binding, inventory] = kept;
+    const selected = { owner, name, binding, inventory, object, hash, root };
+    const reader = nativeFileReader({ binary, directory, store, maxBytes: bytes.length,
+      authorize(candidate) { assert.deepEqual(candidate, selected); return true; } }, selected);
+    const received = await loadPack(root, true, reader);
+    assert.deepEqual([...received.objects], [[object, file]]);
+    assert.deepEqual(received.blobs.get(hash), bytes);
+    await replay(received.blobs.get(hash));
+    console.log(JSON.stringify({ mode: "kept", build, size: bytes.length, replay: true,
+      fuel: playback.metering.fuel }));
+    return;
+  }
   const directory = who => join(home, who);
   const store = who => join(home, who + "-graph");
   async function run(who, args, signal) {
