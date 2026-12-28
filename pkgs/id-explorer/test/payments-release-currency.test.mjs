@@ -348,7 +348,8 @@ test("blocked, refused, mismatched, cancelled and over-budget effects cannot set
   for (const options of [{ marker: true }, { action: "deny" }, { action: "standing" },
     { cap: "currency.balance.read" }, { fail: true }, { budget: { effects: 1 } }]) {
     const f = await midrun(t, options);
-    assert.equal((await f.run()).ok, false, JSON.stringify(options));
+    if (options.fail) await assert.rejects(f.run(), /release-unavailable/);
+    else assert.equal((await f.run()).ok, false, JSON.stringify(options));
     assert.equal(await f.balance(), "30");
     if (options.marker) assert.deepEqual(f.events, []);
   }
