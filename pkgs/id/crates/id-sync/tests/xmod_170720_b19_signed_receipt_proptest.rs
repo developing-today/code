@@ -349,12 +349,12 @@ proptest! {
             return Ok(());
         };
 
-        // 1. Empty registry rejects as identity/binding error, never BadSignature.
+        // 1. An empty registry rejects the unbound signing key before checking its signature.
         let empty = BindingRegistry::new();
         prop_assert!(matches!(
             verify(&empty, &signed, valid_from),
-            Err(ReceiptError::Binding(BindingError::UnknownIdentity(_)))
-        ));
+            Err(ReceiptError::Binding(BindingError::UnboundKey { .. }))
+        ), "expected UnboundKey for an unbound signing key");
 
         // 2. Key bound to another identity rejects as IdentityMismatch even with corrupted sig.
         let mut wrong_owner = BindingRegistry::new();
