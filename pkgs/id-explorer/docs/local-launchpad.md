@@ -94,7 +94,8 @@ Both modes exercise disk, direct HTTPS, receiver restart with the sender
 absent and sender rejoin. They compare the board with the app's recorded
 opening, verify one content-addressed demo, and check fuel, memory,
 offline replay and save restoration at every step. Invalid signatures
-and modified modules must fail before a worker starts. The admission
+fail before a worker starts. The worker checks the module digest before
+guest instantiation. The admission
 key exists only for this test. The two authorities use distinct storage
 and local loopback listeners on a single machine.
 

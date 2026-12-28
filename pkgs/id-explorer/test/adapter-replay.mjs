@@ -65,10 +65,14 @@ export async function adapterReplay(binary, mode) {
   const args = { ...release, seed: 0n, actions: [...moves, { op: "records" }] };
   const forged = signature.slice();
   forged[0] ^= 1;
-  for (const change of [{ signature: forged }, { bytes: bad }]) {
+  // The host verifies admission before dispatch. Hashing arbitrary
+  // bytes belongs inside the timed worker, before guest instantiation.
+  for (const [change, reason, workers] of [[{ signature: forged }, "admission", 0], [{ bytes: bad }, "artifact", 1]]) {
     const denied = await runIsolated({ ...args, ...change }, host);
     assert.equal(denied.ok, false);
-    assert.equal(starts, 0);
+    assert.equal(denied.reason, reason);
+    assert.equal(starts, workers);
+    assert.equal(denied.results, undefined);
   }
   // Independent oracle from the owned app's Game.roc expectations.
   const played = await runIsolated(args, host);
