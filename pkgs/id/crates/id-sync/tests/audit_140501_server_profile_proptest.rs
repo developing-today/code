@@ -134,6 +134,7 @@ proptest! {
         extra_chunks in 1_u32..=100_u32,
         total_bytes in 1_u64..=1_000_000_u64,
         full_blake3 in prop::array::uniform32(any::<u8>()),
+        chunk_blake3 in prop::array::uniform32(any::<u8>()),
         trailing in prop::collection::vec(any::<u8>(), 1..=16),
     ) {
         let hdr = ChunkHeader {
@@ -142,6 +143,7 @@ proptest! {
             total_chunks: chunk_index.saturating_add(extra_chunks),
             total_bytes,
             full_blake3,
+            chunk_blake3,
         };
         let encoded = hdr.encode_canonical().unwrap();
         let decoded = ChunkHeader::decode_canonical(&encoded).unwrap();
