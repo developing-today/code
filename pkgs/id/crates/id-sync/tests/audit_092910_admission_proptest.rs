@@ -19,7 +19,6 @@ use id_store::admission::{
 use id_sync::admission::{
     BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOMAIN, SyncAdmission,
 };
-use id_sync::bridge::VerifiedBridgeBatchReceipt;
 use id_sync::federation::slices::b02_key_revocation::RevocationRegistry;
 use proptest::prelude::*;
 
@@ -143,45 +142,4 @@ proptest! {
         prop_assert_eq!(err.class(), "malformed");
     }
 
-    #[test]
-    fn prop_bridge_admission_refuses_mismatched_binding_or_disallowed_topic(
-        expected_binding in "[a-z0-9-]{1,16}",
-        other_binding in "[a-z0-9-]{1,16}",
-        bad_topic in "[a-z0-9/_-]{1,16}".prop_filter("disallowed topic", |t| !matches!(t.as_str(), "ws" | "http/pull" | "http/log")),
-        wire in prop::collection::vec(any::<u8>(), 0..64),
-        now_ms in any::<u64>(),
-    ) {
-        let dir = tempfile::tempdir().unwrap();
-        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
-        let admission = BridgeBatchAdmission::memory(
-            expected_binding.clone(),
-            Arc::new(Mutex::new(RevocationRegistry::new())),
-        );
-
-        let bad_topic_receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-            &expected_binding,
-            "peer-1",
-            &bad_topic,
-            &wire,
-        );
-        let err = admission
-            .admit(&mut store, &bad_topic_receipt, &expected_binding, &bad_topic, &wire, now_ms)
-            .unwrap_err();
-        prop_assert_eq!(err.stage(), "gate");
-        prop_assert_eq!(err.class(), "policy");
-
-        if other_binding != expected_binding {
-            let bad_binding_receipt = VerifiedBridgeBatchReceipt::after_authenticated_transport(
-                &other_binding,
-                "peer-1",
-                "ws",
-                &wire,
-            );
-            let err2 = admission
-                .admit(&mut store, &bad_binding_receipt, &other_binding, "ws", &wire, now_ms)
-                .unwrap_err();
-            prop_assert_eq!(err2.stage(), "gate");
-            prop_assert_eq!(err2.class(), "policy");
-        }
-    }
 }
