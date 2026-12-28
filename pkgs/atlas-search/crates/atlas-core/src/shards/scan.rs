@@ -1747,6 +1747,7 @@ mod tests {
             expected_chunks: None,
             embedding_model: crate::shards::EMBEDDING_MODEL_ID.to_string(),
             source_unit: None,
+            vec_index: false,
             chunks: 0,
             endpoint: ShardEndpoint {
                 name: "atlas-core-secret-main-01".into(),

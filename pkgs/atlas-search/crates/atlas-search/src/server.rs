@@ -5103,7 +5103,6 @@ mod tests {
 use super::server_ws::accept_key;
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpStream;
 
 /// An engine whose streaming search blocks until its cancel
 /// flag is set (or a 30 s backstop), then reports the
