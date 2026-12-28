@@ -126,10 +126,9 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (!held && !item.caseId) {
       // Recheck a stale card before handing an opaque link to the host.
       // Opening the linked resource still requires its own access check.
-      const visible = await notify({ op: "inbox", before: cursor, limit: 16 });
-      const active = visible.find(row => row.id === item.id && row.ref === item.ref &&
-        row.destination === item.destination);
-      if (!active) throw Error("Record unavailable");
+      const active = await notify({ op: "resolve", id: item.id });
+      if (active.id !== item.id || active.ref !== item.ref || active.kind !== item.kind ||
+          active.destination !== item.destination) throw Error("Record unavailable");
       await host.open(active, signal);
       live();
       return "Opened the selected record.";
@@ -262,10 +261,14 @@ export function mountAccountReview(root, { app, host, signal }) {
   async function refresh(before = null) {
     list.replaceChildren();
     detail.replaceChildren();
-    const rows = await notify({ op: "inbox", before, limit: 16 });
+    const priority = view === "priority";
+    const page = await notify({ op: priority ? "priority" : "inbox", before, limit: 17 });
+    const rows = page.slice(0, 16);
     cursor = before;
-    list.append(element("h2", "Inbox"), element("p", rows.filter(row => !row.read).length + " unread on this page"));
-    if (!rows.length) list.append(element("p", "No notifications to show."));
+    list.append(element("h2", priority ? "Retained deliveries" : "Inbox"),
+      element("p", rows.filter(row => !row.read).length + " unread on this page"));
+    if (priority) list.append(element("p", "Marking a receipt read leaves it in the queue. Open the record to review it."));
+    if (!rows.length) list.append(element("p", priority ? "No priority receipts to show." : "No notifications to show."));
     for (const item of rows) {
       const card = element("article", undefined, item.read ? "seen" : "new");
       card.append(element("h3", names[item.kind]), element("time", new Date(item.at).toLocaleString()));
@@ -283,7 +286,7 @@ export function mountAccountReview(root, { app, host, signal }) {
       card.append(choices);
       list.append(card);
     }
-    if (rows.length === 16) list.append(button("Older notifications", () => refresh(rows.at(-1).id)));
+    if (page.length > rows.length) list.append(button("Older notifications", () => refresh(rows.at(-1).id)));
     if (before) list.append(button("Newest notifications", () => refresh()));
   }
 
@@ -476,7 +479,9 @@ export function mountAccountReview(root, { app, host, signal }) {
   const heading = element("h1", "Notifications");
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
-    ...(host.administration === true ? [["operator", "Counter review"], ["admin", "Administration"]] : []),
+    ...(host.administration === true ? [
+      ["priority", "Priority review"], ["operator", "Counter review"], ["admin", "Administration"],
+    ] : []),
   ]);
   const navigation = new Map();
   let view = "inbox";
@@ -489,7 +494,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
     if (followControls) followControls.hidden = name !== "inbox";
     if (admin) await administration();
-    else if (name === "inbox") await refresh();
+    else if (name === "inbox" || name === "priority") await refresh();
     else await showCounters(name === "operator", {
       list, detail, element, labelled, select, button, call, pages, commit,
     });

@@ -11,6 +11,13 @@ invalidates a request issued for the previous one.
   A user uses an ID account key. Threads and chatrooms use graph IDs.
 - `inbox` returns a page in descending delivery order. Pass the last
   visible item ID as `before` for another page. The maximum page size is 64.
+- `priority` pages through retained delivery receipts with the same cursor
+  rules and read state. The caller must be an active operator with private
+  clearance. The cursor must itself be a visible priority item. The catalog
+  filters before pagination and checks current access for each reference.
+- `resolve` takes an item `id` and returns its current authorized projection.
+  This lets a card open even after new arrivals move it off the page. The host
+  must recheck access when opening the underlying record.
 - `mark` takes the item `id` and Boolean `read` value. A mark changes
   only this account's state. The same authorization applies as for reads.
 
@@ -54,6 +61,9 @@ route or production credentials are needed.
   screening and review controls in `pm` and `id`. Set `data-account-ui` on
   the root and load `src/account-review.css` in the authenticated top-level
   host. The app changes styling only. Every action uses catalog authority.
+- The admin view includes a Priority review page in both apps. It shows
+  authorized opaque receipts, including previously read ones. Read state
+  alone cannot dispose of a review or change any enforcement decision.
 - The host supplies the current principal, a private signer, permitted
   follow topics, and adapters for authorized catalog and filing requests.
   Abort the mount when the account, authorization or view changes. Keep
