@@ -359,7 +359,7 @@ async function open(input, host, trusted) {
   verified.add(release);
   if (broker) admitted.set(release, { record: first.record, revision });
   if (!broker) return release;
-  const result = Object.freeze({ ...broker, release });
-  brokers.add(result);
-  return result;
+  const admissionBroker = Object.freeze({ ...broker, release });
+  brokers.add(admissionBroker);
+  return admissionBroker;
 }

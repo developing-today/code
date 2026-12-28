@@ -46,6 +46,7 @@ function connect(port, request, {
   const lifetime = new AbortController();
   const live = lifetime.signal;
   let account, release, signed, proofId, timer, busy = false, channel, serial = 0;
+  let ready = false;
   let remaining = 64 << 20;
   function close(reason = "disconnected") {
     if (live.aborted) return;
@@ -185,6 +186,7 @@ function connect(port, request, {
       }
       requireLive(!live.aborted && authorized() && release.current());
       port.postMessage({ channel, seq, value });
+      ready = true;
       arm();
     } catch { close("revoked"); }
     finally { busy = false; }
@@ -206,7 +208,7 @@ function connect(port, request, {
   else port.start();
   const service = Object.freeze({ signal: live, disconnect: off });
   if (bound) sessions.set(service, async expected => {
-    requireLive(release && !live.aborted && appRelease === expected);
+    requireLive(ready && release && !live.aborted && appRelease === expected);
     try {
       await refresh();
       requireLive(permitted() && release.current());
