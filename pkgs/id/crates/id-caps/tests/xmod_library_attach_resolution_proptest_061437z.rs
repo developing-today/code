@@ -109,10 +109,14 @@ proptest! {
         extra in 0u64..10_000,
     ) {
         prop_assert!(LibraryVersion::parse("").is_err());
-        prop_assert!(LibraryVersion::parse(&format!("{major}.{minor}.{patch}.{extra}")).is_err());
-        prop_assert!(LibraryVersion::parse(&format!("{major}..{patch}")).is_err());
-        prop_assert!(LibraryVersion::parse(&format!("v{major}.{minor}.{patch}")).is_err());
-        prop_assert!(LibraryVersion::parse(&format!("{major}.{minor}.{patch}-rc1")).is_err());
+        let four_part = format!("{major}.{minor}.{patch}.{extra}");
+        prop_assert!(LibraryVersion::parse(&four_part).is_err());
+        let empty_segment = format!("{major}..{patch}");
+        prop_assert!(LibraryVersion::parse(&empty_segment).is_err());
+        let v_prefixed = format!("v{major}.{minor}.{patch}");
+        prop_assert!(LibraryVersion::parse(&v_prefixed).is_err());
+        let suffixed = format!("{major}.{minor}.{patch}-rc1");
+        prop_assert!(LibraryVersion::parse(&suffixed).is_err());
     }
 
     #[test]
@@ -125,7 +129,7 @@ proptest! {
         reg.insert(make_manifest("leaf", "h-leaf", &[("time.now", leaf_pin)]), &[]);
         reg.insert(make_manifest("root", "h-root", &[("time.now", Some(pin))]), &["h-leaf"]);
 
-        let record = resolve_import(&import_req("h-root"), &reg, surface());
+        let record = resolve_import(&reg, &import_req("h-root"), Some(surface()));
         prop_assert!(record.is_resolved());
         prop_assert_eq!(record.refusal(), None);
         prop_assert_eq!(record.closure_len(), 2);
@@ -144,22 +148,28 @@ proptest! {
         conflict_reg.insert(make_manifest("leaf", "h-leaf", &[("kv.read", Some(pin_b))]), &[]);
         conflict_reg.insert(make_manifest("root", "h-root", &[("kv.read", Some(pin_a))]), &["h-leaf"]);
 
-        let rec = resolve_import(&import_req("h-root"), &conflict_reg, surface());
+        let rec = resolve_import(&conflict_reg, &import_req("h-root"), Some(surface()));
         prop_assert!(!rec.is_resolved());
-        prop_assert!(matches!(
-            rec.refusal(),
-            Some(ResolutionRefusal::PinConflict { name, pins })
-                if name == "kv.read" && pins == &vec![pin_a, pin_b]
-        ));
+        prop_assert!(
+            matches!(
+                rec.refusal(),
+                Some(ResolutionRefusal::PinConflict { name, pins })
+                    if name == "kv.read" && pins == &vec![pin_a, pin_b]
+            ),
+            "expected PinConflict"
+        );
 
         let mut cycle_reg = MapRegistry::default();
         cycle_reg.insert(make_manifest("a", "h-a", &[]), &["h-b"]);
         cycle_reg.insert(make_manifest("b", "h-b", &[]), &["h-a"]);
-        let cyc = resolve_import(&import_req("h-a"), &cycle_reg, surface());
-        prop_assert!(matches!(cyc.refusal(), Some(ResolutionRefusal::Cycle { .. })));
+        let cyc = resolve_import(&cycle_reg, &import_req("h-a"), Some(surface()));
+        prop_assert!(
+            matches!(cyc.refusal(), Some(ResolutionRefusal::Cycle { .. })),
+            "expected Cycle"
+        );
 
         let empty_reg = MapRegistry::default();
-        let missing = resolve_import(&import_req("h-missing"), &empty_reg, surface());
+        let missing = resolve_import(&empty_reg, &import_req("h-missing"), Some(surface()));
         prop_assert_eq!(
             missing.refusal(),
             Some(&ResolutionRefusal::UnknownManifest {
