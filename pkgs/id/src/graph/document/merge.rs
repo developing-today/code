@@ -97,7 +97,10 @@ fn replay(
         },
     );
     let output = child.wait_with_output()?;
-    ensure!(output.status.success() && sent.is_ok(), "editor refused decision");
+    ensure!(
+        output.status.success() && sent.is_ok(),
+        "editor refused decision"
+    );
     let checked = parse_json_without_duplicate_keys(std::str::from_utf8(&output.stdout)?)?;
     let result: ReviewedMerge = serde_json::from_value(checked)?;
     ensure!(
@@ -113,7 +116,10 @@ pub(crate) async fn run(root: &Path, args: &DocumentMergeArgs) -> Result<Value> 
     let owner = note_public_key(&args.note_owner)?;
     let log = DocumentLog::open_existing(root.join(LOG_FILE))?;
     let descriptor = authorized(&log, &args.doc)?;
-    ensure!(descriptor.classification == "private", "expected private note");
+    ensure!(
+        descriptor.classification == "private",
+        "expected private note"
+    );
     let authority = json!({
         "namespace": descriptor.owner.id,
         "classification": descriptor.classification,
@@ -126,7 +132,9 @@ pub(crate) async fn run(root: &Path, args: &DocumentMergeArgs) -> Result<Value> 
         build: &args.editor_build,
     };
     let allowed = |batch: &Batch| {
-        batch.doc == args.doc && batch.author == args.note_owner && batch.authority == args.authority
+        batch.doc == args.doc
+            && batch.author == args.note_owner
+            && batch.authority == args.authority
     };
     let signed = decision(stdin().lock())?;
     let bundle = editor(args)?;
@@ -171,19 +179,27 @@ pub(crate) async fn run(root: &Path, args: &DocumentMergeArgs) -> Result<Value> 
     let key = id_store::store::load_or_create_keypair(id_core::KEY_FILE).await?;
     let secret = zeroize::Zeroizing::new(key.to_bytes());
     let signer = ed25519_dalek::SigningKey::from_bytes(&secret);
-    ensure!(signer.verifying_key().as_bytes() == &owner, "wrong note owner");
+    ensure!(
+        signer.verifying_key().as_bytes() == &owner,
+        "wrong note owner"
+    );
     let author = p2panda_core::SigningKey::from_bytes(&secret);
     let witness = NoteWitness::merge(&author, &descriptor, &parents, &result)?;
     let merged_at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
-        .as_millis().try_into()?;
+        .as_millis()
+        .try_into()?;
     let saved = log.save_verified_merge(
         &descriptor,
         &parents,
         &result.pm,
         &witness,
         &auth,
-        MergeChange { signer: &signer, merged_at, expected_head },
+        MergeChange {
+            signer: &signer,
+            merged_at,
+            expected_head,
+        },
         allowed,
         check,
     )?;

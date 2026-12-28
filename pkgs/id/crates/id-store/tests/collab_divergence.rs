@@ -252,7 +252,11 @@ fn color_fork(path: &std::path::Path, offline: bool) -> Result<(Fixture, [String
     color_fork_at(path, offline, &graph("d"))
 }
 
-fn color_fork_at(path: &std::path::Path, offline: bool, namespace: &str) -> Result<(Fixture, [String; 2])> {
+fn color_fork_at(
+    path: &std::path::Path,
+    offline: bool,
+    namespace: &str,
+) -> Result<(Fixture, [String; 2])> {
     let mut f = Fixture::with_namespace(path, "a brown cat", namespace)?;
     let peer_path = path.with_extension("peer.redb");
     let peer = if offline {
@@ -998,14 +1002,18 @@ fn native_document_owner_confirmation() -> Result<()> {
     let catalog = dir.path().join("catalog.db");
     let namespace = Command::new(&node)
         .current_dir("../../../id-explorer")
-        .args(["--input-type=module", "-e", r#"
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
             import {catalogDb} from "./test/catalog-db.mjs";
             import {NamespaceAuthority} from "./src/namespace-registry.mjs";
             const db = catalogDb(process.argv[1]);
             const row = await new NamespaceAuthority(db).primary("u-" + "a".repeat(64));
             process.stdout.write(row.genesis.id);
             db.close();
-        "#])
+        "#,
+        ])
         .arg(&catalog)
         .output()?;
     ensure!(namespace.status.success(), "catalog initialization");
@@ -1013,7 +1021,12 @@ fn native_document_owner_confirmation() -> Result<()> {
     let (f, heads) = color_fork_at(&path, true, std::str::from_utf8(&namespace.stdout)?)?;
     let owner = hex::encode(f.owner);
     let projection = f.log.verified_divergence(
-        &f.doc, [&heads[0], &heads[1]], f.owner, "private", &graph("e"), |_| true,
+        &f.doc,
+        [&heads[0], &heads[1]],
+        f.owner,
+        "private",
+        &graph("e"),
+        |_| true,
     )?;
     let host: Value = serde_json::from_str(&browser_at(&projection, Some(&catalog))?)?;
     let field = |name: &str| host["authority"][name].as_str().context("missing host pin");
@@ -1027,19 +1040,49 @@ fn native_document_owner_confirmation() -> Result<()> {
     let run = |editor_pin: &str, grant: &str, input: &str, options: &[&str]| -> Result<_> {
         let mut child = Command::new(&binary)
             .current_dir(dir.path())
-            .args(["graph", "--store", ".", "document-merge", &doc, &heads[0], &heads[1],
-                "--note-owner", &owner, "--editor-build", &graph("e"), "--authority", &graph("c"),
-                "--home", field("home")?, "--actor", field("actor")?, "--era", field("era")?,
-                "--signer", field("signer")?, "--authorization", grant,
-                "--catalog", host["record"]["id"].as_str().context("catalog id")?,
-                "--node", &node, "--editor", &bundle, "--editor-pin", editor_pin,
+            .args([
+                "graph",
+                "--store",
+                ".",
+                "document-merge",
+                &doc,
+                &heads[0],
+                &heads[1],
+                "--note-owner",
+                &owner,
+                "--editor-build",
+                &graph("e"),
+                "--authority",
+                &graph("c"),
+                "--home",
+                field("home")?,
+                "--actor",
+                field("actor")?,
+                "--era",
+                field("era")?,
+                "--signer",
+                field("signer")?,
+                "--authorization",
+                grant,
+                "--catalog",
+                host["record"]["id"].as_str().context("catalog id")?,
+                "--node",
+                &node,
+                "--editor",
+                &bundle,
+                "--editor-pin",
+                editor_pin,
             ])
             .args(options)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        child.stdin.take().context("stdin")?.write_all(input.as_bytes())?;
+        child
+            .stdin
+            .take()
+            .context("stdin")?
+            .write_all(input.as_bytes())?;
         Ok(child.wait_with_output()?)
     };
     let grant = field("authorization")?;
@@ -1065,7 +1108,12 @@ fn native_document_owner_confirmation() -> Result<()> {
     assert_eq!(first["preview"]["result"]["pm"], pm("a blue cat!"));
     refuse(run(&graph("0"), grant, decision, &[])?);
     refuse(run(&pin, &graph("0"), decision, &[])?);
-    refuse(run(&pin, grant, &decision.replace(field("signer")?, &"0".repeat(64)), &[])?);
+    refuse(run(
+        &pin,
+        grant,
+        &decision.replace(field("signer")?, &"0".repeat(64)),
+        &[],
+    )?);
     refuse(run(&pin, grant, decision, &["--review", obsolete])?);
     assert!(!key.exists());
     {
@@ -1073,10 +1121,19 @@ fn native_document_owner_confirmation() -> Result<()> {
         let log = DocumentLog::open_existing(&path)?;
         assert!(log.latest(&doc, "private").is_err());
         let signer = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
-        log.close_session(&session, &signer, SessionClose {
-            participants: &[account], opened_at: 1, closed_at: 2, ceiling: "private",
-            expected_head: None, expected_through: Some(&through),
-        }, |_, _, _| true)?;
+        log.close_session(
+            &session,
+            &signer,
+            SessionClose {
+                participants: &[account],
+                opened_at: 1,
+                closed_at: 2,
+                ceiling: "private",
+                expected_head: None,
+                expected_through: Some(&through),
+            },
+            |_, _, _| true,
+        )?;
     }
     let updated = accept(&[])?;
     let review = updated["review"].as_str().context("fresh review")?;
@@ -1104,6 +1161,8 @@ fn native_document_owner_confirmation() -> Result<()> {
     let chain = log.document_changelog(&doc, "private")?;
     assert_eq!(chain.len(), 2);
     assert_eq!(chain[1].signed().kind(), ChangeKind::Merge);
-    println!("PASS owner-only CLI confirmation, stale review rejection, signed history and cold replay");
+    println!(
+        "PASS owner-only CLI confirmation, stale review rejection, signed history and cold replay"
+    );
     Ok(())
 }

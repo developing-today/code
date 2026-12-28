@@ -6707,10 +6707,28 @@ mod structured_logging_tests {
 fn test_graph_document_merge_requires_host_pins_and_distinct_modes() {
     let root = TempDir::new().unwrap();
     let help = run_cmd_success_stdout(&["graph", "document-merge", "--help"], root.path());
-    let mut args = vec!["graph", "--store", "private", "document-merge", "doc", "left", "right"];
+    let mut args = vec![
+        "graph",
+        "--store",
+        "private",
+        "document-merge",
+        "doc",
+        "left",
+        "right",
+    ];
     let required = [
-        "--note-owner", "--editor-build", "--authority", "--home", "--actor", "--era",
-        "--signer", "--authorization", "--catalog", "--node", "--editor", "--editor-pin",
+        "--note-owner",
+        "--editor-build",
+        "--authority",
+        "--home",
+        "--actor",
+        "--era",
+        "--signer",
+        "--authorization",
+        "--catalog",
+        "--node",
+        "--editor",
+        "--editor-pin",
     ];
     for flag in required {
         assert!(help.contains(flag));
