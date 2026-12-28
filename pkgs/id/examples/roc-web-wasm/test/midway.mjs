@@ -38,7 +38,7 @@ async function verify([id, tape, expected, fields]) {
   // Ice Crown skips trapped players. Attribute each newly missing ice
   // tile to the player who actually moved, then add the survivor bonus.
   const distances=[0,0,0,0];
-  let slides=0;
+  let slides=0, now=0;
   for (let key of tape) {
     if (key === "~") key = "tick";
     const ice=id==="ice-crown" && key==="x" && web.records().app_result.outcome==="in_progress";
@@ -52,7 +52,8 @@ async function verify([id, tape, expected, fields]) {
     if (key === ".") {
       const [interval] = parseTickIntervals(web.wants());
       assert.ok(interval, id+" must have an active clock");
-      web.sendHostEvent({cap:"time.tick",interval,now:lines.length*interval});
+      now += interval;
+      web.sendHostEvent({cap:"time.tick",interval,now});
       world.update(1,"tick");
       lines.push("tick");
     } else {
