@@ -510,7 +510,10 @@ fn http_request_and_purity_deterministic_boundaries() {
         let level = entry.min_purity_level();
         assert_eq!(class.is_pure(), level == PurityLevel::L1Pure);
         assert_eq!(PROVIDER_REGISTRY.purity_for_name(entry.name), class);
-        assert_eq!(PROVIDER_REGISTRY.min_purity_level_for_name(entry.name), level);
+        assert_eq!(
+            PROVIDER_REGISTRY.min_purity_level_for_name(entry.name),
+            level
+        );
     }
 
     // Legacy wire alias "impure" maps to UnscopedImpure.

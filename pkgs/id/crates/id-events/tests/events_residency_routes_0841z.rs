@@ -73,7 +73,9 @@ fn cross_boundary_consent_requires_all_four_fields_to_be_complete() {
     consent.jurisdictions.insert(Jurisdiction("eu".to_owned()));
     assert!(!consent.is_complete());
 
-    consent.resources.insert(ResourceId("store-eu-2".to_owned()));
+    consent
+        .resources
+        .insert(ResourceId("store-eu-2".to_owned()));
     assert!(!consent.is_complete());
 
     consent.participant_consent = true;
@@ -126,7 +128,10 @@ fn metadata_and_relay_gates_enforce_declared_destinations_and_transport_policy()
         relay_gate.admit_direct(),
         RouteDecision::Deny(RouteDeny::DirectRouteInsufficient)
     );
-    assert_eq!(relay_gate.select_relay(1_000), Err(RouteDeny::NoRelayAvailable));
+    assert_eq!(
+        relay_gate.select_relay(1_000),
+        Err(RouteDeny::NoRelayAvailable)
+    );
 
     let fed_gate = FederationGate {
         scope: Scope::Scoped(Policy::new(["operator-ca".to_owned()]).allow(

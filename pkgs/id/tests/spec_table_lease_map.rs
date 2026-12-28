@@ -90,7 +90,12 @@ fn renew_all_classifies_live_expired_and_cancelled_in_key_order() {
     let sat_out = sat_map.renew_all(u64::MAX - 5, 20);
     assert_eq!(
         sat_out,
-        vec![(1, RenewOutcome::Renewed { expires_at: u64::MAX })]
+        vec![(
+            1,
+            RenewOutcome::Renewed {
+                expires_at: u64::MAX
+            }
+        )]
     );
 }
 

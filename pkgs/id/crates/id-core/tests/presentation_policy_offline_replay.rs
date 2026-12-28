@@ -27,7 +27,11 @@ fn default_policy_is_conservative_and_denies_disguise_and_shaders() {
     assert_eq!(policy.assets.max_rung, Rung::Rich);
     assert_eq!(policy.filters.disguise, Permit::Deny);
     assert!(!policy.shaders.enabled);
-    assert!(!policy.shaders.allows_format(ShaderFormat::ShadertoyGlslFragmentV1));
+    assert!(
+        !policy
+            .shaders
+            .allows_format(ShaderFormat::ShadertoyGlslFragmentV1)
+    );
 
     let clean = ReferenceFacts {
         user_upload: true,
@@ -162,10 +166,12 @@ fn shader_format_closed_registry_and_unknown_json_fields_fail_closed() {
             "wgsl.untrusted/v1".to_owned()
         ))
     );
-    assert!(PresentationPolicy::from_json(
-        r#"{"shaders": {"enabled": true, "formats": ["wgsl.untrusted/v1"]}}"#
-    )
-    .is_err());
+    assert!(
+        PresentationPolicy::from_json(
+            r#"{"shaders": {"enabled": true, "formats": ["wgsl.untrusted/v1"]}}"#
+        )
+        .is_err()
+    );
 
     // Unknown top-level and nested fields are rejected by deny_unknown_fields.
     assert!(PresentationPolicy::from_json(r#"{"extra_section": {}}"#).is_err());
@@ -197,10 +203,10 @@ fn validation_rejects_oversized_lists_and_control_chars_in_glyphs_and_cell_kinds
     ));
 
     let mut long_kind = PresentationPolicy::default();
-    long_kind
-        .fallback
-        .world_glyphs
-        .insert("k".repeat(MAX_CELL_KIND_BYTES + 1), Glyph::new("*").unwrap());
+    long_kind.fallback.world_glyphs.insert(
+        "k".repeat(MAX_CELL_KIND_BYTES + 1),
+        Glyph::new("*").unwrap(),
+    );
     assert!(matches!(
         long_kind.validate(),
         Err(PolicyError::InvalidCellKind(_))
