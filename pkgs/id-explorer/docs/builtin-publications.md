@@ -100,3 +100,21 @@ remain immutable through handoff. Each app commits independently. A later
 failure leaves earlier commits in place and returns no catalog receipt.
 Retry against the same reviewed selection to reuse those commits. A changed
 binding needs new approval. This private check does not authorize deployment.
+
+## Publish the independently reviewed inventory
+
+The private operator entry point is `publishReviewedCatalog` in
+`scripts/publish-reviewed-catalog.mjs`. Supply the immutable player directory
+and an object containing `revision`, `catalogSha256`, `authorized`, `reviews`
+and an optional abort signal. Each review supplies its trusted `storage`,
+publication `host`, exact `selection` described above and a synchronous
+`current(selection)` that checks the review is still valid. Obtain these
+from the release authority independently of the staged files. The operator
+opens the reviewed version and binding against the host's signed names,
+checks the entire non-service inventory before any append, and reopens
+the promoted heads from storage before returning the receipt.
+
+Keep the receipt private. At handoff require `receipt.current()` to be true.
+Call `receipt.disconnect()` in a finally block to release the connections.
+A serialized receipt cannot substitute for current authority. No deployment
+job can supply its own approvals from the catalog or a successful build.
