@@ -62,6 +62,7 @@ fn open_temp_index() -> (TempDir, GraphIndex) {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("graph_live_feed_audit.redb");
     let index = GraphIndex::open(&path).unwrap();
+    index.rebuild([]).unwrap();
     (dir, index)
 }
 

@@ -29,7 +29,7 @@ use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use id_store::graph_journal_maintenance::{
     JournalMaintenanceError, ReconcileOutcome, StoreForkInspection,
 };
-use id_store::graph_journal_store::GraphJournalStore;
+use id_store::graph_journal_store::{GraphJournalStore, GraphJournalStoreError};
 use tempfile::tempdir;
 
 fn key_from_seed(seed: u8) -> SigningKey {
@@ -286,9 +286,13 @@ fn fenced_writer_post_reconcile_entries_are_ignored_while_successor_advances() {
     // Fenced writer attempts a late seq-3 entry; authorized successor w2 appends valid seq-3.
     let late_fenced = sign_inline_entry(&genesis, &w1, 3, e2_a.id, 0, "late-fenced");
     let valid_w2 = sign_inline_entry(&genesis, &w2, 3, e2_a.id, 1, "valid-successor");
-    store
-        .ingest_entries_batch(&[late_fenced, valid_w2.clone()])
-        .unwrap();
+    // A batch containing a fenced writer's entry aborts atomically with
+    // WriterKeyFenced; the successor's entry then lands on its own.
+    assert!(matches!(
+        store.ingest_entries_batch(&[late_fenced, valid_w2.clone()]),
+        Err(GraphJournalStoreError::WriterKeyFenced { .. })
+    ));
+    store.ingest_entries_batch(&[valid_w2.clone()]).unwrap();
 
     let replay = store
         .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)

@@ -409,10 +409,12 @@ fn prefix_prune_respects_active_pins_rejects_regression_and_replays_cleanly_afte
     ));
 
     // Reopen and verify pruned journal replays cleanly from anchor through seq 5.
+    // FullChainOnly refuses a pruned prefix (PrefixPruned); replay from the
+    // prune anchor runs under TrustedQuorum.
     drop(store);
     let reopened = GraphJournalStore::open(&db_path).unwrap();
     let opened = reopened
-        .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
+        .open_journal(&genesis.id, None, CheckpointTrustPolicy::TrustedQuorum)
         .unwrap();
     assert!(matches!(
         opened.status,

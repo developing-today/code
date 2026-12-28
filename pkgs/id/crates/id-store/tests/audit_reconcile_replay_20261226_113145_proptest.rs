@@ -518,7 +518,7 @@ proptest! {
             build_linear_prefix(&store, &genesis, &w1, prefix_len).map_err(TestCaseError::fail)?;
 
         let insp_res = store.maintenance().inspect_fork(&genesis.id);
-        prop_assert!(matches!(insp_res, Err(JournalMaintenanceError::Reconcile(_))));
+        prop_assert!(matches!(insp_res, Err(JournalMaintenanceError::JournalNotForked(_))));
 
         let opened = store
             .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
