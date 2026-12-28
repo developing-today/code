@@ -90,7 +90,7 @@ proptest! {
         prop_assert_eq!(meta.qos, qos);
         prop_assert_eq!(meta.sync_state, sync_state);
         prop_assert_eq!(meta.interest, Some(InterestScope::SingleRoom(room_id)));
-        prop_assert_eq!(decoded_msg, msg);
+        prop_assert_eq!(decoded_msg.clone(), msg);
 
         // Canonical re-encoding is byte-for-byte identical.
         let re_encoded = match encode_thin_frame(
