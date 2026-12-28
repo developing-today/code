@@ -112,9 +112,9 @@ proptest! {
         prop_assert!(!ws_entry_admits("other.invalid", &url));
 
         // Non-ws scheme, credentials, and fragments are rejected.
-        prop_assert!(validate_ws_url(&format!("https://{host}/socket")).is_none());
-        prop_assert!(validate_ws_url(&format!("{scheme}://user:pass@{host}/socket")).is_none());
-        prop_assert!(validate_ws_url(&format!("{scheme}://{host}/socket#frag")).is_none());
+        prop_assert!(validate_ws_url(&format!("https://{host}/socket")).is_none(), "expected condition to hold");
+        prop_assert!(validate_ws_url(&format!("{scheme}://user:pass@{host}/socket")).is_none(), "expected condition to hold");
+        prop_assert!(validate_ws_url(&format!("{scheme}://{host}/socket#frag")).is_none(), "expected condition to hold");
 
         // Full valid request succeeds.
         let req = json!({
@@ -141,19 +141,19 @@ proptest! {
         }
 
         // Out-of-range message cap and idle timeout fail closed.
-        prop_assert!(validate_ws_connect(&json!({ "url": url, "max_message_bytes": 0 })).is_err());
+        prop_assert!(validate_ws_connect(&json!({ "url": url, "max_message_bytes": 0 })).is_err(), "expected condition to hold");
         prop_assert!(validate_ws_connect(&json!({
             "url": url,
             "max_message_bytes": MAX_WS_CLIENT_MESSAGE_BYTES + 1
-        })).is_err());
+        })).is_err(), "expected condition to hold");
         prop_assert!(validate_ws_connect(&json!({
             "url": url,
             "idle_timeout_ms": MIN_WS_IDLE_TIMEOUT_MS - 1
-        })).is_err());
+        })).is_err(), "expected condition to hold");
         prop_assert!(validate_ws_connect(&json!({
             "url": url,
             "idle_timeout_ms": MAX_WS_IDLE_TIMEOUT_MS + 1
-        })).is_err());
+        })).is_err(), "expected condition to hold");
     }
 
     #[test]
@@ -197,12 +197,12 @@ proptest! {
                 prop_assert!(matches!(sent.payload, WsPayload::Base64(_)));
             }
         }
-        prop_assert!(validate_ws_send(&json!({ "socket": socket_id })).is_err());
+        prop_assert!(validate_ws_send(&json!({ "socket": socket_id })).is_err(), "expected condition to hold");
         prop_assert!(validate_ws_send(&json!({
             "socket": socket_id,
             "text": "hi",
             "data": "aGk="
-        })).is_err());
+        })).is_err(), "expected condition to hold");
 
         // net.send enforces MAX_NET_SEND_BYTES; close round-trips socket_id.
         let net_ok = validate_net_send(&json!({ "socket": socket_id, "data": "aGk=" }));
@@ -211,7 +211,7 @@ proptest! {
         prop_assert!(validate_net_send(&json!({
             "socket": socket_id,
             "data": oversized_b64
-        })).is_err());
+        })).is_err(), "expected condition to hold");
 
         prop_assert_eq!(validate_ws_close(&json!({ "socket": socket_id })), Ok(socket_id));
         prop_assert_eq!(validate_net_close(&json!({ "socket": socket_id })), Ok(socket_id));
@@ -243,15 +243,15 @@ proptest! {
         // Bare host without port must NEVER admit raw net.connect.
         prop_assert!(!net_entry_admits(&host, &target));
         if other_port != port {
-            prop_assert!(!net_entry_admits(&format!("{host}:{other_port}"), &target));
+            prop_assert!(!net_entry_admits(&format!("{host}:{other_port}"), &target), "expected condition to hold");
         }
 
         // Port 0 and invalid protocol are rejected.
-        prop_assert!(validate_net_connect(&json!({ "host": host, "port": 0 })).is_err());
+        prop_assert!(validate_net_connect(&json!({ "host": host, "port": 0 })).is_err(), "expected condition to hold");
         prop_assert!(validate_net_connect(&json!({
             "host": host,
             "port": u32::from(port),
             "protocol": "udp"
-        })).is_err());
+        })).is_err(), "expected condition to hold");
     }
 }

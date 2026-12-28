@@ -199,15 +199,15 @@ proptest! {
         prop_assert!(validate_ws_connect(&json!({
             "url": "wss://api.example.com/ws",
             "max_message_bytes": 0,
-        })).is_err());
+        })).is_err(), "expected condition to hold");
         prop_assert!(validate_ws_connect(&json!({
             "url": "wss://api.example.com/ws",
             "idle_timeout_ms": MIN_WS_IDLE_TIMEOUT_MS - 1,
-        })).is_err());
+        })).is_err(), "expected condition to hold");
         prop_assert!(validate_ws_connect(&json!({
             "url": "wss://api.example.com/ws",
             "protocols": ["dup", "dup"],
-        })).is_err());
+        })).is_err(), "expected condition to hold");
     }
 
     #[test]
@@ -217,11 +217,11 @@ proptest! {
         port in 1025_u16..65000,
     ) {
         prop_assert!(ws_entry_admits("api.example.com", "wss://api.example.com/live"));
-        prop_assert!(!ws_entry_admits("api.example.com", &format!("wss://api.example.com:{port}/live")));
+        prop_assert!(!ws_entry_admits("api.example.com", &format!("wss://api.example.com:{port}/live")), "expected condition to hold");
         prop_assert!(ws_entry_admits(
             &format!("api.example.com:{port}"),
             &format!("wss://api.example.com:{port}/live"),
-        ));
+        ), "expected condition to hold");
 
         let offered = vec![proto_a.clone()];
         prop_assert_eq!(check_negotiated_protocol(&offered, None), Ok(None));
@@ -252,19 +252,19 @@ proptest! {
             let expected_proto = if use_tcp { NetProtocol::Tcp } else { NetProtocol::Tls };
             prop_assert_eq!(target.protocol, expected_proto);
             prop_assert_eq!(target.port, port);
-            prop_assert!(net_entry_admits(&format!("{host}:{port}"), &target));
+            prop_assert!(net_entry_admits(&format!("{host}:{port}"), &target), "expected condition to hold");
             // Bare host entry without port must never admit a raw net.connect socket.
             prop_assert!(!net_entry_admits(&host, &target));
         }
 
         // Port 0, out-of-u16 port, and unknown transport must be refused.
-        prop_assert!(validate_net_connect(&json!({ "host": host, "port": 0 })).is_err());
-        prop_assert!(validate_net_connect(&json!({ "host": host, "port": 70000 })).is_err());
+        prop_assert!(validate_net_connect(&json!({ "host": host, "port": 0 })).is_err(), "expected condition to hold");
+        prop_assert!(validate_net_connect(&json!({ "host": host, "port": 70000 })).is_err(), "expected condition to hold");
         prop_assert!(validate_net_connect(&json!({
             "host": host,
             "port": u32::from(port),
             "protocol": "udp",
-        })).is_err());
+        })).is_err(), "expected condition to hold");
     }
 
     #[test]
@@ -292,8 +292,8 @@ proptest! {
             "socket": socket,
             "text": text,
             "data": b64,
-        })).is_err());
-        prop_assert!(validate_ws_send(&json!({ "socket": socket })).is_err());
+        })).is_err(), "expected condition to hold");
+        prop_assert!(validate_ws_send(&json!({ "socket": socket })).is_err(), "expected condition to hold");
 
         // net.send accepts bounded base64 and rejects oversized payloads.
         prop_assert_eq!(
@@ -302,7 +302,7 @@ proptest! {
         );
         let oversized_quads = (MAX_NET_SEND_BYTES / 3) + 4;
         let oversized = "AAAA".repeat(oversized_quads);
-        prop_assert!(validate_net_send(&json!({ "socket": socket, "data": oversized })).is_err());
+        prop_assert!(validate_net_send(&json!({ "socket": socket, "data": oversized })).is_err(), "expected condition to hold");
 
         prop_assert_eq!(validate_ws_close(&json!({ "socket": socket })), Ok(socket));
         prop_assert_eq!(validate_net_close(&json!({ "socket": socket })), Ok(socket));
@@ -332,7 +332,7 @@ proptest! {
         }));
         prop_assert!(net_target.is_ok());
         if let Ok(target) = net_target {
-            prop_assert!(net_entry_admits(&format!("relay.example.com:{port}"), &target));
+            prop_assert!(net_entry_admits(&format!("relay.example.com:{port}"), &target), "expected condition to hold");
         }
 
         let requested = WorldPowers::EDIT_LOCKS.union(WorldPowers::SEE_LOCKS);

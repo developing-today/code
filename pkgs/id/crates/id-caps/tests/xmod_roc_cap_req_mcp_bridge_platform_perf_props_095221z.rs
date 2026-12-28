@@ -140,7 +140,7 @@ proptest! {
 
         prop_assert_eq!(&decls.cap_req, &cap_req);
         prop_assert_eq!(&decls.cap_result, &cap_result);
-        prop_assert!(decls.cap_result.contains("Refused({ code : Str })"));
+        prop_assert!(decls.cap_result.contains("Refused({ code : Str })"), "expected condition to hold");
 
         for name in ["time.now", "random.u64"] {
             let Ok(cap) = CapName::parse(name) else {
@@ -290,7 +290,7 @@ proptest! {
             session
                 .tool_action("world.join", &json!({"capability": cap}))
                 .is_ok()
-        );
+        , "expected condition to hold");
         prop_assert_eq!(
             session.tool_action(forbidden, &json!({})),
             Err(BridgeError::UnknownTool {
@@ -391,7 +391,7 @@ proptest! {
             session
                 .tool_action("world.join", &json!({"capability": "cap"}))
                 .is_ok()
-        );
+        , "expected condition to hold");
 
         session.observe_frame(&json!({
             "type": "view",
@@ -445,7 +445,7 @@ proptest! {
             session
                 .tool_action("world.join", &json!({"capability": "cap"}))
                 .is_ok()
-        );
+        , "expected condition to hold");
 
         let mut args = json!({
             "program": program,

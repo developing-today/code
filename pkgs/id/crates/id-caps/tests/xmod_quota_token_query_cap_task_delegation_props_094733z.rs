@@ -172,14 +172,14 @@ proptest! {
         child_seg in "[a-z][a-z0-9_-]{1,16}",
     ) {
         prop_assert!(is_valid_subscope(&parent, &parent));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}/{child_seg}")));
-        prop_assert!(is_valid_subscope(&parent, &format!("{parent}:{child_seg}")));
+        prop_assert!(is_valid_subscope(&parent, &format!("{parent}/{child_seg}")), "expected condition to hold");
+        prop_assert!(is_valid_subscope(&parent, &format!("{parent}:{child_seg}")), "expected condition to hold");
 
         // Prefix-collision escape without '/' or ':' delimiter must be rejected.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}{child_seg}")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}{child_seg}")), "expected condition to hold");
         // Trailing delimiter with empty suffix must be rejected.
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}/")));
-        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}:")));
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}/")), "expected condition to hold");
+        prop_assert!(!is_valid_subscope(&parent, &format!("{parent}:")), "expected condition to hold");
         // Empty parent or child must be rejected.
         prop_assert!(!is_valid_subscope("", &parent));
         prop_assert!(!is_valid_subscope(&parent, ""));
