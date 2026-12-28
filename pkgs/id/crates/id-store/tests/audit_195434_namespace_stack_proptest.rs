@@ -11,6 +11,7 @@ use ed25519_dalek::SigningKey;
 use id_core::graph::namespace_binding::{
     BindingComparison, BindingMode, LogicalObjectId, NamespaceBinding, OpenedNamespaceBinding,
 };
+use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 use id_store::name_candidates::{ComparisonProfile, NamePath};
 use id_store::namespace_binding_resolution::BindingUpstream;
@@ -19,6 +20,12 @@ use id_store::namespace_stack::{
     PinnedBuildManifest, StackSource, StackTier,
 };
 use proptest::prelude::*;
+
+/// `EnvelopeId` no longer has a raw-bytes constructor; the current path
+/// wraps a `ContentId` built from an explicit profile and digest.
+fn env_id(bytes: [u8; 32]) -> EnvelopeId {
+    EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, bytes))
+}
 
 fn signer_pk(seed: u8) -> [u8; 32] {
     SigningKey::from_bytes(&[seed; 32])
@@ -40,12 +47,20 @@ fn sign_binding(
     expires_at: u64,
 ) -> OpenedNamespaceBinding {
     let key = SigningKey::from_bytes(&[seed; 32]);
+    // Current contract: `BindingMode::Pinned` requires a pinned version at
+    // construction; a binding without one is `FollowCurrent` (and
+    // `pin_binding` still defaults its stored version to the envelope id).
+    let mode = if pinned_version.is_some() {
+        BindingMode::Pinned
+    } else {
+        BindingMode::FollowCurrent
+    };
     NamespaceBinding::new(
         namespace_id,
         components.to_vec(),
         comparison,
         target,
-        BindingMode::PinnedVersion,
+        mode,
         pinned_version,
         expires_at,
         None,
@@ -101,7 +116,7 @@ proptest! {
         let entry1 = PinnedBuildEntry::new(
             path.clone(),
             LogicalObjectId::new([t1; 32]),
-            EnvelopeId::new([v1; 32]),
+            env_id([v1; 32]),
         );
 
         let mut manifest = PinnedBuildManifest::new(ns);
@@ -119,7 +134,7 @@ proptest! {
             let conflicting = PinnedBuildEntry::new(
                 path.clone(),
                 LogicalObjectId::new([t2; 32]),
-                EnvelopeId::new([v2; 32]),
+                env_id([v2; 32]),
             );
             let err = manifest.insert(conflicting).expect_err("conflicting pin must fail");
             prop_assert!(matches!(err, NamespaceStackError::ConflictingPin { .. }), "expected NamespaceStackError::ConflictingPin");
@@ -150,7 +165,7 @@ proptest! {
     ) {
         let ns = LogicalGraphId::new([ns_byte; 32]);
         let foreign_ns = LogicalGraphId::new([ns_byte.wrapping_add(1); 32]);
-        let pinned_ver = explicit_ver.map(|b| EnvelopeId::new([b; 32]));
+        let pinned_ver = explicit_ver.map(|b| env_id([b; 32]));
 
         let binding = sign_binding(
             1,
@@ -209,7 +224,7 @@ proptest! {
                 &components,
                 cmp,
                 LogicalObjectId::new([0xA1; 32]),
-                Some(EnvelopeId::new([0xE1; 32])),
+                Some(env_id([0xE1; 32])),
                 now + 500,
             )]
         } else {
@@ -222,7 +237,7 @@ proptest! {
                 &components,
                 cmp,
                 LogicalObjectId::new([0xB1; 32]),
-                Some(EnvelopeId::new([0xE2; 32])),
+                Some(env_id([0xE2; 32])),
                 now + 500,
             )]
         } else {
@@ -235,7 +250,7 @@ proptest! {
                 &components,
                 cmp,
                 LogicalObjectId::new([0xC1; 32]),
-                Some(EnvelopeId::new([0xE3; 32])),
+                Some(env_id([0xE3; 32])),
                 now + 500,
             )]
         } else {
@@ -248,7 +263,7 @@ proptest! {
                 .insert(PinnedBuildEntry::new(
                     query.clone(),
                     LogicalObjectId::new([0xD1; 32]),
-                    EnvelopeId::new([0xE4; 32]),
+                    env_id([0xE4; 32]),
                 ))
                 .expect("insert pin");
         }
@@ -344,7 +359,7 @@ proptest! {
         let now = 2_000u64;
         let official_allow = allowlist(&[1]);
         let official_target = LogicalObjectId::new([0xA5; 32]);
-        let official_ver = EnvelopeId::new([0xF5; 32]);
+        let official_ver = env_id([0xF5; 32]);
         let official_binding = sign_binding(
             1,
             ns,
