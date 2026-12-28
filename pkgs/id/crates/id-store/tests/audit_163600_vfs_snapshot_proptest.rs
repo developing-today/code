@@ -36,10 +36,7 @@ fn location_state_strategy() -> impl Strategy<Value = LocationState> {
 }
 
 fn access_class_strategy() -> impl Strategy<Value = AccessClass> {
-    prop_oneof![
-        Just(AccessClass::Public),
-        Just(AccessClass::Scope),
-    ]
+    prop_oneof![Just(AccessClass::Public), Just(AccessClass::Scope),]
 }
 
 fn make_row(

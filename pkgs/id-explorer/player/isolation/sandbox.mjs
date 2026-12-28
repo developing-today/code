@@ -22,9 +22,10 @@ export const defaultBudget = Object.freeze({
   moduleBytes: 24 << 20, inputBytes: 256 << 10, outputBytes: 1 << 20,
   bandwidthBytes: 1 << 20, effects: 16, maxObjectBytes: 64 << 20, maxOpen: 2, inFlightBytes: 2 << 20,
 });
-export { limits as executionBudget };
-function limits(policy) {
-  const budget = { ...defaultBudget, ...policy };
+export function executionBudget(policy) {
+  return limits({ ...defaultBudget, ...policy });
+}
+function limits(budget) {
   check(token(budget.source), "budget");
   for (const [key, ceiling] of Object.entries(max)) {
     check(Number.isSafeInteger(budget[key]) && budget[key] >= 0 && budget[key] <= ceiling, "budget");
@@ -254,7 +255,7 @@ function publicReads(host, admission, signal, replay, permissions, budget) {
 export async function runIsolated(input, host) {
   const start = performance.now(), controller = new AbortController();
   let budget, worker, timer, finish, cancelled, reason, releaseBytes, reads, permissions, counters = {};
-  let authorized;
+  let authorized, source;
   const done = new Promise(resolve => { finish = resolve; });
   const stop = code => {
     if (reason) return;
@@ -265,7 +266,11 @@ export async function runIsolated(input, host) {
   };
   const withdrawn = () => stop(host.releaseSignal.reason === "disconnected" ? "disconnected" : "revoked");
   try {
-    budget = limits(host.budget);
+    // Snapshot once. A refused limit can still be attributed to a valid
+    // budget source. Never copy an invalid source into the receipt.
+    const requested = { ...defaultBudget, ...host.budget };
+    if (token(requested.source)) source = requested.source;
+    budget = limits(requested);
     timer = setTimeout(() => stop("time"), budget.timeMs);
     cancelled = () => stop("cancelled");
     if (host.releaseSignal?.aborted) withdrawn();
@@ -366,7 +371,7 @@ export async function runIsolated(input, host) {
   permissions?.close();
   worker?.terminate();
   const metering = {
-    ...counters, elapsedMs: performance.now() - start, source: budget?.source,
+    ...counters, elapsedMs: performance.now() - start, source,
     // A terminated worker can report only its last delivered counters.
     partial: ["worker", "time", "cancelled", "revoked", "disconnected"].includes(result.reason),
     outcome: result.ok ? "complete" : result.reason,

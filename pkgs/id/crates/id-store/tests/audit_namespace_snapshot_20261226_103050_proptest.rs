@@ -26,9 +26,7 @@ fn arb_key() -> impl Strategy<Value = String> {
     "[a-zA-Z0-9._:/-]{1,24}"
 }
 
-fn arb_state(
-    max_head: u64,
-) -> impl Strategy<Value = BTreeMap<String, (Vec<u8>, u64)>> {
+fn arb_state(max_head: u64) -> impl Strategy<Value = BTreeMap<String, (Vec<u8>, u64)>> {
     prop::collection::btree_map(
         arb_key(),
         (prop::collection::vec(any::<u8>(), 0..=64), 0u64..=max_head),

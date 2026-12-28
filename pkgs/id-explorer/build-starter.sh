@@ -137,6 +137,9 @@ cp reach/wake-worker.mjs "$dest/reach/"
 node_modules/.bin/esbuild "$dest/reach/wake-worker.mjs" --bundle --format=esm --outfile="$stage/wake-validator.mjs"
 mv "$stage/wake-validator.mjs" "$dest/reach/wake-worker.mjs"
 node test/catalog-runtime.mjs "$dest"
+# Validate every staged digest and its metered form before publishing.
+# Compiler vectorization can change even when the app source is identical.
+ID_OWNED_PLAYER="$dest/player" node test/browser-metering.mjs
 # Play each app: none may crash, lose its save, or be too heavy to compile.
 node test/play-catalog.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.

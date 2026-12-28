@@ -21,11 +21,7 @@ use proptest::prelude::*;
 use serde_json::{Map, Value};
 
 fn arb_text() -> impl Strategy<Value = String> {
-    prop_oneof![
-        Just(String::new()),
-        "[a-zA-Z0-9_.:/-]{1,32}",
-        "\\PC{0,24}",
-    ]
+    prop_oneof![Just(String::new()), "[a-zA-Z0-9_.:/-]{1,32}", "\\PC{0,24}",]
 }
 
 fn arb_fork_seq() -> impl Strategy<Value = u64> {
@@ -82,7 +78,10 @@ fn inject_unknown_field(value: &mut Value, field_name: &str) -> Result<(), TestC
     let Some(obj) = value.as_object_mut() else {
         return Err(TestCaseError::fail("expected JSON object"));
     };
-    obj.insert(field_name.to_owned(), Value::String("unexpected".to_owned()));
+    obj.insert(
+        field_name.to_owned(),
+        Value::String("unexpected".to_owned()),
+    );
     Ok(())
 }
 

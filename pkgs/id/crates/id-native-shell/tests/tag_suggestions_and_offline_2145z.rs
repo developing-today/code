@@ -56,7 +56,10 @@ fn suggestion_and_disclosure_enforce_length_and_control_character_bounds() {
         byte_count: 1024,
         recipient: "local Ollama",
     };
-    assert_eq!(disclosure.summary_line(), "notes.md (1024 bytes) -> llama3.2");
+    assert_eq!(
+        disclosure.summary_line(),
+        "notes.md (1024 bytes) -> llama3.2"
+    );
 }
 
 #[test]
