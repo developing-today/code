@@ -29,13 +29,18 @@ async function bounded(parent, ms, job) {
   }
 }
 
+export function orderedKey(scope, policy, id) {
+  check(token(scope) && token(policy) && typeof id === "string", "configuration");
+  return JSON.stringify(["id.ordered/v1", scope, policy, id]);
+}
+
 // Use the same adapter when extracting eligible pack entries. Opaque string
 // keys also work with IndexedDB, KV and durable object storage. A global
 // content hash must not become a lookup into another account's private cache.
 export function orderedCache(cache, scope, policy) {
   check(token(scope) && token(policy) && typeof cache?.get === "function" &&
     typeof cache.set === "function", "configuration");
-  const partition = id => JSON.stringify(["id.ordered/v1", scope, policy, id]);
+  const partition = id => orderedKey(scope, policy, id);
   return {
     get: id => cache.get(partition(id)),
     set: (id, value) => cache.set(partition(id), value),
