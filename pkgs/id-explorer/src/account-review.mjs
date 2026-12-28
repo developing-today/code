@@ -168,7 +168,7 @@ export function mountAccountReview(root, { app, host, signal }) {
   async function pages(op, id, accept) {
     let after = 0;
     for (;;) {
-      const page = { limit: 16, after };
+      const page = { limit: 16, after, ...(op === "reports" && { includeAccounts: true }) };
       const data = await call(op, id ? { id, page } : { ...page, pending: op === "notices" });
       const rows = data.reports ?? data.decisions ?? data.reviews ?? data;
       for (const item of rows) if (accept(item)) return item;
@@ -255,6 +255,14 @@ export function mountAccountReview(root, { app, host, signal }) {
       ladder.append(entry);
     }
     detail.append(ladder);
+    if (!held && row.accountReview) {
+      detail.append(button("View account reports in this case", async () => {
+        const source = { caseId: item.caseId, id: row.id, seq: row.seq };
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review },
+          row.accountReview, null, source);
+        return "Showing the verified private report.";
+      }));
+    }
     if (row.signed.event.data.evidence.length) {
       const references = element("details");
       references.append(element("summary", "Evidence references"));

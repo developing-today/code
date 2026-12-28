@@ -133,6 +133,14 @@ chooses which accounts and evidence the reporter may reference.
   through the existing `reports` route. That route independently rechecks
   the operator and the current case classification. No account details
   or account counts enter a graph receipt or its public projection.
+- To navigate from graph review back to personal reports, the private
+  operator page requests `reports` with `includeAccounts: true`. With
+  private clearance and current review grants on both filings, the
+  response can include a separate `accountReview` reference to the first
+  accessible account report for this case. The default page omits it.
+  Opening the link verifies the account report and checks the exact graph
+  filing again before displaying identities or evidence. A stale link
+  cannot silently select a different account report.
 - An independent operator can sign a referral or dismissal with a
   reason. A second decision cannot replace it. Reading a notice leaves
   the report pending. Any change to sign-in, response access or profile
