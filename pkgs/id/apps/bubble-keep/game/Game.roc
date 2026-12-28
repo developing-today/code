@@ -2365,6 +2365,20 @@ expect {
     List.len(m1.bubbles) == 1 and List.any(m1.cues, |c| c == "bubble")
 }
 
+# Host controls send the explicit pad tokens, not their visual labels.
+# Jump does not blow a bubble; a paused game ignores Bubble until resumed.
+expect {
+    m0 = init(1)
+    jumped = update(m0, 0, "jump")
+    bubbled = update(m0, 0, "bubble")
+    paused = update(m0, 0, "p")
+    held = update(paused, 0, "bubble")
+    resumed = update(held, 0, "p")
+    List.is_empty(jumped.bubbles) and List.len(bubbled.bubbles) == 1
+    and paused.paused and held.paused and List.is_empty(held.bubbles)
+    and not resumed.paused and List.len(update(resumed, 0, "bubble").bubbles) == 1
+}
+
 # Oracle 3: Bubble traps an adjacent enemy on tick and emits "trap" cue.
 expect {
     m0 = init(2)
