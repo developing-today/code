@@ -81,7 +81,7 @@ export async function setup(t, { group = false, allowances = true, first = false
   }
   const host = { origin, storage, catalog, accounts, profile, draft, archives };
   let authority;
-  if (group && first) {
+  if (group) {
     const { account: owner, namespace } = ledger;
     const { era } = catalogRoot(accounts.namespaces.sql, namespace);
     const state = { member: digest(encode("publisher membership")) };

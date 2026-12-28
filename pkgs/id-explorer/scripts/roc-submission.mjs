@@ -10,6 +10,7 @@ import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { inviteViewer, promotion, publisherScope } from "./roc-group.mjs";
 import { bindRocArchive } from "./roc-archive.mjs";
 import { buildOrReuseAuthorized } from "./roc-builder.mjs";
+import { stageReview, reviewListing, releasePosition } from "./roc-release-review.mjs";
 
 const utf8 = new TextEncoder();
 const graphId = id => typeof id === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(id);
@@ -25,7 +26,7 @@ function eligible(ctx, sha, revision, token) {
     if (ctx.draft) catalog.checkDraft(actor, ctx.draft, token);
     else {
       if (!catalog.published(app, publisher, sha, revision)) return false;
-      catalog.checkPublisher(actor, listing);
+      catalog.checkPublisher(actor, listing, token);
     }
     return true;
   } catch { return false; }
@@ -128,6 +129,17 @@ export function submitRocEntry(request, host, runner) {
   return intake(request, host, runner, "submission");
 }
 
+// The private review host makes draft creation, submission and actual
+// package publication separate choices. Prebuilt bytes must already be
+// signed by the review or first-party authority and come from the host.
+export function reviewRocEntry(request, host, runner) {
+  return intake(request, host, runner, "review");
+}
+
+export function reviewPrebuiltRoc(request, host) {
+  return intake(request, host, undefined, "prebuilt");
+}
+
 // Private host entry. No admission ticket, archive or publication handle
 // travels with the author preview. Keep the returned adapter server-side.
 export function previewRocEntry(request, host, runner) {
@@ -142,17 +154,20 @@ export function shareRocEntry(request, host, runner, viewer) {
 
 async function intake(request, host, runner, mode, viewer) {
   const { origin, accounts, catalog, storage, draft, bucket, archives } = host;
+  const prebuilt = mode === "prebuilt";
+  const reviewing = mode === "review" || prebuilt;
   const url = new URL(request.url);
   const size = request.headers.get("content-length");
   requireUpload(url.protocol === "https:" && url.origin === origin &&
-    request.headers.get("origin") === origin && request.method === "POST" &&
-    /^text\/plain(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("content-type")) &&
+    request.headers.get("origin") === origin && request.method === "POST", "submission-request");
+  requireUpload(prebuilt ? !request.body : /^text\/plain(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("content-type")) &&
     !request.headers.has("content-encoding") && request.body, "submission-request");
-  requireUpload(/^[1-9][0-9]{0,6}$/.test(size) && Number(size) <= (6 << 20), "submission-size");
+  if (!prebuilt) requireUpload(/^[1-9][0-9]{0,6}$/.test(size) && Number(size) <= (6 << 20), "submission-size");
   const profile = { ...host.profile };
   const { app, publisher, sourceRoot } = profile;
-  requireUpload(graphId(profile.scope) && typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot) &&
-    typeof profile.authorizeEntry === "function", "submission-profile");
+  requireUpload(typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot) &&
+    (prebuilt || (graphId(profile.scope) && typeof profile.authorizeEntry === "function")), "submission-profile");
+  requireUpload(mode !== "submission" || host.review === undefined, "review-required");
   const session = await accounts.sessionInfo(request);
   requireUpload(session && session.id === session.root && /^[a-f0-9]{64}$/.test(session.sessionHash) &&
     session.expires > Date.now() && !request.signal.aborted);
@@ -162,16 +177,29 @@ async function intake(request, host, runner, mode, viewer) {
   if (draft !== undefined) catalog.checkDraft(actor, draft);
   const release = draft ?? catalog.one("SELECT name,sha256 FROM releases WHERE id=? AND namespace=?", app, publisher);
   requireUpload(release);
-  const listing = draft ? firstListing(draft, app, publisher) : { namespace: publisher, name: release.name, shards: 1 };
+  const listing = draft ? firstListing(draft, app, publisher) : reviewing ?
+    reviewListing(host, release.name) : { namespace: publisher, name: release.name, shards: 1 };
   const revision = catalog.publicationRevision(app);
-  const eligibility = draft && publisher !== actor.id ?
+  const position = reviewing ? releasePosition(catalog, app) : undefined;
+  const eligibility = (draft || reviewing) && publisher !== actor.id ?
     await publisherScope(host, actor.id, listing.name) : null;
   const identity = { catalog, listing, profile, actor, draft, eligibility };
-  const current = token => !request.signal.aborted && eligible(identity, release.sha256, revision, token);
+  const current = token => !request.signal.aborted && eligible(identity, release.sha256, revision, token) &&
+    (!reviewing || (releasePosition(catalog, app) === position && session.expires > Date.now() &&
+      host.profile.app === app && host.profile.publisher === publisher && host.draft === draft));
   async function check(token) {
     const live = await accounts.sessionInfo(request);
     requireUpload(live && live.sessionHash === session.sessionHash && live.id === actor.id &&
       live.root === actor.id && live.expires === session.expires && live.expires > Date.now() && current(token));
+  }
+  if (prebuilt) {
+    const read = async token => {
+      await check(token);
+      const packet = structuredClone(await host.readPrebuilt(app, publisher));
+      await check(token);
+      return packet;
+    };
+    return stageReview(host, identity, { position, revision, current, read, packet: await read(), session });
   }
   storage.transactionSync(() => {
     requireUpload(current());
@@ -196,7 +224,7 @@ async function intake(request, host, runner, mode, viewer) {
   const ctx = { ...identity, bytes, file, source, scope };
   const result = await buildOrReuseAuthorized(source, scopedService(ctx, check, { deadline: session.expires }), runner);
   await check();
-  if (mode !== "submission") {
+  if (mode === "author" || mode === "group") {
     const { build, artifact, record } = result.packet;
     const { expires } = JSON.parse(record);
     const service = scopedService(ctx, check, { published: { build, artifact }, deadline: expires });
@@ -232,7 +260,7 @@ async function intake(request, host, runner, mode, viewer) {
   }
   const reader = publishedArchive({ profile, storage, catalog, archives }, actor.id, file, result.packet);
   const candidate = { ...result, source, ...reader };
-  if (draft) {
+  if (draft || reviewing) {
     const { build, artifact } = result.packet;
     const recheck = async token => {
       const service = scopedService(ctx, () => check(token), {
@@ -243,6 +271,9 @@ async function intake(request, host, runner, mode, viewer) {
       requireUpload(JSON.parse(packet.record).expires > Date.now(), "publication-unavailable");
       return packet;
     };
+    if (reviewing) return stageReview(host, ctx, {
+      position, revision, current, read: recheck, packet: result.packet, session, reader,
+    });
     const beforeCommit = eligibility ? promotion(ctx, result.packet) : undefined;
     candidate.publishFirst = () => publishFirstRoc(ctx, { origin, storage, bucket, recheck, beforeCommit });
   }
