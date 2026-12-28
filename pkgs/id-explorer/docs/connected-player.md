@@ -76,8 +76,9 @@ profile that asks for clock input gets a host permission prompt before
 the worker starts. Supply the authenticated wallet's signing pair and
 an `append` which returns true only after accepting a signed decision.
 The authenticated Store installation keeps fresh standing choices in
-memory across player closes and changes of selection. The permission
-panel shows successful launches and lets the reader revoke a grant.
+memory across player closes and changes of selection. Returning to the
+same approved listing lets the reader review successful launches and
+revoke a standing grant without reconnecting or starting the app.
 Each open still establishes a new port and checks the signed release.
 One-run access never carries over. Replacing the installation or receiving
 a live expiry or withdrawal notice discards these choices.
