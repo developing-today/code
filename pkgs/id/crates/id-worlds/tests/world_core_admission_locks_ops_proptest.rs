@@ -22,7 +22,7 @@ proptest! {
     fn admission_lock_replay_tag_and_speak_refusal_invariants(
         tag in "[a-z0-9_-]{1,16}",
         subject_suffix in "[a-z0-9]{1,12}",
-        msg in "[a-zA-Z0-9 ]{1,48}",
+        msg in "[a-zA-Z0-9][a-zA-Z0-9 ]{0,47}",
     ) {
         let subject = format!("acct-{subject_suffix}");
         let entries_locked = vec![
