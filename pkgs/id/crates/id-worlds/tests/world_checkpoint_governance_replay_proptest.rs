@@ -37,9 +37,11 @@ proptest! {
         prop_assert!(required >= JOURNAL_VERSION_CHECKPOINT_PARTS);
         prop_assert!(required <= MAX_JOURNAL_VERSION);
 
-        let encoded = serde_json::to_string(&entry).expect("encode CheckpointSnapshotPart");
+        let encoded = serde_json::to_string(&entry)
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let decoded: JournalEntry =
-            serde_json::from_str(&encoded).expect("decode CheckpointSnapshotPart");
+            serde_json::from_str(&encoded)
+                .map_err(|error| TestCaseError::fail(error.to_string()))?;
         prop_assert_eq!(decoded, entry);
     }
 
@@ -69,9 +71,11 @@ proptest! {
             prop_assert!(required >= JOURNAL_VERSION_CHECKPOINT_PARTS);
             prop_assert!(required <= MAX_JOURNAL_VERSION);
 
-            let encoded = serde_json::to_string(&entry).expect("encode checkpoint part");
+            let encoded = serde_json::to_string(&entry)
+                .map_err(|error| TestCaseError::fail(error.to_string()))?;
             let decoded: JournalEntry =
-                serde_json::from_str(&encoded).expect("decode checkpoint part");
+                serde_json::from_str(&encoded)
+                    .map_err(|error| TestCaseError::fail(error.to_string()))?;
             prop_assert_eq!(decoded, entry);
         }
     }
@@ -94,9 +98,11 @@ proptest! {
             prop_assert!(required >= JOURNAL_VERSION_MEMBERSHIP);
             prop_assert!(required <= MAX_JOURNAL_VERSION);
 
-            let encoded = serde_json::to_string(&entry).expect("encode membership entry");
+            let encoded = serde_json::to_string(&entry)
+                .map_err(|error| TestCaseError::fail(error.to_string()))?;
             let decoded: JournalEntry =
-                serde_json::from_str(&encoded).expect("decode membership entry");
+                serde_json::from_str(&encoded)
+                    .map_err(|error| TestCaseError::fail(error.to_string()))?;
             prop_assert_eq!(decoded, entry);
         }
     }
