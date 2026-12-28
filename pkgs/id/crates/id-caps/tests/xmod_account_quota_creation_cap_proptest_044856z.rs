@@ -164,10 +164,13 @@ proptest! {
             prop_assert_eq!(ledger.exhaustion_events().len(), 1);
 
             // Expired request is denied before quota check.
-            prop_assert!(matches!(
-                ledger.authorize(&child, &req, narrow_exp),
-                Err(CreationDenial::Expired { .. })
-            ));
+            prop_assert!(
+                matches!(
+                    ledger.authorize(&child, &req, narrow_exp),
+                    Err(CreationDenial::Expired { .. })
+                ),
+                "expected Expired denial"
+            );
         } else {
             prop_assert!(att_res.is_err());
         }
@@ -185,11 +188,17 @@ proptest! {
         prop_assert_eq!(ObjectKind::new(""), Err(NameError::Empty));
         prop_assert_eq!(
             Namespace::new(&"a".repeat(MAX_NAMESPACE_LEN + extra_ns)),
-            Err(NameError::TooLong { max: MAX_NAMESPACE_LEN })
+            Err(NameError::TooLong {
+                len: MAX_NAMESPACE_LEN + extra_ns,
+                max: MAX_NAMESPACE_LEN
+            })
         );
         prop_assert_eq!(
             ObjectKind::new(&"k".repeat(MAX_KIND_LEN + extra_kind)),
-            Err(NameError::TooLong { max: MAX_KIND_LEN })
+            Err(NameError::TooLong {
+                len: MAX_KIND_LEN + extra_kind,
+                max: MAX_KIND_LEN
+            })
         );
         if raw_bits <= CreationRights::ALL.bits() {
             let Some(rights) = CreationRights::from_bits(raw_bits) else {
