@@ -239,7 +239,7 @@ proptest! {
             ),
             (
                 WorldProfileError::Sequence("gap"),
-                "sequence_error",
+                "sequence",
                 true,
                 false,
             ),
