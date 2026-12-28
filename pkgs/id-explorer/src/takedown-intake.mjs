@@ -291,6 +291,7 @@ export class TakedownIntake {
       const ceiling = this.#operator(session);
       const caseId = workflow ? JSON.parse(sql("SELECT review FROM takedown_decisions WHERE id=?", subject)[0]?.review ?? "{}").caseId :
         decision ? decisionCase(sql, subject, ceiling).case_id : subject;
+      check(graph(caseId));
       const row = sql("SELECT matter,classification FROM takedown_cases WHERE id=?", caseId)[0];
       check(row && canReadNamespace(row.classification, ceiling));
       const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;

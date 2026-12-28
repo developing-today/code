@@ -84,11 +84,13 @@ export function assessDecision(sql, trust, event, ceiling) {
   const row = decisionCase(sql, filing, ceiling);
   const source = JSON.parse(row.signed).event, review = JSON.parse(row.review);
   const target = source.data.targets[item], proof = review.subjects[item];
-  const last = sql(`SELECT id,state,receipt FROM takedown_decisions
+  const last = sql(`SELECT id,state,receipt,signed FROM takedown_decisions
     WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1`, filing, item)[0];
   if (last) check(!sql("SELECT 1 FROM takedown_notices WHERE decision=? AND dispute IS NOT NULL", last.id).length);
   const current = last?.state ?? (review.credible ? "annotated" : "clear");
-  check(target && proof && prior === (last?.id ?? null) && current !== state &&
+  const confirm = event.operation === "grant-takedown" && current === "suspended" &&
+    JSON.parse(last.signed).event.operation === "decide-takedown";
+  check(target && proof && prior === (last?.id ?? null) && (current !== state || confirm) &&
     event.at >= JSON.parse(last?.receipt ?? row.receipt).event.timestamp);
   const result = { decision: true, classification: row.classification, caseId: row.case_id,
     target, from: current, basis: "operator-call", evidence: null };

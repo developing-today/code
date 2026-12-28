@@ -52,7 +52,7 @@ async function fixture(t) {
             ceiling: () => this.restricted ? "internal" : "private",
             goodStanding: () => !this.badStanding,
             objectOwner: () => this.owner ?? "${operator}",
-            ongoingFraud: () => this.fraud ? proof(38) : null,
+            ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
             publicText: text => text === "reviewed",
             disputeEvidence: (actor, namespace, evidence, ground) =>
               ground === "takedown" && [proof(12),proof(13),proof(14)].includes(evidence),

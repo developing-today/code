@@ -60,10 +60,19 @@ export function notices(sql, trust, actor, pending, after, limit) {
   const ceiling = trust.ceiling(actor);
   if (pending) check(trust.operator(actor) === true && canReadNamespace("internal", ceiling));
   const where = pending ? "n.sent IS NULL" : "n.sent IS NOT NULL AND (n.owner=? OR n.owner LIKE 'group:%')";
-  const rows = sql(source + " WHERE " + where + " AND n.seq>? ORDER BY n.seq LIMIT ?",
-    ...(pending ? [] : [actor]), after, limit);
-  return rows.filter(row => (pending || represents(trust, actor, row)) &&
-    (row.classification !== "private" || canReadNamespace("private", ceiling))).map(row => ({
+  const visible = [];
+  while (visible.length < limit) {
+    const rows = sql(source + " WHERE " + where + " AND n.seq>? ORDER BY n.seq LIMIT 32",
+      ...(pending ? [] : [actor]), after);
+    if (!rows.length) break;
+    after = rows.at(-1).seq;
+    for (const row of rows) {
+      if ((pending || represents(trust, actor, row)) &&
+        (row.classification !== "private" || canReadNamespace("private", ceiling))) visible.push(row);
+      if (visible.length === limit) break;
+    }
+  }
+  return visible.map(row => ({
     seq: row.seq, decision: row.decision, prior: row.prior, target: JSON.parse(row.ruling).target,
     rationale: row.rationale, dispute: row.dispute, sent: row.sent,
     ...(pending ? { due: row.delayed ?? row.updated, owner: row.owner } : {
@@ -101,9 +110,10 @@ export function assessReview(sql, trust, event) {
   if (action === "send") check(!row.sent);
   else if (action === "delay") {
     const ongoing = trust.ongoingFraud?.(decision);
-    check(!row.sent && row.delayed === null && row.rationale === "fraud-deception" && graph(ongoing) &&
-      Number.isSafeInteger(details.until) && details.until > Date.now() && details.until <= 8640000000000000);
-    result.ongoing = ongoing;
+    check(!row.sent && row.delayed === null && row.rationale === "fraud-deception" && graph(ongoing?.proof) &&
+      Number.isSafeInteger(ongoing.expires) && Number.isSafeInteger(details.until) &&
+      details.until > Date.now() && details.until <= ongoing.expires);
+    result.ongoing = ongoing.proof;
   } else {
     const latest = sql(`SELECT id FROM takedown_decisions WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1`,
       row.filing, row.item)[0];
