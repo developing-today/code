@@ -212,7 +212,7 @@ proptest! {
         prop_assert_eq!(continuity.links[0].seq, seq1);
         prop_assert_eq!(continuity.links[1].seq, seq2);
         prop_assert_eq!(continuity.latest().map(|l| l.seq), Some(seq2));
-        prop_assert_eq!(continuity.regressions, vec![seq2]);
+        prop_assert_eq!(continuity.regressions.clone(), vec![seq2]);
         prop_assert_eq!(continuity.span_seconds(), backstep);
         prop_assert!(continuity.conflicting_seqs.is_empty());
     }
