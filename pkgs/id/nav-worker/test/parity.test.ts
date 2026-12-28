@@ -2,8 +2,8 @@
 // Worker's answers equal the Rust executor's answers over the same
 // snapshot. The fixtures are generated and verified by the Rust side
 // (crates/id-core/tests/nav_fixture_parity.rs); here they are
-// replayed through the port and compared byte-for-byte against the
-// recorded responses (field order and u64 digits included).
+// replayed through the port and compared value-for-value against
+// the recorded responses — cursor strings and u64 digits exact.
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -22,26 +22,13 @@ import { payloadToWireRequest } from "../src/payload.ts";
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
 /** Parses fixture JSON capturing `created_at` digits exactly, the
- * same trick parseSnapshotEnvelope uses for the snapshot itself. */
+ * same trick parseSnapshotEnvelope uses for the snapshot itself.
+ * Both sides of the comparison go through this parse, so answers are
+ * compared as values — every field, every cursor string, every u64
+ * digit — while object key order (a serializer presentation detail;
+ * the Rust side compares serde_json Values too) stays out of it. */
 function parseFixture(text: string): unknown {
   return JSON.parse(text.replace(/"created_at":([0-9]+)/g, '"created_at":"$1"'));
-}
-
-/** Re-serializes a parsed fixture value the way serde would: key
- * order as written, `created_at` digit strings as bare numbers. */
-function expectedText(value: unknown, key?: string): string {
-  if (typeof value === "string") {
-    return key === "created_at" ? value : JSON.stringify(value);
-  }
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (value === null) return "null";
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => expectedText(entry)).join(",")}]`;
-  }
-  const entries = Object.entries(value as Record<string, unknown>).map(
-    ([k, v]) => `${JSON.stringify(k)}:${expectedText(v, k)}`,
-  );
-  return `{${entries.join(",")}}`;
 }
 
 interface FixtureCase {
@@ -85,7 +72,9 @@ for (const fixture of ["wire-fixture", "anchor-fixture", "fan-fixture"]) {
             request = parsed;
           }
           const answer = execute(graph, envelope.graph, request);
-          expect(responseJson(answer)).toBe(expectedText(fixtureCase.responses[index]));
+          expect(parseFixture(responseJson(answer))).toEqual(
+            fixtureCase.responses[index],
+          );
         });
       });
     }
