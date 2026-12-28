@@ -49,7 +49,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
   });
   const css = await readFile(new URL("../src/account-review.css", import.meta.url), "utf8");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined,
-    args: ["--disable-dev-shm-usage"] });
+    args: ["--disable-dev-shm-usage", "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());
   const errors = [], opened = [], signatures = [];
   const topics = [
@@ -159,7 +159,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await field(regular, "evidence").fill(proof(2));
     await button(regular, "Review report").click();
     await button(regular, "Sign and file").click();
-    await regular.waitForFunction(() => document.querySelector('[name="target"]').value === "");
+    await status(regular, "submitted");
+    assert.equal(await field(regular, "target").inputValue(), "");
     assert.equal((await send(operator, "model")).count, 3);
     assert.deepEqual(signatures, Array(3).fill("request-takedown"));
     await regular.close();
@@ -232,6 +233,16 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       for (const hidden of [a.actor, user.actor, example, address, statement]) assert.equal(visible.includes(hidden), false);
       await assertFits(page);
     }
+    const accent = page => page.locator(".account-review").evaluate(el =>
+      getComputedStyle(el).getPropertyValue("--accent"));
+    assert.notEqual(await accent(id), await accent(pm));
+    await send(operator, "revoke", proof(81));
+    const previous = opened.length;
+    await button(pm, "Open priority review").click();
+    await status(pm, "Could not confirm");
+    assert.equal(opened.length, previous);
+    await send(operator, "revoke", null);
+    await button(pm, "Refresh").click();
     await button(pm, "Open priority review").click();
     await ready(pm);
     assert.equal(opened.at(-1).ref, proof(81));
@@ -245,11 +256,22 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(exact(id), "Mark unread").waitFor();
     await button(id, "Screen filing").tap();
     await ready(id);
-    await id.getByLabel("Decision", { exact: true }).selectOption("accept");
+    await id.getByRole("combobox", { name: "Decision", exact: true }).selectOption("accept");
     await id.getByLabel("Private reason").fill("Verified evidence");
     await button(id, "Sign decision").tap();
     await status(id, "Screening decision recorded.");
     assert.equal((await send(operator, "pending")).length, 0);
+
+    assert.ok((await file(78)).id);
+    await button(pm, "Refresh").click();
+    await button(pm, "Screen filing").click();
+    await ready(pm);
+    await pm.getByRole("combobox", { name: "Decision", exact: true }).selectOption("reject");
+    await pm.getByLabel("Private reason").fill("No supporting evidence");
+    await button(pm, "Sign decision").click();
+    await status(pm, "Screening decision recorded.");
+    assert.equal((await send(operator, "pending")).length, 0);
+    assert.equal(await pm.getByText("Screening complete").count(), 1);
 
     await button(exact(pm), "Review report").click();
     await ready(pm);
@@ -265,10 +287,13 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await status(pm, "Contact hidden.");
     assert.equal(await pm.locator(".contact").innerText(), "");
     assert.equal((await send(operator, "contact-counts")).reads, 1);
-    await pm.getByLabel("Decision", { exact: true }).selectOption("grant");
+    await pm.getByRole("combobox", { name: "Decision", exact: true }).selectOption("grant");
     await pm.getByLabel("Rationale").selectOption("misattribution");
     await pm.getByLabel("Private reason").fill("reviewed");
     await assertFits(pm);
+    const before = signatures.length;
+    await button(pm, "Sign decision").evaluate(control => control.click());
+    assert.equal(signatures.length, before);
     await button(pm, "Sign decision").click();
     await status(pm, "Decision recorded.");
     assert.deepEqual(await send(b, "notices"), []);
@@ -282,7 +307,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal(notes.length, 1);
     assert.equal(notes[0].target.id, proof(5));
     assert.equal(JSON.stringify(notes).includes(a.actor), false);
-    assert.deepEqual(signatures.slice(-3), ["screen-takedown", "grant-takedown", "review-takedown"]);
+    assert.deepEqual(signatures.slice(-4), ["screen-takedown", "screen-takedown", "grant-takedown", "review-takedown"]);
 
     await send(operator, "demote", true);
     await button(pm, "View restricted contact").click();

@@ -145,6 +145,7 @@ export function mountTakedownForm(root, path, host, signal) {
     if (!event.isTrusted || submit.disabled) return;
     submit.disabled = true;
     form.inert = true;
+    status.textContent = "";
     let cancelled = false;
     try {
       live();

@@ -119,9 +119,14 @@ export function mountAccountReview(root, { app, host, signal }) {
   async function review(item) {
     detail.replaceChildren();
     const held = item.destination === "screening";
-    if (item.destination === "reviewed") return "Screening complete.";
     if (!held && !item.caseId) {
-      await host.open(item, signal);
+      // Recheck a stale card before handing an opaque link to the host.
+      // Opening the linked resource still requires its own access check.
+      const visible = await notify({ op: "inbox", before: cursor, limit: 16 });
+      const active = visible.find(row => row.id === item.id && row.ref === item.ref &&
+        row.destination === item.destination);
+      if (!active) throw Error("Record unavailable");
+      await host.open(active, signal);
       live();
       return "Opened the selected record.";
     }
@@ -178,11 +183,11 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (!held) rule.append(labelled("Rationale", rationale));
     rule.append(labelled("Private reason", note));
     const apply = element("button", "Sign decision", "accent");
-    apply.type = "submit";
+    apply.type = "button";
     rule.append(apply);
-    rule.addEventListener("submit", event => {
-      event.preventDefault();
-      if (!event.isTrusted || !note.value.trim()) return;
+    rule.addEventListener("submit", event => event.preventDefault());
+    apply.addEventListener("click", event => {
+      if (!event.isTrusted || !rule.reportValidity() || !note.value.trim()) return;
       void run(async () => {
         const reason = note.value.trim(), index = Number(target.value);
         if (held) {
@@ -207,7 +212,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     function selected() {
       const index = Number(target.value);
       const current = latest.get(index);
-      exact.textContent = targets[index].id;
+      exact.textContent = [targets[index].id, targets[index].namespace].filter(Boolean).join(" · ");
       outbox.replaceChildren();
       if (current) outbox.append(element("p", "Latest decision · " + current.signed.event.data.state));
       const notice = notices.get(current?.id);
@@ -238,10 +243,11 @@ export function mountAccountReview(root, { app, host, signal }) {
       card.append(element("h3", names[item.kind]), element("time", new Date(item.at).toLocaleString()));
       const choices = element("div", undefined, "actions");
       const title = item.destination === "screening" ? "Screen filing" :
-        item.destination === "reviewed" ? "Screening complete" :
         item.destination === "priority" ? "Open priority review" :
         item.destination === "activity" ? "Open activity" : "Review report";
-      choices.append(button(title, () => review(item)), button(item.read ? "Mark unread" : "Mark read", async () => {
+      if (item.destination === "reviewed") choices.append(element("p", "Screening complete"));
+      else choices.append(button(title, () => review(item)));
+      choices.append(button(item.read ? "Mark unread" : "Mark read", async () => {
         await notify({ op: "mark", id: item.id, read: !item.read });
         await refresh(cursor);
         return item.read ? "Marked unread." : "Marked read.";
