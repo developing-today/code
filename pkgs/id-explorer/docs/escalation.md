@@ -216,9 +216,9 @@ limits. Standalone hosts still supply their own `escalationState`.
 
 ## Check the Android reader across runtimes
 
-On Fleet with JDK 17 and Node 24, run the Launchpad debug unit tests
-in `pkgs/id/android` first. Then run `bash test/android/reader-wire.sh`
-from `pkgs/id-explorer` at the same commit. This uses the compiled
+On Fleet with Gradle, JDK 17, Android SDK 35 and Node 24, run
+`bash test/android/reader-wire.sh` in `pkgs/id-explorer`. This runs
+the Launchpad debug unit tests before using the compiled
 Android admission and sheet classes and the JSON library from Gradle.
 The private test reader hands off its ticket, guest bytes and permission
 message. The Java fixture selects a one-use limit. The reader verifies
