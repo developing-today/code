@@ -108,3 +108,63 @@ test("private history keeps ten recent and five top runs across loads, practice 
   assert.deepEqual(mergeHistory({},[null,{...row,at:0},{...row,player:-1},{...row,score:1.5},
     {...row,practice:"false"},{...row,id:"other"}]),[]);
 });
+
+const campaign = {
+  score:65, lives:0, bricks_left:35, level:1, best_combo:3, ticks:89, paused:false,
+  won:false, grade:"F", hint_debt:0, mode:"normal", forfeited:false,
+  app_result:{ app_id:"bricks", outcome:"finished", players:["player"], result_kind:"score", score:65 },
+};
+const scored = (score, changes={}) => ({
+  ...campaign, ...changes, score, app_result:{...campaign.app_result,score},
+});
+
+test("Bricks oracle: a natural championship pays five wall bonuses and surviving lives exactly once", () => {
+  // A single hit per rally gives 2000 base points, 750 clear points
+  // and no combo bonus. A fresh normal game can gain one life on level 3.
+  for (let lives=1; lives<=4; ++lives) {
+    const points = 2750 + 100*lives;
+    const win = {lives,level:5,best_combo:1,ticks:3500,bricks_left:0,won:true,grade:"S"};
+    assert.equal(soloPoints("bricks",scored(points,win)),points);
+    for (const wrong of [points-100,points-5,points+5,points+100])
+      assert.equal(soloPoints("bricks",scored(wrong,win)),null);
+    for (const invalid of [{level:4},{level:10},{won:false},{lives:0},{lives:5},{bricks_left:1}])
+      assert.equal(soloPoints("bricks",scored(points,{...win,...invalid})),null);
+  }
+  assert.equal(soloPoints("bricks",scored(460,{level:2,best_combo:1,bricks_left:39,grade:"D"})),460);
+});
+
+test("Bricks property: one rally follows the capped hit schedule and a partial record cannot downgrade", () => {
+  let points=0;
+  for (let hit=1; hit<40; ++hit) {
+    points += Math.min(10+5*(hit-1),50);
+    const loss = {bricks_left:40-hit,best_combo:hit,grade:points>=100?"D":"F"};
+    for (const offset of [-5,0,5])
+      assert.equal(soloPoints("bricks",scored(points+offset,loss)),offset?null:points);
+  }
+  for (const prop of ["level","best_combo","paused","won","grade","hint_debt","mode","forfeited","ticks"]) {
+    const loss = scored(50,{best_combo:1});
+    delete loss[prop];
+    assert.equal(soloPoints("bricks",loss),null,prop);
+  }
+  assert.equal(soloPoints("bricks",campaign),65);
+  for (const patch of [{forfeited:true},{hint_debt:1},{mode:"eased"},{mode:"escalated"},{paused:true},
+      {lives:1},{level:0},{ticks:0},{best_combo:6},{grade:"S"},{score:70},{won:true}])
+    assert.equal(soloPoints("bricks",{...campaign,...patch}),null,JSON.stringify(patch));
+  for (const points of [50,64,75,100000])
+    assert.equal(soloPoints("bricks",scored(points)),null);
+});
+
+test("Bricks oracle: classic and combo personal records survive reload without competing", () => {
+  const book=readBook(null), legacy={score:400,lives:3,bricks_left:0,app_result:scored(400).app_result};
+  assert.equal(recordBest(book,"bricks",legacy),true);
+  assert.equal(recordBest(book,"bricks",campaign),true);
+  const row={id:"bricks",player:0,at:1,score:400,practice:false};
+  book.history=[row,{...row,score:65,scoringPolicy:"bricks-combo-v2"},
+    {...row,score:65},{...row,scoringPolicy:"unknown"}];
+  const restored=readBook(JSON.stringify(book));
+  assert.equal(restored.best["bricks/2"][0],400);
+  assert.equal(restored.best["bricks-combo-v2/2"][0],65);
+  assert.equal(restored.history.length,2);
+  assert.deepEqual(scoreHistory(restored.history,"bricks",0,true).map(r=>r.score),[400]);
+  assert.deepEqual(scoreHistory(restored.history,"bricks",0,true,"bricks-combo-v2").map(r=>r.score),[65]);
+});

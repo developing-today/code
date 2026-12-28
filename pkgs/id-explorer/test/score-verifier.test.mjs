@@ -70,18 +70,20 @@ function harness(t) {
   return { post, env, db, board, published, league };
 }
 
-async function run(runId, offline = false) {
+async function run(runId, offline = false, selected = release, ticks = 0) {
+  const { buildSha256, module } = selected;
   const session = new RunSession({
     runId, appId: "bricks", appVersion: "1", seed: 1n, settings: { appVersion: "1" },
     buildSha256, modeRoot: "player", startedAt: 1000, offline,
     participants: [{ seat: 1, playerId: "local" }],
-    guest: await WebWasmApp.fromModule(release.module, 1n, { buildSha256 }),
+    guest: await WebWasmApp.fromModule(module, 1n, { buildSha256 }),
     consent: { publicGraph: true, privateArchive: true },
   });
   session.start();
   session.input("d", { nowMs: 2000 });
   session.input("a", { nowMs: 3000 });
-  session.end({ nowMs: 3200 });
+  for (let tick=1; tick<=ticks; ++tick) session.tick({ interval:50, now:3000 + tick*50 });
+  session.end({ nowMs: 3200 + ticks*50 });
   const { header, frames } = session.exportBundle();
   delete frames.at(-1).payload.app_result;
   return { header, frames };
@@ -177,6 +179,54 @@ test("Oracle: wrong digest, forged result, divergent state and missing consent n
   assert.equal(published.length, 0);
 });
 
+test("Oracle: Bricks release and policy are signed, independently ranked and never chosen by the uploader", async t => {
+  const { post, board, env, league } = harness(t);
+  const old = await run("classic-game", true);
+  await post("start", old.header);
+  await post("classic-game/frames", { frames: old.frames });
+  const classic = await post("classic-game/verify", { scoringPolicy:"bricks-combo-v2" });
+  assert.equal(classic.receipt.scoringPolicy, "bricks-classic-v1");
+
+  const record = { ...terminal, score:65, bricks_left:35, level:1, best_combo:3, ticks:89, won:false,
+    paused:false, grade:"F", hint_debt:0, mode:"normal", forfeited:false,
+    app_result:{...terminal.app_result,score:65} };
+  const bytes = buildSyntheticRocWasmBytes(record);
+  const build = sha256HexSync(bytes);
+  env.RUN_VALIDATORS.bricks = { ...release, revision:"2".repeat(40), module:new WebAssembly.Module(bytes),
+    buildSha256:build, validatorSha256:build };
+  env.PACKAGES = { async get() {
+    return Response.json({ schema:"id.validator.release/v1", revision:release.revision, abi:release.abi,
+      apps:[{ appId:"bricks", buildSha256, validatorSha256:buildSha256 }] });
+  }};
+  const current = await run("combo-game", true, env.RUN_VALIDATORS.bricks, 89);
+  await post("start", current.header);
+  for (let i=0; i<current.frames.length; i+=10)
+    await post("combo-game/frames", { frames:current.frames.slice(i,i+10) });
+  const combo = await post("combo-game/verify", { score:400, scoringPolicy:"bricks-classic-v1" });
+  assert.equal(combo.score,65);
+  assert.equal(combo.receipt.scoringPolicy,"bricks-combo-v2");
+  const { signature,...claims } = combo.receipt;
+  assert.equal(await env.verifyRunReceipt(canonicalRunJson(claims), signature),true);
+  assert.equal(await env.verifyRunReceipt(canonicalRunJson({...claims,scoringPolicy:"bricks-classic-v1"}), signature),false);
+  assert.equal(combo.receipt.settingsHash,classic.receipt.settingsHash);
+  const repeated = await post("classic-game/verify", {});
+  assert.deepEqual([repeated.rank,repeated.totalPlayers],[1,1]);
+  invalidateLeagueCache(league);
+  assert.deepEqual((await board()).rows.map(r=>r.receipt),[combo.receipt]);
+  const older = await board("&build="+buildSha256);
+  assert.deepEqual(older.rows.map(r=>[r.rank,r.receipt]),[[1,classic.receipt]]);
+
+  // A repaid hint leaves zero debt. The transcript still excludes the
+  // assistance even when the guest would return a plausible terminal record.
+  for (const text of ["h","hint","quit","reset","next"]) {
+    const assisted = structuredClone(current);
+    assisted.frames[1].payload.text = text;
+    const { result } = await verifyScore(assisted,env,{ owner, receivedAt:4000 });
+    assert.equal(result.status,"ineligible_practice",text);
+    assert.equal(result.receipt,undefined);
+  }
+});
+
 test("Property oracle: nonterminal bricks records, stale challenges and clock violations always fail", () => {
   for (let i = 1; i < 1025; ++i) {
     assert.equal(terminalPoints("bricks", { ...terminal, lives: i }, {}), null);
@@ -187,12 +237,16 @@ test("Property oracle: nonterminal bricks records, stale challenges and clock vi
 });
 
 
-// The artifact is optional for ordinary unit jobs. Release verification sets
-// ID_BRICKS_WASM to the digest-checked, deployed bricks-web.wasm from #28052.
-if (process.env.ID_BRICKS_WASM) test("Release oracle: real Bricks loss yields ten points per destroyed brick", async t => {
+// Optional digest-checked guests. Both identify themselves as 0.1.0.
+// Seed 1 breaks five bricks in 89 ticks. Only the campaign game awards
+// the extra 5 + 10 points for its three-hit rally.
+for (const [file, classic] of [
+  [process.env.ID_BRICKS_WASM, process.env.ID_BRICKS_CLASSIC === "1"],
+  [process.env.ID_EARLIER_BRICKS_WASM, true],
+]) if (file) test("Release oracle: real Bricks loss under " + (classic ? "classic" : "combo") + " scoring", async t => {
   const { readFile } = await import("node:fs/promises");
   const { post, env, board } = harness(t);
-  const bytes = await readFile(process.env.ID_BRICKS_WASM);
+  const bytes = await readFile(file);
   const buildSha256 = sha256HexSync(bytes);
   const module = new WebAssembly.Module(bytes);
   env.RUN_VALIDATORS.bricks = { ...release, module, buildSha256, validatorSha256: buildSha256 };
@@ -210,8 +264,8 @@ if (process.env.ID_BRICKS_WASM) test("Release oracle: real Bricks loss yields te
   }
   const end = guest.records();
   assert.equal(end.lives, 0, JSON.stringify(end));
-  const points = (40 - end.bricks_left) * 10;
-  assert.ok(points > 0);
+  const points = classic ? 50 : 65;
+  assert.deepEqual([ticks, end.bricks_left, end.best_combo, end.score], [89, 35, classic ? undefined : 3, points]);
   session.end({ nowMs: 1000 + 100 * ticks });
   const { header, frames } = session.exportBundle();
   delete frames.at(-1).payload.app_result;
@@ -222,6 +276,7 @@ if (process.env.ID_BRICKS_WASM) test("Release oracle: real Bricks loss yields te
   assert.equal(result.score, points, JSON.stringify(result));
   assert.equal(result.receipt.mode, "replay");
   assert.equal(result.receipt.buildSha256, buildSha256);
+  assert.equal(result.receipt.scoringPolicy, classic ? "bricks-classic-v1" : "bricks-combo-v2");
   assert.deepEqual((await board()).rows[0]?.receipt, result.receipt);
   console.log("Release Bricks", JSON.stringify({ buildSha256, points, ticks, elapsedMs: result.receipt.elapsedMs,
     resultId: result.receipt.resultId, evidenceSha256: result.receipt.evidenceSha256 }));

@@ -2215,3 +2215,18 @@ test("R5-M7 oracle: wake_verified is indexed in generalizedStandings for wake-ru
   assert.equal(afterModAll.totalPlayers, 4);
   assert.equal(afterModAll.viewerRank, null);
 });
+
+test("Bricks rank oracle: policy and settings separate signed scores before shard ranking", () => {
+  const entry = (i,score,scoringPolicy,settingsHash="a".repeat(64)) => ({
+    scope:"bricks", playerId:actor(i).id, score, trust:"verified", runId:"bricks-"+i+"-"+score, updatedAt:10,
+    receipt:{ appId:"bricks", buildSha256:"b".repeat(64), settingsHash, scoringPolicy },
+  });
+  const rows=[
+    entry(1,80,"bricks-combo-v2"),entry(2,80,"bricks-combo-v2"),entry(3,70,"bricks-classic-v1"),
+    entry(1,60,undefined),entry(4,55,"bricks-combo-v2","c".repeat(64)),entry(5,45,"bricks-combo-v2"),
+  ];
+  for (const shards of [[rows],[rows.slice(3),rows.slice(0,3)]]) {
+    const ranked=mergeShardStandings(shards);
+    assert.deepEqual(ranked.map(r=>[r.score,r.rank]),[[80,1],[80,1],[70,1],[60,1],[55,1],[45,3]]);
+  }
+});
