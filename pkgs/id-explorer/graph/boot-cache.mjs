@@ -73,7 +73,8 @@ export function createBootCache(host) {
     }
     return pending;
   }
-  const policy = () => verifyCachePolicy(host.policy,host.expectedVersion(),host.authority);
+  const selected = host.policy;
+  const policy = () => verifyCachePolicy(selected,host.expectedVersion(),host.authority);
   const now = () => {
     const time = (host.now ?? Date.now)();
     check(natural(time),"clock");
@@ -193,10 +194,17 @@ export async function manageBoot(options, plan, load) {
         intent, outcome, revalidation:status, evictions, cleanupPending, ...transfer }))).catch(()=>{});
     } catch {}
   }
+  function requiresFresh() {
+    const value = host.requireFresh === undefined ? false : host.requireFresh(options.id);
+    check(typeof value === "boolean","forbidden");
+    return value;
+  }
   function current() {
     active();
     options.signal?.throwIfAborted();
     check(ctx.policy().version === version,"version");
+    if (intent === "install") check(settings.pin && host.allowPin?.(options.id) === true,"pin-refused");
+    if (status === "fresh" || status === "stale") check(!requiresFresh(),"unavailable");
   }
   const authorize = async (row, scope) => {
     active();
@@ -207,7 +215,6 @@ export async function manageBoot(options, plan, load) {
   const config = { ...options, authorize };
   try {
     current();
-    if (intent === "install") check(settings.pin && host.allowPin?.(options.id) === true,"pin-refused");
     if (intent === "startup-prefetch") check(settings.startupPrefetch,"prefetch-refused");
     if (intent === "late-prefetch") check(settings.latePrefetch,"prefetch-refused");
     const before = await ctx.run(async () => {
@@ -215,10 +222,9 @@ export async function manageBoot(options, plan, load) {
       return rows.find(row=>row.id===id);
     });
     const now = ctx.now();
-    const requiresFresh = host.requireFresh === undefined ? false : host.requireFresh(options.id);
-    check(typeof requiresFresh === "boolean","forbidden");
+    const freshnessRequired = requiresFresh();
     const usable = before && !before.denied && before.version === version &&
-      !expired(before,now,settings) && now >= before.checkedAt && !requiresFresh;
+      !expired(before,now,settings) && now >= before.checkedAt && !freshnessRequired;
     if (usable && now - before.checkedAt < settings.revalidateMs) status = "fresh";
     else {
       // Only the trusted authority supplies a definitive result. Neither
@@ -240,6 +246,7 @@ export async function manageBoot(options, plan, load) {
         status = "stale";
       }
     }
+    if (!inspect && before?.pinned) check(policy.ceilings.pin?.value !== false,"pin-refused");
     const entry = { id, app, items, pinned:intent === "install" || !!before?.pinned,
       at:now, retainMs:settings.retainMs, checkedAt:status === "current" ? now : before.checkedAt,
       version, denied:false };
@@ -267,8 +274,7 @@ export async function manageBoot(options, plan, load) {
         if (value && value.length === file.size && digest(value) === file.hash) {
           staging.set(file.hash,value);
           verified.add(key);
-        }
-        else missing++;
+        } else missing++;
       }
       const state = prior && expired(prior,now,settings) ? "expired" :
         missing ? (prior ? "incomplete" : "missing") : prior?.pinned ? "pinned" : "cached";
@@ -297,10 +303,13 @@ export async function manageBoot(options, plan, load) {
         for (const { file } of plan.rows) {
           const value = staging.get(file.hash), key = byte(file.hash);
           check(value instanceof Uint8Array && value.length === file.size && digest(value) === file.hash,"content");
-          if (verified.has(key)) continue;
+          if (verified.has(key) && previous.has(key)) continue;
           if (!previous.has(key)) created.push(key);
           await ctx.write(ctx.prefix+key,value);
+          const saved = await ctx.read(ctx.prefix+key,file.size);
+          check(saved && saved.length === value.length && digest(saved) === file.hash,"storage-pressure");
           verified.add(key);
+          previous.set(key,file.size);
         }
         await checkBundleSet(plan.rows,config);
         current();

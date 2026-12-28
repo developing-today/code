@@ -47,11 +47,12 @@ export async function scenario(reopen, exclusive) {
   const owner = "private-user", scope = "private-grant";
   let now = 20, account = owner, current = "current", force = false, requests = 0;
   const key = await accountKey(), events = [], keys = new Set();
-  let disk = await reopen(), pressure = false;
+  let disk = await reopen(), pressure = false, drop = false;
   const objects = {
     get: name => disk.get(name),
     set: (name,value) => {
       if (pressure && name.endsWith(":inventory")) throw new DOMException("full", "QuotaExceededError");
+      if (drop && !name.endsWith(":inventory")) return;
       keys.add(name);
       return disk.set(name,value);
     },
@@ -97,7 +98,9 @@ export async function scenario(reopen, exclusive) {
   expect(warm.transfer.cacheHits===1 && !warm.transfer.requests && !warm.transfer.transferredBytes &&
     warm.cache.revalidation==="stale" && requests===1,"failed permitted stale reuse");
   expect(new TextDecoder().decode(store.get(first.plan.rows[0].file.hash))==="1111","wrong file");
-  force = true;
+  await refused(open(first,"open",{ cache:make({ requireFresh:async()=>false }) }),"forbidden");
+  await refused(open(first,"open",{ cache:make({ status:()=>{ force = true; return "unavailable"; } }) }),
+    "unavailable");
   await refused(open(first),"unavailable");
   force = false;
   current = "not-held";
@@ -118,6 +121,12 @@ export async function scenario(reopen, exclusive) {
   const noPins = resolveCachePolicy({ user:layer({ pin:false,userBytes:1 }) });
   const tightened = await open(first,"inspect",{ cache:make({ policy:noPins,expectedVersion:()=>noPins.version }) });
   expect(tightened.pinned && tightened.pinConflict && tightened.quotaConflict,"silently lost pin");
+  const authority = { allowCeiling:()=>true };
+  const restricted = resolveCachePolicy({ ...preferences,
+    ceilings:{ pin:{ value:false, reason:"classification", label:"private" } } },authority);
+  const constrained = { cache:make({ policy:restricted, authority, expectedVersion:()=>restricted.version }) };
+  await refused(open(first,"open",constrained),"pin-refused");
+  expect((await open(first,"inspect",constrained)).pinConflict,"hidden classification conflict");
   const prefetch = resolveCachePolicy({ app:layer({ startupPrefetch:true, latePrefetch:true, retainMs:500 }) });
   const prefetched = { cache:make({ policy:prefetch, expectedVersion:()=>prefetch.version }) };
   now++;
@@ -158,10 +167,40 @@ export async function scenario(reopen, exclusive) {
   expect(await removeBootCache(cache,first),"remove");
   expect(!await removeBootCache(cache,first),"idempotent removal");
   expect(!(await inspect(first)).pinned && (await inspect(first)).missing===1,"stale pin");
+  const guarded = new Map();
+  await refused(open(first,"install",{ store:guarded, request: async ids => {
+    const reply = await first.request(ids);
+    account = "switched";
+    return reply;
+  } }),"forbidden");
+  account = owner;
+  expect(!guarded.size && (await inspect(first)).missing===1,"account changed during response");
+  let permitted = true;
+  await refused(open(first,"install",{ cache:make({allowPin:()=>permitted}), request: async ids => {
+    const reply = await first.request(ids);
+    permitted = false;
+    return reply;
+  } }),"pin-refused");
+  expect((await inspect(first)).missing===1,"pin outlived permission");
+  drop = true;
+  await refused(open(first,"install"),"storage-pressure");
+  drop = false;
+  expect((await inspect(first)).missing===1,"missing body published");
+  const short = resolveCachePolicy({ user:layer({ retainMs:30,revalidateMs:5 }) });
+  const ttl = { cache:make({ policy:short, expectedVersion:()=>short.version }) };
+  await open(first,"open",ttl);
+  current = "unavailable";
+  now+=4;
+  expect((await open(first,"open",ttl)).cache.revalidation==="fresh","lost freshness");
+  now++;
+  await refused(open(first,"open",ttl),"unavailable");
+  now-=10;
+  await refused(open(first,"open",ttl),"unavailable");
   const log = JSON.stringify(events);
   for (const value of [owner,scope,first.id,"1111","cards",first.plan.rows[0].file.hash])
     expect(!log.includes(value),"private telemetry");
   expect(events.some(row=>row.revalidation==="stale" && row.cacheHits===1) &&
     events.some(row=>row.evictions) && events.some(row=>row.outcome==="cache-quota"),"missing outcomes");
-  return { requests, cold:pin.transfer.requests, warm:warm.transfer.requests, events:events.length };
+  return { downloads:events.filter(row=>row.requests===1).length, cold:pin.transfer.requests,
+    warm:warm.transfer.requests, events:events.length };
 }
