@@ -78,16 +78,27 @@ async function check(browser,url,mobile) {
       document.querySelector('#world')?.dataset.x==='-550',{},{timeout:10000})
     const start=await page.evaluate(()=>{
       const timing=path=>performance.getEntriesByName(location.origin+path,'resource')[0]
+      const started=performance.getEntriesByName('super:first-frame','mark')[0]?.startTime
+      // Count only same-origin transfers which completed by the first draw.
+      // Paint entries describe document paint, not when the game drew.
+      const entries=[...performance.getEntriesByType('navigation'),...performance.getEntriesByType('resource')]
+        .filter(entry=>new URL(entry.name).origin===location.origin&&entry.responseEnd>0&&entry.responseEnd<=started)
       return {
         apiStart:timing('/try/store/api')?.startTime,
         moduleEnd:timing('/try/super/main.mjs')?.responseEnd,
-        firstFrame:performance.getEntriesByName('super:first-frame','mark')[0]?.startTime,
+        firstFrame:started,
+        firstPaint:performance.getEntriesByName('first-paint','paint')[0]?.startTime ?? null,
+        firstContentfulPaint:performance.getEntriesByName('first-contentful-paint','paint')[0]?.startTime ?? null,
+        completedByFirstFrame:entries.length,
+        transferredByFirstFrameBytes:entries.reduce((total,entry)=>total+entry.transferSize,0),
       }
     })
     assert.equal(apiRequests,1,'Catalog requested more than once')
     assert.ok(start.apiStart<start.moduleEnd,'Catalog did not overlap entry module')
     assert.ok(start.firstFrame>=start.moduleEnd,'Missing first rendered frame')
-    console.log('Boot timing in ms',mobile?'phone':'desktop',start)
+    assert.ok(start.completedByFirstFrame>0,'No same-origin request finished by the first rendered frame')
+    assert.ok(start.transferredByFirstFrameBytes>0,'Missing same-origin transfer sizes')
+    console.log('SUPER_STARTUP_SAMPLE',JSON.stringify({fixture:'cold-loopback-offline',viewport:mobile?'phone':'desktop',catalogRequests:apiRequests,...start}))
     await controls()
     assert.equal((await report()).y,2950)
     const colors=await world.evaluate(c=>{
