@@ -494,7 +494,7 @@ proptest! {
             return Err(TestCaseError::fail("valid namespace must be accepted"));
         };
         prop_assert_eq!(ns.as_str(), ns_str.as_str());
-        prop_assert_eq!(ns.to_string(), ns_str);
+        prop_assert_eq!(ns.to_string(), ns_str.clone());
         let Ok(ns_json) = serde_json::to_string(&ns) else {
             return Err(TestCaseError::fail("namespace serialize failed"));
         };
