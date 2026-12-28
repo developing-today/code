@@ -38,18 +38,23 @@ class WorkingSet:
     expires_at: int  # epoch seconds
 
     def __post_init__(self):
-        if self.byte_budget <= 0 or self.item_budget <= 0:
-            raise WorkingSetError("budgets must be positive")
+        self.validate_budgets()
         ids = [m.object_id for m in self.members]
         if len(ids) != len(set(ids)):
             raise WorkingSetError("duplicate member ids")
 
+    def validate_budgets(self):
+        for budget in (self.byte_budget, self.item_budget):
+            if type(budget) is not int or budget <= 0:
+                raise WorkingSetError("budgets must be positive integers")
+
 
 def plan_readiness(ws: WorkingSet, now: int) -> dict:
     """Classify members in declaration order. Budget is consumed by
-    authorized members in order; once either budget is exhausted the
-    rest are over-budget. Denied members consume no budget and leak
-    nothing but their already-known id."""
+    authorized members in order; items that do not fit consume nothing.
+    Denied members consume no budget and leak nothing but their
+    already-known id."""
+    ws.validate_budgets()
     expired = now >= ws.expires_at
     rows = []
     used_bytes = 0
@@ -58,6 +63,10 @@ def plan_readiness(ws: WorkingSet, now: int) -> dict:
         if not m.authorized:
             rows.append({"id": m.object_id, "state": "denied"})
             continue
+        if type(m.size_bytes) is not int or m.size_bytes < 0:
+            raise WorkingSetError(
+                "authorized member size must be a nonnegative integer"
+            )
         if used_items >= ws.item_budget or used_bytes + m.size_bytes > ws.byte_budget:
             rows.append(
                 {"id": m.object_id, "state": "over-budget", "size_bytes": m.size_bytes}

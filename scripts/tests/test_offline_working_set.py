@@ -38,6 +38,33 @@ class T(unittest.TestCase):
         states = {r["id"]: r["state"] for r in plan["rows"]}
         self.assertEqual(states["c"], "over-budget")
 
+    def test_budgets_must_be_positive_integers(self):
+        for field in ("byte_budget", "item_budget"):
+            for invalid in (0, -1, False, True, 0.5, None, "1"):
+                with self.subTest(field=field, invalid=invalid):
+                    with self.assertRaisesRegex(WorkingSetError, "positive integers"):
+                        ws(**{field: invalid})
+        changed = ws()
+        changed.byte_budget = True
+        with self.assertRaisesRegex(WorkingSetError, "positive integers"):
+            plan_readiness(changed, 1000)
+
+    def test_authorized_size_must_be_a_nonnegative_integer(self):
+        for invalid in (-1, False, True, 0.5, None, "1"):
+            with self.subTest(invalid=invalid):
+                w = WorkingSet([Member("opaque", invalid)], 1, 1, 2000)
+                with self.assertRaisesRegex(WorkingSetError, "nonnegative integer"):
+                    plan_readiness(w, 1000)
+
+    def test_denied_metadata_is_ignored_and_zero_bytes_is_valid(self):
+        w = WorkingSet(
+            [Member("denied", None, authorized=False), Member("empty", 0)], 1, 1, 2000
+        )
+        plan = plan_readiness(w, 1000)
+        self.assertEqual(plan["rows"][0], {"id": "denied", "state": "denied"})
+        self.assertEqual(plan["rows"][1]["state"], "missing")
+        self.assertEqual((plan["used_bytes"], plan["used_items"]), (0, 1))
+
     def test_expiry(self):
         plan = plan_readiness(ws(), 2000)
         self.assertTrue(plan["expired"])
