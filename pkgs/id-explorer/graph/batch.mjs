@@ -1,6 +1,7 @@
 // Host-only transport. A request retains a row even when another request
 // supplies the same bytes or when the object is already held. No public route.
 import { bundleManifest, checkBundleManifest } from "./bundle-manifest.mjs";
+import { takeBloomObservation } from "./cache-summary.mjs";
 import { descriptor, digest } from "./pack.mjs";
 import { CDC, storeChunkedObject } from "./chunks.mjs";
 import { graphId, natural, requireRead as check } from "./read-pull.mjs";
@@ -384,6 +385,11 @@ export async function loadBatch(options) {
   const { requests, budget } = setup(options, options.items);
   const { summary, policy, signal, replay } = options;
   check(summary === undefined || summary instanceof Uint8Array && summary.length <= MAX_HEADER, "summary");
+  const measure = replay === undefined && takeBloomObservation(summary);
+  let transferMeter;
+  if (measure) {
+    try { transferMeter = options.transferMeter; } catch { /* no observation */ }
+  }
   const metering = { requests: 0, dataBytes: 0, bandwidthBytes: 0, summaryBytes: 0,
     cacheHits: 0, cacheBytes: 0, deltaItems: 0 };
   const readers = [], payloads = new Map(), missing = new Map(), results = new Map();
@@ -492,6 +498,15 @@ export async function loadBatch(options) {
     }
     for (const reader of readers) await reader.finish();
     const items = requests.map(request => results.get(request.id));
+    if (measure && transferMeter) {
+      try {
+        const trials = new Map();
+        for (const row of rows) if (row.status === "ok" && results.get(row.id).status === "ok")
+          trials.set(row.hash, row.slot === null);
+        const observed = await measure(trials);
+        if (observed && !signal?.aborted) await transferMeter.observe(observed);
+      } catch { /* Collector failure cannot change delivery or its journal. */ }
+    }
     return { items, journal: items.map(item => evidence(item, policy)), metering };
   } finally {
     await Promise.all(readers.map(reader => reader.cancel()));
