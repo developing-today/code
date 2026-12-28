@@ -89,6 +89,22 @@ test("oracle: catalog visibility, session, addressed offers, live fees and signa
   assert.equal((await ledger.account(buyer.id)).available, "30");
 });
 
+test("oracle: seller replacement during acceptance blocks the old price, withdrawal never falls back", async t => {
+  const { listings, listing, buyer, seller, openOrder, shop, propose, owner, post } = await buyerWallet(t);
+  const selected = await listings.forBuyer(listing.id, buyer.id);
+  const { acceptance } = await openOrder();
+  assert.equal(selected.current(), true);
+  const replacement = await propose("other", "9");
+  assert.equal(selected.current(), false);
+  await assert.rejects(shop.orders.open(selected, acceptance));
+  assert.equal(shop.orders.byOffer(selected.id), null);
+  assert.equal((await post("review", listing.id)).offer.id, replacement.id);
+  await listings.revoke(await seller("market-revoke", {
+    actor: owner.id, target: replacement.id, nonce: "withdraw", at: Date.now() }));
+  await post("review", listing.id, 403);
+  assert.equal((await listings.resolveOffer(selected.id)).id, selected.id);
+});
+
 test("oracle: loss of wallet during the commit turn cannot debit or issue a grant", async t => {
   const { post, openOrder, payment, shop, state, actors, buyer, ledger } = await buyerWallet(t);
   const { order } = await post("accept", await openOrder());
