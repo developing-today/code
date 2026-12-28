@@ -3342,7 +3342,28 @@ function launchGuide(x) {
   return panel;
 }
 
+// Only a trusted, separately provisioned top-level Store can attach
+// private offline controls. No catalog response or URL can enable this.
+let offlineLibrary, closeOffline;
+export function attachOfflineStore(library) {
+  if (window !== top || !document.body.hasAttribute("data-private-offline") ||
+      offlineLibrary || !(library.signal instanceof AbortSignal) || library.signal.aborted)
+    throw Error("private-store-required");
+  offlineLibrary = library;
+  const detach = () => {
+    if (offlineLibrary !== library) return;
+    offlineLibrary = undefined;
+    closeOffline?.();
+    closeOffline = undefined;
+  };
+  library.signal.addEventListener("abort",detach,{ once:true });
+  if (app && data && visible) show();
+  return detach;
+}
+
 function show() {
+  closeOffline?.();
+  closeOffline = undefined;
   const x = selected(), root = $("#detail");
   for (const b of $("#cards").children) {
     const current = b.dataset.id === x?.id;
@@ -3677,11 +3698,19 @@ function show() {
   }
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) (builtIn ? info : body).append(curation(x));
+  const privateCopy = offlineLibrary && !community && !data.actor.guest &&
+    offlineLibrary.owner === data.actor.id && !x.hidden && x.sha256 ? el("div") : null;
+  if (privateCopy) actions.after(privateCopy);
   if (compact) root.append(body);
   else {
     const poster = artwork(x);
     root.append(poster,body);
     if (isGame(x)) showScreens(x,poster,meta,guide);
+  }
+  if (privateCopy) {
+    try {
+      closeOffline = offlineLibrary.listing(privateCopy,{ id:x.id, sha256:x.sha256, version:x.version });
+    } catch { privateCopy.remove(); }
   }
 }
 

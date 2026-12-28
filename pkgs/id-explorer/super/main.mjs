@@ -997,6 +997,19 @@ export function locateCabinetByGameId(gameId, hotelObjects = [], warehouseCatalo
   return null
 }
 
+// A private top-level host supplies this library in memory. Never load
+// an offline identity or capability from the room catalog or URL.
+let offlineLibrary
+export function attachOfflineSuper(library) {
+  if(window!==top||!document.body.hasAttribute('data-private-offline')||
+    offlineLibrary||!(library.signal instanceof AbortSignal)||library.signal.aborted)
+    throw Error('private-super-required')
+  offlineLibrary=library
+  const detach=()=>{if(offlineLibrary===library)offlineLibrary=undefined}
+  library.signal.addEventListener('abort',detach,{once:true})
+  return detach
+}
+
 const HAS_DOM = typeof document !== 'undefined' && typeof window !== 'undefined' && Boolean(document.getElementById?.('world'))
 if (HAS_DOM) {
   const destination=takeRoom(window)
@@ -1376,6 +1389,16 @@ if (HAS_DOM) {
     const root=panel((api.rooms.current()?.name||'Super')+' · '+player.name)
     if(api.admin?.isAdmin?.())button(root,'Admin menu',()=>openAdminMenu(api))
     markPrivate(button(root,'Rooms',()=>rooms(api)))
+    const library=offlineLibrary
+    if(library&&account(scope)&&library.owner===scope&&!library.signal.aborted){
+      markPrivate(button(root,'Offline apps',event=>{
+        if(!event.isTrusted||identityLocked||roomClosed||offlineLibrary!==library||
+          library.owner!==api.owner()||library.signal.aborted)return
+        const content=panel('Offline apps')
+        try{api.onClose(library.shelf(content))}
+        catch{add(content,'p','Offline apps unavailable. Check your account.')}
+      }))
+    }
     button(root,'Random cabinet',()=>{
       const pool=api.objects.filter(o=>o.kind==='cabinet'&&o.game).map(o=>o.game)
       if(!pool.length)return

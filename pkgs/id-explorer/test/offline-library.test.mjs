@@ -1,0 +1,200 @@
+// Chromium proof with actual Store and Super entry modules, a private
+// SQLite catalog, signed release and catalog-pinned owned Checklist build.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createHash,randomBytes } from "node:crypto";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+import { fixture } from "./offline-install-fixture.mjs";
+import { owner } from "./release-fixture.mjs";
+import { owned } from "./owned-checklist-fixture.mjs";
+
+const browserScript = async options => Buffer.from((await build({ platform:"browser",format:"esm",
+  write:false,bundle:true,external:["node:zlib","/try/*"],...options })).outputFiles[0].contents);
+const exportKey = async key=>[...new Uint8Array(await crypto.subtle.exportKey("raw",key))];
+
+test("pin a published app in Store, reopen offline from Super, inspect and remove only its copy",
+  { skip:!process.env.CHROME_BIN || !process.env.ID_OWNED_PLAYER,timeout:120000 },async t=>{
+    const { wasm:module } = await owned();
+    const f = await fixture(t,{ bytes:module.bytes,actions:[
+      { op:"input",text:"add a Milk",participant:1 },{ op:"touch",text:"check a",participant:1 },
+    ] });
+    const { host,boot,extra,record,binding,status,trust,app,wasm,db } = f;
+    const actor = { id:owner };
+    db.transactionSync(()=>host.catalog.write(actor,{ op:"publish",
+      listing:{ namespace:owner,name:"test",version:"1",title:"Checklist",description:"Published test release",
+        shards:1,kind:"app",category:"tool",platforms:["Web"],tags:[] },
+      filename:"checklist.wasm",sha256:record.variant.buildSha256,bytes:wasm.bytes.slice().buffer }));
+    const catalog = host.catalog.read(actor);
+    assert.ok(catalog.listings.some(row=>row.id===app && row.sha256===record.variant.buildSha256));
+    const decoder = await readFile("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
+    const data = {
+      owner, binding, home:host.home, record, app, secret:[...randomBytes(32)], signed:status.packet.record,
+      signature:[...status.packet.signature], manifest:{ ...boot.manifest,bytes:[...boot.manifest.bytes] },
+      plans:[boot.plan,extra.plan],issuer:await exportKey(trust.key),admission:await exportKey(host.authority),
+      decoderPin:createHash("sha256").update(decoder).digest("hex"),
+    };
+    const files = new Map([
+      ["/worker.mjs",await browserScript({ entryPoints:["player/isolation/worker.mjs"] })],
+      ["/private.mjs",await browserScript({ stdin:{ resolveDir:process.cwd(),contents:[
+        'export { browserObjects } from "./player/graph-read.mjs";',
+        'export { createBootCache } from "./graph/boot-cache.mjs";',
+        'export { resolveCachePolicy } from "./graph/cache-policy.mjs";',
+        'export { createOfflineLibrary } from "./player/isolation/offline-library.mjs";',
+        'export { createBrotliDecoder } from "./graph/brotli-decoder.mjs";',
+      ].join("\n") } })],
+    ]);
+    const browser = await chromium.launch({ executablePath:process.env.CHROME_BIN });
+    t.after(()=>browser.close());
+    const context = await browser.newContext({ viewport:{ width:390,height:844 },hasTouch:true,serviceWorkers:"block" });
+    context.setDefaultTimeout(12000);
+    const errors = [], downloads = [];
+    context.on("page",page=>page.on("pageerror",error=>errors.push(error.message)));
+    await context.routeWebSocket("**/*",socket=>socket.close());
+    const late = Promise.withResolvers(), unlock = Promise.withResolvers();
+    let first = true, disconnected = false;
+    t.after(()=>unlock.resolve());
+    const origin = "https://offline.test";
+    await context.route("**/*",async route=>{
+      const url = new URL(route.request().url());
+      if (url.origin!==origin) return route.abort();
+      const path = url.pathname;
+      if (path==="/try/store/api") return route.fulfill({ json:catalog,headers:{"cache-control":"private, no-store"} });
+      if (path==="/try/player/profile") return route.fulfill({ json:actor });
+      if (files.has(path)) return route.fulfill({ contentType:"text/javascript",body:files.get(path) });
+      if (path==="/decoder") return route.fulfill({ contentType:"application/wasm",body:decoder });
+      if (path==="/try/store/launchpad.wasm") return route.fulfill({ contentType:"application/wasm",
+        body:await readFile(join(process.env.ID_OWNED_PLAYER,"apps/launchpad-web.wasm")) });
+      if (path==="/pack") {
+        const key = [boot.id,extra.id][Number(url.searchParams.get("part"))];
+        downloads.push(key);
+        if (disconnected) return route.abort();
+        if (first && key===extra.id) {
+          first = false;
+          late.resolve();
+          await unlock.promise;
+          return route.abort().catch(()=>{});
+        }
+        const response = await f.pack(key).request(url.searchParams.getAll("id"));
+        return route.fulfill({ headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer()) });
+      }
+      if (path==="/try/store/" || path==="/try/super/") {
+        const html = await readFile(path.slice(5)+"index.html","utf8");
+        return route.fulfill({ contentType:"text/html",body:html.replace("<body>","<body data-private-offline>") });
+      }
+      if (/^\/try\/(store|super|player|community|platforms)\/[a-z0-9_./-]+\.(mjs|css|svg)$/.test(path)) {
+        const source = path==="/try/store/runtime.mjs" || path==="/try/player/midway.mjs" ?
+          "../id/examples/roc-web-wasm/web/"+path.split("/").at(-1) : path.slice(5);
+        const contentType = path.endsWith(".mjs")?"text/javascript":path.endsWith(".css")?"text/css":"image/svg+xml";
+        try { return await route.fulfill({ contentType,body:await readFile(source) }); }
+        catch { if (path.endsWith(".mjs")) errors.push("missing "+path); }
+      }
+      return route.fulfill({ status:404,body:"unavailable" });
+    });
+
+    async function attach(page,surface) {
+      await page.goto(origin+"/try/"+surface+"/"+(surface==="store"?"?id="+app:""));
+      await page.evaluate(async ({ data,surface })=>{
+        const { createBootCache,resolveCachePolicy,createOfflineLibrary,browserObjects,createBrotliDecoder } =
+          await import("/private.mjs");
+        const shell = await import(surface==="store"?"/try/store/store.mjs":"/try/super/main.mjs");
+        const { owner,record,binding,manifest,plans } = data;
+        const importKey = raw=>crypto.subtle.importKey("raw",new Uint8Array(raw),"Ed25519",false,["verify"]);
+        const key = await crypto.subtle.importKey("raw",new Uint8Array(data.secret),"AES-GCM",false,["encrypt","decrypt"]);
+        const decodeBrotli = await createBrotliDecoder(new Uint8Array(await (await fetch("/decoder")).arrayBuffer()),
+          data.decoderPin);
+        const authority = await importKey(data.admission), issuer = await importKey(data.issuer);
+        const active = new AbortController();
+        const state = window.testAccount = { active,account:owner,answer:"current" };
+        const account = ()=>state.account;
+        const policy = resolveCachePolicy({ user:{ label:"explicit",settings:{ pin:true,allowStale:true } } });
+        const cache = createBootCache({ owner,account,policy,key,objects:browserObjects(),deviceBytes:4<<20,
+          upstream:"catalog",signal:active.signal,allowPin:()=>true,status:()=>state.answer,
+          expectedVersion:()=>policy.version });
+        const host = {
+          authority,home:data.home,releaseSignal:active.signal,ceiling:()=>"public",status:()=>"active",
+          resolve:()=>binding,current:projection=>projection.binding===binding.id && state.account===owner,
+          catalog:{ published:()=>state.account===owner,watchPublication:()=>()=>{} },
+          budget:{ timeMs:15000,source:"offline-test" },createWorker:()=>new Worker("/worker.mjs",{ type:"module" }),
+          admission:()=>({ record:data.signed,signature:new Uint8Array(data.signature) }),
+          read:id=>id===manifest.id?{ file:manifest.file,bytes:new Uint8Array(manifest.bytes) }:null,
+        };
+        const library = createOfflineLibrary({
+          owner,account,cache,host,signal:active.signal,
+          forListing:item=>item.id===data.app ? record.id : null,
+          lookup:id=>id===record.id ? { ...record,title:"Checklist" } : null,
+          authorized:plan=>plan.id===record.id && account()===owner,
+          pack:id=>{
+            const part = [record.boot,...record.late].indexOf(id);
+            return { plan:plans[part],decodeBrotli,authorize:()=>"public",
+              trust:{ actor:"release",role:"publisher",key:issuer },
+              request(ids,signal) {
+                const url = new URL("/pack",location.href);
+                url.searchParams.set("part",part);
+                for (const id of ids) url.searchParams.append("id",id);
+                return fetch(url,{ signal,credentials:"omit",redirect:"error" });
+              } };
+          },
+        });
+        state.sync = library.syncState;
+        if (surface==="store") shell.attachOfflineStore(library);
+        else shell.attachOfflineSuper(library);
+      },{ data,surface });
+    }
+    const store = await context.newPage();
+    const superPage = await context.newPage();
+    t.after(async ()=>{
+      if (errors.length) t.diagnostic(JSON.stringify(errors.slice(0,6)));
+    });
+    const tap = (page,name)=>page.getByRole("button",{ name,exact:true }).tap();
+    await attach(store,"store");
+    const card = store.getByRole("region",{ name:"Offline copy" });
+    await card.getByRole("button",{ name:"Keep offline" }).waitFor();
+    assert.match(await card.innerText(),/bytes total.*0 of 2 packs pinned/);
+    await card.getByRole("button",{ name:"Keep offline" }).evaluate(node=>node.click());
+    assert.deepEqual(downloads,[]);
+    await tap(store,"Keep offline");
+    await late.promise;
+    await tap(store,"Pause download");
+    unlock.resolve();
+    await tap(store,"Resume download");
+    await card.getByText("Ready offline.",{ exact:true }).waitFor();
+    assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
+    await tap(store,"Inspect storage");
+    await card.getByText("Ready offline.",{ exact:true }).waitFor();
+    await store.close();
+
+    await attach(superPage,"super");
+    await superPage.locator("#menu").tap();
+    await tap(superPage,"Offline apps");
+    await tap(superPage,"Checklist · 1");
+    await superPage.getByText("Ready offline.",{ exact:true }).waitFor();
+    disconnected = true;
+    await context.setOffline(true);
+    await superPage.evaluate(()=>{ window.testAccount.answer="unavailable"; });
+    await tap(superPage,"Open offline");
+    await superPage.getByText(/Offline play.*last-known permission/).waitFor();
+    await tap(superPage,"Start app");
+    await superPage.getByText("Ready",{ exact:true }).waitFor();
+    await superPage.getByLabel("App command").fill("add a Milk");
+    await tap(superPage,"Send command");
+    await superPage.getByLabel("App view").getByText(/Milk/).waitFor();
+    await superPage.evaluate(()=>testAccount.sync({ state:"unresolved" }));
+    await superPage.getByText(/progress needs review/).waitFor();
+    await tap(superPage,"End session");
+    await tap(superPage,"All offline apps");
+    await tap(superPage,"Checklist · 1 · Last used");
+    await tap(superPage,"Remove offline copy");
+    await tap(superPage,"Cancel");
+    await superPage.getByText(/Ready offline with last-known permission/).waitFor();
+    await tap(superPage,"Remove offline copy");
+    await tap(superPage,"Remove this copy");
+    await superPage.getByText(/No offline copies yet/).waitFor();
+    await superPage.evaluate(()=>testAccount.active.abort());
+    assert.equal(await superPage.getByText(/No offline copies yet/).count(),0);
+    assert.deepEqual(downloads,[boot.id,extra.id,extra.id]);
+    assert.deepEqual(errors,[]);
+    t.diagnostic("Store pin and resume, Super offline open and command, exact bookmark, inspect and remove");
+  });
