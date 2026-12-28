@@ -68,12 +68,18 @@ proptest! {
         let with_slash = format!("{base}/");
         prop_assert!(RelaySinks::new([base.as_str(), with_slash.as_str()]).is_err());
 
-        prop_assert!(RelaySinks::new([format!("ftp://{}", host)]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}", scheme)]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}/path-without-host", scheme)]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}?q=1", base)]).is_err());
-        prop_assert!(RelaySinks::new([format!("{}#frag", base)]).is_err());
-        prop_assert!(RelaySinks::new([format!("{} extra", base)]).is_err());
+        let bad_ftp = format!("ftp://{host}");
+        let bad_scheme_only = format!("{scheme}");
+        let bad_no_host = format!("{scheme}/path-without-host");
+        let bad_query = format!("{base}?q=1");
+        let bad_frag = format!("{base}#frag");
+        let bad_space = format!("{base} extra");
+        prop_assert!(RelaySinks::new([bad_ftp]).is_err());
+        prop_assert!(RelaySinks::new([bad_scheme_only]).is_err());
+        prop_assert!(RelaySinks::new([bad_no_host]).is_err());
+        prop_assert!(RelaySinks::new([bad_query]).is_err());
+        prop_assert!(RelaySinks::new([bad_frag]).is_err());
+        prop_assert!(RelaySinks::new([bad_space]).is_err());
     }
 
     #[test]
