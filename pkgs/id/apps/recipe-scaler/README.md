@@ -55,5 +55,5 @@ With both Bill Split and Recipe Scaler web bundles built, run `node ../../exampl
 
 - **Server / multi-surface host (`program/main.roc` -> `App.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `App.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
-- **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface backed by the same `core/App.roc` state machine.
-- **Host subscriptions & capability requests**: `core/App.roc` defines `wants = |_model| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the [`roc-stdio`](../../examples/roc-stdio/README.md) interface backed by the same `core/App.roc` state machine.
+- **Host subscriptions & capability requests**: `core/App.roc:35-36` defines `wants = |_model| "{}"` (no host subscriptions or outbound requests) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol), matching `purity = "pure"` and `permissions = []` in `app.toml`.
