@@ -85,3 +85,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
 
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
 - **Runtime capability declaration (`wants`, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `core/App.roc:534-535` (`wants = |_model| "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}"`) subscribes to `"feed"` and emits no `"requests"` entries (the `"stream.post"` permission in `app.toml` is not currently requested by `wants`).
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `post Hello world` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

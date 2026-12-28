@@ -60,6 +60,7 @@ AtprotoIdentity : {
 }
 
 Model : {
+    local_only : Bool,
     posts : List(Post),
     polls : List(Poll),
     petnames : List(Petname),
@@ -116,8 +117,12 @@ App := {}.{
     stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
 }
 
+offline_seed : U64
+offline_seed = 18446744073709551615
+
 init : U64 -> Model
 init = |seed| {
+    local_only: seed == offline_seed,
     posts: [],
     polls: [],
     petnames: [],
@@ -128,7 +133,7 @@ init = |seed| {
     outcome: "init",
     stdio_reply: "READY twitter posts=0",
     # Normalised so snapshots round-trip the seed exactly in a bounded field.
-    seed: seed % 1000003,
+    seed: if seed == offline_seed { 0 } else { seed % 1000003 },
     challenge_attempt: 0,
     challenge_hints: 0,
     challenge_active: Bool.False,
@@ -154,7 +159,9 @@ update : Model, U64, Str -> Model
 update = |model, pid, ev|
     # Bare digits are valid JSON numbers, so route_event would swallow
     # them as JSON docs; challenge answers must reach the line handler.
-    if ev == "1" or ev == "2" or ev == "3" or ev == "4" {
+    if model.local_only and pid == 0 {
+        model
+    } else if ev == "1" or ev == "2" or ev == "3" or ev == "4" {
         apply_line_cmd({ ..model, events: model.events + 1, last_participant: pid, last_payload: ev }, ev)
     } else {
         Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
@@ -532,7 +539,12 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -555,10 +567,11 @@ encode_identity = |i| "{\"did\":${Line.json_quote(i.did)},\"handle\":${Line.json
 
 snapshot : Model -> Str
 snapshot = |model| {
+    mode_field = if model.local_only { ",\"local_only\":true" } else { "" }
     p_j = Str.join_with(List.map(model.posts, encode_post), ",")
     pet_j = Str.join_with(List.map(model.petnames, encode_petname), ",")
     id_j = Str.join_with(List.map(model.identities, encode_identity), ",")
-    base = "{\"v\":\"TW1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"posts\":[${p_j}],\"petnames\":[${pet_j}],\"identities\":[${id_j}]"
+    base = "{\"v\":\"TW1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"outcome\":${Line.json_quote(model.outcome)},\"posts\":[${p_j}],\"petnames\":[${pet_j}],\"identities\":[${id_j}]"
     hint_str = if model.challenge_hint_used { "true" } else { "false" }
     active_str = if model.challenge_active { "true" } else { "false" }
     over_str = if model.challenge_over { "true" } else { "false" }
@@ -673,6 +686,7 @@ restore = |text| match RocJson.decode(text) {
                 polls: [],
                 petnames: petnames,
                 identities: identities,
+                local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
                 events: RocJson.get_number_u64_or(doc, "events", 0),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -994,7 +1008,7 @@ reset_model = |model|
         # live layout. Exit first (progress is kept), then reset if wanted.
         { ..model, outcome: "reset-locked", stdio_reply: "ERR: reset_locked (challenge off first) ${hud_text(model)}" }
     } else {
-        m1 = { ..init(model.seed), challenge_attempt: model.challenge_attempt, outcome: "reset" }
+        m1 = { ..init(model.seed), local_only: model.local_only, challenge_attempt: model.challenge_attempt, outcome: "reset" }
         { ..m1, stdio_reply: "RESET twitter posts=0. ${challenge_help} ${button_row(m1)}" }
     }
 
@@ -1408,4 +1422,26 @@ expect {
         and champ_next.challenge_set == 1 and champ_next.challenge_banked == 1500
         and lv4.challenge_tries == 2 and lv4_hint.challenge_score == -100
         and lv4_wrong.challenge_tries == 1 and lv4_wrong.challenge_score == -175
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "post Hello world")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and update(loaded, 1, "reset").local_only
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.posts) == 1
 }

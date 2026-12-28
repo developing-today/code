@@ -10,6 +10,7 @@ import util.Workspace
 ViewMode : [Status, Lines(List(Str))]
 
 Model : {
+    local_only : Bool,
     joins : U64,
     denied : U64,
     cap : RocCap,
@@ -76,8 +77,12 @@ max_ascii_cols = 78
 button_row = "Buttons: [challenge] [play] [help] [status]"
 ws_help = "Lounge: challenge (optional seed) arcade, play (optional seed) also starts the challenge, answer or guess NUMBER, hint, next, restart, quit, plain play hosts a shift (greet, serve, music, quiet, hint), status, example, reset, preset save/load/del NAME, preset defaults, presets, history (optional clear), pin a/b (optional seq), pin clear, compare, undo, redo, export csv/md/json/graph. Buttons rows list exact commands you can type or tap."
 
+offline_seed : U64
+offline_seed = 18446744073709551615
+
 init : U64 -> Model
 init = |seed| {
+    local_only: seed == offline_seed,
     joins: 0,
     denied: 0,
     cap: RocCap.empty,
@@ -93,7 +98,7 @@ init = |seed| {
     game_best: 0,
     game_served: 0,
     game_patience: 0,
-    game_seed: seed % 100000,
+    game_seed: if seed == offline_seed { 0 } else { seed % 100000 },
     game_hint: Bool.False,
     game_debt: 0,
     game_assisted: Bool.False,
@@ -104,7 +109,7 @@ init = |seed| {
     chal_lives: 0,
     chal_streak: 0,
     chal_best: 0,
-    chal_seed: if seed == 0 { 42 } else { seed % 100000 },
+    chal_seed: if seed == 0 or seed == offline_seed { 42 } else { seed % 100000 },
     chal_hints: 0,
     chal_debt: 0,
     chal_assisted: Bool.False,
@@ -186,9 +191,12 @@ record_state = |m, label| {
 }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |model, pid, ev| {
     trimmed = Str.trim(ev)
-    if Str.starts_with(trimmed, "{") {
+    host_event = Str.starts_with(trimmed, "{")
+    if model.local_only and (pid == 0 or host_event) {
+        model
+    } else if host_event {
         handle_json_event(model, ev)
     } else if trimmed == "" {
         refuse(model, "Enter a command, like challenge, play, or help.")
@@ -808,7 +816,7 @@ reset_cmd = |model| {
     if model.chal_status == 1 or game_active(model) {
         refuse(model, "A game is running. Quit it before reset, so progress is not wiped by accident.")
     } else {
-        init(0)
+        { ..init(0), local_only: model.local_only }
     }
 }
 
@@ -1238,19 +1246,24 @@ records = |model| encode_or_crash(
 )
 
 wants : Model -> Str
-wants = |model| encode_or_crash(
-    RocJson.Object([
-        { key: "v", value: RocJson.Number("1") },
-        {
-            key: "subscribe",
-            value: RocJson.Array([
-                RocJson.String("players"),
-                RocJson.String("time.tick:5000"),
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        encode_or_crash(
+            RocJson.Object([
+                { key: "v", value: RocJson.Number("1") },
+                {
+                    key: "subscribe",
+                    value: RocJson.Array([
+                        RocJson.String("players"),
+                        RocJson.String("time.tick:5000"),
+                    ]),
+                },
+                { key: "requests", value: RocJson.Array(RocCap.requests(model.cap)) },
             ]),
-        },
-        { key: "requests", value: RocJson.Array(RocCap.requests(model.cap)) },
-    ]),
-)
+        )
+    }
 
 encode_entry_json : Workspace.Entry -> RocJson
 encode_entry_json = |e|
@@ -1268,8 +1281,8 @@ encode_slot_json = |slot| match slot {
 }
 
 snapshot : Model -> Str
-snapshot = |model| encode_or_crash(
-    RocJson.Object([
+snapshot = |model| {
+    fields = [
         { key: "schema", value: RocJson.String("id.lounge-snapshot/v1") },
         { key: "joins", value: RocJson.Number(model.joins.to_str()) },
         { key: "denied", value: RocJson.Number(model.denied.to_str()) },
@@ -1312,8 +1325,12 @@ snapshot = |model| encode_or_crash(
         { key: "last_game", value: RocJson.Number(model.last_game.to_str()) },
         { key: "slot_a", value: encode_slot_json(model.workspace.slot_a) },
         { key: "slot_b", value: encode_slot_json(model.workspace.slot_b) },
-    ]),
-)
+    ]
+    saved = if model.local_only {
+        List.append(fields, { key: "local_only", value: RocJson.Bool(Bool.True) })
+    } else { fields }
+    encode_or_crash(RocJson.Object(saved))
+}
 
 decode_entry_json : RocJson -> Try(Workspace.Entry, [Invalid])
 decode_entry_json = |val| match val {
@@ -1488,6 +1505,7 @@ restore = |text| match RocJson.decode(text) {
                 Err(_) => ws2
             }
             raw = {
+                local_only: bool_field(doc, "local_only"),
                 joins,
                 denied,
                 cap: RocCap.from_pending(counter, reqs),
@@ -2145,4 +2163,29 @@ expect {
     and first_pass.chal_debt == 0
     and update(first_pass, 1, "answer 6").chal_score == 275
     and Str.contains(snapshot(hinted), "\"chal_debt\"")
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "challenge")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and Str.contains(wants(live_start), "time.tick:5000")
+    and Str.contains(wants(live_start), "players")
+    and update(live_start, 0, join_event).joins == 1
+    and update(local_start, 1, join_event) == local_start
+    and update(local_start, 1, "reset").local_only
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and loaded.chal_status == 1 and loaded.chal_seed == 42
 }

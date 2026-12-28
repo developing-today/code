@@ -99,3 +99,7 @@ with both games idle.
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "impure"`, `permissions = ["players", "time.tick:5000", "chat.say", "time.now"]`.
   - `wants` (`core/App.roc:1240-1253`) emits `{"v":1,"subscribe":["players","time.tick:5000"],"requests":RocCap.requests(model.cap)}` (issuing `chat.say` on `players` join events and `time.now` on `time.tick` events), matching `app.toml` with zero runtime ABI drift.
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `challenge` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

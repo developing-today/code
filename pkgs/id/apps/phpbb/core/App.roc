@@ -91,6 +91,7 @@ ChallengeQuestion : {
 }
 
 Model : {
+    local_only : Bool,
     boards : List(Board),
     topics : List(Topic),
     posts : List(Post),
@@ -142,8 +143,12 @@ App := {}.{
     stdio_program = { init: stdio_init, update: stdio_update, view: stdio_view }
 }
 
+offline_seed : U64
+offline_seed = 18446744073709551615
+
 init : U64 -> Model
 init = |seed| {
+    local_only: seed == offline_seed,
     boards: [{ id: "general", name: "General", parent: "" }],
     topics: [],
     posts: [],
@@ -168,7 +173,7 @@ init = |seed| {
     challenge_hint_used: Bool.False,
     challenge_feedback: "",
     challenge_debt: 0,
-    challenge_seed: seed % 1000000,
+    challenge_seed: if seed == offline_seed { 0 } else { seed % 1000000 },
     challenge_wrongs: 0,
 }
 
@@ -178,7 +183,12 @@ stdio_init = |seed| init(seed)
 # --- WASM / World update ---------------------------------------------------
 
 update : Model, U64, Str -> Model
-update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+update = |model, pid, ev|
+    if model.local_only and pid == 0 {
+        model
+    } else {
+        Commands.route_event(model, pid, ev, { json: apply_json_cmd, line: apply_line_cmd })
+    }
 
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
@@ -1256,7 +1266,12 @@ layout = |model, _width, _height| view(model)
 # --- Records, Wants, Snapshot / Restore ------------------------------------
 
 wants : Model -> Str
-wants = |_model| "{\"v\":1,\"subscribe\":[\"boards\"],\"requests\":[]}"
+wants = |model|
+    if model.local_only {
+        "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    } else {
+        "{\"v\":1,\"subscribe\":[\"boards\"],\"requests\":[]}"
+    }
 
 records : Model -> Str
 records = |model| {
@@ -1296,6 +1311,7 @@ encode_app_result = |r| "{\"id\":${Line.json_quote(r.id)},\"app_id\":${Line.json
 
 snapshot : Model -> Str
 snapshot = |model| {
+    mode_field = if model.local_only { ",\"local_only\":true" } else { "" }
     b_j = Str.join_with(List.map(model.boards, encode_board), ",")
     t_j = Str.join_with(List.map(model.topics, encode_topic), ",")
     p_j = Str.join_with(List.map(model.posts, encode_post), ",")
@@ -1319,7 +1335,7 @@ snapshot = |model| {
     } else {
         ",\"challenge_phase\":${Line.json_quote(model.challenge_phase)},\"challenge_level\":${U64.to_str(model.challenge_level)},\"challenge_round\":${U64.to_str(model.challenge_round)},\"challenge_score\":${U64.to_str(model.challenge_score)},\"challenge_banked\":${U64.to_str(model.challenge_banked)},\"challenge_lives\":${U64.to_str(model.challenge_lives)},\"challenge_tries\":${U64.to_str(model.challenge_tries)},\"challenge_streak\":${U64.to_str(model.challenge_streak)},\"challenge_hints\":${U64.to_str(model.challenge_hints)},\"challenge_hint_used\":${bool_str(model.challenge_hint_used)},\"challenge_feedback\":${Line.json_quote(model.challenge_feedback)},\"challenge_debt\":${U64.to_str(model.challenge_debt)},\"challenge_seed\":${U64.to_str(model.challenge_seed)}${wrongs_j}"
     }
-    "{\"v\":\"BB1\",\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}]${poll_j}${c_j}}"
+    "{\"v\":\"BB1\"${mode_field},\"events\":${U64.to_str(model.events)},\"lp\":${U64.to_str(model.last_participant)},\"pl\":${Line.json_quote(model.last_payload)},\"theme\":${Line.json_quote(model.active_theme)},\"outcome\":${Line.json_quote(model.outcome)},\"boards\":[${b_j}],\"topics\":[${t_j}],\"posts\":[${p_j}],\"audit_log\":[${a_j}],\"app_results\":[${ar_j}]${poll_j}${c_j}}"
 }
 
 restore : Str -> Model
@@ -1397,6 +1413,7 @@ restore = |text| match RocJson.decode(text) {
                 active_theme: theme_safe,
                 audit_log: audits,
                 app_results: ars,
+                local_only: RocJson.get_bool_or(doc, "local_only", Bool.False),
                 events: cap_u64(RocJson.get_number_u64_or(doc, "events", 0), 1000000000),
                 last_participant: RocJson.get_number_u64_or(doc, "lp", 0),
                 last_payload: RocJson.get_string_or(doc, "pl", ""),
@@ -1827,4 +1844,25 @@ expect {
         and bad_mod.outcome == "bad_args" and List.len(bad_mod.audit_log) == 0
         and missing_mod.outcome == "not-found" and List.len(missing_mod.audit_log) == 0
         and Str.contains(board_reply.stdio_reply, "Buttons: [Challenge] [Help]")
+}
+
+# The reserved launch uses the normal seed-zero rules without live inputs.
+expect {
+    live_start = init(0)
+    local_start = init(18446744073709551615)
+    join_event = "{\"cap\":\"players\",\"event\":\"joined\",\"participant\":{\"id\":7,\"name\":\"Ann\"}}"
+    played = update(local_start, 1, "board announcements")
+    saved = snapshot(played)
+    loaded = restore(saved)
+    local_start == { ..live_start, local_only: Bool.True }
+    and wants(live_start) == "{\"v\":1,\"subscribe\":[\"boards\"],\"requests\":[]}"
+    and wants(restore(snapshot(live_start))) == wants(live_start)
+    and !(Str.contains(snapshot(live_start), "local_only"))
+    and wants(local_start) == "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
+    and update(local_start, 0, join_event) == local_start
+    and wants(played) == wants(local_start)
+    and wants(loaded) == wants(local_start)
+    and snapshot(loaded) == saved
+    and records(loaded) == records(played)
+    and List.len(loaded.boards) == 2
 }
