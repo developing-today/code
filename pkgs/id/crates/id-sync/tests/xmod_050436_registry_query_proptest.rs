@@ -249,7 +249,7 @@ proptest! {
             prop_assert_eq!(row.attribution[0].0, key_a);
             prop_assert_eq!(row.attribution[1].0, key_b);
             prop_assert_eq!(row.attribution[2].0, key_c);
-            prop_assert_eq!(row.attribution[2].1, Standing::Silent);
+            prop_assert_eq!(&row.attribution[2].1, &Standing::Silent);
             prop_assert!(!row.listed_by().is_empty());
 
             let fresh_now = row.freshness(NOW);
@@ -263,11 +263,11 @@ proptest! {
                 prop_assert!(matches!(
                     &row.attribution[0].1,
                     Standing::Delisted { reason, .. } if reason == &delist_reason
-                ));
+                ), "expected Delisted standing with matching reason");
                 prop_assert!(matches!(
                     row.attribution[1].1,
                     Standing::Listed { seq: 2, .. }
-                ));
+                ), "expected Listed standing with seq 2");
                 prop_assert_eq!(row.listed_by(), vec![key_b]);
             }
         }
