@@ -1,6 +1,7 @@
 // Private #32529 intake and #32530 operator decisions. Only the account
 // catalog supplies session, trust projections and signing authority.
 // Neither a report nor a notice can suspend a target or freeze control.
+import { validateTakedownRequest } from "./takedown-request.mjs";
 import { initializePeerNotices, issuePeerNotice, peerNotices, retainPeerNotice } from "./takedown-peers.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
@@ -30,42 +31,6 @@ const ladder = Object.freeze(["provenance", "first-publish", "statement", "owner
 
 function check(ok) {
   if (!ok) throw Error("takedown-intake-refused");
-}
-
-// snapshotControl already excludes non-data fields, bounds the signed
-// envelope, orders object keys, and freezes the complete command.
-function fields(data, expected) {
-  check(data && !Array.isArray(data) && typeof data === "object" && Object.keys(data).join() === expected);
-}
-
-function validate(event) {
-  check(event.operation === "request-takedown");
-  fields(event.data, Object.hasOwn(event.data, "copyright") ?
-    "copyright,evidence,reason,targets,type" : "evidence,reason,targets,type");
-  const { type, reason, targets, evidence } = event.data;
-  check(["T1", "T2", "T3", "T4"].includes(type) && typeof reason === "string" &&
-    reason.trim().length && reason.length <= 2048 && !/[\p{Bidi_Control}\u0000]/u.test(reason));
-  check(Array.isArray(targets) && targets.length >= 1 && targets.length <= 16);
-  const seen = new Set();
-  for (const target of targets) {
-    fields(target, "id,namespace,scope");
-    const { scope, id, namespace } = target;
-    check(["object", "binding", "name", "namespace-resolution"].includes(scope) && graph(id) &&
-      (graph(namespace) || (scope === "object" && type !== "T3" && namespace === null)) &&
-      (scope !== "namespace-resolution" || id === namespace));
-    const key = scope + ":" + id + (scope === "object" ? "" : ":" + namespace);
-    check(!seen.has(key));
-    seen.add(key);
-  }
-  // A signed reason is the statement itself. Supporting material consists
-  // of scoped immutable references, never direct URLs or inline attachments.
-  check(Array.isArray(evidence) && evidence.length <= 32);
-  const refs = new Set();
-  for (const item of evidence) {
-    fields(item, "id,kind");
-    check(["provenance", "first-publish", "support"].includes(item.kind) && graph(item.id) && !refs.has(item.id));
-    refs.add(item.id);
-  }
 }
 
 export class TakedownIntake {
@@ -195,7 +160,7 @@ export class TakedownIntake {
     if (moderate) validateModeration(event);
     else if (workflow) validateReview(event);
     else if (decision) validateDecision(event);
-    else validate(event);
+    else validateTakedownRequest(event);
     const captured = mode === "file" ? validateCopyright(event, contact) : null;
     const session = await this.#authenticated(request);
     const { sql, atomic } = this.#authority;
@@ -425,7 +390,7 @@ export class TakedownIntake {
         check(filing === subject && row.item === item && row.state === effect && row.rationale === rationale &&
           review.decision === true && review.caseId === state.caseId);
       } else {
-        validate(signed.event);
+        validateTakedownRequest(signed.event);
         check(review.matter === state.matter);
       }
       check(row.actor === signed.event.actor && row.nonce === signed.event.nonce &&

@@ -164,7 +164,10 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await field(dedicated, "address").fill(address);
     await button(dedicated, "Review report").tap();
     const modal = dedicated.getByRole("dialog");
-    assert.ok((await modal.innerText()).includes(proof(5)));
+    const inspected = await modal.innerText();
+    for (const value of [proof(5), proof(2), proof(70), "Ownership", "Misattribution of my work"])
+      assert.ok(inspected.includes(value));
+    assert.equal(inspected.includes(example), false);
     assert.equal((await modal.innerText()).includes(address), false);
     await assertFits(dedicated);
     await button(modal, "Sign and file").evaluate(el => el.click());
@@ -774,7 +777,50 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     const filer = await login(await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]));
     const file = async (...ids) => send(filer, "file", await submit(filer,
       note(filer, "T4", ids.map(n => ({ ...object, id: proof(n) })))));
-    assert.ok((await file(77, 161)).id);
+    const report = await surface(filer, "id", "/takedown", true);
+    const before = signatures.length;
+    await field(report, "type").selectOption("T4");
+    await field(report, "reason").fill("Two items <img src=x>");
+    await field(report, "target").fill(proof(77));
+    await field(report, "evidence").fill(proof(2));
+    const add = kind => button(report, "Add " + kind).tap();
+    await add("target");
+    await field(report, "target").last().fill(proof(77));
+    await button(report, "Review report").tap();
+    await status(report, "distinct targets");
+    assert.equal(await report.getByRole("dialog").count(), 0);
+    await add("target");
+    await field(report, "target").last().fill(proof(161));
+    await button(report, "Remove target 2").tap();
+    await add("evidence");
+    await field(report, "kind").last().selectOption("provenance");
+    await field(report, "evidence").last().fill(proof(2));
+    await button(report, "Review report").tap();
+    await status(report, "distinct targets");
+    assert.equal(await report.getByRole("dialog").count(), 0);
+    await field(report, "evidence").last().fill(proof(1));
+    await add("evidence");
+    await button(report, "Remove record 3").tap();
+    await button(report, "Review report").tap();
+    const modal = report.getByRole("dialog");
+    assert.equal(await modal.evaluate(el => el.scrollTop), 0);
+    const exact = await modal.innerText();
+    for (const value of ["Abuse I witnessed", "Two items <img src=x>", proof(77), proof(161), proof(1), proof(2)])
+      assert.ok(exact.includes(value));
+    assert.equal(await modal.locator("img").count(), 0);
+    await assertFits(report);
+    await button(modal, "Cancel").tap();
+    await status(report, "Nothing was signed");
+    assert.equal(signatures.length, before);
+    await button(report, "Review report").tap();
+    await button(modal, "Sign and file").tap();
+    await status(report, "submitted");
+    assert.deepEqual(signatures.slice(before), ["request-takedown"]);
+    for (const name of ["target", "evidence"]) {
+      assert.equal(await field(report, name).count(), 1);
+      assert.equal(await field(report, name).inputValue(), "");
+    }
+    await report.close();
     const pm = await surface(operator, "pm", "/account");
     const id = await surface(operator, "id", "/account", true);
     const preview = page => page.getByRole("region", { name: "Public log preview" });
@@ -793,6 +839,10 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       assert.equal(await decision.locator('option[value="finding"]').count(), 0);
     }
     await open(pm);
+    await pm.getByText("Evidence references", { exact: true }).click();
+    for (const label of ["first-publish · " + proof(2), "provenance · " + proof(1)])
+      await pm.getByText(label, { exact: true }).waitFor();
+    assert.equal(await pm.locator("img").count(), 0);
     await pm.getByRole("combobox", { name: "Target", exact: true }).selectOption("1");
     await find(pm, "bad-faith");
     assert.deepEqual((await send(operator, "inspect", { target: proof(161) })).takedowns, []);
