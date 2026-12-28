@@ -3443,7 +3443,28 @@ function modeGuide(x) {
   return panel;
 }
 
-function launchGuide(x) {
+// Only a separately provisioned top-level host imports the private player.
+// Nothing in the URL, listing or API response supplies a connection.
+const privateChecklistHost = document.body.hasAttribute("data-private-checklist") &&
+  window === top && !community && !hasOverride(new URL(location.href).searchParams);
+let checklistStage, selectedChecklist;
+export function attachPrivateChecklist(stage) {
+  if (!privateChecklistHost || checklistStage || !(stage.signal instanceof AbortSignal) ||
+      stage.signal.aborted) throw Error("private-store-required");
+  checklistStage = stage;
+  const detach = () => {
+    if (checklistStage !== stage) return;
+    stage.signal.removeEventListener("abort",detach);
+    checklistStage = undefined;
+    selectedChecklist?.abort();
+    if (app && data && visible) show();
+  };
+  stage.signal.addEventListener("abort",detach,{ once:true });
+  if (app && data && visible) show();
+  return detach;
+}
+
+function launchGuide(x, privatePreview) {
   const panel = el("section",null,"launch-guide");
   panel.setAttribute("aria-label","How to run");
   const builtIn = x.namespace==="id";
@@ -3455,6 +3476,11 @@ function launchGuide(x) {
   const cartridgeMachine = isOfficialCartridgeMachineListing(x);
   const fixturePreview = isOfficialFixtureSubsetListing(x);
   const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
+  if (privatePreview) {
+    panel.append(el("strong","Private Checklist preview","edition"),
+      el("p","Open the signed build here while connected. The downloaded file runs separately."));
+    return panel;
+  }
   const edition = !builtIn ? (launchUrl ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
@@ -3532,6 +3558,8 @@ function show() {
     b.setAttribute("aria-current",String(current));
     b.tabIndex = current ? 0 : -1;
   }
+  selectedChecklist?.abort();
+  selectedChecklist = undefined;
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -3709,6 +3737,14 @@ function show() {
     }
   }
   body.append(actions);
+  const privatePreview = checklistStage && !builtIn && !data.actor.guest && !x.hidden &&
+    checklistStage.reader === data.actor.id && checklistStage.matches(x);
+  if (privatePreview) {
+    selectedChecklist = new AbortController();
+    const preview = el("div");
+    body.append(preview);
+    checklistStage.listing(preview,selectedChecklist.signal);
+  }
   const usageStrip = el("section", null, "usage-stats");
   usageStrip.setAttribute("aria-label", "Usage statistics");
   usageStrip.append(facts(statRows(x), "stats"), el("small", STATS_FOOTNOTE, "stats-note"));
@@ -3802,7 +3838,7 @@ function show() {
     };
     body.insertBefore(form,actions);
   }
-  if (!x.hidden && !named) body.append(launchGuide(x));
+  if (!x.hidden && !named) body.append(launchGuide(x,privatePreview));
   body.append(social);
   info.append(names);
   info.append(el("h2","Compatibility"));
