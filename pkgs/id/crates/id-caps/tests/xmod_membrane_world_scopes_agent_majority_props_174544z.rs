@@ -139,7 +139,7 @@ proptest! {
         prop_assert_eq!(membrane.depth(unknown), None);
 
         let chk = membrane.check(unknown);
-        prop_assert_eq!(chk, Err(MembraneError::UnknownHandle(unknown)));
+        prop_assert_eq!(chk.clone(), Err(MembraneError::UnknownHandle(unknown)));
         if let Err(err) = chk {
             prop_assert_eq!(err.handle_id(), unknown);
             prop_assert_eq!(err.code(), "unknown_handle");
@@ -263,7 +263,7 @@ proptest! {
         };
 
         let non_owner = store.set(&registry, "intruder", target.clone(), now);
-        prop_assert_eq!(non_owner, Err(VisitorError::NotOwner));
+        prop_assert_eq!(non_owner.clone(), Err(VisitorError::NotOwner));
         if let Err(err) = non_owner {
             prop_assert_eq!(err.code(), "not_owner");
         }
@@ -275,7 +275,7 @@ proptest! {
         prop_assert_eq!(owner_res, Ok(1));
         prop_assert_eq!(store.version(), 1);
         prop_assert_eq!(store.profile(), &target);
-        prop_assert_eq!(store.to_json()["version"], serde_json::json!(1));
+        prop_assert_eq!(&store.to_json()["version"], &serde_json::json!(1));
         prop_assert_eq!(store.events().len(), 2);
     }
 
