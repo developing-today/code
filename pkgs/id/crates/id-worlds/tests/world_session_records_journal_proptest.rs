@@ -2,7 +2,9 @@
 //! `world_store::journal_io` (`FileJournal`) durability/ack-mode invariants
 //! (`id-worlds` audit wave 50, Refs #20785).
 
-use id_worlds::world::{JournalAckMode, JournalEntry, WorldJournal};
+use id_worlds::world::{
+    JOURNAL_VERSION, JournalAckMode, JournalEntry, WorldJournal, journal_version_required_by,
+};
 use id_worlds::world_session::MAX_RECORDS_PAGE_BYTES;
 use id_worlds::world_store::{
     FileJournal, JOURNAL_ACK_BATCH_SIZE, MAX_JOURNAL_BYTES, world_bound_to_partition,
@@ -45,6 +47,38 @@ fn arb_membership_entry() -> impl Strategy<Value = JournalEntry> {
         })
 }
 
+
+// Current production contract (world_store::journal_io::open_impl): opening a
+// fresh journal appends a `Created` header entry and returns it as the initial
+// entries; the header counts as one unsynced append in the relaxed ack modes.
+// Appending an entry whose kind requires a newer journal version bumps the
+// header on first write, so a reopened journal's header carries the max
+// version required by its entries.
+fn fresh_header(world_id: &str) -> JournalEntry {
+    JournalEntry::Created {
+        world_id: world_id.to_owned(),
+        version: JOURNAL_VERSION,
+    }
+}
+
+fn replayed_header(world_id: &str, entries: &[JournalEntry]) -> JournalEntry {
+    let version = entries
+        .iter()
+        .map(journal_version_required_by)
+        .max()
+        .unwrap_or(JOURNAL_VERSION);
+    JournalEntry::Created {
+        world_id: world_id.to_owned(),
+        version,
+    }
+}
+
+fn expected_replay(world_id: &str, entries: &[JournalEntry]) -> Vec<JournalEntry> {
+    let mut expected = vec![replayed_header(world_id, entries)];
+    expected.extend_from_slice(entries);
+    expected
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -65,9 +99,15 @@ proptest! {
             let (mut journal, initial) =
                 FileJournal::open_with_ack_mode(&path, &world_id, mode)
                     .expect("open fresh FileJournal");
-            prop_assert!(initial.is_empty());
+            prop_assert_eq!(initial, vec![fresh_header(&world_id)]);
             prop_assert_eq!(journal.ack_mode(), mode);
-            prop_assert_eq!(journal.unsynced_appends(), 0);
+            prop_assert_eq!(
+                journal.unsynced_appends(),
+                match mode {
+                    JournalAckMode::Sync => 0,
+                    JournalAckMode::Batched | JournalAckMode::Async => 1,
+                }
+            );
 
             for entry in &entries {
                 journal.append(entry).expect("append journal entry");
@@ -76,7 +116,9 @@ proptest! {
             let expected_count = u64::try_from(entries.len()).expect("len fits in u64");
             match mode {
                 JournalAckMode::Sync => prop_assert_eq!(journal.unsynced_appends(), 0),
-                JournalAckMode::Async => prop_assert_eq!(journal.unsynced_appends(), expected_count),
+                JournalAckMode::Async => {
+                    prop_assert_eq!(journal.unsynced_appends(), 1 + expected_count)
+                }
                 JournalAckMode::Batched => {
                     prop_assert!(journal.unsynced_appends() < JOURNAL_ACK_BATCH_SIZE);
                 }
@@ -88,7 +130,7 @@ proptest! {
 
         let (_reopened, replayed) =
             FileJournal::open(&path, &world_id).expect("reopen FileJournal");
-        prop_assert_eq!(replayed, entries);
+        prop_assert_eq!(replayed, expected_replay(&world_id, &entries));
     }
 
     #[test]
@@ -104,13 +146,13 @@ proptest! {
         {
             let (mut journal, initial) =
                 FileJournal::open(&path, &world_id).expect("open batch FileJournal");
-            prop_assert!(initial.is_empty());
+            prop_assert_eq!(initial, vec![fresh_header(&world_id)]);
             journal.append_batch(&entries).expect("append_batch");
             prop_assert_eq!(journal.unsynced_appends(), 0);
         }
 
         let (_reopened, replayed) =
             FileJournal::open(&path, &world_id).expect("reopen batch FileJournal");
-        prop_assert_eq!(replayed, entries);
+        prop_assert_eq!(replayed, expected_replay(&world_id, &entries));
     }
 }
