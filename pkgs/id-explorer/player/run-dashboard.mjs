@@ -1,5 +1,6 @@
 // Host-only view over createRunMeter.report handles. Never pass a guest,
 // a receipt stream or a cross-principal index to this surface.
+import { runOutcomeLabels as reasons } from "./run-metering.mjs";
 import { stageLabel, viewLabel } from "./run-trace.mjs";
 import { checkedReleaseSizes } from "./release-sizes.mjs";
 
@@ -20,19 +21,6 @@ const resources = {
   fuel: "Fuel", memoryBytes: "Memory bytes", moduleBytes: "Module bytes", inputBytes: "Input bytes",
   outputBytes: "Output bytes", bandwidthBytes: "Bandwidth bytes", effects: "Effects", pulls: "Graph pulls",
   retries: "Retries", verifiedChunks: "Verified chunks", dataBytes: "Data bytes", metadataBytes: "Metadata bytes",
-};
-const reasons = {
-  complete: "Completed", budget: "Invalid budget", admission: "Admission", provenance: "Provenance",
-  review: "Review", library: "Library", privileges: "Privileges", capability: "Capability",
-  revoked: "Revoked", disconnected: "Disconnected", input: "Input", replay: "Replay", time: "Time limit",
-  cancelled: "Cancelled", worker: "Worker failure", size: "Module size", profile: "Profile",
-  invalid_wasm: "Invalid Wasm", imports: "Imports", abi: "ABI", start: "Start function",
-  instrumentation: "Instrumentation", artifact: "Artifact mismatch", memory: "Memory limit",
-  fuel: "Fuel limit", inputBytes: "Input byte limit", outputBytes: "Output byte limit",
-  bandwidthBytes: "Bandwidth limit", outputBounds: "Output bounds", effects: "Effect limit", wants: "Wants",
-  unavailable: "Unavailable", bad_range: "Invalid range", result_too_large: "Result size",
-  bad_content: "Invalid content", guest: "Guest failure", maxOpen: "Open read limit",
-  inFlightBytes: "In-flight byte limit",
 };
 const hash = text => typeof text === "string" && /^[0-9a-f]{64}$/.test(text);
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);

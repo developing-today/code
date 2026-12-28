@@ -8,14 +8,24 @@ const transferCounters = ["requests", "transferredBytes", "dependencyReads", "de
 const durations = ["fetch", "verification", "init"];
 const workerTimings = ["verificationMs", "instantiateMs", "initMs", "firstViewMs", "actionsMs"];
 const demoPasses = ["run", "reload", "replay"];
-const outcomes = new Set([
-  "complete", "budget", "admission", "provenance", "review", "library", "privileges",
-  "capability", "revoked", "disconnected", "input", "replay", "time", "cancelled", "worker", "size",
-  "profile", "invalid_wasm", "imports", "abi", "start", "instrumentation", "artifact",
-  "memory", "fuel", "inputBytes", "outputBytes", "bandwidthBytes", "outputBounds",
-  "effects", "wants", "unavailable", "bad_range", "result_too_large", "bad_content", "guest",
-  "maxOpen", "inFlightBytes",
-]);
+// The collector and the private dashboard share this closed vocabulary.
+// Never promote an arbitrary worker, transport or permission error to a label.
+export const runOutcomeLabels = Object.freeze({
+  complete: "Completed", budget: "Invalid budget", admission: "Admission", provenance: "Provenance",
+  review: "Review", library: "Library", privileges: "Privileges", capability: "Capability",
+  revoked: "Revoked", disconnected: "Disconnected", input: "Input", replay: "Replay", time: "Time limit",
+  cancelled: "Cancelled", worker: "Worker failure", size: "Module size", profile: "Profile",
+  invalid_wasm: "Invalid Wasm", imports: "Imports", abi: "ABI", start: "Start function",
+  instrumentation: "Instrumentation", artifact: "Artifact mismatch", memory: "Memory limit",
+  fuel: "Fuel limit", inputBytes: "Input byte limit", outputBytes: "Output byte limit",
+  bandwidthBytes: "Bandwidth limit", outputBounds: "Output bounds", effects: "Effect limit", wants: "Wants",
+  unavailable: "Unavailable", bad_range: "Invalid range", result_too_large: "Result size",
+  bad_content: "Invalid content", guest: "Guest failure", maxOpen: "Open read limit",
+  inFlightBytes: "In-flight byte limit", maxObjectBytes: "Object size limit",
+  not_found: "Object missing", cursor: "Invalid page cursor", bad_page: "Invalid page",
+  "duplicate-scope": "Duplicate permission scope",
+});
+const outcomes = new Set(Object.keys(runOutcomeLabels));
 const incomplete = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
 const hash = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const tag = value => typeof value === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(value);
