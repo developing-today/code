@@ -192,7 +192,11 @@ proptest! {
         let line = with_part.ok_or_else(|| TestCaseError::fail("active state must render"))?;
         prop_assert!(!line.chars().any(char::is_control));
         prop_assert!(line.starts_with("anchored: id://"));
-        prop_assert!(!line.contains(&part_body));
+        // No separate `!line.contains(&part_body)` check: the equality
+        // assertion above is the exact oracle for "part_label ignored",
+        // and a bare substring check is unsound — a generated part_body
+        // can coincide with the static header text (e.g. "n" in
+        // "anchored") or with the target/relation/fragment text.
     }
 
     /// Empty `surface` and `part_label` strings render well-formed headers, and
