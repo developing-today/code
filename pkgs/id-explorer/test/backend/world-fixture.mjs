@@ -25,25 +25,28 @@ export const grant = () => ({
 });
 export const caller = () => ({ actor: { kind: "backend", id: tag(54), artifact: tag(93) }, link: grant() });
 
-export async function worlds(t, manifests = [version(1)]) {
-  const { send, restart } = await fixture(t, worldPolicy(),
+export async function worlds(t, manifests = [version(1)], config = worldPolicy()) {
+  const { send, restart } = await fixture(t, config,
     `import { hostedWorld } from "./src/backend/world.mjs";
      import { counterService } from "./src/backend/counter.mjs";`,
     `if (action === "world") {
        const [instance, actor, method, params, rows, link] = args;
-       let active = true;
+       let active = true, relocated = false;
+       const region = id => policy.slots.find(slot => slot.instance === id)?.region;
        const service = counterService();
        const world = hostedWorld({ storage, pool, instance, now: () => at,
          authority: {
            caller: () => actor,
            link: () => link,
-           allowed: grant => active && deny !== grant.action,
+           region: id => relocated && id === link?.source.instance ? "moved" : region(id),
+           allowed: grant => active && deny !== grant.action && grant.region === region(grant.instance),
            admitted: (backend, version) => rows.find(row => row.version === version),
            interval: () => deny !== "interval",
          },
          executor: { ...service, run: (m, input) => {
            if (fault === "revoked") active = false;
            if (fault === "withdraw-link") link.expires = at;
+           if (fault === "move-source") relocated = true;
            if (fault === "crash") throw Error("guest-refused");
            const result = service.run(m, input);
            if (fault === "overspend") result.receipt.fuel = 1000;
