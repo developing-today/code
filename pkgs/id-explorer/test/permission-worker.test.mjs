@@ -1,3 +1,4 @@
+import { keptGrants } from "../player/isolation/kept-grants.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -93,12 +94,12 @@ function denials() {
   };
 }
 
-async function connected(t, denialStore, { user = "fixture", keys = wallet, answer = "once", append, standing } = {}) {
+async function connected(t, denialStore, { user = "fixture", keys = wallet, answer = "once", append, standing, now } = {}) {
   const session = new AbortController();
   t.after(() => session.abort());
   const launches = [], prompts = [], receipts = [], reports = [];
   const host = await conditionWallet({
-    user, keys, signal: session.signal, denialStore, standing, store: { read: () => undefined },
+    user, keys, signal: session.signal, denialStore, standing, now, store: { read: () => undefined },
     prompt(model) { launches.push(model); return { selected: model.added }; },
     append(proof) { receipts.push(JSON.parse(proof.record)); return append ? append(proof) : true; },
     report: code => reports.push(code),
@@ -108,7 +109,11 @@ async function connected(t, denialStore, { user = "fixture", keys = wallet, answ
     const { app, publisher, buildSha256 } = JSON.parse(h.input.record);
     const extra = escalation ? {
       ...h.extra,
-      prompt(model) { prompts.push(model); return [{ action: answer }]; },
+      prompt(model) {
+        prompts.push(model);
+        if (typeof answer === "function") return answer(model);
+        return [typeof answer === "string" ? { action: answer } : answer];
+      },
     } : undefined;
     const release = host.connect(catalog, { app, publisher, buildSha256 }, {
       ...h.host, escalation: extra, releaseSignal: new AbortController().signal,
@@ -444,3 +449,251 @@ test("a disappeared ask cannot receive a staged result and group presentation re
   assert.equal(shown, 2);
   assert.deepEqual(stopped.trace.entries, []);
 });
+
+test("a signed later scope needs live inventory and warns before exceeding a declared limit", async () => {
+  const expires = Date.now() + 60_000;
+  const scope = { ...read, namespace: "team-*", path: "images/*", expires, maxUses: 2 };
+  for (const mode of ["inside", "wrong-home", "off-path", "deep", "absent", "late", "over", "withdrawn"]) {
+    const before = request(read, { maxUses: mode === "over" ? 3 : 2, expires: mode === "late" ? expires + 1 : expires });
+    const warned = mode === "over" || mode === "late";
+    const allow = mode === "inside" || mode === "withdrawn" || warned;
+    const h = await fixture({ before, after: allow ? graph() : {}, priv: { canAskFor: [scope] } });
+    let path = mode === "off-path" ? "art/1" : mode === "deep" ? "images/1/2" : "images/1";
+    h.host.publicGraph = { policy: "public", scopeFor: ({ ref }) => mode === "absent" || ref !== read.ref ?
+      undefined : { namespace: mode === "wrong-home" ? "other" : "team-a", path },
+    resolve() {
+      if (mode === "withdrawn") path = "private/1";
+      return { visibility: "public" };
+    } };
+    if (mode === "withdrawn") await refusal(h.run([effects, effects]));
+    else if (allow) {
+      const ok = await h.run([effects, effects]);
+      assert.equal(ok.ok, true, ok.reason);
+      assert.deepEqual(ok.events[0].bytes, blob);
+      assert.equal(Boolean(h.trace.prompts[0].requests[0].warning), warned);
+      const envelope = JSON.parse(new TextDecoder().decode(h.trace.entries[0].bytes));
+      assert.equal(JSON.parse(envelope.record).outOfCeiling, warned);
+    } else {
+      const outcome = await h.run([effects, records]);
+      assert.deepEqual(outcome.results, [await expected(h.input.bytes, result({ status: "deny" }))]);
+      assert.deepEqual(h.trace.prompts, []);
+      assert.deepEqual(h.trace.entries, []);
+    }
+  }
+});
+
+test("a signed launch scope charges reads before delivery, including replay and a changed live binding", async () => {
+  const scope = { ...read, namespace: "studio", path: "art/**", maxUses: 1 };
+  const h = await fixture({ before: graph(), after: graph(), priv: { askedFor: [scope], canAskFor: [] } });
+  const policy = createLaunchPolicy({ user: "fixture", keys: wallet,
+    prompt: model => ({ selected: model.added }), append: () => true });
+  const inventory = { namespace: "studio", path: "art/graphic" };
+  h.host.publicGraph = { policy: "public", scopeFor: () => inventory, resolve: () => ({ visibility: "public" }) };
+  const open = (actions, replay) => policy.open({ ...h.input, actions, replay }, h.host);
+  const first = await open([effects]);
+  assert.equal(first.ok, true, first.reason);
+  assert.deepEqual(first.events[0].bytes, blob);
+  await refusal(open([effects, effects]));
+  await refusal(open([effects, effects], [...first.events, ...first.events]));
+  h.host.publicGraph.resolve = () => {
+    inventory.path = "other/graphic";
+    return { visibility: "public" };
+  };
+  await refusal(open([effects]));
+});
+
+test("no-additional blocks a larger request for the same initial key before grouping or prompting", async () => {
+  const before = request(tick, { maxUses: 2 });
+  const h = await fixture({ before, priv: { askedFor: [{ ...tick, maxUses: 1 }],
+    canAskFor: [], noAdditional: true } });
+  let consulted = false;
+  h.extra.classify = () => { consulted = true; return "share"; };
+  const outcome = await h.run([effects, records]);
+  assert.equal(consulted, false);
+  assert.deepEqual(h.trace.prompts, []);
+  assert.deepEqual(h.trace.entries, []);
+  assert.deepEqual(outcome.results, [await expected(h.input.bytes, result({ status: "deny" }))]);
+});
+
+function keptFixture(t) {
+  const storage = catalogDb(), store = denials(), invalid = new Set();
+  t.after(storage.close);
+  const standing = { storage, provider: "home", active: (_, __, id) => !invalid.has(id) };
+  const start = (answer = "deny", overrides) => connected(t, store, { standing, answer, ...overrides });
+  const view = keptGrants({ ...standing, user: "fixture", keys: wallet, signal: new AbortController().signal,
+    blocked: async () => false });
+  const current = async () => (await view.saved()).grants;
+  return { storage, store, standing, start, view, current, invalid };
+}
+
+test("explicit kept decision survives a new wallet with its original narrowed cap, without issuing another grant", async t => {
+  const { start, current } = keptFixture(t);
+  const h = await fixture({ after: time });
+  const first = await start({ action: "standing", maxUses: 2 });
+  assert.ok((await first.connect(h)([effects, inputTick])).ok);
+  assert.equal(first.prompts[0].allowStanding, true);
+  const [saved] = await current();
+  assert.equal(saved.uses, 1);
+  assert.equal(saved.maxUses, 2);
+  assert.equal(saved.id, h.trace.entries[0].id);
+  first.session.abort();
+  const second = await start();
+  const outcome = await second.connect(h)([effects, inputTick, records]);
+  const capability = { id: saved.id, scope: tick, expires: saved.expires, maxUses: 1,
+    lifetime: "standing", session: null };
+  assert.deepEqual(outcome.results, [await expected(h.input.bytes, result({ status: "grant", capability }),
+    { cap: "time.tick", interval: 50, now: 100 })]);
+  assert.deepEqual(second.prompts, []);
+  assert.deepEqual(second.launches, []);
+  assert.equal(h.trace.entries.length, 1);
+  assert.deepEqual(await current(), []);
+  const last = await start();
+  await refusal(last.connect(h)([effects, inputTick]));
+  assert.equal(last.prompts.length, 1);
+});
+
+test("a single remaining use cannot be spent in two concurrent runs", async t => {
+  const { start, current } = keptFixture(t);
+  const h = await fixture({ after: time });
+  assert.ok((await (await start({ action: "standing", maxUses: 1 })).connect(h)([effects])).ok);
+  const a = await start(), b = await start();
+  const results = await Promise.all([a, b].map(wallet => wallet.connect(h)([effects, inputTick])));
+  assert.equal(results.filter(row => row.ok).length, 1);
+  assert.equal(results.find(row => !row.ok).reason, "capability");
+  assert.deepEqual(await current(), []);
+});
+
+test("withdrawal takes effect in an active read and cannot retire a replacement", async t => {
+  const { start, view, current } = keptFixture(t);
+  const h = await fixture({ before: request(read), after: graph() });
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  h.host.publicGraph = { policy: "public", resolve() { entered.resolve(); return release.promise; },
+    local: () => blob };
+  const first = await start("standing");
+  const run = first.connect(h)([effects, effects]);
+  await entered.promise;
+  const [saved] = await current();
+  assert.equal(saved.uses, 1);
+  const revoke = () => view.revoke(saved.publisher, saved.app, saved.id, saved.selected[0]);
+  assert.equal(await revoke(), true);
+  release.resolve({ visibility: "public" });
+  await refusal(run);
+  assert.deepEqual(await current(), []);
+  const next = await start("standing");
+  assert.ok((await next.connect(h)([effects])).ok);
+  assert.equal(next.prompts.length, 1);
+  assert.equal(await revoke(), false);
+  assert.notEqual((await current())[0].id, saved.id);
+});
+
+test("a changed account, provider, app key, admission or clock never inherits the decision", async t => {
+  const { start, standing, current, invalid } = keptFixture(t);
+  const h = await fixture({ after: time });
+  assert.ok((await (await start({ action: "standing", expires: Date.now() + 45000 })).connect(h)([effects])).ok);
+  const [grant] = await current();
+  for (const other of [{ user: "someone", keys: await pair() }, { standing: { ...standing, provider: "other" } },
+    { now: () => grant.expires }]) {
+    const session = await start("deny", other);
+    await refusal(session.connect(h)([effects, inputTick]));
+    assert.equal(session.prompts.length, 1);
+  }
+  const change = await fixture({ after: time, priv: { canAskFor: [tick] } });
+  await refusal((await start()).connect(change)([effects, inputTick]));
+  const original = h.extra.appKey;
+  h.extra.appKey = "b".repeat(64);
+  await refusal((await start()).connect(h)([effects, inputTick]));
+  h.extra.appKey = original;
+  invalid.add(grant.id);
+  await refusal((await start()).connect(h)([effects, inputTick]));
+  assert.deepEqual(await current(), []);
+});
+
+test("a permanent refusal or unreadable signed usage prevents reuse and silent replacement", async t => {
+  const { start, current, store, storage } = keptFixture(t);
+  const h = await fixture({ after: time });
+  assert.ok((await (await start("standing")).connect(h)([effects])).ok);
+  const never = await connected(t, store, { answer: "never" });
+  await refusal(never.connect(h)([effects]));
+  assert.equal(store.rows.size, 1);
+  const fresh = await start("standing");
+  await refusal(fresh.connect(h)([effects, inputTick]));
+  assert.deepEqual(fresh.prompts, []);
+  store.rows.clear();
+  storage.sql.exec("UPDATE wallet_kept SET revision=revision+1,proof='{}'");
+  await assert.rejects(current(), /kept-grant-unavailable/);
+  const broken = await start("standing");
+  await refusal(broken.connect(h)([effects, inputTick]));
+  assert.deepEqual(broken.prompts, []);
+});
+
+test("warned grants stay labeled and temporary choices never persist", async t => {
+  const { start, current } = keptFixture(t);
+  const h = await fixture({ after: time, priv: { canAskFor: [] } });
+  for (const answer of ["session", "once", "standing"]) {
+    const session = await start(answer);
+    assert.ok((await session.connect(h)([effects, inputTick])).ok);
+    assert.ok(session.prompts[0].requests[0].warning);
+    if (answer !== "standing") assert.deepEqual(await current(), []);
+  }
+  assert.equal((await current())[0].warning, true);
+});
+
+test("a trusted touch keeps a narrowed grant for review and withdrawal in a fresh wallet",
+  { skip: !process.env.CHROME_BIN, timeout: 60000 }, async t => {
+    const { chromium } = await import("playwright-core");
+    const { build } = await import("esbuild");
+    const script = (await build({ stdin: { resolveDir: process.cwd(), contents: [
+      'export { showLaunchGrants } from "./player/isolation/grant-view.mjs";',
+      'export { webEscalationPrompt } from "./player/isolation/escalation-dialog.mjs";',
+    ].join("\n") },
+      bundle: true, format: "esm", write: false })).outputFiles[0].contents;
+    const { start, view, current } = keptFixture(t);
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 390, height: 820 }, hasTouch: true });
+    await page.route("**/*", route => {
+      const url = route.request().url();
+      if (url === "https://wallet.test/") return route.fulfill({ contentType: "text/html",
+        body: '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
+      if (url === "https://wallet.test/grants.mjs")
+        return route.fulfill({ contentType: "text/javascript", body: Buffer.from(script) });
+      return route.abort();
+    });
+    await page.exposeFunction("reviewKept", () => view.saved());
+    await page.exposeFunction("withdrawKept", view.revoke);
+    await page.goto("https://wallet.test/");
+    const h = await fixture({ after: time });
+    h.host.budget = { timeMs: 30_000 };
+    const first = await start(model => page.evaluate(async model => {
+      const { webEscalationPrompt } = await import("./grants.mjs");
+      return webEscalationPrompt(document.querySelector("main"))(model, new AbortController().signal);
+    }, model));
+    const outcome = first.connect(h)([effects, inputTick]);
+    const select = page.locator("dialog select");
+    assert.equal(await select.inputValue(), "deny");
+    await select.selectOption("standing");
+    await page.getByLabel(/Maximum uses/).fill("2");
+    await page.getByRole("button", { name: "Apply choices" }).tap();
+    assert.ok((await outcome).ok);
+    first.session.abort();
+    await page.reload();
+    await page.evaluate(async () => {
+      const { showLaunchGrants } = await import("./grants.mjs");
+      const signal = new AbortController().signal;
+      const policy = { list: () => [], subscribe() {} };
+      const kept = { saved: window.reviewKept, revoke: window.withdrawKept, subscribe() {} };
+      showLaunchGrants(document.querySelector("main"), policy, signal, undefined, signal, kept);
+    });
+    const row = page.locator("article");
+    assert.match(await row.innerText(), /Maximum 2 attempts across sessions/);
+    assert.equal(await row.locator("dd").nth(1).innerText(), "1");
+    const button = row.getByRole("button");
+    await button.evaluate(node => node.click());
+    assert.equal((await current()).length, 1);
+    await button.tap();
+    await page.getByText("Grant revoked.", { exact: true }).waitFor();
+    assert.deepEqual(await current(), []);
+    const next = await start();
+    await refusal(next.connect(h)([effects, inputTick]));
+    assert.equal(next.prompts.length, 1);
+  });

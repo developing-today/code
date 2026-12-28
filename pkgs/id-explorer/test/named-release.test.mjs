@@ -323,3 +323,16 @@ test("a committed suspension aborts a pending worker and a fresh source read bef
   resume();
   await Promise.all([run, read]);
 });
+
+test("a new manifest and admission cannot replace the privilege declaration in the original service build", async t => {
+  const { graph, host, wasm, payload, publish, open, status, reissue } = await setup(t, "service-roc", true);
+  const original = JSON.parse(status.packet.record);
+  const replacement = await reissue({ ...original,
+    priv: { askedFor: [{ op: "time.tick", maxUses: 1 }], canAskFor: [], noAdditional: true } });
+  status.packet = replacement;
+  const { object } = await captureDemo({ ...replacement, bytes: wasm.bytes }, host,
+    { seed: "13", actions: [{ op: "input", participant: 1, text: "go" }] });
+  graph.set(object.id, object);
+  await publish(releaseManifest({ ...payload, record: replacement.record, demos: [object.id] }));
+  await assert.rejects(open(), /release-unavailable/);
+});
