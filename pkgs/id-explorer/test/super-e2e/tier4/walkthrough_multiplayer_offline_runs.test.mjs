@@ -8,7 +8,7 @@ let lastRun = null;
 
 async function ensureTarget() {
   if (!sharedTarget) {
-    sharedTarget = await acquireTarget();
+    sharedTarget = await acquireTarget({ localReplayIssuer: true });
   }
   return sharedTarget;
 }
@@ -1133,7 +1133,7 @@ defineSuperCase(
     try {
       const replaysNav = await page.goto(`${target.origin}/try/player/replays/`, { waitUntil: "domcontentloaded" });
       ctx.assert.equal(replaysNav?.status(), 200);
-      await page.locator("#public-key").waitFor({ state: "attached", timeout: 10000 });
+      await page.locator("#public-key").filter({ hasText: /^[a-f0-9]{64}$/ }).waitFor({ state: "visible", timeout: 10000 });
       await page.locator("#pin").waitFor({ state: "attached", timeout: 10000 });
       await page.locator("#open-peer").waitFor({ state: "attached", timeout: 10000 });
 

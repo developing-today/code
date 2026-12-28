@@ -108,10 +108,11 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
     relFile === "platforms/first-load-notice.mjs" ||
     relFile === "platforms/notices-panel.mjs" ||
     relFile === "platforms/system-registry.mjs" ||
-    relFile === "platforms/diagnostics-panel.mjs"
+    relFile === "platforms/diagnostics-panel.mjs" ||
+    /^platforms\/notices\/[a-z0-9-]+\.json$/.test(relFile)
   ) {
     const p = resolve(ID_EXPLORER_ROOT, relFile);
-    if (isRegularFile(p)) return { body: await readFile(p), ext: ".mjs" };
+    if (isRegularFile(p)) return { body: await readFile(p), ext: extname(p) };
   }
   if (relFile === "runtime.mjs" || relFile === "store/runtime.mjs" || relFile === "player/runtime.mjs") {
     const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web/runtime.mjs");
@@ -214,7 +215,27 @@ export async function bootMiniflareLaunchpad(opts = {}) {
   const { outputFiles } = await esbuild.build({
     stdin: {
       contents: `
-        export { default, PublicLaunchpad } from "./src/public.ts";
+        export { default } from "./src/public.ts";
+        import { PublicLaunchpad as Catalog } from "./src/public.ts";
+        import { runServices } from "./src/run-evidence.mjs";
+        export class PublicLaunchpad extends Catalog {
+          constructor(state, env) {
+            const fixtureEnv = { ...env };
+            super(state, fixtureEnv);
+            this.fixtureEnv = fixtureEnv;
+            this.catalogStorage = state.id.toString() === env.STORE.idFromName("catalog").toString()
+              ? state.storage : undefined;
+          }
+          fetch(request) {
+            const url = new URL(request.url);
+            // This optional issuer exists only in the loopback Miniflare harness.
+            if (this.fixtureEnv.SUPER_E2E_REPLAY_ISSUER && this.catalogStorage &&
+                url.hostname === "127.0.0.1" && !this.fixtureEnv.RUN_SERVICES) {
+              this.fixtureEnv.RUN_SERVICES = runServices(this.catalogStorage, this.fixtureEnv.PACKAGES, url.origin);
+            }
+            return super.fetch(request);
+          }
+        }
         export { SuperWorld } from "./super/world.mjs";
       `,
       sourcefile: "super-e2e-worker-entry.ts",
@@ -267,6 +288,7 @@ export async function bootMiniflareLaunchpad(opts = {}) {
         compatibilityFlags: ["nodejs_compat"],
         bindings: {
           VERSION: opts.version || "super-e2e-local",
+          SUPER_E2E_REPLAY_ISSUER: Boolean(opts.localReplayIssuer),
           ...(opts.bindings || {}),
         },
         durableObjects: {
