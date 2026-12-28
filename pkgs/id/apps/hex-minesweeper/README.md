@@ -79,9 +79,9 @@ Arcade flow (lanes RR + WX): live score (10 per safe cell + clear bonus - hint c
 
 `hex-minesweeper` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/hex-minesweeper"`, `wasm_bundle = "web/hex-minesweeper-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution and multi-protocol text adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/hex-minesweeper.wasm`) and multi-protocol text adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/hex-minesweeper`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode stdio entrypoint directly from `Game.stdio_program`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Game.stdio_program`): Exposes the line-mode native `x64musl` CLI entrypoint (`stdio/hex-minesweeper-stdio`) directly from `Game.stdio_program`.
 
 ### Capabilities & Wants Contract
 

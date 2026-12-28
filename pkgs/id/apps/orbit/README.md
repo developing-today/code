@@ -110,7 +110,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/orbit/stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). `wants = |_model| "{}"` at `game/Game.roc:1121` matches `app.toml` `purity = "pure"` and `permissions = []`. Built by standalone `program/build.sh` to `program/orbit.wasm`.
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:72`). `layout` (`game/Game.roc:1073`) delegates to `view(model)`, `records` (`game/Game.roc:1080`), `wants = |_model| "{}"` (`game/Game.roc:1121`, matching `app.toml` `purity = "pure"` and `permissions = []`), `snapshot` (`game/Game.roc:1131`), and `restore` (`game/Game.roc:1157`) implement the host ABI hooks. Built by standalone `program/build.sh` to `program/orbit.wasm`.
 - **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`. Built by standalone `web/build.sh` to `web/orbit-web.wasm`, matching `app.toml` `wasm_bundle`.
 - **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with a custom `program = { init, update, view }` wrapper over `Game.program` and `../../../examples/roc-world/package.roc`. Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/orbit-stdio`.
 - **Screen-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "screen"`, `line_mode = true`, and `[platforms.transport]` (`latency_class = "interactive"`, `preferred_carriers = ["ws"]`, `degraded_carriers = ["poll"]`).

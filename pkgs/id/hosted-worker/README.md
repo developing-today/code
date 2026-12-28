@@ -68,7 +68,7 @@ First local-only vertical slice of the hosted data plane (slice 3 of
   `env.USERS.jurisdiction(jurisdiction)` restricted namespace. There is
   no unrestricted fallback: an unavailable restriction fails closed.
 - `src/user-do.ts` — `UserDO`: versioned SQLite schema (`SCHEMA_VERSION = 3`,
-  core KV/blob/meter tables, 17 `bridge_*` tables, and `sync_coord` /
+  core KV/blob/meter tables, 18 `bridge_*` tables (including `bridge_range_total`), and `sync_coord` /
   `sync_coord_heads` from `src/sync-coord.ts`, #30582) bootstrapped
   idempotently in `blockConcurrencyWhile` before serving; the first
   routed request binds the object immutably to its
@@ -204,6 +204,11 @@ deterministic WFP script. Before an upload, TenantOps compares the trusted
 module digest with any active proof; it permits the same module on retry and
 refuses a changed module before the deterministic script is overwritten.
 Active code updates need versioned script names and a central route switch.
+Per-request tenant Worker execution limits are configured via the optional
+`TENANT_WORKER_LIMITS` JSON variable (`{ cpuMs?, subRequests? }`, `1..300000`
+ms CPU and `1..10000` subrequests, `src/tenant-worker-limits.ts`, #30975);
+absent or empty applies no override, while malformed values fail closed with
+`503 tenant_worker_limits_invalid`.
 No production deployment is part of this code-only change. See the [upload
 design and verification contract](../../../doc/2026-12-06T01-43-00Z_feature_tenant_worker_upload/2026-12-06T01-43-00Z_feature_tenant_worker_upload.md).
 
