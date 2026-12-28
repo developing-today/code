@@ -3,6 +3,7 @@
 // a session, an approval or an allowance result.
 import assert from "node:assert/strict";
 import { build } from "esbuild";
+import { digest } from "../graph/pack.mjs";
 import { readFile } from "node:fs/promises";
 import { endpoint, item, origin, storageFixture } from "./private-storage-fixture.mjs";
 
@@ -140,6 +141,20 @@ export async function privateStorageBrowser(browser) {
     await user.see("Your storage");
     await user.see("Account uses 180000 of 300000. 120000 remaining.");
     assert.equal(await user.button("Edit account limits").count(), 0);
+    const group = "group:" + digest(Uint8Array.of(7));
+    await user.input("Publisher group ID").fill(group);
+    await user.button("View group").tap();
+    await user.see("Usage unavailable. Check the identifier or refresh.");
+    f.state.members.set(group, user.id);
+    await user.button("View group").tap();
+    await user.see(group);
+    assert.equal(await user.button("Edit account limits").count(), 0);
+    f.state.members.clear();
+    await user.button("Refresh usage").tap();
+    await user.see("Usage unavailable. Check the identifier or refresh.");
+    assert.equal(await user.page.getByText(group, { exact: true }).count(), 0);
+    await user.button("View account").tap();
+    await user.see("Account uses 180000 of 300000. 120000 remaining.");
     await user.input("Namespace ID").fill(user.namespace);
     await user.button("View namespace").tap();
     await user.see("This namespace uses 180000");
