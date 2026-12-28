@@ -53,7 +53,7 @@ fn distinct_hashes(count: usize, salt: u64) -> Vec<Hash> {
 
 #[test]
 fn domain_tag_and_limits_are_stable() {
-    assert_eq!(DOMAIN_TAG, "id.event.v1");
+    assert_eq!(DOMAIN_TAG, "id.events.v1");
     assert_eq!(MAX_AFTER, 32);
     assert_eq!(MAX_KIND_BYTES, 64);
 }

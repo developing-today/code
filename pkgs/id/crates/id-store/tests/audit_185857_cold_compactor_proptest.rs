@@ -29,7 +29,7 @@ fn arb_hash() -> impl Strategy<Value = [u8; 32]> {
 }
 
 fn arb_valid_config() -> impl Strategy<Value = CompactionConfig> {
-    (MIN_SEGMENT_BYTES..=MIN_SEGMENT_BYTES * 8).prop_flat_map(|target| {
+    (MIN_SEGMENT_BYTES..=MAX_SEGMENT_BYTES).prop_flat_map(|target| {
         (target..=MAX_SEGMENT_BYTES.min(target.saturating_mul(4))).prop_map(move |max_bytes| {
             CompactionConfig {
                 min_bytes: MIN_SEGMENT_BYTES,

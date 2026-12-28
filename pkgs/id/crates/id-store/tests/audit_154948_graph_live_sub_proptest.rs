@@ -123,6 +123,8 @@ proptest! {
     ) {
         let dir = tempdir().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx.redb")).unwrap();
+        // Current contract: a fresh index has no tables until rebuild runs.
+        index.rebuild([]).unwrap();
         let g_target = [11u8; 32];
         let g_other = [22u8; 32];
 
@@ -206,6 +208,8 @@ proptest! {
     ) {
         let dir = tempdir().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx_err.redb")).unwrap();
+        // Current contract: a fresh index has no tables until rebuild runs.
+        index.rebuild([]).unwrap();
         let g = [33u8; 32];
 
         let q1 = GraphQueryIR::new(Pattern {
@@ -254,6 +258,8 @@ proptest! {
     ) {
         let dir = tempdir().unwrap();
         let index = GraphIndex::open(&dir.path().join("idx_epoch.redb")).unwrap();
+        // Current contract: a fresh index has no tables until rebuild runs.
+        index.rebuild([]).unwrap();
         let g = [44u8; 32];
         let initial: Vec<IndexedTriple> = rows
             .iter()

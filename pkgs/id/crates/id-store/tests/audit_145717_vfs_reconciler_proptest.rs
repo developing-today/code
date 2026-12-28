@@ -23,7 +23,9 @@ fn build_records(snapshot_count: usize, tombstone_count: usize) -> Vec<FoldRecor
             names[slot] = match idx {
                 1 => "r2-upload-renamed",
                 2 => "laptop-incoming-moved",
-                _ => "drive-shared-updated",
+                // The shared H1 vectors have no `drive-shared-updated`
+                // record; `drive-with-member` is the updated drive record.
+                _ => "drive-with-member",
             };
         }
         out.push(producer.snapshot(&vectors(&names)));

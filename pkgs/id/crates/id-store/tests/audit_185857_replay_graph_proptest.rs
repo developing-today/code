@@ -7,23 +7,55 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use id_core::id_shape::HashProfile;
 use id_store::replay_graph::{MAX_BYTES, PAGE, ReplayGraph, Trust, check_id};
 use proptest::prelude::*;
+use serde::Serialize;
 use tempfile::tempdir;
 
 fn arb_valid_hex_id() -> impl Strategy<Value = String> {
     "[0-9a-f]{64}"
 }
 
-fn arb_json_payload() -> impl Strategy<Value = Vec<u8>> {
+/// The current `ReplayGraph::put` contract: stored bytes must be a
+/// canonical signed-envelope JSON document (field order is part of the
+/// canonical form), with the arbitrary content carried base64-encoded in
+/// `payload`. Mirrors the sibling 220001 suite's envelope shape.
+#[derive(Serialize)]
+struct CanonicalEnvelope {
+    schema: &'static str,
+    namespace: &'static str,
+    kind: &'static str,
+    previous: Option<String>,
+    issuer: Option<String>,
+    payload: String,
+    signature: Option<String>,
+}
+
+fn make_unsigned_envelope(payload: &[u8]) -> Vec<u8> {
+    let env = CanonicalEnvelope {
+        schema: "id.replay.public/v1",
+        namespace: "public/replays",
+        kind: "run",
+        previous: None,
+        issuer: None,
+        payload: STANDARD.encode(payload),
+        signature: None,
+    };
+    serde_json::to_vec(&env).unwrap()
+}
+
+fn arb_envelope_payload() -> impl Strategy<Value = Vec<u8>> {
     ("[a-z0-9_-]{1,24}", any::<i64>(), any::<bool>()).prop_map(|(label, num, flag)| {
-        serde_json::json!({
+        let inner = serde_json::json!({
             "label": label,
             "num": num,
             "flag": flag,
         })
         .to_string()
-        .into_bytes()
+        .into_bytes();
+        make_unsigned_envelope(&inner)
     })
 }
 
@@ -47,14 +79,20 @@ proptest! {
 
     #[test]
     fn put_unsigned_is_content_addressed_idempotent_and_quarantined(
-        payload in arb_json_payload(),
+        payload in arb_envelope_payload(),
     ) {
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("replay.redb");
         let graph = ReplayGraph::open(&db_path, &[]).expect("open replay graph");
 
-        let ev1 = graph.put(&payload, None).expect("put unsigned json");
-        let expected_id = blake3::hash(&payload).to_hex().to_string();
+        let ev1 = graph.put(&payload, None).expect("put unsigned envelope");
+        // Current id derivation: hex of the Atlas-chunk SHA-256 profile
+        // digest over the complete envelope bytes.
+        let expected_id = hex::encode(
+            HashProfile::AtlasChunkSha256Utf8
+                .digest(&payload)
+                .expect("envelope bytes are valid UTF-8"),
+        );
 
         prop_assert_eq!(&ev1.id, &expected_id);
         prop_assert_eq!(ev1.trust, Trust::Unsigned);
@@ -93,7 +131,7 @@ proptest! {
 
     #[test]
     fn page_returns_sorted_unique_ids_and_respects_cursor(
-        payloads in prop::collection::vec(arb_json_payload(), 1..40),
+        payloads in prop::collection::vec(arb_envelope_payload(), 1..40),
     ) {
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("paged.redb");
