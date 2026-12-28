@@ -32,7 +32,7 @@ function describe(host, ctx, packet, position, revision) {
     Array.isArray(services) && services.length <= 32 &&
     services.every(graph) && new Set(services).size === services.length);
   const source = ctx.source ?? null;
-  const release = releaseManifest({ record, artifact, source, demos, boot });
+  const release = releaseManifest({ record, artifact, source, demos, boot, services });
   const { current, ...group } = ctx.eligibility ?? {};
   const ordinary = route === "service-roc" && !services.length && !priv.askedFor.length &&
     !priv.canAskFor.length && priv.noAdditional && ctx.listing.topology === "local" &&

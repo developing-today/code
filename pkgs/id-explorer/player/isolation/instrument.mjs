@@ -121,21 +121,27 @@ function abi(r, types, functions, out, fuel) {
 }
 
 // The Roc compiler vectorizes fixed-size copies and integer operations in
-// Checklist and Core Graph. Only accept those SIMD encodings. Original validation already
+// owned browser builds. Only accept the observed encodings. The engine
 // checks lane bounds, alignments and types. Never scan literal or shuffle
 // bytes as instructions, even when they resemble a branch or a loop.
 const vectorOps = new Set([
-  0x11, 0x12, 0x26, 0x39, 0x4e, 0x50, 0x52, 0x6e, 0x71, 0x87, 0xab, 0xad, 0xae,
+  // No immediates. Each operation consumes one instruction of fuel.
+  0x0f, 0x11, 0x12, // integer splats
+  0x23, 0x26, 0x28, 0x2c, 0x39, // byte and word comparisons
+  0x4e, 0x4f, 0x50, 0x52, 0x53, // and, andnot, or, bitselect, any_true
+  0x66, 0x6b, 0x6c, 0x6e, 0x71, // byte narrowing, shifts, add and subtract
+  0x86, 0x87, 0x89, 0xa9, 0xc9, // integer narrowing and extension
+  0xab, 0xad, 0xae, 0xce, 0xd6, 0xd8, 0xd9, // shifts, adds and i64x2 comparisons
 ]);
 function vectorInstruction(r) {
   const sub = r.uint();
   if (sub === 0x0c || sub === 0x0d) r.take(16);
   else if ([0x16, 0x17, 0x19, 0x1b, 0x1c, 0x1d, 0x1e].includes(sub)) r.byte();
-  else if ([0, 0x09, 0x0b, 0x56, 0x58, 0x5a, 0x5c, 0x5d].includes(sub)) {
-    // load32_splat (09) has a memarg. store8_lane (58) adds a lane byte.
+  else if ([0, 0x09, 0x0b, 0x56, 0x58, 0x5a, 0x5b, 0x5c, 0x5d].includes(sub)) {
+    // Memory lanes take a byte after the memarg, including store64_lane (5b).
     check(r.uint() < 64);
     r.uint();
-    if (sub === 0x56 || sub === 0x58 || sub === 0x5a) r.byte();
+    if (sub === 0x56 || sub === 0x58 || sub === 0x5a || sub === 0x5b) r.byte();
   } else check(vectorOps.has(sub));
 }
 

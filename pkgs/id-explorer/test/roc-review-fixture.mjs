@@ -27,8 +27,8 @@ export function listing(namespace, version = "2") {
 }
 
 export async function reviewFixture(t, { first = false, group = false, services = [], large = false,
-  route, priv, filename } = {}) {
-  const f = await setup(t, { first, group, filename });
+  route, priv, filename, keys } = {}) {
+  const f = await setup(t, { first, group, filename, keys });
   const { host, upload, accounts, service, admission, publisher } = f;
   const reviewer = await signIn(accounts);
   const outsider = await signIn(accounts);

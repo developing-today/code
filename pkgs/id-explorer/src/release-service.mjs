@@ -125,6 +125,7 @@ function connect(port, request, {
     // publication, receipt and complete demo closure before releasing bytes.
     release = await resolveRelease(query, {
       ...names, authority, catalog, pins, admission, status, releaseSignal: live,
+      servicesCurrent: policy.servicesCurrent,
       resolve(q) { return binding = names.resolve(q); },
       sourceAllowed: id => policy.sourceAllowed(reader, id) === true,
       async read(id) {
@@ -156,6 +157,7 @@ function connect(port, request, {
     return {
       reader, binding: { id, chain, receipt, signed: action }, admission: signed, files,
       source: release.source, revision: catalog.publicationRevision(release.app),
+      ...(release.services ? { services: release.services } : {}),
       ceiling: names.ceiling(),
     };
   }
