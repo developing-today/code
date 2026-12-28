@@ -167,14 +167,14 @@ impl Journal {
     }
 }
 
-fn token(value: &str) -> bool {
+pub(super) fn token(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-fn want(program: &mut dyn WorldProgram) -> Result<Request> {
+pub(super) fn want(program: &mut dyn WorldProgram) -> Result<Request> {
     let raw = program.wants()?.context("missing graph request")?;
     let mut wants = parse_wants(&raw)?;
     ensure!(
