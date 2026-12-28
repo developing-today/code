@@ -10,16 +10,16 @@ use id_caps::http_fetch_url::{
     validate_http_fetch_entry, validate_http_fetch_url,
 };
 use id_caps::query_ceiling::{CeilingAttenuateError, CeilingQueryCap};
-use id_core::freshness::{FreshnessFrontier, InputFrontier, InputId};
+use id_core::freshness::{Frontier, InputFrontier, InputId};
 use id_core::signed_envelope::LogicalGraphId;
 use proptest::prelude::*;
 
-fn frontier_at(head_seq: u64) -> FreshnessFrontier {
-    FreshnessFrontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
+fn frontier_at(head_seq: u64) -> Frontier {
+    Frontier::from_inputs([(InputId::new("feed"), InputFrontier::list(head_seq, 0))])
 }
 
 fn host_strategy() -> impl Strategy<Value = String> {
-    "[a-z][a-z0-9]{0,8}\.example\.org"
+    r"[a-z][a-z0-9]{0,8}\.example\.org"
 }
 
 proptest! {
@@ -86,7 +86,8 @@ proptest! {
 
         prop_assert!(validate_http_fetch_entry(&entry).is_ok());
         let validated_fetch = validate_http_fetch_url(&url);
-        prop_assert_eq!(validated_fetch.ok().as_deref(), Some(host.as_str()));
+        let fetched_host = validated_fetch.ok();
+        prop_assert_eq!(fetched_host.as_deref(), Some(host.as_str()));
         prop_assert!(http_fetch_entry_admits(&entry, &url));
 
         let source = HttpFetchSource {
