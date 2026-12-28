@@ -90,13 +90,15 @@ proptest! {
         prop_assert_eq!(direct_id.len(), 64);
 
         let mut relayed = RelayedMessage::new(env);
-        prop_assert_eq!(relayed.message_id().ok().as_deref(), Some(direct_id.as_str()));
+        let relayed_id = relayed.message_id().ok();
+        prop_assert_eq!(relayed_id.as_deref(), Some(direct_id.as_str()));
         prop_assert!(relayed.verify_envelope().is_ok());
         prop_assert!(relayed.check_hops().is_ok());
 
         prop_assert!(relayed.append_hop(&relay_a_sk, at.saturating_add(1)).is_ok());
         prop_assert!(relayed.append_hop(&relay_b_sk, at.saturating_add(2)).is_ok());
-        prop_assert_eq!(relayed.message_id().ok().as_deref(), Some(direct_id.as_str()));
+        let relayed_id = relayed.message_id().ok();
+        prop_assert_eq!(relayed_id.as_deref(), Some(direct_id.as_str()));
         prop_assert!(relayed.verify_envelope().is_ok());
         prop_assert!(relayed.check_hops().is_ok());
 
@@ -105,11 +107,13 @@ proptest! {
             first.signature = "00".repeat(64);
         }
         prop_assert!(relayed.check_hops().is_err());
-        prop_assert_eq!(relayed.message_id().ok().as_deref(), Some(direct_id.as_str()));
+        let relayed_id = relayed.message_id().ok();
+        prop_assert_eq!(relayed_id.as_deref(), Some(direct_id.as_str()));
         prop_assert!(relayed.verify_envelope().is_ok());
 
         relayed.hops.clear();
-        prop_assert_eq!(relayed.message_id().ok().as_deref(), Some(direct_id.as_str()));
+        let relayed_id = relayed.message_id().ok();
+        prop_assert_eq!(relayed_id.as_deref(), Some(direct_id.as_str()));
         prop_assert!(relayed.verify_envelope().is_ok());
         prop_assert!(relayed.check_hops().is_ok());
     }
@@ -167,7 +171,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 at,
             )
-            .is_err()
+            .is_err(),
+            "invalid chained envelope must be rejected"
         );
         prop_assert!(
             ChainedEnvelope::signed(
@@ -179,7 +184,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 at,
             )
-            .is_err()
+            .is_err(),
+            "invalid chained envelope must be rejected"
         );
         let too_long = "a".repeat(MAX_TEXT_BYTES + 1);
         prop_assert!(
@@ -192,7 +198,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 at,
             )
-            .is_err()
+            .is_err(),
+            "invalid chained envelope must be rejected"
         );
     }
 
@@ -390,7 +397,7 @@ proptest! {
                 return Ok(());
             }
         };
-        prop_assert_eq!(decoded_hop, decoded.hops[0]);
+        prop_assert_eq!(&decoded_hop, &decoded.hops[0]);
     }
 }
 
