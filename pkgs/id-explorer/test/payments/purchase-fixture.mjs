@@ -104,6 +104,7 @@ export async function purchaseFixture(t, { amount = "30", trusted = [], windows 
           state.orderid = orderid;
           return ok({ orderid, transid, steamurl: state.url });
         case "QueryTxn":
+          await state.onQuery?.();
           if (state.queryError) throw Error("query unavailable");
           assert.equal(orderid, state.orderid);
           return ok({ orderid, transid, steamid: steamId, currency: product.currency, status: state.status,

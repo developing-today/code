@@ -97,3 +97,26 @@ checks. The defaults are one minute and eight checks. Size the interval
 and limit for the method windows and volume. A report only points to work.
 The authenticated status query remains decisive, and a background check
 cannot capture an approved order. Failed checks rejoin the durable queue.
+
+## Trusted wallet integration
+
+`privateCheckout` in `private-checkout.mjs` opens the alarm-backed host.
+It requires a fixed HTTPS origin, a trusted PublisherAccounts instance and
+a synchronous lookup from a direct principal to its verified wallet key.
+The caller supplies the same registered units, verified policy, private
+method adapters, catalog and signing callbacks as `purchaseHost`. Use
+`createSteamMethod` with an operator-supplied transport and verified
+account link. There is no implicit network transport or key lookup.
+
+The trusted wallet calls `mountPrivateCheckout` from `checkout-client.mjs`
+with the authenticated buyer key, selected offer, trusted method metadata
+and wallet approval callback. For a return, supply only the purchase ID in
+place of the offer. The wallet refetches the signed terms from the private
+session. Navigation and reload cannot authorize capture. The buyer must
+explicitly confirm return, and the adapter checks the live wallet again
+before finalizing. Background reconciliation remains independent of login.
+
+The same-origin POST handler at `/private/purchases` is private to this
+composition. Keep it outside public routing and guest capabilities. Run
+`node test/purchase-view-browser.mjs` for the browser round trip through
+the private handler and simulated publisher transport.
