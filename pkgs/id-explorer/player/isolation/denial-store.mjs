@@ -1,6 +1,7 @@
 // Private wallet adapter (#32571, #32793). An authenticated decision can
 // suppress a future prompt. Nothing loaded here can authorize an effect.
 import { descriptor, digest } from "../../graph/pack.mjs";
+import { keyOf } from "./scopes.mjs";
 import { escalationState } from "./escalation.mjs";
 import { verifyDecision } from "./launch.mjs";
 
@@ -154,7 +155,7 @@ export function denialJournal({ actor, publicKey, signal, store = browserDenialS
     const blocked = new Set();
     try {
       for (const scope of priv.askedFor) {
-        const key = scopeKey(scope);
+        const key = keyOf(scope);
         if (await suppressed(key, live)) blocked.add(key);
       }
       live.throwIfAborted();

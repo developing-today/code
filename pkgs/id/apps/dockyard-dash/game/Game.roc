@@ -606,7 +606,10 @@ restore = |text| {
             else if !valid(m.a, a) { Bool.False }
             else if b == 64 { Bool.True }
             else { valid(m.b, b) }
-        finish_ok = if over(m) { a == 65 and (b == 65 or b == 64) } else { Bool.True }
+        # A snag consumes the tick and retains the helm, even on
+        # the beat when the other tug docks. Require the precise
+        # helm from replay so no new input can follow a finish.
+        finish_ok = !over(m) or (a == m.a.helm and b == m.b.helm)
         candidate = {
             ..m,
             a: pending(m.a, a),
@@ -833,3 +836,9 @@ expect snapshot(run(["tick"])) == "D1@@!" and restore("D1@@!") == run(["tick"])
 expect snapshot(update(init(7), 1, "junk")) == "D1@@|02|!" and
     restore("D1@@|02|!") == update(init(7), 1, "junk") and
     restore("D1@@!!") == init(0) and restore("D1@@|00|!") == init(0)
+
+expect {
+    saved = "D1CAAGADAAAAAAACAAAAAAADAAAGAGBACA|02|!"
+    snapshot(restore(saved)) == saved
+    and restore("D1BAAGADAAAAAAACAAAAAAADAAAGAGBACA|02|!") == init(0)
+}

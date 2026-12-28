@@ -1,6 +1,7 @@
 // Internal #32439 boundary. This module has no compiler, process launcher,
 // network fallback or public route. Only the trusted host supplies service.
 // A signed isolated build can enter #32438. It cannot grant guest effects.
+import { privileges } from "../player/isolation/scopes.mjs";
 import { descriptor, digest, MAX_PACK, pack, unpack } from "../graph/pack.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
 
@@ -41,6 +42,10 @@ export async function prepareRocBuild(source, service) {
   requireBuild(typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot), "roc-entry");
   const entry = "apps/" + sourceRoot + "/web/main.roc";
   const budget = limits(service.budget);
+  // Snapshot the trusted publisher declaration before any asynchronous
+  // lookup. A change requires a fresh builder signature and cache key.
+  const priv = service.priv === undefined ? undefined : privileges(service.priv);
+  requireBuild(!priv || JSON.stringify(priv).length <= 32768, "privileges");
   const pending = new Set([source, platform, host]);
   const objects = new Map(), blobs = new Map(), paths = new Set(), libraries = new Set();
   const inputs = [];
@@ -105,6 +110,7 @@ export async function prepareRocBuild(source, service) {
   const recipe = {
     schema: "id.roc.recipe/v1", app, publisher, scope, source, inputs, platform, host, abi, compiler,
     ...(sourceRoot === app ? {} : { sourceRoot }),
+    ...(priv ? { priv } : {}),
     options: ["build", "--no-cache", "--jobs=1", entry, "--target=wasm32", "--wasm-memory=8454144",
       "--output=/scratch/result.wasm"],
     isolation: { isolate, builder, network: false, hostAccess: false, budget },
@@ -163,13 +169,25 @@ async function readArchive(plan, object) {
   const proof = JSON.parse(decode.decode(blobs.get(record.hash)));
   const verified = await verify(plan, { record: proof.record, signature: proof.signature, bytes: blobs.get(output.hash) });
   requireBuild(objects.has(verified.evidence.id) && objects.has(verified.wasm.id), "build-archive");
-  return verified;
+  const file = objects.get(plan.recipe.source);
+  return { ...verified, entry: { id: plan.recipe.source, file, bytes: blobs.get(file.hash) } };
 }
 
 // The bucket must be private. Every hit repeats the entire authorization
 // walk and verifies the immutable graph pack and builder signature. Missing
 // proof never falls through to the host's compiler or a catalog build script.
 export async function admitRocBuild(source, service, proof) {
+  return (await verifiedBuild(source, service, proof)).packet;
+}
+
+// Builder side only. A cache-only opening never compiles or accepts
+// caller-supplied results. Project only the same verified pack's entry,
+// result and signed evidence. Other input files stay in private storage.
+export async function reopenRocBuild(source, service) {
+  return verifiedBuild(source, service);
+}
+
+async function verifiedBuild(source, service, proof) {
   const plan = await prepareRocBuild(source, service);
   const key = "private-roc-builds/v1/" + plan.key;
   const { archive } = service;
@@ -186,7 +204,7 @@ export async function admitRocBuild(source, service, proof) {
     await archive.put(key, pack({ objects, blobs }, true), { onlyIf: { etagDoesNotMatch: "*" } });
     stored = await archive.get(key);
   }
-  const { evidence, wasm, buildSha256 } = await readArchive(plan, stored);
+  const { evidence, wasm, entry, buildSha256 } = await readArchive(plan, stored);
   requireBuild(!candidate || candidate.wasm.id === wasm.id, "non-reproducible-build");
   const { app, publisher, scope, compiler, inputs } = plan.recipe;
   requireBuild(await service.status({ app, publisher, scope, build: evidence.id, result: wasm.id }) === "active",
@@ -197,8 +215,9 @@ export async function admitRocBuild(source, service, proof) {
   const record = JSON.stringify({
     schema: "id.roc.admission/v1", app, publisher, expires, abi, route: "service-roc", buildSha256,
     source: inputs.find(item => item.id === source).sha256, compiler, build: evidence.id.split(".").at(-1),
-    libraries, priv: { askedFor: [], canAskFor: [], noAdditional: true },
+    libraries, priv: plan.recipe.priv ?? { askedFor: [], canAskFor: [], noAdditional: true },
   });
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", service.admissionKey, utf8.encode(record)));
-  return { bytes: wasm.bytes, record, signature, build: evidence.id, artifact: wasm.id };
+  const packet = { bytes: wasm.bytes, record, signature, build: evidence.id, artifact: wasm.id };
+  return { packet, wasm, evidence, entry };
 }
