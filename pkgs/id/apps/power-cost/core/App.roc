@@ -1105,14 +1105,9 @@ with_game = |m, words, numbers| {
     seed = if List.len(words) == 21 { game_number(numbers, 20) } else { 0 }
     prev_ok = game_number(numbers, 17) == 1
         and game_number(numbers, 8) == 1
-        and game_number(numbers, 9) == game_number(numbers, 1)
-        and game_number(numbers, 10) == game_number(numbers, 2)
-        and game_number(numbers, 11) == game_number(numbers, 3)
-        and game_number(numbers, 12) == game_number(numbers, 4)
         and game_number(numbers, 13) != game_number(numbers, 5)
-        and game_number(numbers, 14) == game_number(numbers, 6)
-        and game_number(numbers, 15) == game_number(numbers, 7)
         and game_number(numbers, 16) == 1
+        and List.all([1, 2, 3, 4, 6, 7], |index| game_number(numbers, index + 8) == game_number(numbers, index))
     restored = { ..m,
         game_level: game_number(numbers, 1),
         game_score: game_number(numbers, 2),
