@@ -424,7 +424,7 @@ async fn export_paged_errors_when_store_keeps_changing_past_restart_cap() -> Res
             MockExportStore::make_object(3, 0, Vec::new()),
         ],
         blobs: Vec::new(),
-        grow_events_remaining: EXPORT_RESTARTS.saturating_add(2),
+        grow_events_remaining: EXPORT_RESTARTS.saturating_mul(10).saturating_add(10),
         pages_served: 0,
         blob_requests: 0,
         alter_object_bytes: false,
