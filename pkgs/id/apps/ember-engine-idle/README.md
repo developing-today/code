@@ -12,7 +12,7 @@ An unfolding, pure-Roc text incremental game inspired by _A Dark Room_, _Candy B
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `bash web/build.sh`)
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "text"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` emits `wants = |_m| "{}"` with pure `graph_records` exported in `records`)
+- **Purity & Permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc:1461` emits `wants = |_m| "{}"` with pure `graph_records` exported in `records`; no host capability requests are emitted at runtime)
 
 ## Multi-Host Fit
 
@@ -20,9 +20,9 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
-- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`; `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` -> `program/ember-engine-idle.wasm`).
+- `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`; `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` -> `web/ember-engine-idle-web.wasm`).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export; `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` -> `stdio/ember-engine-idle-stdio`).
 
 ## Unfolding Phases
 
@@ -79,12 +79,16 @@ Single valid JSON line containing:
 
 ## Verification
 
+From the repository root inside the pinned `pkgs/id` Nix development shell:
+
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/ember-engine-idle/game/main.roc
-roc check pkgs/id/apps/ember-engine-idle/program/main.roc
-roc check pkgs/id/apps/ember-engine-idle/web/main.roc
-roc check pkgs/id/apps/ember-engine-idle/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ember-engine-idle/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-engine-idle/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-engine-idle/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ember-engine-idle/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ember-engine-idle/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 ```
 
@@ -107,3 +111,4 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`wants`)**: `game/Game.roc:1461` defines `wants = |_m| "{}"` (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)).

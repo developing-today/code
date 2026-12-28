@@ -29,7 +29,7 @@ A version 3 checkpoint holds both seat IDs, the cursor, up to twelve placements,
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `glass-orchard` (`id = "glass-orchard"`, `name = "Glass Orchard"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/glass-orchard"`):
+`app.toml` declares the runtime contract for `glass-orchard` (`id = "glass-orchard"`, `name = "Glass Orchard"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/glass-orchard"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
