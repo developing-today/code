@@ -185,7 +185,7 @@ proptest! {
             .map_err(|err| TestCaseError::fail(format!("i64::MAX read failed: {err}")))?
             .ok_or_else(|| TestCaseError::fail("expected Some for i64::MAX snapshot"))?;
         prop_assert_eq!(decoded.journal_head, limit);
-        prop_assert_eq!(decoded.records, vec![max_row]);
+        prop_assert_eq!(&decoded.records, &vec![max_row]);
 
         // journal_head > i64::MAX fails with TooLarge("journal_head").
         let head_err = export(&namespace, over, &[]);

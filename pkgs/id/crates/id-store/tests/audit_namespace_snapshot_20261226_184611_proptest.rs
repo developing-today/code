@@ -251,7 +251,8 @@ proptest! {
             prop_assert_eq!(row.last_seq, *seq);
             let expected_len = u64::try_from(value.len()).unwrap_or(u64::MAX);
             prop_assert_eq!(row.value_len, expected_len);
-            prop_assert_eq!(&row.value_digest, blake3::hash(value).to_hex().as_str());
+            let value_hex = blake3::hash(value).to_hex();
+            prop_assert_eq!(&row.value_digest, value_hex.as_str());
         }
     }
 }

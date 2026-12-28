@@ -57,7 +57,8 @@ proptest! {
 
         prop_assert_eq!(&snap_fwd.bytes, &snap_rev.bytes);
         prop_assert_eq!(&snap_fwd.digest, &snap_rev.digest);
-        prop_assert_eq!(snap_fwd.digest.as_str(), snapshot_digest(&snap_fwd.bytes).as_str());
+        let fwd_digest = snapshot_digest(&snap_fwd.bytes);
+        prop_assert_eq!(snap_fwd.digest.as_str(), fwd_digest.as_str());
         prop_assert!(snap_fwd.digest.starts_with("blake3:"));
         prop_assert_eq!(snap_fwd.digest.len(), "blake3:".len() + 64);
         prop_assert_eq!(snap_fwd.rows, forward_rows.len());
