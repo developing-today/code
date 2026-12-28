@@ -138,7 +138,7 @@ proptest! {
                     cause: AffectCause::AdmittedBeforeRevocation,
                     ..
                 }
-            ));
+            ), "expected Flagged/AdmittedBeforeRevocation after late revocation");
             prop_assert!(rec.status.is_releasable());
             prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Indeterminate);
             prop_assert_eq!(&rec.signed_bytes, &payload);
@@ -168,7 +168,7 @@ proptest! {
                     cause: AffectCause::AdmittedUnderRevocation,
                     ..
                 }
-            ));
+            ), "expected Quarantined/AdmittedUnderRevocation after retroactive revocation");
             prop_assert!(!rec.status.is_releasable());
             prop_assert_eq!(rec.status.historical_validity(), HistoricalValidity::Indeterminate);
             prop_assert_eq!(&rec.signed_bytes, &payload);
