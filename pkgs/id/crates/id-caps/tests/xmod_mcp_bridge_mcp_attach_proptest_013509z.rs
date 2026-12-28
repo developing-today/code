@@ -164,7 +164,8 @@ proptest! {
             prop_assert!(entry.is_some());
             if let Some(att) = entry {
                 prop_assert_eq!(att.origin, origin);
-                prop_assert_eq!(att.endpoint, format!("mcp://{staged_name}"));
+                let expected_endpoint = format!("mcp://{staged_name}");
+                prop_assert_eq!(att.endpoint.as_str(), expected_endpoint.as_str());
             }
         }
 
