@@ -526,6 +526,102 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await assertFits(id);
     await Promise.all([pm.close(), id.close()]);
   });
+  await t.test("a private recording review is final for one transfer and leaves amounts public", async () => {
+    await send(operator, "admin:access", { role: "recordings" });
+    await send(operator, "admin:recordings", [131, 132].map(tx => ({
+      unit: "fixture", kind: "transfer", operator: "a".repeat(64), tx_id: proof(tx), digest: proof(tx + 2),
+      visibility: "withheld",
+    })));
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    const transfer = page => page.getByRole("combobox", { name: "Transfer to review", exact: true });
+    const decision = page => page.getByRole("combobox", { name: "Withholding decision", exact: true });
+    await button(pm, "Administration").click();
+    await button(id, "Administration").tap();
+    await transfer(pm).selectOption({ label: "fixture · 2" });
+    await pm.getByText(proof(132), { exact: true }).waitFor();
+    await button(pm, "Sign recording review").click();
+    await status(pm, "Choose a decision");
+    await decision(pm).selectOption("approve");
+    await pm.getByLabel("Withholding reason").fill("Private reason for the second request");
+    await button(pm, "Sign recording review").click();
+    await status(pm, "Amounts remain public");
+    await button(id, "Refresh").tap();
+    await transfer(id).selectOption({ label: "fixture · 2" });
+    await id.getByText("Request approved. Amount remains public.").waitFor();
+    assert.equal(await button(id, "Sign recording review").count(), 0);
+    assert.equal((await id.locator("main").innerText()).includes("Private reason"), false);
+    await assertFits(id);
+    await transfer(id).selectOption({ label: "fixture · 1" });
+    await id.getByText(proof(131), { exact: true }).waitFor();
+    await decision(id).selectOption("reject");
+    await id.getByLabel("Withholding reason").fill("This transfer remains public");
+    await button(id, "Sign recording review").tap();
+    await status(id, "Amounts remain public");
+    await button(pm, "Refresh").click();
+    await transfer(pm).selectOption({ label: "fixture · 1" });
+    await pm.getByText("Request rejected. Amount remains public.").waitFor();
+    await send(operator, "admin:access", { role: "catalog" });
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.equal(await transfer(pm).count(), 0);
+    await Promise.all([pm.close(), id.close()]);
+  });
+
+  await t.test("priority review shares receipt state, pages independently and rechecks access", async () => {
+    const add = async n => {
+      const event = { ref: proof(n), source: "retained-delivery", kind: "dmca-email",
+        at: Date.now(), classification: "private" };
+      assert.ok((await send(operator, "source", event)).id);
+    };
+    // One prior receipt and 15 new ones fill a page exactly.
+    for (let n = 180; n < 195; n++) await add(n);
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    const reader = await surface(a, "id", "/account", true);
+    assert.equal(await button(reader, "Priority review").count(), 0);
+    assert.equal(await button(reader, "Open priority review").count(), 0);
+    await button(pm, "Priority review").click();
+    await ready(pm);
+    assert.equal(await card(pm, "Priority DMCA review").count(), 16);
+    assert.equal(await button(pm, "Older notifications").count(), 0);
+    assert.equal(await card(pm, "Account report").count(), 0);
+    await add(195);
+    // The old page is stale, but its last receipt remains authorized.
+    await button(pm, "Open priority review").last().click();
+    await ready(pm);
+    assert.equal(opened.at(-1).ref, proof(81));
+    await button(id, "Priority review").tap();
+    await ready(id);
+    await button(id, "Older notifications").tap();
+    await ready(id);
+    assert.equal(await card(id, "Priority DMCA review").count(), 1);
+    await button(id, "Mark read").tap();
+    await status(id, "Marked read.");
+    await button(pm, "Refresh").click();
+    await button(pm, "Older notifications").click();
+    await button(pm, "Mark unread").waitFor();
+    await button(pm, "Mark unread").click();
+    await status(pm, "Marked unread.");
+    await assertFits(id);
+    await send(operator, "revoke", proof(81));
+    const count = opened.length;
+    await button(id, "Open priority review").tap();
+    await status(id, "Could not confirm");
+    assert.equal(opened.length, count);
+    assert.equal(await id.getByRole("article").count(), 0);
+    await send(operator, "revoke", null);
+    await button(id, "Refresh").tap();
+    await button(id, "Older notifications").tap();
+    await button(id, "Mark read").waitFor();
+    await button(id, "Newest notifications").tap();
+    await ready(id);
+    assert.equal(await card(id, "Priority DMCA review").count(), 16);
+    await button(id, "Back to inbox").tap();
+    await id.getByRole("heading", { name: "Inbox" }).waitFor();
+    await Promise.all([id.close(), pm.close(), reader.close()]);
+  });
+
   await t.test("owner counters keep the suspension until a separate signed lift decision", async () => {
     const pm = await surface(operator, "pm", "/account");
     const owner = await surface(b, "id", "/account", true);

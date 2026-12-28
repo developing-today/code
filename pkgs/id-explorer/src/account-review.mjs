@@ -72,7 +72,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
-    const change = { "set-run-controls": "runtime", "set-login-access": "admission",
+    const change = { "review-recording": "recording", "set-run-controls": "runtime", "set-login-access": "admission",
       "curate-release": "curate", "set-profile-visibility": "profile" }[operation];
     const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
@@ -126,10 +126,9 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (!held && !item.caseId) {
       // Recheck a stale card before handing an opaque link to the host.
       // Opening the linked resource still requires its own access check.
-      const visible = await notify({ op: "inbox", before: cursor, limit: 16 });
-      const active = visible.find(row => row.id === item.id && row.ref === item.ref &&
-        row.destination === item.destination);
-      if (!active) throw Error("Record unavailable");
+      const active = await notify({ op: "resolve", id: item.id });
+      if (active.id !== item.id || active.ref !== item.ref || active.kind !== item.kind ||
+          active.destination !== item.destination) throw Error("Record unavailable");
       await host.open(active, signal);
       live();
       return "Opened the selected record.";
@@ -262,10 +261,14 @@ export function mountAccountReview(root, { app, host, signal }) {
   async function refresh(before = null) {
     list.replaceChildren();
     detail.replaceChildren();
-    const rows = await notify({ op: "inbox", before, limit: 16 });
+    const priority = view === "priority";
+    const page = await notify({ op: priority ? "priority" : "inbox", before, limit: 17 });
+    const rows = page.slice(0, 16);
     cursor = before;
-    list.append(element("h2", "Inbox"), element("p", rows.filter(row => !row.read).length + " unread on this page"));
-    if (!rows.length) list.append(element("p", "No notifications to show."));
+    list.append(element("h2", priority ? "Retained deliveries" : "Inbox"),
+      element("p", rows.filter(row => !row.read).length + " unread on this page"));
+    if (priority) list.append(element("p", "Marking a receipt read leaves it in the queue. Open the record to review it."));
+    if (!rows.length) list.append(element("p", priority ? "No priority receipts to show." : "No notifications to show."));
     for (const item of rows) {
       const card = element("article", undefined, item.read ? "seen" : "new");
       card.append(element("h3", names[item.kind]), element("time", new Date(item.at).toLocaleString()));
@@ -283,16 +286,16 @@ export function mountAccountReview(root, { app, host, signal }) {
       card.append(choices);
       list.append(card);
     }
-    if (rows.length === 16) list.append(button("Older notifications", () => refresh(rows.at(-1).id)));
+    if (page.length > rows.length) list.append(button("Older notifications", () => refresh(rows.at(-1).id)));
     if (before) list.append(button("Newest notifications", () => refresh()));
   }
 
-  let releaseId, context, subjectId, runtimeId;
+  let releaseId, context, subjectId, runtimeId, recordingId;
   async function administration() {
     list.replaceChildren();
     detail.replaceChildren();
     const send = data => call("administration", { owner: actor, ...data });
-    const { releases, policies, subjects = [], runs = [] } = await send({ op: "overview" });
+    const { releases, policies, subjects = [], runs = [], recordings = [] } = await send({ op: "overview" });
     const reason = () => {
       const input = element("input");
       input.maxLength = 512;
@@ -433,6 +436,40 @@ export function mountAccountReview(root, { app, host, signal }) {
         labelled("Managed release", choices), area);
       editRun();
     }
+    if (recordings.length) {
+      const choices = select(recordings.map((row, index) => [row.id, row.unit + " · " + (index + 1)]));
+      if (recordings.some(row => row.id === recordingId)) choices.value = recordingId;
+      const area = element("div");
+      function editRecording() {
+        const row = recordings.find(entry => entry.id === choices.value);
+        recordingId = row.id;
+        area.replaceChildren(element("p", "Transaction"), element("p", row.tx_id, "hash"),
+          element("p", "Unit operator"), element("p", row.operator, "hash"),
+          element("p", "Output digest"), element("p", row.digest, "hash"));
+        if (row.decision !== null) {
+          area.append(element("p", row.decision === "approve" ? "Request approved. Amount remains public." :
+            "Request rejected. Amount remains public."));
+          return;
+        }
+        const action = select([["", "Choose a decision"], ["reject", "Reject"], ["approve", "Approve"]]);
+        const why = reason();
+        area.append(labelled("Withholding decision", action), labelled("Withholding reason", why),
+          button("Sign recording review", async () => {
+            if (!action.value || !why.value.trim()) return "Choose a decision and give a reason.";
+            const { id, unit, operator, tx_id, digest, visibility } = row;
+            await commit("administration", "review-recording", {
+              id, unit, operator, tx_id, digest, visibility, decision: action.value, reason: why.value.trim(),
+            });
+            await administration();
+            return "Recording review saved. Amounts remain public.";
+          }, true));
+      }
+      choices.addEventListener("change", editRecording);
+      list.append(element("h2", "Amount visibility"),
+        element("p", "Review a request to withhold the amount on one transfer. This decision cannot change the published amount."),
+        labelled("Transfer to review", choices), area);
+      editRecording();
+    }
     if (!policies.length) return;
     const contexts = select(policies.map(row => [row.context, row.context]));
     if (policies.some(row => row.context === context)) contexts.value = context;
@@ -476,7 +513,9 @@ export function mountAccountReview(root, { app, host, signal }) {
   const heading = element("h1", "Notifications");
   const views = new Map([
     ["inbox", "Notifications"], ["owner", "Owner notices"],
-    ...(host.administration === true ? [["operator", "Counter review"], ["admin", "Administration"]] : []),
+    ...(host.administration === true ? [
+      ["priority", "Priority review"], ["operator", "Counter review"], ["admin", "Administration"],
+    ] : []),
   ]);
   const navigation = new Map();
   let view = "inbox";
@@ -489,7 +528,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     detail.setAttribute("aria-label", admin ? "Version selection" : "Review");
     if (followControls) followControls.hidden = name !== "inbox";
     if (admin) await administration();
-    else if (name === "inbox") await refresh();
+    else if (name === "inbox" || name === "priority") await refresh();
     else await showCounters(name === "operator", {
       list, detail, element, labelled, select, button, call, pages, commit,
     });

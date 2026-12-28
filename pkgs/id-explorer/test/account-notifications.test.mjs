@@ -10,6 +10,8 @@ function inbox(send, user) {
   const command = data => send(user, "notifications", { owner: user.actor, ...data });
   return {
     list: (page = {}) => command({ op: "inbox", ...page }),
+    priority: (page = {}) => command({ op: "priority", ...page }),
+    resolve: id => command({ op: "resolve", id }),
     follow: (kind, subject, enabled = true) => command({ op: "follow", kind, subject, enabled }),
     mark: (id, read = true) => command({ op: "mark", id, read }),
   };
@@ -136,6 +138,61 @@ test("workerd: six admin classes, priority receipts and permanent separation fro
   assert.deepEqual((await admin.list()).map(row => row.kind), ["user"]);
   await send(operator, "demote", true);
   assert.deepEqual(await admin.list(), []);
+});
+
+test("workerd: private priority pages exclude unrelated notices and share one read ledger", async t => {
+  const { a, operator, send, restart } = await fixture(t);
+  const admin = inbox(send, operator), reader = inbox(send, a);
+  const receipt = async n => {
+    const row = { ref: proof(n), kind: "dmca-email", classification: "private",
+      source: "retained-delivery", at: Date.now() };
+    const notice = await send(operator, "source", row);
+    assert.ok(notice.id);
+    assert.deepEqual(await send(operator, "source", row), notice);
+    return notice.id;
+  };
+  assert.deepEqual(await reader.priority(), denied);
+  assert.deepEqual(await admin.priority(), []);
+  const first = await receipt(1);
+  for (let n = 2; n <= 40; n++) {
+    assert.ok((await send(operator, "source", { ref: proof(n), kind: "user", classification: "private",
+      source: "account-review", at: Date.now() })).id);
+  }
+  const second = await receipt(41);
+  const newest = await admin.priority({ limit: 1 });
+  assert.deepEqual(newest.map(row => row.id), [second]);
+  const third = await receipt(42);
+  const page = await admin.priority({ before: second });
+  assert.deepEqual(page.map(row => row.id), [first]);
+  assert.equal(page[0].destination, "priority");
+  assert.equal(page[0].read, false);
+  assert.deepEqual(await admin.resolve(first), page[0]);
+  assert.deepEqual(await admin.mark(first), { id: first, read: true });
+  await restart();
+  assert.deepEqual((await admin.priority()).map(row => [row.id, row.read]),
+    [[third, false], [second, false], [first, true]]);
+  const all = await admin.list({ limit: 64 });
+  assert.deepEqual(await admin.priority(), all.filter(row => row.kind === "dmca-email"));
+  assert.equal((await admin.resolve(first)).read, true);
+  const unrelated = all.find(row => row.kind === "user");
+  for (const arg of [{ before: unrelated.id }, { limit: 0 }, { limit: 65 }, { kind: "user" }])
+    assert.deepEqual(await admin.priority(arg), denied);
+  assert.deepEqual(await reader.resolve(first), denied);
+  assert.deepEqual(await send(operator, "notifications", { op: "resolve", owner: operator.actor,
+    id: second, ref: proof(41) }), denied);
+  await send(operator, "revoke", proof(41));
+  assert.deepEqual((await admin.priority()).map(row => row.id), [third, first]);
+  assert.deepEqual(await admin.priority({ before: second }), denied);
+  assert.deepEqual(await admin.resolve(second), denied);
+  assert.deepEqual(await admin.mark(second), denied);
+  await send(operator, "revoke", null);
+  await send(operator, "restrict", true);
+  assert.deepEqual(await admin.priority(), denied);
+  assert.deepEqual(await admin.resolve(first), denied);
+  await send(operator, "restrict", false);
+  await send(operator, "demote", true);
+  assert.deepEqual(await admin.priority(), denied);
+  assert.deepEqual(await admin.resolve(first), denied);
 });
 
 test("workerd: a held report alerts review once and keeps its read state when approved", async t => {

@@ -58,6 +58,7 @@ export class AccountNotifications {
       seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, ref TEXT NOT NULL, kind TEXT NOT NULL,
       classification TEXT NOT NULL, at INTEGER NOT NULL, actor TEXT, thread TEXT, chatroom TEXT)`);
     sql("CREATE INDEX IF NOT EXISTS notification_event_source ON notification_events(ref)");
+    sql("CREATE INDEX IF NOT EXISTS notification_event_kind ON notification_events(kind,seq)");
     for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_notifications_${op}
       BEFORE ${op} ON notification_events BEGIN SELECT RAISE(ABORT,'immutable notice'); END`);
     sql(`CREATE TABLE IF NOT EXISTS notification_follows(
@@ -137,25 +138,41 @@ export class AccountNotifications {
     return { ...result, destination: disposition ? "reviewed" : "screening" };
   }
 
+  #item(actor, id) {
+    check(graph(id));
+    const row = this.#authority.sql(`SELECT e.*,r.seen FROM notification_events e
+      LEFT JOIN notification_reads r ON r.event=e.id AND r.owner=?
+      WHERE e.id=?`, actor, id)[0];
+    const item = row && this.#visible(actor, row);
+    check(item);
+    return item;
+  }
+
   #inbox(actor, command) {
     const { sql } = this.#authority;
+    const priority = command.op === "priority";
+    if (priority) check(this.#trust.operator(actor) === true && canReadNamespace("private", this.#trust.ceiling(actor)));
     const { before = null, limit = 32 } = command;
     check((before === null || graph(before)) && Number.isInteger(limit) && limit > 0 && limit <= 64);
     if (before !== null) {
-      const boundary = sql("SELECT *,NULL AS seen FROM notification_events WHERE id=?", before)[0];
-      check(boundary && this.#visible(actor, boundary));
+      const boundary = this.#item(actor, before);
+      check(!priority || boundary.destination === "priority");
     }
+    // Filter before pagination. Other notifications must never bury the
+    // priority queue or consume any of its page slots.
+    const filter = priority ? "e.kind='dmca-email'" : `((e.actor IS NULL AND ?3=1) OR EXISTS(
+      SELECT 1 FROM notification_follows f WHERE f.owner=?1 AND f.start_seq<e.seq AND f.started<=e.at
+      AND ((f.kind='user' AND f.subject=e.actor) OR (f.kind='thread' AND f.subject=e.thread) OR
+        (f.kind='chatroom' AND f.subject=e.chatroom))))`;
+    const role = priority ? [] : [Number(this.#trust.operator(actor) === true)];
     const result = [];
     let cursor = before;
     while (result.length < limit) {
       const rows = sql(`SELECT e.*,r.seen FROM notification_events e
         LEFT JOIN notification_reads r ON r.event=e.id AND r.owner=?1
         WHERE (?2 IS NULL OR e.seq<(SELECT seq FROM notification_events WHERE id=?2))
-        AND ((e.actor IS NULL AND ?3=1) OR EXISTS(
-          SELECT 1 FROM notification_follows f WHERE f.owner=?1 AND f.start_seq<e.seq AND f.started<=e.at
-          AND ((f.kind='user' AND f.subject=e.actor) OR (f.kind='thread' AND f.subject=e.thread) OR
-            (f.kind='chatroom' AND f.subject=e.chatroom))))
-        ORDER BY e.seq DESC LIMIT 32`, actor, cursor, Number(this.#trust.operator(actor) === true));
+        AND ${filter}
+        ORDER BY e.seq DESC LIMIT 32`, actor, cursor, ...role);
       if (!rows.length) break;
       for (const row of rows) {
         cursor = row.id;
@@ -179,14 +196,17 @@ export class AccountNotifications {
       const live = this.#accounts.links.identity(session.sessionHash), actor = session.id;
       check(live?.id === actor && live.root === session.root && activeAccount(sql, actor));
       if (command.op === "follow") return this.#follow(actor, command);
-      if (command.op === "inbox") {
+      if (command.op === "resolve") {
+        exact(command, ["op", "owner", "id"]);
+        return this.#item(actor, command.id);
+      }
+      if (command.op === "inbox" || command.op === "priority") {
         check(Object.keys(command).every(key => ["op", "owner", "before", "limit"].includes(key)));
         return this.#inbox(actor, command);
       }
       exact(command, ["op", "owner", "id", "read"]);
       check(command.op === "mark" && graph(command.id) && typeof command.read === "boolean");
-      const row = sql("SELECT *,NULL AS seen FROM notification_events WHERE id=?", command.id)[0];
-      check(row && this.#visible(actor, row));
+      const row = this.#item(actor, command.id);
       if (command.read) sql("INSERT OR IGNORE INTO notification_reads VALUES(?,?,?)", actor, row.id, Date.now());
       else sql("DELETE FROM notification_reads WHERE owner=? AND event=?", actor, row.id);
       return { id: row.id, read: command.read };
