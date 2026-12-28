@@ -42,8 +42,8 @@ const headers = type=>({
   "content-security-policy":"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; "+
     "connect-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
 });
-async function bundle(contents) {
-  const result = await build({ write:false,bundle:true,platform:"browser",format:"esm",external:["node:zlib"],
+async function bundle(contents,external=[]) {
+  const result = await build({ write:false,bundle:true,platform:"browser",format:"esm",external:["node:zlib",...external],
     stdin:{ resolveDir:directory,contents } });
   return result.outputFiles[0].contents;
 }
@@ -70,7 +70,7 @@ export async function buildOfflineShell({ adapter,decoder,decoderPin,privateHost
   if (roots) adapter = resolve(directory,"player/isolation/offline-private.mjs");
   const home = await bundle(`import { startOfflineHome } from "./player/isolation/offline-home.mjs";
     import { unlock } from ${JSON.stringify(resolve(adapter))};
-    startOfflineHome(options=>unlock({ ...options,roots:${JSON.stringify(roots)} }),${JSON.stringify(decoderPin)});`);
+    startOfflineHome(options=>unlock({ ...options,roots:${JSON.stringify(roots)} }),${JSON.stringify(decoderPin)});`,roots ? ["/try/*"]:[]);
   const worker = await bundle('import "./player/isolation/worker.mjs";');
   const staticFiles = { "./":new TextEncoder().encode(html),"home.mjs":home,"worker.mjs":worker,"decoder.wasm":decoder };
   const manifest = {}, files = new Map();
@@ -85,5 +85,10 @@ export async function buildOfflineShell({ adapter,decoder,decoderPin,privateHost
   const script = new TextDecoder().decode(code)+
     "\nstartOfflineShell(self,"+payload+","+JSON.stringify(generation)+");\n";
   files.set("sw.mjs",{ bytes:new TextEncoder().encode(script),headers:headers("text/javascript") });
-  return { files,generation };
+  if (!roots) return { files,generation };
+  // Online-only bootstrap for the two explicitly marked private hosts.
+  // Serve separately, outside the offline service worker scope.
+  const client = await bundle(`import { mountPrivateOffline } from "./player/isolation/offline-private.mjs";
+    mountPrivateOffline(${JSON.stringify({ roots,decoderPin })});`,["/try/*"]);
+  return { files,generation,client };
 }

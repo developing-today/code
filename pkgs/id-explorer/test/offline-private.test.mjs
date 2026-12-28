@@ -6,7 +6,6 @@ import { createHash } from "node:crypto";
 import { mkdtemp,readFile,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { buildOfflineShell,publicOfflineRoots } from "../offline-shell-build.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
@@ -106,17 +105,9 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
       filename:"checklist.wasm",sha256:record.variant.buildSha256,bytes:wasm.bytes.slice().buffer }));
     const decoder = await readFile("graph/brotli/target/wasm32-unknown-unknown/release/id_brotli_decoder.wasm");
     const decoderPin = sha256(decoder);
-    const { files } = await buildOfflineShell({ privateHost:{ ...roots,ignored:"private-sentinel" },decoder,decoderPin });
+    const { files,client } = await buildOfflineShell({ privateHost:{ ...roots,ignored:"private-sentinel" },decoder,decoderPin });
     for (const { bytes } of files.values()) assert.equal(Buffer.from(bytes).includes("private-sentinel"),false);
-    const client = (await build({ write:false,bundle:true,platform:"browser",format:"esm",
-      external:["node:zlib","/try/*"],stdin:{ resolveDir:process.cwd(),contents:[
-        'import { connectPrivateOffline } from "./player/isolation/offline-private.mjs";',
-        'import { attachOfflineStore } from "/try/store/store.mjs";',
-        'const profile = await fetch("/try/player/profile",{cache:"no-store"});',
-        'const { id:owner } = await profile.json();',
-        'const options = '+JSON.stringify({ roots,decoderPin })+';',
-        'if (owner) attachOfflineStore(await connectPrivateOffline({ ...options,owner,signal:new AbortController().signal }));',
-      ].join("\n") } })).outputFiles[0].contents;
+    assert.equal(Buffer.from(client).includes("private-sentinel"),false);
     const errors = [], transfers = [], responses = [];
     const path = "/private-offline/";
     let origin;
@@ -220,9 +211,8 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
     await tap(first,"Open offline");
     await card.getByText(/Offline play/).waitFor();
     const home = origin+path;
-    await first.goto(home);
-    await first.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-    await first.getByText(/Offline shell installed/).waitFor();
+    // No connected visit to the offline page. Store prepared the shell.
+    assert.equal(await first.evaluate(async url=>(await navigator.serviceWorker.getRegistration(url))?.scope,home),home);
     await context.close();
     context = null;
     await stop();

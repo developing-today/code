@@ -66,15 +66,17 @@ function access(db,key,value) {
   });
 }
 
-export function devicePermit(session,fresh) {
+export function devicePermit(session,fresh,withdraw) {
   const { signal,check,epoch } = session;
   return navigator.locks.request("id.private-offline/v1",{ signal },async()=>{
     const db = await open();
     try {
       check();
       const sealed = fresh ? null : await access(db,"active");
+      if (withdraw && !sealed) return;
       const name = owner=>digest(encode(["id.offline-device/v1",location.origin,owner]));
       const slot = fresh ? name(fresh.grant.owner) : sealed.slot;
+      if (withdraw && slot!==name(withdraw.owner)) return;
       let key = await access(db,slot);
       if (!key && fresh) {
         key = await crypto.subtle.generateKey({ name:"AES-GCM",length:256 },false,["encrypt","decrypt"]);
@@ -92,6 +94,14 @@ export function devicePermit(session,fresh) {
         const clear = await crypto.subtle.decrypt(params,key,sealed.data);
         permit = JSON.parse(new TextDecoder().decode(clear));
         if (name(permit.grant.owner)!==slot) throw Error("Wrong device");
+        // An authenticated withdrawal supersedes the saved decision even
+        // if cached inventory or the currently open panel is unavailable.
+        if (withdraw && (!withdraw.approval || withdraw.approval===permit.grant.approval)) {
+          const iv = crypto.getRandomValues(new Uint8Array(12));
+          const data = await crypto.subtle.encrypt({ ...params,iv },key,encode({ ...permit,withdrawn:true }));
+          check();
+          await access(db,"active",{ slot,iv,data });
+        }
       }
       check();
       return { key,permit };

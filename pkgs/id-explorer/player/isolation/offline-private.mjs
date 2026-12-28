@@ -8,6 +8,7 @@ import { digest } from "../../graph/pack.mjs";
 import { graphId } from "../../graph/read-pull.mjs";
 import { offlinePlan } from "../../src/offline-install.mjs";
 import { devicePermit,deviceSession } from "./offline-device.mjs";
+import { prepareOfflineShell } from "./offline-home.mjs";
 import { createOfflineLibrary } from "./offline-library.mjs";
 
 const encode = value=>new TextEncoder().encode(JSON.stringify(value));
@@ -48,6 +49,7 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
     let live,stored;
     if (reader) {
       const response = await post(device,{ op:"catalog" },signal);
+      if (response.status===410) await devicePermit(device,null,{ owner:reader });
       requireAccess(response.ok);
       live = await response.json();
       const { grant,proof } = live;
@@ -68,7 +70,12 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
     const issuer = await verifyKey(roots.issuer);
     const account = ()=>device.active() ? owner : null;
     const policy = resolveCachePolicy(grant.policy);
-    let withdrawn = false;
+    let withdrawn = stored.permit.withdrawn===true;
+    async function withdraw() {
+      withdrawn = true;
+      try { await devicePermit(device,null,{ owner,approval }); }
+      catch { if (device.active()) device.invalidate(); }
+    }
     async function status(id,abort=signal) {
       check();
       if (withdrawn || !keys.includes(id)) return "revoked";
@@ -79,7 +86,7 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
         abort.throwIfAborted();
         return "unavailable";
       }
-      if (response.status===410) withdrawn = true;
+      if (response.status===410) await withdraw();
       if (withdrawn) return "revoked";
       if (response.status===204) return "current";
       if (response.status===503) return "unavailable";
@@ -114,7 +121,7 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
           async request(members,abort=signal) {
             requireAccess(live && permitted());
             const result = await post(device,{ op:"pack",id,members,session,approval },abort);
-            if (result.status===410) withdrawn = true;
+            if (result.status===410) await withdraw();
             requireAccess(permitted());
             return result;
           } };
@@ -145,8 +152,32 @@ export const unlock = options=>runtime(options);
 
 export async function connectPrivateOffline({ owner,signal,roots,decoderPin }) {
   requireAccess(owner && document.body.hasAttribute("data-private-offline"));
+  await prepareOfflineShell(new URL("/private-offline/",location.origin).href);
   const response = await fetch("/private-offline/decoder.wasm",{ signal,credentials:"omit",redirect:"error" });
   const decodeBrotli = await createBrotliDecoder(new Uint8Array(await response.arrayBuffer()),decoderPin);
   const createWorker = ()=>new Worker("/private-offline/worker.mjs",{ type:"module" });
   return createOfflineLibrary(await runtime({ signal,roots,decodeBrotli,createWorker },owner));
+}
+
+export async function mountPrivateOffline(options) {
+  if (!isSecureContext || window!==top || !document.body.hasAttribute("data-private-offline")) return;
+  const store = location.pathname==="/try/store/";
+  if (!store && location.pathname!=="/try/super/") return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  addEventListener("pagehide",()=>controller.abort(),{ once:true });
+  try {
+    const response = await fetch("/try/player/profile",{ signal,cache:"no-store",mode:"same-origin",
+      credentials:"same-origin",redirect:"error" });
+    requireAccess(response.ok);
+    const { id:owner } = await response.json();
+    if (!owner) return;
+    const attach = store ? (await import("/try/store/store.mjs")).attachOfflineStore :
+      (await import("/try/super/main.mjs")).attachOfflineSuper;
+    attach(await connectPrivateOffline({ ...options,owner,signal }));
+  } catch {
+    controller.abort();
+    const notice = document.querySelector("[data-offline-status]");
+    if (notice) notice.textContent = "Offline setup unavailable. Check this account or reconnect.";
+  }
 }

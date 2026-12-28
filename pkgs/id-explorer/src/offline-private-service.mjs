@@ -89,7 +89,9 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       if ((op!=="catalog" && approval!==revisionPin) || !current()) return refuse(410);
       requireAccess(["reviewed","first-party"].includes(release.route) &&
         release.priv.noAdditional && !release.priv.askedFor.length && !release.priv.canAskFor.length &&
-        !release.libraries.length && releaseManifest({ ...content,record }).id===target);
+        !release.libraries.length);
+      const canonical = releaseManifest({ ...content,record });
+      requireAccess(canonical.id===target && digest(manifest.bytes)===canonical.file.hash);
       const status = ()=>archive.status(reader,app,sha,signal,record);
       await admit({ record,signature },{ authority,status },signal);
       if (!current()) return refuse(410);
@@ -112,7 +114,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         const proof = await crypto.subtle.sign("Ed25519",signingKey,encode(grant));
         const payload = encode({ grant,proof:[...new Uint8Array(proof)],title,plans,
           binding:{ id,signed,receipt,chain },artifact,
-          manifest:{ file:manifest.file,bytes:[...manifest.bytes] },record,signature:[...signature] });
+          manifest:{ file:canonical.file,bytes:[...canonical.bytes] },record,signature:[...signature] });
         requireAccess(payload.length<=2<<20);
         response = new Response(payload,{ headers:{ ...headers,"content-type":"application/json" } });
       } else if (op==="pack") {
