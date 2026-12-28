@@ -573,23 +573,7 @@ snapshot_base = |m| if m.days == 0 { "" } else {
 }
 
 restore_base : Str -> Model
-restore_base = |text| {
-    initial = init(0)
-    if !Str.starts_with(text, "power ") {
-        initial
-    } else {
-        # A persisted base is one calculation, not an interactive command.
-        # Use the same bounded parser and errors, then only the calculator.
-        # Keeping game and workspace dispatch out of this second entry point
-        # lets the pinned Wasm optimizer avoid cloning that entire path.
-        match Commands.read(text, 160) {
-            Submit(words) => apply_calc(initial, words)
-            TooLong => Commands.fail(initial, "Use at most 160 UTF-8 bytes. Enter help for an example.")
-            Multiline => Commands.fail(initial, Commands.multiline_message)
-            _ => initial
-        }
-    }
-}
+restore_base = |text| if Str.starts_with(text, "power ") { update(init(0), 1, text) } else { init(0) }
 
 
 ## --- Challenge campaign (lane UA tranche CX; lane ZI tranche IE) -----
@@ -1042,19 +1026,22 @@ game_text = |m| {
 word_is : List(Str), U64, U64 -> Bool
 word_is = |words, idx, value| Commands.arg(words, idx) == value.to_str()
 
-game_valid : List(Str) -> Bool
-game_valid = |words| {
-    level = Portions.amount(Commands.arg(words, 1), 0)
-    score = Portions.amount(Commands.arg(words, 2), 0)
-    lives = Portions.amount(Commands.arg(words, 3), 0)
-    tries = Portions.amount(Commands.arg(words, 4), 0)
-    pick = Portions.amount(Commands.arg(words, 5), 0)
-    hints = Portions.amount(Commands.arg(words, 6), 0)
-    streak = Portions.amount(Commands.arg(words, 7), 0)
-    status = Portions.amount(Commands.arg(words, 8), 0)
-    set_no = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 18), 0) } else { 0 }
-    banked = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 19), 0) } else { 0 }
-    seed = if List.len(words) == 21 { Portions.amount(Commands.arg(words, 20), 0) } else { 0 }
+game_number : List(U64), U64 -> U64
+game_number = |numbers, index| List.get(numbers, index) ?? 0
+
+game_valid : List(Str), List(U64) -> Bool
+game_valid = |words, numbers| {
+    level = game_number(numbers, 1)
+    score = game_number(numbers, 2)
+    lives = game_number(numbers, 3)
+    tries = game_number(numbers, 4)
+    pick = game_number(numbers, 5)
+    hints = game_number(numbers, 6)
+    streak = game_number(numbers, 7)
+    status = game_number(numbers, 8)
+    set_no = if List.len(words) >= 20 { game_number(numbers, 18) } else { 0 }
+    banked = if List.len(words) >= 20 { game_number(numbers, 19) } else { 0 }
+    seed = if List.len(words) == 21 { game_number(numbers, 20) } else { 0 }
     canonical = word_is(words, 1, level) and word_is(words, 2, score)
         and word_is(words, 3, lives) and word_is(words, 4, tries)
         and word_is(words, 5, pick) and word_is(words, 6, hints)
@@ -1074,50 +1061,50 @@ game_valid = |words| {
         and banked <= set_no * 1980
         and score >= banked
         and score <= banked + max_earned(level, status)
-        and Portions.amount(Commands.arg(words, 9), 0) <= 8
-        and Portions.amount(Commands.arg(words, 10), 0) <= 9999999
-        and Portions.amount(Commands.arg(words, 11), 0) <= 3
-        and Portions.amount(Commands.arg(words, 12), 0) <= 3
-        and Portions.amount(Commands.arg(words, 13), 0) >= 1
-        and Portions.amount(Commands.arg(words, 13), 0) <= 99999
-        and Portions.amount(Commands.arg(words, 14), 0) <= 3
-        and Portions.amount(Commands.arg(words, 15), 0) <= 8
-        and Portions.amount(Commands.arg(words, 16), 0) <= 3
-        and Portions.amount(Commands.arg(words, 17), 0) <= 1
+        and game_number(numbers, 9) <= 8
+        and game_number(numbers, 10) <= 9999999
+        and game_number(numbers, 11) <= 3
+        and game_number(numbers, 12) <= 3
+        and game_number(numbers, 13) >= 1
+        and game_number(numbers, 13) <= 99999
+        and game_number(numbers, 14) <= 3
+        and game_number(numbers, 15) <= 8
+        and game_number(numbers, 16) <= 3
+        and game_number(numbers, 17) <= 1
 }
 
-with_game : Model, List(Str) -> Model
-with_game = |m, words| {
-    set_no = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 18), 0) } else { 0 }
-    banked = if List.len(words) >= 20 { Portions.amount(Commands.arg(words, 19), 0) } else { 0 }
-    seed = if List.len(words) == 21 { Portions.amount(Commands.arg(words, 20), 0) } else { 0 }
-    prev_ok = Portions.amount(Commands.arg(words, 17), 0) == 1
-        and Portions.amount(Commands.arg(words, 8), 0) == 1
-        and Portions.amount(Commands.arg(words, 9), 0) == Portions.amount(Commands.arg(words, 1), 0)
-        and Portions.amount(Commands.arg(words, 10), 0) == Portions.amount(Commands.arg(words, 2), 0)
-        and Portions.amount(Commands.arg(words, 11), 0) == Portions.amount(Commands.arg(words, 3), 0)
-        and Portions.amount(Commands.arg(words, 12), 0) == Portions.amount(Commands.arg(words, 4), 0)
-        and Portions.amount(Commands.arg(words, 13), 0) != Portions.amount(Commands.arg(words, 5), 0)
-        and Portions.amount(Commands.arg(words, 14), 0) == Portions.amount(Commands.arg(words, 6), 0)
-        and Portions.amount(Commands.arg(words, 15), 0) == Portions.amount(Commands.arg(words, 7), 0)
-        and Portions.amount(Commands.arg(words, 16), 0) == 1
+with_game : Model, List(Str), List(U64) -> Model
+with_game = |m, words, numbers| {
+    set_no = if List.len(words) >= 20 { game_number(numbers, 18) } else { 0 }
+    banked = if List.len(words) >= 20 { game_number(numbers, 19) } else { 0 }
+    seed = if List.len(words) == 21 { game_number(numbers, 20) } else { 0 }
+    prev_ok = game_number(numbers, 17) == 1
+        and game_number(numbers, 8) == 1
+        and game_number(numbers, 9) == game_number(numbers, 1)
+        and game_number(numbers, 10) == game_number(numbers, 2)
+        and game_number(numbers, 11) == game_number(numbers, 3)
+        and game_number(numbers, 12) == game_number(numbers, 4)
+        and game_number(numbers, 13) != game_number(numbers, 5)
+        and game_number(numbers, 14) == game_number(numbers, 6)
+        and game_number(numbers, 15) == game_number(numbers, 7)
+        and game_number(numbers, 16) == 1
     restored = { ..m,
-        game_level: Portions.amount(Commands.arg(words, 1), 0),
-        game_score: Portions.amount(Commands.arg(words, 2), 0),
-        game_lives: Portions.amount(Commands.arg(words, 3), 0),
-        game_tries: Portions.amount(Commands.arg(words, 4), 0),
-        game_pick: Portions.amount(Commands.arg(words, 5), 0),
-        game_hints: Portions.amount(Commands.arg(words, 6), 0),
-        game_streak: Portions.amount(Commands.arg(words, 7), 0),
-        game_status: Portions.amount(Commands.arg(words, 8), 0),
-        prev_level: Portions.amount(Commands.arg(words, 9), 0),
-        prev_score: Portions.amount(Commands.arg(words, 10), 0),
-        prev_lives: Portions.amount(Commands.arg(words, 11), 0),
-        prev_tries: Portions.amount(Commands.arg(words, 12), 0),
-        prev_pick: Portions.amount(Commands.arg(words, 13), 0),
-        prev_hints: Portions.amount(Commands.arg(words, 14), 0),
-        prev_streak: Portions.amount(Commands.arg(words, 15), 0),
-        prev_status: Portions.amount(Commands.arg(words, 16), 0),
+        game_level: game_number(numbers, 1),
+        game_score: game_number(numbers, 2),
+        game_lives: game_number(numbers, 3),
+        game_tries: game_number(numbers, 4),
+        game_pick: game_number(numbers, 5),
+        game_hints: game_number(numbers, 6),
+        game_streak: game_number(numbers, 7),
+        game_status: game_number(numbers, 8),
+        prev_level: game_number(numbers, 9),
+        prev_score: game_number(numbers, 10),
+        prev_lives: game_number(numbers, 11),
+        prev_tries: game_number(numbers, 12),
+        prev_pick: game_number(numbers, 13),
+        prev_hints: game_number(numbers, 14),
+        prev_streak: game_number(numbers, 15),
+        prev_status: game_number(numbers, 16),
         has_prev: prev_ok,
         game_set: set_no,
         game_banked: banked,
@@ -1145,10 +1132,17 @@ restore = |text| {
     parts = Campaign.split(text)
     if List.is_empty(parts.game_words) {
         restore_base(parts.base)
-    } else if game_valid(parts.game_words) {
-        with_game(restore_base(parts.base), parts.game_words)
-    } else {
+    } else if List.len(parts.game_words) > 21 {
         init(0)
+    } else {
+        # Parse once. Both the validation checks and the restored model
+        # read the same numbers, retaining canonical text checks and v1/v2.
+        numbers = List.map(parts.game_words, |word| Portions.amount(word, 0))
+        if game_valid(parts.game_words, numbers) {
+            with_game(restore_base(parts.base), parts.game_words, numbers)
+        } else {
+            init(0)
+        }
     }
 }
 
@@ -1156,9 +1150,6 @@ restore = |text| {
 ## Oracles: round the whole period once, including half-cent and tiny loads.
 expect lines(example(init(0))) == ["Cost: $29.70", "Energy: 180.000 kWh", "Daily use: 6.000 kWh"]
 expect lines(restore("power 500 1 1 1")) == ["Cost: $0.01", "Energy: 0.500 kWh", "Daily use: 0.500 kWh"]
-expect restore_base("power bad") == update(init(0), 1, "power bad")
-expect restore_base("power 1 2 3 4\nchallenge") == update(init(0), 1, "power 1 2 3 4\nchallenge")
-expect restore_base("challenge") == init(0)
 expect lines(restore("power 500 1 2 1")) == ["Cost: $0.01", "Energy: 1.000 kWh", "Daily use: 0.500 kWh"]
 expect lines(restore("power 0.1 0.01 1 0")) == ["Cost: $0.00", "Energy: under 0.001 kWh", "Daily use: under 0.001 kWh"]
 expect lines(restore("power 100 0 366 12")) == ["Cost: $0.00", "Energy: 0.000 kWh", "Daily use: 0.000 kWh"]
