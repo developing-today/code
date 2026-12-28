@@ -160,3 +160,11 @@ Its guarantees:
 
 Exit codes for the service: 2 usage/config, 1 runtime failure; a running
 service never exits 0.
+## Scheduled retention and indexing
+
+The hosted `atlas-search` Worker declares a six-hourly retention cron trigger
+(`17 */6 * * *` UTC, `#17373`, `pkgs/atlas-search/worker/wrangler.toml`) that
+runs `runScheduledCycle` over the `RETAINED` store. For the complete catalog
+of Cloudflare Worker cron triggers, Muse cron jobs, laptop timers, and GitHub
+Actions schedules, see the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).
