@@ -3,8 +3,8 @@
 //! (`id-worlds` audit wave 53, Refs #20785).
 
 use id_worlds::vm_observability::{
-    BudgetClass, FORBIDDEN_COMPOUND_SLUGS, FORBIDDEN_SLUG_TOKENS, MAX_METRIC_SLUG_LEN,
-    MetricSlug, ObservabilityError,
+    BudgetClass, FORBIDDEN_COMPOUND_SLUGS, FORBIDDEN_SLUG_TOKENS, MAX_METRIC_SLUG_LEN, MetricSlug,
+    ObservabilityError,
 };
 use proptest::prelude::*;
 

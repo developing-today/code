@@ -609,11 +609,8 @@ fn pull_from_offset_enforces_preconditions_and_error_branches() -> Result<()> {
     let (mut store, _dir) = open_temp_store()?;
 
     // 1. Missing admission fails closed without touching HTTP.
-    let no_admission = BridgeHttpClient::new(
-        TEST_BINDING,
-        SigningKey::from_bytes(&[7u8; 32]),
-        TEST_BASE,
-    );
+    let no_admission =
+        BridgeHttpClient::new(TEST_BINDING, SigningKey::from_bytes(&[7u8; 32]), TEST_BASE);
     let mut http = ScriptedHttp::default();
     let err_no_adm = block_on(pull_from_offset(
         &no_admission,
@@ -743,7 +740,10 @@ fn pull_from_offset_enforces_preconditions_and_error_branches() -> Result<()> {
                 "entries": []
             }),
         ),
-        json_resp(200, &serde_json::json!({ "status": "committed", "committed": 1 })),
+        json_resp(
+            200,
+            &serde_json::json!({ "status": "committed", "committed": 1 }),
+        ),
         error_resp(404, "not_found", "disappeared mid-stream"),
     ]);
     let err_second_404 = block_on(pull_from_offset(

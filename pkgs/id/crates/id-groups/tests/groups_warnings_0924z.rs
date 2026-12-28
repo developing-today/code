@@ -15,7 +15,10 @@ fn size_tier_is_monotone_and_matches_exact_boundaries() {
     for count in [0, 1, 95, 96, 97, 127, 128, 129, 999, 1_000, 1_001, 10_000] {
         let tier = size_tier(count);
         assert!(tier >= prev, "size_tier must be monotone at {count}");
-        assert!(tier <= count, "size_tier cannot exceed member count {count}");
+        assert!(
+            tier <= count,
+            "size_tier cannot exceed member count {count}"
+        );
         prev = tier;
     }
     assert_eq!(size_tier(95), 0);

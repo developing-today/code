@@ -12,7 +12,12 @@ use id_grants::{
     Requester, Scope, Subject,
 };
 
-fn grant_for(id: &str, subject: Subject, scopes: BTreeSet<Scope>, ops: BTreeSet<Operation>) -> Grant {
+fn grant_for(
+    id: &str,
+    subject: Subject,
+    scopes: BTreeSet<Scope>,
+    ops: BTreeSet<Operation>,
+) -> Grant {
     Grant {
         id: GrantId(id.to_owned()),
         issuer: "owner-0924z".to_owned(),

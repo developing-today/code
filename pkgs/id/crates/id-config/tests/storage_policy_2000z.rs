@@ -24,10 +24,16 @@ fn advertised_adapters_and_defaults_are_consistent() {
     assert_eq!(resolved, ResolvedStorage::default());
     assert_eq!(resolved.local_store.adapter, "redb");
     assert_eq!(resolved.local_store.durability, "fsync");
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::Full);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::Full
+    );
     assert!(resolved.local_store.sync_participation.is_synced());
     assert_eq!(resolved.local_store.sync_participation.as_str(), "full");
-    assert_eq!(resolved.event_log.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.event_log.sync_participation,
+        SyncParticipation::None
+    );
     assert!(!resolved.event_log.sync_participation.is_synced());
     assert_eq!(resolved.event_log.sync_participation.as_str(), "none");
 }
@@ -52,7 +58,10 @@ fn explicit_overrides_preserve_defaults_for_absent_fields() {
     assert!(resolved.has_object_store());
     assert_eq!(resolved.local_store.adapter, "redb");
     assert_eq!(resolved.local_store.durability, "fsync");
-    assert_eq!(resolved.local_store.sync_participation, SyncParticipation::None);
+    assert_eq!(
+        resolved.local_store.sync_participation,
+        SyncParticipation::None
+    );
     let obj = resolved.object_store.as_ref().expect("object_store set");
     assert_eq!(obj.adapter, "s3");
     assert_eq!(obj.retention_class, "default");

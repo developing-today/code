@@ -111,8 +111,12 @@ impl ReplayBatch {
             final_state_hash: digest(&format!("{game}-final-{}", hex_player(winner))),
             frontiers: Vec::new(),
         };
-        self.claims
-            .push(make_signed(&format!("{game}-claim-{seat}"), author, 2, body));
+        self.claims.push(make_signed(
+            &format!("{game}-claim-{seat}"),
+            author,
+            2,
+            body,
+        ));
         Ok(())
     }
 
@@ -351,7 +355,10 @@ fn tracking_partial_witness_policy_toggle_gates_counting_deterministically()
             outcome: hex_player(PLAYER_A),
         }
     );
-    assert_eq!(strict_view.matches[0].state, permissive_view.matches[0].state);
+    assert_eq!(
+        strict_view.matches[0].state,
+        permissive_view.matches[0].state
+    );
     assert!(matches!(
         strict_view.matches[0].basis,
         CountingBasis::WitnessPartial

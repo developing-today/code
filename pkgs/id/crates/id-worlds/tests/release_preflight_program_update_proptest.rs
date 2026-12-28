@@ -14,7 +14,9 @@ use id_worlds::program_update::{
     UpdateRefusal, UpdateSummary, check_line, decide_update, discover, updated_install_record,
 };
 use id_worlds::release_preflight::{UnverifiedRelease, verify_active_release};
-use id_worlds::world::{BundleProvenance, InstallPolicy, ModuleProvenance, TrustBasis, TrustDecision};
+use id_worlds::world::{
+    BundleProvenance, InstallPolicy, ModuleProvenance, TrustBasis, TrustDecision,
+};
 use proptest::prelude::*;
 
 const BASE_PAYLOAD: &[u8] = b"\0asm\x01\0\0\0 wave56";
@@ -45,7 +47,10 @@ fn build_signed_release(
             http_fetch_sources: &[],
             level: None,
         },
-        CapabilityReleaseInputs { requested, optional },
+        CapabilityReleaseInputs {
+            requested,
+            optional,
+        },
         author,
     )
     .expect("valid capability release export")

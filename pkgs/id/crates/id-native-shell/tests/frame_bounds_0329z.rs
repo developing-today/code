@@ -47,7 +47,10 @@ fn resize_frame_enforces_min_and_max_dimension_bounds() -> Result<(), String> {
     ] {
         assert_eq!(
             resize_frame(w, h),
-            Err(FrameError::ResizeOutOfRange { width: w, height: h })
+            Err(FrameError::ResizeOutOfRange {
+                width: w,
+                height: h
+            })
         );
     }
     Ok(())

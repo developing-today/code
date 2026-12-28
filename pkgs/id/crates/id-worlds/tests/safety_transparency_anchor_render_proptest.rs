@@ -4,8 +4,8 @@ use id_store::chat_anchor::LinkState;
 use id_worlds::chat_anchor_render::render_anchor_header;
 use id_worlds::safety_review_queue::ClosureLog;
 use id_worlds::safety_transparency::{
-    ReadAuthority, TRANSPARENCY_SCHEMA_VERSION, TransparencyAction, TransparencyError,
-    ViewLimits, ViewRequest, WorldActor, action_hash, replay,
+    ReadAuthority, TRANSPARENCY_SCHEMA_VERSION, TransparencyAction, TransparencyError, ViewLimits,
+    ViewRequest, WorldActor, action_hash, replay,
 };
 use id_worlds::world::MAX_JOURNAL_VERSION;
 use proptest::prelude::*;

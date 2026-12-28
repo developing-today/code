@@ -11,7 +11,7 @@ use anyhow::Result;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer as _, SigningKey};
 use id_sync::replay::{
-    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, MAX_BYTES, PAGE, Progress, Replica, ReplayGraph, Trust,
+    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, MAX_BYTES, PAGE, Progress, ReplayGraph, Replica, Trust,
     check_id,
 };
 use iroh_base::{EndpointId, SecretKey};
@@ -209,7 +209,10 @@ fn constants_and_default_replica_slots() -> Result<()> {
 
     let dir_default = tempdir()?;
     let default_replica = Replica::open(dir_default.path(), &[], &[])?;
-    assert_eq!(default_replica.available_slots(), DEFAULT_MAX_CONCURRENT_SLOTS);
+    assert_eq!(
+        default_replica.available_slots(),
+        DEFAULT_MAX_CONCURRENT_SLOTS
+    );
     assert_eq!(default_replica.writer_count(), 0);
 
     let dir_zero = tempdir()?;

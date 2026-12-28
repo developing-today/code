@@ -39,13 +39,17 @@ fn content_range_parsing_completion_and_row_count_matching() -> Result<(), Strin
     let complete = ContentRange::parse("0-9/10")
         .ok_or_else(|| "expected valid ContentRange for 0-9/10".to_owned())?;
     if complete.says_complete() != Some(true) || !complete.describes(10) || complete.describes(9) {
-        return Err(format!("unexpected complete ContentRange behavior: {complete:?}"));
+        return Err(format!(
+            "unexpected complete ContentRange behavior: {complete:?}"
+        ));
     }
 
     let partial = ContentRange::parse("0-9/25")
         .ok_or_else(|| "expected valid ContentRange for 0-9/25".to_owned())?;
     if partial.says_complete() != Some(false) || !partial.describes(10) {
-        return Err(format!("unexpected partial ContentRange behavior: {partial:?}"));
+        return Err(format!(
+            "unexpected partial ContentRange behavior: {partial:?}"
+        ));
     }
 
     let empty = ContentRange::parse("*/0")
@@ -99,7 +103,9 @@ fn response_classification_and_grantee_error_collapse() -> Result<(), String> {
     }
     let owner_rate = rate_limit.to_error(Audience::Owner);
     if !owner_rate.code().is_retryable() {
-        return Err(format!("expected 429 ErrorCode to be retryable: {owner_rate:?}"));
+        return Err(format!(
+            "expected 429 ErrorCode to be retryable: {owner_rate:?}"
+        ));
     }
     Ok(())
 }

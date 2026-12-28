@@ -40,10 +40,7 @@ fn plane_sections_and_link_carriers_match_design_contract() {
         LinkKind::carriers(PeerOperation::SyncSend),
         &[LinkKind::Sync, LinkKind::SendOnly]
     );
-    assert_eq!(
-        LinkKind::carriers(PeerOperation::Relay),
-        &[LinkKind::Query]
-    );
+    assert_eq!(LinkKind::carriers(PeerOperation::Relay), &[LinkKind::Query]);
 
     assert!(!id_config::planes::class_allows(
         PeerClass::Unknown,
