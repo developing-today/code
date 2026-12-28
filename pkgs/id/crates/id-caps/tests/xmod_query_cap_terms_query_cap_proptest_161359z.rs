@@ -27,9 +27,9 @@ fn arb_freshness_contract() -> impl Strategy<Value = FreshnessContract> {
 
 fn make_cap(graph_bytes: [u8; 32], query_digest: [u8; 32], expires_at: u64) -> QueryCap {
     QueryCap {
-        graph: LogicalGraphId::from_bytes(graph_bytes),
+        graph: LogicalGraphId::new(graph_bytes),
         query_digest,
-        frontier_pin: Frontier::default(),
+        frontier_pin: Frontier([0u8; 32]),
         expires_at,
     }
 }
