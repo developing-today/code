@@ -239,9 +239,10 @@ proptest! {
         prop_assert_eq!(http.requests[0].method.as_str(), "GET");
         prop_assert_eq!(http.requests[0].url.as_str(), "https://hosted.example/v1/log");
         prop_assert_eq!(http.requests[1].method.as_str(), "PUT");
+        let expected_group_url = format!("https://hosted.example/v1/log/groups/{group}");
         prop_assert_eq!(
             http.requests[1].url.as_str(),
-            format!("https://hosted.example/v1/log/groups/{group}").as_str()
+            expected_group_url.as_str()
         );
         let parsed_req: Result<serde_json::Value, _> = serde_json::from_slice(&http.requests[1].body);
         prop_assert!(parsed_req.is_ok());
@@ -350,10 +351,10 @@ proptest! {
         }
 
         let r_caught = block_on(client.poll_log(&mut http, &group, &member, 4, lease_ms));
-        prop_assert!(matches!(r_caught, Ok(LogPoll::CaughtUp { committed, head }) if committed == offset && head == offset));
+        prop_assert!(matches!(r_caught, Ok(LogPoll::CaughtUp { committed, head }) if committed == offset && head == offset), "expected CaughtUp at offset");
 
         let r_busy = block_on(client.poll_log(&mut http, &group, &member, 4, lease_ms));
-        prop_assert!(matches!(r_busy, Ok(LogPoll::Busy { ref holder, until: u }) if holder == "other-member" && u == until));
+        prop_assert!(matches!(r_busy, Ok(LogPoll::Busy { ref holder, until: u }) if holder == "other-member" && u == until), "expected Busy with holder/until");
 
         let r_not_ready = block_on(client.poll_log(&mut http, &group, &member, 4, lease_ms));
         prop_assert!(matches!(r_not_ready, Ok(LogPoll::NotReady)));
@@ -383,13 +384,13 @@ proptest! {
         ]);
 
         let r1 = block_on(client.commit_log(&mut http, &group, &member, "l-1", to));
-        prop_assert!(matches!(r1, Ok(LogCommit::Committed { committed }) if committed == to));
+        prop_assert!(matches!(r1, Ok(LogCommit::Committed { committed }) if committed == to), "expected Committed at to");
 
         let r2 = block_on(client.commit_log(&mut http, &group, &member, "l-2", to));
         prop_assert!(matches!(r2, Ok(LogCommit::LeaseLost)));
 
         let r3 = block_on(client.commit_log(&mut http, &group, &member, "l-3", to));
-        prop_assert!(matches!(r3, Ok(LogCommit::OutOfRange { from: f, to: t }) if f == from && t == to));
+        prop_assert!(matches!(r3, Ok(LogCommit::OutOfRange { from: f, to: t }) if f == from && t == to), "expected OutOfRange with from/to");
 
         let r4 = block_on(client.commit_log(&mut http, &group, &member, "l-4", to));
         prop_assert!(matches!(r4, Ok(LogCommit::UnknownGroup)));
@@ -401,7 +402,7 @@ proptest! {
             prop_assert!(matches!(
                 refused,
                 Some(BridgeHttpError::Refused { status: 500, code, .. }) if code == "internal_error"
-            ));
+            ), "expected Refused internal_error for status 500");
         }
     }
 }
