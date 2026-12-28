@@ -3,6 +3,7 @@
 import { createLaunchPolicy } from "./launch.mjs";
 import { conditionSettings } from "./condition-store.mjs";
 import { denialJournal } from "./denial-store.mjs";
+import { permissionLimits } from "./permission-limits.mjs";
 import { keptGrants } from "./kept-grants.mjs";
 import { standingJournal } from "./standing-journal.mjs";
 import { connectedRelease } from "../../src/connected-release.mjs";
@@ -30,6 +31,7 @@ export async function conditionWallet(input) {
   const bind = denialJournal({ actor: user, publicKey, signal: snapshot.signal,
     store: options.denialStore, report: options.report });
   const journal = options.standing ? standingJournal({ ...options.standing, user, keys, signal: snapshot.signal }) : undefined;
+  const limits = journal && permissionLimits({ ...options.standing, user, signal: snapshot.signal });
   const kept = journal && keptGrants({ ...options.standing, user, keys, now, signal: snapshot.signal, blocked: bind.blocked });
   const launchPolicy = createLaunchPolicy({ user, keys, prompt, append, now, windowMs,
     rideAlong: snapshot.rideAlong, launchBlocks: bind.launchBlocks, journal });
@@ -68,6 +70,7 @@ export async function conditionWallet(input) {
       };
       const graph = controls.publicGraph?.policy ?? null;
       controls.escalation = { ...extra, ...bind({ publisher, app, appKey, prompt, retain }),
+        requestLimits: controls.launchDelegate ? limits : undefined,
         kept: kept?.bind({ publisher, app, appKey, graph, authority, delegate: controls.launchDelegate }) };
     }
     return { ...controls, launchPolicy, releaseSignal };
