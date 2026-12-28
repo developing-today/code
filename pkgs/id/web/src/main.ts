@@ -1164,6 +1164,7 @@ async function init(): Promise<void> {
             doc_id: hash,
             name: filename,
             doc: state.doc,
+            ...(Number.isInteger(state.version) && state.version >= 0 ? { collab_version: state.version } : {}),
           }),
         });
 
