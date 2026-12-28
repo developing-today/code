@@ -125,7 +125,7 @@ proptest! {
             unreachable!();
         };
         let err = SuiteRegistry::v1().verify(&unknown_env, &pk);
-        prop_assert_eq!(err, Err(SuiteError::UnknownSuite(unknown_suite)));
+        prop_assert_eq!(err.as_ref(), Err(&SuiteError::UnknownSuite(unknown_suite)));
         if let Err(e) = err {
             prop_assert!(e.is_policy_rejection());
             prop_assert_eq!(e.label(), "unknown_suite");
@@ -150,8 +150,8 @@ proptest! {
         prop_assert!(empty_registry.is_empty());
         let disallowed = empty_registry.verify(&v1_env, &pk);
         prop_assert_eq!(
-            disallowed,
-            Err(SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
+            disallowed.as_ref(),
+            Err(&SuiteError::DisallowedSuite(SUITE_ED25519_DET_CBOR_V1))
         );
         if let Err(e) = disallowed {
             prop_assert!(e.is_policy_rejection());
