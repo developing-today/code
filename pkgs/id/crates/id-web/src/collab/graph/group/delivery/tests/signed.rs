@@ -314,10 +314,11 @@ fn test_signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<
         Some(&mut other_devices[0]),
         cleared,
     )?;
-    let conflict = leader
-        .retain_packet(owner_live, &mut store, &rival.encode()?, cleared)
-        .unwrap_err();
-    assert!(conflict.is::<id_store::collab_graph::DocumentConflict>());
+    let conflict = leader.retain_packet(owner_live, &mut store, &rival.encode()?, cleared);
+    assert!(matches!(
+        conflict,
+        Err(error) if error.is::<id_store::collab_graph::DocumentConflict>()
+    ));
     assert!(
         peer.relay_packet(
             Live {

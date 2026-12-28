@@ -46,7 +46,8 @@ proptest! {
         if complete && current_sequence > 0 {
             prop_assert!(decode(&encoded).is_err());
         } else {
-            let decoded = decode(&encoded).expect("decode encoded fixture");
+            let decoded = decode(&encoded)
+                .map_err(|error| TestCaseError::fail(error.to_string()))?;
             prop_assert_eq!(decoded.header, header);
             prop_assert!(decoded.events.is_empty());
         }
@@ -76,7 +77,8 @@ proptest! {
         if val_a == val_b {
             prop_assert_eq!(first_divergence(&snap_a, &snap_b), None);
         } else {
-            let div = first_divergence(&snap_a, &snap_b).expect("must report divergence");
+            let div = first_divergence(&snap_a, &snap_b)
+                .ok_or_else(|| TestCaseError::fail("different snapshots must diverge"))?;
             prop_assert_eq!(div.sequence, seq);
             prop_assert_eq!(div.key, key);
             prop_assert_eq!(div.first, Some(serde_json::json!(val_a)));
@@ -97,13 +99,16 @@ proptest! {
         // Non-hex memo key fails closed.
         prop_assert!(shared_key(&secret_a, &scope, "not-a-hex-key").is_none());
 
-        let k1 = shared_key(&secret_a, &scope, &memo_key).expect("valid hex key");
-        let k2 = shared_key(&secret_a, &scope, &memo_key).expect("deterministic key");
+        let k1 = shared_key(&secret_a, &scope, &memo_key)
+            .ok_or_else(|| TestCaseError::fail("generated hex memo key must be valid"))?;
+        let k2 = shared_key(&secret_a, &scope, &memo_key)
+            .ok_or_else(|| TestCaseError::fail("same valid memo key must derive consistently"))?;
         prop_assert_eq!(&k1, &k2);
         prop_assert_eq!(k1.len(), 64);
 
         if secret_a != secret_b {
-            let k_other = shared_key(&secret_b, &scope, &memo_key).expect("other secret key");
+            let k_other = shared_key(&secret_b, &scope, &memo_key)
+                .ok_or_else(|| TestCaseError::fail("generated hex memo key must be valid"))?;
             prop_assert_ne!(k1, k_other);
         }
 
@@ -111,9 +116,11 @@ proptest! {
             output,
             next_snapshot,
         };
-        let expected_res = value_result(&memo_key, &value).expect("valid value_result");
+        let expected_res = value_result(&memo_key, &value)
+            .ok_or_else(|| TestCaseError::fail("valid memo value must produce a result"))?;
         let key = SigningKey::from_bytes(&builder_bytes);
-        let receipt = sign_value(&key, &memo_key, &value).expect("valid sign_value");
+        let receipt = sign_value(&key, &memo_key, &value)
+            .ok_or_else(|| TestCaseError::fail("valid memo value must produce a signature"))?;
         prop_assert_eq!(receipt.result, expected_res);
     }
 }
