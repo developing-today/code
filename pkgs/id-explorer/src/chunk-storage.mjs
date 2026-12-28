@@ -71,8 +71,20 @@ export function chunkStorage({ storage, sql, inspect, current, holding, now, usa
       permit();
       sql("INSERT OR IGNORE INTO graph_holding_chunks VALUES(?,?,?)", id, hash, bytes.slice().buffer);
     }
+    const abandon = () => storage.transactionSync(() => discard(id));
+    const cancel = () => {
+      try { abandon(); } catch { /* retry on unwind or after expiry */ }
+    };
+    async function* guarded() {
+      permit();
+      for await (const bytes of parts) {
+        permit();
+        yield bytes;
+      }
+    }
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
-      const saved = await storeChunkedObject(parts, { ...reader(id, permit),
+      const saved = await storeChunkedObject(guarded(), { ...reader(id, permit),
         putChunk: put, putNode: (hash, _file, bytes) => put(hash, bytes),
       }, { expectedHash: file.hash, maxBytes: file.size, signal });
       permit();
@@ -84,7 +96,8 @@ export function chunkStorage({ storage, sql, inspect, current, holding, now, usa
         return true;
       }, sink(namespace, scope.account));
     } finally {
-      storage.transactionSync(() => discard(id));
+      signal?.removeEventListener("abort", cancel);
+      abandon();
     }
   }
 
@@ -110,6 +123,16 @@ export function chunkStorage({ storage, sql, inspect, current, holding, now, usa
       permit();
       return event.account === scope.account && allowances.admit(event);
     });
+    // A reader may pause between pulls. An aborted request must settle
+    // without waiting for a transport to call next() again.
+    function settle() {
+      if (usage.reconcile({ id, namespace, bytes: actual }))
+        observer.observe({ storage: { storedBytes: 0, egressBytes: actual, replicaRequests: 0, pinRequests: 0 } });
+    }
+    const cancel = () => {
+      try { settle(); } catch { /* the reservation remains charged */ }
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
       const store = reader(held.generation, permit);
       for await (const bytes of readChunkedObject(store, object, file, { start, end, maxBytes, signal })) {
@@ -120,10 +143,8 @@ export function chunkStorage({ storage, sql, inspect, current, holding, now, usa
       }
       check(actual === end - start);
     } finally {
-      // Count only verified payload actually yielded to the transport.
-      // This path does not invent a transfer-strategy decision.
-      if (usage.reconcile({ id, namespace, bytes: actual }))
-        observer.observe({ storage: { storedBytes: 0, egressBytes: actual, replicaRequests: 0, pinRequests: 0 } });
+      signal?.removeEventListener("abort", cancel);
+      settle();
     }
   }
 

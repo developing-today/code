@@ -1,3 +1,4 @@
+import { chunkFixture } from "./chunk-storage-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
@@ -202,22 +203,6 @@ test("#32543 failed SQLite writes roll back admission and an active session cann
   assert.equal(host.allowances.account(a, user).usage.egressBytes, state.bytes);
 });
 
-async function chunkFixture(size) {
-  const { storeChunkedObject } = await import("../graph/chunks.mjs");
-  const bytes = new Uint8Array(size);
-  for (let i = 0; i < size; i++) bytes[i] = (i * 13 + (i >>> 18)) & 255;
-  const nodes = new Map();
-  const parts = function* () {
-    for (let i = 0; i < size; i += 65536) yield bytes.subarray(i, i + 65536);
-  };
-  const { id, file } = await storeChunkedObject(parts(), {
-    putChunk: (hash, data) => nodes.set(hash, data),
-    putNode: (hash, _, data) => nodes.set(hash, data),
-    getNode: hash => nodes.get(hash), getChunk: hash => nodes.get(hash),
-  }, { maxBytes: size });
-  return { id, file, parts, bytes };
-}
-
 test("#32543 chunked files reserve once and charge only verified payload delivered across a restart", async t => {
   const { host, a, b, first, user, configure, open, meter, db, state } = await fixture(t);
   const size = MAX_PACK + 769;
@@ -301,4 +286,34 @@ test("#32543 interrupted, corrupt and superseded chunk uploads release their own
   assert.equal(host.allowances.namespace(a, first).usage.egressBytes, 0);
   host.drop(a, first, id);
   empty();
+});
+
+test("#32543 stale generation cannot commit or delete a replacement, even after expiry", async t => {
+  const { host, open, a, first, user, db } = await fixture(t);
+  const { id, file, parts } = await chunkFixture(530000);
+  const arrived = Promise.withResolvers(), resume = Promise.withResolvers();
+  const stalled = host.storeChunks(a, first, id, file, (async function* () {
+    yield* parts();
+    arrived.resolve();
+    await resume.promise;
+  })());
+  await arrived.promise;
+  try {
+    assert.equal(host.pruneUploads(), 0);
+    assert.equal(host.allowances.namespace(a, first).usage.storedBytes, 0);
+    assert.ok(db.sql.exec("SELECT count(*) AS n FROM graph_holding_chunks").toArray()[0].n > 0);
+    db.sql.exec("UPDATE storage_uploads SET expires=?", Date.now());
+    const fresh = open();
+    assert.equal(db.sql.exec("SELECT count(*) AS n FROM graph_holding_chunks").toArray()[0].n, 0);
+    await fresh.storeChunks(a, first, id, file, parts());
+    assert.equal(fresh.allowances.account(a, user).accountUsage.storedBytes, file.size);
+  } finally { resume.resolve(); }
+  await assert.rejects(stalled);
+  const stream = host.readChunks(a, first, id);
+  const sent = (await stream.next()).value.length;
+  host.drop(a, first, id);
+  await host.storeChunks(a, first, id, file, parts());
+  await assert.rejects(stream.next());
+  assert.equal(host.allowances.namespace(a, first).usage.egressBytes, sent);
+  assert.equal(host.allowances.namespace(a, first).usage.storedBytes, file.size);
 });
