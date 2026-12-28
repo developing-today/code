@@ -40,7 +40,21 @@ recompute the graph ID with `graphRecord(document).id`. The public object
 has no user ID, signer, preference history, friends, query or target.
 A rare combination of custom weights can still be recognizable to someone
 who already knows it. Keep personalized resolution traces private.
-The handler is tested privately and has no production route yet.
+
+The public Launchpad Worker advertises `rankingWeights` in
+`/.well-known/id-graph`. Append the exact `trace.weights` graph ID
+to that URL, preserving its slash. For example, request
+`GET /try/graph/weights/content/raw-blake3-256.<64 lowercase hex digits>`.
+`HEAD` checks availability. The catalog serves only immutable vectors
+already published by `prepare`. No login is required. A missing version
+returns 404 and a failed integrity check returns 503. No query selector
+can choose a reader, enumerate policies or initiate a search.
+
+Validate the returned document with `graphRecord(document).id` against
+the exact trace version. A historical vector explains the recorded
+decision. It does not report the latest settings or grant access to
+the underlying objects. Test locally with
+`node --test test/namespace-weight-route.test.mjs`.
 
 ## Federation
 

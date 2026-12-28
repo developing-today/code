@@ -28,6 +28,7 @@
 
 pub mod catalog;
 pub mod content;
+pub mod embed_store;
 pub mod keyword;
 pub mod local;
 pub mod scan;
@@ -46,21 +47,23 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 use crate::filters::Sensitivity;
 use crate::turso::{HttpTransport, PipelineTransport};
-use crate::types::Stmt;
+use crate::types::{Stmt, Value};
 
 pub use catalog::{CATALOG_FORMAT, CommittedCatalog, CommittedShard};
 pub use content::{
     ContentStore, ContentStores, content_store_name, discover_content_stores,
     parse_content_store_name,
 };
+pub use embed_store::ShardEmbeddingStore;
 pub use keyword::{
     KeywordStore, KeywordStores, discover_keyword_stores, keyword_store_name,
     parse_keyword_store_name,
 };
 pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
 pub use scan::{
-    FanoutBranch, FanoutQuery, FanoutResult, MultiFanoutQuery, ShardHit, ShardedBackend,
-    fanout_scan, fanout_scan_multi, fuse_model_branches, merge_top_k,
+    FANOUT_CANCELLED, FanoutBranch, FanoutQuery, FanoutResult, MergeProof, MultiFanoutQuery,
+    ShardHit, ShardPage, ShardProof, ShardedBackend, fanout_scan, fanout_scan_multi,
+    fanout_scan_multi_streaming, fanout_scan_streaming, fuse_model_branches, merge_top_k,
 };
 
 /// Name prefix shared by every core-tier database (scan shards and
@@ -515,6 +518,16 @@ pub struct ShardInfo {
     pub source_unit: Option<String>,
     /// `count(*)` of `chunks` at discovery time.
     pub chunks: u64,
+    /// Whether discovery verified a usable DiskANN index over the
+    /// set's vector table on this shard (#32979): the index and its
+    /// shadow table are both registered and the shadow's row count
+    /// equals the vector table's row count. Index-mode fan-out
+    /// queries use the index only on shards where this holds; every
+    /// other shard is scanned exactly. (The current tursodb shard
+    /// engine cannot create vector indexes at all, so this is false
+    /// on every shard until the engine gains index support or a
+    /// shard is rebuilt on the libsql engine.)
+    pub vec_index: bool,
     /// Whether the shard carries the session-metadata tables
     /// (messages link rows + sessions + session_labels) that the
     /// fan-out's session-filtered statements join against (#34290).
@@ -622,11 +635,12 @@ impl ShardSet {
             .iter()
             .map(|s| {
                 format!(
-                    "{}\t{}\t{}\t{}",
+                    "{}\t{}\t{}\t{}\t{}",
                     s.name,
                     s.tier,
                     s.chunks,
-                    s.source_unit.as_deref().unwrap_or("")
+                    s.source_unit.as_deref().unwrap_or(""),
+                    s.vec_index as u8
                 )
             })
             .collect();
@@ -716,6 +730,7 @@ fn probe(
     expected_embedding_model: &str,
     committed: Option<&CommittedShard>,
     allow_mixed_models: bool,
+    vec_table: &str,
 ) -> Result<(ShardInfo, Arc<dyn ShardTransport>)> {
     let t = connector.connect(&c.endpoint, c.tier)?;
     let m = Manifest::read(t.as_ref())
@@ -787,32 +802,17 @@ fn probe(
             )));
         }
     }
-    let mut result_sets = t.pipeline(&[
-        Stmt::new("SELECT COUNT(*) AS n FROM chunks", vec![]),
-        // #34290 session-metadata capability probe: the three
-        // tables the fan-out's session-filter subquery joins.
-        // sqlite_master always exists, so this never errors on a
-        // shard that predates the metadata step — it just counts 0.
-        Stmt::new(
-            "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' \
-             AND name IN ('messages', 'sessions', 'session_labels')",
-            vec![],
-        ),
-    ])?
-    .into_iter();
-    let n = result_sets
+    let n = t
+        .pipeline(&[Stmt::new("SELECT COUNT(*) AS n FROM chunks", vec![])])?
+        .into_iter()
         .next()
         .and_then(|rows| rows.into_iter().next())
         .and_then(|r| r.get_i64("n"))
         .ok_or_else(|| {
             Error::backend(format!("shard {}: chunk count unreadable", c.endpoint.name))
         })?;
-    let session_metadata = result_sets
-        .next()
-        .and_then(|rows| rows.into_iter().next())
-        .and_then(|r| r.get_i64("n"))
-        .unwrap_or(0)
-        == 3;
+    let vec_index = vec_index_verified(t.as_ref(), vec_table);
+    let session_metadata = session_metadata_present(t.as_ref());
     Ok((
         ShardInfo {
             name: c.endpoint.name.clone(),
@@ -823,11 +823,73 @@ fn probe(
             embedding_model: m.embedding_model.clone().unwrap_or_default(),
             source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
+            vec_index,
             session_metadata,
             endpoint: c.endpoint.clone(),
         },
         t,
     ))
+}
+
+/// Whether the shard carries all three session-metadata tables
+/// (#34290): messages, sessions, session_labels. Best-effort like
+/// [`vec_index_verified`]: any probe error reads as absent, and
+/// the fan-out's session-filter gate fails loudly at query time
+/// for a selected shard without them.
+fn session_metadata_present(t: &dyn ShardTransport) -> bool {
+    let probe = (|| -> Option<bool> {
+        let rows = t
+            .pipeline(&[Stmt::new(
+                "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' \
+                 AND name IN ('messages', 'sessions', 'session_labels')",
+                vec![],
+            )])
+            .ok()?
+            .into_iter()
+            .next()?;
+        Some(rows.into_iter().next()?.get_i64("n")? == 3)
+    })();
+    probe.unwrap_or(false)
+}
+
+/// Whether the shard carries a *verified* DiskANN index over
+/// `vec_table` (#32979): the index (`{vec_table}_idx`) and its
+/// shadow table are both registered, and the shadow holds exactly
+/// the vector table's row count. Anything else — no index, a
+/// half-built shadow (an interrupted build leaves the index
+/// registered with an empty shadow, which is how the December
+/// monolith build false-succeeded), or any probe error — reads as
+/// no index, and the fan-out scans the shard exactly. Discovery
+/// never fails over this probe: an unverifiable index is simply
+/// not used.
+fn vec_index_verified(t: &dyn ShardTransport, vec_table: &str) -> bool {
+    let idx = format!("{vec_table}_idx");
+    let shadow = format!("{idx}_shadow");
+    let probe = (|| -> Option<bool> {
+        let rows = t
+            .pipeline(&[Stmt::new(
+                "SELECT name FROM sqlite_master WHERE name IN (?, ?)",
+                vec![Value::text(idx.as_str()), Value::text(shadow.as_str())],
+            )])
+            .ok()?
+            .into_iter()
+            .next()?;
+        let present: Vec<&str> = rows.iter().filter_map(|r| r.get_text("name")).collect();
+        if !present.contains(&idx.as_str()) || !present.contains(&shadow.as_str()) {
+            return Some(false);
+        }
+        let counts = t
+            .pipeline(&[
+                Stmt::new(format!("SELECT COUNT(*) AS n FROM {vec_table}"), vec![]),
+                Stmt::new(format!("SELECT COUNT(*) AS n FROM {shadow}"), vec![]),
+            ])
+            .ok()?;
+        let mut it = counts.into_iter();
+        let vtab = it.next()?.into_iter().next()?.get_i64("n")?;
+        let sh = it.next()?.into_iter().next()?.get_i64("n")?;
+        Some(vtab > 0 && vtab == sh)
+    })();
+    probe.unwrap_or(false)
 }
 
 /// Resolve the shard set: list candidates, drop everything that is
@@ -960,6 +1022,7 @@ pub fn discover(
                         &opts.embedding_model,
                         entry,
                         opts.allow_mixed_models,
+                        &opts.vec_table,
                     )
                 })
             })
@@ -1074,8 +1137,8 @@ pub fn open_from_spec_with_options(
 /// directory's databases, `turso[:<org>]` lists the org's — and the
 /// content stores among the listed databases are discovered at
 /// `ceiling`. Serve wiring attaches the result wherever it attaches
-/// shards, so hydration and the keyword branch move off the wrapped
-/// monolith together with the vector branch.
+/// shards, so hydration moves off the wrapped monolith together
+/// with the vector branch.
 pub fn open_content_stores_from_spec(
     spec: &str,
     ceiling: TierCeiling,

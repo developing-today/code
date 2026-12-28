@@ -1,12 +1,7 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import {
-  LogConsumers,
-  durableConsumerSql,
-  type CommitOrderReader,
-  type LogEntryRef,
-} from "../src/log-consumers.ts";
+import { LogConsumers, durableConsumerSql, type CommitOrderReader, type LogEntryRef } from "../src/log-consumers.ts";
 
 function fakeSqlite() {
   const db = new DatabaseSync(":memory:");
@@ -101,7 +96,12 @@ test("seek resets cursor and clears active lease, and deleteGroup is idempotent"
 
 test("laggingGroups filters by minLag threshold and enforces limit across 30 groups", async () => {
   let clock = 30_000;
-  const consumers = new LogConsumers(durableConsumerSql(fakeSqlite()), fakeLog(100), () => clock, () => "l-1");
+  const consumers = new LogConsumers(
+    durableConsumerSql(fakeSqlite()),
+    fakeLog(100),
+    () => clock,
+    () => "l-1",
+  );
   await consumers.ensureSchema();
 
   for (let i = 0; i < 30; i++) {

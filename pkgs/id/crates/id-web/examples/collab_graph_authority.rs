@@ -11,9 +11,11 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use id_core::hex::hex_encode;
-use id_store::collab_graph::{Batch, Descriptor, DocumentLog, Session, SignedBatch, Snapshot, Through};
-use id_web::graph::directory::{Access as Membership, Carrier, Directory, Lookup, SignedHint};
+use id_store::collab_graph::{
+    Batch, Descriptor, DocumentLog, Session, SignedBatch, Snapshot, Through,
+};
 use id_web::graph::catchup::{EndReason, Resume, Start};
+use id_web::graph::directory::{Access as Membership, Carrier, Directory, Lookup, SignedHint};
 use id_web::graph::{Access, GraphDocument, GraphHost, Reader, Update};
 use p2panda_core::{Hash, SigningKey};
 use serde::{Deserialize, Serialize};
@@ -48,7 +50,13 @@ impl Policy {
         self.members.get(sender).copied().context("unknown editor")
     }
 
-    fn apply(&self, d: &Descriptor, pm: &Value, version: u64, frame: Option<&[u8]>) -> Result<Value> {
+    fn apply(
+        &self,
+        d: &Descriptor,
+        pm: &Value,
+        version: u64,
+        frame: Option<&[u8]>,
+    ) -> Result<Value> {
         ensure!(d == &self.descriptor, "unrecognized editor");
         let mut child = Command::new("bun")
             .arg("run")
@@ -77,8 +85,12 @@ impl GraphHost for Policy {
             }
             Access::Read(s, viewer) => s == &self.session && self.members.contains(viewer),
             Access::Write(s, b) | Access::Replay(s, b) => {
-                s == &self.session && b.doc == s.doc && b.session == s.session && b.host == s.host
-                    && b.classification == d.classification && b.sequence < MAX_EDITS
+                s == &self.session
+                    && b.doc == s.doc
+                    && b.session == s.session
+                    && b.host == s.host
+                    && b.classification == d.classification
+                    && b.sequence < MAX_EDITS
                     && b.authority == self.authority
                     && self.members.iter().any(|id| hex_encode(id) == b.author)
             }
@@ -126,11 +138,31 @@ struct Cursor {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
-    Connect { sender: usize, #[serde(default)] stale: bool },
-    Sign { sender: usize, frame: Vec<u8> },
-    Accept { sender: usize, frame: Vec<u8>, header: Vec<u8> },
-    Join { sender: usize, resume: Box<Cursor>, peer: bool },
-    Verify { sender: usize, batch: Box<Batch>, frame: Vec<u8>, header: Vec<u8> },
+    Connect {
+        sender: usize,
+        #[serde(default)]
+        stale: bool,
+    },
+    Sign {
+        sender: usize,
+        frame: Vec<u8>,
+    },
+    Accept {
+        sender: usize,
+        frame: Vec<u8>,
+        header: Vec<u8>,
+    },
+    Join {
+        sender: usize,
+        resume: Box<Cursor>,
+        peer: bool,
+    },
+    Verify {
+        sender: usize,
+        batch: Box<Batch>,
+        frame: Vec<u8>,
+        header: Vec<u8>,
+    },
     Restart,
 }
 
@@ -146,7 +178,10 @@ fn request<T: serde::de::DeserializeOwned>(input: &mut impl io::BufRead) -> Resu
     if input.take(MAX_REQUEST).read_until(b'\n', &mut line)? == 0 {
         return Ok(None);
     }
-    ensure!(line.last() == Some(&b'\n'), "incomplete or oversized fixture request");
+    ensure!(
+        line.last() == Some(&b'\n'),
+        "incomplete or oversized fixture request"
+    );
     Ok(Some(serde_json::from_slice(&line)?))
 }
 
@@ -161,25 +196,36 @@ fn reply(value: &impl Serialize) -> Result<()> {
 fn open(log: &Arc<DocumentLog>, policy: &Arc<Policy>) -> Result<GraphDocument> {
     let host: Arc<dyn GraphHost> = policy.clone();
     GraphDocument::open(
-        Arc::clone(log), host, policy.session.clone(), &policy.descriptor.origin, "private",
+        Arc::clone(log),
+        host,
+        policy.session.clone(),
+        &policy.descriptor.origin,
+        "private",
     )
 }
 
 // Check both the supplied proof and its exact position in the committed,
 // independently verified author and session chains. Sender is the reader.
 fn verify(
-    log: &DocumentLog, policy: &Policy, sender: usize, batch: &Batch, signed: &SignedBatch,
+    log: &DocumentLog,
+    policy: &Policy,
+    sender: usize,
+    batch: &Batch,
+    signed: &SignedBatch,
 ) -> Result<bool> {
     let session = &policy.session;
     let viewer = policy.member(sender)?;
     if !policy.authorize(&policy.descriptor, Access::Read(session, &viewer))
         || !policy.authorize(&policy.descriptor, Access::Replay(session, batch))
-        || !signed.decode().is_ok_and(|(decoded, _, _)| &decoded == batch)
+        || !signed
+            .decode()
+            .is_ok_and(|(decoded, _, _)| &decoded == batch)
     {
         return Ok(false);
     }
     let rows = log.batches(session, "private")?;
-    Ok(rows.get(usize::try_from(batch.sequence)?)
+    Ok(rows
+        .get(usize::try_from(batch.sequence)?)
         .is_some_and(|(record, bytes)| record == batch && bytes == signed))
 }
 
@@ -188,20 +234,43 @@ async fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let socket_mode = args.len() == 1 && args[0] == "--serve";
     let relay = args.len() == 1 && args[0] == "--relay-proof";
-    ensure!(args.is_empty() || socket_mode || relay,
-        "usage: collab_graph_authority [--serve | --relay-proof]");
+    ensure!(
+        args.is_empty() || socket_mode || relay,
+        "usage: collab_graph_authority [--serve | --relay-proof]"
+    );
     let mut input = io::stdin().lock();
-    let Initial { action, saved, mut opening, pm, authority, peer, origin, distinct } =
-        request(&mut input)?.context("missing init")?;
-    ensure!(relay == distinct.is_some(), "separate fixture identities required");
-    ensure!(action == "init" && authority == graph(b"fixture access"), "wrong fixture");
+    let Initial {
+        action,
+        saved,
+        mut opening,
+        pm,
+        authority,
+        peer,
+        origin,
+        distinct,
+    } = request(&mut input)?.context("missing init")?;
+    ensure!(
+        relay == distinct.is_some(),
+        "separate fixture identities required"
+    );
+    ensure!(
+        action == "init" && authority == graph(b"fixture access"),
+        "wrong fixture"
+    );
     let editor = PathBuf::from(std::env::var_os("ID_GRAPH_EDITOR").context("ID_GRAPH_EDITOR")?);
-    ensure!(editor.is_absolute() && std::fs::read(&editor)?.as_slice()
-        == include_bytes!("../../../web/src/test-fixtures/fold-graph-editor.ts"),
-        "expected the pinned Bun editor");
+    ensure!(
+        editor.is_absolute()
+            && std::fs::read(&editor)?.as_slice()
+                == include_bytes!("../../../web/src/test-fixtures/fold-graph-editor.ts"),
+        "expected the pinned Bun editor"
+    );
     let descriptor = Descriptor::new(
-        &Hash::digest(b"origin").to_hex(), "namespace", &graph(b"namespace"),
-        "rich", &graph(b"editor"), "private",
+        &Hash::digest(b"origin").to_hex(),
+        "namespace",
+        &graph(b"namespace"),
+        "rich",
+        &graph(b"editor"),
+        "private",
     )?;
     ensure!(descriptor == saved.descriptor, "wrong document descriptor");
     let members = if let Some(keys) = &distinct {
@@ -214,26 +283,55 @@ async fn main() -> Result<()> {
     scoped["doc"] = json!(descriptor.id()?);
     let session: Session = serde_json::from_value(scoped)?;
     ensure!(session.initial_head == descriptor.origin && session.initial_version == 0);
-    let policy = Arc::new(Policy { editor, descriptor, initial: pm, session, members, authority });
+    let policy = Arc::new(Policy {
+        editor,
+        descriptor,
+        initial: pm,
+        session,
+        members,
+        authority,
+    });
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("document.redb");
     let log = Arc::new(DocumentLog::open(&path)?);
     let created = GraphDocument::create(
-        Arc::clone(&log), policy.clone(), policy.descriptor.clone(), &policy.initial,
+        Arc::clone(&log),
+        policy.clone(),
+        policy.descriptor.clone(),
+        &policy.initial,
     )?;
-    ensure!(created == saved.snapshot
-        && created.snapshot == format!("content/raw-blake3-256.{}", saved.new_version),
-        "browser and host disagree on the opening checkpoint");
+    ensure!(
+        created == saved.snapshot
+            && created.snapshot == format!("content/raw-blake3-256.{}", saved.new_version),
+        "browser and host disagree on the opening checkpoint"
+    );
     let doc = open(&log, &policy)?;
     let authors = members.map(|id| hex_encode(&id));
     reply(&json!({"opening":opening, "authors":authors}))?;
     if let Some(keys) = distinct {
         ensure!(peer == Some(true), "peer transport required");
-        return serve::distinct::run(input, dir.path(), policy, doc, log, origin.context("origin")?, keys).await;
+        return serve::distinct::run(
+            input,
+            dir.path(),
+            policy,
+            doc,
+            log,
+            origin.context("origin")?,
+            keys,
+        )
+        .await;
     }
     if socket_mode {
-        return serve::run(input, dir.path(), policy, doc, log, origin.context("origin")?,
-            peer.context("transport")?).await;
+        return serve::run(
+            input,
+            dir.path(),
+            policy,
+            doc,
+            log,
+            origin.context("origin")?,
+            peer.context("transport")?,
+        )
+        .await;
     }
     ensure!(peer.is_none() && origin.is_none(), "unexpected transport");
     let signers = [key(92), key(93)];
@@ -247,37 +345,69 @@ async fn main() -> Result<()> {
     while let Some(command) = request::<Request>(&mut input)? {
         match command {
             Request::Connect { .. } => bail!("--serve required"),
-            Request::Join { sender, resume, peer } => {
+            Request::Join {
+                sender,
+                resume,
+                peer,
+            } => {
                 let viewer = policy.member(sender)?;
                 // Publish from the commit stream. Observe independently from
                 // the authorized document view and recheck under its lock.
                 serial += 1;
                 let session = &policy.session;
                 let hint = SignedHint::issue(
-                    &host, session, &last, &graph(b"roster"), serial, 100, 1_000,
+                    &host,
+                    session,
+                    &last,
+                    &graph(b"roster"),
+                    serial,
+                    100,
+                    1_000,
                 )?;
                 directory.ingest(&session.doc, pin, &hint.wire()?, 110)?;
                 let view = doc.subscribe(viewer)?.0;
-                let observed = view.through.as_ref()
+                let observed = view
+                    .through
+                    .as_ref()
                     .map_or(session.initial_head.as_str(), |tip| tip.operation.as_str());
-                let carrier = if peer { Carrier::Iroh } else { Carrier::WebSocket };
+                let carrier = if peer {
+                    Carrier::Iroh
+                } else {
+                    Carrier::WebSocket
+                };
                 let Lookup::Found(target) = directory.lookup(
-                    &session.doc, pin, Some((&session.session, observed)), 110,
-                    Membership::Member, carrier,
+                    &session.doc,
+                    pin,
+                    Some((&session.session, observed)),
+                    110,
+                    Membership::Member,
+                    carrier,
                 ) else {
                     bail!("verified session not found");
                 };
-                let mut cursor = doc.catch_up_routed(viewer, Some(Resume {
-                    snapshot: &resume.snapshot, through: resume.through.as_ref(),
-                }), &target)?;
+                let mut cursor = doc.catch_up_routed(
+                    viewer,
+                    Some(Resume {
+                        snapshot: &resume.snapshot,
+                        through: resume.through.as_ref(),
+                    }),
+                    &target,
+                )?;
                 let mut updates = Vec::new();
                 while let Some(page) = cursor.next_page()? {
-                    ensure!(page.end <= MAX_EDITS && page.start == cursor.start().start
-                        + u64::try_from(updates.len())?, "unexpected range");
+                    ensure!(
+                        page.end <= MAX_EDITS
+                            && page.start == cursor.start().start + u64::try_from(updates.len())?,
+                        "unexpected range"
+                    );
                     updates.extend(page.batches);
                 }
                 ensure!(cursor.start().end == cursor.start().start + u64::try_from(updates.len())?);
-                reply(&Joined { head: &target.head, start: cursor.start(), updates })?;
+                reply(&Joined {
+                    head: &target.head,
+                    start: cursor.start(),
+                    updates,
+                })?;
                 readers[sender] = Some(cursor.into_live()?);
             }
             Request::Sign { sender, frame } => {
@@ -286,11 +416,18 @@ async fn main() -> Result<()> {
                 let signed = log.sign(&policy.session, signer, &policy.authority, &frame)?;
                 reply(&json!({"header":signed.header}))?;
             }
-            Request::Accept { sender, frame, header } => {
+            Request::Accept {
+                sender,
+                frame,
+                header,
+            } => {
                 let author = hex_encode(&policy.member(sender)?);
                 let signed = SignedBatch { frame, header };
                 let (batch, _, _) = signed.decode()?;
-                ensure!(batch.author == author && readers[sender].is_some(), "sender mismatch");
+                ensure!(
+                    batch.author == author && readers[sender].is_some(),
+                    "sender mismatch"
+                );
                 let before = doc.subscribe(members[sender])?.0.through;
                 ensure!(doc.accept(&signed)? == batch, "wrong accepted operation");
                 let update = Update { batch, signed };
@@ -298,13 +435,20 @@ async fn main() -> Result<()> {
                     last.clone_from(&update.batch.operation);
                     for reader in readers.iter_mut().flatten() {
                         let sent = timeout(deadline, reader.recv()).await??;
-                        ensure!(sent.batch == update.batch && sent.signed == update.signed,
-                            "live subscriber divergence");
+                        ensure!(
+                            sent.batch == update.batch && sent.signed == update.signed,
+                            "live subscriber divergence"
+                        );
                     }
                 }
                 reply(&update)?;
             }
-            Request::Verify { sender, batch, frame, header } => {
+            Request::Verify {
+                sender,
+                batch,
+                frame,
+                header,
+            } => {
                 let signed = SignedBatch { frame, header };
                 let valid = verify(&log, &policy, sender, &batch, &signed)?;
                 reply(&json!({"valid":valid}))?;
@@ -313,7 +457,10 @@ async fn main() -> Result<()> {
                 let before = doc.subscribe(members[0])?.0;
                 doc.end_session(EndReason::HostLost)?;
                 for reader in readers.iter_mut().flatten() {
-                    ensure!(timeout(deadline, reader.recv()).await?.is_err(), "live after host loss");
+                    ensure!(
+                        timeout(deadline, reader.recv()).await?.is_err(),
+                        "live after host loss"
+                    );
                 }
                 drop(readers);
                 drop(doc);
@@ -321,9 +468,15 @@ async fn main() -> Result<()> {
                 let recovered = Arc::new(DocumentLog::open_existing(&path)?);
                 let restored = open(&recovered, &policy)?;
                 let view = restored.subscribe(members[1])?.0;
-                ensure!(before.pm == view.pm && before.through == view.through
-                    && before.version == view.version, "durable replay diverged");
-                return reply(&json!({"pm":view.pm, "version":view.version, "through":view.through}));
+                ensure!(
+                    before.pm == view.pm
+                        && before.through == view.through
+                        && before.version == view.version,
+                    "durable replay diverged"
+                );
+                return reply(
+                    &json!({"pm":view.pm, "version":view.version, "through":view.through}),
+                );
             }
         }
     }

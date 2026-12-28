@@ -16,29 +16,29 @@ Prior to RFC 9519, registering new SSH algorithm names, method names, and protoc
 
 All 21 registries below in the IANA `Secure Shell (SSH) Protocol Parameters` group are updated from **IETF Review** to **Expert Review**:
 
-| # | Registry Name | Scope / Notes |
-| --- | --- | --- |
-| 1 | Authentication Method Names | RFC 4250 |
-| 2 | Channel Connection Failure Reason Codes and Descriptions | Range `0x00000001-0xFDFFFFFF` |
-| 3 | Compression Algorithm Names | RFC 4250 |
-| 4 | Connection Protocol Channel Request Names | RFC 4250 |
-| 5 | Connection Protocol Channel Types | RFC 4250 |
-| 6 | Connection Protocol Global Request Names | RFC 4250 |
-| 7 | Connection Protocol Subsystem Names | RFC 4250 |
-| 8 | Disconnection Messages Reason Codes and Descriptions | Range `0x00000001-0xFDFFFFFF` |
-| 9 | Encryption Algorithm Names | RFC 4250 |
-| 10 | Extended Channel Data Transfer `data_type_code` and Data | Range `0x00000001-0xFDFFFFFF` |
-| 11 | Extension Names | Updates RFC 8308 |
-| 12 | Key Exchange Method Names | RFC 4250 |
-| 13 | MAC Algorithm Names | RFC 4250 |
-| 14 | Pseudo-Terminal Encoded Terminal Modes | RFC 4250 |
-| 15 | Public Key Algorithm Names | RFC 4250 |
-| 16 | Publickey Subsystem Attributes | Updates RFC 4819 |
-| 17 | Publickey Subsystem Request Names | Updates RFC 4819 |
-| 18 | Publickey Subsystem Response Names | Updates RFC 4819 |
-| 19 | Service Names | RFC 4250 |
-| 20 | Signal Names | RFC 4250 |
-| 21 | SSH Public-Key File Header Tags | Updates RFC 4716 (excluding `x-` tags) |
+| #   | Registry Name                                            | Scope / Notes                          |
+| --- | -------------------------------------------------------- | -------------------------------------- |
+| 1   | Authentication Method Names                              | RFC 4250                               |
+| 2   | Channel Connection Failure Reason Codes and Descriptions | Range `0x00000001-0xFDFFFFFF`          |
+| 3   | Compression Algorithm Names                              | RFC 4250                               |
+| 4   | Connection Protocol Channel Request Names                | RFC 4250                               |
+| 5   | Connection Protocol Channel Types                        | RFC 4250                               |
+| 6   | Connection Protocol Global Request Names                 | RFC 4250                               |
+| 7   | Connection Protocol Subsystem Names                      | RFC 4250                               |
+| 8   | Disconnection Messages Reason Codes and Descriptions     | Range `0x00000001-0xFDFFFFFF`          |
+| 9   | Encryption Algorithm Names                               | RFC 4250                               |
+| 10  | Extended Channel Data Transfer `data_type_code` and Data | Range `0x00000001-0xFDFFFFFF`          |
+| 11  | Extension Names                                          | Updates RFC 8308                       |
+| 12  | Key Exchange Method Names                                | RFC 4250                               |
+| 13  | MAC Algorithm Names                                      | RFC 4250                               |
+| 14  | Pseudo-Terminal Encoded Terminal Modes                   | RFC 4250                               |
+| 15  | Public Key Algorithm Names                               | RFC 4250                               |
+| 16  | Publickey Subsystem Attributes                           | Updates RFC 4819                       |
+| 17  | Publickey Subsystem Request Names                        | Updates RFC 4819                       |
+| 18  | Publickey Subsystem Response Names                       | Updates RFC 4819                       |
+| 19  | Service Names                                            | RFC 4250                               |
+| 20  | Signal Names                                             | RFC 4250                               |
+| 21  | SSH Public-Key File Header Tags                          | Updates RFC 4716 (excluding `x-` tags) |
 
 ## 3. Unaffected Registries (Remain Standards Action)
 

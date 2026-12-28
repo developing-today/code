@@ -167,8 +167,7 @@ fn snapshot_once_consumption_and_cascading_revocation() -> Result<(), String> {
     if !set.revoke(&GrantId("root-a".to_owned())) || set.revoked_count() == 0 {
         return Err("revoke(root-a) failed".to_owned());
     }
-    if set.authorize(&bob_req) != Decision::Deny
-        || set.is_live(&GrantId("child-b".to_owned()), 200)
+    if set.authorize(&bob_req) != Decision::Deny || set.is_live(&GrantId("child-b".to_owned()), 200)
     {
         return Err("revoking root-a did not cascade to child-b".to_owned());
     }

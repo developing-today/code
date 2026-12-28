@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  MAX_EXPORT_BYTES,
-  exportAttachmentPage,
-  exportAttachmentPageWithMetrics,
-} from "../src/attachment-export.ts";
+import { MAX_EXPORT_BYTES, exportAttachmentPage, exportAttachmentPageWithMetrics } from "../src/attachment-export.ts";
 import { sha256Hex, type ObjectReadCapability, type Partition } from "../src/object-plane.ts";
 import { FailClosed } from "../src/routing.ts";
 
@@ -73,12 +69,10 @@ describe("attachment-export scale, metrics, and refusal invariants (1453z)", () 
       },
     };
 
-    const res = await exportAttachmentPageWithMetrics(
-      makeSource(ids),
-      plane,
-      async (id) => makeGrant(id),
-      { limit: 10, now },
-    );
+    const res = await exportAttachmentPageWithMetrics(makeSource(ids), plane, async (id) => makeGrant(id), {
+      limit: 10,
+      now,
+    });
     assert.equal(res.ok, true);
     if (res.ok) {
       assert.equal(res.value.metrics.objectCount, 3);
@@ -89,7 +83,10 @@ describe("attachment-export scale, metrics, and refusal invariants (1453z)", () 
       // replica indices 1 and 2 count as replicaReads; 0 is primary.
       assert.equal(res.value.metrics.replicaReads, 2);
       assert.ok(res.value.metrics.totalMs >= res.value.metrics.listMs);
-      assert.deepEqual(res.value.export.objects.map((o) => o.contentId), [...ids].sort());
+      assert.deepEqual(
+        res.value.export.objects.map((o) => o.contentId),
+        [...ids].sort(),
+      );
     }
 
     const plain = await exportAttachmentPage(makeSource(ids), plane, async (id) => makeGrant(id), { limit: 10 });
@@ -112,10 +109,8 @@ describe("attachment-export scale, metrics, and refusal invariants (1453z)", () 
     const deniedNull = await exportAttachmentPage(makeSource([id]), plane, async () => null);
     assert.deepEqual(deniedNull, { ok: false, refusal: { kind: "attachment", reason: "denied" } });
 
-    const deniedRange = await exportAttachmentPage(
-      makeSource([id]),
-      plane,
-      async (cid) => makeGrant(cid, { rangeStart: 0 }),
+    const deniedRange = await exportAttachmentPage(makeSource([id]), plane, async (cid) =>
+      makeGrant(cid, { rangeStart: 0 }),
     );
     assert.deepEqual(deniedRange, { ok: false, refusal: { kind: "attachment", reason: "denied" } });
   });

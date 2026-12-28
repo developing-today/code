@@ -182,6 +182,16 @@ events; refused subscriptions use a `cap: "subscription"` event with `spec`,
 string. Host events are journaled when the program accepts them, so replay
 feeds the same events back through `plaza_update`.
 
+On hosts advertising `graph.get`, `RocCap.graph_request(id, ref)` asks
+for one exact public file by content hash or file descriptor ID. The
+host checks the declared permission and the applicable access policy.
+A successful scalar answer has `value: {ref, size, encoding, data}`.
+The returned reference is always the content hash. The input limit
+is 44 KiB. The host uses UTF-8 when the escaped text fits, otherwise
+base64. `RocCap.graph_text(value)` accepts only the UTF-8 form with an
+exact byte count. The event belongs to participant zero. On replay,
+the original request and answer are checked without fetching again.
+
 Core runtime providers in the v1 capability protocol include (see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs) for the full catalog, including additional host-dispatched providers such as `kv.{get,set,delete}`, `blob.{put,get,delete}`, `http.{fetch,request}`, `ws.{connect,send,close}`, `net.{connect,send,close}`, `notify`, `device.info`, `form.{present,result,cancel}`, `loc.position`, and the `loc.watch` subscription):
 
 | Capability        | Behavior                                                                                                                                                                                                                                                                                 |

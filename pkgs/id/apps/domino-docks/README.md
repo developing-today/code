@@ -16,17 +16,20 @@ Invalid commands — unknown words, two commands at once, `next` mid-match, setu
 
 The pure Roc world drives the browser, program and stdio hosts. Snapshots store settings, the cursor and an ordered list of legal move indices; round, hint counts and hint debt ride in an additive checksummed suffix, and a round-1 hint-free snapshot is byte-identical to the legacy format, which still restores. Restore replays those moves and checks that the snapshot is canonical, so forged fields fail. Invalid data starts a fresh game.
 
-## Platforms and build
+## Host ABI & Platform Contracts
 
-`app.toml` declares `id = "domino-docks"`, `name = "Domino Docks"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/domino-docks"`, and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:451` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/domino-docks-web.wasm"`.
+`app.toml` declares `id = "domino-docks"`, `name = "Domino Docks"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/domino-docks"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/domino-docks-web.wasm"`, `purity = "pure"`, `permissions = []`).
 
-From this app's directory (`pkgs/id/apps/domino-docks/`) inside `nix develop ./pkgs/id` (each `build.sh` delegates to `pkgs/id/scripts/build-midway.sh`):
+- **Host ABI & WANTS Protocol**: `game/Game.roc` exports `program` conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `game/Game.roc:451` declaring `wants = |_m| "{}"` (matching `purity = "pure"`, `permissions = []`) and 15 inline `expect` checks.
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = Game.program`, while `stdio/main.roc` exports `program = Inspect.stdio(Game.program)`. Each `build.sh` delegates to `pkgs/id/scripts/build-midway.sh`.
+
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test game/main.roc        # 15 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/domino-docks/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/domino-docks/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/domino-docks/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/domino-docks/stdio/build.sh
 ```
 
 Word/button controls (`left/right/up/down/play/hint/auto/cpu/humans/level/next/reset`) mirror WASD/X/H/B/C/U/V/N in any case, bracketed or not, so the button deck, text box and Quake terminal all drive the same moves. The `Buttons:` row in the view only declares lower-case labels that work in the current state: setup adds `[humans] [level]`, a CPU turn offers `[cpu] [reset]`, an exhausted hint allowance drops `[hint]`, and a finished match offers `[next] [reset]`.

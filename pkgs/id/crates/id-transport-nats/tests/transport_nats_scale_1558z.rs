@@ -7,9 +7,7 @@ use std::error::Error;
 use id_core::port::{
     DataClassification, MessageStreamPort, OperationEnvelope, PORT_CONTRACT_VERSION, StreamOffset,
 };
-use id_transport_nats::{
-    DEFAULT_MAX_MSG_SIZE, NatsStream, StorageType, StreamConfig,
-};
+use id_transport_nats::{DEFAULT_MAX_MSG_SIZE, NatsStream, StorageType, StreamConfig};
 
 fn envelope(op: &str, key: Option<&str>) -> OperationEnvelope {
     OperationEnvelope {

@@ -83,12 +83,25 @@ const unresolved = (id, account) => `NOT EXISTS (
     AND json_extract(l.event, '$.record.detail.record.account') = ${account})`;
 
 export function queue(ledger, { account, after, limit }, now = Date.now()) {
+  return selectQueue(ledger, account, after, limit, now, null);
+}
+
+// An authorized notification can refer to a later page. Use the same
+// pending-party predicate as the queue, scoped by the transaction index.
+// The selection cursor is derived only for a visible, unresolved receipt.
+export function pendingReceipt(ledger, { account, tx_id }, now = Date.now()) {
+  requireLedger(graphId(tx_id), "bad-transaction");
+  return selectQueue(ledger, account, 0, 1, now, tx_id);
+}
+
+function selectQueue(ledger, account, after, limit, now, target) {
   page(ledger, account, after, limit);
   // A pre-receipt transaction uses the same original from/to parties as
   // receiptPolicy. No failed proposal can inject a queue item.
   const rows = ledger.sql.exec(`
     SELECT tx.rowid AS seq, tx.id FROM ledger_tx tx
-    WHERE tx.rowid > ? AND json_extract(tx.data, '$.status') = 'settled'
+    WHERE tx.rowid > ? ${target ? "AND tx.id = ?" : ""}
+      AND json_extract(tx.data, '$.status') = 'settled'
       AND ((json_extract(tx.data,'$.receipt.class') IN ('A','B') AND EXISTS (
           SELECT 1 FROM json_each(tx.data,'$.receipt.parties') p WHERE p.value = ?))
         OR (json_type(tx.data,'$.receipt') IS NULL AND EXISTS (
@@ -97,12 +110,13 @@ export function queue(ledger, { account, after, limit }, now = Date.now()) {
           AND EXISTS (SELECT 1 FROM json_each(tx.data,'$.ops') leg
             WHERE json_extract(leg.value,'$.kind') NOT IN ('freeze','reversal','revocation'))))
       AND ${unresolved("tx.id", "?")}
-    ORDER BY tx.rowid LIMIT ?`, after, account, account, account, limit + 1).toArray();
+    ORDER BY tx.rowid LIMIT ?`, after, ...(target ? [target] : []), account, account, account, limit + 1).toArray();
   const items = rows.slice(0, limit).map(({ id }) => ({
     ...openReceipt(ledger, id, account, now),
     escalations: history(ledger, id, account).map(({ hash, record }) =>
       ({ id: hash, at: record.at, target: record.detail.record.target })),
   }));
+  if (target) return items.length ? { item: items[0], after: rows[0].seq - 1 } : { item: null };
   return { items, next: rows.length > limit ? rows[limit - 1].seq : null };
 }
 

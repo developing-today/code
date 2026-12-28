@@ -30,10 +30,16 @@ fn finite_coord() -> impl Strategy<Value = f64> {
 
 fn finite_op() -> impl Strategy<Value = FiniteOp> {
     prop_oneof![
-        (0_u64..8, finite_coord(), finite_coord())
-            .prop_map(|(pointer_id, x, y)| FiniteOp::Down { pointer_id, x, y }),
-        (0_u64..8, finite_coord(), finite_coord())
-            .prop_map(|(pointer_id, x, y)| FiniteOp::Move { pointer_id, x, y }),
+        (0_u64..8, finite_coord(), finite_coord()).prop_map(|(pointer_id, x, y)| FiniteOp::Down {
+            pointer_id,
+            x,
+            y
+        }),
+        (0_u64..8, finite_coord(), finite_coord()).prop_map(|(pointer_id, x, y)| FiniteOp::Move {
+            pointer_id,
+            x,
+            y
+        }),
         (0_u64..8).prop_map(|pointer_id| FiniteOp::Up { pointer_id }),
         Just(FiniteOp::Cancel),
     ]
@@ -44,7 +50,11 @@ fn non_finite_f64() -> impl Strategy<Value = f64> {
 }
 
 fn transform_bits(t: ViewportTransform) -> (u64, u64, u64) {
-    (t.offset_x.to_bits(), t.offset_y.to_bits(), t.scale.to_bits())
+    (
+        t.offset_x.to_bits(),
+        t.offset_y.to_bits(),
+        t.scale.to_bits(),
+    )
 }
 
 proptest! {

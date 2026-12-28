@@ -37,6 +37,19 @@ const TEXT_COUNTER_WASM: &[u8] =
 
 static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
+fn assert_ttt_view(lines: &[String], header: &str, grid: &str) {
+    let rendered = lines.join("\n");
+    assert_eq!(
+        rendered.lines().next(),
+        Some(header),
+        "unexpected tic-tac-toe header line: {rendered:?}"
+    );
+    assert!(
+        rendered.contains(grid),
+        "tic-tac-toe view missing rendered grid {grid:?}: {rendered:?}"
+    );
+}
+
 struct TempDirGuard(PathBuf);
 
 impl TempDirGuard {
@@ -256,9 +269,10 @@ async fn isolated_focused_input_mutates_each_live_wasm_pane_independently() {
     );
     assert_eq!(session.mux.input_target(), &InputTarget::Shell);
 
-    assert_eq!(
-        session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
-        "X---O----  plays=2 next=X"
+    assert_ttt_view(
+        &session.mux.session(&s_ttt).unwrap().last_lines,
+        "X---O----  plays=2 next=X",
+        "X | - | -\n- | O | -\n- | - | -",
     );
     assert_eq!(
         session.mux.session(&s_scr).unwrap().last_raw_view,
@@ -281,9 +295,10 @@ async fn isolated_focused_input_mutates_each_live_wasm_pane_independently() {
         session.mux.session(&s_cnt).unwrap().last_raw_view,
         cnt_before
     );
-    assert_eq!(
-        session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
-        "X---O----  plays=2 next=X"
+    assert_ttt_view(
+        &session.mux.session(&s_ttt).unwrap().last_lines,
+        "X---O----  plays=2 next=X",
+        "X | - | -\n- | O | -\n- | - | -",
     );
 
     session.mux.shutdown_all().await;
@@ -345,9 +360,10 @@ async fn zero_restart_state_preservation_across_presets_pages_and_breakpoints() 
     assert_eq!(session.mux.open_world_count(), 2);
     assert_eq!(session.mux.session(&s_ttt).unwrap().restart_count, 0);
     assert_eq!(session.mux.session(&s_scr).unwrap().restart_count, 0);
-    assert_eq!(
-        session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
-        "X---O----  plays=2 next=X"
+    assert_ttt_view(
+        &session.mux.session(&s_ttt).unwrap().last_lines,
+        "X---O----  plays=2 next=X",
+        "X | - | -\n- | O | -\n- | - | -",
     );
     assert_eq!(
         session.mux.session(&s_scr).unwrap().last_raw_view,
@@ -1078,7 +1094,11 @@ async fn launch_app_trapping_plaza_layout_rolls_back_atomically_with_zero_world_
     let healthy = mux.session(&s_ttt).unwrap();
     assert_eq!(healthy.status, SessionStatus::Foreground);
     assert_eq!(healthy.slot_id.as_deref(), Some("main"));
-    assert_eq!(healthy.last_lines.join("\n"), "X--------  plays=1 next=O");
+    assert_ttt_view(
+        &healthy.last_lines,
+        "X--------  plays=1 next=O",
+        "X | - | -\n- | - | -\n- | - | -",
+    );
 
     // 2. AutoSplit path (`target_slot = None`) and `split_slot` path also roll back cleanly.
     assert!(mux.launch_app("trap-layout", None, vp).await.is_err());
@@ -1557,9 +1577,10 @@ async fn sibling_narrow_trap_isolates_fault_and_preserves_launch_atomicity() {
         .send_input_str(&s_ttt, "0", (70, 20))
         .await
         .unwrap();
-    assert_eq!(
-        session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
-        "X--------  plays=1 next=O"
+    assert_ttt_view(
+        &session.mux.session(&s_ttt).unwrap().last_lines,
+        "X--------  plays=1 next=O",
+        "X | - | -\n- | - | -\n- | - | -",
     );
 
     // Widening back to single full pane clears the recovered sibling's stale `last_error`.
@@ -1734,9 +1755,10 @@ async fn input_fault_is_contained_faulted_and_restart_recovers() {
         .send_input_str(&s_ttt, "0", (80, 24))
         .await
         .unwrap();
-    assert_eq!(
-        session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
-        "X--------  plays=1 next=O"
+    assert_ttt_view(
+        &session.mux.session(&s_ttt).unwrap().last_lines,
+        "X--------  plays=1 next=O",
+        "X | - | -\n- | - | -\n- | - | -",
     );
     assert_eq!(
         session.mux.session(&s_ttt).unwrap().status,

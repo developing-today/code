@@ -43,8 +43,15 @@ impl GraphDocument {
     pub(super) fn admit_editor(&self, viewer: Peer) -> Result<()> {
         let _state = self.lock()?;
         self.readable(&viewer)?;
-        let mut joined = self.presence.joined.lock().map_err(|_| anyhow::anyhow!("roster unavailable"))?;
-        ensure!(joined.len() < MAX_MEMBERS || joined.contains(&viewer), "session roster full");
+        let mut joined = self
+            .presence
+            .joined
+            .lock()
+            .map_err(|_| anyhow::anyhow!("roster unavailable"))?;
+        ensure!(
+            joined.len() < MAX_MEMBERS || joined.contains(&viewer),
+            "session roster full"
+        );
         joined.insert(viewer);
         Ok(())
     }
@@ -54,7 +61,11 @@ impl GraphDocument {
     /// on recovery, then recheck historical authorization at close.
     pub fn closed_participants(&self) -> Result<Vec<Peer>> {
         ensure!(self.end_reason().is_some(), "session still live");
-        let joined = self.presence.joined.lock().map_err(|_| anyhow::anyhow!("roster unavailable"))?;
+        let joined = self
+            .presence
+            .joined
+            .lock()
+            .map_err(|_| anyhow::anyhow!("roster unavailable"))?;
         Ok(joined.iter().copied().collect())
     }
 
@@ -69,7 +80,11 @@ impl GraphDocument {
         let client_id = self.display_id(peer)?;
         let message = match frame {
             CollabMessage::Cursor { head, anchor, .. } => CollabMessage::Cursor {
-                client_id, head, anchor, name: None, idle_secs: None,
+                client_id,
+                head,
+                anchor,
+                name: None,
+                idle_secs: None,
             },
             CollabMessage::CursorRemove { .. } => CollabMessage::CursorRemove { client_id },
             _ => anyhow::bail!("expected cursor"),
@@ -79,13 +94,24 @@ impl GraphDocument {
 }
 
 pub(super) fn cursor(bytes: &[u8]) -> Option<CollabMessage> {
-    if bytes.is_empty() || bytes.len() > MAX_FRAME { return None; }
+    if bytes.is_empty() || bytes.len() > MAX_FRAME {
+        return None;
+    }
     let msg = match CollabMessage::decode(bytes) {
         Some(msg) => msg,
         None if is_single_msgpack_value(bytes) => {
             let (4, client_id, head, anchor) =
-                rmp_serde::from_slice::<(u8, u64, u32, u32)>(bytes).ok()? else { return None };
-            CollabMessage::Cursor { client_id, head, anchor, name: None, idle_secs: None }
+                rmp_serde::from_slice::<(u8, u64, u32, u32)>(bytes).ok()?
+            else {
+                return None;
+            };
+            CollabMessage::Cursor {
+                client_id,
+                head,
+                anchor,
+                name: None,
+                idle_secs: None,
+            }
         }
         None => return None,
     };
@@ -105,18 +131,26 @@ pub(super) struct Notice {
 
 impl Notice {
     fn new(
-        document: &GraphDocument, author: Peer, message: CollabMessage,
+        document: &GraphDocument,
+        author: Peer,
+        message: CollabMessage,
         current: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
         document.readable(&author)?;
         let frame = document.canonical_cursor(author, message)?.into();
         ensure!(current(), "presence withdrawn");
-        Ok(Self { author, frame, current: Arc::new(current) })
+        Ok(Self {
+            author,
+            frame,
+            current: Arc::new(current),
+        })
     }
 
     pub(super) fn visible(&self, document: &GraphDocument, viewer: Peer) -> Option<&[u8]> {
-        if self.author != viewer && (self.current)()
-            && document.readable(&self.author).is_ok() && document.readable(&viewer).is_ok()
+        if self.author != viewer
+            && (self.current)()
+            && document.readable(&self.author).is_ok()
+            && document.readable(&viewer).is_ok()
         {
             Some(&self.frame)
         } else {
@@ -126,7 +160,9 @@ impl Notice {
 }
 
 pub(super) fn publish(
-    document: &GraphDocument, author: Peer, message: CollabMessage,
+    document: &GraphDocument,
+    author: Peer,
+    message: CollabMessage,
     current: impl Fn() -> bool + Send + Sync + 'static,
 ) -> Result<()> {
     let notice = Notice::new(document, author, message, current)?;

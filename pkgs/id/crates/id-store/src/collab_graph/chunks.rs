@@ -111,12 +111,20 @@ pub(super) fn store(tx: &WriteTransaction, bytes: &[u8]) -> Result<Option<String
         return Ok(None);
     }
     let mut manifest = Manifest {
-        schema: MANIFEST.into(), chunker: CDC, hash, size: bytes.len(), count: 0, groups: vec![],
+        schema: MANIFEST.into(),
+        chunker: CDC,
+        hash,
+        size: bytes.len(),
+        count: 0,
+        groups: vec![],
     };
     let mut rest = bytes;
     while !rest.is_empty() {
         let start = rest.len();
-        let mut group = Group { schema: GROUP.into(), chunks: vec![] };
+        let mut group = Group {
+            schema: GROUP.into(),
+            chunks: vec![],
+        };
         while group.chunks.len() < FANOUT && !rest.is_empty() {
             let len = boundary(rest).unwrap_or(rest.len());
             let (chunk, next) = rest.split_at(len);
@@ -127,56 +135,88 @@ pub(super) fn store(tx: &WriteTransaction, bytes: &[u8]) -> Result<Option<String
         }
         let count = group.chunks.len();
         manifest.count += count;
-        manifest.groups.push((node(&mut table, GROUP, &group)?, start - rest.len(), count));
+        manifest
+            .groups
+            .push((node(&mut table, GROUP, &group)?, start - rest.len(), count));
     }
     Ok(Some(node(&mut table, MANIFEST, &manifest)?))
 }
 
 fn read_node<T: Serialize + DeserializeOwned>(
     parts: &impl redb::ReadableTable<&'static str, &'static [u8]>,
-    label: &str, id: &str, limit: usize,
+    label: &str,
+    id: &str,
+    limit: usize,
 ) -> Result<T> {
     ensure!(graph(id), "invalid snapshot node id");
     let row = parts.get(id)?.context("missing snapshot node")?;
     let data = row.value();
-    ensure!(data.len() <= limit && node_id(label, data)? == id, "invalid snapshot node");
+    ensure!(
+        data.len() <= limit && node_id(label, data)? == id,
+        "invalid snapshot node"
+    );
     let parsed = serde_json::from_slice(data)?;
-    ensure!(serde_json::to_vec(&parsed)? == data, "noncanonical snapshot node");
+    ensure!(
+        serde_json::to_vec(&parsed)? == data,
+        "noncanonical snapshot node"
+    );
     Ok(parsed)
 }
 
 pub(super) fn load(
-    tx: &ReadTransaction, snapshot: &str, bytes: u64, manifest: Option<&str>,
+    tx: &ReadTransaction,
+    snapshot: &str,
+    bytes: u64,
+    manifest: Option<&str>,
 ) -> Result<Vec<u8>> {
     let parts = tx.open_table(OBJECTS)?;
     let size = usize::try_from(bytes)?;
     ensure!(graph(snapshot), "invalid snapshot id");
     let Some(id) = manifest else {
         let row = parts.get(snapshot)?.context("missing flat snapshot")?;
-        ensure!(size <= CDC.max && row.value().len() == size && digest(row.value()) == snapshot,
-            "invalid flat snapshot");
+        ensure!(
+            size <= CDC.max && row.value().len() == size && digest(row.value()) == snapshot,
+            "invalid flat snapshot"
+        );
         return Ok(row.value().to_vec());
     };
     let maximum = size.div_ceil(CDC.min);
     let bound = 512 + maximum.div_ceil(FANOUT) * 128;
     let root: Manifest = read_node(&parts, MANIFEST, id, bound)?;
-    ensure!(root.schema == MANIFEST && root.chunker == CDC && root.hash == snapshot &&
-        root.size == size && size > CDC.max && root.count <= maximum &&
-        root.count >= size.div_ceil(CDC.max) && root.groups.len() == root.count.div_ceil(FANOUT),
-        "invalid snapshot manifest");
+    ensure!(
+        root.schema == MANIFEST
+            && root.chunker == CDC
+            && root.hash == snapshot
+            && root.size == size
+            && size > CDC.max
+            && root.count <= maximum
+            && root.count >= size.div_ceil(CDC.max)
+            && root.groups.len() == root.count.div_ceil(FANOUT),
+        "invalid snapshot manifest"
+    );
     let mut output = Vec::new();
     let mut remaining = root.count;
     for (group, length, count) in root.groups {
         ensure!(count == FANOUT.min(remaining), "invalid snapshot fanout");
         let list: Group = read_node(&parts, GROUP, &group, 64 + count * 112)?;
-        ensure!(list.schema == GROUP && list.chunks.len() == count, "invalid snapshot group");
+        ensure!(
+            list.schema == GROUP && list.chunks.len() == count,
+            "invalid snapshot group"
+        );
         let start = output.len();
         for (chunk, len) in list.chunks {
-            ensure!(graph(&chunk) && (1..=CDC.max).contains(&len) && len <= size - output.len(),
-                "invalid snapshot chunk size");
-            let row = parts.get(chunk.as_str())?.context("missing snapshot chunk")?;
+            ensure!(
+                graph(&chunk) && (1..=CDC.max).contains(&len) && len <= size - output.len(),
+                "invalid snapshot chunk size"
+            );
+            let row = parts
+                .get(chunk.as_str())?
+                .context("missing snapshot chunk")?;
             let data = row.value();
-            ensure!(data.len() == len && digest(data) == chunk, "invalid snapshot chunk");
+            ensure!(
+                data.len() == len && digest(data) == chunk,
+                "invalid snapshot chunk"
+            );
             match boundary(data) {
                 Some(n) => ensure!(n == len, "skipped cut"),
                 None => ensure!(remaining == 1, "early cut"),
@@ -186,8 +226,10 @@ pub(super) fn load(
         }
         ensure!(output.len() - start == length, "wrong group length");
     }
-    ensure!(remaining == 0 && output.len() == size && digest(&output) == snapshot,
-        "wrong assembled snapshot");
+    ensure!(
+        remaining == 0 && output.len() == size && digest(&output) == snapshot,
+        "wrong assembled snapshot"
+    );
     Ok(output)
 }
 
@@ -203,23 +245,34 @@ mod tests {
         let tmp = tempfile::tempdir()?;
         let db = Database::create(tmp.path().join("snapshots"))?;
         for (size, expected) in [
-            (262145, "fbe5304cb4663835403ad6caa2850d67e97f66db55e7e16a5f171f08d1558ae4"),
-            (16 << 20, "323c372b1d8a27ed41362c5ea7d4c4ae6581566f26db19872d81c939e4cd4301"),
+            (
+                262145,
+                "fbe5304cb4663835403ad6caa2850d67e97f66db55e7e16a5f171f08d1558ae4",
+            ),
+            (
+                16 << 20,
+                "323c372b1d8a27ed41362c5ea7d4c4ae6581566f26db19872d81c939e4cd4301",
+            ),
         ] {
             let mut x = 117_u32;
-            let input: Vec<u8> = (0..size).map(|_| {
-                x ^= x << 13;
-                x ^= x >> 17;
-                x ^= x << 5;
-                x.to_le_bytes()[0]
-            }).collect();
+            let input: Vec<u8> = (0..size)
+                .map(|_| {
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    x.to_le_bytes()[0]
+                })
+                .collect();
             let snapshot = digest(&input);
             let tx = db.begin_write()?;
             let id = store(&tx, &input)?.context("expected a manifest")?;
             assert_eq!(id, format!("{}{expected}", super::super::GRAPH));
             assert_eq!(store(&tx, &input)?.as_deref(), Some(id.as_str()));
             tx.commit()?;
-            assert_eq!(load(&db.begin_read()?, &snapshot, input.len() as u64, Some(&id))?, input);
+            assert_eq!(
+                load(&db.begin_read()?, &snapshot, input.len() as u64, Some(&id))?,
+                input
+            );
             assert!(load(&db.begin_read()?, &snapshot, 10, Some(&id)).is_err());
             let tx = db.begin_write()?;
             tx.open_table(OBJECTS)?.insert(id.as_str(), &b"{}"[..])?;

@@ -37,12 +37,12 @@ restricted-string   = 1*( unreserved / sub-delims / "@" )
 
 ### Component Constraints
 
-| Component | Case Sensitivity | Constraints |
-| --- | --- | --- |
-| `urn:ddi:` prefix | Case-insensitive | Fixed URN scheme and registered NID |
-| `agency-identifier` | Case-insensitive (RFC 4343) | Reversed DNS domain labels; max 255 octets total, max 63 octets per label (RFC 2181 / RFC 1035); TLD is an ISO 3166 alpha-2 code or IANA TLD |
-| `resource-identifier` | Case-sensitive | Slash-separated `restricted-string` tokens (`unreserved`, `sub-delims`, `@` per RFC 3986); no percent-encoding |
-| `version-identifier` | Case-sensitive | Slash-separated `restricted-string` tokens; no percent-encoding |
+| Component             | Case Sensitivity            | Constraints                                                                                                                                  |
+| --------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `urn:ddi:` prefix     | Case-insensitive            | Fixed URN scheme and registered NID                                                                                                          |
+| `agency-identifier`   | Case-insensitive (RFC 4343) | Reversed DNS domain labels; max 255 octets total, max 63 octets per label (RFC 2181 / RFC 1035); TLD is an ISO 3166 alpha-2 code or IANA TLD |
+| `resource-identifier` | Case-sensitive              | Slash-separated `restricted-string` tokens (`unreserved`, `sub-delims`, `@` per RFC 3986); no percent-encoding                               |
+| `version-identifier`  | Case-sensitive              | Slash-separated `restricted-string` tokens; no percent-encoding                                                                              |
 
 ### Lexical Equivalence
 

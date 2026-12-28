@@ -223,9 +223,15 @@ async fn main() -> Result<()> {
         let [source] = sources.as_slice() else {
             anyhow::bail!("provide exactly one document descriptor or signed name");
         };
-        let public_key = document_key.as_deref().ok_or_else(|| anyhow::anyhow!("missing note owner"))?;
+        let public_key = document_key
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing note owner"))?;
         let bytes = id::graph::document::read(
-            root, source, document_owner.as_deref(), document_head.as_deref(), public_key,
+            root,
+            source,
+            document_owner.as_deref(),
+            document_head.as_deref(),
+            public_key,
         )?;
         std::io::Write::write_all(&mut std::io::stdout().lock(), &bytes)?;
         return Ok(());

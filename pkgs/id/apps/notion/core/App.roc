@@ -132,7 +132,11 @@ update = |model, pid, ev| Commands.route_event(model, pid, ev, { json: apply_jso
 apply_json_cmd : Model, RocJson -> Model
 apply_json_cmd = |model, doc| {
     kind = RocJson.get_string_or(doc, "kind", "")
-    if kind == "CreatePage" or kind == "page" {
+    # Bare choices parse as JSON numbers in the browser.
+    payload = model.last_payload
+    if model.ch_active and (payload == "1" or payload == "2" or payload == "3" or payload == "4") {
+        apply_line_cmd(model, payload)
+    } else if kind == "CreatePage" or kind == "page" {
         title = RocJson.get_string_or(doc, "title", "")
         ext_id = RocJson.get_string_or(doc, "external_id", "")
         pol = RocJson.get_string_or(doc, "policy", "")
@@ -364,6 +368,26 @@ chal_parse_choice = |s| match s {
     _ => 0
 }
 
+chal_level_question = |model| {
+    if model.ch_level % 2 == 0 and model.ch_round == 1 {
+        {
+            prompt: "In an empty workspace you run: page Architecture Spec. What reply and page id do you get?",
+            options: ["PAGE_CREATED id=p0 title=Architecture Spec", "PAGE_CREATED id=p1 title=Architecture Spec", "PAGE_CREATED id=page-1 title=Architecture Spec", "ERR: missing_title"],
+            answer: 2,
+            hint: "Page ids are p followed by the current page count plus one, and the new page becomes active.",
+            points: 100,
+        }
+    } else if model.ch_level % 2 == 0 and model.ch_round == 2 {
+        {
+            prompt: "Page p1 exists and you run: block p1 widget hello. Widget is not a known block kind, so what kind is stored?",
+            options: ["heading", "bullet", "text", "None: the block is rejected as unknown"],
+            answer: 3,
+            hint: "Only heading, todo, and bullet pass through normalization unchanged; everything else falls back.",
+            points: 150,
+        }
+    } else { chal_question_at(model.ch_round) }
+}
+
 chal_question_at : U64 -> ChalQuestion
 chal_question_at = |round| {
     fallback = { prompt: "", options: ["", "", "", ""], answer: 1, hint: "", points: 0 }
@@ -407,7 +431,7 @@ chal_hud_text = |model| {
         }
         "${msg}${head} ${banner} ${chal_button_row}"
     } else {
-        q = chal_question_at(model.ch_round)
+        q = chal_level_question(model)
         shift = chal_shift_of(model.ch_level)
         o1 = chal_option_at(q, 1, shift)
         o2 = chal_option_at(q, 2, shift)
@@ -478,7 +502,7 @@ chal_answer = |model, n| {
     } else if n < 1 or n > 4 {
         { ..model, outcome: "challenge-bad-answer", stdio_reply: "ERR: answer 1-4 ${chal_button_row}" }
     } else {
-        q = chal_question_at(model.ch_round)
+        q = chal_level_question(model)
         shift = chal_shift_of(model.ch_level)
         right = chal_correct_pos(q, shift)
         if n == right {
@@ -528,7 +552,7 @@ chal_hint = |model| {
         m1 = { ..model, ch_msg: "Hint already used this round (no charge).", outcome: "challenge-hint" }
         { ..m1, stdio_reply: chal_hud_text(m1) }
     } else {
-        q = chal_question_at(model.ch_round)
+        q = chal_level_question(model)
         m1 = {
             ..model,
             ch_score: model.ch_score - 25,
@@ -1019,4 +1043,15 @@ expect {
     and snapshot(restored) == snapshot(c3)
     and records(restored) == records(c3)
     and j2.ch_active and j2.ch_round == 2 and j2.ch_score == 100
+}
+
+expect {
+    level = { ..init(1), ch_level: 2, ch_round: 1 }
+    chal_level_question(level).answer == 2 and chal_level_question({ ..level, ch_round: 2 }).answer == 3
+}
+
+expect {
+    started = update(init(1), 1, "challenge")
+    answered = update(started, 1, "2")
+    answered.ch_correct == 1
 }

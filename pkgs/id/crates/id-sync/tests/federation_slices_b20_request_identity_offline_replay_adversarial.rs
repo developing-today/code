@@ -34,7 +34,10 @@ fn offline_replay_tampered_binding_fields_never_collide_and_fail_binding_check()
     let mut tampered_digest = orig.clone();
     tampered_digest.binding.query_digest[0] ^= 0xFF;
     assert!(!tampered_digest.binding_is_valid());
-    assert_eq!(ledger.observe(&tampered_digest, 20), Classification::BindingConflict);
+    assert_eq!(
+        ledger.observe(&tampered_digest, 20),
+        Classification::BindingConflict
+    );
     assert_eq!(
         ledger.complete(&tampered_digest, [0x77u8; 32]),
         Err(DedupError::InvalidIdentity)
@@ -43,22 +46,34 @@ fn offline_replay_tampered_binding_fields_never_collide_and_fail_binding_check()
     let mut tampered_scope = orig.clone();
     tampered_scope.binding.scope.push(b'!');
     assert!(!tampered_scope.binding_is_valid());
-    assert_eq!(ledger.observe(&tampered_scope, 20), Classification::BindingConflict);
+    assert_eq!(
+        ledger.observe(&tampered_scope, 20),
+        Classification::BindingConflict
+    );
 
     let mut tampered_issued = orig.clone();
     tampered_issued.binding.issued_at = 11;
     assert!(!tampered_issued.binding_is_valid());
-    assert_eq!(ledger.observe(&tampered_issued, 20), Classification::BindingConflict);
+    assert_eq!(
+        ledger.observe(&tampered_issued, 20),
+        Classification::BindingConflict
+    );
 
     let mut tampered_expires = orig.clone();
     tampered_expires.binding.expires_at = 999;
     assert!(!tampered_expires.binding_is_valid());
-    assert_eq!(ledger.observe(&tampered_expires, 20), Classification::BindingConflict);
+    assert_eq!(
+        ledger.observe(&tampered_expires, 20),
+        Classification::BindingConflict
+    );
 
     let mut tampered_hops = orig.clone();
     tampered_hops.binding.initial_max_hops = 5;
     assert!(!tampered_hops.binding_is_valid());
-    assert_eq!(ledger.observe(&tampered_hops, 20), Classification::BindingConflict);
+    assert_eq!(
+        ledger.observe(&tampered_hops, 20),
+        Classification::BindingConflict
+    );
 
     // Original in-flight entry remains untouched.
     assert_eq!(ledger.len(), 1);
@@ -86,7 +101,10 @@ fn offline_replay_same_origin_and_nonce_with_different_binding_is_rejected_as_re
     let mut later_binding = base_binding(10, 200);
     later_binding.scope = b"scope:escalated".to_vec();
     let replayed_in_grace = identity(0xB2, 0x09, later_binding);
-    assert_eq!(ledger.observe(&replayed_in_grace, 124), Classification::Replay);
+    assert_eq!(
+        ledger.observe(&replayed_in_grace, 124),
+        Classification::Replay
+    );
 
     // After expires_at + cleanup_grace_secs (100 + 25 = 125), pruning frees the nonce mapping.
     assert_eq!(ledger.prune(124), 0);
@@ -104,7 +122,10 @@ fn offline_replay_duplicate_in_flight_and_completed_outcome_immutability() {
     let outcome_a: OutcomeId = [0xAAu8; 32];
     let outcome_b: OutcomeId = [0xBBu8; 32];
 
-    assert_eq!(ledger.complete(&unknown, outcome_a), Err(DedupError::UnknownRequest));
+    assert_eq!(
+        ledger.complete(&unknown, outcome_a),
+        Err(DedupError::UnknownRequest)
+    );
     assert_eq!(ledger.cached_outcome(&req.id), None);
 
     assert_eq!(ledger.observe(&req, 10), Classification::New);
@@ -113,7 +134,10 @@ fn offline_replay_duplicate_in_flight_and_completed_outcome_immutability() {
 
     assert_eq!(ledger.complete(&req, outcome_a), Ok(()));
     assert_eq!(ledger.complete(&req, outcome_a), Ok(()));
-    assert_eq!(ledger.complete(&req, outcome_b), Err(DedupError::OutcomeConflict));
+    assert_eq!(
+        ledger.complete(&req, outcome_b),
+        Err(DedupError::OutcomeConflict)
+    );
     assert_eq!(ledger.cached_outcome(&req.id), Some(outcome_a));
     assert_eq!(ledger.observe(&req, 99), Classification::DuplicateCompleted);
 }
@@ -131,7 +155,10 @@ fn offline_replay_expiry_boundary_tombstone_prevents_rerun_and_late_completion()
     // Exact expiry boundary now == expires_at transitions to tombstone and clears cached outcome.
     assert_eq!(ledger.observe(&req, 50), Classification::Expired);
     assert_eq!(ledger.cached_outcome(&req.id), None);
-    assert_eq!(ledger.complete(&req, outcome), Err(DedupError::OutcomeConflict));
+    assert_eq!(
+        ledger.complete(&req, outcome),
+        Err(DedupError::OutcomeConflict)
+    );
 
     // Even if a peer replays with a skewed earlier clock, tombstoned entry stays Expired.
     assert_eq!(ledger.observe(&req, 49), Classification::Expired);
@@ -199,7 +226,10 @@ fn offline_replay_capacity_exhaustion_fails_closed_and_grace_overflow_is_safe() 
     // Saturating addition guards against u64 wrap-around on extreme expiry + grace.
     let mut overflow_ledger = DedupLedger::new(2, 100);
     let far_future = identity(0xF2, 0x01, base_binding(0, u64::MAX - 5));
-    assert_eq!(overflow_ledger.observe(&far_future, 1_000), Classification::New);
+    assert_eq!(
+        overflow_ledger.observe(&far_future, 1_000),
+        Classification::New
+    );
     assert_eq!(overflow_ledger.prunable_count(1_000), 0);
     assert_eq!(overflow_ledger.prune(1_000), 0);
     assert_eq!(overflow_ledger.len(), 1);

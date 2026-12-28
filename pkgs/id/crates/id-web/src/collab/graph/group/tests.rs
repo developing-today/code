@@ -31,7 +31,11 @@ pub(super) fn events(changes: &[MemberOp]) -> Result<Vec<Event>> {
         body: Body::Create(Create {
             template: Template::Custom,
             policy: Policy::default(),
-            members: vec![(key(2), Role::Write), (key(3), Role::Read), (key(4), Role::Pull)],
+            members: vec![
+                (key(2), Role::Write),
+                (key(3), Role::Read),
+                (key(4), Role::Pull),
+            ],
             admins_on_create: false,
         }),
     }];
@@ -56,10 +60,13 @@ pub(super) fn projection(changes: &[MemberOp]) -> Result<Projection> {
 }
 
 pub(super) fn projection_with(
-    changes: &[MemberOp], scheme: Option<id_events::groups::Scheme>,
+    changes: &[MemberOp],
+    scheme: Option<id_events::groups::Scheme>,
 ) -> Result<Projection> {
     let mut history = events(changes)?;
-    let Body::Create(create) = &mut history[0].body else { anyhow::bail!("missing group") };
+    let Body::Create(create) = &mut history[0].body else {
+        anyhow::bail!("missing group")
+    };
     create.policy.scheme = scheme;
     fold(&history).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
 }
@@ -80,7 +87,10 @@ pub(super) fn setup() -> Result<(GroupAuthority, Session)> {
 }
 
 pub(super) fn check(now: u64) -> Check<'static> {
-    Check { now, ceiling: "private" }
+    Check {
+        now,
+        ceiling: "private",
+    }
 }
 
 pub(super) fn root() -> Result<GrantV2> {
@@ -100,7 +110,10 @@ pub(super) fn root() -> Result<GrantV2> {
         area: Area {
             namespace: format!("content/raw-blake3-256.{}", group().to_hex()),
             path_prefix: vec!["docs".into()],
-            time: TimeRange { start: Some(20), end: Some(90) },
+            time: TimeRange {
+                start: Some(20),
+                end: Some(90),
+            },
         },
     })
 }
@@ -127,7 +140,10 @@ fn live_fold_enforces_roles_ceiling_and_session_binding() -> Result<()> {
         for n in [1, 2] {
             assert!(access.allows(&session, &key(n), op, None, check(30)));
         }
-        assert_eq!(access.allows(&session, &key(3), op, None, check(30)), matches!(op, Read | Subscribe));
+        assert_eq!(
+            access.allows(&session, &key(3), op, None, check(30)),
+            matches!(op, Read | Subscribe)
+        );
         for n in [4, 6, 99] {
             assert!(!access.allows(&session, &key(n), op, None, check(30)));
         }
@@ -135,11 +151,17 @@ fn live_fold_enforces_roles_ceiling_and_session_binding() -> Result<()> {
     for ceiling in ["internal", "unknown"] {
         assert!(!access.allows(&session, &key(1), Read, None, Check { now: 30, ceiling }));
     }
-    let downgrade = MemberOp::SetRole { member: key(2), role: Role::Read };
+    let downgrade = MemberOp::SetRole {
+        member: key(2),
+        role: Role::Read,
+    };
     access.membership(&projection(&[downgrade])?);
     assert!(!access.allows(&session, &key(2), Write, None, check(30)));
     assert!(access.allows(&session, &key(2), Read, None, check(30)));
-    let remove = MemberOp::Remove { member: key(2), mode: RemoveMode::Revoke };
+    let remove = MemberOp::Remove {
+        member: key(2),
+        mode: RemoveMode::Revoke,
+    };
     access.membership(&projection(&[downgrade, remove])?);
     assert!(!access.allows(&session, &key(2), Subscribe, None, check(30)));
     session.doc.push('0');
@@ -156,7 +178,10 @@ fn signed_grants_are_scoped_to_one_group_and_checked_again_at_use() -> Result<()
     let mut invalid = signed.clone();
     invalid.signature[1] ^= 1;
     assert!(access.admit(&invalid, check(30)).is_err());
-    let low = Check { now: 30, ceiling: "internal" };
+    let low = Check {
+        now: 30,
+        ceiling: "internal",
+    };
     assert!(access.admit(&signed, low).is_err());
     assert!(access.admit(&signed, check(19)).is_err());
     let id = access.admit(&signed, check(20))?;
@@ -169,7 +194,11 @@ fn signed_grants_are_scoped_to_one_group_and_checked_again_at_use() -> Result<()
     assert!(!access.allows(&session, &key(7), Read, Some(id), check(30)));
     assert!(!access.allows(&session, &key(6), Write, Some(id), check(30)));
     grant.grant.grantee_key = key(7);
-    assert!(access.admit(&grant.sign("nonce conflict", &signer(1))?, check(30)).is_err());
+    assert!(
+        access
+            .admit(&grant.sign("nonce conflict", &signer(1))?, check(30))
+            .is_err()
+    );
     Ok(())
 }
 
@@ -179,7 +208,11 @@ fn rejects_forged_authority_and_each_wrong_path_or_namespace() -> Result<()> {
     let mut outsider = root()?;
     outsider.grant.space = SpaceAddress::for_key(key(99))?;
     outsider.grant.grantor_key = key(99);
-    assert!(access.admit(&outsider.sign("host", &signer(99))?, check(30)).is_err());
+    assert!(
+        access
+            .admit(&outsider.sign("host", &signer(99))?, check(30))
+            .is_err()
+    );
     let mut wrong_kind = root()?;
     wrong_kind.namespace_kind = NamespaceKind::Owned;
     let mut wrong_group = root()?;
@@ -189,7 +222,11 @@ fn rejects_forged_authority_and_each_wrong_path_or_namespace() -> Result<()> {
     let mut wrong_scope = root()?;
     wrong_scope.grant.scope = delegation::Scope::new(vec![vec![Term::typed(2, b"docs".to_vec())]])?;
     for bad in [wrong_kind, wrong_group, wrong_name, wrong_scope] {
-        assert!(access.admit(&bad.sign("admin", &signer(1))?, check(30)).is_err());
+        assert!(
+            access
+                .admit(&bad.sign("admin", &signer(1))?, check(30))
+                .is_err()
+        );
     }
     Ok(())
 }
@@ -209,8 +246,18 @@ fn delegation_cannot_widen_even_when_the_current_point_would_match() -> Result<(
     wider_permission.grant.permissions = Permissions::of(&[Permission::Read, Permission::Edit]);
     let mut wider_window = grant.clone();
     wider_window.grant.expires += 1;
-    for bad in [wider_time, wider_area, wider_scope, wider_permission, wider_window] {
-        assert!(access.admit(&bad.sign("guest", &signer(6))?, check(30)).is_err());
+    for bad in [
+        wider_time,
+        wider_area,
+        wider_scope,
+        wider_permission,
+        wider_window,
+    ] {
+        assert!(
+            access
+                .admit(&bad.sign("guest", &signer(6))?, check(30))
+                .is_err()
+        );
     }
     let leaf = access.admit(&grant.sign("guest", &signer(6))?, check(30))?;
     assert!(access.allows(&session, &key(7), Read, Some(leaf), check(69)));
@@ -226,10 +273,17 @@ fn authenticated_revocation_cascades_and_replay_does_not_resurrect() -> Result<(
     let parent = access.admit(&signed, check(30))?;
     let child = child(parent, &session.doc)?.sign("guest", &signer(6))?;
     let leaf = access.admit(&child, check(30))?;
-    assert!(access.revoke(&sign_revocation(parent, "host", &signer(99))?).is_err());
+    assert!(
+        access
+            .revoke(&sign_revocation(parent, "host", &signer(99))?)
+            .is_err()
+    );
     assert!(access.revoke(&signed).is_err());
     assert!(access.allows(&session, &key(7), Subscribe, Some(leaf), check(30)));
-    assert_eq!(access.revoke(&sign_revocation(parent, "admin", &signer(1))?)?, parent);
+    assert_eq!(
+        access.revoke(&sign_revocation(parent, "admin", &signer(1))?)?,
+        parent
+    );
     assert!(!access.allows(&session, &key(7), Subscribe, Some(leaf), check(30)));
     assert!(access.admit(&signed, check(30)).is_err());
     assert!(access.admit(&child, check(30)).is_err());
@@ -242,10 +296,16 @@ fn removing_a_member_also_cuts_separate_grants_and_their_descendants() -> Result
     let parent = access.admit(&root()?.sign("admin", &signer(1))?, check(30))?;
     let signed = child(parent, &session.doc)?.sign("guest", &signer(6))?;
     let leaf = access.admit(&signed, check(30))?;
-    let add = MemberOp::Add { member: key(6), role: Role::Write };
+    let add = MemberOp::Add {
+        member: key(6),
+        role: Role::Write,
+    };
     access.membership(&projection(&[add])?);
     assert!(access.allows(&session, &key(6), Write, None, check(30)));
-    let remove = MemberOp::Remove { member: key(6), mode: RemoveMode::Revoke };
+    let remove = MemberOp::Remove {
+        member: key(6),
+        mode: RemoveMode::Revoke,
+    };
     access.membership(&projection(&[add, remove])?);
     assert!(!access.allows(&session, &key(6), Read, Some(parent), check(30)));
     assert!(!access.allows(&session, &key(6), Write, None, check(30)));
@@ -276,12 +336,19 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
 
     impl GraphHost for Host {
         fn authorize(&self, d: &Descriptor, request: Access<'_>) -> bool {
-            let Ok(gate) = self.gate.lock() else { return false };
+            let Ok(gate) = self.gate.lock() else {
+                return false;
+            };
             match request {
                 Access::Create(_) => *d == gate.descriptor,
                 Access::Open(s, origin, _) => *s == self.opening && origin.head == d.origin,
                 action => gate.authorize_live(
-                    d, &self.opening, &self.authority, action, Some(self.leaf), check(30),
+                    d,
+                    &self.opening,
+                    &self.authority,
+                    action,
+                    Some(self.leaf),
+                    check(30),
                 ),
             }
         }
@@ -291,7 +358,11 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
         }
 
         fn fold(&self, _: &Descriptor, _: &Value, version: u64, frame: &[u8]) -> Result<Value> {
-            ensure!(self.frames.get(usize::try_from(version)?).is_some_and(|f| f == frame));
+            ensure!(
+                self.frames
+                    .get(usize::try_from(version)?)
+                    .is_some_and(|f| f == frame)
+            );
             let text = if version == 0 { "a" } else { "aa" };
             Ok(json!({"type":"doc","content":[{"type":"paragraph",
                 "content":[{"type":"text","text":text}]}]}))
@@ -320,26 +391,48 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
     let log = Arc::new(DocumentLog::open(dir.path().join("group.redb"))?);
     let pm = json!({"type":"doc","content":[{"type":"paragraph"}]});
     let origin = GraphDocument::create(Arc::clone(&log), host.clone(), d, &pm)?;
-    let doc = GraphDocument::open(Arc::clone(&log), host.clone(), session.clone(), &origin.head, "internal")?;
+    let doc = GraphDocument::open(
+        Arc::clone(&log),
+        host.clone(),
+        session.clone(),
+        &origin.head,
+        "internal",
+    )?;
     assert!(doc.catch_up(key(99), None).is_err());
     let mut joining = doc.catch_up(key(6), None)?;
     let (_, mut reader) = doc.subscribe(key(6))?;
     let author = |n: u8| p2panda_core::SigningKey::from_bytes(&[n; 32]);
-    assert!(doc.accept(&log.sign(&session, &author(6), &host.authority, &host.frames[0])?).is_err());
+    assert!(
+        doc.accept(&log.sign(&session, &author(6), &host.authority, &host.frames[0])?)
+            .is_err()
+    );
     let stale = format!("content/raw-blake3-256.{}", Hash::digest(b"other").to_hex());
-    assert!(doc.accept(&log.sign(&session, &author(2), &stale, &host.frames[0])?).is_err());
-    let accepted = doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frames[0])?)?;
+    assert!(
+        doc.accept(&log.sign(&session, &author(2), &stale, &host.frames[0])?)
+            .is_err()
+    );
+    let accepted =
+        doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frames[0])?)?;
     assert_eq!(accepted.author, hex_encode(&key(2)));
     {
-        let mut gate = host.gate.lock().map_err(|_| anyhow::anyhow!("poisoned gate"))?;
+        let mut gate = host
+            .gate
+            .lock()
+            .map_err(|_| anyhow::anyhow!("poisoned gate"))?;
         gate.revoke(&sign_revocation(leaf, "admin", &signer(1))?)?;
-        gate.membership(&projection(&[MemberOp::Remove { member: key(2), mode: RemoveMode::Revoke }])?);
+        gate.membership(&projection(&[MemberOp::Remove {
+            member: key(2),
+            mode: RemoveMode::Revoke,
+        }])?);
     }
     assert!(reader.recv().await.is_err());
     assert!(joining.next_page().is_err());
     assert!(doc.catch_up(key(6), None).is_err());
     assert!(doc.subscribe(key(2)).is_err());
-    assert!(doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frames[1])?).is_err());
+    assert!(
+        doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frames[1])?)
+            .is_err()
+    );
     let history = log.batches(&session, "internal")?;
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].0, accepted);

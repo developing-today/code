@@ -13,13 +13,13 @@
 
 Evaluating **Memgraph `3.15`** (native C++ in-memory property graph + WAL/snapshots + vector/text search + **MemGQL** Rust federation engine + `memgraph/memgql-mcp`) against **Neo4j** (JVM disk-backed + Causal Clustering) and **Google Cloud Spanner Graph** (managed globally distributed ISO GQL) for **`Atlas`** knowledge-graph and GraphRAG workloads comes down to three hard boundaries: **RAM budget**, **Enterprise license gates**, and **Postgres (`CloudNativePG`) federation**.
 
-| Dimension | Memgraph `3.15` + `MemGQL` | Neo4j (`2025.x`–`2026` CalVer) | Google Cloud Spanner Graph |
-| :--- | :--- | :--- | :--- |
-| **Runtime & Storage** | Native C++ in-memory primary store + WAL/snapshots | JVM (`Java 21+`) disk-backed + off-heap page cache | Managed distributed storage (TrueTime + Paxos) |
-| **Community vs. Paid License** | **BSL 1.1** (Community) vs. **MEL** (Enterprise, memory-capped key) | GPLv3 (Community) vs. Commercial Enterprise | Managed GCP pay-as-you-go (zero self-hosted ops) |
-| **HA & Multi-Tenancy** | Manual failover in Community; **auto-failover HA & multi-tenancy require Enterprise** | Causal Clustering & multi-DB require Enterprise | Built-in multi-region HA & IAM |
-| **Vector + Graph Single-Store** | Native vector + text search included in Community (index ACLs require Enterprise) | Native vector index + Cypher | Vector search + ISO GQL + SQL/PGQ |
-| **Postgres Federation** | **MemGQL** (Rust + Apache Arrow + `postgres` / `tokio-postgres-rustls` + `neo4rs` + `duckdb` + `iceberg`) | External ETL / APOC JDBC | Native SQL + GQL over same Spanner tables |
+| Dimension                       | Memgraph `3.15` + `MemGQL`                                                                                | Neo4j (`2025.x`–`2026` CalVer)                     | Google Cloud Spanner Graph                       |
+| :------------------------------ | :-------------------------------------------------------------------------------------------------------- | :------------------------------------------------- | :----------------------------------------------- |
+| **Runtime & Storage**           | Native C++ in-memory primary store + WAL/snapshots                                                        | JVM (`Java 21+`) disk-backed + off-heap page cache | Managed distributed storage (TrueTime + Paxos)   |
+| **Community vs. Paid License**  | **BSL 1.1** (Community) vs. **MEL** (Enterprise, memory-capped key)                                       | GPLv3 (Community) vs. Commercial Enterprise        | Managed GCP pay-as-you-go (zero self-hosted ops) |
+| **HA & Multi-Tenancy**          | Manual failover in Community; **auto-failover HA & multi-tenancy require Enterprise**                     | Causal Clustering & multi-DB require Enterprise    | Built-in multi-region HA & IAM                   |
+| **Vector + Graph Single-Store** | Native vector + text search included in Community (index ACLs require Enterprise)                         | Native vector index + Cypher                       | Vector search + ISO GQL + SQL/PGQ                |
+| **Postgres Federation**         | **MemGQL** (Rust + Apache Arrow + `postgres` / `tokio-postgres-rustls` + `neo4rs` + `duckdb` + `iceberg`) | External ETL / APOC JDBC                           | Native SQL + GQL over same Spanner tables        |
 
 ## 2. History & Architecture Evolution
 
@@ -42,7 +42,7 @@ Answering `r1` Open Question #2 directly from Memgraph's official edition matrix
 
 ## 4. RAM Footprint, Benchmarks & `CloudNativePG` Federation
 
-- **RAM Footprint vs. Neo4j (Open Question #1)**: In Memgraph's published mixed-workload benchmark against Neo4j, Memgraph reported `~1.09 ms` vs. `27.96 ms` on 1-hop expansion (`25x` faster), `102x–125x` higher throughput on mixed read/write/analytical workloads (`W1`–`W4`), and roughly **`1/4` the peak memory usage of Neo4j** because it avoids JVM heap/GC overhead ([Memgraph vs. Neo4j Performance Comparison](https://memgraph.com/blog/memgraph-vs-neo4j-performance-benchmark-comparison)). *Caution*: this is a vendor-authored benchmark; adding dense float32 vector indexes (`1536`-dim = `~6 KB`/node raw before HNSW graph overhead) on top of a `10M`-edge `Atlas` graph shifts RAM sizing from topology-bound to vector-embedding-bound (e.g., `1M` nodes × `6 KB` ≈ `6 GB` raw vectors alone before HNSW + property overhead).
+- **RAM Footprint vs. Neo4j (Open Question #1)**: In Memgraph's published mixed-workload benchmark against Neo4j, Memgraph reported `~1.09 ms` vs. `27.96 ms` on 1-hop expansion (`25x` faster), `102x–125x` higher throughput on mixed read/write/analytical workloads (`W1`–`W4`), and roughly **`1/4` the peak memory usage of Neo4j** because it avoids JVM heap/GC overhead ([Memgraph vs. Neo4j Performance Comparison](https://memgraph.com/blog/memgraph-vs-neo4j-performance-benchmark-comparison)). _Caution_: this is a vendor-authored benchmark; adding dense float32 vector indexes (`1536`-dim = `~6 KB`/node raw before HNSW graph overhead) on top of a `10M`-edge `Atlas` graph shifts RAM sizing from topology-bound to vector-embedding-bound (e.g., `1M` nodes × `6 KB` ≈ `6 GB` raw vectors alone before HNSW + property overhead).
 - **Federating `MemGQL` Against `CloudNativePG 1.30` (Open Question #3)**: Because `MemGQL` natively links `postgres` / `tokio-postgres-rustls` and `arrow-array` alongside `neo4rs` ([Memgraph — MemGQL Licensing](https://memgraph.com/docs/memgraph-zero/memgql/licensing)), it can query a `CloudNativePG` PostgreSQL cluster over TLS and join Arrow record batches with Memgraph Bolt results without custom ETL. However, cross-engine joins incur network RTT + Arrow materialization overhead; keep high-frequency transactional joins inside `CloudNativePG` (or `Spanner Graph`) and reserve `MemGQL` federation for analytical/GraphRAG enrichment queries.
 
 ## 5. Failure Modes & Cross-Platform / Edge Implications

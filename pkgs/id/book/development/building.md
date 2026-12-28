@@ -33,17 +33,17 @@ cargo build --release --features web
 
 The justfile wraps the same builds and tracks which variant was built last, in `target/.build-variant` (debug) and `target/.build-variant-release` (release):
 
-| Recipe                   | What it runs                                                                                       |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `just build`             | `./scripts/build.sh web debug` — the web variant, debug profile. Alias: `build-web`.               |
-| `just build-lib`         | `./scripts/build.sh lib debug` — the library variant: a plain `cargo build` with default features. |
-| `just release`           | `./scripts/build.sh web release`. Aliases: `build-release`, `build-web-release`.                   |
-| `just release-lib`       | `./scripts/build.sh lib release`. Alias: `build-lib-release`.                                                                                |
+| Recipe                   | What it runs                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `just build`             | `./scripts/build.sh web debug` — the web variant, debug profile. Alias: `build-web`.                                                                          |
+| `just build-lib`         | `./scripts/build.sh lib debug` — the library variant: a plain `cargo build` with default features.                                                            |
+| `just release`           | `./scripts/build.sh web release`. Aliases: `build-release`, `build-web-release`.                                                                              |
+| `just release-lib`       | `./scripts/build.sh lib release`. Alias: `build-lib-release`.                                                                                                 |
 | `just build-web-cargo`   | `cargo build --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`). Alias: `build-cargo`. |
-| `just build-lib-cargo`   | `cargo build`.                                                                                                                               |
-| `just release-web-cargo` | `cargo build --release --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`). |
-| `just release-lib-cargo` | `cargo build --release`.                                                                           |
-| `just clean`             | `cargo clean`.                                                                                     |
+| `just build-lib-cargo`   | `cargo build`.                                                                                                                                                |
+| `just release-web-cargo` | `cargo build --release --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`).             |
+| `just release-lib-cargo` | `cargo build --release`.                                                                                                                                      |
+| `just clean`             | `cargo clean`.                                                                                                                                                |
 
 The `-force` recipes (`build-web-force`, `build-lib-force`, `release-web-force`, `release-lib-force`) bypass the build script's freshness checks and rebuild the web assets or the binary directly.
 

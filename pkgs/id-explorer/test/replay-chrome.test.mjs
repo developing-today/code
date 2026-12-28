@@ -44,7 +44,7 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
     mkdirSync(join(tryRoot, "platforms"), { recursive: true });
-    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
       cpSync(join("platforms", file), join(tryRoot, "platforms", file));
     }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {
@@ -292,10 +292,14 @@ test("Oracle: real Chrome drives staged player.mjs, #step next_tick, playable #r
     })()`);
     assert.ok(uploadedRunId);
 
-    // 5. Clear Cache in real Chrome (mock confirm -> true) -> verifies 0 B readback & id-launchpad-device intact
+    // 5. The current profile can verify a clean cache on a shared browser.
+    const otherDraft = "id-activity/v1/rally/u-" + "b".repeat(64);
+    await evalJs('localStorage.setItem(' + JSON.stringify(otherDraft) + ', "another profile")');
     await evalJs('window.confirm = () => true; document.getElementById("cache-clear").click()');
     await waitFor('document.getElementById("cache-status").textContent.includes("0 B verified")');
     assert.equal(await evalJs('localStorage.getItem("id-launchpad-device")'), "chrome-device-secret");
+
+    assert.equal(await evalJs('localStorage.getItem(' + JSON.stringify(otherDraft) + ')'), "another profile");
 
     // F-06: Submitting non-timed input after Clear Cache saves cleanly with zero conflict error
     await evalJs(`(() => {
@@ -403,7 +407,7 @@ test("Oracle: real Chrome notebook preserves DOM/draft on #replay-exit (R5-CHAL2
     cpSync("player", playerDir, { recursive: true });
     cpSync("community", join(tryRoot, "community"), { recursive: true });
     mkdirSync(join(tryRoot, "platforms"), { recursive: true });
-    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs"]) {
+    for (const file of ["diagnostics-panel.mjs", "notices-panel.mjs", "system-registry.mjs", "first-load-notice.mjs"]) {
       cpSync(join("platforms", file), join(tryRoot, "platforms", file));
     }
     for (const file of ["renderer.mjs", "runtime.mjs", "live-session.mjs", "run-replay.mjs", "midway.mjs", "styles.css"]) {

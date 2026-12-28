@@ -20,9 +20,8 @@ const BASE_DAY: u64 = 1_796_601_600; // 2026-12-07T00:00:00Z
 fn make_genesis(key_bytes: [u8; 32], entropy_xor: u8, day_offset: u64) -> GenesisArtefacts {
     let key = SigningKey::from_bytes(&key_bytes);
     let identity = key.verifying_key().to_bytes();
-    let codes = GeneratedRecoveryCodes::from_entropy(&identity, |slot| {
-        [entropy_xor ^ slot.index(); 13]
-    });
+    let codes =
+        GeneratedRecoveryCodes::from_entropy(&identity, |slot| [entropy_xor ^ slot.index(); 13]);
     let day = AdvisoryDay::containing(BASE_DAY.saturating_add(day_offset.saturating_mul(86_400)));
     GenesisArtefacts::sign(&key, CustodyVariant::B, &codes, day).expect("sign genesis")
 }

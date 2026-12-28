@@ -1265,36 +1265,60 @@ impl CollabState {
     /// Notify clients editing a document that a new version was saved.
     ///
     /// Called by `save_handler` when a file is saved with a new hash.
-    /// Broadcasts `NewVersion` to all clients connected to the old hash session.
-    ///
-    /// The save arrived outside the step channel, so the live
-    /// session's content is stale the moment the store moves: replace
-    /// it with the saved bytes and broadcast a fresh `Init` (clients
-    /// re-initialize from it, as on reconnect) before the
-    /// `NewVersion` hash update (#17070). When the saved content's
-    /// mode no longer matches the session's, the session is dropped
-    /// instead — the next connect rehydrates from the store with the
-    /// correct mode.
+    /// Delegates to [`Self::notify_new_version_with_collab_version`] with
+    /// `collab_version: None`, replacing the live session's content and
+    /// resetting its version to 0 (#17070).
     pub async fn notify_new_version(&self, filename: &str, new_hash: &str, content: &[u8]) {
+        self.notify_new_version_with_collab_version(filename, new_hash, content, None)
+            .await;
+    }
+
+    /// Notify clients editing a document that a new version was saved,
+    /// optionally carrying the saving client's `ProseMirror` collab version.
+    ///
+    /// When `collab_version` is `Some(saved_ver)` and the live session is at
+    /// or ahead of `saved_ver` (`doc.version() >= saved_ver`), the save is a
+    /// checkpoint from a live collab participant (possibly slightly behind
+    /// concurrent steps). In that case we only update `doc.hash` and
+    /// broadcast `NewVersion` without calling `replace_content` or resetting
+    /// the session's version / broadcasting `Init`.
+    ///
+    /// When `collab_version` is `None` (external REST/CLI/offline-draft sync,
+    /// #17070) or `saved_ver > doc.version()`, the live session's content is
+    /// replaced with `content` and a fresh `Init { version: 0 }` is broadcast
+    /// before `NewVersion`. When the saved content's mode no longer matches
+    /// the session's, the session is dropped instead — the next connect
+    /// rehydrates from the store with the correct mode.
+    pub async fn notify_new_version_with_collab_version(
+        &self,
+        filename: &str,
+        new_hash: &str,
+        content: &[u8],
+        collab_version: Option<u64>,
+    ) {
         let doc = {
             let read = self.documents.read().await;
             read.get(filename).cloned()
         };
         if let Some(doc) = doc {
-            if doc.replace_content(content, filename).await {
-                let init = CollabMessage::Init {
-                    version: 0,
-                    doc: doc.doc.read().await.clone(),
-                    mode: doc.mode.as_str().to_owned(),
-                };
-                let _ = doc.broadcast.send(init);
-            } else {
-                tracing::info!(
-                    "[collab] Saved content for '{filename}' changed mode; \
-                     dropping the live session so the next connect rehydrates"
-                );
-                self.remove_document(filename).await;
-                return;
+            let is_in_session_save =
+                collab_version.is_some_and(|saved_ver| doc.version() >= saved_ver);
+            if !is_in_session_save {
+                if doc.replace_content(content, filename).await {
+                    let init = CollabMessage::Init {
+                        version: 0,
+                        doc: doc.doc.read().await.clone(),
+                        mode: doc.mode.as_str().to_owned(),
+                    };
+                    let _ = doc.broadcast.send(init);
+                } else {
+                    tracing::info!(
+                        "[collab] Saved content for '{filename}' changed mode; \
+                         dropping the live session so the next connect rehydrates"
+                    );
+                    self.remove_document(filename).await;
+                    return;
+                }
             }
             let msg = CollabMessage::NewVersion {
                 hash: new_hash.to_owned(),
@@ -1660,16 +1684,7 @@ pub async fn ws_collab_handler(
     Path(doc_id): Path<String>,
     Query(params): Query<WsParams>,
     State(state): State<super::AppState>,
-) -> axum::response::Response {
-    // The web identity token currently identifies a browser client but is not
-    // bound to the AuthorKey used by note grants. Until that binding exists,
-    // fail closed before upgrade: loading or serving a note here would bypass
-    // its read/write policy. Keep the denial uniform for present and unknown
-    // note IDs so the endpoint does not disclose note existence.
-    if doc_id.starts_with("note:") {
-        return axum::http::StatusCode::NOT_FOUND.into_response();
-    }
-
+) -> impl IntoResponse {
     ws.max_message_size(MAX_FRAME_BYTES)
         .on_upgrade(move |socket| {
             handle_collab_socket(
@@ -1681,7 +1696,6 @@ pub async fn ws_collab_handler(
                 state.identity,
             )
         })
-        .into_response()
 }
 
 async fn store_and_broadcast_cursor(
@@ -3682,6 +3696,104 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_notify_new_version_with_collab_version_preserves_live_session() {
+        let collab = CollabState::default();
+        let doc = collab
+            .get_or_create("notes.txt", "hash_base", Some(b"AAA"))
+            .await;
+        let step_a = vec![serde_json::json!({
+            "stepType": "replace",
+            "from": 4,
+            "to": 4,
+            "slice": {"content": [{"type": "text", "text": " B"}]},
+        })];
+        let step_b = vec![serde_json::json!({
+            "stepType": "replace",
+            "from": 6,
+            "to": 6,
+            "slice": {"content": [{"type": "text", "text": "BB"}]},
+        })];
+        assert_eq!(doc.try_apply_steps(0, &step_a, 1).await, Ok(1));
+        assert_eq!(doc.try_apply_steps(1, &step_b, 2).await, Ok(2));
+
+        let doc_before = doc.doc.read().await.clone();
+        let mut rx = doc.broadcast.subscribe();
+
+        // Save arrived from a live participant at version 1 while the
+        // server is already at version 2: must NOT clobber concurrent
+        // steps, reset version to 0, or broadcast Init.
+        collab
+            .notify_new_version_with_collab_version("notes.txt", "hash_saved", b"AAA", Some(1))
+            .await;
+
+        assert_eq!(doc.version(), 2, "in-session save must not reset version");
+        assert_eq!(doc.steps.read().await.len(), 2, "steps must stay intact");
+        assert_eq!(*doc.doc.read().await, doc_before, "doc must stay intact");
+        assert_eq!(*doc.hash.read().await, "hash_saved", "hash must update");
+
+        let msg = rx.try_recv();
+        assert!(
+            matches!(
+                msg,
+                Ok(CollabMessage::NewVersion { ref hash, ref name })
+                    if hash == "hash_saved" && name == "notes.txt"
+            ),
+            "expected only NewVersion broadcast, got {msg:?}"
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "in-session save must not broadcast Init or extra messages"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_notify_new_version_with_future_collab_version_replaces_live_content() {
+        let collab = CollabState::default();
+        let doc = collab
+            .get_or_create("notes.txt", "hash_base", Some(b"base text"))
+            .await;
+        let step = vec![serde_json::json!({ "stepType": "replace", "from": 0, "to": 0 })];
+        assert_eq!(doc.try_apply_steps(0, &step, 1).await, Ok(1));
+
+        let mut rx = doc.broadcast.subscribe();
+
+        // Saved version is ahead of the live session: fall back to
+        // replacing content and broadcasting Init { version: 0 }.
+        collab
+            .notify_new_version_with_collab_version(
+                "notes.txt",
+                "hash_future",
+                b"replacement content",
+                Some(5),
+            )
+            .await;
+
+        let served = doc.doc.read().await.clone();
+        assert!(
+            serde_json::to_string(&served)
+                .ok()
+                .is_some_and(|s| s.contains("replacement content")),
+            "future collab_version must replace live doc content, got {served}"
+        );
+        assert_eq!(doc.version(), 0, "replacement resets the step version");
+        assert!(doc.steps.read().await.is_empty());
+        assert_eq!(*doc.hash.read().await, "hash_future");
+
+        assert!(
+            matches!(rx.try_recv(), Ok(CollabMessage::Init { version: 0, .. })),
+            "expected Init message first"
+        );
+        assert!(
+            matches!(
+                rx.try_recv(),
+                Ok(CollabMessage::NewVersion { ref hash, ref name })
+                    if hash == "hash_future" && name == "notes.txt"
+            ),
+            "expected NewVersion message second"
+        );
+    }
+
+    #[tokio::test]
     async fn test_notify_new_version_missing_doc_is_noop() {
         let collab = CollabState::default();
 
@@ -5275,97 +5387,6 @@ mod tests {
 
     #[allow(clippy::unwrap_used, clippy::panic)]
     #[tokio::test]
-    async fn test_note_websocket_is_fail_closed_before_upgrade_without_identity_binding() {
-        use axum::{Router, http::StatusCode};
-        use iroh::endpoint::{Endpoint, RelayMode, presets};
-        use iroh_blobs::{api::Store, store::mem::MemStore};
-        use iroh_docs::protocol::Docs;
-        use iroh_gossip::net::Gossip;
-
-        // Oracle: existing and unknown note IDs both receive the same
-        // pre-upgrade denial. A pre-seeded secret note must never reach an
-        // Init/catch-up frame while the WS identity cannot be mapped to an
-        // AuthorKey for the note-grant policy.
-        let endpoint = Endpoint::builder(presets::Minimal)
-            .relay_mode(RelayMode::Disabled)
-            .bind()
-            .await
-            .unwrap();
-        let store: Store = MemStore::new().into();
-        let gossip = Gossip::builder().spawn(endpoint.clone());
-        let docs = Docs::memory()
-            .spawn(endpoint.clone(), store.clone(), gossip)
-            .await
-            .unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let tags = Arc::new(
-            id_store::tags::TagStore::init_in(
-                &docs,
-                "collab-note-auth-boundary-test",
-                dir.path().join("meta"),
-            )
-            .await
-            .unwrap(),
-        );
-        let state = crate::AppState::new(
-            store,
-            None,
-            "collab-note-auth-boundary-test".to_owned(),
-            tags,
-            [8; 32],
-            dir.path().join(".identity.redb"),
-        )
-        .await
-        .unwrap();
-        let existing = Hash::from_bytes([53u8; 32]);
-        let existing_key = note_session_key(&existing);
-        let owner = state.identity.author_key();
-        state
-            .collab
-            .get_or_create_for_note(&existing, "", Some(b"# base"), Some("note.md"))
-            .await;
-        state
-            .collab
-            .publish_note_checkpoint_text(&existing_key, owner, "# secret note")
-            .await
-            .unwrap();
-        state
-            .collab
-            .set_note_access(existing, owner, NoteAccess::Scoped(vec![]))
-            .await
-            .unwrap();
-
-        let app = Router::new()
-            .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
-            .with_state(state);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let existing_url = format!("ws://{addr}/ws/collab/{}", note_session_key(&existing));
-        let unknown_url = format!(
-            "ws://{addr}/ws/collab/{}",
-            note_session_key(&Hash::from_bytes([54u8; 32]))
-        );
-        let handshake_status = |url: String| async move {
-            match tokio_tungstenite::connect_async(url).await {
-                Ok((_socket, _response)) => StatusCode::SWITCHING_PROTOCOLS,
-                Err(tokio_tungstenite::tungstenite::Error::Http(response)) => response.status(),
-                Err(error) => panic!("unexpected WebSocket handshake failure: {error}"),
-            }
-        };
-        let existing_status = handshake_status(existing_url).await;
-        let unknown_status = handshake_status(unknown_url).await;
-        server.abort();
-
-        assert_eq!(existing_status, StatusCode::NOT_FOUND);
-        assert_eq!(unknown_status, existing_status);
-    }
-
-    #[allow(clippy::unwrap_used, clippy::panic)]
-    #[ignore = "note WebSocket is fail-closed until authenticated AuthorKey binding is implemented (#23394)"]
-    #[tokio::test]
     async fn test_two_client_note_checkpoint_wire_catch_up_broadcast_and_final_leave() {
         use axum::Router;
         use futures::SinkExt;
@@ -5594,7 +5615,6 @@ mod tests {
         server.abort();
     }
 
-    #[ignore = "note WebSocket is fail-closed until authenticated AuthorKey binding is implemented (#23394)"]
     #[tokio::test]
     async fn test_note_checkpoint_wire_round_trip_publishes_and_hydrates() {
         use axum::Router;

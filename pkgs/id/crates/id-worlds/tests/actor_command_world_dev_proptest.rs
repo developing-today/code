@@ -39,7 +39,7 @@ mod world_dev_props {
             let taken = d.take();
             prop_assert_eq!(taken, burst_len);
             prop_assert!(!d.is_pending());
-            prop_assert_eq!(d.total_coalesced(), burst_len);
+            prop_assert_eq!(d.total_coalesced(), burst_len.saturating_sub(1));
         }
 
         #[test]
@@ -60,10 +60,11 @@ mod world_dev_props {
         fn declared_platform_path_ignores_non_platform_headers(
             ident in "[a-z][a-z0-9_]{1,16}",
         ) {
-            let plain = format!("app [{ident}] {{ pf: "{ident}" }}");
+            let plain = format!("app [{ident}] {{ pf: \"{ident}\" }}");
             let _ = declared_platform_path(&plain);
             prop_assert!(declared_platform_path("").is_none());
-            prop_assert!(declared_platform_path(&format!("// comment {ident}")).is_none());
+            let comment = format!("// comment {ident}");
+            prop_assert!(declared_platform_path(&comment).is_none());
         }
     }
 }

@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use id_render::lower_semantic::SemanticDocNode;
 use id_render::semantic_v2::{
-    Charset, MAX_SPARKLINE_POINTS, METER_BAR_CELLS, SEMANTIC_V2_KINDS, TONES, contains_v2,
-    degrade, degrade_cow, is_v2_kind,
+    Charset, MAX_SPARKLINE_POINTS, METER_BAR_CELLS, SEMANTIC_V2_KINDS, TONES, contains_v2, degrade,
+    degrade_cow, is_v2_kind,
 };
 
 fn elem(
@@ -72,7 +72,12 @@ fn v2_predicates_and_degrade_cow_borrow_pure_semantic_v1_trees() {
         "page",
         &[],
         None,
-        vec![elem("badge", &[("tone", "success")], Some("Online"), vec![])],
+        vec![elem(
+            "badge",
+            &[("tone", "success")],
+            Some("Online"),
+            vec![],
+        )],
     );
     assert!(contains_v2(&with_badge));
     assert!(matches!(
@@ -90,12 +95,22 @@ fn degrade_eliminates_all_v2_kinds_deterministically_for_unicode_and_ascii() {
         vec![
             elem(
                 "meter",
-                &[("value", "75"), ("max", "100"), ("label", "Battery"), ("unit", "%")],
+                &[
+                    ("value", "75"),
+                    ("max", "100"),
+                    ("label", "Battery"),
+                    ("unit", "%"),
+                ],
                 None,
                 vec![],
             ),
             elem("badge", &[("tone", "info")], Some("Synced"), vec![]),
-            elem("toast", &[("tone", "warning")], Some("High latency"), vec![]),
+            elem(
+                "toast",
+                &[("tone", "warning")],
+                Some("High latency"),
+                vec![],
+            ),
             elem(
                 "sparkline",
                 &[("points", "10,20,15,30"), ("title", "RTT"), ("unit", "ms")],

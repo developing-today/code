@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.mjs";
@@ -10,8 +11,9 @@ import { sha256Hex } from "../sha256.mjs";
 import { validateSystemDescriptor } from "../system-registry.mjs";
 import {
   PICO8_SYSTEM_DESCRIPTOR,
-  createPico8Adapter,
+  createPico8Adapter as rawCreatePico8Adapter,
   parseP8Cartridge,
+  validatePico8CoreWasm,
 } from "../adapters/pico8.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +21,14 @@ const fixturesDir = path.resolve(here, "../fixtures/pico8");
 const adapterPath = path.resolve(here, "../adapters/pico8.mjs");
 
 const readFixture = (name) => new Uint8Array(fs.readFileSync(path.join(fixturesDir, name)));
+const coreWasmBytes = readFixture("core/pico8_core.wasm");
+const createPico8Adapter = (arg1, arg2) => {
+  if (arg1 === undefined) return rawCreatePico8Adapter({ coreWasmBytes });
+  if (arg1 && typeof arg1 === "object" && "systemId" in arg1) {
+    return rawCreatePico8Adapter(arg1, { coreWasmBytes, ...(arg2 || {}) });
+  }
+  return rawCreatePico8Adapter({ coreWasmBytes, ...(arg1 || {}) });
+};
 const beaconBytes = readFixture("beacon.p8");
 const multicartBytes = readFixture("multicart.p8");
 const badHeaderBytes = readFixture("bad-header.p8");
@@ -539,3 +549,42 @@ function _draw() cls(0) end`);
   chainWire.payload.vmState.envs[2999].parent = 0;
   assert.equal(aTbl.restore(chainWire).code, "invalid_payload");
 });
+
+test("PICO-8 WASM core satisfies canonical Plaza ABI v1, zero imports, and rejects negative .wasm fixtures (oracle: M5 WASM ABI)", () => {
+  const valid = validatePico8CoreWasm(coreWasmBytes);
+  assert.equal(valid.ok, true, valid.ok ? "" : valid.reason);
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+  const inst = new WebAssembly.Instance(mod, {});
+  assert.equal(inst.exports.plaza_abi_version(), 1);
+
+  // Missing coreWasmBytes fails closed (no JS VM fallback)
+  const noCore = rawCreatePico8Adapter();
+  const miss = noCore.load(beaconBytes);
+  assert.equal(miss.ok, false);
+  assert.equal(miss.code, "missing_core_wasm");
+
+  // Execution tier is browser-wasm-sync
+  const adapter = createPico8Adapter();
+  assert.equal(adapter.load(beaconBytes).ok, true);
+  assert.equal(adapter.getDiagnostics().executionTier, "browser-wasm-sync");
+
+  // Negative .wasm fixtures
+  const badImport = readFixture("bad-import.wasm");
+  assert.equal(validatePico8CoreWasm(badImport).code, "imports_forbidden");
+  assert.equal(rawCreatePico8Adapter({ coreWasmBytes: badImport }).load(beaconBytes).code, "imports_forbidden");
+
+  const oversizedMem = readFixture("oversized-mem.wasm");
+  assert.equal(validatePico8CoreWasm(oversizedMem).code, "memory_too_large");
+  assert.equal(rawCreatePico8Adapter({ coreWasmBytes: oversizedMem }).load(beaconBytes).code, "memory_too_large");
+
+  const startSec = readFixture("start-section.wasm");
+  assert.equal(validatePico8CoreWasm(startSec).code, "start_section_forbidden");
+  assert.equal(rawCreatePico8Adapter({ coreWasmBytes: startSec }).load(beaconBytes).code, "start_section_forbidden");
+
+  // #3352 build.sh strict argument contract
+  const buildSh = path.join(fixturesDir, "build.sh");
+  const badArg = spawnSync("bash", [buildSh, "--unexpected"], { encoding: "utf8" });
+  assert.equal(badArg.status, 2);
+});
+

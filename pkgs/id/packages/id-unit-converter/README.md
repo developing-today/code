@@ -9,7 +9,7 @@ The [manifest](package.roc) declares no package dependencies; this code performs
 
 ## Consumer example
 
-Use `units` as the alias in your package manifest (see [test manifest](tests/package.roc)). These excerpts are from the compiled [external consumer](tests/Consumer.roc).
+Use `units` as the alias in your package manifest (see [test manifest](tests/package.roc), which exposes both [Consumer](tests/Consumer.roc) for text conversions and [TemperatureConsumer](tests/TemperatureConsumer.roc) for typed temperature conversions). These excerpts are from the compiled [external consumer](tests/Consumer.roc).
 
 ```roc
 import units.ConversionText

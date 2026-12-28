@@ -14,9 +14,7 @@
 use std::collections::BTreeSet;
 
 use id_core::graph::path_scope::{GraphPathSource, HiddenHops, OpaqueStub, ScopedSource};
-use id_core::graph::path_set::{
-    GraphPath, MAX_FAN_OUT, PathOutcome, PathSetRequest, resolve,
-};
+use id_core::graph::path_set::{GraphPath, MAX_FAN_OUT, PathOutcome, PathSetRequest, resolve};
 use id_core::graph::query::GraphReadPolicy;
 use id_core::graph::term::Term;
 use id_core::signed_envelope::LogicalGraphId;
@@ -201,7 +199,10 @@ fn policy_narrowing_between_replays_drops_newly_denied_graphs() {
     .unwrap();
 
     let broad = SetPolicy(BTreeSet::from([PUBLIC_GRAPH, TEAM_GRAPH]));
-    let r_broad = resolve(&req, &ScopedSource::new(&store, &broad, HiddenHops::Invisible));
+    let r_broad = resolve(
+        &req,
+        &ScopedSource::new(&store, &broad, HiddenHops::Invisible),
+    );
     assert_eq!(
         r_broad.outcomes,
         vec![PathOutcome::Values(vec![
@@ -211,7 +212,10 @@ fn policy_narrowing_between_replays_drops_newly_denied_graphs() {
     );
 
     let narrow = SetPolicy(BTreeSet::from([PUBLIC_GRAPH]));
-    let r_narrow = resolve(&req, &ScopedSource::new(&store, &narrow, HiddenHops::Invisible));
+    let r_narrow = resolve(
+        &req,
+        &ScopedSource::new(&store, &narrow, HiddenHops::Invisible),
+    );
     assert_eq!(
         r_narrow.outcomes,
         vec![PathOutcome::Values(vec![term("public_room")])]

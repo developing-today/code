@@ -8,7 +8,7 @@ Each **season** is a race against the clock: store the season goal before the se
 
 - **Season 1:** goal **60** stored in **3000** ticks.
 - **Winning escalates:** goal +15 (75, 90, 105, capped at 110 of 120) and clock −200 ticks (2800, 2600, 2400, floored at 2000), and the stored food is banked into the campaign total. Food placement is re-derived from the same base seed, so a whole campaign is reproducible.
-- **Losing retries:** running out the clock short of the goal banks nothing; `[next season]` retries the *same* season at the same goal/clock on a fresh placement (seed rotation by attempt) with +1 scent debt. `[reset]` restarts the current season/attempt on the *same* placement — it never drops you back to season 1 and never refunds scent debt.
+- **Losing retries:** running out the clock short of the goal banks nothing; `[next season]` retries the _same_ season at the same goal/clock on a fresh placement (seed rotation by attempt) with +1 scent debt. `[reset]` restarts the current season/attempt on the _same_ placement — it never drops you back to season 1 and never refunds scent debt.
 - **Scent debt:** every scent lure spent, and every lost season, adds debt that survives reset and season changes. A season/attempt starts with 5 charges minus debt (capped at −3, so at least 2), so restarting cannot farm free lures.
 - If you bank the goal early you may take the next season immediately instead of waiting out the clock, or keep foraging for a better grade / all 120.
 - **Grades** scale with the goal (season 1 in parentheses): **S** all 120 stored, **A** goal+30 (90), **B** goal (60), **C** within 25 of the goal (35), **D** within 40 (20), **E** within 55 (5), **F** below that. The view's GOAL line always shows the goal, ticks left, attempt, charges, debt, and the grade if the season ended now.
@@ -71,3 +71,23 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ant-colony-sim/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/ant-colony-sim/stdio/build.sh
 node pkgs/id/apps/ant-colony-sim/test-web.mjs
 ```
+
+The standalone build scripts emit `program/ant-colony-sim.wasm` and
+`web/ant-colony-sim-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
+`wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`;
+`web/build.sh` also checks `wasm_size_budget`), plus the native
+`stdio/ant-colony-sim-stdio` binary (`--target=x64musl`).
+
+## Host ABI & Platform Contracts
+
+`ant-colony-sim` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = false`, `[interfaces.web] mode = "adapter"`, `route = "/ant-colony-sim"`, `wasm_bundle = "web/ant-colony-sim-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `Game.program` at `game/Game.roc:62`): Binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1; bundle `program/ant-colony-sim.wasm`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) targeting the Web Wasm ABI v1 (`web_*`, v1; bundle `web/ant-colony-sim-web.wasm`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) for browser adapter delivery at `/ant-colony-sim`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio_status(Game.program, "ant-colony-sim", summary, status)` via `id-midway-kit`): Binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration (`app.toml`)**: `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Runtime `wants` (`game/Game.roc:648-649`)**: emits `{"v":1,"subscribe":["time.tick:200"],"requests":[]}` while a season is active and unpaused, and `"{}"` when paused or finished, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Audit status**: Impure manifest declaration, `["time.tick"]` permission, and `time.tick:200` subscription contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

@@ -321,8 +321,7 @@ fn derived_visibility_restricted_adjacency_survives_hidden_record() {
     for cursor in [hid.as_str(), unknown.as_str()] {
         for directory in [&base, &extended] {
             for account in [&ann, &bo] {
-                let page =
-                    visible_friends_page(&restricted, directory, account, 10, Some(cursor));
+                let page = visible_friends_page(&restricted, directory, account, 10, Some(cursor));
                 assert!(page.neighbours.is_empty());
                 assert!(!page.has_next);
             }

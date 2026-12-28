@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fetchMock } from "./fetch-mock";
 import { searchService, ServiceError, type ServiceEnv } from "../src/service";
+import { VECTOR_BACKEND } from "../src/space";
 
 // Corpus-scope verification at the service seam (#16880): when the
 // caller requests a scope, searchService must send it on the
@@ -58,6 +59,8 @@ describe("searchService corpus scope (#16880)", () => {
     ]);
     expect(JSON.parse(lastBody).corpora).toEqual(["agent-memory", "fleet-memory"]);
     expect(result.effective_corpora).toEqual(["agent-memory", "fleet-memory"]);
+    // The pinned vector strategy (#32979) rides every request.
+    expect(JSON.parse(lastBody).vector_backend).toBe(VECTOR_BACKEND);
   });
 
   it("refuses an answer that reports no scope (a service that ignored the scope)", async () => {

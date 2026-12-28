@@ -29,6 +29,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 concurrency:
   group: mcpx-worker-lifecycle
@@ -121,8 +122,10 @@ jobs:
           # $secrets_file whenever populated so automatic releases never
           # drop manually provisioned secrets; warn without breaking
           # deploys while the environment secret is being staged.
-          FLEET_HOSTED_BASE_VALUE: ${{ vars.FLEET_HOSTED_BASE || secrets.FLEET_HOSTED_BASE }}
+          FLEET_HOSTED_BASE_VALUE: ${{ vars.FLEET_HOSTED_BASE || secrets.FLEET_HOSTED_BASE || 'https://fleet-hosted.developing-today.workers.dev' }}
           FLEET_HOSTED_SERVICE_TOKEN_VALUE: ${{ secrets.FLEET_HOSTED_SERVICE_TOKEN }}
+          ID_NAV_SERVICE_TOKEN_VALUE: ${{ secrets.ID_NAV_SERVICE_TOKEN }}
+          ID_NAV_BASE_VALUE: ${{ vars.ID_NAV_BASE || secrets.ID_NAV_BASE }}
           GITHUB_SHA: ${{ github.sha }}
           WRANGLER_WRITE_LOGS: "false"
         run: |
@@ -136,6 +139,32 @@ jobs:
           [[ $ACCESS_CLIENT_ID_VALUE =~ ^[!-~]+$ ]]
           [[ $ACCESS_CLIENT_SECRET_VALUE =~ ^[!-~]+$ ]]
           [[ $MACHINE_BEARER_VALUE =~ ^[!-~]+$ ]]
+          # Fetch optional MCPX service tokens from Fleet Secrets Door via OIDC
+          # when not staged as GitHub secrets (never writes GitHub secrets).
+          if [[ ( -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" || -z "$ID_NAV_SERVICE_TOKEN_VALUE" ) && -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" && -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+              "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin" || true)"
+            oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response" 2>/dev/null || true)"
+            if [[ -n "$oidc_token" ]]; then
+              lookup_json="$(curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+                "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=fleet.hosted-mcp-service-token&name=mcpx.id-nav-service-token" || true)"
+              if [[ -z "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" ]]; then
+                val="$(jq -r '.entries[]? | select(.name == "fleet.hosted-mcp-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+                if [[ -n "$val" ]]; then
+                  echo "::add-mask::${val}"
+                  FLEET_HOSTED_SERVICE_TOKEN_VALUE="$val"
+                fi
+              fi
+              if [[ -z "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
+                val="$(jq -r '.entries[]? | select(.name == "mcpx.id-nav-service-token" and .found == true) | .value // empty' <<< "$lookup_json" 2>/dev/null || true)"
+                if [[ -n "$val" ]]; then
+                  echo "::add-mask::${val}"
+                  ID_NAV_SERVICE_TOKEN_VALUE="$val"
+                fi
+              fi
+              unset oidc_response oidc_token lookup_json val
+            fi
+          fi
           if [[ -n "$FLEET_HOSTED_BASE_VALUE" ]]; then
             [[ $FLEET_HOSTED_BASE_VALUE =~ ^[!-~]+$ ]]
           else
@@ -144,7 +173,15 @@ jobs:
           if [[ -n "$FLEET_HOSTED_SERVICE_TOKEN_VALUE" ]]; then
             [[ $FLEET_HOSTED_SERVICE_TOKEN_VALUE =~ ^[!-~]+$ ]]
           else
-            echo "::warning::FLEET_HOSTED_SERVICE_TOKEN is not set in GitHub secrets; omitting from secrets file (#32235, #32388)."
+            echo "::warning::FLEET_HOSTED_SERVICE_TOKEN is not set in GitHub secrets or Fleet Secrets Door; omitting from secrets file (#32235, #32388, #32883)."
+          fi
+          if [[ -n "$ID_NAV_SERVICE_TOKEN_VALUE" ]]; then
+            [[ $ID_NAV_SERVICE_TOKEN_VALUE =~ ^[!-~]+$ ]]
+          fi
+          if [[ -n "$ID_NAV_BASE_VALUE" ]]; then
+            [[ $ID_NAV_BASE_VALUE =~ ^[!-~]+$ ]]
+          else
+            echo "::warning::ID_NAV_BASE is not set in GitHub vars/secrets; omitting from secrets file (#32882)."
           fi
           secrets_file="$RUNNER_TEMP/mcpx-worker-secrets.json"
           trap 'rm -f "$secrets_file"' EXIT
@@ -160,6 +197,12 @@ jobs:
             }
             if (process.env.FLEET_HOSTED_SERVICE_TOKEN_VALUE) {
               secrets.FLEET_HOSTED_SERVICE_TOKEN = process.env.FLEET_HOSTED_SERVICE_TOKEN_VALUE;
+            }
+            if (process.env.ID_NAV_SERVICE_TOKEN_VALUE) {
+              secrets.ID_NAV_SERVICE_TOKEN = process.env.ID_NAV_SERVICE_TOKEN_VALUE;
+            }
+            if (process.env.ID_NAV_BASE_VALUE) {
+              secrets.ID_NAV_BASE = process.env.ID_NAV_BASE_VALUE;
             }
             writeFileSync(process.argv[1], JSON.stringify(secrets), { mode: 0o600 });
           ' "$secrets_file"

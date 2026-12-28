@@ -1219,6 +1219,90 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     getTraceEntries: () => Object.freeze(activeState ? [...activeState.traceEntries] : []),
     getDiskBuffer: () =>
       activeState ? new Uint8Array(activeState.disk) : new Uint8Array(DISK_BYTES),
+    getDebugState() {
+      if (!loaded || !activeState) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: FB_BYTES,
+          regions: [],
+        };
+      }
+      const memSize =
+        activeState.memory && activeState.memory.buffer && !activeState.memory.buffer.detached
+          ? activeState.memory.buffer.byteLength
+          : 0;
+      const sysFlags = activeState.memBytes[SYSTEM_FLAGS_ADDR] ?? 0;
+      return {
+        pc: 0,
+        registers: {
+          DRAW_COLORS: activeState.memView.getUint16(DRAW_COLORS_ADDR, true),
+          GAMEPAD1: activeState.memBytes[GAMEPAD1_ADDR] ?? 0,
+          MOUSE_X: activeState.memView.getInt16(MOUSE_X_ADDR, true),
+          MOUSE_Y: activeState.memView.getInt16(MOUSE_Y_ADDR, true),
+          MOUSE_BTN: activeState.memBytes[MOUSE_BUTTONS_ADDR] ?? 0,
+          SYSTEM_FLAGS: sysFlags,
+        },
+        flags: {
+          preserveFramebuffer: (sysFlags & SYSTEM_PRESERVE_FRAMEBUFFER) !== 0,
+          paused,
+        },
+        cycleCount: 0,
+        frameCount: activeState.frameCount,
+        memorySize: memSize,
+        vramSize: FB_BYTES,
+        regions: [
+          { name: "io_palette", offset: 0x0000, size: Math.min(FB_ADDR, memSize) },
+          { name: "framebuffer", offset: FB_ADDR, size: Math.min(FB_BYTES, Math.max(0, memSize - FB_ADDR)) },
+          {
+            name: "user_ram",
+            offset: FB_ADDR + FB_BYTES,
+            size: Math.max(0, memSize - (FB_ADDR + FB_BYTES)),
+          },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (
+        !loaded ||
+        !activeState ||
+        !activeState.memory ||
+        !activeState.memory.buffer ||
+        activeState.memory.buffer.detached
+      ) {
+        return new Uint8Array(0);
+      }
+      const totalSize = activeState.memory.buffer.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return new Uint8Array(activeState.memory.buffer).slice(start, end);
+    },
+    getVramSnapshot() {
+      if (!loaded || !activeState) {
+        return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0), palette: [] };
+      }
+      const palette = [];
+      for (let i = 0; i < 4; i++) {
+        palette.push(activeState.memView.getUint32(PALETTE_ADDR + i * 4, true) & 0xffffff);
+      }
+      return {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: new Uint8Array(rgbaOut),
+        palette,
+      };
+    },
   });
 }
 

@@ -30,7 +30,10 @@ fn open_and_closed_modes_enforce_signature_eligibility_and_idempotent_replay() {
 
     // Invalid signature is always refused without mutating state.
     assert_eq!(
-        admission.submit(submission("s0", "k0", b"bad", "alice", false), open_policy.clone()),
+        admission.submit(
+            submission("s0", "k0", b"bad", "alice", false),
+            open_policy.clone()
+        ),
         Err(AdmissionError::InvalidSignature)
     );
     assert!(admission.accepted().is_empty());
@@ -84,17 +87,26 @@ fn approve_rechecks_live_revocation_and_eligibility_before_accepting() {
     };
 
     assert_eq!(
-        admission.submit(submission("p1", "kp1", b"note", "carol", true), moderated.clone()),
+        admission.submit(
+            submission("p1", "kp1", b"note", "carol", true),
+            moderated.clone()
+        ),
         Ok(AdmissionOutcome::Pending(PendingId::from("p1")))
     );
 
     // Missing pending ID returns NotFound.
-    assert_eq!(admission.approve("missing", &moderated), Err(AdmissionError::NotFound));
+    assert_eq!(
+        admission.approve("missing", &moderated),
+        Err(AdmissionError::NotFound)
+    );
 
     // If signer is revoked after submit, approval fails with Revoked and does not accept.
     let mut revoked_policy = moderated.clone();
     revoked_policy.revoked.insert("carol".to_owned());
-    assert_eq!(admission.approve("p1", &revoked_policy), Err(AdmissionError::Revoked));
+    assert_eq!(
+        admission.approve("p1", &revoked_policy),
+        Err(AdmissionError::Revoked)
+    );
     assert!(admission.accepted().is_empty());
 
     // Under live eligible policy, approval moves item from pending to accepted.

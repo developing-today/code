@@ -63,6 +63,7 @@ Declared in `app.toml` (`id = "copper-current"`, `version = "0.1.0"`, `primary_g
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `game/Game.roc`)
 - **Accessibility:** `input_modalities = ["keypad", "pointer"]`, `timing_pressure = "none"`, `colour_dependence = "none"`, `text_alternatives = "full"`
 - **Build & test:** `roc test game/main.roc` (65 inline `expect` checks in `game/Game.roc`, including full win and derail-lose playthroughs and a button-label-only win), `program/build.sh`, `web/build.sh`, `stdio/build.sh`
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

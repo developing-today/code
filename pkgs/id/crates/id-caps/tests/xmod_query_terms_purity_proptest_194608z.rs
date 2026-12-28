@@ -19,7 +19,9 @@ use id_caps::world_caps::{
     ImpurityKind, PROVIDER_REGISTRY, PurityClass, PurityLevel, derive_purity_level,
     min_purity_level_for_known_provider,
 };
-use id_core::graph::query::{Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable};
+use id_core::graph::query::{
+    Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
+};
 use id_core::graph::read_freshness::{FreshnessContract, PolicyView};
 use id_core::graph::term::{Term, Triple};
 use id_core::id_shape::{ContentId, HashProfile};

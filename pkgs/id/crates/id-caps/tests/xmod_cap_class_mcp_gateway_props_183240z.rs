@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use id_caps::cap_class::{
-    CAP_CLASSES, CAP_CLASS_TABLE_VERSION, CLASS_NONE, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class,
+    CAP_CLASS_TABLE_VERSION, CAP_CLASSES, CLASS_NONE, CLASS_UNKNOWN, UNKNOWN_CAP_CLASS, cap_class,
     is_known_cap_class, resolve_cap_class,
 };
 use id_caps::mcp_gateway::{

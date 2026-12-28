@@ -20,7 +20,7 @@ Declared in `app.toml` and `core/App.roc`:
 - **Identity & genres:** `id = "instagram"`, `name = "Photo Feed"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`
 - **Program & web interface:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/instagram"`), `wasm_bundle = "web/instagram-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
-- **Purity, permissions & wants:** `purity = "impure"`, `permissions = ["media.put"]`; `core/App.roc:858` currently emits `wants = |_model| "{\"v\":1,\"subscribe\":[\"media\"],\"requests\":[]}"` (subscribing to `media` events without yet emitting `media.put` requests) and defines 17 inline `expect` tests (feed, MIME/size refusal, snapshot, arcade win and lose playthroughs via buttons/text, hint/next/lab, mid-challenge snapshot + legacy IG1 restore, idle preservation, plus regressions for hint debt/withheld reveal, seed rotation + seed snapshot, state-aware button labels/case-insensitive commands/rotated restart, tampered-snapshot/grade-band handling, junk-input zero-change, debt surviving restart/quit/restore with the hint cap, eased loss + revealed-answer non-replay, and byte-identical default/legacy encodes with reachable-state snapshot bounds)
+- **Purity, permissions & wants:** `purity = "impure"`, `permissions = ["media.put"]`; `core/App.roc:857-858` currently emits `wants = |_model| "{\"v\":1,\"subscribe\":[\"media\"],\"requests\":[]}"` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (subscribing to `media` events without yet emitting `media.put` requests) and defines 17 inline `expect` tests (feed, MIME/size refusal, snapshot, arcade win and lose playthroughs via buttons/text, hint/next/lab, mid-challenge snapshot + legacy IG1 restore, idle preservation, plus regressions for hint debt/withheld reveal, seed rotation + seed snapshot, state-aware button labels/case-insensitive commands/rotated restart, tampered-snapshot/grade-band handling, junk-input zero-change, debt surviving restart/quit/restore with the hint cap, eased loss + revealed-answer non-replay, and byte-identical default/legacy encodes with reachable-state snapshot bounds)
 - **Build scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are standalone build scripts (invoking `roc build`, `wasm-opt`/`wasm-tools`, and `wasm-size-budget.sh` directly rather than `build-midway.sh`).
 
 From the repository root inside the pinned `pkgs/id` Nix development shell:
@@ -48,3 +48,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/instagram/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capabilities (`core/App.roc:857-858`)**: emits
+  `{"v":1,"subscribe":["media"],"requests":[]}` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md);
+  `app.toml` declares `purity = "impure"` and `permissions = ["media.put"]`
+  (currently subscribing to `media` without emitting `media.put` requests).

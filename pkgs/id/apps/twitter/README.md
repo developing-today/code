@@ -11,7 +11,7 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["feed", "stream.post"]`
-- **Wants & tests:** `wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"` in `core/App.roc` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 10 inline `expect` tests (including button-only challenge win/lose to completion, junk-input refusal, forged-snapshot rejection, and snapshot round-trip / legacy restore))
+- **Wants & tests ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `wants = |_model| "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}"` in `core/App.roc:534-535` (subscribes to `"feed"`; emits no `"stream.post"` requests; covered by 10 inline `expect` tests (including button-only challenge win/lose to completion, junk-input refusal, forged-snapshot rejection, and snapshot round-trip / legacy restore))
 - **Adapter build outputs:** `program/twitter.wasm`, `web/twitter-web.wasm`, and `stdio/twitter-stdio`
 
 ## Capabilities & Implementation Notes
@@ -72,15 +72,16 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/twitter/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
 `twitter` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) across three thin Roc entrypoints backed by `core/App.roc`:
 
-| Target | Entrypoint | Platform | Program Export |
-| --- | --- | --- | --- |
-| `roc-world` | `program/main.roc` | `../../../examples/roc-world/platform.roc` | `App.program` |
-| `roc-web-wasm` | `web/main.roc` | `../../../examples/roc-web-wasm/platform.roc` | `App.program` |
-| `roc-stdio` | `stdio/main.roc` | `../../../examples/roc-stdio/platform.roc` | `App.stdio_program` |
+| Target         | Entrypoint         | Platform                                      | Program Export      |
+| -------------- | ------------------ | --------------------------------------------- | ------------------- |
+| `roc-world`    | `program/main.roc` | `../../../examples/roc-world/platform.roc`    | `App.program`       |
+| `roc-web-wasm` | `web/main.roc`     | `../../../examples/roc-web-wasm/platform.roc` | `App.program`       |
+| `roc-stdio`    | `stdio/main.roc`   | `../../../examples/roc-stdio/platform.roc`    | `App.stdio_program` |
 
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/twitter-web.wasm"`, `purity = "impure"`, `permissions = ["feed", "stream.post"]`.
-- **Runtime capability declaration (`wants`):** `core/App.roc` (`wants = |_model| "{"v":1,"subscribe":["feed"],"requests":[]}"`) subscribes to `"feed"` and emits no `"requests"` entries (the `"stream.post"` permission in `app.toml` is not currently requested by `wants`).
+- **Runtime capability declaration (`wants`, [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)):** `core/App.roc:534-535` (`wants = |_model| "{\"v\":1,\"subscribe\":[\"feed\"],\"requests\":[]}"`) subscribes to `"feed"` and emits no `"requests"` entries (the `"stream.post"` permission in `app.toml` is not currently requested by `wants`).

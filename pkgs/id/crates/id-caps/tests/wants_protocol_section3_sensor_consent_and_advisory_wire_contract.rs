@@ -4,6 +4,11 @@
 //! - All 7 standardized `CapError` advisory constructors plus stale pre-restart wire shape.
 //! - All 7 bare `CapError` constructors omitting `"reason"` in 4-key wire events.
 //! - `CapLedger::decide` vs `decide_for` sensor-cap isolation under `*` and `grant_on_use`.
+//!
+//! ABI.md drift audit (20261228-042723, base `127c0a6ab131`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 use std::collections::BTreeSet;
 
@@ -29,7 +34,10 @@ fn assert_five_key_refusal_events(
     assert_eq!(res_obj.get("cap"), Some(&serde_json::json!("result")));
     assert_eq!(res_obj.get("id"), Some(&serde_json::json!("req-1")));
     assert_eq!(res_obj.get("ok"), Some(&serde_json::json!(false)));
-    assert_eq!(res_obj.get("error"), Some(&serde_json::json!(expected_code)));
+    assert_eq!(
+        res_obj.get("error"),
+        Some(&serde_json::json!(expected_code))
+    );
     assert_eq!(
         res_obj.get("reason"),
         Some(&serde_json::json!(expected_reason))
@@ -47,7 +55,10 @@ fn assert_five_key_refusal_events(
         Some(&serde_json::json!("loc.watch:5000"))
     );
     assert_eq!(sub_obj.get("ok"), Some(&serde_json::json!(false)));
-    assert_eq!(sub_obj.get("error"), Some(&serde_json::json!(expected_code)));
+    assert_eq!(
+        sub_obj.get("error"),
+        Some(&serde_json::json!(expected_code))
+    );
     assert_eq!(
         sub_obj.get("reason"),
         Some(&serde_json::json!(expected_reason))

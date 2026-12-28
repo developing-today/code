@@ -96,6 +96,21 @@ public final class PlayerActivity extends Activity {
     private ViewerControls viewer;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
+    private final PermissionAdmission permissions = new PermissionAdmission(this::runOnUiThread);
+    private boolean resumed;
+
+    // The private reader calls this after admission and module load.
+    // Ordinary offline navigation never installs a permission channel.
+    PermissionAdmission.Session admitPermissions(PermissionAdmission.Request request) {
+        if (Looper.myLooper() != Looper.getMainLooper() || !hasWindowFocus())
+            throw new IllegalStateException("No active admitted player");
+        return permissions.admit(request, () -> {
+            if (!resumed || player == null || history == null || !request.slug.equals(history.current()))
+                return null;
+            return player.getUrl();
+        }, session -> new PermissionDialog(this, player, session)::close);
+    }
+
     private GamepadBridge gamepad;
     private Object backCallback;
     private WebView player;
@@ -704,6 +719,7 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            permissions.navigate(view == player ? url : null);
             cancelExit();
             files.detach();
             if (downloads != null) downloads.detach();
@@ -750,6 +766,7 @@ public final class PlayerActivity extends Activity {
                     InputStream content = BuildConfig.PRIVATE_MODULES && path.endsWith(".wasm")
                             ? bundles.openAssetPath(path) : assets.open(path);
                     if (content == null) throw new IOException("Offline module is not installed");
+                    if (path.endsWith(".wasm")) content = permissions.module(path, content);
                     if (path.endsWith("player.css")) {
                         // Hide HTTP shelf downloads (.shelf-download), browser-only file transfers,
                         // and public deal URLs that have no destination in offline mode.
@@ -795,6 +812,8 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        resumed = false;
+        permissions.detach();
         if (audio != null) audio.pause();
         if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
@@ -808,6 +827,7 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         if (audio != null) audio.resume();
         NativeAppearance.apply(this);
         if (player != null) {
@@ -818,6 +838,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private void destroyPlayer() {
+        permissions.navigate(null);
         cancelExit();
         files.destroy();
         if (downloads != null) downloads.destroy();

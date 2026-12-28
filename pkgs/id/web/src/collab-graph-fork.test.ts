@@ -4,6 +4,19 @@ import { savedPM } from "./collab-graph";
 import { documentFork } from "./test-fixtures/document-fork";
 
 describe("private Explorer document proposals (#32509)", () => {
+  it("requires current native evidence for each private catalog branch", () => {
+    const { base, left, right, documentRevision, revoke } = documentFork("reader");
+    const input = { base, output: left, classification: "private" };
+    expect(documentRevision(input, "reader")).toBe(true);
+    expect(documentRevision({ ...input, output: right }, "reader")).toBe(true);
+    expect(documentRevision({ ...input, base: right }, "reader")).toBe(false);
+    expect(documentRevision({ ...input, classification: "public" }, "reader")).toBe(false);
+    expect(documentRevision({ ...input, output: { ...left, bytes: right.bytes } }, "reader")).toBe(false);
+    expect(() => documentRevision(input, "stranger")).toThrow();
+    revoke();
+    expect(() => documentRevision(input, "reader")).toThrow();
+  });
+
   it("shows source ranges and binds the selected fold with both signed heads", () => {
     const { base, left, right, documentMerge, path } = documentFork("reader");
     const inputs = { base, left, right, resolutions: [] };
@@ -16,11 +29,14 @@ describe("private Explorer document proposals (#32509)", () => {
     expect(plan.conflicts[0].left).toContain("blue");
     expect(plan.conflicts[0].right).toContain("green");
     const { conflict } = plan.conflicts[0];
-    const pick = (choice: "left" | "right") => documentMerge({ ...inputs, resolutions: [{ conflict, choice }] }, "reader");
-    const a = pick("left"), b = pick("right");
+    const pick = (choice: "left" | "right") =>
+      documentMerge({ ...inputs, resolutions: [{ conflict, choice }] }, "reader");
+    const a = pick("left"),
+      b = pick("right");
     expect(a).toEqual(pick("left"));
-    expect(a.output!.bytes).toEqual(savedPM({ type: "doc", content: [
-      { type: "paragraph", content: [{ type: "text", text: "a blue cat!" }] }] }));
+    expect(a.output!.bytes).toEqual(
+      savedPM({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "a blue cat!" }] }] }),
+    );
     expect(b.output!.bytes).toEqual(savedPM(path.right.pm));
     expect(b.output!.id).not.toBe(right.id);
     expect(a.proof).not.toBe(b.proof);
@@ -36,10 +52,12 @@ describe("private Explorer document proposals (#32509)", () => {
     expect(() => documentMerge({ ...inputs, left: right, right: left }, "reader")).toThrow(/binding/);
     expect(() => documentMerge({ ...inputs, left: { ...left, bytes: right.bytes } }, "reader")).toThrow(/binding/);
     expect(() => documentMerge({ ...inputs, right: { ...right, document: "other" } }, "reader")).toThrow(/binding/);
-    expect(() => documentMerge({ ...inputs, resolutions: [{ conflict, choice: "edit" as "left" }] },
-      "reader")).toThrow(/resolution/);
-    expect(() => documentMerge({ ...inputs, resolutions: [{ conflict: "stale", choice: "left" }] },
-      "reader")).toThrow(/resolution/);
+    expect(() => documentMerge({ ...inputs, resolutions: [{ conflict, choice: "edit" as "left" }] }, "reader")).toThrow(
+      /resolution/,
+    );
+    expect(() => documentMerge({ ...inputs, resolutions: [{ conflict: "stale", choice: "left" }] }, "reader")).toThrow(
+      /resolution/,
+    );
     expect(() => documentMerge(inputs, "guest")).toThrow(/reader/);
     revoke();
     expect(() => documentMerge(inputs, "reader")).toThrow(/reader/);
@@ -49,7 +67,7 @@ describe("private Explorer document proposals (#32509)", () => {
 it("binds imported frame arrays to their native descriptor instead of the synthetic fixture", () => {
   const { path } = documentFork("reader");
   path.doc = "content/raw-blake3-256." + "b".repeat(64);
-  const native = JSON.parse(JSON.stringify(path, (_key, value) => value instanceof Uint8Array ? [...value] : value));
+  const native = JSON.parse(JSON.stringify(path, (_key, value) => (value instanceof Uint8Array ? [...value] : value)));
   const { documentMerge, base, left, right } = documentFork("reader", native);
   for (const item of [base, left, right]) expect(item.document).toBe(path.doc);
   expect(documentMerge({ base, left, right, resolutions: [] }, "reader").conflicts).toHaveLength(1);

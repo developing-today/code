@@ -258,4 +258,3 @@ test("pmServiceProxyRoute skips empty leading CF_Authorization cookie", async ()
   expect(calls[0].headers.get("cf-access-jwt-assertion")).toBe("valid-later-jwt");
   expect(calls[0].headers.get("cookie")).toBe("__Host-pm_session=s1");
 });
-

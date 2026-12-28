@@ -39,7 +39,13 @@ fn insecure_url_strategy() -> impl Strategy<Value = String> {
     ]
 }
 
-fn valid_config(auth: String, redirect: String, issuer: String, client_id: String, leeway: u64) -> OidcConfig {
+fn valid_config(
+    auth: String,
+    redirect: String,
+    issuer: String,
+    client_id: String,
+    leeway: u64,
+) -> OidcConfig {
     OidcConfig {
         authorization_endpoint: auth,
         redirect_uri: redirect,

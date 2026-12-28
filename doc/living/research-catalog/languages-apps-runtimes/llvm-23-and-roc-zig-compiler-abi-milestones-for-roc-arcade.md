@@ -29,12 +29,12 @@ Two late-2026 toolchain milestones directly shape `#28437` ROC Arcade host engin
 
 ### 3.1 PIE/PIC Host Compliance Checklist (`roc#12949`)
 
-| Host Language / Target | Required Compiler / Linker Flags | Verification Command | Common Failure Mode |
-| :--- | :--- | :--- | :--- |
-| **Rust Host (`linux-x86_64`)** | `RUSTFLAGS="-C relocation-model=pic"` (staticlib `.a` or `.o` host artifact) | `readelf -h <bin>` (`Type: DYN (Position-Independent Executable)`) + `readelf -r <host.o>` (no `R_X86_64_32S` non-PIC relocs) | Link error: `relocation R_X86_64_32S against .rodata can not be used when making a PIE object` |
-| **Zig Host (`linux` / `macos`)** | `-fPIC` / `.pic = true` in `build.zig` | `llvm-readobj --file-headers <bin>` (`ET_DYN` on ELF; `MH_PIE` on Mach-O) | Hardcoded absolute jump tables failing surgical/LLD PIE link |
-| **macOS `arm64`** | PIC/PIE is mandatory by default on Darwin `arm64` | `otool -hv <bin>` (`PIE` flag present) | Unaligned FFI struct layouts between Roc host glue and Rust `#[repr(C)]` |
-| **Android `aarch64`** | Mandatory PIE since Android 5.0+ (`-C relocation-model=pic`) | `readelf -d <bin>` (`FLAGS_1: PIE`) | Non-PIC C/Zig static deps rejected by Bionic dynamic linker |
+| Host Language / Target           | Required Compiler / Linker Flags                                             | Verification Command                                                                                                          | Common Failure Mode                                                                            |
+| :------------------------------- | :--------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------- |
+| **Rust Host (`linux-x86_64`)**   | `RUSTFLAGS="-C relocation-model=pic"` (staticlib `.a` or `.o` host artifact) | `readelf -h <bin>` (`Type: DYN (Position-Independent Executable)`) + `readelf -r <host.o>` (no `R_X86_64_32S` non-PIC relocs) | Link error: `relocation R_X86_64_32S against .rodata can not be used when making a PIE object` |
+| **Zig Host (`linux` / `macos`)** | `-fPIC` / `.pic = true` in `build.zig`                                       | `llvm-readobj --file-headers <bin>` (`ET_DYN` on ELF; `MH_PIE` on Mach-O)                                                     | Hardcoded absolute jump tables failing surgical/LLD PIE link                                   |
+| **macOS `arm64`**                | PIC/PIE is mandatory by default on Darwin `arm64`                            | `otool -hv <bin>` (`PIE` flag present)                                                                                        | Unaligned FFI struct layouts between Roc host glue and Rust `#[repr(C)]`                       |
+| **Android `aarch64`**            | Mandatory PIE since Android 5.0+ (`-C relocation-model=pic`)                 | `readelf -d <bin>` (`FLAGS_1: PIE`)                                                                                           | Non-PIC C/Zig static deps rejected by Bionic dynamic linker                                    |
 
 ### 3.2 `roc-kit` & ROC Arcade Host ABI Diffing Protocol
 

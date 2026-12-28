@@ -18,15 +18,16 @@ By December 2026, Astral's Rust-native Python toolchain completed its full verti
 
 For `developing-today/code`, Python is a secondary automation, data, and `PyO3` FFI language rather than a primary production runtime—meaning zero-friction reproducibility, fast CI gates, and clean Nix/R2 cache behavior matter far more than legacy `pip`/`poetry`/`mypy` ecosystem conventions.
 
-| Dimension | Astral `ty` 1.0 GA (Dec 2026) | `Pyright` / `Pylance` | `mypy` | Meta `Pyrefly` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Implementation & License** | **Pure Rust, MIT** (CLI + full LSP + browser/Wasm capable) | TypeScript/Node.js (Pyright MIT; Pylance proprietary) | Python / mypyc (MIT) | Rust (MIT) |
-| **Cold Check Performance (Vendor Benchmarks)** | **10x–60x faster** than `mypy`/`Pyright` (`home-assistant`: **2.19s** vs. `mypy` **45.66s**) | Baseline (~10x–60x slower than `ty` uncached) | Slowest (`45.66s` on `home-assistant`) | Fast cold checks |
-| **Incremental LSP Recompute (PyTorch on M4, Vendor)** | **4.7ms** | **386ms** (80x slower than `ty`) | Not a primary LSP | **2.38s** (500x slower than `ty`) |
-| **Type System Highlights** | First-class intersection types, advanced narrowing, reachability analysis, multi-file diagnostics | Mature PEP coverage, VS Code Pylance coupling | Plugin ecosystem (Django/SQLAlchemy) | Fast Rust checker |
-| **Best Fit in `developing-today/code`** | **Default CI type gate & editor LSP (`uv tool install ty`)** | Fallback if a third-party stub assumes Pyright quirks | Avoid for new scripts | Watch; slower incremental LSP |
+| Dimension                                             | Astral `ty` 1.0 GA (Dec 2026)                                                                     | `Pyright` / `Pylance`                                 | `mypy`                                 | Meta `Pyrefly`                    |
+| :---------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :---------------------------------------------------- | :------------------------------------- | :-------------------------------- |
+| **Implementation & License**                          | **Pure Rust, MIT** (CLI + full LSP + browser/Wasm capable)                                        | TypeScript/Node.js (Pyright MIT; Pylance proprietary) | Python / mypyc (MIT)                   | Rust (MIT)                        |
+| **Cold Check Performance (Vendor Benchmarks)**        | **10x–60x faster** than `mypy`/`Pyright` (`home-assistant`: **2.19s** vs. `mypy` **45.66s**)      | Baseline (~10x–60x slower than `ty` uncached)         | Slowest (`45.66s` on `home-assistant`) | Fast cold checks                  |
+| **Incremental LSP Recompute (PyTorch on M4, Vendor)** | **4.7ms**                                                                                         | **386ms** (80x slower than `ty`)                      | Not a primary LSP                      | **2.38s** (500x slower than `ty`) |
+| **Type System Highlights**                            | First-class intersection types, advanced narrowing, reachability analysis, multi-file diagnostics | Mature PEP coverage, VS Code Pylance coupling         | Plugin ecosystem (Django/SQLAlchemy)   | Fast Rust checker                 |
+| **Best Fit in `developing-today/code`**               | **Default CI type gate & editor LSP (`uv tool install ty`)**                                      | Fallback if a third-party stub assumes Pyright quirks | Avoid for new scripts                  | Watch; slower incremental LSP     |
 
 **Bottom-Line Recommendation**:
+
 1. Standardize all Python tooling, test harnesses, and `PyO3` build environments in `developing-today/code` on **`uv` (`>= 0.13.17`) + `ruff` + `ty` (`>= 1.0`)**.
 2. Commit **`uv.lock`** as the authoritative source of truth for multi-member Python workspaces and `uv run` workflows; treat **PEP 751 `pylock.toml`** strictly as an **interoperability export / resolver-free install artifact** (`uv export` -> `uv pip sync pylock.toml`) rather than a drop-in replacement for `uv.lock`.
 
@@ -35,14 +36,16 @@ For `developing-today/code`, Python is a secondary automation, data, and `PyO3` 
 After entering public beta on December 16, 2025, Astral shipped **`ty` 1.0 GA on December 1, 2026** (with rapid post-1.0 fixes through Dec 17, 2026; [Astral `ty` Blog](https://astral.sh/blog/ty), [`astral-sh/ty` CHANGELOG](https://github.com/astral-sh/ty/blob/main/CHANGELOG.md), [pydevtools Review](https://pydevtools.com/blog/ty-beta/)).
 
 - **Incremental Salsa-Style Recomputation**: Rather than re-analyzing full modules on every keystroke, `ty` tracks fine-grained dependencies so editing a load-bearing file in PyTorch recomputes diagnostics in **4.7ms** on Apple M4 (vendor-reported benchmark vs. 386ms for Pyright and 2.38s for Pyrefly).
-- **Soundness & Ergonomics**: First-class intersection types, sophisticated reachability analysis, and multi-file diagnostic spans explain *why* an inferred type narrowed or failed instead of emitting opaque single-line errors.
+- **Soundness & Ergonomics**: First-class intersection types, sophisticated reachability analysis, and multi-file diagnostic spans explain _why_ an inferred type narrowed or failed instead of emitting opaque single-line errors.
 - **Open-Source LSP & Wasm Portability**: Unlike Microsoft's proprietary Pylance extension, `ty`'s full LSP (Go to Definition, Symbol Rename, Auto-Complete, diagnostics) is **MIT-licensed** and works identically across VS Code, Cursor, Neovim, and Emacs—and compiles to WebAssembly for browser playgrounds.
 - **Note on Benchmarks**: The 10x–60x cold speedup, 2.19s `home-assistant` check, and 4.7ms PyTorch LSP latency are **Astral-published vendor benchmarks**; teams should verify cold/warm CI timings on their own `PyO3` `.pyi` stub trees before removing legacy checks.
 
 ## 3. `uv` `0.11` -> `0.13.17` (2026) & PEP 751 `pylock.toml` vs. `uv.lock`
 
 ### 3.1 `uv` `0.13.17` (Dec 17, 2026) Maturation
+
 Through 2026 (`0.11.0` in Mar 2026, `0.12.0` in Jul 2026, `0.13.0` in Oct 2026, and **`0.13.17` on Dec 17, 2026**; [`astral-sh/uv` Releases](https://github.com/astral-sh/uv/releases), [`0.12.x` Changelog](https://github.com/astral-sh/uv/blob/main/changelogs/0.12.x.md)), `uv` focused heavily on correctness, security, and cross-platform reproducibility:
+
 - **18 Prebuilt Release Targets**: Ships checksummed tarballs/zips (`sha256.sum` + `dist-manifest.json`) across macOS (`aarch64`/`x86_64`), Windows (`aarch64`/`x86_64`/`i686`), and Linux GNU + musl (`x86_64`, `aarch64`, `riscv64gc`, `ppc64le`, `s390x`, `armv7`, `arm`).
 - **Large-Workspace & CI Hygiene**:
   - Streaming JSON output for `uv workspace metadata` (`#20990`, `--quiet` clean JSON `#20991`) prevents OOM spikes in monorepo tooling.
@@ -51,9 +54,11 @@ Through 2026 (`0.11.0` in Mar 2026, `0.12.0` in Jul 2026, `0.13.0` in Oct 2026, 
   - Cross-platform resolution for Linux `s390x`, `ppc64le`, and `loongarch64` (`#21313`).
 
 ### 3.2 PEP 751 (`pylock.toml`) vs. `uv.lock`: Exact Technical Boundary
+
 Accepted on March 31, 2025 ([`astral-sh/uv#12584`](https://github.com/astral-sh/uv/issues/12584), [PEP 751 Review](https://medium.com/techtofreedom/pep-751-review-the-new-standard-for-python-dependency-management-0ce704364801)), **PEP 751 (`pylock.toml`)** standardizes a resolver-free TOML lockfile carrying cryptographic hashes, upload timestamps, origin URLs, and extended PEP 508 `extras`/`dependency-groups` markers.
 
 However, Astral explicitly documented **why `pylock.toml` does NOT replace `uv.lock`**:
+
 - **Fixed Markers vs. Full Dependency Graph**: `pylock.toml` attaches a static marker expression to each package entry rather than recording the full directed dependency graph. Consequently, arbitrary graph entrypoints (such as `uv run -p <member>` installing a specific workspace member's transitive subset) and reliable incremental lock updates cannot be expressed solely in `pylock.toml`.
 - **Practical Workflow**: Keep **`uv.lock`** committed in Git for day-to-day `uv sync`/`uv run` and Renovate updates; export **`pylock.toml`** (`uv export --format pylock.toml`) only when handing off a resolver-free, standards-compliant install manifest to non-`uv` installers, containers, or third-party scanners (`uv pip sync pylock.toml` / `uv pip install -r pylock.toml`).
 

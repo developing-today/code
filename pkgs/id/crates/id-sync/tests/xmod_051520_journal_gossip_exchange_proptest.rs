@@ -13,8 +13,8 @@ use id_core::graph::journal_reconcile::WriterKeyFence;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 use id_sync::journal_gossip_exchange::{
-    ExchangeError, GossipMessage, GossipPeer, HandleReport, JournalSummary,
-    MAX_IDS_PER_MESSAGE, MAX_JOURNALS_PER_MESSAGE, MAX_MESSAGE_BYTES,
+    ExchangeError, GossipMessage, GossipPeer, HandleReport, JournalSummary, MAX_IDS_PER_MESSAGE,
+    MAX_JOURNALS_PER_MESSAGE, MAX_MESSAGE_BYTES,
 };
 use proptest::prelude::*;
 
@@ -87,8 +87,8 @@ fn run_exchange(
             break;
         }
         for bytes in std::mem::take(&mut to_b) {
-            let msg = GossipMessage::decode(&bytes)
-                .map_err(|err| format!("b decode failed: {err}"))?;
+            let msg =
+                GossipMessage::decode(&bytes).map_err(|err| format!("b decode failed: {err}"))?;
             let report = peer_b
                 .handle(log_b, msg, &mut |_| true)
                 .map_err(|err| format!("b handle failed: {err}"))?;
@@ -106,8 +106,8 @@ fn run_exchange(
             total.rejected = total.rejected.saturating_add(report.rejected);
         }
         for bytes in std::mem::take(&mut to_a) {
-            let msg = GossipMessage::decode(&bytes)
-                .map_err(|err| format!("a decode failed: {err}"))?;
+            let msg =
+                GossipMessage::decode(&bytes).map_err(|err| format!("a decode failed: {err}"))?;
             let report = peer_a
                 .handle(log_a, msg, &mut |_| true)
                 .map_err(|err| format!("a handle failed: {err}"))?;

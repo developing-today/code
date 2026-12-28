@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { fixture } from "./connected-listing-fixture.mjs";
+import { sqliteMeter } from "./run-meter-fixture.mjs";
+import { demoMeterScope } from "../player/isolation/release-demo.mjs";
 import { sha } from "./release-fixture.mjs";
 
 const root = process.env.ID_OWNED_PLAYER;
@@ -23,8 +25,8 @@ const bundle = async options => Buffer.from((await build({
 const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
 const host = await bundle({ stdin: { resolveDir: process.cwd(), contents: [
   'export { showConnectedRelease } from "./player/isolation/release-client.mjs";',
-  'export { createRunMeter } from "./player/run-metering.mjs";',
-  'export { demoMeterScope } from "./player/isolation/release-demo.mjs";',
+  'export { listingMeter } from "./player/listing-meter.mjs";',
+
 ].join("\n") } });
 
 const clean = [], browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
@@ -48,9 +50,24 @@ try {
   });
   await page.goto("https://connected.test/");
   const chunks = [];
+  let admitted;
+  const hosted = [];
+  let collector;
+  const mode = { at: null, durable: true, options: { retentionMs: 900_000, capacity: 16, frameCapacity: 64 } };
+  await page.exposeBinding("sendMeasurement", async ({ frame }, tags, row) => {
+    assert.equal(frame, page.mainFrame());
+    assert.ok(admitted);
+    collector ??= sqliteMeter({ after: close => clean.push(close) }, admitted);
+    const send = await collector;
+    const promise = send("listing", [tags, row], { ...mode, roles: ["listing", "write"] });
+    hosted.push(promise);
+    return promise;
+  });
   const encodePacket = packet => JSON.stringify(packet, (_, value) => value instanceof Uint8Array
       ? { octets: Buffer.from(value).toString("base64") } : value instanceof Map ? { entriesOfMap: [...value] } : value);
   client.on("message", packet => {
+    if (packet.seq === 1) admitted = { ...demoMeterScope(packet.value.admission.record),
+      source: f.runtime.budget.source, cache: "warm" };
     const encoded = encodePacket(packet);
     assert.doesNotMatch(encoded, /archive-only|__Host-launchpad|sessionHash|privateKey/);
     chunks.push(Buffer.byteLength(encoded));
@@ -63,20 +80,21 @@ try {
   const pub = [...new Uint8Array(await crypto.subtle.exportKey("raw", f.runtime.authority))];
   const { home, reader, budget } = f.runtime;
   await page.evaluate(async ({ home, reader, budget, pub, query }) => {
-    const { showConnectedRelease, createRunMeter, demoMeterScope } = await import("./host.mjs");
+    const { showConnectedRelease, listingMeter } = await import("./host.mjs");
     const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
     const channel = new MessageChannel();
-    let meter;
+    let meter, record;
+    const lease = new AbortController();
+    window.published = [];
+    window.deliveries = [];
     channel.port2.onmessage = event => window.sendPacket(event.data);
     window.decodePacket = text => JSON.parse(text, (_, value) =>
         value?.octets ? Uint8Array.from(atob(value.octets), c => c.charCodeAt(0)) :
           value?.entriesOfMap ? new Map(value.entriesOfMap) : value);
     window.deliver = text => {
       const packet = window.decodePacket(text);
-      if (packet.seq === 1) {
-        const tags = demoMeterScope(packet.value.admission.record);
-        meter = createRunMeter({ ...tags, source: budget.source, cache: "warm" });
-      }
+      if (packet.seq === 1) record = packet.value.admission.record;
+      if (packet.closed === "revoked") lease.abort();
       channel.port2.postMessage(packet);
     };
     window.report = () => meter.report();
@@ -88,9 +106,86 @@ try {
       },
     } };
     await showConnectedRelease(document.querySelector("main"), channel.port1, query, runtime);
+    // The trusted harness mounts only on the admitted listing.
+    const listing = document.querySelector("main section[aria-label='Application release']");
+    const region = document.createElement("aside");
+    listing.append(region);
+    const controls = { region, record, budget, cache: "warm", signal: lease.signal,
+      allowed: () => listing.isConnected && !lease.signal.aborted,
+      publish(tags, row) {
+        window.published.push({ tags, row });
+        window.deliveries.push(window.sendMeasurement(tags, row));
+        throw Error("collector offline");
+      } };
+    meter = listingMeter(controls);
+    // Controlled frame oracle. The Store proof measures real callbacks.
+    // Here a synthetic timeline covers hidden time, bounded delivery and
+    // authorization loss between two browser frames without sleeping.
+    window.frameLifecycle = () => {
+      const root = document.createElement("aside");
+      document.body.append(root);
+      let callback, token = 0, visible = true, authorized = true;
+      const batches = [];
+      const live = new AbortController();
+      const local = listingMeter({ region: root, record, budget, cache: "warm", signal: live.signal,
+        allowed: () => authorized, publishFrames: (_, batch) => batches.push(batch) });
+      const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      window.requestAnimationFrame = fn => { callback = fn; return ++token; };
+      window.cancelAnimationFrame = id => { if (id === token) callback = undefined; };
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true, get: () => visible ? "visible" : "hidden" });
+      try {
+        const finish = local.trackFrames();
+        const overlap = local.trackFrames();
+        callback(10);
+        callback(14);
+        visible = false;
+        document.dispatchEvent(new Event("visibilitychange"));
+        callback(99);
+        visible = true;
+        document.dispatchEvent(new Event("visibilitychange"));
+        for (let i = 0; i <= 256; i++) callback(3000 + i * 8);
+        finish();
+        finish();
+        const recorded = local.report().metrics.frameMs.n;
+        const afterFinish = !!callback;
+        const stop = local.trackFrames();
+        callback(6000);
+        callback(6010);
+        authorized = false;
+        callback(6020);
+        stop();
+        return { overlap: typeof overlap, recorded, afterFinish, stopped: !callback && !root.textContent,
+          sizes: batches.map(row => row.length), first: batches[0][0], rest: batches.flat().slice(1).every(v => v === 8) };
+      } finally {
+        live.abort();
+        delete document.visibilityState;
+        window.requestAnimationFrame = request;
+        window.cancelAnimationFrame = cancel;
+        root.remove();
+      }
+    };
+    window.replaceMetrics = () => {
+      const previous = meter;
+      let active = true;
+      meter = listingMeter({ ...controls, allowed: () => active });
+      const stale = previous.refresh();
+      active = false;
+      const expired = meter.refresh();
+      const cleared = !region.textContent;
+      meter = listingMeter(controls);
+      window.metricsRegion = region;
+      return { stale, expired, cleared };
+    };
   }, { home, reader, budget, pub, query: f.query });
 
   const listing = page.locator("main");
+  assert.deepEqual(await page.evaluate(() => window.frameLifecycle()), {
+    overlap: "undefined", recorded: 257, afterFinish: false, stopped: true, sizes: [256, 1], first: 4, rest: true,
+  });
+  assert.deepEqual(await page.evaluate(() => window.replaceMetrics()), { stale: false, expired: false, cleared: true });
+  const dashboard = listing.getByRole("region", { name: "Run metrics" });
+  await dashboard.waitFor();
   await listing.getByText("Expected download", { exact: true }).waitFor();
   assert.ok((await listing.innerText()).includes(bytes.length.toLocaleString("en-US") +
     " bytes for the app before compression. Excludes boot packs, additional assets, source, demos and metadata."));
@@ -130,6 +225,24 @@ try {
   await code.waitFor({ state: "visible" });
   assert.equal(await code.textContent(), new TextDecoder().decode(source));
   const report = await page.evaluate(() => window.report());
+  const published = await page.evaluate(() => window.published);
+  assert.equal(published.length, 5);
+  assert.deepEqual(await page.evaluate(() => Promise.all(window.deliveries)), Array(5).fill(true));
+  assert.equal(hosted.length, 5);
+  const send = await collector;
+  const summary = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.deepEqual(summary.outcomes, report.outcomes);
+  assert.deepEqual(summary.tags, report.tags);
+  assert.deepEqual(summary.metrics.fuel, report.metrics.fuel);
+  assert.deepEqual(summary.metrics.firstInteractiveMs, report.metrics.firstInteractiveMs);
+  assert.equal(await send("report", [], { ...mode, roles: ["listing"] }), "refused");
+  assert.doesNotMatch(JSON.stringify(summary), /Milk|private|sessionHash|https:/);
+  assert.equal(published[0].tags.buildSha256, sha(bytes));
+  assert.equal(published[0].row.outcome, "complete");
+  const warm = dashboard.getByRole("row", { name: /V1 · Warm/ });
+  assert.equal(await warm.locator("td").first().textContent(), "5");
+  assert.match(await dashboard.innerText(), /Fuel/);
+  assert.doesNotMatch(JSON.stringify(published) + await dashboard.innerText(), /Milk|private|sessionHash|https:/);
   assert.deepEqual(report.outcomes, { complete: 5 });
   assert.equal(report.metrics.firstInteractiveMs.n, 2);
   assert.ok(report.metrics.firstInteractiveMs.p50 > 0);
@@ -142,6 +255,10 @@ try {
   assert.equal(await listing.textContent(), "");
   assert.ok(await page.evaluate(() => window.prior.every(el => el.textContent === "")));
   assert.equal(service.signal.aborted, true);
+  assert.equal(await page.evaluate(() => window.metricsRegion.textContent), "");
+  assert.equal(await page.evaluate(() => {
+    try { window.report(); return true; } catch { return false; }
+  }), false);
   // A fresh, unprivileged session with insufficient fuel reports a refusal,
   // keeps input disabled and disconnects immediately when the host closes it.
   f.hide(false);

@@ -31,8 +31,15 @@ custom text. **Preview resolved merge** remains disabled until every
 conflict has a choice. Publication requires a fresh host preview with no
 remaining conflict and a verified output descriptor distinct from all
 three inputs. Document heads use the catalog's document merge adapter.
-The private host supplies `graphDocumentMerge(resolve)` from
-`pkgs/id/web/src/collab-graph-fork.ts` as `trust.documentMerge`. Resolve
+For a private first divergence, the host calls
+`graphDocumentBranches(load, "private")` from
+`pkgs/id/web/src/collab-graph-fork.ts`. Pass its `documentRevision` and
+`documentMerge` to catalog trust. The synchronous loader resolves a
+fresh, authenticated native projection for the current actor. Register
+`read(actor).base` as the original and commit the two verified children.
+For an existing catalog with prior merged checkpoints, supply the exact
+stored object mapping to `graphDocumentMerge(resolve)` and a corresponding
+native checkpoint verifier for each update. Resolve
 the authenticated actor's exact three IDs against the registered note
 pins and `DocumentLog::verified_divergence`. Convert each verified frame
 to a Uint8Array. Recheck the mapping on each call. A document preview
@@ -43,8 +50,12 @@ The line editor cannot rewrite their contents. A missing adapter cannot
 produce a publishable preview.
 
 **Create update** and **Create fork** show an exact diff before publication.
-Editing again invalidates that review. The default intent is a personal
-edit. Nomination is an explicit checkbox only for public outputs.
+Editing again invalidates that review. The new file's source is the graph
+ID of `{schema: "id.fork.edit/v1", parent, operation}`. Reverting to an
+ancestor's bytes or matching another branch's edit keeps the exact
+parent in the new revision. Its signed parent edge leads back to the
+original sources. The default intent is a personal edit. Nomination is
+an explicit checkbox only for public outputs.
 A merge takes the most restrictive input classification. Neither action
 moves an existing binding. The catalog rechecks authorization and
 recomputes the merge proof during the signed commit.
@@ -53,7 +64,24 @@ An exact pin stores one chosen child. Following a ranking asks the host
 for a fresh eligible nomination. The view shows the previous and current
 choices separately from the pin, with the rule, policy, weight version,
 winning binding and ledger ID in decision evidence. Selecting a new
-winner leaves the pin and recorded decisions intact.
+winner leaves the pin and recorded decisions intact. Even after 32 or
+more intervening choices, refresh restores the current pin and ranked
+winner independently. A withdrawn choice stays hidden until access
+returns. Explorer never promotes an earlier choice to replace it.
+
+For an owner-authored private document merge, a host can offer
+**Prepare signed decision** on the catalog result. The host implements
+`prepareDocument(target, expected)` by calling
+`forks.documentDecision(target, expected, actor)` under its authenticated
+session. Persist the returned record privately and return just its ID
+after the write. The panel shows that ID to the owner. This step rechecks
+the actor, namespace, input proofs, exact step decisions and output. It
+never signs a note, changes a namespace binding or supplies a trusted
+verification key. The note owner must check the decision independently.
+For the local signed save and later replay use the
+[owner-device instructions](../../id/book/reference/cli-graph.md#confirm-an-explorer-decision-on-the-owner-device).
+Only send the signed record on stdin. Supply trusted authorizations and
+keys from the host, independently of the record.
 
 ## Trusted host callbacks
 
@@ -63,11 +91,15 @@ commit. Only data enters the DOM.
 
 Create one `forkSelection(authority, forks, trust, actor, query)` per
 authenticated session and pass its `query`, `resolve`, `remember` and
-`choices` members to the panel. The host checks `trust.active(actor)`
+`currentChoices` members to the panel. The host checks `trust.active(actor)`
 against the session and retains the catalog and journal on its side of
 the boundary. To replay a decision, call `replay(ledger)` on the journal.
 It verifies the private receipt and exact child revision, rechecks read
 access and returns the original trace without consulting live rankings.
+The journal's `choices(parent)` history still returns accessible decisions
+from the last 32 entries in chronological order. Hosts should pass
+`currentChoices(parent)` to restore the panel. It checks at most three
+receipts and refuses a snapshot superseded during verification.
 
 | Host member                       | Contract                                                                                                                                                                                        |
 | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -78,7 +110,7 @@ access and returns the original trace without consulting live rankings.
 | `query`                           | A typed global query for the ranked follow action.                                                                                                                                              |
 | `resolve(parent, options)`        | Offer an exact child pin or the result of the session's typed query through the journal.                                                                                                        |
 | `remember(record)`                | Revalidate and retain the latest offered decision with fields in order `{parent,target,rule,trace}`. Return the immutable ledger graph ID. An invalid response never marks the selection saved. |
-| `choices(parent)`                 | Return accessible decisions from the last 32 entries in chronological order, each including its `ledger` ID.                                                                                    |
+| `currentChoices(parent)`          | Return `{pin, ranked, previous}` with the latest pin, latest ranked choice and immediately preceding ranked choice. Missing or inaccessible entries are null.                                   |
 | `signal`                          | Optional session AbortSignal.                                                                                                                                                                   |
 
 ## Browser evidence
@@ -91,6 +123,8 @@ the signed sibling branches, ranking selection, evidence and publication
 controls at desktop and touch widths. It reopens the signed journal,
 replays the earlier ranked choice after the winner changes, verifies
 that replay makes no ranking calls and checks inactive-session refusal.
+It also refreshes after 32 ranked choices and verifies that withdrawing
+access to the latest pin and winner keeps older choices out of the panel.
 
 For the signed document scenario, also build the isolated synthetic
 projection in `pkgs/id/web` on Fleet and launch the Explorer test with

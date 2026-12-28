@@ -11,10 +11,7 @@ use id_render::translatability::{
 fn catalogue_passes_structural_audit_and_platform_roundtrips() {
     assert_eq!(validate_catalogue(), Ok(()));
     assert_eq!(CATALOGUE.len(), PORTABLE_KIND_COUNT);
-    assert_eq!(
-        CATALOGUE.len() * PlatformFamily::COUNT,
-        TOTAL_CELL_COUNT
-    );
+    assert_eq!(CATALOGUE.len() * PlatformFamily::COUNT, TOTAL_CELL_COUNT);
 
     for (idx, platform) in PlatformFamily::ALL.iter().copied().enumerate() {
         assert_eq!(platform.index(), idx);
@@ -38,9 +35,11 @@ fn every_cell_obeys_native_versus_degradation_contract_invariant() {
                 assert_eq!(entry.degradation_contract, None);
             } else {
                 assert!(entry.grade.requires_degradation_contract());
-                assert!(entry
-                    .degradation_contract
-                    .is_some_and(|contract| !contract.trim().is_empty()));
+                assert!(
+                    entry
+                        .degradation_contract
+                        .is_some_and(|contract| !contract.trim().is_empty())
+                );
             }
         }
     }
@@ -59,6 +58,8 @@ fn platform_summaries_and_universally_native_kinds_are_consistent() {
     let universal = universally_native_kinds();
     for kind in universal {
         let row = lookup(kind);
-        assert!(row.is_some_and(id_render::translatability::ComponentTranslatability::is_universally_native));
+        assert!(row.is_some_and(
+            id_render::translatability::ComponentTranslatability::is_universally_native
+        ));
     }
 }

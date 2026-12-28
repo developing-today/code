@@ -475,10 +475,26 @@ fn duplicate_server_record_and_incident_ids_fail_closed() {
         Err(TakeoverError::DuplicateServer("srv-dup".to_owned()))
     );
 
-    resp.admit("rec-dup", [0xE1u8; 32], key, "srv-dup", 30, None, b"v1".to_vec())
-        .unwrap();
+    resp.admit(
+        "rec-dup",
+        [0xE1u8; 32],
+        key,
+        "srv-dup",
+        30,
+        None,
+        b"v1".to_vec(),
+    )
+    .unwrap();
     assert_eq!(
-        resp.admit("rec-dup", [0xE2u8; 32], key, "srv-dup", 35, None, b"v2".to_vec()),
+        resp.admit(
+            "rec-dup",
+            [0xE2u8; 32],
+            key,
+            "srv-dup",
+            35,
+            None,
+            b"v2".to_vec()
+        ),
         Err(TakeoverError::Revocation(
             RevocationError::DuplicateRecordId("rec-dup".to_owned())
         ))

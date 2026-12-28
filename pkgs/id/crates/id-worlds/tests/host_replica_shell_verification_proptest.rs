@@ -2,9 +2,7 @@
 //! `shell_listing::verification` (`ShellVerification`) strict parsing invariants
 //! (`id-worlds` audit wave 52, Refs #20785).
 
-use id_worlds::host_replica::{
-    REPLICA_DIR_NAME, REPLICA_REGISTRY_FILE, REPLICA_REGISTRY_VERSION,
-};
+use id_worlds::host_replica::{REPLICA_DIR_NAME, REPLICA_REGISTRY_FILE, REPLICA_REGISTRY_VERSION};
 use id_worlds::shell_listing::{
     ListingArtifact, ListingContractPin, REPRODUCED_OUTCOME, SHELL_VERIFICATION_CATEGORY,
     SHELL_VERIFICATION_PROFILE, SHELL_VERIFICATION_PROFILE_VERSION, ShellVerification,

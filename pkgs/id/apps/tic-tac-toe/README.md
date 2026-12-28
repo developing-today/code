@@ -113,12 +113,16 @@ Malformed, impossible, or forged snapshots restore to a fresh match.
 
 ## Build and test
 
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
+
 ```sh
 # Run the 49 inline `expect` tests in game/Game.roc
-roc test game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/tic-tac-toe/game/main.roc
 
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
+# Build roc-world, roc-web-wasm, and roc-stdio artifacts
+nix develop ./pkgs/id --command bash pkgs/id/apps/tic-tac-toe/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tic-tac-toe/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tic-tac-toe/stdio/build.sh
 ```
 
 ## Run
@@ -129,14 +133,12 @@ id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 34  (plays cell 4)
 ```
 
-## Manifest & Platforms (`app.toml`)
+## Host ABI & Platform Contracts
 
-- **App ID / Name / Version**: `tic-tac-toe` (`name = "Tic Tac Toe"`, `0.1.0`), `primary_genre = "board"`, `genres = ["board", "strategy"]`
-- **Program**: `[program] kind = "roc-world"`, `source = "program/"`
-- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/tic-tac-toe"`, `wasm_bundle = "web/tic-tac-toe-web.wasm"`
-- **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & Input**: `default_surface = "text"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`game/Game.roc:601` returns `wants = |_model| "{}"`; 49 inline `expect` checks in `game/Game.roc`)
+`app.toml` declares `id = "tic-tac-toe"`, `name = "Tic Tac Toe"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/tic-tac-toe"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tic-tac-toe-web.wasm"`, `purity = "pure"`, `permissions = []`).
+
+- **Host ABI & WANTS Protocol**: `game/Game.roc` exports `program` conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `game/Game.roc:601` declaring `wants = |_model| "{}"` (matching `purity = "pure"`, `permissions = []`) and 49 inline `expect` checks.
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = Game.program` (building `program/tic-tac-toe.wasm` and `web/tic-tac-toe-web.wasm`), while `stdio/main.roc` wraps `Game.program` in a line-oriented `program = { init, update, view }` adapter (building `stdio/tic-tac-toe-stdio`).
 
 ## Adapters (`roc-web-wasm` and `roc-stdio`)
 
@@ -146,12 +148,10 @@ shared between `program/main.roc` (`roc-world` for `id` CLI/server),
 and `stdio/main.roc` (`../../examples/roc-stdio/` for line-oriented native stdio with zero ANSI ESC bytes; accepts the same game commands as the text surface — `0`-`8`, `hint`, `auto`, `next`/`enter`/`space`/empty line, `cpu`/`duo`/`c`, `reset`/`restart`, all case-insensitive — plus `state`/`board`, `records`, and `quit`/`exit`):
 
 ```sh
-cd web
-ROC=/path/to/roc ZIG=zig ./build.sh
-# Or build and stage tic-tac-toe via the multi-app browser builder (omit `tic-tac-toe` to build all apps):
-bash ../../examples/roc-web-wasm/build-apps.sh tic-tac-toe
+# Build and stage tic-tac-toe via the multi-app browser builder (omit `tic-tac-toe` to build all apps):
+nix develop ./pkgs/id --command bash pkgs/id/examples/roc-web-wasm/build-apps.sh tic-tac-toe
 
-# Native line-oriented stdio binary:
-cd ../stdio
-ROC=/path/to/roc bash ./build.sh
+# Or build the web and native stdio adapters individually:
+nix develop ./pkgs/id --command bash pkgs/id/apps/tic-tac-toe/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tic-tac-toe/stdio/build.sh
 ```

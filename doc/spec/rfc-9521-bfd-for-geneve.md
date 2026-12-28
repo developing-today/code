@@ -24,33 +24,33 @@ The encapsulation format MUST match the payload mode configured on the VAP.
 
 Used when the Geneve tunnel carries Ethernet frames between VAPs:
 
-| Layer / Field | Required Value |
-| --- | --- |
-| Geneve `O` bit | `1` (OAM control packet) |
-| Geneve `C` bit | `0` (unless critical options are present) |
-| Geneve `Protocol Type` | `0x6558` (Transparent Ethernet Bridging) |
-| Geneve `VNI` | Originating VAP's Virtual Network Identifier |
-| Inner Ethernet `Dst MAC` | Terminating VAP MAC address |
-| Inner Ethernet `Src MAC` | Originating VAP MAC address |
-| Inner IP `Src IP` | Originating VAP IP, or `0.0.0.0` (IPv4) / `::/128` (IPv6) if unnumbered |
-| Inner IP `Dst IP` | Terminating VAP IP, or `127.0.0.1` (IPv4) / `::1/128` (IPv6) if unnumbered |
-| Inner IP `TTL` / `Hop Limit` | `255` (GTSM single-hop verification per RFC 5881) |
-| Inner UDP `Dst Port` | `3784` (BFD single-hop control) |
+| Layer / Field                | Required Value                                                             |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| Geneve `O` bit               | `1` (OAM control packet)                                                   |
+| Geneve `C` bit               | `0` (unless critical options are present)                                  |
+| Geneve `Protocol Type`       | `0x6558` (Transparent Ethernet Bridging)                                   |
+| Geneve `VNI`                 | Originating VAP's Virtual Network Identifier                               |
+| Inner Ethernet `Dst MAC`     | Terminating VAP MAC address                                                |
+| Inner Ethernet `Src MAC`     | Originating VAP MAC address                                                |
+| Inner IP `Src IP`            | Originating VAP IP, or `0.0.0.0` (IPv4) / `::/128` (IPv6) if unnumbered    |
+| Inner IP `Dst IP`            | Terminating VAP IP, or `127.0.0.1` (IPv4) / `::1/128` (IPv6) if unnumbered |
+| Inner IP `TTL` / `Hop Limit` | `255` (GTSM single-hop verification per RFC 5881)                          |
+| Inner UDP `Dst Port`         | `3784` (BFD single-hop control)                                            |
 
 ### 2.2 IP Payload Mode (Section 5)
 
 Used when the Geneve tunnel directly encapsulates IP packets without an inner Ethernet header:
 
-| Layer / Field | Required Value |
-| --- | --- |
-| Geneve `O` bit | `1` (OAM control packet) |
-| Geneve `C` bit | `0` |
-| Geneve `Protocol Type` | `0x0800` (IPv4) or `0x86DD` (IPv6) |
-| Geneve `VNI` | Originating VAP's Virtual Network Identifier |
-| Inner IP `Src IP` | Originating VAP IP address |
-| Inner IP `Dst IP` | Terminating VAP IP address |
-| Inner IP `TTL` / `Hop Limit` | `255` |
-| Inner UDP `Dst Port` | `3784` |
+| Layer / Field                | Required Value                               |
+| ---------------------------- | -------------------------------------------- |
+| Geneve `O` bit               | `1` (OAM control packet)                     |
+| Geneve `C` bit               | `0`                                          |
+| Geneve `Protocol Type`       | `0x0800` (IPv4) or `0x86DD` (IPv6)           |
+| Geneve `VNI`                 | Originating VAP's Virtual Network Identifier |
+| Inner IP `Src IP`            | Originating VAP IP address                   |
+| Inner IP `Dst IP`            | Terminating VAP IP address                   |
+| Inner IP `TTL` / `Hop Limit` | `255`                                        |
+| Inner UDP `Dst Port`         | `3784`                                       |
 
 ## 3. Session Demultiplexing and Multi-Session Scaling
 

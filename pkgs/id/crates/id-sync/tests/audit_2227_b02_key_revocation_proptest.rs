@@ -7,9 +7,9 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use id_sync::federation::slices::b02_key_revocation::{
-    AffectCause, Decision, DenyReason, HistoricalValidity, RecordStatus,
-    RevalidationEvidence, RevalidationMethod, RevocationError, RevocationReason,
-    RevocationRecord, RevocationRegistry, RevocationSubject,
+    AffectCause, Decision, DenyReason, HistoricalValidity, RecordStatus, RevalidationEvidence,
+    RevalidationMethod, RevocationError, RevocationReason, RevocationRecord, RevocationRegistry,
+    RevocationSubject,
 };
 use proptest::prelude::*;
 
@@ -296,7 +296,10 @@ fn duplicate_ids_inverted_interval_and_error_display() {
     assert!(!inverted.interval_valid());
     assert_eq!(
         reg.apply_revocation(inverted),
-        Err(RevocationError::InvertedInterval { from: 50, until: 50 })
+        Err(RevocationError::InvertedInterval {
+            from: 50,
+            until: 50
+        })
     );
 
     let ok_rev = RevocationRecord {
@@ -313,18 +316,47 @@ fn duplicate_ids_inverted_interval_and_error_display() {
         Err(RevocationError::DuplicateRevocationId("rev-ok".to_owned()))
     );
 
-    assert!(reg.admit("rec-a".to_owned(), key, "peer-y".to_owned(), 10, 1, None, vec![9]).is_ok());
+    assert!(
+        reg.admit(
+            "rec-a".to_owned(),
+            key,
+            "peer-y".to_owned(),
+            10,
+            1,
+            None,
+            vec![9]
+        )
+        .is_ok()
+    );
     assert_eq!(
-        reg.admit("rec-a".to_owned(), key, "peer-y".to_owned(), 11, 1, None, vec![9]),
+        reg.admit(
+            "rec-a".to_owned(),
+            key,
+            "peer-y".to_owned(),
+            11,
+            1,
+            None,
+            vec![9]
+        ),
         Err(RevocationError::DuplicateRecordId("rec-a".to_owned()))
     );
     assert_eq!(
-        reg.revalidate("missing", &RevalidationEvidence::WitnessedGoodThrough { through: 10 }, 20),
+        reg.revalidate(
+            "missing",
+            &RevalidationEvidence::WitnessedGoodThrough { through: 10 },
+            20
+        ),
         Err(RevocationError::UnknownRecord("missing".to_owned()))
     );
     assert_eq!(
-        reg.revalidate("rec-a", &RevalidationEvidence::WitnessedGoodThrough { through: 10 }, 20),
-        Err(RevocationError::NotEligibleForRevalidation("rec-a".to_owned()))
+        reg.revalidate(
+            "rec-a",
+            &RevalidationEvidence::WitnessedGoodThrough { through: 10 },
+            20
+        ),
+        Err(RevocationError::NotEligibleForRevalidation(
+            "rec-a".to_owned()
+        ))
     );
 
     let reasons = [
@@ -343,7 +375,10 @@ fn duplicate_ids_inverted_interval_and_error_display() {
         RevocationError::DisabledPeer,
         RevocationError::UnknownRecord("x".to_owned()),
         RevocationError::NotEligibleForRevalidation("x".to_owned()),
-        RevocationError::InsufficientWitness { through: 1, admitted_at: 2 },
+        RevocationError::InsufficientWitness {
+            through: 1,
+            admitted_at: 2,
+        },
         RevocationError::AttestingKeyRevoked,
         RevocationError::BadAttestationSignature,
     ];

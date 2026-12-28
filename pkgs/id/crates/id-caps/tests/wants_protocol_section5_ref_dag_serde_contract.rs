@@ -56,7 +56,10 @@ fn section_5_2_diamond_dag_passes_validate_references_and_enforces_exact_hop_lim
     ]);
 
     // Shared diamond target `room:mid` is not a cycle, and 4 hops is legal.
-    assert_eq!(validate_references(&root_ref, &root_expr, &resolver), Ok(()));
+    assert_eq!(
+        validate_references(&root_ref, &root_expr, &resolver),
+        Ok(())
+    );
     let decision = evaluate(&root_expr, &AdmissionFacts::default(), &resolver);
     assert!(decision.admitted);
 

@@ -1700,11 +1700,7 @@ pub struct VisibleAdjacencyPage {
 /// sees nothing. Unknown accounts read the same as unauthorized ones, so
 /// neither existence form leaks through the query.
 #[must_use]
-pub fn visible_friends(
-    viewer: &Viewer,
-    directory: &Directory,
-    account: &str,
-) -> Vec<String> {
+pub fn visible_friends(viewer: &Viewer, directory: &Directory, account: &str) -> Vec<String> {
     let authorized = match viewer {
         Viewer::Admin => true,
         Viewer::Account(me) => me.as_str() == account,
@@ -1722,11 +1718,7 @@ pub fn visible_friends(
 /// How many friendship neighbours of `account` `viewer` may see: the
 /// length of [`visible_friends`].
 #[must_use]
-pub fn visible_friend_count(
-    viewer: &Viewer,
-    directory: &Directory,
-    account: &str,
-) -> usize {
+pub fn visible_friend_count(viewer: &Viewer, directory: &Directory, account: &str) -> usize {
     visible_friends(viewer, directory, account).len()
 }
 

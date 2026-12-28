@@ -174,22 +174,28 @@ Food and ore cap at 48 each. The maximum health is 20. Every even day each worke
 
 ## Commands
 
-| Key           | Action                                                                            |
-| ------------- | --------------------------------------------------------------------------------- |
-| x / z         | Step one day / advance up to 12 days                                              |
-| r / c         | Run until spring / stop or retract a pending order                                |
-| t             | Switch arena and expedition before the first day and before a second player joins |
-| p             | Claim a seat before the first day                                                 |
-| a / d         | Move the editor left / right                                                      |
-| w / s         | Cycle the selected instruction forward / backward                                 |
-| b / f / h / g | Install Build / Keep / Raid / Works                                               |
+| Key           | Action                                                                                                   |
+| ------------- | -------------------------------------------------------------------------------------------------------- |
+| x / z         | Step one day / advance up to 12 days                                                                     |
+| r / c         | Run until spring / stop or retract a pending order                                                       |
+| t             | Switch arena and expedition before the first day and before a second player joins                        |
+| p             | Claim a seat before the first day                                                                        |
+| a / d         | Move the editor left / right                                                                             |
+| w / s         | Cycle the selected instruction forward / backward                                                        |
+| b / f / h / g | Install Build / Keep / Raid / Works                                                                      |
 | hint          | Solo only: install the Works plan, at most twice per campaign, -25 score each (debt survives reset/next) |
-| next          | Next rival seed (solo, or after a duel); harder after a win, same level after a loss |
-| reset         | Replay the same seed/mode/level in solo play or after a duel                     |
+| next          | Next rival seed (solo, or after a duel); harder after a win, same level after a loss                     |
+| reset         | Replay the same seed/mode/level in solo play or after a duel                                             |
 
 Hotseat play uses the browser's player selector. Choose the mode first. Select P1 and press **Join**, then select P2 and press **Join**. Each player edits their own plan and chooses Day, +12 or Run. The shorter request wins. The first order locks that player's editor until the other side commits or the first retracts. Either player can stop a running clock. Programs and pending orders are visible to both sides.
 
 A complete new plan changes undamaged slots in place. Each damaged slot keeps its previous plan and live instruction until a patch. Other slots remain editable. In the inspector the large letters are live code, the small letters are workers about to execute it, and lowercase letters mark visiting workers. A red slot differs from the plan. If you lose every patch instruction, change a healthy cell to P and keep two ore on hand.
+
+## Local replay
+
+Start the game with the unsigned seed `18446744073709551615` (`18446744073709551615n` in JavaScript) for the seed-zero opening driven by participant commands. This preset requests no subscriptions and ignores host events. The game keeps this preset across resets, rematches and save restores. Seed zero itself retains the ordinary subscriptions.
+
+Use `day` or `season` to advance manually. In this preset, `run` advances to the next year boundary or the end of play in at most 48 steps, without a clock. Local saves begin with `LL|`. Ordinary saves keep `L1|`.
 
 ## Hosts and persistence
 
@@ -205,7 +211,7 @@ Declared in `pkgs/id/apps/loomdeep/app.toml` and verified against `game/Game.roc
 
 - **Manifest & Routing:** `id = "loomdeep"`, `name = "Loomdeep"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/loomdeep"`), `wasm_bundle = "web/loomdeep-web.wasm"`.
 - **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["players", "time.tick"]`, matching `wants` at `game/Game.roc:533` (subscribes to `["players"]` and adds `"time.tick:1000"` while `m.auto` is enabled; 26 inline `expect` tests in `game/Game.roc`, plus companion modules `hollow/main.roc` (8), `realm/main.roc` (14), and `trail/main.roc` (9) — 57 `expect` checks total).
+- **Purity and permissions** — `purity = "impure"` and `permissions = ["players", "time.tick"]` cover the default session. It subscribes to `players` and adds `time.tick:1000` during automatic play.
 - **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` wraps `Game.program` in a custom line-oriented `program = { init, update, view }`.
 
 Build and test commands (from repository root):

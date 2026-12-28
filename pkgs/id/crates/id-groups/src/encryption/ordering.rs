@@ -98,11 +98,23 @@ impl Envelope {
     #[must_use]
     pub fn application_bundle(messages: &[Self], sender: &[u8; 32]) -> bool {
         use p2panda_encryption::data_scheme::ControlMessage::Update;
-        let Some((last, updates)) = messages.split_last() else { return false };
-        messages.iter().all(|m| m.sender.as_bytes() == sender
-            && m.previous.len() <= MAX_PARENTS && m.scheme == super::SCHEME_V1)
-            && matches!(last.content, Content::Application { .. })
-            && updates.iter().all(|m| matches!(m.content, Content::Control { control: Update, .. }))
+        let Some((last, updates)) = messages.split_last() else {
+            return false;
+        };
+        messages.iter().all(|m| {
+            m.sender.as_bytes() == sender
+                && m.previous.len() <= MAX_PARENTS
+                && m.scheme == super::SCHEME_V1
+        }) && matches!(last.content, Content::Application { .. })
+            && updates.iter().all(|m| {
+                matches!(
+                    m.content,
+                    Content::Control {
+                        control: Update,
+                        ..
+                    }
+                )
+            })
     }
 
     /// The scheme version in the header.

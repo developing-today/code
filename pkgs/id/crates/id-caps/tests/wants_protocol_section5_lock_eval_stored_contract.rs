@@ -51,7 +51,10 @@ fn section_5_1_validate_lock_vs_validate_stored_lock_name_asymmetry() {
     let exact_max_name = LockExpr::Tag("a".repeat(MAX_NAME_BYTES));
 
     assert_eq!(validate_stored_lock(&empty_name), Err(LockError::BadName));
-    assert_eq!(validate_stored_lock(&too_long_name), Err(LockError::BadName));
+    assert_eq!(
+        validate_stored_lock(&too_long_name),
+        Err(LockError::BadName)
+    );
     assert_eq!(validate_lock(&exact_max_name), Ok(()));
     assert_eq!(validate_stored_lock(&exact_max_name), Ok(()));
 }

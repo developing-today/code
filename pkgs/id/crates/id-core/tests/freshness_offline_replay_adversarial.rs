@@ -31,7 +31,10 @@ fn view_v1() -> ViewId {
 
 fn std_frontier(topics: (u64, u64), comments: (u64, u64), members: u64) -> Frontier {
     Frontier::from_inputs([
-        (InputId::new("topics"), InputFrontier::list(topics.0, topics.1)),
+        (
+            InputId::new("topics"),
+            InputFrontier::list(topics.0, topics.1),
+        ),
         (
             InputId::new("comments"),
             InputFrontier::list(comments.0, comments.1),
@@ -75,8 +78,8 @@ fn extreme_issued_at_wall_clock_skew_never_expires_valid_token() {
 fn tampering_issued_at_post_signing_degrades_to_no_token() {
     let key = server_key();
     let frontier = std_frontier((5, 1), (9, 0), 3);
-    let mut token = FreshnessToken::issue(view_v1(), frontier.clone(), 1_700_000_000_000, &key)
-        .unwrap();
+    let mut token =
+        FreshnessToken::issue(view_v1(), frontier.clone(), 1_700_000_000_000, &key).unwrap();
     token.issued_at = token.issued_at.saturating_add(1);
 
     assert!(!token.verify_signature());
@@ -153,13 +156,8 @@ fn signature_without_domain_prefix_or_with_flipped_bit_is_rejected() {
 #[test]
 fn decode_rejects_trailing_bytes_and_truncations() {
     let key = server_key();
-    let token = FreshnessToken::issue(
-        view_v1(),
-        std_frontier((2, 0), (3, 1), 1),
-        1_000,
-        &key,
-    )
-    .unwrap();
+    let token =
+        FreshnessToken::issue(view_v1(), std_frontier((2, 0), (3, 1), 1), 1_000, &key).unwrap();
     let encoded = token.encode().unwrap();
 
     let mut with_trailing = encoded.clone();
@@ -180,13 +178,8 @@ fn decode_rejects_trailing_bytes_and_truncations() {
 #[test]
 fn decode_rejects_missing_required_fields_and_bad_lengths() {
     let key = server_key();
-    let token = FreshnessToken::issue(
-        view_v1(),
-        std_frontier((1, 0), (1, 0), 1),
-        10,
-        &key,
-    )
-    .unwrap();
+    let token =
+        FreshnessToken::issue(view_v1(), std_frontier((1, 0), (1, 0), 1), 10, &key).unwrap();
     let base_entries = || -> Vec<(Value, Value)> {
         vec![
             (
@@ -213,7 +206,10 @@ fn decode_rejects_missing_required_fields_and_bad_lengths() {
             .collect();
         let bytes = encode_canonical(&Value::Map(entries)).unwrap();
         assert!(
-            matches!(FreshnessToken::decode(&bytes), Err(DecodeError::Malformed(_))),
+            matches!(
+                FreshnessToken::decode(&bytes),
+                Err(DecodeError::Malformed(_))
+            ),
             "missing field {missing} must be rejected"
         );
     }
@@ -232,7 +228,10 @@ fn decode_rejects_missing_required_fields_and_bad_lengths() {
             .collect();
         let bytes = encode_canonical(&Value::Map(entries)).unwrap();
         assert!(
-            matches!(FreshnessToken::decode(&bytes), Err(DecodeError::Malformed(_))),
+            matches!(
+                FreshnessToken::decode(&bytes),
+                Err(DecodeError::Malformed(_))
+            ),
             "bad length on {field_name} must be rejected"
         );
     }
@@ -246,14 +245,20 @@ fn decode_rejects_cross_kind_input_frontier_field_smuggling() {
     let bad_components = [
         // List smuggling a relation checkpoint.
         Value::Map(vec![
-            (Value::Text("kind".to_owned()), Value::Text("list".to_owned())),
+            (
+                Value::Text("kind".to_owned()),
+                Value::Text("list".to_owned()),
+            ),
             (Value::Text("head_seq".to_owned()), Value::UInt(1)),
             (Value::Text("tombstone_revision".to_owned()), Value::UInt(0)),
             (Value::Text("checkpoint".to_owned()), Value::UInt(5)),
         ]),
         // List missing tombstone_revision.
         Value::Map(vec![
-            (Value::Text("kind".to_owned()), Value::Text("list".to_owned())),
+            (
+                Value::Text("kind".to_owned()),
+                Value::Text("list".to_owned()),
+            ),
             (Value::Text("head_seq".to_owned()), Value::UInt(1)),
         ]),
         // Relation smuggling list fields.
@@ -295,7 +300,10 @@ fn decode_rejects_cross_kind_input_frontier_field_smuggling() {
         ];
         let bytes = encode_canonical(&Value::Map(entries)).unwrap();
         assert!(
-            matches!(FreshnessToken::decode(&bytes), Err(DecodeError::Malformed(_))),
+            matches!(
+                FreshnessToken::decode(&bytes),
+                Err(DecodeError::Malformed(_))
+            ),
             "malformed component case #{idx} must fail decode"
         );
     }

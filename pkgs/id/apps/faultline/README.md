@@ -4,17 +4,17 @@ A five-stage tectonic grid puzzle-strategy game on a 13 × 9 mine map. Reach all
 
 ## Controls
 
-| Input           | Effect                                                                                       |
-| --------------- | -------------------------------------------------------------------------------------------- |
-| `w` `a` `s` `d` | Move or dig north, west, south, east                                                         |
-| `x`             | Wait one turn (advances faults and aftershock countdown)                                     |
-| `b`             | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn) |
-| `u`             | Undo the last brace placed (refunds 1 brace until locked in by an aftershock)                |
-| `n` / `next`    | Advance after a rescue; retry the stage after a loss; after stage 5, start a new cycle with faults shifted |
-| `hint` / `h` / `help` | Reveal brace/objective advice (which hub to brace, or nearest miner heading); costs 25 score each and forfeits Gold |
-| `1` – `5`       | Jump to a campaign stage up to one past the highest cleared stage (locked stages are ignored; keeps seed shift and cleared mask)                        |
-| `reset` / `retry` | Restart the current stage (keeps seed shift and cleared mask)                              |
-| `records`       | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view  |
+| Input                 | Effect                                                                                                                           |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `w` `a` `s` `d`       | Move or dig north, west, south, east                                                                                             |
+| `x`                   | Wait one turn (advances faults and aftershock countdown)                                                                         |
+| `b`                   | Place a brace/strut (`B`) at your current tile (costs 1 brace, 0 air, does not advance turn)                                     |
+| `u`                   | Undo the last brace placed (refunds 1 brace until locked in by an aftershock)                                                    |
+| `n` / `next`          | Advance after a rescue; retry the stage after a loss; after stage 5, start a new cycle with faults shifted                       |
+| `hint` / `h` / `help` | Reveal brace/objective advice (which hub to brace, or nearest miner heading); costs 25 score each and forfeits Gold              |
+| `1` – `5`             | Jump to a campaign stage up to one past the highest cleared stage (locked stages are ignored; keeps seed shift and cleared mask) |
+| `reset` / `retry`     | Restart the current stage (keeps seed shift and cleared mask)                                                                    |
+| `records`             | (`roc-stdio` wrapper only) Render the `Game.program.records` JSON instead of the board view                                      |
 
 ## Campaign Stages
 

@@ -22,21 +22,24 @@ const fixture = "https://migration-fixture.invalid";
 async function sandbox(t) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
-      import { PublisherAccounts } from "./src/identity.mjs";
+      import launchpad, { PublicLaunchpad } from "./src/public.ts";
+      import { primaryMaintenancePath } from "./src/namespace-maintenance.mjs";
       import { Catalog } from "./src/catalog.mjs";
       import { graphResponse } from "./src/graph.mjs";
       import { backfillPrimaryNamespaces, backfillLegacyPrimary } from "./src/namespace-backfill.mjs";
 
       const account = ${account.toString()};
-      export class FixtureCatalog {
+      export class FixtureCatalog extends PublicLaunchpad {
         constructor(state, env) {
-          this.env = env;
-          this.accounts = new PublisherAccounts(state.storage);
+          super(state, env);
           this.catalog = new Catalog(state.storage.sql, []);
         }
         async fetch(request) {
           const { pathname } = new URL(request.url);
           const accounts = this.accounts, { sql } = accounts;
+          if (pathname === primaryMaintenancePath) return super.fetch(request);
+          if (pathname === "/cursor") return Response.json(
+            sql("SELECT phase, at FROM primary_migration WHERE slot=1")[0] ?? null);
           if (pathname === "/try/store/auth") return accounts.handle(request);
           if (pathname === "/session") return Response.json(await accounts.actor(request));
           if (pathname === "/seed") {
@@ -75,8 +78,24 @@ async function sandbox(t) {
         }
       }
       export default {
-        fetch(request, env) {
+        async fetch(request, env) {
           const url = new URL(request.url);
+          if (url.pathname === primaryMaintenancePath) return launchpad.fetch(request, env);
+          if (url.origin === "${fixture}" && url.pathname === "/tick") {
+            try {
+              await launchpad.scheduled({ cron: "*/5 * * * *",
+                scheduledTime: Number(request.headers.get("tick")) }, env);
+              return Response.json({ accepted: true });
+            } catch (error) {
+              return Response.json({ error: error.message });
+            }
+          }
+          if (url.origin === "${fixture}" && url.pathname === "/other") {
+            const other = env.STORE.get(env.STORE.idFromName("not-catalog"));
+            const response = await other.fetch(new Request("https://catalog.internal" + primaryMaintenancePath,
+              { method: "POST", headers: { "x-primary-scheduled-at": "123" } }));
+            return Response.json({ status: response.status });
+          }
           if (url.pathname === "/try/graph/api") return graphResponse(request, env);
           if (url.origin !== "${fixture}" && url.pathname !== "/try/store/auth")
             return new Response(null, { status: 404 });
@@ -92,7 +111,7 @@ async function sandbox(t) {
     try { await runtime?.dispose(); }
     finally { await rm(path, { recursive: true, force: true }); }
   });
-  async function restart() {
+  async function restart(enabled = false) {
     await runtime?.dispose();
     const options = {
       cf: {}, durableObjectsPersist: path, d1Persist: path,
@@ -100,6 +119,7 @@ async function sandbox(t) {
       workers: [{
         name: "migration-fixture", compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
         modules: [{ type: "ESModule", path: "catalog.mjs", contents: outputFiles[0].text }],
+        bindings: { PRIMARY_NAMESPACE_MIGRATION: enabled ? "primary-v1" : "off" },
         durableObjects: { STORE: { className: "FixtureCatalog", useSQLite: true } },
         d1Databases: { GRAPH: "namespace-graph" },
       }],
@@ -254,4 +274,63 @@ test("workerd resumes dormant account enrollment and migrates legacy D1 historie
   assert.equal((await read({ name: results[1].id + "/art" })).target, targets[1]);
   t.diagnostic(JSON.stringify({ scanned, verifiedAccounts: final.records.length, projected: results.length,
     preservedHistory: page.items.length + more.items.length, restarts: 2 }));
+});
+
+test("scheduled registry work is catalog-only, bounded, restartable and stops touching D1", async t => {
+  const { restart, command, read } = await sandbox(t);
+  const tick = n => command("tick", { tick: String(n * 300000) });
+  const cursor = () => command("cursor");
+  const paused = { error: "Namespace maintenance paused" };
+  const accepted = { accepted: true };
+  let runtime = await restart(true);
+  assert.deepEqual(await tick(1), paused); // never creates a new signing authority
+  assert.deepEqual(await command("other"), { status: 404 });
+  for (const site of [origin, "https://catalog.internal"]) {
+    const denial = await runtime.dispatchFetch(site + "/internal/namespace/primary-backfill", {
+      method: "POST", headers: { "x-primary-scheduled-at": "300000" },
+    });
+    assert.equal(denial.status, 404);
+  }
+  const { actor } = await signIn(runtime);
+  await command("seed");
+  const name = account(1) + "/art";
+  await runtime.dispatchFetch(origin + "/try/graph/api?name=" + name);
+  const targets = await seedNames(await runtime.getD1Database("GRAPH"));
+  assert.deepEqual(await tick(1), accepted);
+  const first = await cursor();
+  assert.equal(first.phase, "accounts");
+  const snapshot = await command("snapshot");
+  assert.ok(snapshot.records.length < 7);
+  assert.deepEqual(await tick(1), accepted);
+  assert.deepEqual(await command("snapshot"), snapshot);
+  await restart();
+  assert.deepEqual(await tick(2), accepted);
+  assert.deepEqual(await cursor(), first);
+  runtime = await restart(true);
+  let n = 2;
+  while ((await cursor()).phase === "accounts" && n < 12) {
+    assert.deepEqual(await tick(n++), accepted);
+  }
+  const checkpoint = await cursor();
+  assert.equal(checkpoint.phase, "names");
+  await verifySnapshot(await command("snapshot"), [actor, ...[1, 2, 3, 4, 5, 6].map(account)]);
+  const db = await runtime.getD1Database("GRAPH");
+  await db.prepare("CREATE TRIGGER pause_work BEFORE UPDATE ON graph_names BEGIN SELECT RAISE(ABORT,'private fault'); END").run();
+  assert.deepEqual(await tick(n), paused);
+  assert.deepEqual(await cursor(), checkpoint);
+  await db.prepare("DROP TRIGGER pause_work").run();
+  assert.deepEqual(await tick(n), accepted);
+  assert.equal((await cursor()).phase, "names");
+  assert.deepEqual(await tick(1), accepted);
+  assert.equal((await cursor()).phase, "names");
+  assert.deepEqual(await tick(++n), accepted);
+  const final = await cursor();
+  assert.equal(final.phase, "done");
+  assert.deepEqual((await read({ name, history: "1" })).items.map(item => item.target),
+    [targets[3], targets[2], targets[0]]);
+  await verifySnapshot(await command("snapshot"), [actor, ...[1, 2, 3, 4, 5, 6, 13].map(account)]);
+  await db.prepare("ALTER TABLE graph_names RENAME TO unavailable_names").run();
+  await restart(true);
+  assert.deepEqual(await tick(++n), accepted);
+  assert.deepEqual(await cursor(), final);
 });

@@ -26,7 +26,7 @@ Commands are ASCII case-insensitive and capped at 200 UTF-8 bytes (inputs over
 - `next` (or `new`) deals the next puzzle from the current one, including
   after a win; `reset` clears the current puzzle back to a fresh board,
   keeping the seed and puzzle. The view declares a `[Hint] [Undo] [Next]
-  [Reset]` button row; the buttons send those same text commands.
+[Reset]` button row; the buttons send those same text commands.
 
 The status line carries a live score computed from the visible board only
 (never the hidden shading): 100 per satisfied number, minus 75 per touching
@@ -73,7 +73,7 @@ rather than the hidden shading.
   (string), `clues` (comma-separated string of 49 numbers, `0` for blank),
   `cells` (49-character `#`/`o`/`.` string), `shaded`, `clues_off`,
   `touching`, `white_parts`, `moves`, `hints`, `score`, `won`, `message`,
-`board`, `hash`
+  `board`, `hash`
   (string), `history_length`, and `app_result` (`app_id: "kuromasu"`,
   `result_kind: "puzzle"`, `players: ["player"]`,
   `outcome` in `"won" | "in_progress"`, `summary`). The hidden shading never
@@ -147,3 +147,10 @@ Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Gam
 - **[`stdio/main.roc`](stdio/main.roc) ([`roc-stdio`](../../examples/roc-stdio/README.md)):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` ([`game/Game.roc`](game/Game.roc) lines 56–61). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/kuromasu-stdio`.
 - **Wants & capabilities:** [`game/Game.roc`](game/Game.roc) line 720 implements `wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
 - **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`, backed by 23 inline `expect` tests in [`game/Game.roc`](game/Game.roc).
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `kuromasu` Roc Plaza puzzle app (`pkgs/id/apps/kuromasu`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

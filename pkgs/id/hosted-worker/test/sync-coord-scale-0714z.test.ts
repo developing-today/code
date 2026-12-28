@@ -73,14 +73,8 @@ test("mergeWatermarks rejects duplicate authors and negative or non-safe-integer
       ),
     /duplicate|author/i,
   );
-  assert.throws(
-    () => mergeWatermarks([{ author: "a", next_seq: -1, head: null }], []),
-    /seq|watermark/i,
-  );
-  assert.throws(
-    () => mergeWatermarks([{ author: "a", next_seq: 1.5, head: null }], []),
-    /seq|watermark/i,
-  );
+  assert.throws(() => mergeWatermarks([{ author: "a", next_seq: -1, head: null }], []), /seq|watermark/i);
+  assert.throws(() => mergeWatermarks([{ author: "a", next_seq: 1.5, head: null }], []), /seq|watermark/i);
 });
 
 test("isSessionLive and sessionTtlRemainingMs handle clock skew and exact TTL boundaries", () => {
@@ -108,10 +102,7 @@ test("SyncCoord enforces single-owner concurrency, TTL takeover with durable wat
   assert.equal(coord.countActive(), 1);
 
   // Competing session is rejected while TTL is active.
-  assert.throws(
-    () => coord.own("peer-1", "sess-2", [{ author: "a1", next_seq: 99, head: "h99" }]),
-    SyncCoordConflict,
-  );
+  assert.throws(() => coord.own("peer-1", "sess-2", [{ author: "a1", next_seq: 99, head: "h99" }]), SyncCoordConflict);
 
   // Owner advances durable watermark.
   const advanced = coord.advance("peer-1", "sess-1", [

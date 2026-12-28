@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  getRebindRouteStats,
-  handleRebindRequest,
-  resetRebindRouteStats,
-} from "../src/rebind-route.ts";
+import { getRebindRouteStats, handleRebindRequest, resetRebindRouteStats } from "../src/rebind-route.ts";
 
 const VALID_HEX_KEY = "a".repeat(64);
 const REBIND_URL = "https://id.developing.today/v1/internal/bindings/rebind";

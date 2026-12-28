@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { NamedClaims } from "../src/namespace-claims.mjs";
+import { PublisherAccounts } from "../src/identity.mjs";
 import { graphRecord, NamespaceAuthority, verifyNamedClaim, verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
@@ -180,4 +181,79 @@ test("a stamp minted across a clock tick is current, an expired commit stamp is 
   await assert.rejects(claims.claim(alice, "expired"), { code: "evidence" });
   assert.equal(reads, 4);
   assert.equal(count(), 1);
+});
+
+async function authenticated(t) {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const accounts = new PublisherAccounts(storage), authority = accounts.namespaces;
+  await authority.primary(alice);
+  await authority.primary(bob);
+  assert.ok(accounts.links.join(alice, bob));
+  const origin = "https://example.test";
+  const make = (token, site = origin, method = "POST") => new Request(origin + "/claim", {
+    method, headers: { origin: site, cookie: "__Host-launchpad=" + token.repeat(64) },
+  });
+  const a = make("a"), b = make("b");
+  const hash = await accounts.session(a);
+  authority.sql("INSERT INTO web_sessions VALUES(?,?,?),(?,?,?)",
+    hash, alice, Date.now() + 60000, await accounts.session(b), bob, Date.now() + 60000);
+  const claims = new NamedClaims(authority, { normalize, evidence(actor, normalized, skeleton) {
+    return { actor, normalized, skeleton, issued: Date.now(), expires: Date.now() + 30000,
+      owner: actor, standing: "good", classification: "public", ceiling: "public", minActivity: 1,
+      minAgeMs: 0, gate: "standard", verification: null };
+  } });
+  const claim = request => claims.claimForSession(accounts, request, "Field");
+  return { claims, authority, claim, a, b, make, hash, accounts };
+}
+
+test("the catalog derives the selected actor and refuses cross-site, guest and foreign sessions", async t => {
+  const { claim, accounts, a, make, hash, claims } = await authenticated(t);
+  for (const request of [make("c"), make("a", "https://other.test"), make("a", undefined, "GET")])
+    await assert.rejects(claim(request), { code: "session" });
+  const other = await authenticated(t);
+  await assert.rejects(claims.claimForSession(other.accounts, a, "Field"), { code: "session" });
+  assert.equal(accounts.links.choose(hash, alice, bob), true);
+  assert.equal((await claim(a)).claim.event.actor, bob);
+});
+
+test("lost authority during signing leaves no name or charge and the next eligible session wins", async t => {
+  for (const change of ["remove", "expire", "switch"]) {
+    const { claim, authority, accounts, hash, a, b } = await authenticated(t);
+    const sign = authority.namedReceipt.bind(authority);
+    let ready, resume;
+    const started = new Promise(resolve => { ready = resolve; });
+    const finish = new Promise(resolve => { resume = resolve; });
+    t.mock.method(authority, "namedReceipt", async (...args) => {
+      const proposal = await sign(...args);
+      if (args[0] === alice) { ready(); await finish; }
+      return proposal;
+    });
+    const attempt = claim(a);
+    await started;
+    const next = claim(b);
+    if (change === "remove") authority.sql("DELETE FROM web_sessions WHERE hash=?", hash);
+    if (change === "expire") authority.sql("UPDATE web_sessions SET expires=0 WHERE hash=?", hash);
+    if (change === "switch") assert.equal(accounts.links.choose(hash, alice, bob), true);
+    resume();
+    await assert.rejects(attempt, { code: "session" });
+    const winner = await next;
+    assert.equal(winner.claim.event.actor, bob);
+    assert.deepEqual(await claim(b), winner);
+    assert.deepEqual(authority.sql("SELECT actor FROM namespace_claim_charges"), [{ actor: bob }]);
+    assert.deepEqual(authority.sql("SELECT actor FROM named_namespace_claims"), [{ actor: bob }]);
+  }
+});
+
+test("a session lost while verifying an existing receipt cannot collect it", async t => {
+  const { claim, authority, hash, a } = await authenticated(t);
+  const first = await claim(a);
+  const transaction = authority.atomic;
+  t.mock.method(authority, "atomic", fn => {
+    const result = transaction(fn);
+    if (result?.existing) authority.sql("DELETE FROM web_sessions WHERE hash=?", hash);
+    return result;
+  });
+  await assert.rejects(claim(a), { code: "session" });
+  assert.deepEqual(authority.sql("SELECT id FROM named_namespace_claims"), [{ id: first.genesis.id }]);
 });

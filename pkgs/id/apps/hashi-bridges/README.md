@@ -127,3 +127,11 @@ Declared in `app.toml` (`id = "hashi-bridges"`, `name = "Hashi Bridges"`, `versi
 - **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program`.
 - **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:909-910` (`wants = |_model| "{}"`).
 - **Build scripts & outputs:** `program/build.sh` (`program/hashi-bridges.wasm`), `web/build.sh` (`web/hashi-bridges-web.wasm`, checked via `wasm_size_budget hashi-bridges hashi-bridges-web.wasm`), and `stdio/build.sh` (`stdio/hashi-bridges-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.
+
+## Fleet Schedule & CI References
+
+Automated checks and scheduled runs covering `pkgs/id` components are tracked in the repository's central schedule registry and GitHub Actions workflows:
+
+- [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) — canonical inventory of scheduled CI workflows and fleet automation cadences.
+- [id-roc-game.yml](../../../../.github/workflows/id-roc-game.yml) — scheduled daily at `17 7 * * *` (UTC).
+- [id-check.yml](../../../../.github/workflows/id-check.yml) — scheduled daily at `41 8 * * *` (UTC).

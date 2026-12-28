@@ -32,18 +32,18 @@ By December 2026, **Automerge** (`Hexane v1`, `automerge 0.11+` / JS `3.6`, `aut
 
 ## 3. Mechanics, Protocols & State Models
 
-| Dimension | Automerge (`Hexane v1` + `Subduction` + `Keyhive`) | Loro `1.20.0` |
-| :--- | :--- | :--- |
-| **Storage Engine** | Hexane v1 columnar engine; `redb` write-batched server store; `Sedimentree` fragment sync | OpLog + DocState SSTable blocks (`4 KiB` KV blocks with `<= 3 KiB` copy-out) |
-| **Access Control & E2EE** | Native **Keyhive** (`BeeKEM` CGKA + `Keyline` authority + scoped published keys, alpha) + Automerge `3.6` rolling signatures | External (bring-your-own transport/capability envelope, e.g., `id` capabilities + Iroh QUIC) |
-| **History Redaction / GC** | Document Anonymizer (for bug-report structure stripping); no peer-trimmed shallow-snapshot primitive | `export({ mode: "shallow-snapshot", frontiers })` (`70–90%` smaller; permanently drops pre-frontier PII) |
-| **Concurrent Map Children & Undo** | Standard map/list/text CRDTs; concurrent map-key sub-object creation requires app conventions | `ensureMergeable*` keeps deterministic CID across concurrent creation and undo of key deletion |
-| **Tree / Move Semantics** | App-level encoding over maps/lists | Native cycle-free `Movable Tree` + `Movable List` (with `1.20.0` `UndoManager` cycle-skip fix) |
+| Dimension                          | Automerge (`Hexane v1` + `Subduction` + `Keyhive`)                                                                           | Loro `1.20.0`                                                                                            |
+| :--------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
+| **Storage Engine**                 | Hexane v1 columnar engine; `redb` write-batched server store; `Sedimentree` fragment sync                                    | OpLog + DocState SSTable blocks (`4 KiB` KV blocks with `<= 3 KiB` copy-out)                             |
+| **Access Control & E2EE**          | Native **Keyhive** (`BeeKEM` CGKA + `Keyline` authority + scoped published keys, alpha) + Automerge `3.6` rolling signatures | External (bring-your-own transport/capability envelope, e.g., `id` capabilities + Iroh QUIC)             |
+| **History Redaction / GC**         | Document Anonymizer (for bug-report structure stripping); no peer-trimmed shallow-snapshot primitive                         | `export({ mode: "shallow-snapshot", frontiers })` (`70–90%` smaller; permanently drops pre-frontier PII) |
+| **Concurrent Map Children & Undo** | Standard map/list/text CRDTs; concurrent map-key sub-object creation requires app conventions                                | `ensureMergeable*` keeps deterministic CID across concurrent creation and undo of key deletion           |
+| **Tree / Move Semantics**          | App-level encoding over maps/lists                                                                                           | Native cycle-free `Movable Tree` + `Movable List` (with `1.20.0` `UndoManager` cycle-skip fix)           |
 
 ### 3.1 Loro `1.20` `ensureMergeable*` Undo Rules & Shallow-Snapshot Redaction
 
 1. **`ensureMergeable*` vs. `setContainer` on Undo**: When undoing the deletion of a map key that held a child container, a regular child (`map.setContainer(key, new LoroMap())`) is reconstructed with a **brand-new container ID**, so concurrent remote edits sent to the original ID stay orphaned. A mergeable child (`map.ensureMergeableMap(key)` / `ensureMergeableText(key)`) retains the same deterministic `(parent, key, type)` identity on undo, resurfacing concurrent edits—provided the parent itself was not a reconstructed regular container ([jsDelivr — `loro-crdt` `1.20.0`](https://www.jsdelivr.com/package/npm/loro-crdt), [Loro Blog — Mergeable Containers](https://loro.dev/blog/mergeable-containers)).
-2. **Peer-Coordinated `shallow-snapshot` Redaction**: Deleting sensitive text and exporting `doc.export({ mode: "shallow-snapshot", frontiers: doc.frontiers() })` permanently removes pre-frontier history. **Critical sync constraint**: peers can only sync with the redacted document if they hold versions *after* the shallow snapshot frontier; any lagging offline peer must discard/re-clone or reconcile against a cold-archived full snapshot first ([Loro Shallow Snapshots](https://loro.dev/docs/concepts/shallow_snapshots)).
+2. **Peer-Coordinated `shallow-snapshot` Redaction**: Deleting sensitive text and exporting `doc.export({ mode: "shallow-snapshot", frontiers: doc.frontiers() })` permanently removes pre-frontier history. **Critical sync constraint**: peers can only sync with the redacted document if they hold versions _after_ the shallow snapshot frontier; any lagging offline peer must discard/re-clone or reconcile against a cold-archived full snapshot first ([Loro Shallow Snapshots](https://loro.dev/docs/concepts/shallow_snapshots)).
 
 ### 3.2 Loro `1.20` Production Web / Wasm Hygiene (`sourceMappingURL`)
 
