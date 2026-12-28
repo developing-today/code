@@ -17,9 +17,7 @@ use id_caps::platform_context::{
     CeilingTable, CeilingViolation, ContextError, LibraryManifest, PlatformContext, PlatformTarget,
     check_library,
 };
-use id_caps::session_synth::manifest::{
-    StorageAccessMode, StorageScopeKind, StorageScopePolicy,
-};
+use id_caps::session_synth::manifest::{StorageAccessMode, StorageScopeKind, StorageScopePolicy};
 use proptest::prelude::*;
 
 fn arb_scope_kind() -> impl Strategy<Value = StorageScopeKind> {

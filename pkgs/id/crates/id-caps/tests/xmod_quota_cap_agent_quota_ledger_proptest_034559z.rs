@@ -16,9 +16,7 @@ fn arb_nonzero_vec() -> impl Strategy<Value = ResourceVector> {
         1u64..10_000,
         1u64..64,
     )
-        .prop_map(|(c, m, s, i, e, sl)| {
-            ResourceVector::from_array([c, m, s, i, e, sl])
-        })
+        .prop_map(|(c, m, s, i, e, sl)| ResourceVector::from_array([c, m, s, i, e, sl]))
 }
 
 proptest! {

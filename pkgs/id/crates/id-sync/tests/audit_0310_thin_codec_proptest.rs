@@ -61,14 +61,16 @@ fn arb_message(room_id: String, sync_state: SyncState) -> impl Strategy<Value = 
             proptest::collection::vec("[a-z0-9]{1,8}", 0..=3),
             proptest::collection::vec("[a-z0-9]{1,8}", 0..=3),
         )
-            .prop_map(move |(epoch, seq, joined, left)| ThinMessage::PresenceDelta {
-                room_id: r3.clone(),
-                epoch,
-                seq,
-                joined,
-                left,
-                sync_state: ss,
-            }),
+            .prop_map(
+                move |(epoch, seq, joined, left)| ThinMessage::PresenceDelta {
+                    room_id: r3.clone(),
+                    epoch,
+                    seq,
+                    joined,
+                    left,
+                    sync_state: ss,
+                }
+            ),
     ]
 }
 

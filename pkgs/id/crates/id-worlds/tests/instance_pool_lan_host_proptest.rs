@@ -41,7 +41,10 @@ fn arb_persistence() -> impl Strategy<Value = InstancePersistenceClass> {
         (1u64..=3600).prop_map(|secs| InstancePersistenceClass::AutoSaved {
             checkpoint_interval_secs: secs,
         }),
-        Just(InstancePersistenceClass::PinnedPermanent { gc_pin_id: "pin-1".to_owned(), lease_id: None }),
+        Just(InstancePersistenceClass::PinnedPermanent {
+            gc_pin_id: "pin-1".to_owned(),
+            lease_id: None
+        }),
     ]
 }
 
