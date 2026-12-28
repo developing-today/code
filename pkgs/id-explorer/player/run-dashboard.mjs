@@ -282,6 +282,8 @@ export function showRunDashboard(region, options) {
       if (!signal.aborted && mounted.get(region) === clear) region.textContent = "Run metrics unavailable";
     }
   }
+  // Refresh a mounted view without losing the host's filter selection.
+  clear.refresh = () => render(true);
   render(true);
   return clear;
 }
