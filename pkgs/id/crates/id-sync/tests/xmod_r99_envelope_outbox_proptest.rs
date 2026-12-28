@@ -1,6 +1,6 @@
 //! Property-based tests for `id_sync::envelope_outbox`.
 //!
-//! Covers durable `Outbox` artifact enqueue idempotency and reopen replay,
+//! Covers durable `Outbox` artifact enqueue and duplicate refusal across reopen,
 //! pre-attempt vs post-attempt `withdraw` semantics, retry backoff and
 //! `MAX_ATTEMPTS` transition to `Finish::GaveUp`, terminal `Delivered`/`Refused`
 //! idempotency, and crash-truncated journal tail resilience.
@@ -38,7 +38,7 @@ proptest! {
     /// A duplicate artifact enqueue is refused without adding a second entry,
     /// and the original entry survives `Outbox::open` replay.
     #[test]
-    fn prop_outbox_enqueue_artifact_idempotent_and_persists_across_reopen(
+    fn prop_outbox_duplicate_enqueue_refused_and_persists_across_reopen(
         seed in any::<[u8; 32]>(),
         seq in 1u64..=1_000,
         target_seed in any::<[u8; 32]>(),
