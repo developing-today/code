@@ -124,9 +124,9 @@ export async function verifyAuthorPreview(preview, key, { origin, cookie, accoun
   }
 }
 
-export async function previewPage(browser, origin) {
+export async function previewPage(browser, origin, paths = ["store/author-preview.mjs", "player/isolation/worker.mjs"]) {
   const modules = new Map();
-  for (const path of ["store/author-preview.mjs", "player/isolation/worker.mjs"]) {
+  for (const path of paths) {
     const result = await bundle({ entryPoints: [path], bundle: true, write: false, format: "esm" });
     modules.set(origin + "/" + path.split("/").pop(), result.outputFiles[0].contents);
   }

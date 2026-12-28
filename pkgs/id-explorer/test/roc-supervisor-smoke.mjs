@@ -1,6 +1,6 @@
 // Explicit Fleet integration target. Requires the pinned static Linux compiler
 // and the trusted, prebuilt wasm32 platform host. Owned fixtures only.
-// ROC [--submit | --first | --preview | --group-preview | --save-receipt FILE | --check-receipt FILE SHA256], absolute paths only.
+// ROC [--submit | --review | --first | --preview | --group-preview | --save-receipt FILE | --check-receipt FILE SHA256], absolute paths only.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
@@ -15,13 +15,13 @@ import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
 
 const [compiler, mode, file, pin] = process.argv.slice(2);
 const previewing = mode === "--preview";
-const submitted = mode === "--submit" || mode === "--first" || previewing;
+const submitted = mode === "--review" || mode === "--submit" || mode === "--first" || previewing;
 const absolute = path => typeof path === "string" && isAbsolute(path);
 if (!absolute(compiler) || !(process.argv.length === 3 ||
     ((submitted || mode === "--group-preview") && process.argv.length === 4) ||
     (mode === "--save-receipt" && absolute(file) && process.argv.length === 5) ||
     (mode === "--check-receipt" && absolute(file) && /^[a-f0-9]{64}$/.test(pin) && process.argv.length === 6))) {
-  console.error("Usage: node test/roc-supervisor-smoke.mjs ROC [--submit | --first | --preview | --group-preview | --save-receipt FILE | --check-receipt FILE SHA256]");
+  console.error("Usage: node test/roc-supervisor-smoke.mjs ROC [--submit | --review | --first | --preview | --group-preview | --save-receipt FILE | --check-receipt FILE SHA256]");
   process.exit(2);
 }
 const previous = mode === "--check-receipt" ? await loadReceipt(file, pin) : null;
@@ -100,7 +100,7 @@ async function compileAndReplay() {
     builder: Buffer.from(await crypto.subtle.exportKey("raw", builder.publicKey)).toString("hex") }, cache);
   const runner = { compiler, signingKey: builder.privateKey };
   console.log("Owned build inputs", inputs.size, service.compiler, service.isolate);
-  let ledger, publisherHost;
+  let ledger, publisherHost, publishUpdate;
   let build = runner => buildOrReuseAuthorized(source, service, runner);
   if (submitted) {
     const { file, bytes, ...decision } = inputs.get(source);
@@ -116,10 +116,16 @@ async function compileAndReplay() {
     } };
     publisherHost = { profile, storage: host.storage, catalog: host.catalog };
     const submit = previewing ? previewRocEntry : submitRocEntry;
-    build = runner => submit(new Request(origin + "/owned", {
+    const upload = () => new Request(origin + "/owned", {
       method: "POST", headers: { origin, cookie, "content-type": "text/plain",
         "content-length": String(bytes.length) }, body: bytes,
-    }), { origin, ...host, profile, archives: ledger.open() }, runner);
+    });
+    const privateHost = () => ({ origin, ...host, profile, archives: ledger.open() });
+    build = runner => submit(upload(), privateHost(), runner);
+    if (mode === "--review") publishUpdate = async packet => {
+      const { verifyReviewedUpdate } = await import("./roc-review-browser.mjs");
+      return verifyReviewedUpdate({ upload, host: privateHost(), packet, key: admission.publicKey });
+    };
   }
   if (previewing) {
     const { verifyAuthorPreview } = await import("./roc-author-browser.mjs");
@@ -168,7 +174,7 @@ async function compileAndReplay() {
   assert.equal(cache.size, 1);
   if (mode === "--first") assert.equal(typeof reused.publishFirst, "function");
   else assert.equal(reused.publishFirst, undefined);
-  const { demo, manifest } = await publication.verify({ source, hit, proof, publishFirst: reused.publishFirst, archive: cache.values().next().value,
+  const { demo, manifest } = await publication.verify({ source, hit, proof, publishUpdate, publishFirst: reused.publishFirst, archive: cache.values().next().value,
     authority: admission.publicKey, openArchive: submitted ? access => {
       publisherHost.storage.reopen();
       return reopenSubmittedRoc(JSON.parse(JSON.stringify(reused.reference)),
