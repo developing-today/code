@@ -216,8 +216,8 @@ proptest! {
 
         let r_early = reg.find_record("early").unwrap();
         prop_assert_eq!(
-            r_early.status,
-            RecordStatus::Flagged {
+            &r_early.status,
+            &RecordStatus::Flagged {
                 flagged_at: t_late + 5,
                 cause: AffectCause::AdmittedBeforeRevocation,
             }
@@ -227,8 +227,8 @@ proptest! {
 
         let r_mid = reg.find_record("mid").unwrap();
         prop_assert_eq!(
-            r_mid.status,
-            RecordStatus::Quarantined {
+            &r_mid.status,
+            &RecordStatus::Quarantined {
                 quarantined_at: t_late + 5,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
@@ -237,12 +237,12 @@ proptest! {
         prop_assert_eq!(r_mid.status.historical_validity(), HistoricalValidity::Indeterminate);
 
         let r_late = reg.find_record("late").unwrap();
-        prop_assert_eq!(r_late.status, RecordStatus::Accepted);
+        prop_assert_eq!(&r_late.status, &RecordStatus::Accepted);
         prop_assert!(r_late.status.is_releasable());
         prop_assert_eq!(r_late.status.historical_validity(), HistoricalValidity::Valid);
 
         let r_other = reg.find_record("other").unwrap();
-        prop_assert_eq!(r_other.status, RecordStatus::Accepted);
+        prop_assert_eq!(&r_other.status, &RecordStatus::Accepted);
 
         // Second unbounded revocation starting at t_early escalates Flagged -> Quarantined
         // and quarantines late, while leaving already-quarantined mid and unrelated other untouched.
@@ -260,8 +260,8 @@ proptest! {
 
         let r_early_after = reg.find_record("early").unwrap();
         prop_assert_eq!(
-            r_early_after.status,
-            RecordStatus::Quarantined {
+            &r_early_after.status,
+            &RecordStatus::Quarantined {
                 quarantined_at: t_late + 10,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
@@ -269,8 +269,8 @@ proptest! {
         // mid keeps its original quarantine timestamp.
         let r_mid_after = reg.find_record("mid").unwrap();
         prop_assert_eq!(
-            r_mid_after.status,
-            RecordStatus::Quarantined {
+            &r_mid_after.status,
+            &RecordStatus::Quarantined {
                 quarantined_at: t_late + 5,
                 cause: AffectCause::AdmittedUnderRevocation,
             }
@@ -397,8 +397,8 @@ proptest! {
         );
         let rec_w = reg.find_record("rec-w").unwrap();
         prop_assert_eq!(
-            rec_w.status,
-            RecordStatus::Revalidated {
+            &rec_w.status,
+            &RecordStatus::Revalidated {
                 revalidated_at: admitted_at + 3,
                 method: RevalidationMethod::IndependentWitness,
             }
