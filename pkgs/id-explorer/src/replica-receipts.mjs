@@ -88,7 +88,10 @@ export function replicaReceipts({ origin, dispatch, actor, policy, current, sign
       const active = () => check(!stop.aborted && current(subject) === true);
       active();
       const reply = await dispatch(new Request(origin + receiptPath, {
-        method: "POST", headers, redirect: "error", credentials: "omit",
+        // Some service-binding runtimes cannot construct a request
+        // with redirect mode "error". Manual mode plus the checks below
+        // refuses every redirect without following it.
+        method: "POST", headers, redirect: "manual", credentials: "omit",
         referrerPolicy: "no-referrer", cache: "no-store", signal: stop,
         body: JSON.stringify([schema, scope, object, hash]),
       }));
