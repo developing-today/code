@@ -77,7 +77,8 @@ try {
       return route.fulfill({ contentType: "application/wasm", body: launchpad });
     if (url.pathname === "/try/store/private.mjs") return js(host);
     if (url.pathname === "/try/store/worker.mjs") { workers++; return js(worker); }
-    if (url.pathname === "/try/store/runtime.mjs" || url.pathname === "/try/player/midway.mjs")
+    if (url.pathname === "/try/store/runtime.mjs" || ["midway", "runtime", "renderer", "live-session", "run-replay"]
+      .some(name => url.pathname === "/try/player/" + name + ".mjs"))
       return js(await readFile("../id/examples/roc-web-wasm/web/" + url.pathname.split("/").at(-1)));
     const asset = /^\/try\/((?:store|community|platforms|player|super|services)\/[a-z0-9./-]+\.(mjs|css|svg|png))$/.exec(url.pathname);
     if (asset) {
