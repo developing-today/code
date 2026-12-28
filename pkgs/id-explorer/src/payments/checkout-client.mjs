@@ -7,7 +7,7 @@ import { showPurchase } from "../../player/isolation/purchase-view.mjs";
 const check = ok => { if (!ok) throw Error("purchase-unavailable"); };
 
 export async function mountPrivateCheckout(region, {
-  buyer, method, offer, purchase, signal, approve, current,
+  buyer, method, offer, purchase, signal, approve, current, balances = false,
 }) {
   const view = region.ownerDocument.defaultView;
   check(view === view.top && view.location.protocol === "https:" && !signal.aborted &&
@@ -27,6 +27,7 @@ export async function mountPrivateCheckout(region, {
     status: id => request("status", id),
     start: signed => request("start", signed),
     returned: id => request("returned", id),
+    ...(balances === true && { balances: () => request("balances", buyer) }),
   });
   const { id, label, origin } = method;
   const query = offer && { buyer, method: id, sku: offer.sku, idempotency_key: offer.idempotency_key,
