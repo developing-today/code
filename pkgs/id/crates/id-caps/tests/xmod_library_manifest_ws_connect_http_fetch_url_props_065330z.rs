@@ -80,7 +80,8 @@ proptest! {
         let normalized = normalize_http_fetch_host(&input);
         let expected = host.to_ascii_lowercase();
         prop_assert_eq!(normalized.as_str(), expected.as_str());
-        prop_assert_eq!(normalize_http_fetch_host(&normalized).as_str(), normalized.as_str());
+        let renormalized = normalize_http_fetch_host(&normalized);
+        prop_assert_eq!(renormalized.as_str(), normalized.as_str());
         prop_assert!(!normalized.ends_with('.'));
     }
 
@@ -332,7 +333,8 @@ proptest! {
         };
         prop_assert_eq!(target.protocol, expected_proto);
         prop_assert_eq!(target.port, port);
-        prop_assert_eq!(target.host.as_str(), normalize_http_fetch_host(&host).as_str());
+        let expected_host = normalize_http_fetch_host(&host);
+        prop_assert_eq!(target.host.as_str(), expected_host.as_str());
 
         let exact_entry = format!("{}:{port}", host.to_ascii_uppercase());
         prop_assert!(net_entry_admits(&exact_entry, &target));
