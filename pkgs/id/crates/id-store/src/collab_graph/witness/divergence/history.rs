@@ -7,7 +7,9 @@ use redb::{ReadableDatabase as _, ReadableTable};
 
 use super::{Dag, authenticated, walk};
 use crate::collab_graph::witness::{NoteWitness, merge::MergeReceipt, slot};
-use crate::collab_graph::{Batch, Descriptor, DocumentLog, RECORDS, Snapshot, close, descriptor, get};
+use crate::collab_graph::{
+    Batch, Descriptor, DocumentLog, RECORDS, Snapshot, close, descriptor, get,
+};
 use crate::talk_page::Checkpoint;
 
 /// Verified commitments only. Opening content still requires a checked
