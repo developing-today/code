@@ -179,7 +179,7 @@ proptest! {
 
         prop_assert_eq!(rep2.added, expected_added_2);
         prop_assert_eq!(rep2.removed, expected_removed_2);
-        prop_assert_eq!(rep2.refused, expected_refused_2);
+        prop_assert_eq!(&rep2.refused, &expected_refused_2);
         prop_assert_eq!(
             announcer.announced_worlds().map(str::to_owned).collect::<Vec<_>>(),
             expected_2.iter().cloned().collect::<Vec<_>>()
@@ -190,6 +190,6 @@ proptest! {
         let rep3 = announcer.sync(&p2, &served_2, |w| public_2.contains(w));
         prop_assert!(rep3.added.is_empty());
         prop_assert!(rep3.removed.is_empty());
-        prop_assert_eq!(rep3.refused, rep2.refused);
+        prop_assert_eq!(&rep3.refused, &rep2.refused);
     }
 }
