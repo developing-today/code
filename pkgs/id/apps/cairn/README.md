@@ -35,3 +35,13 @@ Adapter bindings and build scripts:
 
 - `program/main.roc` and `web/main.roc` expose `Game.program` against the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md); `stdio/main.roc` exposes `Inspect.stdio(Game.program)` via `id-midway-kit` binding `roc-stdio`.
 - `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each reject unexpected arguments (`exit 2`) and delegate to `../../scripts/build-midway.sh`.
+## Host ABI & Platform Contracts
+
+- **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Platform bindings:**
+  - `program/main.roc` binds `Game.program` (`game/Game.roc:41`) to `../../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` (`game/Game.roc:41`) to `../../../examples/roc-web-wasm/platform.roc` (`wasm_bundle = "web/cairn-web.wasm"`).
+  - `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `id-midway-kit` to `../../../examples/roc-stdio/platform.roc`.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`):**
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "pure"` and `permissions = []` match `wants` (`game/Game.roc:987-988`, `wants = |_m| "{}"`), with zero runtime capability requests and 51 inline `expect` checks in `game/Game.roc`.
