@@ -368,11 +368,13 @@ proptest! {
         inst_pinned.policy = InstallPolicy::Pinned;
 
         let mut records = Vec::new();
+        // ProgramIdentity has Eq but no Ord/Hash on current main: key sets by its field tuple.
         let mut expected_newer_versions = BTreeSet::new();
         for (idx, &ver) in offered_versions.iter().enumerate() {
             let b = build_plain_release(&[u8::try_from(idx).unwrap_or(0)], "chess", ver, &author);
             if ver > v_inst {
-                expected_newer_versions.insert(b.manifest().identity());
+                let id = b.manifest().identity();
+                expected_newer_versions.insert((id.author, id.name, id.version, id.content_hash));
             }
             records.push(b.record());
             // Insert a duplicate of the first record to verify deduplication.
@@ -396,7 +398,11 @@ proptest! {
         prop_assert_eq!(disc_tracking.unverified.len(), 1);
         prop_assert_eq!(disc_tracking.unverified[0].0, corrupted_pos);
 
-        let actual_set: BTreeSet<_> = disc_tracking.candidates.iter().cloned().collect();
+        let actual_set: BTreeSet<_> = disc_tracking
+            .candidates
+            .iter()
+            .map(|c| (c.author.clone(), c.name.clone(), c.version, c.content_hash.clone()))
+            .collect();
         prop_assert_eq!(actual_set.len(), disc_tracking.candidates.len());
         prop_assert_eq!(actual_set, expected_newer_versions);
 
