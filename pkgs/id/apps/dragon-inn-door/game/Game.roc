@@ -571,18 +571,38 @@ init_bank = {
     Currency.transfer(b1, currency_code, "treasury", "hero", starting_gold, "starting purse") ?? b1
 }
 
+# The starting loadout and four quest definitions are fixed, never
+# supplied by a player or save. Check them against the generic constructors
+# below instead of replaying equipment swaps and DAG validation on every
+# fresh hero. Purchases, equipment changes and quests still use their APIs.
+starter_item : Inventory.ItemDef -> Inventory.ItemStack
+starter_item = |def| { def, quantity: 1, durability: def.max_durability }
+
 init_inventory : Inventory.State
 init_inventory = {
-    i0 = Inventory.new(12, 80)
-    i1 = Inventory.add_item(i0, twig_club, 1) ?? i0
-    i2 = Inventory.equip_from_bag(i1, 0) ?? i1
-    i3 = Inventory.add_item(i2, cloth_tunic, 1) ?? i2
-    i4 = Inventory.equip_from_bag(i3, 0) ?? i3
-    Inventory.add_item(i4, red_tonic, 1) ?? i4
+    empty = Inventory.new(12, 80)
+    {
+        ..empty,
+        bag: [starter_item(red_tonic)],
+        equipment: {
+            ..empty.equipment,
+            weapon: Equipped(starter_item(twig_club)),
+            armor: Equipped(starter_item(cloth_tunic)),
+        },
+    }
 }
 
 init_journal : Quest.Journal
-init_journal = Quest.new_journal(initial_quest_defs) ?? { entries: [], total_xp: 0, total_gold: 0, flags: [] }
+init_journal = {
+    entries: List.map(initial_quest_defs, |def| {
+        def,
+        status: if List.is_empty(def.prerequisites) { Available } else { Locked },
+        objectives: def.objectives,
+    }),
+    total_xp: 0,
+    total_gold: 0,
+    flags: [],
+}
 
 init : U64 -> Model
 init = |seed| {
@@ -668,9 +688,6 @@ hero_attack = |m| add_stat_i64(base_attack(m.level), Inventory.total_stats(m.inv
 
 hero_defense : Model -> U64
 hero_defense = |m| add_stat_i64(base_defense(m.level), Inventory.total_stats(m.inv).defense)
-
-hero_speed : Model -> U64
-hero_speed = |m| add_stat_i64(base_speed(m.level), Inventory.total_stats(m.inv).speed)
 
 weapon_name : Model -> Str
 weapon_name = |m| match m.inv.equipment.weapon {
@@ -923,13 +940,16 @@ pick_encounter = |m| {
 
 make_hero_combatant : Model -> Combat.Combatant
 make_hero_combatant = |m| {
-    id: "hero",
-    name: "Wanderer",
-    health: m.hero_hp,
-    attack: hero_attack(m),
-    defense: hero_defense(m),
-    speed: hero_speed(m),
-    target_priority: Frontline,
+    stats = Inventory.total_stats(m.inv)
+    {
+        id: "hero",
+        name: "Wanderer",
+        health: m.hero_hp,
+        attack: add_stat_i64(base_attack(m.level), stats.attack),
+        defense: add_stat_i64(base_defense(m.level), stats.defense),
+        speed: add_stat_i64(base_speed(m.level), stats.speed),
+        target_priority: Frontline,
+    }
 }
 
 make_master_combatant : U64 -> Combat.Combatant
@@ -943,28 +963,19 @@ make_master_combatant = |level| {
     target_priority: Frontline,
 }
 
-make_red_dragon : Combat.BossFight
-make_red_dragon = {
+start_dragon_fight : Model -> Combat.BossFight
+start_dragon_fight = |m| {
     boss : Combat.Combatant
     boss = {
         id: "red_dragon",
         name: "Vermithrax the Red",
-        health: make_health(140, 1),
-        attack: 20,
+        health: make_health(dragon_hp_for(m.wins), 1),
+        attack: dragon_attack_for(m.wins),
         defense: 5,
         speed: 12,
         target_priority: Frontline,
     }
-    hero_placeholder : Combat.Combatant
-    hero_placeholder = {
-        id: "hero",
-        name: "Wanderer",
-        health: make_health(base_max_hp(1), 3),
-        attack: base_attack(1),
-        defense: base_defense(1),
-        speed: base_speed(1),
-        target_priority: Frontline,
-    }
+    party = [make_hero_combatant(m)]
     phases = [
         { phase_index: 1, name: "Awakened Wyrm", hp_threshold_pct: 100, attack_bonus_pct: 0, defense_bonus: 0 },
         { phase_index: 2, name: "Crimson Fury", hp_threshold_pct: 60, attack_bonus_pct: 25, defense_bonus: 2 },
@@ -977,7 +988,7 @@ make_red_dragon = {
     fallback : Combat.BossFight
     fallback = {
         boss,
-        party: [hero_placeholder],
+        party,
         phases,
         current_phase: 1,
         enrage_tick: 18,
@@ -986,40 +997,23 @@ make_red_dragon = {
         telegraph: None,
         loot_table: loot,
         dropped_loot: [],
-        seed: 1,
+        seed: m.rng,
         status: Active,
         phase_transitions: 0,
     }
-    Combat.init_boss_fight(boss, [hero_placeholder], phases, 18, loot, 1) ?? fallback
+    Combat.init_boss_fight(boss, party, phases, 18, loot, m.rng) ?? fallback
 }
 
-start_dragon_fight : Model -> Combat.BossFight
-start_dragon_fight = |m| {
-    base = make_red_dragon
-    boss = { ..base.boss, health: make_health(dragon_hp_for(m.wins), 1), attack: dragon_attack_for(m.wins) }
-    hero_c = make_hero_combatant(m)
-    match Combat.init_boss_fight(boss, [hero_c], base.phases, base.enrage_tick, base.loot_table, m.rng) {
-        Ok(f) => f
-        Err(_) => { ..base, boss, party: [hero_c], seed: m.rng }
-    }
-}
-
-sync_hero_from_party : Model, List(Combat.Combatant) -> Model
-sync_hero_from_party = |m, party| {
-    match List.first(party) {
-        Ok(hero_c) => { ..m, hero_hp: hero_c.health }
-        Err(_) => m
-    }
-}
-
-apply_death_penalty : Model, Str -> Model
-apply_death_penalty = |m, killer| {
-    if m.hero_hp.lives == 0 {
+apply_death_penalty : Model, Health.State, U64, Str -> Model
+apply_death_penalty = |m, hp, rng, killer| {
+    if hp.lives == 0 {
         {
             ..m,
+            rng,
             mode: Explore,
             location: Inn,
             phase: "lost",
+            hero_hp: hp,
             events: append_event(m.events, "Slain permanently by ${killer}."),
             notice: "You fell to ${killer} and have no lives left. Type 'next' for a new hero or 'reset' to begin anew.",
         }
@@ -1029,12 +1023,13 @@ apply_death_penalty = |m, killer| {
             Ok(nb) => nb
             Err(_) => m.bank
         }
-        revived = match Health.revive(m.hero_hp, m.hero_hp.max_hp / 2) {
+        revived = match Health.revive(hp, hp.max_hp / 2) {
             Ok(h) => h
-            Err(_) => make_health(m.hero_hp.max_hp, m.hero_hp.lives)
+            Err(_) => make_health(hp.max_hp, hp.lives)
         }
         {
             ..m,
+            rng,
             mode: Explore,
             location: Inn,
             hero_hp: revived,
@@ -1377,12 +1372,13 @@ resolve_forest_attack = |m, enc| {
         next_enc = { ..enc, hp: enc.hp - dmg }
         foe_dmg = Combat.compute_damage(enc.attack, hero_defense(m), 100)
         hit = Health.apply_damage(m.hero_hp, foe_dmg)
-        updated = { ..m, hero_hp: hit.state, mode: ForestFight(next_enc) }
         if hit.died {
-            apply_death_penalty(updated, enc.name)
+            apply_death_penalty(m, hit.state, m.rng, enc.name)
         } else {
             {
-                ..updated,
+                ..m,
+                hero_hp: hit.state,
+                mode: ForestFight(next_enc),
                 notice: "You deal ${dmg.to_str()} to ${enc.name} (${next_enc.hp.to_str()}/${enc.max_hp.to_str()}). It hits back for ${hit.hp_lost.to_str()}!",
             }
         }
@@ -1394,12 +1390,13 @@ resolve_duel_attack = |m, duel| {
     match Combat.duel_step_round(duel) {
         Err(_) => { ..m, mode: Explore, notice: "Duel ended." }
         Ok(next_duel) => {
-            synced = { ..m, hero_hp: next_duel.challenger.health, rng: next_duel.seed }
             match next_duel.outcome {
                 Pending => {
                     last = List.last(next_duel.history) ?? { round: next_duel.round, first: Challenger, first_damage: 0, second_damage: 0 }
                     {
-                        ..synced,
+                        ..m,
+                        rng: next_duel.seed,
+                        hero_hp: next_duel.challenger.health,
                         mode: MasterDuel(next_duel),
                         notice: "Duel R${last.round.to_str()}: You ${next_duel.challenger.health.hp.to_str()} HP, Turgon ${next_duel.opponent.health.hp.to_str()} HP. ('attack', 'heal', 'flee')",
                     }
@@ -1412,7 +1409,8 @@ resolve_duel_attack = |m, duel| {
                         next_bank = treasury_transfer_to_hero(m.bank, 50, "master duel purse")
                         next_journal = Quest.record_event(m.journal, Defeated("master", 1))
                         {
-                            ..synced,
+                            ..m,
+                            rng: next_duel.seed,
                             mode: Explore,
                             location: Master,
                             level: next_level,
@@ -1430,7 +1428,8 @@ resolve_duel_attack = |m, duel| {
                             Err(_) => make_health(m.hero_hp.max_hp, m.hero_hp.lives)
                         }
                         {
-                            ..synced,
+                            ..m,
+                            rng: next_duel.seed,
                             mode: Explore,
                             hero_hp: { ..revived, lives: m.hero_hp.lives },
                             events: append_event(m.events, "Sparred with Master Turgon and was defeated."),
@@ -1489,7 +1488,12 @@ resolve_dragon_attack = |m, fight| {
                 match Combat.boss_tick(f_tele) {
                     Err(_) => { ..m, mode: Explore, notice: "The dragon battle has ended." }
                     Ok(res2) => {
-                        synced = sync_hero_from_party(m, res2.fight.party)
+                        # Carry only health alongside the current boss state.
+                        # The rest of the model changes once at turn end.
+                        party_hp = match List.first(res2.fight.party) {
+                            Ok(hero_c) => hero_c.health
+                            Err(_) => m.hero_hp
+                        }
                         # Standard claw counter-attack on non-telegraph resolution ticks
                         after_claw = if res2.fight.status == Active and !List.any(res2.events, |ev| match ev {
                             TelegraphResolved(_, _) => Bool.True
@@ -1500,22 +1504,22 @@ resolve_dragon_attack = |m, fight| {
                                 None => 0
                             }
                             enrage_bonus = if res2.fight.enraged { 50.U64 } else { 0.U64 }
-                            claw_dmg = Combat.compute_damage(res2.fight.boss.attack, hero_defense(synced), 100 + phase_bonus + enrage_bonus)
-                            claw_hit = Health.apply_damage(synced.hero_hp, claw_dmg)
+                            claw_dmg = Combat.compute_damage(res2.fight.boss.attack, hero_defense(m), 100 + phase_bonus + enrage_bonus)
+                            claw_hit = Health.apply_damage(party_hp, claw_dmg)
                             next_party = match List.first(res2.fight.party) {
                                 Ok(hc) => [{ ..hc, health: claw_hit.state }]
                                 Err(_) => res2.fight.party
                             }
                             {
-                                model: { ..synced, hero_hp: claw_hit.state },
+                                hp: claw_hit.state,
                                 fight: { ..res2.fight, party: next_party, status: if claw_hit.died { PartyWiped } else { res2.fight.status } },
                                 msg: " Claw hits for ${claw_hit.hp_lost.to_str()}.",
                             }
                         } else {
-                            { model: synced, fight: res2.fight, msg: "" }
+                            { hp: party_hp, fight: res2.fight, msg: "" }
                         }
                         if after_claw.fight.status == PartyWiped {
-                            apply_death_penalty({ ..after_claw.model, rng: after_claw.fight.seed }, "Vermithrax the Red")
+                            apply_death_penalty(m, after_claw.hp, after_claw.fight.seed, "Vermithrax the Red")
                         } else {
                             phase_note = match Combat.current_boss_phase(after_claw.fight) {
                                 Phase(p) => " [${p.name}]"
@@ -1526,7 +1530,8 @@ resolve_dragon_attack = |m, fight| {
                                 None => ""
                             }
                             {
-                                ..after_claw.model,
+                                ..m,
+                                hero_hp: after_claw.hp,
                                 mode: DragonFight(after_claw.fight),
                                 rng: after_claw.fight.seed,
                                 notice: "You deal ${res1.damage.to_str()} to Vermithrax (${after_claw.fight.boss.health.hp.to_str()}/${after_claw.fight.boss.health.max_hp.to_str()})${phase_note}.${after_claw.msg}${tele_note}",
@@ -2579,7 +2584,7 @@ same_model = |a, b| {
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (56 tests)
+# Unit & Property Expect Tests (58 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: health, inventory, currency conservation, day 1, full quota.
@@ -3213,3 +3218,19 @@ expect {
         duel.hero_hp.hp == duel_hp and dragon.hero_hp.hp == dragon_hp and
         tonic_count(duel) == 0 and tonic_count(dragon) == 0
 }
+
+# The fixed kit must match the original bag and equip operations exactly,
+# including stack durability, slot occupancy, weight limits and bag order.
+expect {
+    i0 = Inventory.new(12, 80)
+    i1 = Inventory.add_item(i0, twig_club, 1) ?? i0
+    i2 = Inventory.equip_from_bag(i1, 0) ?? i1
+    i3 = Inventory.add_item(i2, cloth_tunic, 1) ?? i2
+    i4 = Inventory.equip_from_bag(i3, 0) ?? i3
+    expected = Inventory.add_item(i4, red_tonic, 1) ?? i4
+    init_inventory == expected
+}
+
+# The package constructor validates identifiers, dependencies and cycles
+# and clamps progress. Every built-in quest must match it from turn zero.
+expect Quest.new_journal(initial_quest_defs) == Ok(init_journal)
