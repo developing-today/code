@@ -133,3 +133,39 @@ export async function decideRocReview(request, host, id, state, reason) {
     return { id, state };
   });
 }
+
+// Bind one authenticated private publisher host to the operator's own
+// synchronous admission store. No reviewer can mint service authority.
+// The publisher is the authenticated actor, even for a group listing.
+export function backendReleasePolicy(host, admissions) {
+  tables(host.catalog);
+  const matches = (record, manifest, pins) =>
+    record.manifest === manifest && Array.isArray(pins) &&
+    JSON.stringify(record.services) === JSON.stringify(pins) &&
+    validPersonID(record.actor) && record.services.every(pin =>
+      admissions.permitsRelease(pin, record.actor.slice(2), record.buildSha256) === true);
+  return Object.freeze({
+    servicesAdmitted(id, manifest, pins) {
+      try {
+        const row = rowFor(host, id);
+        return ["review-required", "approved"].includes(row.state) && pins.length > 0 &&
+          matches(JSON.parse(row.record), manifest, pins);
+      } catch { return false; }
+    },
+    servicesCurrent(manifest, { app, publisher, buildSha256 }, pins) {
+      try {
+        if (app !== host.profile.app || publisher !== host.profile.publisher) return false;
+        const current = host.catalog.one(`SELECT id FROM roc_reviews WHERE app=? AND publisher=?
+          AND state='published' AND published_seq=?`, app, publisher, releasePosition(host.catalog, app));
+        // An earlier unreviewed listing may still be live while a proposal
+        // waits. Such a listing cannot claim any service.
+        if (!current) return pins.length === 0;
+        const row = rowFor(host, current.id);
+        const record = JSON.parse(row.record);
+        if (!record.services.length) return pins.length === 0;
+        return buildSha256 === record.buildSha256 && authorized(host, row.decided_by, record, "decide") &&
+          matches(record, manifest, pins);
+      } catch { return false; }
+    },
+  });
+}
