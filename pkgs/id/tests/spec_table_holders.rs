@@ -41,7 +41,7 @@ fn holders_public_world_classification_table() {
 }
 
 #[test]
-fn holders_announcement_cap_and_serde_table() {
+fn holders_announcement_cap_and_serde_table() -> Result<(), String> {
     assert_eq!(HOLDER_ANNOUNCEMENT_CAP, 256);
     let node = endpoint(7);
 
@@ -88,24 +88,28 @@ fn holders_announcement_cap_and_serde_table() {
     assert!(!ann.truncated);
 
     // Verify JSON roundtrip, #[serde(default)] for ranges, and deny_unknown_fields.
-    let mut val = serde_json::to_value(&ann).expect("serialize HolderAnnouncement");
+    let mut val = serde_json::to_value(&ann)
+        .map_err(|error| format!("serialize HolderAnnouncement: {error}"))?;
     assert_eq!(
-        serde_json::from_value::<HolderAnnouncement>(val.clone()).expect("roundtrip"),
+        serde_json::from_value::<HolderAnnouncement>(val.clone())
+            .map_err(|error| format!("roundtrip HolderAnnouncement: {error}"))?,
         ann
     );
     let mut without_ranges = val.clone();
     without_ranges
         .as_object_mut()
-        .expect("json object")
+        .ok_or_else(|| "serialized HolderAnnouncement was not a JSON object".to_owned())?
         .remove("ranges");
     let decoded_default: HolderAnnouncement =
-        serde_json::from_value(without_ranges).expect("ranges defaults to empty");
+        serde_json::from_value(without_ranges)
+            .map_err(|error| format!("ranges defaults to empty: {error}"))?;
     assert!(decoded_default.ranges.is_empty());
 
     val.as_object_mut()
-        .expect("json object")
+        .ok_or_else(|| "serialized HolderAnnouncement was not a JSON object".to_owned())?
         .insert("extra_field".to_owned(), serde_json::json!(true));
     assert!(serde_json::from_value::<HolderAnnouncement>(val).is_err());
+    Ok(())
 }
 
 #[test]
