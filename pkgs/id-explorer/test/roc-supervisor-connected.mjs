@@ -13,12 +13,12 @@ const stopped = signal => signal.aborted ? Promise.resolve() :
 const refused = /release-unavailable/;
 const hex = raw => Buffer.from(raw).toString("hex");
 
-async function signIn(accounts) {
+export async function signIn(accounts, keys) {
   const origin = "https://owned.invalid";
   const command = body => accounts.handle(new Request(origin + "/try/store/auth", {
     method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body),
   }));
-  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  keys ??= await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const id = hex(await crypto.subtle.exportKey("raw", keys.publicKey));
   const { options, ticket } = await (await command({ op: "key" })).json();
   const message = new TextEncoder().encode(options.challenge);
