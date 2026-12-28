@@ -10,6 +10,17 @@ import { chromium } from "playwright-core";
 import { fixture } from "./offline-install-fixture.mjs";
 import { owner } from "./release-fixture.mjs";
 import { owned } from "./owned-checklist-fixture.mjs";
+import { createOfflineLibrary } from "../player/isolation/offline-library.mjs";
+
+test("offline controls require a matching active account and reject a guest or withdrawn lifetime",()=>{
+  const live = new AbortController();
+  const account = ()=>owner;
+  const guest = "u-"+"0".repeat(64);
+  for (const props of [{ owner:guest,account:()=>guest },{ owner,account:()=>null },
+    { owner,account:()=>guest },{ owner,account,signal:AbortSignal.abort() }]) {
+    assert.throws(()=>createOfflineLibrary({ signal:live.signal,...props }),/private-account-required/);
+  }
+});
 
 const browserScript = async options => Buffer.from((await build({ platform:"browser",format:"esm",
   write:false,bundle:true,external:["node:zlib","/try/*"],...options })).outputFiles[0].contents);
@@ -197,8 +208,16 @@ test("pin a published app in Store, reopen offline from Super, inspect and remov
     await superPage.getByLabel("App view").filter({ hasText:"Milk" }).waitFor();
     await superPage.evaluate(()=>testAccount.sync({ state:"unresolved" }));
     await superPage.getByText(/progress needs review/).waitFor();
-    await tap(superPage,"End session");
-    await tap(superPage,"All offline apps");
+    const oldView = await superPage.getByLabel("App view").elementHandle();
+    await superPage.evaluate(()=>{ testAccount.account=null; testAccount.active.abort(); });
+    assert.equal(await oldView.textContent(),"");
+    assert.equal(await superPage.getByLabel("App command").count(),0);
+    assert.equal(await superPage.getByText(/progress needs review/).count(),0);
+    await context.setOffline(false);
+    await attach(superPage,"super");
+    await superPage.locator("#menu").tap();
+    await tap(superPage,"Offline apps");
+    await superPage.evaluate(()=>{ testAccount.answer="unavailable"; });
     await tap(superPage,"Checklist · 1 · Last used");
     await tap(superPage,"Remove offline copy");
     await tap(superPage,"Cancel");
