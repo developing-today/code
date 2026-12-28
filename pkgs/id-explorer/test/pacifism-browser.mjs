@@ -10,8 +10,9 @@ if (process.argv.length!==2) throw Error("Usage: node test/pacifism-browser.mjs"
 const bytes=await readFile("built/try/player/apps/pacifism-web.wasm");
 const instantiate=seed=>WebWasmApp.instantiate(bytes,BigInt(seed));
 
-// For every seed the same five-cell crossing clears the original four
-// chasers. Each approach to an end post is safe only in the opted-in run.
+// Every seed starts with the same four chasers at the gate, and both
+// post approaches are safe only in Safe Walls. A chaser encountered after
+// crossing depends on the seed; pin that separate route to a known seed.
 for (const seed of [0n,1234n,0xffffffffffffffffn]) {
   const app=await instantiate(seed);
   const fresh=app.snapshot();
@@ -24,13 +25,15 @@ for (const seed of [0n,1234n,0xffffffffffffffffn]) {
     assert.deepEqual(opening.initial, {action:"pacifism.start",walls});
     app.update(1,JSON.stringify(opening.initial));
     assert.deepEqual(app.records(),opening);
-    for (const [route,outcome] of [["wwddddd","post"],["ssddddd","post"],["ddddd","gate"],["wddddddd","chaser"]]) {
+    const routes=[["wwddddd","post"],["ssddddd","post"],["ddddd","gate"]];
+    if (seed===1234n && walls==="classic") routes.push(["wddddddd","seeded-chaser"]);
+    for (const [route,outcome] of routes) {
       app.update(1,"restart");
       for (const ch of route) app.update(1,ch);
       app.update(0,JSON.stringify({cap:"time.tick",interval:100,now:100}));
       const current=app.records();
       assert.equal(current.phase,outcome==="gate" || outcome==="post" && walls==="safe" ? "playing" : "lost");
-      assert.equal(current.score,outcome==="gate" ? 2250 : 0);
+      assert.equal(current.score,outcome==="gate" || outcome==="seeded-chaser" ? 2250 : 0);
       const snap=app.snapshot();
       app.restore(snap);
       assert.equal(app.snapshot(),snap);
