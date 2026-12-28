@@ -2376,7 +2376,7 @@ expect {
     resumed = update(held, 0, "p")
     List.is_empty(jumped.bubbles) and List.len(bubbled.bubbles) == 1
     and paused.paused and held.paused and List.is_empty(held.bubbles)
-    and not resumed.paused and List.len(update(resumed, 0, "bubble").bubbles) == 1
+    and !resumed.paused and List.len(update(resumed, 0, "bubble").bubbles) == 1
 }
 
 # Oracle 3: Bubble traps an adjacent enemy on tick and emits "trap" cue.
