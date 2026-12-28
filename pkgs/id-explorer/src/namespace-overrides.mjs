@@ -258,6 +258,23 @@ function decide(records, pool, policy, trust, req, fallback) {
 
 export { config as overrideConfig };
 
+// Both a prefiltered ranking and a private selection can contribute
+// marks. Never copy a private report, actor or host label into a trace.
+function traceTakedowns(marks, rows = []) {
+  check(Array.isArray(rows));
+  let blocked = false;
+  for (const { state, scope, rationale } of rows) {
+    check(["annotated", "suspended"].includes(state) &&
+      ["object", "binding", "name", "namespace-resolution"].includes(scope) &&
+      ["impersonation", "misattribution", "fraud-deception", "abusive-content",
+        "not-substantiated", "other-with-note"].includes(rationale));
+    if (state === "suspended") blocked = true;
+    marks.set([scope, state, rationale].join(), { scope, state, rationale,
+      ...(state === "annotated" ? { label: "under takedown review" } : {}) });
+  }
+  return blocked;
+}
+
 function candidates(req, trust, now) {
   const ranking = trust.ranking(req), { trace } = ranking;
   check(Array.isArray(ranking.ranked) && ["live", "snapshot", "deterministic"].includes(trace?.mode) &&
@@ -272,7 +289,9 @@ function candidates(req, trust, now) {
     winner: trace.winner, target: trace.target,
   });
   for (const key of ["state", "weights", "policy"]) check(facts[key] === null || graphId(facts[key]));
-  const pool = [], bindings = new Set();
+  const pool = [], bindings = new Set(), marks = new Map();
+  traceTakedowns(marks, trace.takedowns);
+  let skipped = 0;
   function add(row, rank) {
     if (trust.eligible(row, req) !== true) return;
     const { namespace, binding, target, version, created } = row;
@@ -282,6 +301,16 @@ function candidates(req, trust, now) {
       (req.query.kind && req.query.kind !== row.kind) ||
       (req.query.signature && req.query.signature !== row.signature)) return;
     bindings.add(binding);
+    if (trust.takedown) {
+      const projection = trust.takedown(row, req);
+      const blocked = traceTakedowns(marks, projection.takedowns);
+      check(typeof projection.eligible === "boolean" && (!blocked || !projection.eligible));
+      if (projection.eligible !== true) {
+        if (rank !== null) skipped++;
+        return;
+      }
+      if (rank !== null) rank -= skipped;
+    }
     const score = row.score ?? null;
     check(score === null || Number.isSafeInteger(score));
     pool.push(Object.freeze({ namespace, binding, target, version, created, rank, score }));
@@ -290,12 +319,15 @@ function candidates(req, trust, now) {
   const extra = trust.alternatives ? trust.alternatives(req) : [];
   check(Array.isArray(extra));
   for (const row of extra) add(row, null);
-  return { facts, pool, fallback: pool.find(row => row.rank === 0) ?? null };
+  const fallback = pool.find(row => row.rank === 0) ?? null;
+  const replaced = skipped && facts.winner !== fallback?.binding;
+  return { facts: replaced ? { ...facts, winner: fallback?.binding ?? null, target: fallback?.target ?? null,
+    via: "ranked" } : facts, pool, fallback, marks: [...marks.values()] };
 }
 
 function plan(req, trust, prior, keys, now) {
   const policy = config(trust.policy(req.context));
-  const { pool, fallback, facts } = candidates(req, trust, now);
+  const { pool, fallback, facts, marks } = candidates(req, trust, now);
   const exact = exactScope(req);
   const records = req.records.map((signed, index) => {
     const { event } = signed;
@@ -331,6 +363,7 @@ function plan(req, trust, prior, keys, now) {
       policy: policy.version, context: req.context, strategy, combine: policy.combine,
       via: binding === facts.winner && facts.via === "server-canonical" ? "server-canonical" : issuer,
       mode, reason, rule: issuer, target, binding, ranking: facts,
+      ...(marks.length ? { takedowns: marks } : {}),
       proposals: proposals.map(p => ({ strategy: p.strategy, rule: p.rule?.id ?? null,
         binding: p.choice.binding, target: p.choice.target, ...(p.weighted ? { weighted: p.weighted } : {}) })),
     },
@@ -422,7 +455,7 @@ export class NamespaceOverrides {
     const { target, trace, replay } = receipt.event;
     check(replay?.mode === "pin-exact" && replay.target === target && replay.binding === receipt.event.binding &&
       equal(replay.scope, receipt.event.scope), "gap");
-    const status = this.#trust.local(target, id, purpose);
+    const status = this.#trust.local(target, id, purpose, replay);
     check(status?.eligible === true && typeof status.retracted === "boolean", "withheld");
     const { retracted } = status;
     const runnable = status.held === true && status.safe === true &&

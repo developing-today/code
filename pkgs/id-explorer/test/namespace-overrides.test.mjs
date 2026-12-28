@@ -60,6 +60,29 @@ async function fixture(t) {
   return { rows, pins, trust, state, open, sql, sign, resolve };
 }
 
+test("ranking and selection share a redacted trace, and removed bindings cannot win the fallback", async t => {
+  const { trust, resolve, rows: [first, next] } = await fixture(t);
+  const rank = trust.ranking;
+  const earlier = { scope: "name", state: "annotated", rationale: "impersonation", label: "private report" };
+  const skipped = { scope: "binding", state: "suspended", rationale: "abusive-content" };
+  trust.ranking = () => {
+    const result = rank();
+    result.trace.takedowns = [earlier];
+    return result;
+  };
+  trust.takedown = row => row === first ?
+    { eligible: false, takedowns: [{ ...skipped, accuser: uid }] } : { eligible: true, takedowns: [earlier] };
+  const result = await resolve();
+  assert.equal(result.target, next.target);
+  assert.equal(result.receipt.event.ranked.event.binding, next.binding);
+  assert.deepEqual(result.trace.takedowns, [{ ...earlier, label: "under takedown review" }, skipped]);
+  assert.equal(JSON.stringify(result.trace).includes(uid), false);
+  trust.takedown = () => ({ eligible: true, takedowns: [skipped] });
+  await refused(resolve(), "override");
+  trust.takedown = () => ({ eligible: true, takedowns: [{ ...earlier, rationale: "private report" }] });
+  await refused(resolve(), "override");
+});
+
 test("the default ladder records signed ranked, author, server and device decisions in separate immutable ledgers", async t => {
   const { rows: [a, b, c], sign, resolve, sql } = await fixture(t);
   const base = await resolve();

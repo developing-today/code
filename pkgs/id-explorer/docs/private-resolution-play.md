@@ -29,7 +29,20 @@ by a run, a replay or an uploaded preference.
 - `trust.eligible` checks the binding, name, namespace, visibility and
   dependency closure for fresh play. `trust.historical` and `trust.local`
   use the offline issuer pin and the owner's authorized local inventory.
-  The takedown projection can restrict both paths.
+  The takedown projection checks object, binding, name and namespace
+  resolution. In this host the name ID is the graph digest of the exact
+  UTF-8 path from `splitName`, scoped by the stable namespace ID. No
+  guest field supplies a binding ID, name ID or classification.
+  An annotation records only its scope, state, fixed label and rationale
+  class in the signed trace. It never changes the chosen target.
+  A suspended binding can be skipped for a ranked fallback. An explicit
+  unavailable pin cannot silently move to another binding.
+- Every live control checks the signed selection again. Replay and private
+  scoring use only the original signed namespace, path, binding and target
+  to check the current local policy. They perform no new name lookup.
+  A suspended selection remains marked on held replay and cannot earn
+  rank while the suspension stands. Looking up the same bytes by hash or
+  an independently eligible binding retains its original permissions.
 - `held(target, binding)` returns the already verified local bytes and
   binding version. Missing, unsafe or mismatched data cannot run.
 - The competition uses the host's synchronous `current` and optional

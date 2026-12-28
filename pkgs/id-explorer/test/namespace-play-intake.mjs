@@ -18,6 +18,8 @@ test("signed operator suspension after scoring revokes cached ranks and exact re
 test("signed counter restoration re-evaluates the original stored rank", t => exercise(t, "counter"));
 test("a restored counter never cancels an independent suspension", t => exercise(t, "overlap"));
 
+test("signed binding, name and namespace suspensions gate private play, replay eligibility and rank", t => exercise(t, "named"));
+
 async function exercise(t, mode) {
   const db = catalogDb();
   t.after(db.close);
@@ -50,6 +52,7 @@ async function exercise(t, mode) {
     goodStanding: () => true, objectOwner: () => owner.actor,
     disputeEvidence: (actor, id, data, ground) => actor === owner.actor && ground === "takedown" && data === proof(20),
     publicText: text => text === "reviewed",
+    pervasive: () => proof(37),
     reconsider(target, decision, outcome) {
       const eligible = policy.inspect({ target: target.id }).eligible;
       const proofId = digest(new TextEncoder().encode(JSON.stringify({ target, decision, outcome, eligible })));
@@ -60,9 +63,74 @@ async function exercise(t, mode) {
     assess: () => ({ matter: proof(40), grounds: proof(41), tier: "statement", credible: true, classification: "private" }),
   });
   const policy = new TakedownPolicy(accounts.namespaces);
-  const fixture = await playerFixture(t, policy);
+  const fixture = await playerFixture(t, policy, mode === "named" ? db : undefined);
   const routes = scoreRoutes(t, fixture);
   const original = await fixture.play();
+  if (mode === "named") {
+    const { namespace, binding, target } = fixture.a;
+    const nameId = digest(new TextEncoder().encode(fixture.a.name));
+    const signedTrace = ledger => JSON.parse(fixture.sql(
+      "SELECT record FROM namespace_resolution_ledgers WHERE id=?", ledger)[0].record).event.trace;
+    assert.equal((await routes.submit(original.bundle)).verified, true);
+    const signatures = fixture.state.signatures;
+    for (const [scope, subject] of [["binding", binding], ["name", nameId], ["namespace-resolution", namespace]]) {
+      const { id: filing } = await intake.file(reporter.request(), await reporter.sign("request-takedown", {
+        type: "T1", targets: [{ namespace, scope, id: subject }], reason: "Private allegation", evidence: [],
+      }));
+      const annotated = await fixture.play();
+      assert.equal(annotated.target, target);
+      const trace = signedTrace(annotated.ledger);
+      assert.deepEqual(trace.takedowns, [{ scope, state: "annotated", rationale: "impersonation",
+        label: "under takedown review" }]);
+      for (const hidden of [filing, reporter.actor, "Private allegation", "Private reason"])
+        assert.equal(JSON.stringify(trace).includes(hidden), false);
+      const live = await fixture.open().start(() => assert.fail("unexpected change"));
+      const rule = (state, prior) => operator.sign("decide-takedown", {
+        filing, item: 0, prior, state, rationale: "impersonation", reason: "Private reason",
+      });
+      const { id } = await intake.decide(operator.request(), await rule("suspended", null));
+      assert.equal(policy.inspect({ target }).eligible, true);
+      assert.equal(policy.inspect({ target, binding, nameId, namespace }).eligible, false);
+      assert.throws(() => live.view());
+      await assert.rejects(fixture.play());
+      if (scope === "binding") {
+        const pinned = fixture.state.records;
+        fixture.state.records = [];
+        const next = await fixture.play(() => true);
+        assert.equal(next.target, fixture.b.target);
+        const skipped = signedTrace(next.ledger);
+        assert.deepEqual(skipped.takedowns, [{ scope, state: "suspended", rationale: "impersonation" }]);
+        assert.equal(skipped.ranking.winner, fixture.b.binding);
+        fixture.state.records = pinned;
+      }
+      fixture.state.rank = false;
+      const exact = await fixture.open().replay(original.bundle);
+      assert.equal(exact.replayed, true);
+      assert.equal(exact.retracted, true);
+      assert.equal(exact.target, target);
+      assert.equal(exact.binding, binding);
+      assert.deepEqual((await routes.league()).rows, []);
+      assert.equal((await routes.verify(original.runId)).status, "ineligible_or_withdrawn");
+      await intake.decide(operator.request(), await rule("clear", id));
+      assert.equal((await fixture.open().replay(original.bundle)).retracted, false);
+      assert.equal((await routes.league()).rows[0].runId, original.runId);
+      assert.equal(fixture.state.signatures, signatures);
+      assert.deepEqual(signedTrace(annotated.ledger), trace);
+      fixture.state.rank = true;
+      if (scope === "binding") {
+        let confirmed = false;
+        const restored = await fixture.play(change => {
+          assert.equal(change.previous, fixture.b.target);
+          assert.equal(change.target, target);
+          confirmed = true;
+          return true;
+        });
+        assert.equal(confirmed, true);
+        assert.equal(restored.target, target);
+      }
+    }
+    return;
+  }
   const pending = await fixture.play();
   const subject = { scope: "object", id: original.target, namespace: null };
   const { id: filing } = await intake.file(reporter.request(), await reporter.sign("request-takedown", {
