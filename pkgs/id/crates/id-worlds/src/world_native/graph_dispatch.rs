@@ -491,7 +491,10 @@ mod tests {
             let (failed, log) = NativeProgram::dispatch_graph(&host, &grant, |_, _| Ok(answer))?;
             assert!(failed.view.contains("Graph object unavailable"));
             let offline = NativeProgram::replay_graph(&host, &grant, &log, &failed.receipt)?;
+            assert_eq!(failed.view, offline.view);
             assert_eq!(failed.snapshot, offline.snapshot);
+            assert_eq!(failed.records, offline.records);
+            assert_eq!(failed.receipt, offline.receipt);
         }
         let small = graph_reads::Grant {
             limits: graph_reads::Limits {
@@ -500,8 +503,13 @@ mod tests {
             },
             ..grant
         };
-        let (failed, _) = NativeProgram::dispatch_graph(&host, &small, |_, _| unreachable!())?;
+        let (failed, log) = NativeProgram::dispatch_graph(&host, &small, |_, _| unreachable!())?;
         assert!(failed.view.contains("Graph object unavailable"));
+        let offline = NativeProgram::replay_graph(&host, &small, &log, &failed.receipt)?;
+        assert_eq!(failed.view, offline.view);
+        assert_eq!(failed.snapshot, offline.snapshot);
+        assert_eq!(failed.records, offline.records);
+        assert_eq!(failed.receipt, offline.receipt);
         let allowed = Cell::new(true);
         let active = || allowed.get();
         grant.active = &active;
