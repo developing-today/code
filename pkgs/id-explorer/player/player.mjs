@@ -29,7 +29,7 @@ import { installPacifism, pacifismReplay } from "./club/pacifism.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installSaves, portable, stageCopy, stageSubnetActivity } from "./saves.mjs";
+import { installSaves, portable, stageCopy, stageChip8Activity, stageSubnetActivity } from "./saves.mjs";
 import { installProgress, progressOwner, deviceOwner, gameBackupEnabled, signedInDevice } from "./progress.mjs";
 import * as runtimeApi from "./runtime.mjs";
 import * as rendererApi from "./renderer.mjs";
@@ -3254,6 +3254,8 @@ async function enableRecovery(instantiate,challenge) {
       if (command) next.update(value.player,command);
     } else if (id==="subnet-cidr" && value.version==="0.1.0") {
       ({candidate:next,legacyCommand:legacyToolCommand}=await stageSubnetActivity(value.state,instantiate));
+    } else if (id==="chip8" && value.version==="0.1.0") {
+      next=await stageChip8Activity(value.state,instantiate);
     } else {
       next=await stageCopy(value.state,instantiate);
     }
