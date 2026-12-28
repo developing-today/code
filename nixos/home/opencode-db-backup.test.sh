@@ -292,8 +292,10 @@ backups8="$(grep -c ' backup ' "$C8" 2>/dev/null || true)"
   note_fail "zstd marker written despite the restic check failure"
 
 # Normal nightly is delta-only and never initializes or prunes Drive.
-out="$(run_script "$H8" "$B8" "$R8" "2026-11-24" 0 0 0 0 2>&1)" ||
-  note_fail "delta-only run failed: $out"
+out="$(env -u OPENCODE_DB_FULL_COPY HOME="$H8" PATH="$B8:$PATH" \
+  RCLONE_STUB_ROOT="$R8" OPENCODE_DB_BACKUP_DATE=2026-11-24 \
+  bash "$SCRIPT" 2>&1)" ||
+  note_fail "delta-only default run failed: $out"
 [ ! -e "$H8/backups/opencode-db-zstd" ] || note_fail "delta-only run created a full archive"
 [ ! -e "$R8" ] || note_fail "delta-only run uploaded a full archive"
 grep -q 'rclone:backupdrive:.* backup ' "$C8" || note_fail "dedicated Drive backup missing"
