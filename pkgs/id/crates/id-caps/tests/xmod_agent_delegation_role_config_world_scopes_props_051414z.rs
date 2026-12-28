@@ -174,7 +174,7 @@ proptest! {
 
         let json = serde_json::to_string(&valid).expect("serialize RoleDefinition");
         let parsed: RoleDefinition = serde_json::from_str(&json).expect("deserialize RoleDefinition");
-        prop_assert_eq!(parsed, valid);
+        prop_assert_eq!(parsed, valid.clone());
 
         // Empty and oversized names fail with BadName.
         let mut empty_name = valid.clone();
@@ -342,7 +342,8 @@ proptest! {
             prop_assert_eq!(grant.scopes, requested);
             prop_assert_eq!(grant.proof_ref, del.proof_ref());
             prop_assert_eq!(ev_ok.outcome.as_str(), "granted");
-            prop_assert_eq!(ev_ok.proof_ref.as_deref(), Some(del.proof_ref().as_str()));
+            let expected_proof_ref = del.proof_ref();
+            prop_assert_eq!(ev_ok.proof_ref.as_deref(), Some(expected_proof_ref.as_str()));
 
             // At or after expiry: refused with Expired and audited.
             let (res_exp, ev_exp) = verify_join_audited(&binding, Some(&del), &world, del.expires_at);
