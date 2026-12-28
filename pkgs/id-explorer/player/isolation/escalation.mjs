@@ -1,6 +1,7 @@
 // Private #32571 host boundary. The only guest input is a structured effect.
 // The admission verifier, user policy, signer, UI and journal belong to the
 // host. Do not expose these functions or the decision store to a guest.
+import { activeScope, keyOf, scopeText } from "./scopes.mjs";
 import { checkRideAlong } from "./conditions.mjs";
 import { descriptor, digest } from "../../graph/pack.mjs";
 
@@ -78,7 +79,16 @@ export async function createEscalation(input, host) {
   const recordId = digest(text.encode(snapshot.record));
   const expected = JSON.stringify(admission);
   const { app, publisher, buildSha256, priv } = admission;
-  const initial = new Set(priv.askedFor.map(scopeKey)), later = new Set(priv.canAskFor.map(scopeKey));
+  const initial = new Set(priv.askedFor.map(keyOf));
+  const declared = new Map([...priv.askedFor, ...priv.canAskFor].map(scope => [keyOf(scope), scope]));
+  const limits = Object.freeze(Object.fromEntries([...declared].map(([key, scope]) => [key, scopeText(scope, "request")])));
+  function permitted(ask) {
+    const scope = declared.get(ask.key);
+    return host.grants?.has(ask.key) === true && (!scope ||
+      (activeScope(scope, admission, host, now()) &&
+        (scope.maxUses === undefined || ask.maxUses <= scope.maxUses) &&
+        (scope.expires === undefined || ask.expires <= scope.expires)));
+  }
   const appId = JSON.stringify([actor, publisher, app]);
   const entries = [], lifetime = new AbortController();
   const signal = AbortSignal.any([lifetime.signal, host.signal, host.releaseSignal].filter(Boolean));
@@ -89,7 +99,7 @@ export async function createEscalation(input, host) {
     const fresh = await host.verifiedLaunch(snapshot, host);
     signal.throwIfAborted();
     if (JSON.stringify(fresh) !== expected || fresh.expires <= now() ||
-        (ask && host.grants?.has(ask.key) !== true)) throw Error("withdrawn");
+        (ask && !permitted(ask))) throw Error("withdrawn");
   }
 
   function stillPermitted({ ask, share }) {
@@ -126,10 +136,10 @@ export async function createEscalation(input, host) {
 
   async function present(batch) {
     await current();
-    if (batch.some(item => !stillPermitted(item) || host.grants?.has(item.ask.key) !== true ||
+    if (batch.some(item => !stillPermitted(item) || !permitted(item.ask) ||
         item.ask.expires <= now())) return;
     const model = Object.freeze({
-      app, publisher, buildSha256, priv, allowStanding: host.allowStanding !== false,
+      app, publisher, buildSha256, priv, limits, allowStanding: host.allowStanding !== false,
       requests: Object.freeze(batch.map(item => item.ask)),
     });
     const resume = host.pause();
@@ -174,7 +184,7 @@ export async function createEscalation(input, host) {
           state.waiting.delete(item.pair);
           const expired = item.result?.capability && item.result.capability.expires <= now();
           item.resolve(signal.aborted || expired || admission.expires <= now() ||
-            host.grants?.has(item.ask.key) !== true || !stillPermitted(item) ? denied : item.result ?? denied);
+            !permitted(item.ask) || !stillPermitted(item) ? denied : item.result ?? denied);
         }
       }
     }
@@ -187,7 +197,7 @@ export async function createEscalation(input, host) {
     const starting = initial.has(ask.key);
     // The signed no-additional marker precedes even the user's own policy.
     if (priv.noAdditional && !starting) return denied;
-    if (host.grants?.has(ask.key) !== true) return denied;
+    if (!permitted(ask)) return denied;
     const pair = JSON.stringify([appId, ask.key]), blocked = state.denials.get(pair);
     if (blocked === "never" || at < blocked) return denied;
     if (state.waiting.has(pair)) return pending;
@@ -203,7 +213,7 @@ export async function createEscalation(input, host) {
     const policy = host.classify ? host.classify(query, admission) : user ?? "separate";
     if (policy !== "share" && policy !== "separate") return denied;
     return { pair, share: policy === "share" && user !== "separate",
-      ask: Object.freeze({ ...ask, warning: starting || later.has(ask.key) ? null : warning }) };
+      ask: Object.freeze({ ...ask, warning: declared.has(ask.key) ? null : warning }) };
   }
 
   function recent(at) {

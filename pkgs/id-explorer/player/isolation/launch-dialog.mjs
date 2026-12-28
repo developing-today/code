@@ -37,6 +37,7 @@ export function launchDialog(surface) {
       add(dialog, "h3", "Pinned privileged libraries");
       for (const library of model.libraries) add(dialog, "p", library);
     }
+    const details = (key, bounds) => describe(key) + (bounds?.[key] ? " · " + bounds[key] : "");
     const boxes = new Map();
     function toggles(parent, keys, checked) {
       for (const key of keys) {
@@ -45,7 +46,7 @@ export function launchDialog(surface) {
         input.type = "checkbox";
         input.checked = checked;
         boxes.set(key, input);
-        add(label, "span", describe(key));
+        add(label, "span", details(key, model.limits));
       }
     }
     if (model.added.length) {
@@ -54,7 +55,7 @@ export function launchDialog(surface) {
     }
     if (model.removed.length) {
       add(dialog, "h3", "Removed access");
-      for (const key of model.removed) add(dialog, "p", describe(key));
+      for (const key of model.removed) add(dialog, "p", details(key, model.previousLimits));
     }
     if (model.retained.length) {
       const retained = add(dialog, "details");

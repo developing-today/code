@@ -5,6 +5,7 @@ import { check } from "./instrument.mjs";
 import { checkRideAlong } from "./conditions.mjs";
 import { admit, defaultBudget, runIsolated } from "./sandbox.mjs";
 import { permissionChannel } from "./permission-channel.mjs";
+import { activeScope, ceiling, keyOf, privileges, scopeText } from "./scopes.mjs";
 import { checkJournal } from "./standing-journal.mjs";
 
 const policies = new WeakSet();
@@ -13,7 +14,6 @@ export const isLaunchPolicy = value => policies.has(value);
 const utf8 = new TextEncoder();
 const DAY = 86_400_000;
 export const DEFAULT_WINDOW_MS = 30 * DAY;
-const keyOf = scope => scope.op === "graph.get" ? scope.ref : scope.op;
 const signed = record => utf8.encode("id.host.privilege/v1\n" + record);
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
 const sha = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
@@ -70,40 +70,42 @@ export async function verifiedLaunch(input, host) {
     const signal = combined(host, timeout.signal);
     await guarded(signal, () => admit(snapshot, host, signal));
     const { app, publisher, buildSha256, expires, priv, libraries } = JSON.parse(snapshot.record);
-    const scopes = new Set();
-    for (const zone of [priv.askedFor, priv.canAskFor]) {
-      for (const scope of zone) {
-        const key = keyOf(scope);
-        check(!scopes.has(key), "duplicate-scope");
-        scopes.add(key);
-        Object.freeze(scope);
-      }
-      Object.freeze(zone);
-    }
     const pinned = libraries.map(({ id, sha256 }) => Object.freeze({ id, sha256 }));
     return Object.freeze({ app, publisher, buildSha256, expires,
-      priv: Object.freeze(priv), libraries: Object.freeze(pinned) });
+      priv: privileges(priv), libraries: Object.freeze(pinned) });
   } finally { clearTimeout(timer); }
 }
 
 function declaration(claim, host, blocked) {
   const { askedFor, canAskFor, noAdditional } = claim.priv;
   const asked = askedFor.map(keyOf).sort();
+  const scopes = [...askedFor, ...canAskFor].filter(ceiling).map(scope => [keyOf(scope), scope]);
+  scopes.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const bounds = Object.freeze(Object.fromEntries(scopes));
   return {
-    asked, eligible: asked.filter(key => !blocked.has(key) && host.grants?.has(key) === true),
+    ...(scopes.length && { bounds }),
+    asked, eligible: asked.filter(key => !blocked.has(key) && host.grants?.has(key) === true &&
+      (!bounds[key] || activeScope(bounds[key], claim, host))),
     later: canAskFor.map(keyOf).sort(), noAdditional,
     libraries: claim.libraries.map(item => item.id + "@" + item.sha256).sort(),
   };
 }
 
+function labels(declared) {
+  return Object.freeze(Object.fromEntries(Object.entries(declared?.bounds ?? {})
+    .map(([key, scope]) => [key, scopeText(scope)])));
+}
+
 function model(claim, declared, prior, reason, windowMs, explanation) {
   const previous = prior?.selected ?? [];
   const { eligible, libraries } = declared;
+  const differs = key => JSON.stringify(declared.bounds?.[key]) !== JSON.stringify(prior?.declared.bounds?.[key]);
   return Object.freeze({
+    limits: labels(declared), previousLimits: labels(prior?.declared),
     app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256, reason, windowMs,
-    added: Object.freeze(eligible.filter(key => !previous.includes(key))),
-    removed: Object.freeze(previous.filter(key => !eligible.includes(key))),
-    retained: Object.freeze(previous.filter(key => eligible.includes(key))),
+    added: Object.freeze(eligible.filter(key => !previous.includes(key) || differs(key))),
+    removed: Object.freeze(previous.filter(key => !eligible.includes(key) || differs(key))),
+    retained: Object.freeze(previous.filter(key => eligible.includes(key) && !differs(key))),
     libraries: Object.freeze([...libraries]), noAdditional: declared.noAdditional,
     laterCount: declared.noAdditional ? 0 : declared.later.length,
     explanation: typeof explanation === "string" ? explanation.slice(0, 512) : "",
@@ -291,7 +293,10 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
         timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
         windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
-        grants: host.grants, verifiedLaunch, signDecision, verifyDecision,
+        publicGraph: host.publicGraph, grants: { has(key) {
+          const scope = declared.bounds?.[key];
+          return host.grants?.has(key) === true && (!scope || activeScope(scope, claim, host));
+        } }, verifiedLaunch, signDecision, verifyDecision,
       }, starting, abort) : undefined;
       const result = await runIsolated({ ...input, ...snapshot, bytes }, run);
       if (durable && !result.ok && !silent && standing.delete(id)) notifyGrants();
@@ -328,6 +333,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       (!grant.source || grant.source.authorized(grant.id)))
       .map(({ publisher, app, declared, selected, expires, uses, lastUsed, id }) =>
         ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id,
+          ...(declared.bounds && { limits: labels(declared) }),
           noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at }));
   }
   const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user });

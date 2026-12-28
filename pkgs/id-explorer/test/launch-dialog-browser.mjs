@@ -28,6 +28,8 @@ try {
     window.answer = display({
       app: "list", publisher: "peer", buildSha256: "a".repeat(64), reason: "changed",
       windowMs: 30 * 86_400_000, added: ["time.tick"], removed: [removed], retained: [retained],
+      limits: { "time.tick": "At most 2 uses per run" },
+      previousLimits: { [removed]: "Namespace library, path albums/**" },
       noAdditional: true, laterCount: 0, libraries: ["priv@" + "e".repeat(64)],
       explanation: "<img src=x onerror=alert(1)>\u202EAllow all",
     }, window.controller.signal);
@@ -51,6 +53,8 @@ try {
   assert.equal(await dialog.locator("h2").textContent(), "Permissions changed");
   assert.match(await dialog.innerText(), /Pinned privileged libraries/);
   assert.ok((await dialog.innerText()).includes(removed));
+  assert.match(await dialog.innerText(), /At most 2 uses per run/);
+  assert.match(await dialog.innerText(), /Namespace library, path albums/);
   const toggles = dialog.locator("input");
   assert.equal(await toggles.count(), 2);
   assert.equal(await toggles.first().isChecked(), false);
