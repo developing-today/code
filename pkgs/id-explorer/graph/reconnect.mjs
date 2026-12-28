@@ -16,7 +16,21 @@ const batchBudget = { effects: maxFiles, maxObjectBytes: 4096, outputBytes: maxF
 // statement fences each transition, including two drains racing after a crash.
 export function reconnectCheckpoints(sql) {
   sql.exec("CREATE TABLE IF NOT EXISTS graph_reconnect (key TEXT PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL)");
+  // The same atomic checkpoint update advances this partial index.
+  // Previously queued work participates without a second outbox write.
+  const waiting = `json_extract(body, '$.blocked') IS NOT 1 AND
+    (json_array_length(body,'$.heads') < json_array_length(body,'$.outgoing')
+    OR json_extract(body,'$.received') < json_array_length(body,'$.incoming'))`;
+  sql.exec(`CREATE INDEX IF NOT EXISTS graph_reconnect_pending
+    ON graph_reconnect (json_extract(body,'$.owner'),json_extract(body,'$.policy')) WHERE ${waiting}`);
   return {
+    pending(owner, policy, after) {
+      check(token(owner) && token(policy) && natural(after), "scope");
+      return sql.exec(`SELECT rowid AS sequence, json_extract(body,'$.job') AS job
+        FROM graph_reconnect WHERE ${waiting}
+        AND json_extract(body,'$.owner')=? AND json_extract(body,'$.policy')=? AND rowid>?
+        ORDER BY rowid LIMIT 16`, owner, policy, after).toArray();
+    },
     read(key) {
       const row = sql.exec("SELECT body FROM graph_reconnect WHERE key=?", key).toArray()[0];
       return row && JSON.parse(row.body);
@@ -124,7 +138,12 @@ export async function receiveUpload(host, request, pull) {
   await allow(object);
   const receipt = await host.commit({ ...command, id, bytes: result.bytes }, ctx.signal);
   await allow(object);
-  // A compare-and-swap conflict can also contain the current head and history.
+  // Never overwrite progress on a conflicting current head. Preserve
+  // the existing refusal code and let the scheduler surface that this
+  // job needs resolution, without exposing the other device's head.
+  if (receipt?.ok === false && graphId(receipt.head) && receipt.head !== base &&
+      receipt.history?.[0]?.id === receipt.head)
+    throw Object.assign(Error("Unresolved reconnect progress"), { code: "acknowledgement", unresolved: true });
   check(receipt?.ok === true && graphId(receipt.head) &&
     receipt.history?.[0]?.id === receipt.head, "acknowledgement");
   return { ok: true, id, head: receipt.head };

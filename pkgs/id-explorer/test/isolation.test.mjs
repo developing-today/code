@@ -6,6 +6,7 @@ import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { loadBootPack, publishBootPack, serveBootPack } from "../graph/boot.mjs";
 import { storeChunkedObject } from "../graph/chunks.mjs";
+import { graphPageSnapshot } from "../player/graph-pages.mjs";
 import { createPullSource, pullResponse, webPull } from "../graph/read-pull.mjs";
 import { MAX_ANSWER } from "../player/graph-read.mjs";
 import { READ_WINDOW } from "../player/graph-stream.mjs";
@@ -108,6 +109,8 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
     0x41,0, 0x20,1, 0xfd,0x0b,4,0, // store
     0x41,0, 0xfd,0,4,0, 0x20,1, 0xfd,0xae,1, // load and i32x4.add
     0xfd,0x1b,3, 0x1a, // extract and drop
+    0x41,0, 0x41,0, 0xfd,0x09,2,0xa8,0x1f, // load32_splat offset=4008
+    0xfd,0x58,0,0xff,0x12,3, // store8_lane offset=2431, lane byte resembles loop
   ];
   const run = await runIsolated(await fixture(body(...copy)), host());
   assert.equal(run.ok, true, run.reason);
@@ -192,8 +195,8 @@ test("oracle: explicit graph.get, verified offline replay, no access via can-ask
   assert.equal(await live.exitCode, 1, "watchdog terminated pending I/O");
 });
 
-async function rangeFixture() {
-  const content = new Uint8Array(384 << 10).fill(83);
+async function rangeFixture(size = 384 << 10) {
+  const content = new Uint8Array(size).fill(83);
   // Distinct payloads on either side of the CDC boundary.
   content.fill(105, 256 << 10);
   const nodes = new Map(), chunks = new Map(), sizes = [];
@@ -206,7 +209,7 @@ async function rangeFixture() {
   };
   const maxObjectBytes = content.length;
   const { id: ref, file } = await storeChunkedObject([content], store, { maxBytes: maxObjectBytes });
-  assert.ok(sizes.length > 1 && sizes[0] > MAX_ANSWER);
+  if (size) assert.ok(sizes.length > 1 && sizes[0] > MAX_ANSWER);
   const source = createPullSource({ authorize: id => id === ref, lookup: () => ({ store, file }), maxObjectBytes });
   const scope = { op: "graph.get", ref }, grants = new Set([ref]);
   const range = { ref, start: 0, end: content.length };
@@ -225,6 +228,82 @@ async function rangeFixture() {
   });
   return { content, sizes, file, source, ref, range, input, policy, scope, budget, publicGraph };
 }
+
+test("empty scalar reads check existence, identity and policy over HTTP, locally and offline", async () => {
+  const blob = new Uint8Array(), row = bootFile("empty", blob);
+  for (const ref of [row.object, row.file.hash]) {
+    const wants = JSON.stringify({ requests: [{ id: "r1", cap: "graph.get", args: { ref } }] });
+    const input = { ...await fixture(buildSyntheticRocWasmBytes({}, { wants }),
+      { priv: { ...priv, askedFor: [{ op: "graph.get", ref }] } }), actions: [{ op: "effects" }, { op: "snapshot" }] };
+    const grants = new Set([ref]);
+    const graph = { policy: "empty-v1", resolve: () => ({ visibility: "public", file: row.file }) };
+    const run = (worker, extra = {}, request = input) =>
+      runIsolated(request, host(worker, { grants, publicGraph: { ...graph, ...extra } }));
+    const live = await run({ blob });
+    assert.ok(live.ok, live.reason);
+    const { scalar, ...event } = live.events[0];
+    assert.deepEqual(event, { id: "r1", ref, bytes: blob });
+    assert.ok(scalar && live.journalRef);
+    assert.equal(live.metering.bandwidthBytes, 0);
+    assert.equal(live.metering.effects, 1);
+    assert.deepEqual((await run({ blob, undeclared: true })).events, live.events);
+    assert.equal((await run({ blob: encode("wrong"), undeclared: true })).reason, "bad_range");
+    const local = await run({ hang: true }, { local: () => blob });
+    assert.deepEqual(local.events, live.events);
+    const request = { ...input, replay: live.events };
+    const offline = { replayRef: live.journalRef, local: assert.fail };
+    const played = await run({ hang: true }, offline, request);
+    assert.deepEqual(played.results, live.results);
+    assert.deepEqual(played.events, live.events);
+    assert.equal((await run({}, { ...offline, resolve: () => null }, request)).reason, "capability");
+    assert.equal((await run({ missing: true })).events[0].error, "not_found");
+    assert.equal((await run({ blob, unsatisfied: true })).events[0].error, "unavailable");
+    assert.equal((await run({ blob: encode("wrong") })).reason, "bad_range");
+    assert.equal((await run({ blob: encode("wrong"), declaredEmpty: true })).reason, "bad_range");
+  }
+});
+
+test("equal range endpoints deliver one verified empty frame and replay without transport", async () => {
+  for (const size of [0, 384 << 10]) {
+    const { ref, file, source, input, policy } = await rangeFixture(size);
+    for (const offset of size ? [0, 7, size] : [0]) {
+      const request = await input([{ ref, start: offset, end: offset }]);
+      const calls = [];
+      const live = await runIsolated(request, policy({ pull: (query, signal) => {
+        calls.push(query.kind);
+        return source(query, signal);
+      } }));
+      assert.ok(live.ok, live.reason);
+      assert.deepEqual(calls, ["manifest"]);
+      assert.equal(live.events.length, 1);
+      const entry = live.events[0];
+      assert.equal(entry.offset, offset);
+      assert.equal(entry.binding.object, ref);
+      assert.equal(entry.binding.content, file.hash);
+      assert.equal(entry.binding.start, offset);
+      assert.equal(entry.binding.end, offset);
+      assert.deepEqual(entry.bytes, new Uint8Array());
+      assert.equal(live.metering.verifiedChunks, 0);
+      assert.equal(live.metering.effects, 1);
+      const replay = { ...request, replay: live.events };
+      const offline = { pull: assert.fail, replayRef: live.journalRef };
+      const played = await runIsolated(replay, policy(offline, { bandwidthBytes: 0 }));
+      assert.deepEqual(played.results, live.results);
+      assert.deepEqual(played.events, live.events);
+      await refused("capability", replay, policy({ ...offline, resolve: () => null }));
+      await refused("replay", { ...replay, replay: [] }, policy(offline));
+      await refused("replay", { ...replay, replay: [...live.events, entry] }, policy(offline));
+    }
+    await refused("bad_range", await input([{ ref, start: size + 1, end: size + 1 }]), policy());
+    await refused("bad_content", await input([{ ref, start: 0, end: 0 }]), policy({
+      async pull(query, signal) {
+        const frame = await source(query, signal);
+        frame.bytes[0] ^= 1;
+        return frame;
+      },
+    }));
+  }
+});
 
 test("oracle: a Roc Worker consumes exact verified frames, including after interruption and offline", async t => {
   const { content, sizes, file, source, ref, range, input, policy, budget } = await rangeFixture();
@@ -581,4 +660,119 @@ test("boot range observation pins the complete chunked object, never a slice or 
   assert.equal(empty.bundle, null);
   assert.equal((await loadBootPack({ ...options, ...empty, variant: empty.plan.variant, store,
     request: assert.fail })).transfer.requests, 0);
+});
+
+test("a scalar descriptor binds identity, content, classification and exact replay", async () => {
+  const bytes = encode("a signed reference"), row = bootFile("message", bytes);
+  const ref = row.object;
+  const wants = JSON.stringify({ requests: [{ id: "r1", cap: "graph.get", args: { ref } }] });
+  const release = await fixture(buildSyntheticRocWasmBytes({}, { wants }),
+    { priv: { ...priv, askedFor: [{ op: "graph.get", ref }] } });
+  const input = { ...release, actions: [{ op: "effects" }, { op: "view" }] };
+  const graph = { policy: "scoped", resolve: () => ({ visibility: "public", file: row.file }) };
+  const run = (extra = {}, worker = {}, request = input) => runIsolated(request,
+    host(worker, { publicGraph: { ...graph, ...extra }, grants: new Set([ref]) }));
+  const cold = await run({}, { blob: bytes });
+  assert.equal(cold.ok, true, cold.reason);
+  assert.equal(cold.events.length, 1);
+  const { scalar, ...entry } = cold.events[0];
+  assert.deepEqual(entry, { id: "r1", ref, bytes });
+  assert.ok(scalar && cold.journalRef);
+  const local = id => {
+    assert.equal(id, row.file.hash);
+    return bytes;
+  };
+  const held = await run({ local });
+  assert.equal(held.metering.bandwidthBytes, 0);
+  assert.deepEqual(held.results, cold.results);
+  const replay = await run({ local: assert.fail, replayRef: cold.journalRef }, {}, { ...input, replay: cold.events });
+  assert.deepEqual(replay.results, cold.results);
+  const pack = await publishBootPack({ ...bootContext([row]), release,
+    host: host({ blob: bytes }, { grants: new Set([ref]), publicGraph: graph }) });
+  assert.equal(pack.evidence.trace[0].content, row.file.hash);
+  assert.equal(pack.plan.rows[0].object, ref);
+  for (const visibility of ["private", "internal", "secret", undefined]) {
+    const denied = await run({ resolve: () => ({ visibility, file: row.file }), local: assert.fail });
+    assert.equal(denied.reason, "capability");
+  }
+  const other = { ...row.file, label: "substitute" };
+  assert.equal((await run({ resolve: () => ({ visibility: "public", file: other }), local })).reason, "bad_content");
+  let reads = 0;
+  const revoked = await run({ resolve: () => ++reads === 1 ? graph.resolve() : null, local });
+  assert.equal(revoked.reason, "capability");
+});
+
+test("pinned scalar refusals replay offline with the same outcome and current authority", async () => {
+  for (const error of ["bad_content", "not_found", "unavailable", "result_too_large"]) {
+    const bytes = error === "result_too_large" ? new Uint8Array(MAX_ANSWER + 1) : encode("known");
+    const row = bootFile("sample", bytes), ref = row.object;
+    const wants = JSON.stringify({ requests: [{ id: "r1", cap: "graph.get", args: { ref } }] });
+    const release = await fixture(buildSyntheticRocWasmBytes({}, { wants }),
+      { priv: { ...priv, askedFor: [{ op: "graph.get", ref }] } });
+    const input = { ...release, actions: [{ op: "effects" }, { op: "snapshot" }] };
+    const graph = { policy: "host", resolve: () => ({ visibility: "public", file: row.file }) };
+    const grants = new Set([ref]);
+    const worker = error === "bad_content" ? { blob: encode("wrong") } : { missing: error === "not_found" };
+    const result = await runIsolated(input, host(worker, { publicGraph: graph, grants }));
+    assert.equal(result.ok, true, result.reason);
+    const [entry] = result.events;
+    assert.equal(entry.error, error);
+    assert.equal(entry.bytes.length, 0);
+    assert.ok(entry.scalar && result.journalRef);
+    const replay = (event = entry, options = {}) => runIsolated({ ...input, replay: [event] },
+      host({ hang: true }, { grants, publicGraph: { ...graph, local: assert.fail,
+        replayRef: result.journalRef, ...options } }));
+    const offline = await replay();
+    assert.deepEqual(offline.results, result.results);
+    assert.equal(offline.metering.bandwidthBytes, 0);
+    assert.equal((await replay({ ...entry, error: error === "not_found" ? "bad_content" : "not_found" })).reason, "replay");
+    assert.equal((await replay(entry, { policy: "other" })).reason, "replay");
+    assert.equal((await replay(entry, { resolve: () => null })).reason, "capability");
+  }
+});
+
+test("isolated pages pin ordered public results and recheck every ID on offline replay", async () => {
+  const ids = ["first", "second", "third"].map(s => digest(encode(s)));
+  for (const query of ["links:" + digest(encode("anchor")), "names:help", "search:help"]) {
+    const snapshot = graphPageSnapshot(query, ids, 4), ref = snapshot.ref;
+    const args = { ref, query, limit: 2, cursor: null };
+    const wants = JSON.stringify({ requests: [{ id: "p1", cap: "graph.get", args }] });
+    const release = await fixture(buildSyntheticRocWasmBytes({}, { wants }),
+      { priv: { ...priv, askedFor: [{ op: "graph.get", ref }] } });
+    const grants = new Set([ref]), revoked = new Set();
+    const pages = { maxPageSize: 2, resolve: () => snapshot,
+      visible: (_, id) => grants.has(ref) && (ref === id || ids.includes(id)) };
+    const graph = { policy: "public-pages", pages, resolve: ({ object }) =>
+      ({ visibility: revoked.has(object) ? "private" : "public" }) };
+    const input = { ...release, actions: [{ op: "effects" }, { op: "snapshot" }] };
+    const run = (request = input, options = {}, budget = {}) => runIsolated(request,
+      host({}, { grants, publicGraph: { ...graph, ...options }, budget }));
+    const live = await run();
+    assert.equal(live.ok, true, live.reason);
+    assert.equal(live.events.length, 1);
+    const [entry] = live.events;
+    assert.equal(entry.binding.snapshot, ref);
+    assert.equal(entry.binding.query, query);
+    assert.deepEqual(JSON.parse(new TextDecoder().decode(entry.bytes)), { items: ids.slice(0, 2), next: "2" });
+    assert.equal(live.metering.bandwidthBytes, entry.bytes.length);
+    const offline = { ...input, replay: live.events };
+    const pin = { replayRef: live.journalRef };
+    const again = await run(offline, pin, { bandwidthBytes: 0 });
+    assert.equal(again.ok, true, again.reason);
+    assert.equal(again.metering.bandwidthBytes, 0);
+    assert.deepEqual(again.events, live.events);
+    assert.deepEqual(again.results, live.results);
+    assert.equal((await run(offline, { ...pin, policy: "changed" })).reason, "replay");
+    assert.equal((await run(input, { pages: { ...pages, maxPageSize: 1 } })).reason, "capability");
+    assert.equal((await run(input, {}, { maxObjectBytes: 1 })).reason, "maxObjectBytes");
+    assert.equal((await run(input, {}, { bandwidthBytes: 1 })).reason, "bandwidthBytes");
+    const wrong = { ...entry, bytes: encode(JSON.stringify({ items: ids.slice(1), next: "2" })) };
+    assert.equal((await run({ ...offline, replay: [wrong] }, pin)).reason, "replay");
+    revoked.add(ids[1]);
+    assert.equal((await run(input)).reason, "capability");
+    assert.equal((await run(offline, pin)).reason, "capability");
+    revoked.clear();
+    grants.clear();
+    assert.equal((await run(offline, pin)).reason, "capability");
+  }
 });

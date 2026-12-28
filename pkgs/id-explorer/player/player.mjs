@@ -49,7 +49,7 @@ import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../
 import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
-import { browserObjects, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
+import { browserObjects, canDeliverGraph, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -2311,8 +2311,8 @@ function deliverGraph() {
   for (const { session, call, value, error } of graphAnswers.splice(0)) {
     // The app may have restarted or withdrawn its request since it asked.
     if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
-    const asked = app.wants().requests.some(r => r?.id === call.request.id && r.cap === "graph.get");
-    if (!asked) continue;
+    if (!canDeliverGraph(meta.permissions, call.request, app.wants().requests,
+      liveSessionApi.canonicalRunJson)) continue;
     update(() => {
       const before = suppressAppHook;
       suppressAppHook = true;

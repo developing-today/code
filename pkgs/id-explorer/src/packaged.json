@@ -5578,7 +5578,8 @@
     "service": false,
     "permissions": [
       "graph",
-      "graph.read"
+      "graph.read",
+      "graph.get"
     ],
     "platforms": [
       "Web",

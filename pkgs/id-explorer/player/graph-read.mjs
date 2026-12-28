@@ -29,7 +29,7 @@ export function validGraphRequest(args) {
     (args.version === undefined || (typeof args.version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(args.version)));
 }
 
-/** Verified objects kept in this browser, shared by every app. Bytes are keyed by their own hash. */
+/** Anonymous public objects only. Never use this shared store for account or private reads. */
 export function browserObjects(idb = globalThis.indexedDB) {
   let opening;
   const open = () => opening ??= new Promise((resolve, reject) => {
@@ -124,20 +124,33 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
   const open = new Map();
 
   const describes = (file, ref) => {
-    try { return file?.kind === "file" && REF.test(file.hash) && descriptor(file) === ref; }
+    try { return file?.kind === "file" && typeof file.hash === "string" && REF.test(file.hash) && descriptor(file) === ref; }
     catch { return false; }
   };
   // A blocked or full local store must not stop an online app.
   const kept = async ref => Promise.resolve(objects?.get(ref)).catch(() => undefined);
   const keep = async (ref, value) => { await Promise.resolve(objects?.set(ref, value)).catch(() => {}); };
 
+  function bound(bytes) {
+    if (!(bytes instanceof Uint8Array)) throw refusal("bad_content", "Expected bytes.");
+    if (bytes.length > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
+    return digest(bytes);
+  }
+
+  function checkSize(file, bytes) {
+    if (file.size !== bytes.length) throw refusal("bad_content", "The file length does not match its description.");
+  }
+
   async function local(ref) {
     const found = await kept(ref);
     if (found === undefined) return null;
-    if (found instanceof Uint8Array && digest(found) === ref) return { ref, bytes: found };
+    if (found instanceof Uint8Array && bound(found) === ref) return { ref, bytes: found };
     if (describes(found?.file, ref)) {
       const bytes = await kept(found.file.hash);
-      if (bytes instanceof Uint8Array && digest(bytes) === found.file.hash) return { ref: found.file.hash, bytes };
+      if (bytes instanceof Uint8Array && bound(bytes) === found.file.hash) {
+        checkSize(found.file, bytes);
+        return { ref: found.file.hash, bytes };
+      }
       return null;
     }
     await Promise.resolve(objects.delete(ref)).catch(() => {});
@@ -152,13 +165,13 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
       try {
         const bytes = await upstream.object(ref, MAX_ANSWER);
         if (!bytes) continue;
-        if (bytes.length > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
-        const hash = digest(bytes);
+        const hash = bound(bytes);
         if (hash !== ref) {
           // An object ID covers the file's description, which names the bytes' hash.
           const file = await upstream.describe(ref);
           if (!describes(file, ref) || file.hash !== hash)
             throw refusal("bad_content", "The bytes do not match the requested hash.");
+          checkSize(file, bytes);
           await keep(ref, { file });
         }
         await keep(hash, bytes);
@@ -211,4 +224,12 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
       ...(label ? { name: args.name, version: label.version, via: label.via } : {}),
     };
   };
+}
+
+// The recorder also checks the complete pending request at settlement.
+// Reject stale replies before invoking an update, including a reused id.
+export function canDeliverGraph(permissions, request, pending, canonical) {
+  if (!permissions?.includes("graph.get") || request.cap !== "graph.get") return false;
+  const expected = canonical(request);
+  return pending.some(r => r?.id === request.id && canonical(r) === expected);
 }

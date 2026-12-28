@@ -181,8 +181,21 @@ export function compareLeaderboardRows(a, b) {
   return cmpStr(String(a?.scope ?? ""), String(b?.scope ?? ""));
 }
 
+// A combined browse page can contain multiple signed Bricks rulesets. A
+// score on a different board must not consume a rank, even across shards.
+function bricksBoard(row) {
+  return row?.receipt?.appId === "bricks" && (row.trust === "audited" || row.trust === "verified")
+    ? competitionKey(row.receipt, row.cohort) : null;
+}
+
 function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
+  const boards = new Map();
   for (let i = 0; i < rows.length; i++) {
+    const board = bricksBoard(rows[i]);
+    if (board !== null) {
+      if (!boards.has(board)) boards.set(board, []);
+      boards.get(board).push(rows[i]);
+    }
     const prev = i > 0 ? rows[i - 1] : null;
     const tied = prev && prev.score === rows[i].score && (
       !groupByTrust || (
@@ -193,6 +206,15 @@ function assignCompetitionRanks(rows, { groupByTrust = false } = {}) {
       )
     );
     rows[i].rank = tied ? prev.rank : i + 1;
+  }
+  // Browse order prioritizes evidence tiers. Within a signed competition
+  // the high score wins whether it was live-witnessed or replay-verified.
+  for (const group of boards.values()) {
+    group.sort((a,b) => b.score - a.score);
+    for (let i = 0; i < group.length; ++i) {
+      const previous = group[i - 1];
+      group[i].rank = previous && previous.score === group[i].score ? previous.rank : i + 1;
+    }
   }
   return rows;
 }
@@ -843,6 +865,8 @@ async function officialProof(row, env) {
         claims.buildSha256 !== row.build_sha256 || claims.finalStateHash !== row.final_state_hash ||
         resultId !== sha256HexSync(canonicalRunJson(claims)) ||
         !await env.verifyRunReceipt(canonicalRunJson(signed), signature)) return null;
+    if (claims.appId === "bricks" && claims.scoringPolicy !== undefined &&
+        !validPoints("bricks", claims.score, claims.scoringPolicy)) return null;
     const installed = release && claims.buildSha256 === release.buildSha256 &&
       claims.validatorSha256 === release.validatorSha256;
     if (!installed && !await historicalBuild(env, claims)) return null;
@@ -1061,6 +1085,10 @@ async function generalizedStandings(query, env, viewer, opts) {
       // exact proof. A smaller witnessed result cannot hide a larger replay.
       if (trustFilter === "audited" && row.trust !== "audited" ||
           trustFilter === "verified" && row.trust !== "verified") return;
+      // Older Bricks builds are opt-in. A revision or build filter still
+      // requires the exact historical release proof above.
+      if (scope === "bricks" && !opts.build && !opts.revision &&
+          row.receipt.buildSha256 !== env.RUN_VALIDATORS?.bricks?.buildSha256) return;
       const key = replayKey(row.playerId, row.receipt, row.cohort);
       const prev = verifiedMap.get(key);
       if (betterReplay(row, prev)) verifiedMap.set(key, row);
@@ -1419,10 +1447,13 @@ async function generalizedStandings(query, env, viewer, opts) {
 
   const viewerIdx = viewer ? fullRows.findIndex(r => r.playerId === viewer) : -1;
   const viewerRow = viewerIdx >= 0 ? { ...fullRows[viewerIdx] } : null;
+  const board = bricksBoard(viewerRow);
+  const peers = board === null ? fullRows : fullRows.filter(row => bricksBoard(row) === board);
+  const peerIdx = board === null ? viewerIdx : peers.findIndex(row => row.playerId === viewer);
   const viewerWindow = aroundViewer
-    ? (viewerIdx >= 0
-        ? fullRows
-            .slice(Math.max(0, viewerIdx - VIEWER_WINDOW_RADIUS), Math.min(totalPlayers, viewerIdx + VIEWER_WINDOW_RADIUS + 1))
+    ? (peerIdx >= 0
+        ? peers
+            .slice(Math.max(0, peerIdx - VIEWER_WINDOW_RADIUS), peerIdx + VIEWER_WINDOW_RADIUS + 1)
             .map(r => ({ ...r }))
         : [])
     : undefined;
@@ -1435,7 +1466,7 @@ async function generalizedStandings(query, env, viewer, opts) {
   const viewerRank = viewerRow
     ? {
         rank: viewerRow.rank,
-        totalPlayers,
+        totalPlayers: peers.length,
         score: viewerRow.score,
         runId: viewerRow.runId ?? null,
         trust: viewerRow.trust,

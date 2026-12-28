@@ -1,8 +1,10 @@
 // Optional trusted host for #32437. The signed namespace binding pins
 // the plan. The transport never selects a key, policy or trust anchor.
 import { loadBootPack, publishBootPack } from "../graph/boot.mjs";
+import { assertBootCacheAccess } from "../graph/boot-cache.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { releaseManifest } from "./named-release.mjs";
+import { recordDelivery } from "./release-session.mjs";
 
 function requireBoot(ok) {
   if (!ok) throw Error("boot-unavailable");
@@ -20,8 +22,14 @@ export async function prepareBootRelease({ artifact, demos, source = null, ...op
 }
 
 export function bootReader(resolve, observe) {
-  return async ({ id, variant, artifact, demos, source, signal, approved }) => {
+  return async ({ id, variant, artifact, demos, source, signal, approved: releaseApproved }) => {
     const options = await resolve(id, signal);
+    const { cache, cacheIntent } = options;
+    requireBoot(cache === undefined || [undefined, "install", "open"].includes(cacheIntent));
+    const approved = () => {
+      if (cache !== undefined) assertBootCacheAccess(cache);
+      return releaseApproved();
+    };
     requireBoot(approved() && options.plan?.rows?.length <= 1000);
     const plan = structuredClone(options.plan);
     const rows = new Map(plan.rows.map(row => [row.object, row.file]));
@@ -37,9 +45,7 @@ export function bootReader(resolve, observe) {
     };
     const { transfer, startup } = await loadBootPack({ ...options, id, variant, plan, signal, authorize });
     requireBoot(approved());
-    try { await observe?.({ ...transfer, startup }); } catch {}
-    requireBoot(approved());
-    return {
+    const delivery = recordDelivery({
       wireBytes: plan.wireBytes,
       async read(object) {
         requireBoot(media.has(object));
@@ -56,6 +62,9 @@ export function bootReader(resolve, observe) {
         await check();
         return { file, bytes };
       },
-    };
+    }, id, variant, transfer, startup);
+    try { await observe?.({ ...transfer, startup }); } catch {}
+    requireBoot(approved());
+    return delivery;
   };
 }
