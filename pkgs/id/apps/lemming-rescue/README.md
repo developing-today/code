@@ -32,9 +32,9 @@ bash stdio/build.sh
 
 `lemming-rescue` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/lemming-rescue"`, `wasm_bundle = "web/lemming-rescue-web.wasm"`):
 
-- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for native/host execution.
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for wasm32 host execution (`program/lemming-rescue.wasm`).
 - **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/lemming-rescue`.
-- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to line-mode stdio inspection and CLI play.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to the native `x64musl` line-mode stdio CLI (`stdio/lemming-rescue-stdio`).
 
 ### Capabilities & Wants Contract
 
