@@ -79,6 +79,26 @@ test("a retry reopens the proof and an interrupted upgrade leaves its predecesso
   await assert.rejects(reopened.promoteStaged(next, host, input), /closure-stale/);
 });
 
+test("a withdrawal during independent readback prevents the append", async t => {
+  const f = await builtIn(t);
+  const approvedStage = approved(f, f.first);
+  let valid = true;
+  const host = { ...f.host, approveStage: candidate => valid && approvedStage(candidate),
+    verifier: { scope: f.host.verifier.scope, async read(id) {
+      const item = await f.host.verifier.read(id);
+      if (id === f.platform.id) valid = false;
+      return item;
+    } } };
+  await assert.rejects(f.index.promoteStaged(f.first, host, pick(f)), /closure-stale|builtin-stale/);
+  assert.equal(valid, false);
+  await assert.rejects(f.index.latest(f.query, f.host), /builtin-unknown/);
+  host.approveStage = approvedStage;
+  host.verifier = f.host.verifier;
+  const receipt = await f.index.promoteStaged(f.first, host, pick(f));
+  assert.equal(receipt.binding, f.first.binding);
+  assert.equal(new Set(f.transfers).size, f.transfers.length);
+});
+
 if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its verified graph closure", async t => {
   const directory = process.env.ID_OWNED_PLAYER;
   const catalog = JSON.parse(await readFile(join(directory, "catalog.json"), "utf8"));
