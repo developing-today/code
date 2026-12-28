@@ -3550,7 +3550,7 @@ async function start() {
     catalog = edition.catalog;
     window.addEventListener("hashchange",()=>location.reload());
   } else {
-    const response = await fetch("./catalog.json");
+    const response = await fetch("./catalog.json", { cache: "no-cache" });
     if (!response.ok) throw new Error("Could not read the bundled catalog.");
     catalog = (await response.json()).filter(entry=>knownId(entry.id));
   }
@@ -3592,7 +3592,7 @@ async function start() {
   const seed = replay?.seed ?? (challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now()));
   const url = "./apps/"+id+"-web.wasm";
   // Keep the bytes for an isolated candidate when reopening a save.
-  let bytes;
+  let bytes, hostedDigest;
   if (edition) {
     const encoded = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
     // Decode only the selected guest. Hashing and save/replay pins use the
@@ -3604,9 +3604,20 @@ async function start() {
       bytes = encoded;
     }
   } else {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error("Could not load the app.");
-    bytes = await response.arrayBuffer();
+    // A mutable path can still serve the prior build during rollout.
+    // Retry once, keeping the original catalog decision fixed.
+    const pinned = Object.hasOwn(meta, "wasmSha256");
+    if (pinned && (typeof meta.wasmSha256 !== "string" || !/^[a-f0-9]{64}$/.test(meta.wasmSha256)))
+      throw new Error("The app catalog has an invalid build identifier.");
+    for (const cache of ["no-cache", "reload"]) {
+      const response = await fetch(url, { cache });
+      if (!response.ok) throw new Error("Could not load the app.");
+      bytes = await response.arrayBuffer();
+      hostedDigest = await computeWasmSha256(bytes);
+      if (!pinned || hostedDigest === meta.wasmSha256) break;
+      if (!hostedDigest) throw new Error("This browser cannot verify the app build.");
+      if (cache === "reload") throw new Error("The app does not match the catalog. Try again after the update.");
+    }
   }
   if (!edition && !document.querySelector('link[href="./replay.css"]')) {
     const link = document.createElement("link");
@@ -3617,7 +3628,7 @@ async function start() {
   const instantiate = (customSeed = seed) => WebWasmApp.instantiate(bytes, customSeed);
   currentWasmBytes = bytes;
   currentSeed = BigInt.asUintN(64, seed);
-  currentBuildSha256 = (await computeWasmSha256(bytes)) ?? "unpinned";
+  currentBuildSha256 = (edition ? await computeWasmSha256(bytes) : hostedDigest) ?? "unpinned";
   app = instrumentApp(await instantiate(seed));
   await chooseStorage();
   if (id==="pacifism") {
