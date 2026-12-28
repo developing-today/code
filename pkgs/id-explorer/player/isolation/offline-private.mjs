@@ -78,15 +78,15 @@ async function runtime({ signal:parent,decodeBrotli,createWorker,roots },reader)
     }
     async function status(id,abort=signal) {
       check();
-      if (withdrawn || !keys.includes(id)) return "revoked";
+      if (!keys.includes(id)) return "revoked";
       let response;
       try { response = await post(device,{ op:"status",session,approval },abort); }
       catch {
         check();
         abort.throwIfAborted();
-        return "unavailable";
+        return withdrawn ? "revoked":"unavailable";
       }
-      if (response.status===410) await withdraw();
+      if (!withdrawn && response.status===410) await withdraw();
       if (withdrawn) return "revoked";
       if (response.status===204) return "current";
       if (response.status===503) return "unavailable";

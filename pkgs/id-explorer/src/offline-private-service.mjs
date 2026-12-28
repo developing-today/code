@@ -17,7 +17,13 @@ const hash = value=>digest(encode(value));
 const headers = { "cache-control":"private, no-store","x-content-type-options":"nosniff",
   "cross-origin-resource-policy":"same-origin" };
 const refuse = status=>new Response(null,{ status,headers });
-const requireAccess = allowed=>{ if (!allowed) throw Error("offline-denied"); };
+const requireAccess = allowed=>{
+  if (!allowed) throw Object.assign(Error("offline-denied"),{ code:"offline-denied" });
+};
+function available(value) {
+  if (value==="unavailable" || value?.status==="unavailable") throw Error("Temporarily unavailable");
+  return value;
+}
 const fields = (body,keys)=>body && typeof body==="object" && !Array.isArray(body) &&
   Object.keys(body).length===keys.length && keys.every(key=>Object.hasOwn(body,key));
 
@@ -58,7 +64,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
     const names = releaseNames(delegates,{ home,ceiling:()=>"public",
       eligible:(ns,name)=>policy.eligible(reader,ns,name) });
     const revision = catalog.publicationRevision(app);
-    const access = ()=>policy.access(reader,plan.id);
+    const access = ()=>available(policy.access(reader,plan.id));
     const { binding,target } = plan.query.pin;
     const projection = { ...plan.query,binding,target };
     let release,revisionPin,permit;
@@ -75,13 +81,13 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       // A missing policy or a changed catalog revision is not a network miss.
       if (!permit?.policy || !Number.isSafeInteger(permit?.expires) || permit.expires<=Date.now() ||
           !names.current(projection)) return refuse(410);
-      const manifest = await archive.read(reader,target,signal);
+      const manifest = available(await archive.read(reader,target,signal));
       requireAccess(manifest?.bytes instanceof Uint8Array && manifest.bytes.length<=65536);
       const content = JSON.parse(new TextDecoder().decode(manifest.bytes));
       const { artifact } = content;
       requireAccess(content.app===app && content.buildSha256===sha && content.boot===plan.boot &&
         content.variantHash===plan.variant.variantHash && graphId(artifact));
-      const packet = await archive.admission(reader,artifact,signal);
+      const packet = available(await archive.admission(reader,artifact,signal));
       if (!packet) return refuse(410);
       const { record,signature } = packet;
       requireAccess(typeof record==="string" && record.length<=65536);
@@ -93,7 +99,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         !release.libraries.length);
       const canonical = releaseManifest({ ...content,record });
       requireAccess(canonical.id===target && digest(manifest.bytes)===canonical.file.hash);
-      const status = ()=>archive.status(reader,app,sha,signal,record);
+      const status = async()=>available(await archive.status(reader,app,sha,signal,record));
       await admit({ record,signature },{ authority,status },signal);
       if (!current()) return refuse(410);
       let response;
@@ -101,7 +107,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       // A status check only needs plans and current clearance.
       const plans = {};
       for (const key of ids) {
-        const source = await pack(reader,key,signal,false);
+        const source = available(await pack(reader,key,signal,false));
         const row = source?.plan;
         if (source?.scope!==undefined || !row?.rows?.length || row.rows.length>1000 ||
             hash(["id.boot/v1",row])!==key || row.target!=="web") return refuse(410);
@@ -122,7 +128,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         requireAccess(payload.length<=2<<20);
         response = new Response(payload,{ headers:{ ...headers,"content-type":"application/json" } });
       } else if (op==="pack") {
-        const source = await pack(reader,body.id,signal,true);
+        const source = available(await pack(reader,body.id,signal,true));
         requireAccess(source.scope===undefined);
         if (body.members.some(id=>!source.plan.rows.some(row=>row.object===id)) ||
             new Set(body.members).size!==body.members.length) return refuse(400);
@@ -133,14 +139,14 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         response = new Response(sent.body,{ status:sent.status,headers:out });
       } else response = new Response(null,{ status:204,headers });
       // The archive, catalog and account can change during transfer.
-      if (!current() || (await archive.admission(reader,artifact,signal))?.record!==record ||
+      if (!current() || available(await archive.admission(reader,artifact,signal))?.record!==record ||
           await status()!=="active") return refuse(410);
       const last = await accounts.sessionInfo(request);
       if (!last || identity(last)!==identityPin) return refuse(401);
       if (!current()) return refuse(410);
       return response;
     } catch (error) {
-      return refuse(["revoked","forbidden"].includes(error?.code) ? 410 : 503);
+      return refuse(["offline-denied","revoked","forbidden","admission","privileges","capability","library","review"].includes(error?.code) ? 410 : 503);
     }
   };
 }
