@@ -207,11 +207,7 @@ const BODY_FIELDS = new Set([
 
 type MapEntries = [CborValue, CborValue][];
 
-function indexAllowedMap(
-  entries: MapEntries,
-  what: string,
-  allowed: ReadonlySet<string>,
-): Map<string, CborValue> {
+function indexAllowedMap(entries: MapEntries, what: string, allowed: ReadonlySet<string>): Map<string, CborValue> {
   const indexed = new Map<string, CborValue>();
   for (const [key, value] of entries) {
     if (key.kind !== "text") {
@@ -293,9 +289,7 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) =>
-  i.toString(16).padStart(2, "0"),
-);
+const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
 
 function toHex(data: Uint8Array): string {
   let out = "";

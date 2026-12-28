@@ -173,7 +173,13 @@ fn offline_replay_wrong_direction_precedes_unknown_peer_and_policy_window() {
             Decision::Deny(DenyReason::WrongDirection)
         );
         assert_eq!(
-            decide(Some(&expired), op, wrong_dir, &GateEvidence::all_pass(), 999),
+            decide(
+                Some(&expired),
+                op,
+                wrong_dir,
+                &GateEvidence::all_pass(),
+                999
+            ),
             Decision::Deny(DenyReason::WrongDirection)
         );
     }
@@ -262,7 +268,10 @@ fn offline_replay_completeness_and_cross_tenant_are_never_granted_by_any_class()
         } else {
             DenyReason::NotGrantedByClass
         };
-        for op in [Operation::CompletenessAuthority, Operation::CrossTenantAccess] {
+        for op in [
+            Operation::CompletenessAuthority,
+            Operation::CrossTenantAccess,
+        ] {
             assert_eq!(
                 decide(
                     Some(&policy),

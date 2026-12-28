@@ -108,7 +108,10 @@ fn constants_signing_and_digest_domain_separation_contract() -> Result<(), Strin
         .signing_preimage()
         .map_err(|err| format!("signing_preimage failed: {err}"))?;
     assert!(preimage.starts_with(QUOTA_CAP_SIGNING_DOMAIN));
-    assert_eq!(&preimage[QUOTA_CAP_SIGNING_DOMAIN.len()..], payload_cbor.as_slice());
+    assert_eq!(
+        &preimage[QUOTA_CAP_SIGNING_DOMAIN.len()..],
+        payload_cbor.as_slice()
+    );
 
     let encoded = root
         .encode_canonical_cbor()
@@ -140,7 +143,14 @@ fn issue_root_sign_time_validation_and_error_codes() -> Result<(), String> {
 
     // Invalid token_id: empty, whitespace, over-length, and ASCII control byte.
     let long_id = "x".repeat(MAX_QUOTA_TOKEN_ID_BYTES + 1);
-    for bad_id in ["", "   ", long_id.as_str(), "tok\x00nul", "tok\x1fctl", "tok\x7fdel"] {
+    for bad_id in [
+        "",
+        "   ",
+        long_id.as_str(),
+        "tok\x00nul",
+        "tok\x1fctl",
+        "tok\x7fdel",
+    ] {
         let res = QuotaCapToken::issue_root(
             bad_id,
             "tenant-a",
@@ -152,10 +162,18 @@ fn issue_root_sign_time_validation_and_error_codes() -> Result<(), String> {
             holder_pk,
         );
         match res {
-            Err(err @ QuotaCapError::InvalidField { field: "token_id", .. }) => {
+            Err(
+                err @ QuotaCapError::InvalidField {
+                    field: "token_id", ..
+                },
+            ) => {
                 assert_eq!(err.code(), "invalid_field");
             }
-            other => return Err(format!("expected InvalidField(token_id) for {bad_id:?}, got {other:?}")),
+            other => {
+                return Err(format!(
+                    "expected InvalidField(token_id) for {bad_id:?}, got {other:?}"
+                ));
+            }
         }
     }
 
@@ -176,7 +194,11 @@ fn issue_root_sign_time_validation_and_error_codes() -> Result<(), String> {
             Err(err @ QuotaCapError::InvalidField { field: "scope", .. }) => {
                 assert_eq!(err.code(), "invalid_field");
             }
-            other => return Err(format!("expected InvalidField(scope) for {bad_scope:?}, got {other:?}")),
+            other => {
+                return Err(format!(
+                    "expected InvalidField(scope) for {bad_scope:?}, got {other:?}"
+                ));
+            }
         }
     }
 
@@ -302,8 +324,8 @@ fn canonical_cbor_closed_schema_and_strict_decode_rejection() -> Result<(), Stri
     assert_eq!(decoded_root, root);
 
     // Depth-0 root omits `parent_digest` -> 12 top-level keys; `limits` has 6 keys.
-    let root_val = decode_canonical(&root_bytes)
-        .map_err(|err| format!("decode_canonical failed: {err}"))?;
+    let root_val =
+        decode_canonical(&root_bytes).map_err(|err| format!("decode_canonical failed: {err}"))?;
     let Value::Map(root_entries) = root_val else {
         return Err("expected root CBOR map".to_owned());
     };
@@ -336,8 +358,8 @@ fn canonical_cbor_closed_schema_and_strict_decode_rejection() -> Result<(), Stri
     assert_eq!(child_entries.len(), 13);
 
     // 1. Non-map root rejected.
-    let non_map = encode_canonical(&Value::UInt(7))
-        .map_err(|err| format!("encode non-map failed: {err}"))?;
+    let non_map =
+        encode_canonical(&Value::UInt(7)).map_err(|err| format!("encode non-map failed: {err}"))?;
     match QuotaCapToken::decode_canonical_cbor(&non_map) {
         Err(err @ QuotaCapError::InvalidField { field: "root", .. }) => {
             assert_eq!(err.code(), "invalid_field");
@@ -351,10 +373,16 @@ fn canonical_cbor_closed_schema_and_strict_decode_rejection() -> Result<(), Stri
     let extra_bytes = encode_canonical(&Value::Map(with_extra))
         .map_err(|err| format!("encode extra failed: {err}"))?;
     match QuotaCapToken::decode_canonical_cbor(&extra_bytes) {
-        Err(ref err @ QuotaCapError::UnknownField { ref field }) if *field == "unexpected_field" => {
+        Err(ref err @ QuotaCapError::UnknownField { ref field })
+            if *field == "unexpected_field" =>
+        {
             assert_eq!(err.code(), "unknown_field");
         }
-        other => return Err(format!("expected UnknownField(unexpected_field), got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected UnknownField(unexpected_field), got {other:?}"
+            ));
+        }
     }
 
     // 3. Explicit CBOR null for `parent_digest` rejected.
@@ -363,10 +391,19 @@ fn canonical_cbor_closed_schema_and_strict_decode_rejection() -> Result<(), Stri
     let null_bytes = encode_canonical(&Value::Map(with_null_parent))
         .map_err(|err| format!("encode null parent failed: {err}"))?;
     match QuotaCapToken::decode_canonical_cbor(&null_bytes) {
-        Err(err @ QuotaCapError::InvalidField { field: "parent_digest", .. }) => {
+        Err(
+            err @ QuotaCapError::InvalidField {
+                field: "parent_digest",
+                ..
+            },
+        ) => {
             assert_eq!(err.code(), "invalid_field");
         }
-        other => return Err(format!("expected InvalidField(parent_digest), got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected InvalidField(parent_digest), got {other:?}"
+            ));
+        }
     }
 
     // 4. Missing required field (`signature`) rejected.
@@ -394,7 +431,11 @@ fn canonical_cbor_closed_schema_and_strict_decode_rejection() -> Result<(), Stri
     let short_sig_bytes = encode_canonical(&Value::Map(short_sig_entries))
         .map_err(|err| format!("encode short sig failed: {err}"))?;
     match QuotaCapToken::decode_canonical_cbor(&short_sig_bytes) {
-        Err(err @ QuotaCapError::InvalidField { field: "signature", .. }) => {
+        Err(
+            err @ QuotaCapError::InvalidField {
+                field: "signature", ..
+            },
+        ) => {
             assert_eq!(err.code(), "invalid_field");
         }
         other => return Err(format!("expected InvalidField(signature), got {other:?}")),
@@ -405,7 +446,11 @@ fn canonical_cbor_closed_schema_and_strict_decode_rejection() -> Result<(), Stri
     trailing.push(0x00);
     match QuotaCapToken::decode_canonical_cbor(&trailing) {
         Err(err @ QuotaCapError::Cbor(_)) => assert_eq!(err.code(), "cbor_error"),
-        other => return Err(format!("expected Cbor error on trailing byte, got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected Cbor error on trailing byte, got {other:?}"
+            ));
+        }
     }
 
     Ok(())
@@ -449,7 +494,11 @@ fn verify_self_intrinsic_invariants_and_signature_tamper() -> Result<(), String>
     let mut zero_lease_id = root.clone();
     zero_lease_id.lease_id = LeaseId::new([0u8; 16]);
     match zero_lease_id.verify_self() {
-        Err(err @ QuotaCapError::InvalidField { field: "lease_id", .. }) => {
+        Err(
+            err @ QuotaCapError::InvalidField {
+                field: "lease_id", ..
+            },
+        ) => {
             assert_eq!(err.code(), "invalid_field");
         }
         other => return Err(format!("expected InvalidField(lease_id), got {other:?}")),
@@ -458,7 +507,12 @@ fn verify_self_intrinsic_invariants_and_signature_tamper() -> Result<(), String>
     let mut zero_epoch = root.clone();
     zero_epoch.lease_epoch = 0;
     match zero_epoch.verify_self() {
-        Err(err @ QuotaCapError::InvalidField { field: "lease_epoch", .. }) => {
+        Err(
+            err @ QuotaCapError::InvalidField {
+                field: "lease_epoch",
+                ..
+            },
+        ) => {
             assert_eq!(err.code(), "invalid_field");
         }
         other => return Err(format!("expected InvalidField(lease_epoch), got {other:?}")),
@@ -539,7 +593,13 @@ fn attenuate_monotonicity_subscope_and_max_depth_boundary() -> Result<(), String
         .map(|i| key_from_seed(60 + i))
         .collect();
 
-    let lease = mint_lease(&grantor, holders[0].verifying_key().to_bytes(), 50_000, 1, 505)?;
+    let lease = mint_lease(
+        &grantor,
+        holders[0].verifying_key().to_bytes(),
+        50_000,
+        1,
+        505,
+    )?;
     let window = lease
         .anchor_local(2_000)
         .map_err(|err| format!("anchor_local failed: {err}"))?;
@@ -751,13 +811,31 @@ fn verify_chain_full_error_matrix_and_account_quotas_bridge() -> Result<(), Stri
         .map_err(|err| format!("attenuate failed: {err}"))?;
 
     // 1. Empty chain.
-    match verify_chain(&[], &root_issuer_pk, &lease_a, &grantor_pk, &window_a, &fence, |_| false, 1_500) {
+    match verify_chain(
+        &[],
+        &root_issuer_pk,
+        &lease_a,
+        &grantor_pk,
+        &window_a,
+        &fence,
+        |_| false,
+        1_500,
+    ) {
         Err(err @ QuotaCapError::EmptyChain) => assert_eq!(err.code(), "empty_chain"),
         other => return Err(format!("expected EmptyChain, got {other:?}")),
     }
 
     // 2. Untrusted root issuer.
-    match verify_chain(&[root.clone()], &other_root_pk, &lease_a, &grantor_pk, &window_a, &fence, |_| false, 1_500) {
+    match verify_chain(
+        &[root.clone()],
+        &other_root_pk,
+        &lease_a,
+        &grantor_pk,
+        &window_a,
+        &fence,
+        |_| false,
+        1_500,
+    ) {
         Err(err @ QuotaCapError::UntrustedRootIssuer) => {
             assert_eq!(err.code(), "untrusted_root_issuer");
         }
@@ -765,7 +843,16 @@ fn verify_chain_full_error_matrix_and_account_quotas_bridge() -> Result<(), Stri
     }
 
     // 3. Revoked lease.
-    match verify_chain(&[root.clone()], &root_issuer_pk, &lease_a, &grantor_pk, &window_a, &fence, |_| true, 1_500) {
+    match verify_chain(
+        &[root.clone()],
+        &root_issuer_pk,
+        &lease_a,
+        &grantor_pk,
+        &window_a,
+        &fence,
+        |_| true,
+        1_500,
+    ) {
         Err(err @ QuotaCapError::LeaseRevoked { .. }) => assert_eq!(err.code(), "lease_revoked"),
         other => return Err(format!("expected LeaseRevoked, got {other:?}")),
     }
@@ -781,15 +868,34 @@ fn verify_chain_full_error_matrix_and_account_quotas_bridge() -> Result<(), Stri
         |_| false,
         1_500,
     ) {
-        Err(err @ QuotaCapError::StaleLeaseEpoch { presented: 1, active: 2 }) => {
+        Err(
+            err @ QuotaCapError::StaleLeaseEpoch {
+                presented: 1,
+                active: 2,
+            },
+        ) => {
             assert_eq!(err.code(), "stale_lease_epoch");
         }
         other => return Err(format!("expected StaleLeaseEpoch, got {other:?}")),
     }
 
     // 5. Clock before window anchor.
-    match verify_chain(&[root.clone()], &root_issuer_pk, &lease_a, &grantor_pk, &window_a, &fence, |_| false, 999) {
-        Err(err @ QuotaCapError::ClockBeforeWindowAnchor { anchor_mono_ms: 1_000, now_mono_ms: 999 }) => {
+    match verify_chain(
+        &[root.clone()],
+        &root_issuer_pk,
+        &lease_a,
+        &grantor_pk,
+        &window_a,
+        &fence,
+        |_| false,
+        999,
+    ) {
+        Err(
+            err @ QuotaCapError::ClockBeforeWindowAnchor {
+                anchor_mono_ms: 1_000,
+                now_mono_ms: 999,
+            },
+        ) => {
             assert_eq!(err.code(), "clock_before_window_anchor");
         }
         other => return Err(format!("expected ClockBeforeWindowAnchor, got {other:?}")),
@@ -820,23 +926,56 @@ fn verify_chain_full_error_matrix_and_account_quotas_bridge() -> Result<(), Stri
         |_| false,
         6_000,
     ) {
-        Err(err @ QuotaCapError::LeaseExpired { now_mono_ms: 6_000, deadline_mono_ms: 6_000 }) => {
+        Err(
+            err @ QuotaCapError::LeaseExpired {
+                now_mono_ms: 6_000,
+                deadline_mono_ms: 6_000,
+            },
+        ) => {
             assert_eq!(err.code(), "lease_expired");
         }
         other => return Err(format!("expected LeaseExpired at 6_000, got {other:?}")),
     }
 
     // 7. Chain depth mismatch (swapped order).
-    match verify_chain(&[child, root.clone()], &root_issuer_pk, &lease_a, &grantor_pk, &window_a, &fence, |_| false, 1_500) {
-        Err(err @ QuotaCapError::ChainDepthMismatch { expected: 0, actual: 1 }) => {
+    match verify_chain(
+        &[child, root.clone()],
+        &root_issuer_pk,
+        &lease_a,
+        &grantor_pk,
+        &window_a,
+        &fence,
+        |_| false,
+        1_500,
+    ) {
+        Err(
+            err @ QuotaCapError::ChainDepthMismatch {
+                expected: 0,
+                actual: 1,
+            },
+        ) => {
             assert_eq!(err.code(), "chain_depth_mismatch");
         }
         other => return Err(format!("expected ChainDepthMismatch, got {other:?}")),
     }
 
     // 8. Lease binding mismatch (root bound to lease_a verified against lease_b).
-    match verify_chain(&[root], &root_issuer_pk, &lease_b, &grantor_pk, &window_b, &fence, |_| false, 1_500) {
-        Err(err @ QuotaCapError::LeaseMismatch { field: "lease_id", depth: 0 }) => {
+    match verify_chain(
+        &[root],
+        &root_issuer_pk,
+        &lease_b,
+        &grantor_pk,
+        &window_b,
+        &fence,
+        |_| false,
+        1_500,
+    ) {
+        Err(
+            err @ QuotaCapError::LeaseMismatch {
+                field: "lease_id",
+                depth: 0,
+            },
+        ) => {
             assert_eq!(err.code(), "lease_mismatch");
         }
         other => return Err(format!("expected LeaseMismatch(lease_id), got {other:?}")),

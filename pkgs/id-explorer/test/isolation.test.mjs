@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
-import { digest } from "../graph/pack.mjs";
+import { descriptor, digest } from "../graph/pack.mjs";
+import { loadBootPack, publishBootPack, serveBootPack } from "../graph/boot.mjs";
 import { storeChunkedObject } from "../graph/chunks.mjs";
 import { createPullSource, pullResponse, webPull } from "../graph/read-pull.mjs";
 import { MAX_ANSWER } from "../player/graph-read.mjs";
@@ -448,4 +449,136 @@ test("oracle: authored offline demos cannot inject restores, network effects or 
   assert.throws(() => captureDemo(input, host(), { seed: "1", actions: [] }), /demo-input/);
   await assert.rejects(verifyDemo(input, host(), "bad", new Uint8Array(262145)), /demo-size/);
   await assert.rejects(captureDemo(input, host({}, { budget: { fuel: 1 } }), { seed: "1", actions }), /fuel/);
+});
+
+function bootContext(resources, extra = {}) {
+  const signer = { role: "publisher", actor: "release", issued: Date.now(), key: key.privateKey };
+  const trust = { ...signer, key: key.publicKey };
+  return { signer, trust, authorize: () => "public",
+    resolve: ref => resources.find(row => row.object === ref || row.file.hash === ref)?.file,
+    read: hash => resources.find(row => row.file.hash === hash)?.bytes, ...extra };
+}
+
+function bootFile(label, bytes) {
+  const file = { kind: "file", format: "bytes", label, hash: digest(bytes), size: bytes.length, sources: [] };
+  return { file, object: descriptor(file), bytes };
+}
+
+async function publishScalar(extra = {}) {
+  const blob = encode("observed"), first = bootFile("first", blob), ref = first.file.hash;
+  const second = bootFile("second", encode("listed"));
+  const wants = JSON.stringify({ requests: [{ id: "r1", cap: "graph.get", args: { ref } }] });
+  const release = await fixture(buildSyntheticRocWasmBytes({}, { wants }),
+    { priv: { ...priv, askedFor: [{ op: "graph.get", ref }] } });
+  const policy = host({ blob }, { grants: new Set([ref]) });
+  const options = bootContext([first, second], { release, host: policy, authorRefs: [ref, first.object, second.object],
+    ...extra });
+  const pack = await publishBootPack(options);
+  const server = { ...options, ...pack, variant: pack.plan.variant };
+  const client = { ...server, store: new Map(), request: missing => serveBootPack(missing, server) };
+  return { first, second, ref, release, policy, server, client };
+}
+
+test("boot publication watches the admitted Worker and keeps late reads live", async () => {
+  const { first, second, ref, release, server, client } = await publishScalar();
+  assert.equal(server.evidence.trace.find(row => row.ref === ref).observed, true);
+  assert.equal(server.evidence.trace.find(row => row.ref === ref).listed, true);
+  assert.equal(server.evidence.trace.find(row => row.ref === second.object).observed, false);
+  assert.equal(server.evidence.completeClosure, false);
+  assert.equal(server.bundle.manifest.items.length, 2);
+  assert.ok(server.bundle.manifest.items.every(row => row.codec === "brotli"));
+  const cold = await loadBootPack(client);
+  assert.equal(cold.transfer.requests, 1);
+  assert.equal(cold.transfer.bootPackBytes, server.bundle.bytes.length);
+  assert.deepEqual(client.store.get(ref), first.bytes);
+  const warm = await loadBootPack({ ...client, request: assert.fail });
+  assert.equal(warm.transfer.requests, 0);
+  assert.equal(warm.transfer.cacheHits, 2);
+  const local = await loadBootPack({ ...client, store: new Map(), local: server.read, request: assert.fail });
+  assert.deepEqual(local.transfer, warm.transfer);
+  client.store.get(ref).fill(0);
+  const partial = await loadBootPack({ ...client, request(ids) {
+    assert.deepEqual(ids, [first.object]);
+    return client.request(ids);
+  } });
+  assert.equal(partial.transfer.cacheHits, 1);
+  assert.equal(partial.transfer.requests, 1);
+  assert.ok(partial.transfer.bootPackBytes < cold.transfer.bootPackBytes);
+
+  const input = { ...release, actions: [{ op: "effects" }, { op: "view" }] };
+  const graph = { policy: "fixture", resolve: () => ({ visibility: "public" }), local: id => client.store.get(id) };
+  const run = (publicGraph, worker = {}, request = input) =>
+    runIsolated(request, host(worker, { publicGraph, grants: new Set([ref]) }));
+  const packed = await run(graph);
+  assert.equal(packed.ok, true, packed.reason);
+  assert.equal(packed.metering.bandwidthBytes, 0);
+  assert.equal(packed.metering.effects, 1);
+  assert.deepEqual(packed.events[0].bytes, first.bytes);
+  const late = await run({ ...graph, local: () => undefined }, { blob: first.bytes });
+  assert.equal(late.metering.bandwidthBytes, first.bytes.length);
+  assert.deepEqual(late.results, packed.results);
+  assert.equal((await run({ ...graph, local: () => second.bytes })).reason, "bad_content");
+  assert.equal((await run({ ...graph, resolve: () => null })).reason, "capability");
+  const replay = await run({ ...graph, local: assert.fail }, {}, { ...input, replay: packed.events });
+  assert.deepEqual(replay.results, packed.results);
+});
+
+test("boot extraction enforces exact missing set, source, signature, live classification and total budget", async () => {
+  const { server, client, first, second, ref } = await publishScalar();
+  const rejected = async (overrides, code) => {
+    await assert.rejects(loadBootPack({ ...client, ...overrides }), { code });
+    assert.equal(client.store.size, 0);
+  };
+  await rejected({ variant: { ...client.variant, appId: "moved" } }, "release");
+  await rejected({ plan: { ...client.plan, rows: [] } }, "release");
+  await rejected({ authorize: () => "scoped", request: assert.fail }, "forbidden");
+  await rejected({ budget: { outputBytes: first.bytes.length }, request: assert.fail }, "budget");
+  await rejected({ request: () => serveBootPack([first.object], server) }, "response");
+  await rejected({ request: async ids => {
+    const reply = await client.request(ids);
+    const bytes = new Uint8Array(await reply.arrayBuffer());
+    bytes[bytes.length - 1] ^= 1;
+    return new Response(bytes, { headers: reply.headers });
+  } }, "content");
+  await rejected({ request: async ids => {
+    const reply = await client.request(ids);
+    const receipt = JSON.parse(reply.headers.get("x-id-bundle-receipt"));
+    receipt.record.issued++;
+    reply.headers.set("x-id-bundle-receipt", JSON.stringify(receipt));
+    return reply;
+  } }, "signature");
+  let allowed = true;
+  await rejected({ authorize: () => allowed ? "public" : false,
+    request(ids) { allowed = false; return client.request(ids); } }, "forbidden");
+  await assert.rejects(serveBootPack([ref], server), { code: "membership" });
+  client.store.set(ref, first.bytes);
+  await assert.rejects(loadBootPack({ ...client, request: () => serveBootPack([first.object], server) }),
+    { code: "membership" });
+  assert.equal(client.store.has(second.object), false);
+  await loadBootPack(client);
+  await assert.rejects(loadBootPack({ ...client, authorize: () => false }), { code: "forbidden" });
+  await assert.rejects(publishScalar({ authorize: () => false, read: assert.fail }), { code: "forbidden" });
+  await assert.rejects(publishScalar({ resolve: () => second.file }), { code: "descriptor" });
+  await assert.rejects(publishScalar({ host: host({}, { grants: new Set() }) }), { code: "capability" });
+  const privatePack = await publishScalar({ scope: "account", authorize: () => "scoped" });
+  await assert.rejects(loadBootPack({ ...privatePack.client, scope: "other" }), { code: "forbidden" });
+  await loadBootPack(privatePack.client);
+});
+
+test("boot range observation pins the complete chunked object, never a slice or chunk hash", async () => {
+  const { content, ref, file, input, policy } = await rangeFixture();
+  const release = await input([{ ref, start: 2, end: 22 }]);
+  const options = bootContext([{ object: ref, file, bytes: content }]);
+  const pack = await publishBootPack({ ...options, release, host: policy() });
+  assert.deepEqual(pack.evidence.trace.map(item => [item.object, item.content]), [[ref, file.hash]]);
+  const server = { ...options, ...pack, variant: pack.plan.variant };
+  const store = new Map();
+  await loadBootPack({ ...server, store, request: ids => serveBootPack(ids, server) });
+  assert.deepEqual(store.get(file.hash), content);
+  assert.ok(store.size > 3);
+  assert.equal((await loadBootPack({ ...server, store, request: assert.fail })).transfer.requests, 0);
+  const empty = await publishBootPack({ ...options, host: host(), release: await fixture() });
+  assert.equal(empty.bundle, null);
+  assert.equal((await loadBootPack({ ...options, ...empty, variant: empty.plan.variant, store,
+    request: assert.fail })).transfer.requests, 0);
 });

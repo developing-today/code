@@ -176,7 +176,10 @@ fn offline_replay_checkpoint_policy_and_observability_boundaries() {
     assert_eq!(policy.event_limit, DEFAULT_CHECKPOINT_EVENT_LIMIT);
     assert_eq!(policy.interval_ms, DEFAULT_CHECKPOINT_INTERVAL_MS);
 
-    assert!(!policy.is_due(DEFAULT_CHECKPOINT_EVENT_LIMIT - 1, DEFAULT_CHECKPOINT_INTERVAL_MS - 1));
+    assert!(!policy.is_due(
+        DEFAULT_CHECKPOINT_EVENT_LIMIT - 1,
+        DEFAULT_CHECKPOINT_INTERVAL_MS - 1
+    ));
     assert!(policy.is_due(DEFAULT_CHECKPOINT_EVENT_LIMIT, 0));
     assert!(policy.is_due(0, DEFAULT_CHECKPOINT_INTERVAL_MS));
 

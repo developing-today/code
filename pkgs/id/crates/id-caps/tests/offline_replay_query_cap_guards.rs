@@ -12,9 +12,9 @@ use id_core::graph::query::{
     Profile, Query, Snapshot, StoredAssertion, TermPattern, TriplePattern, Variable,
 };
 use id_core::graph::term::{Term, Triple};
-use id_core::signed_envelope::LogicalGraphId;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
+use id_core::signed_envelope::LogicalGraphId;
 
 fn graph(n: u8) -> LogicalGraphId {
     LogicalGraphId::new([n; 32])
@@ -78,7 +78,8 @@ fn attenuation_refuses_later_expiry_and_expiry_boundary_is_closed() {
 
     assert!(serve(&narrowed, &q, &snap, &Profile::INITIAL, 899).is_ok());
     assert_eq!(
-        serve(&narrowed, &q, &snap, &Profile::INITIAL, 900).expect_err("cap must expire at exact expires_at"),
+        serve(&narrowed, &q, &snap, &Profile::INITIAL, 900)
+            .expect_err("cap must expire at exact expires_at"),
         ServeError::Expired
     );
 }
@@ -100,16 +101,28 @@ fn serve_enforces_query_digest_and_per_graph_frontier_pin() {
     let snap_unrelated_change =
         Snapshot::new(vec![assertion(7, 1), assertion(8, 2), assertion(8, 3)]);
     assert!(
-        serve(&cap, &q_primary, &snap_unrelated_change, &Profile::INITIAL, 1_500).is_ok(),
+        serve(
+            &cap,
+            &q_primary,
+            &snap_unrelated_change,
+            &Profile::INITIAL,
+            1_500
+        )
+        .is_ok(),
         "unrelated logical graph mutation must not invalidate per-graph frontier pin"
     );
 
     // Mutating the pinned logical graph (graph 7) must fail closed with FrontierMismatch.
-    let snap_pinned_change =
-        Snapshot::new(vec![assertion(7, 1), assertion(7, 9), assertion(8, 2)]);
+    let snap_pinned_change = Snapshot::new(vec![assertion(7, 1), assertion(7, 9), assertion(8, 2)]);
     assert_eq!(
-        serve(&cap, &q_primary, &snap_pinned_change, &Profile::INITIAL, 1_500)
-            .expect_err("mutating the pinned logical graph must fail closed"),
+        serve(
+            &cap,
+            &q_primary,
+            &snap_pinned_change,
+            &Profile::INITIAL,
+            1_500
+        )
+        .expect_err("mutating the pinned logical graph must fail closed"),
         ServeError::FrontierMismatch
     );
 }

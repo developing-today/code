@@ -41,6 +41,7 @@ bash apps/defender-scroll/web/build.sh
 node apps/defender-scroll/test-web.mjs
 bash apps/defender-scroll/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:

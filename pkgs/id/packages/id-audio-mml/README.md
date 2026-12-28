@@ -135,7 +135,9 @@ The timing and rounding convention is the same as `TempoMap.at`.
 the half-open tick range, keeping absolute tick positions. It retains
 explicit equal-tempo boundaries, rejects malformed maps even for an
 empty range, and does not play or rewrite the score.
+
 ### Helper queries and constants
+
 - `Track`: `duration_ticks(length)` returns exact tick duration for a supported
   length; `empty` is the zero-event, zero-tick timeline; `is_empty`,
   `event_count`, `active_ticks`, and `silence_ticks` inspect a lowered
@@ -159,7 +161,9 @@ empty range, and does not play or rewrite the score.
   `0..=128` (returning `0` on invalid input); `transpose_headroom(phrase)`
   returns `Try({ up : U64, down : U64 }, Failure)` before hitting MIDI `0..=127`
   (`{ up: 127, down: 127 }` for a valid silent phrase).
+
 ## Additional exported helpers, constants, and nominal types
+
 - **`Source`**: constants `max_bytes`, `max_tokens`, `min_bpm`, `max_bpm`;
   helpers `remaining_bytes(text)`, `is_valid_bpm(bpm)`, `is_valid_source(text)`,
   and `tempo_count(score)`. Exported nominal types: `Failure`

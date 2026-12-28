@@ -92,3 +92,14 @@ bash pkgs/id/apps/girder-climb/web/build.sh
 bash pkgs/id/apps/girder-climb/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_ux_conformance.py --check
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI & capability specs**: [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability protocol).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc).
+  - `web/main.roc` — binds `Game.program` to [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`wasm_bundle = "web/girder-climb-web.wasm"`).
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc).
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `purity = "impure"`, `permissions = ["time.tick"]`.
+  - `wants` (`game/Game.roc:1894-1903`) returns `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` (`260` ms down to `120` ms floor) while `m.phase == "playing"` and unpaused without help open, and `"{}"` otherwise — matching `app.toml` with zero runtime ABI drift.

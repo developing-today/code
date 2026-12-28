@@ -10,8 +10,8 @@
 use std::collections::BTreeMap;
 
 use id_caps::admission_lock::{
-    LockError, LockExpr, LockRef, MAX_INDIRECT_HOPS, MAX_LOCK_DEPTH, MAX_LOCK_NODES, NoLocks,
-    Verb, decode_key_hex, scope_by_name, validate_lock, validate_references,
+    LockError, LockExpr, LockRef, MAX_INDIRECT_HOPS, MAX_LOCK_DEPTH, MAX_LOCK_NODES, NoLocks, Verb,
+    decode_key_hex, scope_by_name, validate_lock, validate_references,
 };
 use id_caps::http_request::{
     HostHeaderBinding, HttpMethod, MAX_HTTP_REQUEST_BODY_BYTES, SAFE_REQUEST_HEADERS,

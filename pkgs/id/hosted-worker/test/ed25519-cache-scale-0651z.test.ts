@@ -78,15 +78,11 @@ describe("ed25519 verification cache and concurrency edge cases", () => {
     assert.equal(MAX_VERIFY_KEY_CACHE_ENTRIES, 1024);
 
     const count = 32;
-    const keys = await Promise.all(
-      Array.from({ length: count }, (_, idx) => importIdKey(makeSeed(10 + idx))),
-    );
+    const keys = await Promise.all(Array.from({ length: count }, (_, idx) => importIdKey(makeSeed(10 + idx))));
     const payloads = keys.map((_, idx) => new TextEncoder().encode(`concurrent-msg-${idx}`));
     const sigs = await Promise.all(keys.map((k, idx) => k.sign(payloads[idx])));
 
-    const results = await Promise.all(
-      keys.map((k, idx) => verifyEd25519(k.publicRaw, sigs[idx], payloads[idx])),
-    );
+    const results = await Promise.all(keys.map((k, idx) => verifyEd25519(k.publicRaw, sigs[idx], payloads[idx])));
     assert.equal(results.every(Boolean), true);
     assert.equal(verifyKeyCacheSize(), count);
     assert.ok(verifyKeyCacheSize() <= MAX_VERIFY_KEY_CACHE_ENTRIES);

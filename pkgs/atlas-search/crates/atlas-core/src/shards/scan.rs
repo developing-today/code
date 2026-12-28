@@ -18,6 +18,17 @@
 //! re-prove the equality offline against a single-store oracle
 //! (the monolith stand-in), including with a first pull far too
 //! shallow for the requested N.
+//!
+//! Index modes (#32979, merged with #34352): when the caller
+//! requests an index backend, the fan-out keeps the fixed-depth
+//! pull it has always made in that mode — shards whose discovery
+//! verified a DiskANN index are served through it (approximate
+//! candidates, exact re-rank), every other shard scans exactly at
+//! `shard_top_k`. Index candidate generation is approximate, so
+//! the threshold proof does not apply there; the [`MergeProof`]
+//! attached for an index-mode pull records the single round with
+//! each shard settled only where the evidence proves it
+//! (exhaustion, or the cutoff rule on an exactly scanned shard).
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, RwLock};
@@ -30,8 +41,10 @@ use super::{ShardInfo, ShardSet, Tier, TierCeiling};
 use crate::backend::SearchBackend;
 use crate::embed::ModelQueryEmbedder;
 use crate::error::{Error, Result};
-use crate::filters::{Filters, turso_vector_scan_stmt};
-use crate::turso::qvec_json;
+use crate::filters::{
+    Filters, shard_survivor_dist_stmt, turso_vector_scan_stmt, vector_top_k_stmt,
+};
+use crate::turso::{index_depths, qvec_json};
 use crate::types::{
     BranchHit, BranchPools, BranchQuery, ChunkDetail, MessageRow, NeighborRow, Stmt, VectorBackend,
 };
@@ -216,6 +229,78 @@ fn scan_via(
             })
         })
         .collect())
+}
+
+/// Serve one shard through its verified DiskANN index (#32979):
+/// `vector_top_k` candidates at escalating depths (the monolith
+/// branch's schedule), exact-re-ranked under the shard's
+/// sensitivity filter, until the shard's pool fills or the depths
+/// run out. Only called for shards discovery verified an index on;
+/// the caller falls back to [`scan_one`] everywhere else. The
+/// fan-out's cancel flag is checked between depth escalations
+/// (#34352): a set flag stops the pull before its next statement.
+#[allow(clippy::too_many_arguments)]
+fn index_one(
+    set: &ShardSet,
+    shard: &ShardInfo,
+    ceiling: TierCeiling,
+    q: &FanoutQuery<'_>,
+    backend: VectorBackend,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> Result<Vec<ShardHit>> {
+    if !ceiling.admits(shard.tier) {
+        return Err(Error::fatal(format!(
+            "shard fan-out: refusing to scan {} (tier {} above ceiling {})",
+            shard.name, shard.tier, ceiling.0
+        )));
+    }
+    let t = set.transport(&shard.name).ok_or_else(|| {
+        Error::backend(format!(
+            "shard fan-out: {} has no open transport",
+            shard.name
+        ))
+    })?;
+    let qvec = qvec_json(q.qvec);
+    let mut hits: Vec<ShardHit> = Vec::new();
+    for depth in index_depths(q.shard_top_k, backend) {
+        if cancelled(cancel) {
+            return Err(Error::backend(FANOUT_CANCELLED));
+        }
+        let rows = t
+            .pipeline(&[vector_top_k_stmt(set.vec_table(), &qvec, depth)])
+            .map_err(|e| Error::backend(format!("shard {}: {e}", shard.name)))?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let ids: Vec<i64> = rows.iter().filter_map(|r| r.get_i64("id")).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stmt =
+            shard_survivor_dist_stmt(set.vec_table(), q.filters, &qvec, &ids, q.shard_top_k);
+        let rows = t
+            .pipeline(&[stmt])
+            .map_err(|e| Error::backend(format!("shard {}: {e}", shard.name)))?
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        hits = rows
+            .iter()
+            .filter_map(|r| {
+                Some(ShardHit {
+                    chunk_id: r.get_i64("cid")?,
+                    dist: r.get_f64("dist")?,
+                    tier: shard.tier,
+                    shard: shard.name.clone(),
+                    corpus: shard.source_unit.clone(),
+                })
+            })
+            .collect();
+        if hits.len() >= q.shard_top_k {
+            break;
+        }
+    }
+    Ok(hits)
 }
 
 /// The error a cancelled fan-out returns (#34352): the streaming
@@ -422,11 +507,138 @@ fn scan_group_threshold(
     Ok((merged, proof))
 }
 
+/// One fixed-depth pull over one model branch's shards under a
+/// requested index backend (#32979): each shard is pulled once at
+/// `shard_top_k` — through its verified index where discovery
+/// found one ([`index_one`]), by exact scan everywhere else
+/// ([`scan_one`]). This is the pull the fan-out has always made
+/// in index modes; it stays fixed-depth because index candidate
+/// generation is approximate, so the threshold proof of
+/// [`scan_group_threshold`] does not apply. The returned
+/// [`MergeProof`] records the single round honestly: a shard is
+/// settled only on exhaustion, or — for an exactly scanned shard —
+/// where the cutoff rule proves no unpulled candidate can enter
+/// the top-N; an index-served shard is settled only on
+/// exhaustion, since its deepest pulled distance bounds nothing.
+/// A failing shard fails the query, as in the scan path.
+#[allow(clippy::too_many_arguments)]
+fn scan_group_fixed(
+    set: &ShardSet,
+    shards: &[&ShardInfo],
+    ceiling: TierCeiling,
+    q: &FanoutQuery<'_>,
+    backend: VectorBackend,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    mut on_page: Option<&mut (dyn FnMut(ShardPage) + '_)>,
+) -> Result<(Vec<ShardHit>, MergeProof)> {
+    let model = shards
+        .first()
+        .map(|s| s.embedding_model.clone())
+        .unwrap_or_default();
+    if cancelled(cancel) {
+        return Err(Error::backend(FANOUT_CANCELLED));
+    }
+    let stmt = turso_vector_scan_stmt(
+        set.vec_table(),
+        q.filters,
+        &qvec_json(q.qvec),
+        q.shard_top_k,
+    );
+    let per_shard: Vec<Result<Vec<ShardHit>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = shards
+            .iter()
+            .map(|s| {
+                scope.spawn(|| {
+                    if backend != VectorBackend::Scan && s.vec_index {
+                        index_one(set, s, ceiling, q, backend, cancel)
+                    } else {
+                        scan_one(set, s, ceiling, &stmt)
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err(Error::backend("shard scan worker panicked")))
+            })
+            .collect()
+    });
+    let mut states: Vec<PullState> = Vec::with_capacity(shards.len());
+    for (s, r) in shards.iter().zip(per_shard) {
+        let hits = r?;
+        let st = PullState {
+            exhausted: hits.len() < q.shard_top_k,
+            hits,
+            depth: q.shard_top_k,
+        };
+        if let Some(sink) = on_page.as_deref_mut() {
+            sink(ShardPage {
+                shard: s.name.clone(),
+                tier: s.tier,
+                round: 1,
+                hits: st.hits.clone(),
+                deepest_dist: st.deepest(),
+                exhausted: st.exhausted,
+            });
+        }
+        states.push(st);
+    }
+    if cancelled(cancel) {
+        return Err(Error::backend(FANOUT_CANCELLED));
+    }
+    let merged = merge_top_k(
+        states.iter().flat_map(|s| s.hits.iter().cloned()).collect(),
+        q.global_top_k,
+    );
+    let cutoff = (merged.len() == q.global_top_k)
+        .then(|| merged.last().map(|h| h.dist))
+        .flatten();
+    let proof = MergeProof {
+        model,
+        global_top_k: q.global_top_k,
+        cutoff_dist: cutoff,
+        rounds: 1,
+        shards: states
+            .iter()
+            .zip(shards.iter())
+            .map(|(st, s)| ShardProof {
+                shard: s.name.clone(),
+                pulled: st.hits.len(),
+                deepest_dist: st.deepest(),
+                exhausted: st.exhausted,
+                settled: if backend != VectorBackend::Scan && s.vec_index {
+                    // An index pull's deepest distance bounds no
+                    // unpulled candidate; only exhaustion settles.
+                    st.exhausted
+                } else {
+                    st.settled(cutoff)
+                },
+            })
+            .collect(),
+    };
+    Ok((merged, proof))
+}
+
 /// Fan the exact scan out to the caller's shards and merge, with
 /// threshold termination (#34352): the returned top-N is provably
 /// the exact top-N of the scanned shards at any requested depth.
 pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> {
-    fanout_scan_inner(set, q, None, None)
+    fanout_scan_inner(set, q, VectorBackend::Scan, None, None)
+}
+
+/// [`fanout_scan`] under a requested vector strategy (#32979): in
+/// an index mode, shards whose discovery verified an index are
+/// served through it and every other shard scans exactly, so the
+/// merged result is the scan result whenever no shard in the set
+/// carries a verified index.
+pub fn fanout_scan_mode(
+    set: &ShardSet,
+    q: &FanoutQuery<'_>,
+    backend: VectorBackend,
+) -> Result<FanoutResult> {
+    fanout_scan_inner(set, q, backend, None, None)
 }
 
 /// [`fanout_scan`] with streaming pages and cooperative
@@ -439,12 +651,14 @@ pub fn fanout_scan_streaming(
     cancel: &std::sync::atomic::AtomicBool,
     on_page: &mut dyn FnMut(ShardPage),
 ) -> Result<FanoutResult> {
-    fanout_scan_inner(set, q, Some(cancel), Some(on_page))
+    fanout_scan_inner(set, q, VectorBackend::Scan, Some(cancel), Some(on_page))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fanout_scan_inner(
     set: &ShardSet,
     q: &FanoutQuery<'_>,
+    backend: VectorBackend,
     cancel: Option<&std::sync::atomic::AtomicBool>,
     on_page: Option<&mut (dyn FnMut(ShardPage) + '_)>,
 ) -> Result<FanoutResult> {
@@ -478,17 +692,21 @@ fn fanout_scan_inner(
         }
     }
     let shard_refs: Vec<&ShardInfo> = shards.iter().copied().collect();
-    let (hits, proof) = scan_group_threshold(
-        set,
-        &shard_refs,
-        q.ceiling,
-        q.qvec,
-        q.filters,
-        q.shard_top_k,
-        q.global_top_k,
-        cancel,
-        on_page,
-    )?;
+    let (hits, proof) = if backend == VectorBackend::Scan {
+        scan_group_threshold(
+            set,
+            &shard_refs,
+            q.ceiling,
+            q.qvec,
+            q.filters,
+            q.shard_top_k,
+            q.global_top_k,
+            cancel,
+            on_page,
+        )?
+    } else {
+        scan_group_fixed(set, &shard_refs, q.ceiling, q, backend, cancel, on_page)?
+    };
     let branches = match shards.first() {
         Some(first) => vec![FanoutBranch {
             model: first.embedding_model.clone(),
@@ -584,7 +802,17 @@ pub fn fuse_model_branches(branches: &[Vec<ShardHit>], rrf_k: usize, k: usize) -
 /// threshold-terminated (#34352), so the branch rankings the RRF
 /// fusion consumes are exact, and each carries its [`MergeProof`].
 pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<FanoutResult> {
-    fanout_scan_multi_inner(set, q, None, None)
+    fanout_scan_multi_inner(set, q, VectorBackend::Scan, None, None)
+}
+
+/// [`fanout_scan_multi`] under a requested vector strategy
+/// (#32979), applied per shard exactly as in [`fanout_scan_mode`].
+pub fn fanout_scan_multi_mode(
+    set: &ShardSet,
+    q: &MultiFanoutQuery<'_>,
+    backend: VectorBackend,
+) -> Result<FanoutResult> {
+    fanout_scan_multi_inner(set, q, backend, None, None)
 }
 
 /// [`fanout_scan_multi`] with streaming pages and cooperative
@@ -595,12 +823,14 @@ pub fn fanout_scan_multi_streaming(
     cancel: &std::sync::atomic::AtomicBool,
     on_page: &mut dyn FnMut(ShardPage),
 ) -> Result<FanoutResult> {
-    fanout_scan_multi_inner(set, q, Some(cancel), Some(on_page))
+    fanout_scan_multi_inner(set, q, VectorBackend::Scan, Some(cancel), Some(on_page))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fanout_scan_multi_inner(
     set: &ShardSet,
     q: &MultiFanoutQuery<'_>,
+    backend: VectorBackend,
     cancel: Option<&std::sync::atomic::AtomicBool>,
     mut on_page: Option<&mut (dyn FnMut(ShardPage) + '_)>,
 ) -> Result<FanoutResult> {
@@ -657,6 +887,7 @@ fn fanout_scan_multi_inner(
                 topics: q.topics,
                 ceiling: q.ceiling,
             },
+            backend,
             cancel,
             on_page,
         );
@@ -680,17 +911,37 @@ fn fanout_scan_multi_inner(
         if qvec.is_empty() {
             return Err(Error::fatal("shard fan-out: empty query vector"));
         }
-        let (merged, proof) = scan_group_threshold(
-            set,
-            members,
-            q.ceiling,
+        let group_q = FanoutQuery {
             qvec,
-            q.filters,
-            q.shard_top_k,
-            q.global_top_k,
-            cancel,
-            on_page.as_deref_mut(),
-        )?;
+            shard_top_k: q.shard_top_k,
+            global_top_k: q.global_top_k,
+            filters: q.filters,
+            topics: q.topics,
+            ceiling: q.ceiling,
+        };
+        let (merged, proof) = if backend == VectorBackend::Scan {
+            scan_group_threshold(
+                set,
+                members,
+                q.ceiling,
+                qvec,
+                q.filters,
+                q.shard_top_k,
+                q.global_top_k,
+                cancel,
+                on_page.as_deref_mut(),
+            )?
+        } else {
+            scan_group_fixed(
+                set,
+                members,
+                q.ceiling,
+                &group_q,
+                backend,
+                cancel,
+                on_page.as_deref_mut(),
+            )?
+        };
         branches.push(FanoutBranch {
             model: model.clone(),
             shards: members.iter().map(|s| s.name.clone()).collect(),
@@ -1076,12 +1327,10 @@ fn vector_pool_inner(
             Vec::new(),
         ));
     };
-    if q.vector_backend != VectorBackend::Scan {
-        return Err(Error::fatal(
-            "--vector-backend index modes are not available on the shard fan-out \
-             (exact-cosine scan only)",
-        ));
-    }
+    // Index modes (#32979) are served per shard inside the
+    // fan-out: shards whose discovery verified an index take the
+    // index path, the rest scan exactly — the request is never
+    // refused for asking, and never silently partial.
     let ceiling = TierCeiling::from_sensitivity(filters.max_sensitivity);
     // Mixed-model sets (#18634): when the selected shards record
     // more than one embedding model, embed the query once per
@@ -1127,6 +1376,7 @@ fn vector_pool_inner(
                 ceiling,
                 rrf_k: atlas_proto::SearchParametersV1::default().rrf_k,
             },
+            q.vector_backend,
             cancel,
             on_page.as_deref_mut(),
         )?;
@@ -1152,6 +1402,7 @@ fn vector_pool_inner(
                     topics,
                     ceiling,
                 },
+                q.vector_backend,
                 cancel,
                 on_page.as_deref_mut(),
             )?,

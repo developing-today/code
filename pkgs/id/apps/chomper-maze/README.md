@@ -8,24 +8,24 @@ simultaneous multi-attempt ghost replay traces and failure markers.
 
 ## Controls
 
-| Command                   | Action                                                                                              |
-| ------------------------- | --------------------------------------------------------------------------------------------------- |
-| `w`/`up`/`n`/`north`/`^` | Move North (`w` always maps to North) |
-| `s`/`down`/`south`/`v` | Move South |
-| `a`/`left`/`west`/`<` | Move West |
-| `d`/`right`/`e`/`east`/`>` | Move East |
-| `.`, `wait` | Wait one turn (ghost still moves) |
-| `hint` | Suggest a move from the visible board only (no ghost simulation): -(25+5×heat) pts, max 6 per session; debt survives retry/reset/stage-select/restore |
-| `stage <1-5>` | Practice-jump to stage 1-5 (records `"switch"`; banking restarts at 0, grade capped at C, best & assist debt kept) |
-| `retry`, `restart` | Restart current stage, 3 lives (earlier banked score, best & trace kept); after won/lost it is a continue: +50 pts debt, `continues` +1 |
-| `next`, `continue` | Advance after `stage_clear` (heat +1 from the clear, lives carry over — no refill); before a clear it explains what is left |
-| `reset` | Stage 1, same seed, ranked, 3 lives, 0 turns, heat cooled (best, trace & assist/continue debt kept — losing first cannot launder debt) |
-| `trace`                   | Toggle simultaneous replay overlay view (`id-replay-overlay`)                                       |
-| `graph`                   | Toggle `id.chomper-maze/v1:...` graph triple view                                                   |
-| `help`                    | Toggle controls and scoring summary                                                                 |
-| `legend`                  | Toggle ASCII tile legend                                                                            |
-| `play`, `back`            | Return to board view from any panel                                                                 |
-| `records` (`roc-stdio`)   | Show JSON export view until the next non-`records` command                                          |
+| Command                    | Action                                                                                                                                                |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `w`/`up`/`n`/`north`/`^`   | Move North (`w` always maps to North)                                                                                                                 |
+| `s`/`down`/`south`/`v`     | Move South                                                                                                                                            |
+| `a`/`left`/`west`/`<`      | Move West                                                                                                                                             |
+| `d`/`right`/`e`/`east`/`>` | Move East                                                                                                                                             |
+| `.`, `wait`                | Wait one turn (ghost still moves)                                                                                                                     |
+| `hint`                     | Suggest a move from the visible board only (no ghost simulation): -(25+5×heat) pts, max 6 per session; debt survives retry/reset/stage-select/restore |
+| `stage <1-5>`              | Practice-jump to stage 1-5 (records `"switch"`; banking restarts at 0, grade capped at C, best & assist debt kept)                                    |
+| `retry`, `restart`         | Restart current stage, 3 lives (earlier banked score, best & trace kept); after won/lost it is a continue: +50 pts debt, `continues` +1               |
+| `next`, `continue`         | Advance after `stage_clear` (heat +1 from the clear, lives carry over — no refill); before a clear it explains what is left                           |
+| `reset`                    | Stage 1, same seed, ranked, 3 lives, 0 turns, heat cooled (best, trace & assist/continue debt kept — losing first cannot launder debt)                |
+| `trace`                    | Toggle simultaneous replay overlay view (`id-replay-overlay`)                                                                                         |
+| `graph`                    | Toggle `id.chomper-maze/v1:...` graph triple view                                                                                                     |
+| `help`                     | Toggle controls and scoring summary                                                                                                                   |
+| `legend`                   | Toggle ASCII tile legend                                                                                                                              |
+| `play`, `back`             | Return to board view from any panel                                                                                                                   |
+| `records` (`roc-stdio`)    | Show JSON export view until the next non-`records` command                                                                                            |
 
 Commands are case-insensitive and whitespace-trimmed; aliases are canonicalised
 before anything is recorded on the snapshot tape. Every view (board and all
@@ -107,7 +107,7 @@ Enforces `5 <= byte_len <= 4096` (`max_snapshot_bytes = 4096`), `CM1:` prefix, c
 plus additive tokens `?` (`hint`), `^`/`>`/`v`/`<`/`,` (rejected move), `!` (unknown),
 `_` (empty), `:` (bad stage), `x` (mistimed `next`), `P` (mistimed `play`). Legacy
 tapes with only the original tokens restore exactly as before; idle snapshot
-is still `CM1:<seed>:`. 
+is still `CM1:<seed>:`.
 Malformed, truncated, out-of-range, wrong-version, non-canonical, or unknown-token inputs fall
 back to `init(0)`.
 

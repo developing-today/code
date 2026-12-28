@@ -18,6 +18,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/stdio/build.sh
 ```
+
 ## Host ABI & Platform Contracts
 
 - **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:160`), matching `app.toml` (`purity = "pure"`, `permissions = []`).

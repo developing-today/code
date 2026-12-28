@@ -11,7 +11,11 @@ fn app_slug() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9-]{2,14}"
 }
 
-fn test_registration(app_id: &str, max_players: u32, persistence: InstancePersistenceClass) -> LanGameRegistration {
+fn test_registration(
+    app_id: &str,
+    max_players: u32,
+    persistence: InstancePersistenceClass,
+) -> LanGameRegistration {
     LanGameRegistration {
         app_id: app_id.to_owned(),
         title: format!("App {app_id}"),

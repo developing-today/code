@@ -17,8 +17,8 @@
 use std::collections::BTreeSet;
 
 use id_caps::world_caps::{
-    CapError, CapLedger, Decision, MIN_LOC_WATCH_INTERVAL_MS, Subscription,
-    UNKNOWN_CAP_USAGE_KEY, parse_wants,
+    CapError, CapLedger, Decision, MIN_LOC_WATCH_INTERVAL_MS, Subscription, UNKNOWN_CAP_USAGE_KEY,
+    parse_wants,
 };
 
 #[test]
@@ -196,10 +196,7 @@ fn cap_ledger_decide_for_precedence_and_actor_denial_never_mints_grant() {
     assert!(!ledger.granted().contains("chat.say"));
 
     // Once actor is permitted under grant_on_use = true, first use grants.
-    assert_eq!(
-        ledger.decide_for("chat.say", true),
-        Decision::AllowAndGrant
-    );
+    assert_eq!(ledger.decide_for("chat.say", true), Decision::AllowAndGrant);
     assert!(ledger.granted().contains("chat.say"));
     assert_eq!(ledger.decide_for("chat.say", true), Decision::Allow);
 }

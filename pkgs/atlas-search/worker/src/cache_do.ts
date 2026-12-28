@@ -344,7 +344,7 @@ export class QueryCache {
         // absent = unscoped; present must be a well-formed
         // identity, refused before anything is stored, never
         // resolved to a default. The DO is addressed by a key
-        // that already binds the user (key.ts schema 6), so the
+        // that already binds the user (key.ts schema 9), so the
         // entry this body creates can only ever answer the same
         // user's same query.
         let resolvedLaunchpadUser: string | undefined;

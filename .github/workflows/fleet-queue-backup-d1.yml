@@ -89,14 +89,9 @@ jobs:
             bash infra/fleet-queue-backup/bin/verify_queue_drive_freshness.sh "$base/fleet-queue/d1-snapshots"
             exit 0
           fi
-          root="$RUNNER_TEMP/fleet-queue-snapshot"
-          remote="$base/fleet-queue/d1-snapshots/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          rclone copyto --immutable "$root/queue.sql.gz" "$remote/queue.sql.gz"
-          got="$(rclone cat "$remote/queue.sql.gz" | sha256sum | cut -d' ' -f1)"
-          test "$got" = "$(jq -er .sha256 "$root/verified.json")"
-          rclone copyto --immutable "$root/verified.json" "$remote/verified.json"
-          rclone cat "$remote/verified.json" | cmp -s "$root/verified.json" -
-          printf 'FLEET_QUEUE_DRIVE_SNAPSHOT_VERIFIED: Drive readback matched the restored file and manifest.\n'
+          python3 infra/fleet-queue-backup/bin/queue_drive_delta.py publish \
+            "$RUNNER_TEMP/fleet-queue-snapshot" "$base/fleet-queue/d1-snapshots" \
+            "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Remove sensitive runner files
         if: always() && env.CREATE_DRIVE_SNAPSHOT == 'true'
         run: rm -rf -- "$RUNNER_TEMP/fleet-queue-snapshot"

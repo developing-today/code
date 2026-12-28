@@ -66,15 +66,15 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
         proptest::collection::vec(arb_id_string(12), 0..=8),
         proptest::collection::vec(any::<u8>(), 0..=32),
     )
-        .prop_map(
-            |(room_id, epoch, head_seq, presence, resume_token)| ThinMessage::SnapshotJoin {
+        .prop_map(|(room_id, epoch, head_seq, presence, resume_token)| {
+            ThinMessage::SnapshotJoin {
                 room_id,
                 epoch,
                 head_seq,
                 presence,
                 resume_token,
-            },
-        );
+            }
+        });
 
     let presence_delta = (
         arb_id_string(16),
@@ -84,16 +84,16 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
         proptest::collection::vec(arb_id_string(12), 0..=4),
         0u8..=2u8,
     )
-        .prop_map(
-            |(room_id, epoch, seq, joined, left, sync_state)| ThinMessage::PresenceDelta {
+        .prop_map(|(room_id, epoch, seq, joined, left, sync_state)| {
+            ThinMessage::PresenceDelta {
                 room_id,
                 epoch,
                 seq,
                 joined,
                 left,
                 sync_state,
-            },
-        );
+            }
+        });
 
     let journal_head = (arb_id_string(16), any::<u64>(), any::<u64>(), 0u8..=2u8).prop_map(
         |(room_id, epoch, head_seq, sync_state)| ThinMessage::JournalHead {
@@ -127,20 +127,22 @@ fn arb_thin_message() -> impl Strategy<Value = ThinMessage> {
         1u16..=16u16,
         1u16..=16u16,
     )
-        .prop_flat_map(|(room_id, frame_id, strip_count, y_offset, width, height)| {
-            let strip_index_strat = 0u16..strip_count;
-            let pixel_len = usize::from(width) * usize::from(height) * 2;
-            (
-                Just(room_id),
-                Just(frame_id),
-                strip_index_strat,
-                Just(strip_count),
-                Just(y_offset),
-                Just(width),
-                Just(height),
-                proptest::collection::vec(any::<u8>(), pixel_len..=pixel_len),
-            )
-        })
+        .prop_flat_map(
+            |(room_id, frame_id, strip_count, y_offset, width, height)| {
+                let strip_index_strat = 0u16..strip_count;
+                let pixel_len = usize::from(width) * usize::from(height) * 2;
+                (
+                    Just(room_id),
+                    Just(frame_id),
+                    strip_index_strat,
+                    Just(strip_count),
+                    Just(y_offset),
+                    Just(width),
+                    Just(height),
+                    proptest::collection::vec(any::<u8>(), pixel_len..=pixel_len),
+                )
+            },
+        )
         .prop_map(
             |(
                 room_id,

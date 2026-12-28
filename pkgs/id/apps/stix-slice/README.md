@@ -33,7 +33,7 @@ Deterministic Qix-style area-slicing arcade game in pure Roc across **5 escalati
 | `quit` / `forfeit`          | Forfeit the run: counted loss + 100 pts/debt; `next` then eases the cycle                         |
 | `pause` / `resume` / `p`    | Freeze/unfreeze hazards (`p` toggles; moves and wait blocked while paused)                        |
 | `replay [tick]`             | Toggle replay overlay view or scrub to `tick` (clamp is reported)                                 |
-| `seed <n>`                  | Restart seed `n` (mod `1000000`), preserving cycle + draw mode + debt/hints/quits                |
+| `seed <n>`                  | Restart seed `n` (mod `1000000`), preserving cycle + draw mode + debt/hints/quits                 |
 | `reset` / `restart` / `new` | Retry same setup at Stage 1 (abandoning a started run = quit debt; debt/hints carry)              |
 | `next`                      | After won/lost: seed+1, win escalates / loss eases cycle, hint cap refills, debt carries          |
 | `loop <0-3>`                | Restart current seed at that escalation cycle                                                     |

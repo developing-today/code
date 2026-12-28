@@ -18,7 +18,10 @@ fn valid_slug_strategy() -> impl Strategy<Value = String> {
     (
         safe_segment_strategy(),
         prop::collection::vec(
-            (prop_oneof![Just('-'), Just('_'), Just('.')], safe_segment_strategy()),
+            (
+                prop_oneof![Just('-'), Just('_'), Just('.')],
+                safe_segment_strategy(),
+            ),
             0..=3,
         ),
     )

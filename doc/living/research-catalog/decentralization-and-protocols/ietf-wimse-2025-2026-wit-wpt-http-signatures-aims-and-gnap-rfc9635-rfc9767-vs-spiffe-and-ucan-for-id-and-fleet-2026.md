@@ -14,6 +14,7 @@ Two IETF standardization tracks now define the modern post-bearer-token landscap
 2. **IETF GNAP (Concluded WG — Proposed Standards `RFC 9635` & `RFC 9767`)**: Unlike WIMSE, GNAP's core specifications are **published Proposed Standard RFCs**—`RFC 9635` (Oct 2024, core JSON grant negotiation with mandatory proof-of-possession key binding) and **`RFC 9767`** (Apr 22, 2025, loosely coupled AS-to-RS introspection, structured access tokens, and **chained RS downstream token derivation**), with fresh Dec 2026 individual drafts (`draft-mithran-gnap-agent-operations-02`) extending GNAP to task-bound AI agents.
 
 **Verdict for `developing-today/code` (`id`, `fleet`, `launchpad`)**:
+
 - **For `fleet` service-to-service identity**: Keep **SPIFFE/SPIRE** (or `cert-manager` CSI SPIFFE) as the operational workload identity foundation—WIMSE explicitly builds on `spiffe://` URIs rather than replacing them—and adopt WIMSE's **`WIT` + RFC 9421 HTTP Message Signatures** pattern once `draft-ietf-wimse-http-signature` clears RFC publication for HTTP calls crossing L7 proxies/gateways where mTLS terminates.
 - **For `id` decentralized/offline delegation**: Keep **UCAN 1.0 / Meadowcap / Biscuit** for offline-verifiable, peer-to-peer capability attenuation; neither WIMSE nor GNAP replaces offline P2P capability chains because both assume an online Trust Domain CA or Authorization Server.
 - **For `launchpad` / external API grants**: Do **not** build a custom GNAP AS unless a partner requires `RFC 9635`/`RFC 9767`; standard OAuth 2.1/OIDC + DPoP/mTLS retains vastly broader client ecosystem support, though `RFC 9767`'s chained-RS token derivation model is a clean reference pattern for multi-hop `fleet` APIs.
@@ -30,20 +31,21 @@ WIMSE replaced its earlier monolithic `draft-ietf-wimse-s2s-protocol` (stopped a
   3. **Mutual TLS (`WIC` + `draft-ietf-wimse-mutual-tls-03`, Oct 2026)**: X.509 Workload Identity Certificates over mTLS.
 - **AI Agent Wave (`draft-ietf-wimse-aims-01`, Nov 2, 2026)**: Authored by Zscaler, Ping Identity, OpenAI, and Okta, AIMS proposes best practices for AI agent authn/authz (short-lived credentials for fresh posture re-assessment, long-lived streams), surrounded by 20+ late-2026 individual drafts (e.g., `draft-chandra-wimse-partition-tolerant-renewal-01`, `draft-das-wimse-cap-lifecycle-00`, `draft-durga-wimse-ctx-isolation-00`).
 
-| Document / RFC | Date | IETF Status (Dec 2026) | Role |
-| --- | --- | --- | --- |
-| **`draft-ietf-wimse-http-signature-09`** | Nov 20, 2026 | **Submitted to IESG (AD Eval)** | W2W auth using WIT + RFC 9421 HTTP Message Signatures |
-| **`draft-ietf-wimse-workload-identity-practices-09`** | Nov 23, 2026 | **IESG Evaluation (Last Call done)** | Operational BCP for workload identity & token delivery |
-| **`draft-ietf-wimse-arch-09`** | Nov 16, 2026 | WG Draft (behind Jul 2026 milestone) | Trust domains, context propagation, OAuth Txn Tokens |
-| **`draft-ietf-wimse-workload-creds-03`** | Oct 30, 2026 | WG Draft | `WIT` (`wit+jwt`, `cnf.jwk`, non-bearer) & `WIC` (X.509) |
-| **`draft-ietf-wimse-identifier-04`** | Oct 23, 2026 | WG Draft | `wimse://` URI scheme & `spiffe://` compatibility |
-| **`draft-ietf-wimse-aims-01`** | Nov 2, 2026 | WG Informational Draft | AI Identity Management System (agent authn/authz) |
-| **`RFC 9635` (GNAP Core)** | Oct 2024 | **Proposed Standard RFC** (187 pp.) | JSON grant negotiation, mandatory PoP, client instances |
-| **`RFC 9767` (GNAP RS Connections)** | Apr 22, 2025 | **Proposed Standard RFC** (35 pp.) | Loosely coupled AS-RS introspection & chained RS tokens |
+| Document / RFC                                        | Date         | IETF Status (Dec 2026)               | Role                                                     |
+| ----------------------------------------------------- | ------------ | ------------------------------------ | -------------------------------------------------------- |
+| **`draft-ietf-wimse-http-signature-09`**              | Nov 20, 2026 | **Submitted to IESG (AD Eval)**      | W2W auth using WIT + RFC 9421 HTTP Message Signatures    |
+| **`draft-ietf-wimse-workload-identity-practices-09`** | Nov 23, 2026 | **IESG Evaluation (Last Call done)** | Operational BCP for workload identity & token delivery   |
+| **`draft-ietf-wimse-arch-09`**                        | Nov 16, 2026 | WG Draft (behind Jul 2026 milestone) | Trust domains, context propagation, OAuth Txn Tokens     |
+| **`draft-ietf-wimse-workload-creds-03`**              | Oct 30, 2026 | WG Draft                             | `WIT` (`wit+jwt`, `cnf.jwk`, non-bearer) & `WIC` (X.509) |
+| **`draft-ietf-wimse-identifier-04`**                  | Oct 23, 2026 | WG Draft                             | `wimse://` URI scheme & `spiffe://` compatibility        |
+| **`draft-ietf-wimse-aims-01`**                        | Nov 2, 2026  | WG Informational Draft               | AI Identity Management System (agent authn/authz)        |
+| **`RFC 9635` (GNAP Core)**                            | Oct 2024     | **Proposed Standard RFC** (187 pp.)  | JSON grant negotiation, mandatory PoP, client instances  |
+| **`RFC 9767` (GNAP RS Connections)**                  | Apr 22, 2025 | **Proposed Standard RFC** (35 pp.)   | Loosely coupled AS-RS introspection & chained RS tokens  |
 
 ## 3. GNAP (`RFC 9635` & `RFC 9767`) Architecture & Evolution
 
 The IETF GNAP working group concluded after publishing two Proposed Standards:
+
 - **`RFC 9635` (Core Protocol)**: Replaces OAuth 2.0's front-channel redirect complexity with a single JSON grant-request API (`POST` to the AS), explicit interaction-mode negotiation (redirect, user-code, app), first-class client-instance key registration, and **key-bound access tokens by default** (HTTP Message Signatures, mTLS, or detached JWS).
 - **`RFC 9767` (Resource Server Connections, Apr 2025)**: Solves the multi-RS enterprise gap by standardizing how loosely coupled Resource Servers introspect opaque tokens, parse a common structured token model, and **derive downstream tokens for calling chained Resource Servers** without forwarding over-privileged upstream credentials.
 - **2026 Agentic Extensions**: Individual draft `draft-mithran-gnap-agent-operations-02` (Dec 15, 2026) maps GNAP's explicit grant-negotiation loop onto task-bound AI agent operations.
@@ -57,13 +59,13 @@ The IETF GNAP working group concluded after publishing two Proposed Standards:
 
 ## 5. Comparative Matrix: WIMSE vs. GNAP vs. SPIFFE/SPIRE vs. UCAN 1.0
 
-| Dimension | IETF WIMSE (`2026` Drafts) | IETF GNAP (`RFC 9635` / `9767`) | SPIFFE / SPIRE | UCAN 1.0 / Meadowcap |
-| --- | --- | --- | --- | --- |
-| **Maturity (Dec 2026)** | 2 drafts in IESG; 0 RFCs yet | **2 Proposed Standard RFCs** | Production CNCF Graduated | Community spec (`1.0`) |
-| **Primary Use Case** | Multi-system workload-to-workload authn | User/client-to-AS grant negotiation & RS chaining | Cluster/mesh workload identity (`SVID`) | Offline-first P2P capability delegation |
-| **Offline Verification** | Partial (cached JWKS/CA; short `exp`) | No (grant negotiation requires online AS) | Partial (short-lived X.509/JWT SVID) | **Full** (self-contained DAG-CBOR chains) |
-| **Survives L7 Proxies / Wasm** | **Yes** (`WIT` + RFC 9421 HTTP Sig / `WPT`) | **Yes** (RFC 9421 HTTP Sig / JWS PoP) | JWT-SVID yes; X.509 mTLS terminates at L7 | **Yes** (application-layer tokens) |
-| **Role in `developing-today/code`** | Future L7 HTTP layer atop SPIFFE in `fleet` | Reference pattern for chained RS tokens | **Primary** `fleet` / Talos workload identity | **Primary** `id` offline P2P delegation |
+| Dimension                           | IETF WIMSE (`2026` Drafts)                  | IETF GNAP (`RFC 9635` / `9767`)                   | SPIFFE / SPIRE                                | UCAN 1.0 / Meadowcap                      |
+| ----------------------------------- | ------------------------------------------- | ------------------------------------------------- | --------------------------------------------- | ----------------------------------------- |
+| **Maturity (Dec 2026)**             | 2 drafts in IESG; 0 RFCs yet                | **2 Proposed Standard RFCs**                      | Production CNCF Graduated                     | Community spec (`1.0`)                    |
+| **Primary Use Case**                | Multi-system workload-to-workload authn     | User/client-to-AS grant negotiation & RS chaining | Cluster/mesh workload identity (`SVID`)       | Offline-first P2P capability delegation   |
+| **Offline Verification**            | Partial (cached JWKS/CA; short `exp`)       | No (grant negotiation requires online AS)         | Partial (short-lived X.509/JWT SVID)          | **Full** (self-contained DAG-CBOR chains) |
+| **Survives L7 Proxies / Wasm**      | **Yes** (`WIT` + RFC 9421 HTTP Sig / `WPT`) | **Yes** (RFC 9421 HTTP Sig / JWS PoP)             | JWT-SVID yes; X.509 mTLS terminates at L7     | **Yes** (application-layer tokens)        |
+| **Role in `developing-today/code`** | Future L7 HTTP layer atop SPIFFE in `fleet` | Reference pattern for chained RS tokens           | **Primary** `fleet` / Talos workload identity | **Primary** `id` offline P2P delegation   |
 
 ## 6. Actionable Recommendations for `developing-today/code`
 
