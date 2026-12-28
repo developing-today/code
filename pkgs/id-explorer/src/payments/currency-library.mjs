@@ -2,6 +2,7 @@
 // The wallet, caller tokens, key custody and confirmation UI stay in host code.
 import { paymentAuthority, paymentTokenHash } from "./authority.mjs";
 import { checkProvisionalCall, provisionalService } from "./provisional-gate.mjs";
+import { appEscrowNonce } from "./app-escrow.mjs";
 import { appPolicy, shopPayment } from "./app-policy.mjs";
 import { appBinding, checkScope } from "./capability-conditions.mjs";
 import { graphId } from "./evidence.mjs";
@@ -299,7 +300,20 @@ export function createCurrencyLibrary(host) {
     const ctx = await current(req.unit);
     check(!ctx.policy.provisional_policy && !ctx.policy.currency_frozen);
     const proposal = await propose(ctx, "escrow." + action, req);
-    const result = await host.escrow[action](proposal);
+    // An escrow host can request the selected order's exact funding
+    // only. The caller token and its submit chain stay in call(). Only
+    // the operator can settle a release or refund after signed evidence.
+    const nonce = appEscrowNonce(proposal.request);
+    let started = false;
+    const submit = async signature => {
+      check(action === "open" && !started && Date.now() < req.valid_until);
+      started = true;
+      const intent = host.env.MARKET_ESCROW.funding(req.order_id, nonce);
+      check(intent.unit === ctx.unit && intent.caller === ctx.user);
+      return call(ctx, ctx.user, { intent, signatures: [{ signer: ctx.user, signature }] },
+        async () => check(Date.now() < req.valid_until));
+    };
+    const result = await host.escrow[action](proposal, submit);
     check(graphId(result.request_id));
     return Object.freeze({ request_id: result.request_id });
   });

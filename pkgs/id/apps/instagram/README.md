@@ -53,3 +53,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/instagram/stdio/build.sh
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md);
   `app.toml` declares `purity = "impure"` and `permissions = ["media.put"]`
   (currently subscribing to `media` without emitting `media.put` requests).
+
+## Offline preview
+
+Launch with seed `18446744073709551615` (U64 max) to use seed-zero rules without live subscriptions or requests. Try `album Travel` as participant 1. Offline snapshots carry `"local_only":true` alongside the usual saved data. Ordinary launches and older saves keep their live subscriptions.

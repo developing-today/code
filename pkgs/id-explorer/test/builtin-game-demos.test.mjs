@@ -6,6 +6,7 @@ import { routes } from "../../id/examples/roc-web-wasm/test/playthroughs.mjs";
 import { plays, seeds } from "../legacy-plays.mjs";
 import { captureGameDemo, gameDemo, gameDemoIds } from "../scripts/builtin-game-demos.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
+import { paired, reportProfiles } from "./builtin-demo-profiles.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
 import { sha } from "./release-fixture.mjs";
 
@@ -68,7 +69,9 @@ test("preview commands grant no right to run a different artifact or service", a
 });
 
 const requested = process.env.ID_GAME_DEMOS;
-if (requested) for (const id of requested === "all" ? gameDemoIds : requested.split(",")) {
+const ids = requested === "all" ? gameDemoIds : requested ? requested.split(",") : [];
+const samples = requested && process.env.ID_DEMO_PROFILE === "1" ? [] : null;
+for (const id of ids) {
   const { seed, actions, clock } = gameDemo(id);
   test("#32440 " + id + " plays and retains the signed preview", async t => {
     const root = join("../id/apps", id, "web");
@@ -110,6 +113,15 @@ if (requested) for (const id of requested === "all" ? gameDemoIds : requested.sp
     assert.equal(retained.evidence, proof.evidence);
     assert.deepEqual((await retained.read(object.id)).bytes, object.bytes);
     assert.ok((await f.first.checkDemo(object.id)).summary.replayed);
-    t.diagnostic(JSON.stringify({ id, steps: actions.length, build: entry.wasmSha256, demo: object.id }));
+    const result = { id, steps: actions.length, build: entry.wasmSha256, demo: object.id };
+    if (samples) {
+      assert.equal(summary.buildSha256, entry.wasmSha256);
+      const rows = await paired(f, id, actions.length);
+      samples.push(...rows);
+      result.variant = rows[0].variantHash;
+    }
+    t.diagnostic(JSON.stringify(result));
   });
 }
+
+if (samples) test("report complete build pairs separately for each cache state", t => reportProfiles(t, samples, ids));
