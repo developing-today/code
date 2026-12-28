@@ -13,7 +13,7 @@ import { signIn } from "./roc-supervisor-connected.mjs";
 const encode = text => new TextEncoder().encode(text);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-async function setup(t, { group = false, allowances = true } = {}) {
+async function setup(t, { group = false, allowances = true, first = false, extra = {} } = {}) {
   const f = await fixture();
   const { source, service, files, attest, visits, lookups } = f;
   const storage = catalogDb();
@@ -34,7 +34,10 @@ async function setup(t, { group = false, allowances = true } = {}) {
     op: "publish", listing, filename: "package", bytes: new Uint8Array(bytes).buffer, sha256: sha(bytes),
   }));
   const before = encode("documentation");
-  const { id: app } = publish(before);
+  const draft = first ? catalog.planPublication(actor, { ...listing, kind: "app",
+    description: "Make a list", version: "1", platforms: ["Web"], topology: "local",
+    primaryGenre: "productivity", ...extra }) : undefined;
+  const { id: app } = draft ?? publish(before);
   const previous = () => catalog.published(app, publisher, sha(before));
   const hide = hidden => write({ op: "hide", id: app, hidden });
   const usage = () => catalog.publicationAllowance(actor, { op: "allowance", namespace: publisher }).usage;
@@ -60,13 +63,13 @@ async function setup(t, { group = false, allowances = true } = {}) {
       return service.authorizedFile(grant);
     },
   };
-  async function warm() {
+  async function warm(bytes) {
     service.scope = scope(reader);
-    const packet = await admitRocBuild(source, service, await attest());
+    const packet = await admitRocBuild(source, service, await attest(bytes));
     visits.length = lookups.length = 0;
     return packet;
   }
-  const host = { origin, storage, catalog, accounts, profile };
+  const host = { origin, storage, catalog, accounts, profile, draft };
   const upload = (headers, body = bytes, signal) => new Request(origin + "/owned", {
     method: "POST", headers: { origin, cookie, "content-type": "text/plain",
       "content-length": String(body.length), ...headers }, body, signal,
@@ -76,7 +79,7 @@ async function setup(t, { group = false, allowances = true } = {}) {
     method: "POST", headers: { origin, cookie, "content-type": "application/json" },
     body: JSON.stringify({ op: "logout" }),
   }));
-  return { ...f, profile, upload, submit, actor, publisher, write, publish, previous,
+  return { ...f, host, catalog, draft, profile, upload, submit, actor, publisher, write, publish, previous,
     hide, limits, usage, accounts, warm, logout, decision };
 }
 
@@ -170,4 +173,147 @@ test("charge authorized attempts before bounded UTF-8 intake and preserve the pr
   assert.deepEqual(lookups, []);
   const disabled = await setup(t, { allowances: false });
   await assert.rejects(disabled.submit(), { status: 403 });
+});
+
+test("first release keeps the assigned UUID private until the exact verified package wins publication", async t => {
+  for (const group of [false, true]) {
+    const { catalog, draft, warm, submit, profile, publisher, usage, wasm } = await setup(t,
+      { first: true, group, extra: { id: "forged", featured: true, asset: "/try/" } });
+    const releases = () => catalog.rows("SELECT * FROM releases");
+    const history = () => catalog.rows("SELECT id,sha256 FROM release_history");
+    assert.ok(Object.isFrozen(draft) && draft.id !== "forged");
+    assert.deepEqual(releases(), []);
+    assert.equal(usage().apps, 0);
+    await assert.rejects(submit(), /builder-configuration/);
+    await warm();
+    const result = await submit();
+    assert.ok(result.cacheHit);
+    assert.equal(JSON.parse(result.packet.record).app, draft.id);
+    assert.equal(profile.app, draft.id);
+    assert.deepEqual(releases(), []);
+    assert.deepEqual(history(), []);
+    await assert.rejects(result.openArchive({}), /publication-unavailable/);
+    // The caller's copy is not an input to publication.
+    result.packet.bytes.fill(0);
+    result.packet.artifact = "forged";
+    assert.deepEqual(await result.publishFirst(), { id: draft.id });
+    assert.equal(usage().apps, 1);
+    assert.equal(usage().storageBytes, wasm.length);
+    assert.equal(usage().uploadsPerMinute, 3);
+    assert.ok(catalog.published(draft.id, publisher, sha(wasm)));
+    const [row] = releases();
+    assert.deepEqual(new Uint8Array(row.package), wasm);
+    const data = JSON.parse(row.manifest);
+    assert.equal(data.kind, "app");
+    assert.equal(data.primaryGenre, "productivity");
+    for (const key of ["id", "featured", "asset"]) assert.equal(key in data, false);
+    await assert.rejects(result.publishFirst(), /submission-denied/);
+    assert.deepEqual(history(), [{ id: draft.id, sha256: sha(wasm) }]);
+  }
+});
+
+test("first release drafts cannot cross actors, catalogs or profiles or overwrite a competing listing", async t => {
+  const { actor, accounts, catalog, draft, host, profile, publisher, submit, upload, usage, warm, write } =
+    await setup(t, { first: true, group: true });
+  const { request, reader } = await signIn(accounts);
+  write({ op: "grant", namespace: publisher, member: reader });
+  await assert.rejects(submit(upload({ cookie: request.headers.get("cookie") })), { status: 403 });
+  assert.throws(() => catalog.planPublication({ ...actor, apiToken: true }, draft), { status: 403 });
+  assert.throws(() => catalog.checkDraft(actor, structuredClone(draft)), { status: 403 });
+  const other = new Catalog(host.storage.sql, []);
+  other.enablePrivateAllowances();
+  assert.throws(() => other.checkDraft(actor, draft), { status: 403 });
+  profile.app = crypto.randomUUID();
+  await assert.rejects(submit(), /submission-profile/);
+  assert.equal(usage().uploadsPerMinute, 0);
+  profile.app = draft.id;
+  await warm();
+  const result = await submit();
+  const bytes = encode("someone else published first");
+  const { id } = write({ op: "publish", draft, listing: { namespace: publisher, name: draft.name,
+    shards: 1, id: draft.id }, filename: "other", bytes: bytes.buffer, sha256: sha(bytes) });
+  assert.notEqual(id, draft.id);
+  await assert.rejects(result.publishFirst(), /submission-denied/);
+  assert.ok(catalog.published(id, publisher, sha(bytes)));
+  assert.throws(() => catalog.planPublication(actor, draft), { status: 409 });
+  const route = await setup(t, { first: true, extra: { launch: "https://other.invalid/" } });
+  await assert.rejects(route.submit(), /submission-profile/);
+  assert.equal(route.usage().uploadsPerMinute, 0);
+});
+
+test("first release rechecks current build grants, account and package limits at commit", async t => {
+  const { profile, catalog, warm, submit, decision, limits, logout, usage } = await setup(t, { first: true });
+  let status = "active";
+  profile.status = () => status;
+  await warm();
+  const { publishFirst } = await submit();
+  decision.allowed = false;
+  await assert.rejects(publishFirst(), /entry-denied/);
+  decision.allowed = true;
+  status = "revoked";
+  await assert.rejects(publishFirst(), /build-inactive/);
+  status = "active";
+  limits({ apps: 0 });
+  await assert.rejects(publishFirst(), /count allowance/);
+  limits({ storageBytes: 1 });
+  await assert.rejects(publishFirst(), /storage allowance/);
+  limits({ uploadsPerMinute: 1 });
+  await assert.rejects(publishFirst(), { status: 429 });
+  limits({});
+  await logout();
+  await assert.rejects(publishFirst(), /submission-denied/);
+  assert.equal(usage().apps, 0);
+  assert.equal(usage().uploadsPerMinute, 1);
+  assert.deepEqual(catalog.rows("SELECT * FROM release_history"), []);
+});
+
+// Add a valid 1 MiB Wasm custom section (empty name) to reach the R2 path.
+function largeModule(wasm) {
+  const bytes = new Uint8Array(wasm.length + (1 << 20) + 4);
+  bytes.set(wasm);
+  bytes.set([0, 128, 128, 64, 0], wasm.length);
+  assert.ok(WebAssembly.validate(bytes));
+  return bytes;
+}
+
+test("first release uses real R2 reservation and cleanup, reauthorizing after the asynchronous upload", async t => {
+  for (const change of ["logout", "withdraw-grant", "quota", "none"]) {
+    const { draft, catalog, service, wasm, warm, submit, host, usage, logout, decision, limits } =
+      await setup(t, { first: true });
+    const bytes = largeModule(wasm);
+    service.budget.outputBytes = 2 << 20;
+    await warm(bytes);
+    await assert.rejects((await submit()).publishFirst(), /large-package-unavailable/);
+    let path, removed;
+    host.bucket = {
+      async put(key, stream, { sha256 }) {
+        path = key;
+        assert.match(key, /^launchpad\/v1\//);
+        assert.equal(usage().reservedApps, 1);
+        assert.equal(usage().reservedBytes, bytes.length);
+        assert.equal(Buffer.from(sha256).toString("hex"), sha(bytes));
+        assert.deepEqual(new Uint8Array(await new Response(stream).arrayBuffer()), bytes);
+        if (change === "logout") await logout();
+        if (change === "withdraw-grant") decision.allowed = false;
+        if (change === "quota") limits({ apps: 0 });
+        return { size: bytes.length };
+      },
+      delete(key) { removed = key; },
+    };
+    const { publishFirst } = await submit();
+    if (change === "none") {
+      assert.deepEqual(await publishFirst(), { id: draft.id });
+      assert.equal(removed, undefined);
+      assert.equal(usage().storageBytes, bytes.length);
+      assert.ok(catalog.published(draft.id, draft.namespace, sha(bytes)));
+    } else {
+      await assert.rejects(publishFirst(), /submission-denied|entry-denied|count allowance/);
+      assert.ok(path && removed === path);
+      assert.deepEqual(catalog.rows("SELECT * FROM package_objects"), []);
+      assert.deepEqual(catalog.rows("SELECT * FROM releases"), []);
+      assert.deepEqual(catalog.rows("SELECT * FROM release_history"), []);
+    }
+    assert.equal(usage().reservedApps, 0);
+    assert.equal(usage().uploadsPerMinute, 3);
+  }
 });

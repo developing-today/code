@@ -57,9 +57,9 @@ export async function replayRebuild({ hit, source, authority, previous }) {
   console.log("Reinstalled signed build", hit.build, previous.archive, manifest.id, checked.summary);
 }
 
-// For the submission proof, update an existing documentation package.
+// Exercise both an update and a first release without a placeholder.
 // The source file must never become its public download or its history.
-export async function checklistPublication(sourceBytes, submission = false) {
+export async function checklistPublication(sourceBytes, submission = false, first = false) {
   const actor = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const key = hex(await crypto.subtle.exportKey("raw", actor.publicKey));
   const publisher = "u-" + key;
@@ -76,10 +76,15 @@ export async function checklistPublication(sourceBytes, submission = false) {
     upload = { accounts, storage: db, catalog, origin: new URL(request.url).origin,
       cookie: request.headers.get("cookie") };
   }
-  const before = submission ?
+  const before = submission && !first ?
     new Uint8Array(await readFile(new URL("../../id/apps/checklist/README.md", import.meta.url))) : sourceBytes;
-  const { id: app } = write({ op: "publish", listing, filename: submission ? "README.md" : "main.roc",
-    bytes: before.slice().buffer, sha256: sha(before) });
+  if (first) {
+    upload.draft = catalog.planPublication({ id: publisher }, { ...listing, kind: "app",
+      description: "Keep a checklist", version: "1", primaryGenre: "productivity",
+      platforms: ["Web"], topology: "local" });
+  }
+  const { id: app } = upload?.draft ?? write({ op: "publish", listing,
+    filename: submission ? "README.md" : "main.roc", bytes: before.slice().buffer, sha256: sha(before) });
 
   async function publish(bytes) {
     const command = { listing: { ...listing, version: "1" },
@@ -106,7 +111,7 @@ export async function checklistPublication(sourceBytes, submission = false) {
     });
   }
 
-  async function verify({ hit, proof, source, archive, authority, openArchive }) {
+  async function verify({ hit, proof, source, archive, authority, openArchive, publishFirst }) {
     const { objects, blobs } = unpack(archive);
     function archived(id) {
       const file = objects.get(id);
@@ -133,7 +138,12 @@ export async function checklistPublication(sourceBytes, submission = false) {
     assert.equal(admitted.source, sha(sourceBytes));
     assert.equal("content/raw-blake3-256." + admitted.build, hit.build);
     assert.equal(catalog.published(app, publisher, buildSha256), false);
-    assert.equal((await publish(hit.bytes)).id, app);
+    if (first) {
+      assert.equal(catalog.one("SELECT count(*) AS n FROM releases").n, 0);
+      assert.equal(catalog.one("SELECT count(*) AS n FROM release_history").n, 0);
+      assert.equal((await publishFirst()).id, app);
+      console.log("First Checklist release without placeholder", app);
+    } else assert.equal((await publish(hit.bytes)).id, app);
     assert.equal(catalog.published(app, publisher, buildSha256), true);
 
     const registry = new NamespaceAuthority(db);
@@ -276,7 +286,7 @@ export async function checklistPublication(sourceBytes, submission = false) {
       assert.equal(catalog.published(app, publisher, buildSha256), false);
       if (submission) {
         const history = catalog.rows("SELECT sha256 FROM release_history WHERE id=? ORDER BY seq", app);
-        assert.deepEqual(history.map(row => row.sha256), [sha(before), buildSha256]);
+        assert.deepEqual(history.map(row => row.sha256), first ? [buildSha256] : [sha(before), buildSha256]);
         assert.ok(!history.some(row => row.sha256 === sha(sourceBytes)));
         console.log("Private source stayed out of catalog history", history.length);
       }

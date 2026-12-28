@@ -1,8 +1,10 @@
 // Trusted private Linux host only. The sole request payload is a Roc
-// entry file for an existing listing. The host chooses every service pin,
+// entry file for one app. The host chooses every service pin,
 // dependency edge and privilege. Neither an HTTP route nor a deploy hook.
 import { descriptor, digest } from "../graph/pack.mjs";
 import { readBoundedText } from "../src/bounded-body.mjs";
+import { admitRocBuild } from "../src/roc-build.mjs";
+import { firstListing, publishFirstRoc } from "./roc-first-publication.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { buildOrReuseAuthorized } from "./roc-builder.mjs";
 
@@ -13,11 +15,14 @@ function requireUpload(ok, reason = "submission-denied") {
   if (!ok) throw Error(reason);
 }
 
-function eligible(ctx, sha, revision) {
+function eligible(ctx, sha, revision, token) {
   const { catalog, listing, actor, profile: { app, publisher } } = ctx;
-  if (!catalog.published(app, publisher, sha, revision)) return false;
   try {
-    catalog.checkPublisher(actor, listing);
+    if (ctx.draft) catalog.checkDraft(actor, ctx.draft, token);
+    else {
+      if (!catalog.published(app, publisher, sha, revision)) return false;
+      catalog.checkPublisher(actor, listing);
+    }
     return true;
   } catch { return false; }
 }
@@ -95,7 +100,7 @@ function publishedArchive(ctx, { record, build, artifact }) {
 // Return to the trusted publisher host only. A candidate is not an
 // executable listing. No request field can name a publisher, app, source
 // path, compiler, cache, signing key, capability or publication policy.
-export async function submitRocEntry(request, { origin, accounts, catalog, storage, profile }, runner) {
+export async function submitRocEntry(request, { origin, accounts, catalog, storage, profile, draft, bucket }, runner) {
   const url = new URL(request.url);
   const size = request.headers.get("content-length");
   requireUpload(url.protocol === "https:" && url.origin === origin &&
@@ -111,16 +116,17 @@ export async function submitRocEntry(request, { origin, accounts, catalog, stora
   requireUpload(session && session.id === session.root && /^[a-f0-9]{64}$/.test(session.sessionHash) &&
     session.expires > Date.now() && !request.signal.aborted);
   const actor = { id: session.id };
-  const release = catalog.one("SELECT name,sha256 FROM releases WHERE id=? AND namespace=?", app, publisher);
+  if (draft !== undefined) catalog.checkDraft(actor, draft);
+  const release = draft ?? catalog.one("SELECT name,sha256 FROM releases WHERE id=? AND namespace=?", app, publisher);
   requireUpload(release);
-  const listing = { namespace: publisher, name: release.name, shards: 1 };
+  const listing = draft ? firstListing(draft, app, publisher) : { namespace: publisher, name: release.name, shards: 1 };
   const revision = catalog.publicationRevision(app);
-  const identity = { catalog, listing, profile, actor };
-  const current = () => !request.signal.aborted && eligible(identity, release.sha256, revision);
-  async function check() {
+  const identity = { catalog, listing, profile, actor, draft };
+  const current = token => !request.signal.aborted && eligible(identity, release.sha256, revision, token);
+  async function check(token) {
     const live = await accounts.sessionInfo(request);
     requireUpload(live && live.sessionHash === session.sessionHash && live.id === actor.id &&
-      live.root === actor.id && live.expires > Date.now() && current());
+      live.root === actor.id && live.expires === session.expires && live.expires > Date.now() && current(token));
   }
   storage.transactionSync(() => {
     requireUpload(current());
@@ -140,5 +146,19 @@ export async function submitRocEntry(request, { origin, accounts, catalog, stora
   const ctx = { ...identity, bytes, file, source, scope };
   const result = await buildOrReuseAuthorized(source, scopedService(ctx, check, { deadline: session.expires }), runner);
   await check();
-  return { ...result, source, openArchive: publishedArchive(ctx, result.packet) };
+  const candidate = { ...result, source, openArchive: publishedArchive(ctx, result.packet) };
+  if (draft) {
+    const { build, artifact } = result.packet;
+    const recheck = async token => {
+      const service = scopedService(ctx, () => check(token), {
+        published: { build, artifact }, deadline: session.expires,
+      });
+      const packet = await admitRocBuild(source, service);
+      await check(token);
+      requireUpload(JSON.parse(packet.record).expires > Date.now(), "publication-unavailable");
+      return packet;
+    };
+    candidate.publishFirst = () => publishFirstRoc(ctx, { origin, storage, bucket, recheck });
+  }
+  return candidate;
 }
