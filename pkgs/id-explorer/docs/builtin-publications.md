@@ -184,6 +184,12 @@ verification. Omitting `rebuild` keeps the existing review and stage checks
 without proving a second build. Older inventories need a new review to
 include the exact `app.toml` descriptor.
 
+The inventory retains an app's `cartridges/manifest.json` when present.
+This file supplies catalog provenance such as CHIP-8's upstream and
+vendor revisions. The app descriptor points to its exact bytes. Adding,
+removing or changing the manifest requires renewed review. Inspection
+does not fetch or execute any referenced cartridge.
+
 ### Retain the reviewed source tree
 
 Each operator review also supplies `inputs`, the independent build inventory

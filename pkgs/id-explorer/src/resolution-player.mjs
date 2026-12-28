@@ -6,7 +6,7 @@ import { parseTickIntervals, WebWasmApp } from "../../id/examples/roc-web-wasm/w
 import { digest } from "../graph/pack.mjs";
 import { MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
 import { splitName } from "./graph-names.mjs";
-import { NamespaceOverrides } from "./namespace-overrides.mjs";
+import { alteredResolution, NamespaceOverrides } from "./namespace-overrides.mjs";
 import { stableId } from "./namespace-registry.mjs";
 import { scoreBoards } from "./score-boards.mjs";
 
@@ -165,6 +165,8 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     return { ...view, replayed: true, finalStateHash: replayed.finalStateHash };
   }
 
+  const defaultOverride = event => profile.publishedDefault && event.target === ref && alteredResolution(event);
+
   // The board asks again before and after signing and for each standings
   // read. No cached "verified" result outlives a local withdrawal.
   function eligible(facts) {
@@ -172,13 +174,13 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
       current(structuredClone(facts)) === true);
     const permission = consent();
     check(permission?.privateArchive === true && permission.publicGraph === true && !permission.replicate);
-    const row = link(facts.runId), { target, binding, altered } = row.event;
+    const row = link(facts.runId), { target, binding } = row.event;
     const status = local(target, row.ledger, "check", row.event);
     check(status?.eligible === true && status.held === true && status.safe === true && status.retracted === false &&
       status.authoritative === true && status.publishable === true &&
       material(row.event).version === row.effect.version && row.effect.ref === target && row.effect.binding === binding &&
       // A same-bytes override must not leak onto a published default board.
-      !(altered && target === ref && profile.publishedDefault) &&
+      !defaultOverride(row.event) &&
       (facts.result === undefined || facts.result === row.digest) &&
       (facts.role === undefined || facts.role === role && same(facts.args, args)) &&
       (facts.issue === undefined || facts.issue === row.effect.issue && facts.completion === row.effect.completion) &&
@@ -225,7 +227,8 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
       const status = local(event.target, ledger, "check", event);
       check(status?.eligible === true && typeof status.retracted === "boolean");
       const receipt = result.receipt;
-      const verified = result.verified === true && !status.retracted && status.safe === true && status.held === true &&
+      const verified = result.verified === true && !defaultOverride(event) &&
+        !status.retracted && status.safe === true && status.held === true &&
         status.authoritative === true && status.publishable === true && receipt?.runId === runId &&
         receipt.playerId === owner && receipt.evidenceSha256 === row.digest &&
         Number.isSafeInteger(receipt.score) && receipt.score >= 0;

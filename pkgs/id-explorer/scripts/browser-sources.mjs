@@ -97,6 +97,13 @@ export async function browserSources(root) {
         if (name !== main) check(exposed.every(x => siblings.includes(x + ".roc")), name);
         for (const sibling of siblings) children.push(path.join(parent, sibling));
         if (name === main) children.push(dir + "/app.toml", dir + "/web/build.sh");
+      } else if (name === dir + "/app.toml") {
+        // catalog.py also reads this app-local manifest for upstream
+        // and vendor provenance. Do not follow links from the checkout.
+        const cartridges = dir + "/cartridges";
+        if ((await readdir(await local(dir, true))).includes("cartridges") &&
+          (await readdir(await local(cartridges, true))).includes("manifest.json"))
+          children.push(cartridges + "/manifest.json");
       } else if (name === dir + "/web/build.sh" || name === "scripts/build-midway.sh") {
         if (name !== "scripts/build-midway.sh" && utf8.decode(bytes).includes("/scripts/build-midway.sh")) children.push("scripts/build-midway.sh");
         else {
