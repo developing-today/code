@@ -161,10 +161,7 @@ digit_grid = |rows, n, t| {
 }
 
 digit_value : U8 -> U64
-digit_value = |byte| List.find_first(RocList.range(1, 10), |v| digit_byte(v) == byte) ?? 0
-
-digit_byte : U64 -> U8
-digit_byte = |v| List.get([48, 49, 50, 51, 52, 53, 54, 55, 56, 57], v) ?? 46
+digit_value = |byte| if byte >= 49 and byte <= 57 { (byte - 48).to_u64() } else { 0 }
 
 ## ---- regions -----------------------------------------------------------------
 
@@ -244,9 +241,12 @@ sat_sub = |a, b| if a > b { a - b } else { 0 }
 ## 500 to start, +10 per settled cell, +250 for solving, -1 per move,
 ## -25 per hint, never below zero.
 score : Model -> U64
-score = |model| {
-    earned = 500 + settled(model) * 10 + (if model.won { 250 } else { 0 })
-    sat_sub(earned, move_count(model) + model.hints * 25)
+score = |model| points(model, settled(model), move_count(model))
+
+points : Model, U64, U64 -> U64
+points = |model, complete, moves| {
+    earned = 500 + complete * 10 + (if model.won { 250 } else { 0 })
+    sat_sub(earned, moves + model.hints * 25)
 }
 
 coord_text : U64, U64 -> Str
@@ -358,7 +358,8 @@ undo = |model|
     if List.is_empty(model.history) {
         model
     } else {
-        play(deal(model.seed, model.size_pref), List.drop_last(model.history, 1))
+        # History contains only accepted moves, just as it does in restore.
+        List.fold(List.drop_last(model.history, 1), deal(model.seed, model.size_pref), apply_move)
     }
 
 new_game : Model, Str, Str -> Model
@@ -438,16 +439,17 @@ next_cells = |model, move| {
             Err(Illegal)
         } else {
             line = List.map(pattern, digit_value)
-            clue_line = List.sublist(model.clues, { start: r * n, len: n })
+            offset = r * n
             fits = List.all(RocList.range(0, n), |c| {
                 byte = List.get(pattern, c) ?? 0
-                clue = value_at(clue_line, c)
-                (byte == 46 or digit_value(byte) > 0) and (clue == 0 or byte == 46 or digit_value(byte) == clue)
+                clue = value_at(model.clues, offset + c)
+                v = value_at(line, c)
+                byte == 46 or (v > 0 and (clue == 0 or clue == v))
             })
             if !fits {
                 Err(Illegal)
             } else {
-                kept = List.map_with_index(line, |v, c| if value_at(clue_line, c) > 0 { 0 } else { v })
+                kept = List.map_with_index(line, |v, c| if value_at(model.clues, offset + c) > 0 { 0 } else { v })
                 Ok(List.concat(List.concat(List.take_first(model.cells, r * n), kept), List.drop_first(model.cells, (r + 1) * n)))
             }
         }
@@ -527,15 +529,18 @@ view = |model| {
     }
     numbers = "   ${Str.join_with(List.map(RocList.range(0, n), |c| "  ${(c + 1).to_str()} "), "")}"
     border = |r| "   ${Str.join_with(List.map(RocList.range(0, n), |c| "+${edge_h(r, c)}"), "")}+"
-    row_line = |r| "${RocText.pad_left((r + 1).to_str(), 2)} ${Str.join_with(List.map(RocList.range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
+    row_line = |r| " ${(r + 1).to_str()} ${Str.join_with(List.map(RocList.range(0, n), |c| "${edge_v(r, c)}${face(r * n + c)}"), "")}${edge_v(r, n)}"
     lines = List.fold(RocList.range(0, n), [], |acc, r| List.concat(acc, [border(r), row_line(r)]))
     filled = List.len(List.keep_if(grid, |v| v > 0))
+    complete = settled(model)
+    moves = move_count(model)
+    total = points(model, complete, moves).to_str()
     title = "FILLOMINO ${n.to_str()}x${n.to_str()} seed=${model.seed.to_str()}"
-    goal = "Goal: fill every cell so each region has exactly as many cells as its number. Score: ${score(model).to_str()} pts (500 start, +10/settled cell, +250 solve, -1/move, -25/hint; hints used ${model.hints.to_str()})"
-    status = if model.won { "SOLVED: every region has its size" } else if model.gave_up { "GAVE UP after ${move_count(model).to_str()} moves - score ${score(model).to_str()}" } else { "Filled ${filled.to_str()}/${(n * n).to_str()} - settled ${settled(model).to_str()} - conflicts ${List.len(conflicts).to_str()} - moves ${move_count(model).to_str()}" }
+    goal = "Goal: fill every cell so each region has exactly as many cells as its number. Score: ${total} pts (500 start, +10/settled cell, +250 solve, -1/move, -25/hint; hints used ${model.hints.to_str()})"
+    status = if model.won { "SOLVED: every region has its size" } else if model.gave_up { "GAVE UP after ${moves.to_str()} moves - score ${total}" } else { "Filled ${filled.to_str()}/${(n * n).to_str()} - settled ${complete.to_str()} - conflicts ${List.len(conflicts).to_str()} - moves ${moves.to_str()}" }
     feedback =
         if model.won {
-            ["Solved in ${move_count(model).to_str()} moves with ${model.hints.to_str()} hint(s) - [Next] deals a bigger puzzle"]
+            ["Solved in ${moves.to_str()} moves with ${model.hints.to_str()} hint(s) - [Next] deals a bigger puzzle"]
         } else if model.gave_up {
             ["No shame: [Next] deals a fresh puzzle, [Undo] takes back giving up, [Reset] retries this deal"]
         } else if !(List.is_empty(conflicts)) {
@@ -559,36 +564,43 @@ wants = |_model| "{}"
 grid_text : List(U64), U64 -> List(Str)
 grid_text = |grid, n| List.map(RocList.range(0, n), |r| Str.join_with(List.map(List.sublist(grid, { start: r * n, len: n }), |v| if v > 0 { v.to_str() } else { "." }), ""))
 
-## The public projection: the clues and the player's own numbers. The
-## solution never appears.
+## Both wire formats have fixed fields. Quote variable strings with the
+## shared JSON encoder and keep its output ceiling for long histories.
+json_strings : List(Str) -> Str
+json_strings = |values| "[${Str.join_with(List.map(values, RocJson.quote), ",")}]"
+
+json_bool : Bool -> Str
+json_bool = |value| if value { "true" } else { "false" }
+
+## The public projection contains no solution or private history.
 records : Model -> Str
-records = |model| RocJson.encode_or(
-    RocJson.Object([
-        { key: "app_id", value: RocJson.String("fillomino") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "size", value: RocJson.Number(model.size.to_str()) },
-        { key: "clues", value: RocJson.from_strings(grid_text(model.clues, model.size)) },
-        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
-        { key: "settled", value: RocJson.Number(settled(model).to_str()) },
-        { key: "conflicts", value: RocJson.Number(List.len(conflict_cells(model)).to_str()) },
-        { key: "moves", value: RocJson.Number(move_count(model).to_str()) },
-        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
-        { key: "score", value: RocJson.Number(score(model).to_str()) },
-        { key: "gave_up", value: RocJson.Bool(model.gave_up) },
-        { key: "won", value: RocJson.Bool(model.won) },
-        {
-            key: "app_result",
-            value: RocJson.Object([
-                { key: "app_id", value: RocJson.String("fillomino") },
-                { key: "result_kind", value: RocJson.String("completion") },
-                { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${move_count(model).to_str()} moves, ${model.hints.to_str()} hints, score ${score(model).to_str()}") },
-            ]),
-        },
-    ]),
-    "{}",
-)
+records = |model| {
+    n = model.size.to_str()
+    complete = settled(model)
+    moves = move_count(model)
+    move_text = moves.to_str()
+    hints = model.hints.to_str()
+    total = points(model, complete, moves).to_str()
+    outcome = if model.won { "won" } else { "in_progress" }
+    summary = "${n}x${n} in ${move_text} moves, ${hints} hints, score ${total}"
+    Str.join_with([
+        "{\"app_id\":\"fillomino\"",
+        "\"seed\":${model.seed.to_str()}",
+        "\"size\":${n}",
+        "\"clues\":${json_strings(grid_text(model.clues, model.size))}",
+        "\"cells\":${json_strings(grid_text(model.cells, model.size))}",
+        "\"settled\":${complete.to_str()}",
+        "\"conflicts\":${List.len(conflict_cells(model)).to_str()}",
+        "\"moves\":${move_text}",
+        "\"hints\":${hints}",
+        "\"score\":${total}",
+        "\"gave_up\":${json_bool(model.gave_up)}",
+        "\"won\":${json_bool(model.won)}",
+        "\"app_result\":{\"app_id\":\"fillomino\",\"result_kind\":\"completion\",\"players\":[\"player\"]",
+        "\"outcome\":\"${outcome}\"",
+        "\"summary\":${RocJson.quote(summary)}}}",
+    ], ",")
+}
 
 ## ---- snapshot and restore ------------------------------------------------------
 
@@ -598,17 +610,17 @@ records = |model| RocJson.encode_or(
 ## kept as a check on the replay. The version-1 format itself is unchanged,
 ## so snapshots written before hints existed restore exactly as before.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(
-    RocJson.Object([
-        { key: "version", value: RocJson.Number("1") },
-        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
-        { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
-        { key: "history", value: RocJson.from_strings(model.history) },
-        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
-        { key: "won", value: RocJson.Bool(model.won) },
-    ]),
-    "{}",
-)
+snapshot = |model| {
+    text = Str.join_with([
+        "{\"version\":1",
+        "\"seed\":${model.seed.to_str()}",
+        "\"size_pref\":${model.size_pref.to_str()}",
+        "\"history\":${json_strings(model.history)}",
+        "\"cells\":${json_strings(grid_text(model.cells, model.size))}",
+        "\"won\":${json_bool(model.won)}}",
+    ], ",")
+    if Str.count_utf8_bytes(text) <= RocJson.max_output_bytes { text } else { "{}" }
+}
 
 ## Re-deal and replay; any move that does not apply, or a cells or won
 ## field that disagrees with the replay, restores a fresh seed-zero game.
@@ -651,6 +663,63 @@ set_moves = |model| {
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
+
+## Byte-for-byte oracles for the optimized projections. Only the tests
+## need to construct and recursively encode arbitrary JSON trees.
+reference_records : Model -> Str
+reference_records = |model| RocJson.encode_or(
+    RocJson.Object([
+        { key: "app_id", value: RocJson.String("fillomino") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "size", value: RocJson.Number(model.size.to_str()) },
+        { key: "clues", value: RocJson.from_strings(grid_text(model.clues, model.size)) },
+        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
+        { key: "settled", value: RocJson.Number(settled(model).to_str()) },
+        { key: "conflicts", value: RocJson.Number(List.len(conflict_cells(model)).to_str()) },
+        { key: "moves", value: RocJson.Number(move_count(model).to_str()) },
+        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
+        { key: "score", value: RocJson.Number(score(model).to_str()) },
+        { key: "gave_up", value: RocJson.Bool(model.gave_up) },
+        { key: "won", value: RocJson.Bool(model.won) },
+        {
+            key: "app_result",
+            value: RocJson.Object([
+                { key: "app_id", value: RocJson.String("fillomino") },
+                { key: "result_kind", value: RocJson.String("completion") },
+                { key: "players", value: RocJson.Array([RocJson.String("player")]) },
+                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                { key: "summary", value: RocJson.String("${model.size.to_str()}x${model.size.to_str()} in ${move_count(model).to_str()} moves, ${model.hints.to_str()} hints, score ${score(model).to_str()}") },
+            ]),
+        },
+    ]),
+    "{}",
+)
+
+reference_snapshot : Model -> Str
+reference_snapshot = |model| RocJson.encode_or(
+    RocJson.Object([
+        { key: "version", value: RocJson.Number("1") },
+        { key: "seed", value: RocJson.Number(model.seed.to_str()) },
+        { key: "size_pref", value: RocJson.Number(model.size_pref.to_str()) },
+        { key: "history", value: RocJson.from_strings(model.history) },
+        { key: "cells", value: RocJson.from_strings(grid_text(model.cells, model.size)) },
+        { key: "won", value: RocJson.Bool(model.won) },
+    ]),
+    "{}",
+)
+
+expect List.all([0, 3, 6, 23], |seed| {
+    start = init(seed)
+    mid = play(start, ["hint", List.get(set_moves(start), 0) ?? ""])
+    List.all([start, mid, update(mid, 0, "give up"), play(start, solving_moves(start))], |m|
+        records(m) == reference_records(m) and snapshot(m) == reference_snapshot(m))
+})
+expect {
+    start = init(0)
+    escaped = { ..start, history: ["quote \" slash \\ newline\n"] }
+    too_long = { ..start, history: [Str.repeat("x", 65536)] }
+    snapshot(escaped) == reference_snapshot(escaped) and snapshot(too_long) == "{}"
+}
 
 ## Every bank puzzle, under every transform, has a valid solution that
 ## agrees with its clues, and the clues alone are not already a solution.

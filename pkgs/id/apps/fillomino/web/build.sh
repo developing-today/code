@@ -13,8 +13,9 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=fillomino-web.wasm
-$WASM_OPT -Os --all-features fillomino-web.wasm -o fillomino-web.wasm.opt
+# Build this guest independently of any previous Roc cache entries.
+"$ROC" build --no-cache --opt=size main.roc --target=wasm32 --wasm-memory=8454144 --output=fillomino-web.wasm
+"$WASM_OPT" -Os -Oz --reorder-functions --all-features fillomino-web.wasm -o fillomino-web.wasm.opt
 mv fillomino-web.wasm.opt fillomino-web.wasm
 $WASM_TOOLS strip fillomino-web.wasm -o fillomino-web.wasm.stripped
 mv fillomino-web.wasm.stripped fillomino-web.wasm
