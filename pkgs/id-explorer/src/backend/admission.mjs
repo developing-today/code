@@ -86,6 +86,24 @@ export function backendAdmissions({ storage, pool, host }) {
     return { origin, envelope, sandbox };
   }
 
+  function disclosure(publisher, backend, artifact, route, origin, callers, interval) {
+    const effects = [...origin.effects];
+    if (origin.libraries.length) effects.push("dependency");
+    if (callers.length) effects.push("backend-call");
+    if (interval !== null) effects.push("interval");
+    const id = code({ publisher, backend, artifact, route, origin, callers, interval });
+    return { id, effects, pins: origin.libraries, callers, interval };
+  }
+  async function describe(input) {
+    const { backend, artifact, route, callers, intervalMs } = structuredClone(input);
+    check(token(backend) && key(artifact) && ["roc", "wasm"].includes(route));
+    const publisher = principal("publish", backend);
+    const { origin } = await signed(backend, publisher, artifact);
+    check((route === "roc") === (origin.route === "service-roc") && publisher === principal("publish", backend));
+    return disclosure(publisher, backend, artifact, route, origin, identifiers(callers),
+      intervalMs === null ? null : range(intervalMs, 1000, 86400000));
+  }
+
   async function submit(input) {
     const form = structuredClone(input);
     const { backend, route, abi, artifact, source, sourceLicense, license, ownership,
@@ -102,15 +120,12 @@ export function backendAdmissions({ storage, pool, host }) {
     const extra = additional();
     if (extra) check(text(whyLicense) && text(whySafe) && affirmation === true);
     const interval = form.intervalMs === null ? null : range(form.intervalMs, 1000, 86400000);
-    const privileged = origin.effects.length > 0 || origin.libraries.length > 0 || callers.length > 0 || interval !== null;
-    check(!privileged || text(justification));
+    const { effects, id: acknowledged } = disclosure(publisher, backend, artifact, route, origin, callers, interval);
+    const privileged = effects.length > 0;
+    check(!privileged || (text(justification) && form.acknowledged === acknowledged));
     const submission = { source, sourceLicense, license, ownership, proof,
       ...(route === "wasm" ? { whyWasm } : {}), ...(extra ? { whyLicense, whySafe, affirmation } : {}),
-      ...(privileged ? { justification } : {}) };
-    const effects = [...origin.effects];
-    if (origin.libraries.length) effects.push("dependency");
-    if (callers.length) effects.push("backend-call");
-    if (interval !== null) effects.push("interval");
+      ...(privileged ? { justification, acknowledged } : {}) };
     const plan = { backend, publisher, artifact, abi, codec: "roc_snapshot", service: "isolated",
       origin, effects, clients, callers, idle, stepMs: range(form.stepMs, 1, 86400000),
       maxSteps: range(form.maxSteps, 1, 128), maxStateBytes: 32768, budget: limits(host.budget(backend)) };
@@ -238,5 +253,5 @@ export function backendAdmissions({ storage, pool, host }) {
       return execute(m, checkpoint, events);
     },
   });
-  return Object.freeze({ upload, submit, review, evidence, admitted, prepare, executor });
+  return Object.freeze({ upload, describe, submit, review, evidence, admitted, prepare, executor });
 }
