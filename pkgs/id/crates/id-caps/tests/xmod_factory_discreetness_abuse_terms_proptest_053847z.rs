@@ -190,16 +190,24 @@ proptest! {
 
         // Sense-key projection rejects any non-AmbientRead impurity and any unmapped used_impure entry.
         let sw_partition = sw_used.partition_by_purity();
-        prop_assert!(matches!(
-            sense_key_projection(&sw_partition),
-            Err(SenseKeyRefusal { kind: ImpurityKind::StateWrite, .. })
-        ));
+        prop_assert!(
+            matches!(
+                sense_key_projection(&sw_partition),
+                Err(SenseKeyRefusal { kind: ImpurityKind::StateWrite, .. })
+            ),
+            "expected StateWrite sense-key refusal"
+        );
 
+        // Current PurityPartition shape: no `level` field; the derived
+        // level lives in `derived_level`, and the old `Impure` maps to
+        // UnscopedImpure.
         let unmapped_partition = PurityPartition {
-            level: PurityLevel::Impure,
             used_pure: names(&["layout.self"]),
             used_impure: names(&[unknown_cap.as_str()]),
             impurities: BTreeMap::new(),
+            certified: false,
+            certified_pure: false,
+            derived_level: PurityLevel::UnscopedImpure,
         };
         prop_assert_eq!(
             sense_key_projection(&unmapped_partition),
