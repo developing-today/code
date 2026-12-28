@@ -121,9 +121,9 @@ proptest! {
         let stale_res = ops.route_operation(&entity, Some(&stale_region_route), kind, requested_at);
         match stale_res {
             Ok(RouteDecision::StaleRoute(sr)) => {
-                prop_assert_eq!(sr.entity_ref, entity);
-                prop_assert_eq!(sr.presented_region, target_region);
-                prop_assert_eq!(sr.current_region, source_region);
+                prop_assert_eq!(sr.entity_ref, entity.clone());
+                prop_assert_eq!(sr.presented_region, target_region.clone());
+                prop_assert_eq!(sr.current_region, source_region.clone());
                 prop_assert_eq!(sr.new_owner_epoch, owner_epoch);
                 prop_assert_eq!(sr.region_map_epoch, region_map_epoch);
                 prop_assert!(sr.retryable);
