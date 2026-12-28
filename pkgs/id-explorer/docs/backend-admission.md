@@ -50,8 +50,15 @@ clock declaration cannot open an independent background timer.
 Accepted candidates become installable only after the operator runs
 metered initialization and a snapshot/restore round trip. For a live
 upgrade, supply the current checkpoint to `prepare`. The scheduler checks
-the restore trial against that exact state at installation. Every call
-rechecks current authority and artifact identity. Time, gas, memory and
+the restore trial against that exact state at installation. Preparation, installation, player turns, alarms and operator execution
+all use the same version check as release review. Recheck the exact
+request, publisher ownership, source custody, active authority, pinned
+libraries and the private world's revocation record. A previous approval
+or a retained copy of an executor manifest cannot revive a revoked
+version. Repeat these checks after worker completion. A withdrawn
+authority prevents the result from committing, with the reservation
+still charged and the earlier checkpoint unchanged. The historical
+review decision remains available to an authorized reviewer. Time, gas, memory and
 wire limits apply independently of pooled soft budgets. On failure the
 previous checkpoint stays in custody.
 
