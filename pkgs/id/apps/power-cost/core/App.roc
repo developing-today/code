@@ -613,9 +613,8 @@ job_prompt = |level, set_no, seed| if set_no == 0 and seed % 7 == 0 {
     if level == 1 { "Job 1: 100 W, 10 h/day, 1 day, 10 cents/kWh. Cost in cents?" } else if level == 2 { "Job 2: 500 W, 2 h/day, 7 days, 20 cents/kWh. Cost in cents?" } else if level == 3 { "Job 3: 1500 W, 4 h/day, 28 days, 16.5 cents/kWh. Cost in cents?" } else if level == 4 { "Job 4: 100 W, 24 h/day, 30 days, 20 cents/kWh. Cost in cents?" } else if level == 5 { "Job 5: 750 W, 8 h/day, 30 days, 16.5 cents/kWh. Cost in cents?" } else if level == 6 { "Job 6: 60 W, 5 h/day, 365 days, 15 cents/kWh. Cost in cents?" } else if level == 7 { "Job 7: 2000 W, 3 h/day, 14 days, 25 cents/kWh. Cost in cents?" } else if level == 8 { "Job 8: 1200 W, 6.5 h/day, 31 days, 18.5 cents/kWh. Cost in cents?" } else { "" }
 } else {
     p = job_params(level, set_no, seed)
-    text = number_text([level, set_no + 1, p.days])
-    set_part = if set_no == 0 { "" } else { " (set ${text_at(text, 1)})" }
-    "Job ${text_at(text, 0)}${set_part}: ${fixed(p.watts, 10)} W, ${fixed(p.hours, 100)} h/day, ${text_at(text, 2)} day(s), ${fixed(p.rate, 1000)} cents/kWh. Cost in cents?"
+    set_part = if set_no == 0 { "" } else { " (set ${(set_no + 1).to_str()})" }
+    "Job ${level.to_str()}${set_part}: ${fixed(p.watts, 10)} W, ${fixed(p.hours, 100)} h/day, ${p.days.to_str()} day(s), ${fixed(p.rate, 1000)} cents/kWh. Cost in cents?"
 }
 
 job_answer : U64, U64, U64 -> U64
@@ -775,8 +774,7 @@ start_campaign = |m, set_no, banked| {
     if set_no == 0 {
         { ..next, message: "Job 1/8: answer exactly - no shortage, no overshoot. Dial the pick with +/+10/+100/-/-10/-100 then answer, or answer <n>." }
     } else {
-        text = number_text([set_no + 1, banked])
-        { ..next, message: "Set ${text_at(text, 0)} (banked score ${text_at(text, 1)}): Job 1/8, harder loads. Answer exactly - answer <n>, or dial the pick then answer." }
+        { ..next, message: "Set ${(set_no + 1).to_str()} (banked score ${banked.to_str()}): Job 1/8, harder loads. Answer exactly - answer <n>, or dial the pick then answer." }
     }
 }
 
@@ -816,10 +814,9 @@ quit_game = |m, words| if List.len(words) != 1 {
     { ..m, ok: Bool.False, message: "ERROR: no game running. Type challenge to start the 8-job challenge. Nothing changed." }
 } else {
     cleared = clear_game(m)
-    text = number_text([m.game_level, m.game_score])
     { ..cleared,
         ok: Bool.True,
-        message: "Left the game at job ${text_at(text, 0)}/8 with score ${text_at(text, 1)}; that progress is gone. Type challenge to start again, or use the calculator.",
+        message: "Left the game at job ${m.game_level.to_str()}/8 with score ${m.game_score.to_str()}; that progress is gone. Type challenge to start again, or use the calculator.",
     }
 }
 
@@ -857,12 +854,11 @@ handle_hint = |model, words| {
         { ..model, ok: Bool.True, message: "NOTICE: hint 3/3: ${job_hint(model.game_level, model.game_set, model.game_seed, 3)} No hints left on this job; repeating it is free." }
     } else {
         hints = model.game_hints + 1
-        text = number_text([hints, model.game_level, hint_cost(model.game_level)])
         base = clear_prev(model)
         { ..base,
             game_hints: hints,
             ok: Bool.True,
-            message: "Hint ${text_at(text, 0)}/3: ${job_hint(model.game_level, model.game_set, model.game_seed, hints)} Each hint on job ${text_at(text, 1)} takes ${text_at(text, 2)} points off its award, and hints cannot be undone.",
+            message: "Hint ${hints.to_str()}/3: ${job_hint(model.game_level, model.game_set, model.game_seed, hints)} Each hint on job ${model.game_level.to_str()} takes ${hint_cost(model.game_level).to_str()} points off its award, and hints cannot be undone.",
         }
     }
 }
@@ -1006,9 +1002,8 @@ game_lines = |m| {
             "Type next for a harder set (score banked), challenge to restart, reset to clear, or use the calculator.",
         ]
     } else if m.game_status == 3 {
-        text = number_text([m.game_level, m.game_score])
         [
-            "GAME OVER on job ${text_at(text, 0)}/8. Final score: ${text_at(text, 1)} (grade ${grade_for(m.game_score, m.game_banked, m.game_status)}).",
+            "GAME OVER on job ${m.game_level.to_str()}/8. Final score: ${m.game_score.to_str()} (grade ${grade_for(m.game_score, m.game_banked, m.game_status)}).",
             "Type next to retry this set, challenge to restart, or reset to clear.",
         ]
     } else {
