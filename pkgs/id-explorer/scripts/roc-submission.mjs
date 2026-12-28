@@ -4,7 +4,10 @@
 import { descriptor, digest } from "../graph/pack.mjs";
 import { validPersonID } from "../src/linked-ids.mjs";
 import { readBoundedText } from "../src/bounded-body.mjs";
-import { admitRocBuild } from "../src/roc-build.mjs";
+import { verifyDemo } from "../player/isolation/release-demo.mjs";
+import { releaseManifest } from "../src/named-release.mjs";
+import { admitRocBuild, reopenRocBuild } from "../src/roc-build.mjs";
+import { watchRocHistory } from "./roc-history.mjs";
 import { firstListing, publishFirstRoc } from "./roc-first-publication.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { inviteViewer, promotion, publisherScope } from "./roc-group.mjs";
@@ -32,7 +35,7 @@ function eligible(ctx, sha, revision, token) {
   } catch { return false; }
 }
 
-function scopedService(ctx, check, { published, deadline } = {}) {
+function scopedService(ctx, check, { published, deadline, include } = {}) {
   const { profile, actor, file, source, bytes, scope } = ctx;
   const { app, publisher, archive } = profile;
   const authorized = async request => {
@@ -46,6 +49,7 @@ function scopedService(ctx, check, { published, deadline } = {}) {
       const grant = await authorized(request);
       if (request.id !== source) {
         const approved = await profile.authorizedFile(grant);
+        include?.(request.id, approved?.file?.hash);
         await check();
         return approved;
       }
@@ -89,10 +93,7 @@ function scopeFor(profile, actor, source) {
   ])));
 }
 
-// The trusted host can retain this locator with a release. It grants no
-// rights. Reopening needs fresh policy, dependencies and an active package,
-// without the uploader's cookie, request, source bytes or signing keys.
-export async function reopenSubmittedRoc(reference, { catalog, archives, storage, profile }, access) {
+function retainedContext(reference, { archives, storage, profile }) {
   const { key, actor, file, build, artifact, buildSha256 } = structuredClone(reference);
   const source = descriptor(file);
   profile = { ...profile };
@@ -100,11 +101,65 @@ export async function reopenSubmittedRoc(reference, { catalog, archives, storage
   requireUpload(graphId(profile.scope) && graphId(build) && graphId(artifact), "publication-unavailable");
   const scope = scopeFor(profile, actor, source);
   profile.archive = bindRocArchive(archives, storage, { actor, app, publisher, scope, source });
+  return { profile, file, source, scope, key, actor: { id: actor }, build, artifact, buildSha256 };
+}
+
+// Rehearse one retained authored demo on the trusted publisher host.
+// Never hand out an archive, current-package lease or reusable admission.
+export async function replaySubmittedRoc(request, host, selection) {
+  let watch;
+  try {
+    watch = await watchRocHistory(request, host, selection);
+    const { pin, record, signal, include } = watch;
+    const { profile, file, source, scope, key, actor, build, artifact, buildSha256 } =
+      retainedContext(host.history.reference, host);
+    requireUpload(actor.id === record.actor && source === record.source && build === record.evidence &&
+      artifact === record.artifact && buildSha256 === record.buildSha256);
+    const check = async () => {
+      await watch.check();
+      requireUpload(profile.archive.live(key));
+    };
+    await check();
+    const ctx = { profile, file, source, scope, key, actor };
+    const service = scopedService(ctx, check, { published: { build, artifact }, include });
+    const { packet, wasm, evidence, entry } = await reopenRocBuild(source, service);
+    const manifest = releaseManifest({ ...record, record: packet.record });
+    requireUpload(packet.build === build && packet.artifact === artifact && manifest.id === pin.manifest);
+    include(wasm.file.hash, evidence.file.hash, entry.file.hash, manifest.file.hash);
+    await check();
+    const bytes = await host.history.readDemo(pin.demo);
+    requireUpload(bytes instanceof Uint8Array && bytes.length <= 256 << 10);
+    const copy = new Uint8Array(bytes);
+    include(digest(copy));
+    await check();
+    const { runtime } = host;
+    const { summary } = await verifyDemo(packet, {
+      ...runtime, releaseSignal: signal,
+      async status(...args) {
+        await check();
+        const status = await runtime.status(...args);
+        await check();
+        return status;
+      },
+    }, pin.demo, copy);
+    await check();
+    return { binding: pin.binding, manifest: pin.manifest, ...summary };
+  } catch { throw Error("history-unavailable"); }
+  finally { watch?.close(); }
+}
+
+// The trusted host can retain this locator with a release. It grants no
+// rights. Reopening needs fresh policy, dependencies and an active package,
+// without the uploader's cookie, request, source bytes or signing keys.
+export async function reopenSubmittedRoc(reference, host, access) {
+  const { catalog } = host;
+  const ctx = retainedContext(reference, host);
+  const { profile, source, key, build, artifact, buildSha256 } = ctx;
+  const { app, publisher } = profile;
   const revision = catalog.publicationRevision(app);
   const current = () => catalog.published(app, publisher, buildSha256, revision) && profile.archive.live(key);
   const check = () => requireUpload(current(), "publication-unavailable");
   check();
-  const ctx = { profile, file, source, scope, key, actor: { id: actor } };
   const service = scopedService(ctx, check, { published: { build, artifact } });
   const archive = await rocReleaseArchive(source, service, {
     ...access, allowed: (reader, row) => row.buildSha256 === buildSha256 && current() &&
