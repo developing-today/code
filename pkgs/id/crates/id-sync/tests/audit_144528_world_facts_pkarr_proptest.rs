@@ -156,7 +156,7 @@ proptest! {
             ],
         )
         .unwrap();
-        let tampered_item = PkarrItem::sign(&world_sk, issued_at * 1_000_000, dns_packet);
+        let tampered_item = PkarrItem::sign_packet(&world_sk, issued_at * 1_000_000, dns_packet).unwrap();
         let payload = tampered_item.to_relay_payload();
 
         prop_assert!(resolve_facts(&world_vk, &payload).is_err());
@@ -208,7 +208,7 @@ proptest! {
             ],
         )
         .unwrap();
-        let item = PkarrItem::sign(&world_sk, issued_at * 1_000_000, dns_packet);
+        let item = PkarrItem::sign_packet(&world_sk, issued_at * 1_000_000, dns_packet).unwrap();
         prop_assert!(resolve_facts(&world_vk, &item.to_relay_payload()).is_err());
     }
 
