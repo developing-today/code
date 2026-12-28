@@ -79,19 +79,22 @@ fn parse_view_and_session_updates_handle_views_and_input_refusals() -> Result<()
         return Err(format!("expected RemoteSessionUpdate::View(42), got {update_view:?}"));
     }
 
+    // The shell contract now enumerates input_refused event/reason values;
+    // this pair mirrors production's own contract fixture (lib.rs tests).
     let refusal_frame = json!({
         "type": "input_refused",
-        "event": "pointer",
-        "reason": "stale_revision"
+        "event": "secondary_press",
+        "environment": "android",
+        "reason": "no_secondary_button"
     });
     let update_refusal = parse_session_update(&refusal_frame)
         .map_err(|err| format!("parse_session_update(input_refused) failed: {err}"))?;
     match update_refusal {
         Some(RemoteSessionUpdate::InputRefused(refusal)) => {
-            if refusal.event != "pointer" || refusal.reason != "stale_revision" {
+            if refusal.event != "secondary_press" || refusal.reason != "no_secondary_button" {
                 return Err(format!("unexpected refusal fields: {refusal:?}"));
             }
-            if !refusal.to_string().contains("pointer") {
+            if !refusal.to_string().contains("secondary_press") {
                 return Err("RemoteInputRefusal Display must include event name".to_owned());
             }
         }
