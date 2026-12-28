@@ -284,28 +284,21 @@ apply_command = |model, command| {
             } else {
                 accept({ ..cleared, running: on })
             }
-        Weight(which, value) => {
-            current = if which == 0 { model.sep } else if which == 1 { model.ali } else { model.coh }
-            if current == value {
-                reject(model, "Rejected: ${weight_word(which)} is already ${value.to_str()}")
-            } else if which == 0 {
-                accept({ ..cleared, sep: value })
-            } else if which == 1 {
-                accept({ ..cleared, ali: value })
-            } else {
-                accept({ ..cleared, coh: value })
+        Weight(which, amount) | Adjust(which, amount) => {
+            current = weight_of(model, which)
+            value = match command {
+                Adjust(_, _) => current + amount
+                _ => amount
             }
-        }
-        Adjust(which, delta) => {
-            value = weight_of(model, which) + delta
-            if value < 0 or value > 10 {
-                reject(model, "Rejected: ${weight_word(which)} is already ${weight_of(model, which).to_str()}")
-            } else if which == 0 {
-                accept({ ..cleared, sep: value })
-            } else if which == 1 {
-                accept({ ..cleared, ali: value })
+            if current == value or value < 0 or value > 10 {
+                reject(model, "Rejected: ${weight_word(which)} is already ${current.to_str()}")
             } else {
-                accept({ ..cleared, coh: value })
+                accept({
+                    ..cleared,
+                    sep: if which == 0 { value } else { model.sep },
+                    ali: if which == 1 { value } else { model.ali },
+                    coh: if which == 2 { value } else { model.coh },
+                })
             }
         }
         Boids(n) =>
@@ -523,6 +516,7 @@ parse_command = |raw| {
         Rejected("ERROR: input over 400 bytes - try help")
     } else {
         text = lower_ascii(Str.trim(raw))
+        # Unwrap a button once per nesting level before dispatching its plain command.
         if Str.starts_with(text, "[") and (List.last(Str.to_utf8(text)) ?? 0) == 93 and Str.count_utf8_bytes(text) > 2 {
             parse_command(bytes_to_str(List.drop_last(List.drop_first(Str.to_utf8(text), 1), 1), ""))
         } else {
@@ -536,25 +530,25 @@ parse_command = |raw| {
             event(raw)
         } else if text == "" {
             Rejected("ERROR: empty command - try help")
-        } else if text == "reset" or text == "[reset]" or text == "rematch" or text == "[rematch]" or text == "restart" or text == "[restart]" {
+        } else if text == "reset" or text == "rematch" or text == "restart" {
             Reset
-        } else if text == "next" or text == "[next]" {
+        } else if text == "next" {
             Next
-        } else if text == "hint" or text == "[hint]" or text == "?" {
+        } else if text == "hint" or text == "?" {
             Hint
-        } else if text == "help" or text == "[help]" {
+        } else if text == "help" {
             Help
-        } else if text == "predator" or text == "[predator]" {
+        } else if text == "predator" {
             PredatorToggle
-        } else if text == "step" or text == "[step]" {
+        } else if text == "step" {
             Step(1)
         } else if head == "step" {
             if count == 2 and first >= 1 and first <= max_step { Step(first) } else { Rejected("ERROR: step needs a count from 1 to 10000") }
-        } else if text == "tick" or text == "[tick]" {
+        } else if text == "tick" {
             TypedTick
-        } else if text == "run" or text == "[run]" or text == "play" or text == "[play]" {
+        } else if text == "run" or text == "play" {
             Running(Bool.True)
-        } else if text == "pause" or text == "[pause]" or text == "stop" or text == "[stop]" {
+        } else if text == "pause" or text == "stop" {
             Running(Bool.False)
         } else if text == "sep+" or text == "sep-" or text == "align+" or text == "align-" or text == "cohere+" or text == "cohere-" {
             which = if Str.starts_with(text, "sep") { 0 } else if Str.starts_with(text, "align") { 1 } else { 2 }
@@ -930,14 +924,13 @@ view = |model| {
     close_text = if predator_close(model) { " · predator CLOSE - a strike lands within 1 cell!" } else { "" }
     danger_line = "DANGER: ${predator_danger} · strikes ${model.strikes.to_str()}/${max_strikes.to_str()} · deadline tick ${deadline(model).to_str()} (${ticks_left(model).to_str()} left)${close_text}"
     score_line = "SCORE: Score ${score(model).to_str()} / ${score_target(model).to_str()} · banked ${model.banked.to_str()} - debt ${model.debt.to_str()} = ${final_score(model).to_str()} · Grade ${grade_letter(model)}"
-    banner = if won(model) and model.last_points > 0 {
-        "\nWIN! Cohesion held at the target - banked +${model.last_points.to_str()}, Grade ${grade_letter(model)} - [next] for a harder level, [reset] to replay (debt, new layout, no re-bank); the flock can keep flying"
-    } else if won(model) {
-        "\nWIN! Cohesion held at the target - this level was already banked, Grade ${grade_letter(model)} - [next] for a harder level, [reset] to replay (debt, new layout); the flock can keep flying"
-    } else if lost(model) and model.strikes >= max_strikes {
-        "\nLOSE: the predator struck ${max_strikes.to_str()} times - Grade ${grade_letter(model)} - [reset] rematch: setup kept, new layout, mercy easing, debt charged; the flock can keep flying"
+    banner = if won(model) {
+        reward = if model.last_points > 0 { "banked +${model.last_points.to_str()}" } else { "this level was already banked" }
+        restart = if model.last_points > 0 { "debt, new layout, no re-bank" } else { "debt, new layout" }
+        "\nWIN! Cohesion held at the target - ${reward}, Grade ${grade_letter(model)} - [next] for a harder level, [reset] to replay (${restart}); the flock can keep flying"
     } else if lost(model) {
-        "\nLOSE: the deadline passed with the flock scattered - Grade ${grade_letter(model)} - [reset] rematch: setup kept, new layout, mercy easing, debt charged; the flock can keep flying"
+        cause = if model.strikes >= max_strikes { "the predator struck ${max_strikes.to_str()} times" } else { "the deadline passed with the flock scattered" }
+        "\nLOSE: ${cause} - Grade ${grade_letter(model)} - [reset] rematch: setup kept, new layout, mercy easing, debt charged; the flock can keep flying"
     } else {
         ""
     }
@@ -963,7 +956,12 @@ button_labels : Model -> List(Str)
 button_labels = |model| {
     playing = model.outcome == 0
     start = [if model.running { "[pause]" } else { "[run]" }, "[step]", "[step 10]"]
-    tuned = add_button(add_button(add_button(add_button(add_button(add_button(start, playing and model.sep > 0, "[sep-]"), playing and model.sep < 10, "[sep+]"), playing and model.ali > 0, "[align-]"), playing and model.ali < 10, "[align+]"), playing and model.coh > 0, "[cohere-]"), playing and model.coh < 10, "[cohere+]")
+    tuned = List.fold([0, 1, 2], start, |labels, which| {
+        weight = weight_of(model, which)
+        word = weight_word(which)
+        less = add_button(labels, playing and weight > 0, "[${word}-]")
+        add_button(less, playing and weight < 10, "[${word}+]")
+    })
     goaled = add_button(add_button(tuned, playing and !(model.goal_on and model.gx == 24 and model.gy == 12), "[goal 24 12]"), playing and model.goal_on, "[goal off]")
     hunted = add_button(add_button(goaled, !predator_locked(model), "[predator]"), playing and model.hints < max_hints, "[hint]")
     ended = add_button(add_button(hunted, won(model), "[next]"), !at_start(model), "[reset]")
