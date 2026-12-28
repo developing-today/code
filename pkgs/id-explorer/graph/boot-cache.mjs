@@ -187,8 +187,9 @@ export async function manageBoot(options, plan, load) {
   check(ctx,"cache-host");
   const { active, host } = ctx;
   const intent = options.cacheIntent ?? "open";
-  const inspect = intent === "inspect";
-  check(["open","install","inspect","startup-prefetch","late-prefetch"].includes(intent),"cache-intent");
+  const revalidate = intent === "revalidate";
+  const inspect = intent === "inspect" || revalidate;
+  check(["open","install","inspect","revalidate","startup-prefetch","late-prefetch"].includes(intent),"cache-intent");
   check(inspect || (options.store instanceof Map && !options.store.size &&
     options.local === undefined),"cache-stage");
   const policy = ctx.policy(), { settings, version } = policy;
@@ -236,7 +237,7 @@ export async function manageBoot(options, plan, load) {
     const freshnessRequired = requiresFresh();
     const usable = before && !before.denied && before.version === version &&
       !expired(before,now,settings) && now >= before.checkedAt && !freshnessRequired;
-    if (usable && now - before.checkedAt < settings.revalidateMs) status = "fresh";
+    if (!revalidate && usable && now - before.checkedAt < settings.revalidateMs) status = "fresh";
     else {
       // Only the trusted authority supplies a definitive result. Neither
       // a transport exception nor a peer miss can clear an earlier denial.
@@ -247,6 +248,7 @@ export async function manageBoot(options, plan, load) {
       if (status === "absent" || status === "revoked") {
         await ctx.run(async () => {
           const rows = await ctx.inventory();
+          current();
           const row = rows.find(row=>row.id===id);
           if (row) { row.denied = true; await ctx.replace(rows); }
         });
@@ -256,6 +258,14 @@ export async function manageBoot(options, plan, load) {
         check(status === "unavailable" && usable && settings.allowStale, status);
         status = "stale";
       }
+    }
+    if (revalidate) {
+      // Status only. No payload reads, promotion, admission or transfer.
+      // A peer miss never becomes a denial. Only an authoritative
+      // absence or withdrawal updates the retained negative above.
+      current();
+      notify(status);
+      return Object.freeze({ revalidation:status });
     }
     if (!inspect && before?.pinned) check(policy.ceilings.pin?.value !== false,"pin-refused");
     const pins = [...attachments(before)];
@@ -438,7 +448,16 @@ export async function forgetBootInstall(cache, slot, installation) {
     const saved = await ctx.read(ctx.prefix+last,128);
     const keys = removed(rows,next);
     if (saved && new TextDecoder().decode(saved)===installation) keys.push(last);
-    const cleanupPending = await ctx.discard(keys);
+    let cleanupPending = await ctx.discard(keys);
+    try {
+      const records = await history(ctx);
+      if (Object.hasOwn(records,installation)) {
+        delete records[installation];
+        if (Object.keys(records).length) await ctx.write(ctx.prefix+"catalog",encode(records));
+        else cleanupPending+=await ctx.discard(["catalog"]);
+      }
+    } catch { cleanupPending++; }
+    ctx.active();
     return { removed:rows.length-next.length, cleanupPending };
   });
 }
@@ -452,5 +471,37 @@ export async function installedBootIds(cache) {
     const rows = await ctx.inventory();
     ctx.active();
     return [...new Set(rows.flatMap(attachments).filter(graphId))];
+  });
+}
+
+// A separate, bounded and encrypted catalog. This holds only the
+// evidence needed for exact signed reopens, never a host key or a save.
+async function history(ctx) {
+  const bytes = await ctx.read(ctx.prefix+"catalog",indexBudget);
+  return bytes ? JSON.parse(new TextDecoder("utf-8",{ fatal:true }).decode(bytes)) : {};
+}
+export async function bootHistory(cache,installation,update) {
+  const ctx = contexts.get(cache);
+  check(ctx && graphId(installation),"cache-scope");
+  return ctx.run(async ()=>{
+    assertBootCacheAccess(cache);
+    const rows = await ctx.inventory();
+    check(rows.some(row=>attachments(row).includes(installation)),"offline-incomplete");
+    const records = await history(ctx);
+    if (update!==undefined) {
+      records[installation] = update;
+      const bytes = encode(records);
+      check(bytes.length<=indexBudget,"cache-metadata");
+      assertBootCacheAccess(cache);
+      try { await ctx.write(ctx.prefix+"catalog",bytes); }
+      catch (error) {
+        if (error.name==="QuotaExceededError") check(false,"storage-pressure");
+        throw error;
+      }
+      const saved = await ctx.read(ctx.prefix+"catalog",indexBudget);
+      check(saved && digest(saved)===digest(bytes),"storage-pressure");
+    }
+    assertBootCacheAccess(cache);
+    return records[installation]??null;
   });
 }

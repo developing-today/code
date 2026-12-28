@@ -70,8 +70,8 @@ top-level shell. Mark that private shell's body with `data-private-offline`.
 The public pages do not have this marker. It prevents accidental mounting
 and grants no authority. Do not cache personalized HTML in a shared
 service worker. Keep the signed catalog, admission records and decryption
-keys outside guest control. The host still has to supply the shell, local
-player worker and decoder before going offline.
+keys outside guest control. The host must stage the shell, local player worker
+and decoder before going offline. See the private restart path below.
 
 Create one library in each trusted shell using
 [`createOfflineLibrary`](../player/isolation/offline-library.mjs). In
@@ -153,3 +153,86 @@ cache tiers, refusal under cumulative pressure and resumption. The
 Chromium case uses two signed versions of Checklist. The private test host
 chooses a different version for each ranked set and both for the complete
 scope. No public ranking, catalog API or deployment changes are required.
+
+## Restart from a private offline shell
+
+A trusted host can keep signed catalog history for an already verified
+installation. Set `keepHistory: true` in the connected installation or
+library runtime. A successful current `open()` seals the exact name
+binding, manifest, admission and required plan descriptors in a separate
+encrypted catalog for that account. This also happens when Store checks
+readiness or a set finishes pinning. An offline result using last-known
+permission cannot refresh that history. The catalog has its own 1 MiB
+metadata budget. Device pressure or a missing record can require a
+connected refresh. Removal drops the matching record alongside the
+installation. The owner key, signing keys and saves are never in the
+catalog.
+
+[`buildOfflineShell`](../offline-shell-build.mjs) accepts a reviewed
+browser adapter path, a decoder byte array and its independently trusted
+SHA-256 pin. The build returns a map of relative names to bytes and
+headers for a separate, secure `/private-offline/` directory. Supply the
+files and their headers together on a trusted host. No deployment script
+or existing public route serves them. The adapter module is bundled into
+publicly cacheable code and must contain no account data or secrets.
+
+The adapter exports `unlock({ signal, decodeBrotli, createWorker })`. It
+authenticates a local account in response to a user action, supplies an
+account lifetime signal and builds the private runtime described above.
+Use the supplied decoder and worker factory, a current policy, the
+owner's nonextractable key and the same upstream scope as the connected
+Store. Supply release and bundle trust roots independently, along with
+current publication, authorization, required freshness and name checks.
+Abort on account changes and respect the shell's signal on lock.
+`useOfflineHistory(runtime)` supplies the local catalog, signed lookup,
+manifest, admission and boot descriptors. The host must still provide
+the clearance and trust portions of `pack`. The shell cannot acquire
+missing app bytes, grant fresh permission or enroll a new account offline.
+
+The service worker installs only the exact static home page, bundled
+client, isolated worker and decoder. Each body is size and digest checked,
+including fallback reads. The install omits credentials and discards
+network headers. A changed, private, redirected or invalid response
+cannot become a fallback copy. An HTTP refusal takes precedence over
+cached bytes. A transport failure permits a verified local response.
+Account pages, query strings and runtime API responses stay outside
+the allowlist.
+
+The [browser test](../test/offline-home.test.mjs) prepares an owned
+Checklist publication in an online profile, closes the Chromium process,
+stops the loopback origin and reopens the same profile in a new process.
+The test device bridge provides the independent unlock and trust material.
+It supplies no app payloads or signed history after restart. The test
+covers a different account, a fresh-only denial, last-known permission,
+an isolated command and lock. A production account provider and live routing remain outside this test.
+
+## Recheck permissions on contact
+
+The private library checks installed releases at connected browser startup,
+on an online event and on return from the browser's back-forward cache.
+The trusted host can also call `library.revalidate()` after learning about
+an authority change. Alternatively, supply
+`watchAccess(revalidate, signal)` to subscribe on account unlock and
+return a function that removes the subscription. The event only prompts
+a fresh check. Only the trusted status adapter can report an authoritative
+absence or withdrawal.
+
+The [monitor](../src/offline-revalidation.mjs) checks visible releases
+first, then the remaining installation IDs for this owner. Concurrent
+requests share a scan. A notification during a scan schedules another
+pass. Each required plan bypasses the normal freshness interval for a
+status check without fetching or exposing its payload. A missing peer
+copy does not conceal an authoritative withdrawal of another dependency.
+An unauthorized player disconnects and clears its command view.
+A recorded withdrawal continues to block use when the authority later
+becomes unreachable. A temporary outage can use last-known permission
+only when current policy allows it. Other copies and independent saves
+stay intact.
+
+An isolated device cannot learn a new ruling until it makes contact.
+Rechecking does not erase an isolated copy or authorize a public result.
+The [native tests](../test/offline-revalidation.test.mjs) cover warm
+permissions, late withdrawal, interrupted account lifetimes, overlapping
+notifications and ordering. The Chromium restart test uses a real online
+event and a controlled authority response while the original content
+server remains stopped.

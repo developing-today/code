@@ -2,6 +2,7 @@
 // state cannot select a trust root, authorize a pin or grant execution.
 import { installedBootIds } from "../../graph/boot-cache.mjs";
 import { acquireOfflineSet, previewOfflineSet, lastInstallation, offlineInstallation, offlinePlan, removeInstallation } from "../../src/offline-install.mjs";
+import { monitorOfflineAccess } from "../../src/offline-revalidation.mjs";
 import { appendReleasePlayer } from "./release-player.mjs";
 import { requireListingRegion } from "./source-listing.mjs";
 
@@ -14,6 +15,7 @@ const messages = {
   "pin-refused":"Your current policy does not allow this pin.",
   "cache-quota":"Not enough space. Remove a copy or review your storage allowance.",
   "storage-pressure":"Storage is full. Free space and resume this download.",
+  "cache-unavailable":"Storage is unavailable. Check this device and retry.",
   "cache-corrupt":"This copy is damaged. Remove it and download again.",
   "offline-incomplete":"Required files are missing. Resume the download before opening.",
   "not-held":"This source does not have the required files.",
@@ -39,6 +41,7 @@ export function createOfflineLibrary(runtime) {
       !(signal instanceof AbortSignal) || signal.aborted || account()!==owner)
     throw Error("private-account-required");
 
+  const monitor = monitorOfflineAccess(runtime);
   const panels = new Set();
   let notice = "";
   function syncState(row) {
@@ -151,7 +154,7 @@ export function createOfflineLibrary(runtime) {
         }
         if (!present() || generation!==turn) return;
         status.textContent = !ids.length ? "No offline copies yet. Choose Keep offline in the Store." :
-          unavailable ? "Some copies need their catalog information restored." : "Choose a copy to inspect or open.";
+          unavailable ? "Reconnect to the Store with this account to restore missing catalog records." : "Choose a copy to inspect or open.";
       } catch {
         if (present() && generation===turn) status.textContent = "Offline storage unavailable. Check your account.";
       }
@@ -225,7 +228,7 @@ export function createOfflineLibrary(runtime) {
       previewOfflineSet(kind,{ ...runtime,signal:alive }).then(display,failed);
     }
 
-    function card({ record,title }) {
+    function card({ record,title },blocked) {
       clearCard?.();
       const cardLife = new AbortController();
       const alive = AbortSignal.any([cardLife.signal,lifetime]);
@@ -370,13 +373,29 @@ export function createOfflineLibrary(runtime) {
           appendReleasePlayer(player,release,interactive??{},()=>current() && release.current(),release.signal);
         });
       }
-      inspect();
+      monitor.watch(record.id,result=>{
+        if (!current()) return;
+        if (result.error) {
+          // Replace this card and abort all of its work. A response from
+          // an earlier inspection must not restore a withdrawn player.
+          card({ record,title },result.error);
+        } else if (session?.current()) {
+          state.textContent = "Offline play · This session has no verified score."+
+            (result.stale ? " Using last-known permission." : " Permission rechecked.");
+        }
+      },alive);
+      if (blocked) {
+        describe();
+        state.textContent = messages[blocked]??"Access could not be confirmed. Inspect the copy to retry.";
+        action("Inspect storage",inspect);
+        action("Remove offline copy",confirmRemoval);
+      } else inspect();
     }
 
     void refresh();
     return close;
   }
 
-  return Object.freeze({ owner, signal, syncState,
+  return Object.freeze({ owner, signal, syncState, revalidate:monitor.revalidate,
     listing:(region,row)=>mount(region,row), shelf:region=>mount(region,null) });
 }

@@ -1,6 +1,7 @@
 // Private host orchestration over signed names and verified boot plans.
 // The host independently certifies the complete minimum dependency list.
 // Observing the first boot is never evidence that this list is complete.
+import { keepOfflineHistory, readOfflineHistory } from "./offline-history.mjs";
 import { loadBootPack } from "../graph/boot.mjs";
 import { assertBootCacheAccess, forgetBootInstall, lastBootInstall, previewBootPins, previewBootSet } from "../graph/boot-cache.mjs";
 import { digest } from "../graph/pack.mjs";
@@ -38,7 +39,8 @@ export function removeInstallation(cache, record) {
 
 const inspected = new WeakMap();
 
-export async function offlineInstallation(id, { cache, lookup, authorized, pack, host, signal }) {
+export async function offlineInstallation(id, { cache, lookup, authorized, pack, host, signal,
+  history=false, keepHistory=false }) {
   assertBootCacheAccess(cache);
   signal?.throwIfAborted();
   check(graphId(id),"offline-plan");
@@ -53,6 +55,11 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
     check(authorized(plan)===true,"offline-denied");
   }
   active();
+  if (history) {
+    check(!keepHistory,"offline-plan");
+    ({ host,pack } = await readOfflineHistory(cache,id,host,pack));
+    active();
+  }
 
   // Every access re-resolves the trusted plan and its clearance. The
   // account, policy, variant and requested member set cannot come from
@@ -72,6 +79,26 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
       request:offline ? undefined : source.request, authorize, budget:source.budget,
       decodeBrotli:source.decodeBrotli, variant:plan.variant, cache, cacheIntent,
       offline, installation:id, store:new Map(), signal:actionSignal };
+  }
+
+  async function revalidate() {
+    let stale = false, failure;
+    const priority = ["not-held","unavailable","absent","revoked"];
+    for (const key of required) {
+      try {
+        const result = await loadBootPack(await options(key,"revalidate",true));
+        if (result.revalidation==="stale") stale = true;
+      } catch (error) {
+        // A temporary miss for one member cannot conceal the authority's
+        // negative for a different required member.
+        const rank = priority.indexOf(error?.code);
+        if (rank<0) throw error;
+        if (rank>priority.indexOf(failure?.code)) failure = error;
+      }
+      active();
+    }
+    if (failure) throw failure;
+    return Object.freeze({ stale });
   }
 
   async function inspect() {
@@ -132,6 +159,8 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
         release.buildSha256===plan.variant.buildSha256,"offline-plan");
       const confirmed = await inspect();
       check(confirmed.state==="pinned","offline-incomplete");
+      if (keepHistory && !progress.stale && !confirmed.stale)
+        await keepOfflineHistory({ cache,plan,title,host,pack,signal,active,release });
       if (remember) await lastBootInstall(cache,slot(plan.query),id);
       active();
       check(release.current(),"offline-denied");
@@ -155,7 +184,7 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
     }
   }
 
-  return Object.freeze({ inspect, advance, open });
+  return Object.freeze({ inspect, advance, open, revalidate });
 }
 
 const reviews = new WeakMap();
@@ -239,6 +268,7 @@ export async function acquireOfflineSet(review, runtime, progress) {
       row = next;
       progress?.({ completed,required:review.required });
     }
+    if (runtime.keepHistory) (await install.open()).release.disconnect();
   }
   const final = await confirm();
   check(final.completed===final.required,"offline-incomplete");
