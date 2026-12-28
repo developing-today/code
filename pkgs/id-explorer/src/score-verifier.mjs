@@ -237,9 +237,19 @@ export async function verifyScore(bundle, env, context = null) {
     return reject("ineligible_practice");
 
   if (historical) {
-    // This first archive profile proves only self-contained simulations.
-    // A paired mock alone cannot establish historical board eligibility.
-    if (mocked.count || !permitted(env, historical)) return reject("ineligible_practice");
+    if (!permitted(env, historical)) return reject("ineligible_practice");
+    if (mocked.count) {
+      // Only an operator-enrolled competition may request historical
+      // graph simulation. Its independent evidence gate must still issue
+      // the competition receipt. The legacy receipt path refuses below.
+      try {
+        if (mocked.streams.length !== 1 || mocked.streams[0] !== "graph.get" ||
+            header.consent.privateArchive !== true || header.consent.publicGraph !== true ||
+            header.consent.replicate === true ||
+            context?.competition?.acceptsArchive?.(historical, context.inputSetup, context.owner, header.runId) !== true)
+          return reject("ineligible_practice");
+      } catch { return reject("ineligible_practice"); }
+    }
     if (!await available(env, historical)) return reject("missing_evidence", 422);
     if (!permitted(env, historical)) return reject("ineligible_practice");
   }
@@ -312,6 +322,8 @@ export async function verifyScore(bundle, env, context = null) {
   };
   if (competition) return finishCompetition(competition, details, env);
   try {
+    // No archived effect can produce a legacy signature or publication.
+    if (historical && mocked.count) return reject("ineligible_practice");
     if (replicate) {
       const object = await env.publishRunEvidence({ kind: "run", data: evidence, previous: null });
       if (!digest(object?.id)) throw new Error("Missing evidence ID");
