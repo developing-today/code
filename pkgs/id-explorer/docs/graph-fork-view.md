@@ -50,8 +50,12 @@ The line editor cannot rewrite their contents. A missing adapter cannot
 produce a publishable preview.
 
 **Create update** and **Create fork** show an exact diff before publication.
-Editing again invalidates that review. The default intent is a personal
-edit. Nomination is an explicit checkbox only for public outputs.
+Editing again invalidates that review. The new file's source is the graph
+ID of `{schema: "id.fork.edit/v1", parent, operation}`. Reverting to an
+ancestor's bytes or matching another branch's edit keeps the exact
+parent in the new revision. Its signed parent edge leads back to the
+original sources. The default intent is a personal edit. Nomination is
+an explicit checkbox only for public outputs.
 A merge takes the most restrictive input classification. Neither action
 moves an existing binding. The catalog rechecks authorization and
 recomputes the merge proof during the signed commit.
