@@ -203,6 +203,17 @@ pub fn run(args: GraphArgs) -> Result<()> {
     let root = args
         .store
         .context("choose a private collection with id graph --store PATH")?;
+    if let Cmd::DocumentHistory {
+        doc,
+        note_owner,
+        editor_build,
+        authority,
+    } = args.command
+    {
+        let report = super::document::history(&root, &doc, &note_owner, &editor_build, &authority)?;
+        println!("{report}");
+        return Ok(());
+    }
     if let Cmd::DocumentFork {
         doc,
         left,
@@ -227,7 +238,7 @@ pub fn run(args: GraphArgs) -> Result<()> {
     let mut store = GraphStore::open(&root, args.inline)?;
     match args.command {
         Cmd::Eval => anyhow::bail!("eval cannot use storage"),
-        Cmd::DocumentFork { .. } | Cmd::DocumentMerge(_) => {
+        Cmd::DocumentHistory { .. } | Cmd::DocumentFork { .. } | Cmd::DocumentMerge(_) => {
             anyhow::bail!("document review uses the private log")
         }
         Cmd::QueryIr(_) => anyhow::bail!("query-ir is dispatched before opening GraphStore"),

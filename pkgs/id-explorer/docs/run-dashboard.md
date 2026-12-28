@@ -98,3 +98,28 @@ verified manifest, group and payload. The browser checks
 a new [SQLite meter](run-meter-store.md) handle's aggregate report.
 The test keeps transfer layers separate. Graph protocol bytes include
 framing. The browser receives only the verified module payload.
+
+## Graph transfer measurements
+
+A trusted host may supply a `tuning` reader for an existing variant and
+cache class. Give its dedicated [transfer meter](transfer-meter.md) a
+synchronous `tagsFor(scope)` lookup into the host's authenticated,
+immutable assignment. Return the same approved run tags as the companion
+run meter. Throw for an unassigned, expired or mismatched partition.
+Keep the assignment independent of the request and local to the service.
+
+For an in-process reader, add `tuning: { cold: transfer.overview }` to
+the matching variant. Across an actor boundary collect the approved
+snapshot on the server first, then pass a synchronous handle to that
+snapshot for its approved window. Refresh snapshots through authenticated
+host calls. Abort the dashboard lease immediately on loss of access.
+The host must retire a stale handle even when the window has yet to expire.
+
+The **Graph transfers** section appears under **All runs**. Each read
+covers a single ingestion window in the transfer actor. Its bounds can
+differ from the run and span cutoffs. The summary uses every retained
+observation in the window, including rows after the first report page.
+Counters on different layers can overlap. Missing rates have no positive
+denominator. Overflow hides an unsafe total. Overwritten and dropped counts
+cover this meter's lifetime and can reflect losses before this window.
+No individual decisions, bundle hashes or network addresses are needed.

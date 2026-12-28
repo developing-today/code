@@ -66,7 +66,7 @@ In `app.toml`, `markdown-table-pivot` declares `primary_genre = "productivity"`,
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "semantic"`, `line_mode = true`,
 `wasm_bundle = "web/markdown-table-pivot-web.wasm"`, `purity = "pure"`, and
-`permissions = []`. `wants` returns `"{}"`.
+`permissions = []`. `core/App.roc:65` returns `wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 
 ## Build and test
 
@@ -139,4 +139,4 @@ This app targets the three canonical Roc platform bindings documented in [`roc-w
 - **World platform (`program/main.roc`)**: exports `App.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
 - **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/markdown-table-pivot"`, `mode = "adapter"`, `wasm_bundle = "web/markdown-table-pivot-web.wasm"`).
 - **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
-- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` (`wants = |_model| "{}"`; no host capability requests).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:65` (`wants = |_model| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); no host capability requests).

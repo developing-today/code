@@ -104,6 +104,15 @@ try {
           scopeUses: { "time.tick": 7 },
         }] }, session.signal);
       },
+      saved() {
+        const [grant] = policy.list();
+        let reads = 0;
+        showLaunchGrants(region, {
+          ...policy, list: () => [],
+          saved: () => { reads++; return { grants: [grant], next: null }; },
+        }, session.signal);
+        fixture.savedReads = () => reads;
+      },
       replace() {
         const previous = session;
         session = new AbortController();
@@ -161,6 +170,11 @@ try {
   await region.getByText("Signed usage records").tap();
   assert.ok((await region.innerText()).includes("Capability " + ref));
   assert.ok((await region.innerText()).includes("Latest use content/raw-blake3-256." + "b".repeat(64)));
+  await page.evaluate(() => window.fixture.saved());
+  await region.getByText("When you revoke it", { exact: true }).waitFor();
+  // A null expiry must not be interpreted as a zero-delay timer.
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)));
+  assert.equal(await page.evaluate(() => window.fixture.savedReads()), 1);
   await page.evaluate(() => window.fixture.replace());
   assert.match(await region.innerText(), /No standing app permissions/);
   await page.evaluate(() => window.fixture.clear());

@@ -39,3 +39,24 @@ Use same-origin JSON POST to `/try/runs/<runId>/history` with the signed-in sess
 The session requires the same active account and login throughout, including after asynchronous reads. Generation changes, authorization loss and unavailable evidence invalidate playback. The actor keeps at most four sessions, one per owner, for up to five minutes. An actor restart requires a fresh start. Both source and new runs are limited to 2 MiB, source transcripts to 4096 frames and commands to 16 KiB.
 
 Run `node --experimental-transform-types --test test/history-routes.test.mjs` in the package with Node 24. For the first-party archive integration use `ID_ARCHIVED_BOARD=1` with the archive builder installed and set `ID_EARLIER_BRICKS_WASM` to the guest built from `7c22207c7d58`.
+
+## Owner controls in the player
+
+On an authenticated private catalog, open **Replays & Verification** and
+choose a completed, privately archived run. The player offers the controls
+only when the server recognizes a retained release for that account.
+The selected archive generation travels with both opening actions. A
+deleted and replaced run requires refreshing the selection.
+
+**Verify archived run** checks the original answers. **Play this version**
+starts a separate private session. Use the rendered controls, send a text
+input or step through a requested clock interval. The panel identifies
+recorded, compatible and current answers and shows why a fallback was
+needed. **Finish private run** verifies the new transcript and offers a
+local download. Switching selections, leaving or locking the session
+clears the panel. No upload or leaderboard submission follows.
+
+To check both paths with mobile Chromium, set the earlier Bricks and
+archive variables above plus `ID_HISTORY_BROWSER=1` and `CHROME_BIN`,
+then run the history route tests. Public, peer and file-only selections
+cannot activate an archived session.

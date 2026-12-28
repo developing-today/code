@@ -90,6 +90,20 @@ test("two independent signed children survive restart, related posts cannot beco
   assert.throws(() => authority.sql("UPDATE graph_fork_bytes SET start=10"), /immutable/);
 });
 
+test("bounded revision reads refuse an extra edge, missing byte or permission lost at delivery", async t => {
+  const { forks, base, fork, hidden } = await fixture(t);
+  const left = text("left"), right = text("right");
+  await fork(alice, base, left);
+  await fork(bob, base, right);
+  const bytes = (await forks.view(base, alice)).object.bytes.length + left.bytes.length + right.bytes.length;
+  await assert.rejects(forks.prepareView(base, alice, { edges: 1, bytes }));
+  await assert.rejects(forks.prepareView(base, alice, { edges: 2, bytes: bytes - 1 }), { code: "budget" });
+  const read = await forks.prepareView(base, alice, { edges: 2, bytes });
+  assert.equal(read().children.length, 2);
+  hidden.add(left.id);
+  assert.throws(read, { code: "stale" });
+});
+
 test("authorization, descriptor, scope and visibility are checked independently and after signing", async t => {
   const { base, origin, forks, propose, fork, sign, roots, authority, trust } = await fixture(t);
   const output = text("private working copy"), secret = origin("secret", "private");

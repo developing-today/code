@@ -150,3 +150,10 @@ have recorded up front.
   If a selective restore is ever run from those snapshots, it
   follows this procedure; a pointer belongs in those scripts'
   headers when they are next touched.
+## Schedule-registry cross-reference
+
+Scheduled backup and restore-verification timers that produce or test the snapshots referenced by this procedure are inventoried in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md) (Surface 2 — laptop systemd timers):
+
+- **Mesh restore-verification timers (repo-shipped, not yet installed; `#13463`):** `turso-mesh-restore-verify-class-a-r2.timer` (`Tue 08:10:00`), `turso-mesh-restore-verify-class-a-laptop.timer` (`Wed 08:10:00`), and `turso-mesh-restore-verify-class-a-drive.timer` (`Thu 08:10:00`), each with `RandomizedDelaySec=30m`, `Persistent=true`, and `TimeoutStartSec=6h`.
+- **Cold-store quarterly drill:** `cold-store-drill.timer` (`OnCalendar=*-*-01 05:12:00`, `Persistent=true`, `RandomizedDelaySec=15m`, self-gated to Jan/Apr/Jul/Oct, `#1723`).
+- **Laptop snapshot timers (installed and enabled; live-verified 2026-12-03):** `laptop-sandbox-backup.timer` (`OnCalendar=*-*-* 05:30:00 America/Chicago` + `RandomizedDelaySec=10m`) and `laptop-state-backup.timer` (`OnCalendar=*-*-* 05:40:00` + `RandomizedDelaySec=15m`, `Persistent=true`, `#1849`).

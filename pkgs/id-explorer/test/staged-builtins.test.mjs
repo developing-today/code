@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { stagedPlayer } from "../scripts/staged-builtins.mjs";
+import { stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
 import { builtInPublications } from "../src/builtin-publications.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
 import { sha } from "./release-fixture.mjs";
@@ -115,6 +116,16 @@ if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its v
   const selection = { revision, previous: null };
   const receipt = await promote(row.id, release, f.index, host, selection);
   const reopened = builtInPublications(f.db);
+  const catalogSha256 = sha(await readFile(join(directory, "catalog.json")));
+  const full = await stageCatalog(directory, { revision, catalogSha256,
+    authorized: scope => scope.revision === revision && scope.catalogSha256 === catalogSha256,
+    resolve: entry => {
+      assert.equal(entry.id, row.id);
+      return { release, index: reopened, host, previous: null };
+    } });
+  assert.equal(full.entries.length, 1);
+  assert.equal(full.entries[0].evidence, receipt.evidence);
+  assert.ok(full.current());
   assert.deepEqual(await promote(row.id, release, reopened, host, selection), receipt);
   const { release: live, proof } = await reopened.latest(f.query, f.host);
   t.after(live.disconnect);
@@ -127,4 +138,98 @@ if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its v
   assert.ok((await live.checkDemo(live.demos[0])).summary.replayed);
   t.diagnostic(JSON.stringify({ build: live.buildSha256, size: bytes.length,
     version: live.version, retained: f.transfers.length, demo: "replayed" }));
+});
+
+async function catalogFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), "id-catalog-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mkdir(join(directory, "apps"));
+  const rows = [{ id: "relay", service: true }];
+  const bindings = new Map();
+  const first = await builtIn(t), second = await builtIn(t);
+  const path = id => join(directory, "apps", id + "-web.wasm");
+  for (const [id, f] of [["first", first], ["second", second]]) {
+    const entry = { ...pick(f).entry, id };
+    await writeFile(path(id), f.wasm.bytes);
+    rows.push(entry);
+    const host = { ...f.host, approveStage: approved(f, f.first, null, id) };
+    bindings.set(id, { release: f.first, previous: null, index: f.index, host });
+  }
+  const write = async entries => {
+    const bytes = JSON.stringify(entries);
+    await writeFile(join(directory, "catalog.json"), bytes);
+    const catalogSha256 = sha(bytes);
+    return { revision, catalogSha256, resolve: entry => bindings.get(entry.id),
+      authorized: scope => Object.isFrozen(scope) && scope.revision === revision &&
+        scope.catalogSha256 === catalogSha256 };
+  };
+  const options = await write(rows);
+  const stage = changes => stageCatalog(directory, { ...options, ...changes });
+  return { first, second, bindings, rows, write, stage, path };
+}
+
+test("the catalog confirms every release, reopens retries and invalidates stale receipts", async t => {
+  const { first, second, stage } = await catalogFixture(t);
+  const receipt = await stage();
+  assert.ok(receipt.current() && Object.isFrozen(receipt) && Object.isFrozen(receipt.entries));
+  assert.equal(receipt.services, 1);
+  assert.deepEqual(receipt.entries.map(item => [item.id, item.binding]),
+    [["first", first.first.binding], ["second", second.first.binding]]);
+  const counts = [first.transfers.length, second.transfers.length];
+  assert.ok(counts.every(n => n > 0));
+  const retry = await stage();
+  assert.deepEqual(retry.entries, receipt.entries);
+  assert.deepEqual([first.transfers.length, second.transfers.length], counts);
+  first.stop();
+  assert.equal(receipt.current(), false);
+  assert.equal(retry.current(), false);
+});
+
+test("a bad final slot, ambiguous catalog or missing approval stops before any promotion", async t => {
+  const { first, second, bindings, rows, write, stage, path } = await catalogFixture(t);
+  await assert.rejects(stage({ catalogSha256: "9".repeat(64), authorized: () => true }), /builtin-catalog/);
+  await assert.rejects(stage({ authorized: () => Promise.resolve(true) }), /builtin-catalog/);
+  await assert.rejects(stage({ signal: AbortSignal.abort() }), /abort/i);
+  for (const entries of [[...rows, rows[2]], [rows[0]], [...rows, { ...rows[1], id: "../third" }],
+    [rows[1], { ...rows[2], service: true }], [...rows, { id: "other", service: false }]])
+    await assert.rejects(stage(await write(entries)), /builtin-catalog/);
+  await write(rows);
+  await assert.rejects(stage({ resolve: () => { throw Error("unprovisioned"); } }), /unprovisioned/);
+  const target = bindings.get("second");
+  const check = target.host.approveStage;
+  target.host.approveStage = () => false;
+  await assert.rejects(stage(), /builtin-gate/);
+  target.host.approveStage = check;
+  const bad = new Uint8Array(second.wasm.bytes);
+  bad[0] ^= 1;
+  await writeFile(path("second"), bad);
+  await assert.rejects(stage(), /builtin-artifact/);
+  assert.equal(first.transfers.length + second.transfers.length, 0);
+});
+
+test("interrupted catalogs resume committed slots and reject changes during final readback", async t => {
+  const { first, second, bindings, rows, write, stage } = await catalogFixture(t);
+  const target = bindings.get("second"), index = target.index;
+  target.index = { ...index, promoteStaged() { throw Error("interrupt"); } };
+  await assert.rejects(stage(), /interrupt/);
+  const count = first.transfers.length;
+  assert.ok(count > 0);
+  assert.equal(second.transfers.length, 0);
+  target.index = { ...index, async open(...args) {
+    const proof = await index.open(...args);
+    await write(rows.slice(1));
+    return proof;
+  } };
+  await assert.rejects(stage(), /builtin-catalog/);
+  await write(rows);
+  let valid = true;
+  target.index = { ...index, async open(...args) {
+    const proof = await index.open(...args);
+    valid = false;
+    return proof;
+  } };
+  await assert.rejects(stage({ authorized: () => valid }), /builtin-catalog/);
+  target.index = index;
+  assert.ok((await stage()).current());
+  assert.equal(first.transfers.length, count);
 });

@@ -50,6 +50,40 @@ function subjects({ account, app, proposal }) {
   return keys;
 }
 
+// A purchase pays a shop. A transfer, treasury award or balance read
+// does not. The shop comes from the authenticated binding, never a
+// request field. A platform shop accepts only the registered platform
+// unit. An opted-in world uses the issuer's current acceptance list.
+export function shopPayment(env, world, unit) {
+  const registry = env.CURRENCY_REGISTRY, shops = env.WORLD_STORE_UNITS;
+  if (!registry && shops === undefined) return null;
+  requireBinding(graphId(world) && registry && (shops === undefined ||
+    (shops && typeof shops === "object" && !Array.isArray(shops))));
+  const payment = registry.resolve(unit);
+  requireBinding(payment);
+  const specified = shops !== undefined && Object.hasOwn(shops, world);
+  // Provisional payments have their own mandatory signed commerce
+  // check. A platform-only shop cannot be widened by that exception.
+  if (!specified && payment.kind === "provisional") return null;
+  const receiver = specified ? registry.resolve(shops[world]) : payment;
+  requireBinding(receiver && (receiver.kind === "platform" ||
+    (receiver.kind === "world" && receiver.world === world)) &&
+    registry.accepts(receiver.unit, unit));
+  return receiver.head;
+}
+
+function shopHeads(env, unit, request, policy) {
+  const heads = [];
+  for (const op of request.proposal?.intent?.ops ?? []) {
+    if (!["charge", "purchase"].includes(op?.kind)) continue;
+    const key = op.kind === "purchase" ? op.proposal?.key : op.actor?.signer;
+    const binding = policy.bindings?.[key];
+    if (binding) heads.push(shopPayment(env, binding.world, unit));
+    else requireBinding(env.WORLD_STORE_UNITS === undefined);
+  }
+  return heads;
+}
+
 function project(env, unit, request, at) {
   const registry = env.APP_BINDINGS;
   const base = registeredPolicy(env, unit, !!request.proposal);
@@ -58,7 +92,7 @@ function project(env, unit, request, at) {
     // Compatibility for pre-registry units. A managed unit may never
     // resume on an old key map when the registry is unavailable.
     requireBinding(base.require_app_bindings !== true);
-    return { policy: base, bindings: [] };
+    return { policy: base, bindings: [], shops: shopHeads(env, unit, request, base) };
   }
   requireBinding(typeof registry?.byKey === "function" && typeof registry.resolve === "function");
   const policy = { ...base, apps: { ...base.apps }, bindings: { ...base.bindings } };
@@ -85,7 +119,7 @@ function project(env, unit, request, at) {
         (version === undefined || version === head.version));
     }
   }
-  return { policy, bindings };
+  return { policy, bindings, shops: shopHeads(env, unit, request, policy) };
 }
 
 export function appPolicy(env, unit, request, at = Date.now()) {

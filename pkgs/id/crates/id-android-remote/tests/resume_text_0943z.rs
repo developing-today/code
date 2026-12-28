@@ -61,8 +61,8 @@ fn text_resize_and_grid_enforce_upper_and_lower_bounds() -> Result<(), String> {
         return Err(format!("expected paste frame, got {kind}"));
     }
 
-    let ok_resize = resize_frame(80, 24)
-        .map_err(|err| format!("valid resize_frame failed: {err}"))?;
+    let ok_resize =
+        resize_frame(80, 24).map_err(|err| format!("valid resize_frame failed: {err}"))?;
     let rkind = check_client_frame(&ok_resize)
         .map_err(|err| format!("check_client_frame rejected resize_frame: {err}"))?;
     if rkind != "resize" {
@@ -72,8 +72,7 @@ fn text_resize_and_grid_enforce_upper_and_lower_bounds() -> Result<(), String> {
     if resize_frame(0, 24).is_ok() || resize_frame(80, 0).is_ok() {
         return Err("zero-dimension resize_frame must fail".to_owned());
     }
-    if resize_frame(MAX_GRID_COLUMNS + 1, 24).is_ok()
-        || resize_frame(80, MAX_GRID_ROWS + 1).is_ok()
+    if resize_frame(MAX_GRID_COLUMNS + 1, 24).is_ok() || resize_frame(80, MAX_GRID_ROWS + 1).is_ok()
     {
         return Err("over-max resize_frame must fail".to_owned());
     }
@@ -85,8 +84,8 @@ fn text_resize_and_grid_enforce_upper_and_lower_bounds() -> Result<(), String> {
         return Err(format!("grid_for_surface out of bounds: ({cols}, {rows})"));
     }
 
-    let esc = key_frame(RemoteKey::Escape)
-        .map_err(|err| format!("key_frame Escape failed: {err}"))?;
+    let esc =
+        key_frame(RemoteKey::Escape).map_err(|err| format!("key_frame Escape failed: {err}"))?;
     if esc["data_hex"] != "1b" {
         return Err(format!("unexpected Escape hex: {esc}"));
     }

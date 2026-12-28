@@ -224,3 +224,30 @@ test("a descriptor with the right digest and incorrect length cannot become a sc
   const peer = upstream({ object: () => bytes, describe: () => bad });
   await assert.rejects(reader([peer], objects)({ ref: key }), refused("bad_content"));
 });
+
+test("concurrent callers join a named lookup, isolate versions and survive sync storage errors", async () => {
+  const broken = () => { throw Error("storage unavailable"); };
+  const one = upstream();
+  const read = reader([one], { get: broken, set: broken, delete: broken });
+  const values = await Promise.all([read({ name }), read({ name }), read({ name, version: "2" })]);
+  assert.deepEqual(values.map(row => row.version), ["1.0", "1.0", "2"]);
+  assert.deepEqual(one.calls, ["name", "name", "object", "describe"]);
+});
+
+test("a non-authoritative peer cannot erase the last known name or block the home lookup", async () => {
+  const objects = memory(), home = upstream();
+  const peer = httpUpstream("https://peer.test/graph/api",
+    async () => Response.json({ error: "Unknown graph name" }, { status: 404 }));
+  const read = reader([peer, home], objects);
+  assert.equal((await read({ name })).ref, ref);
+  assert.equal((await reader([], objects)({ name })).via, "kept");
+  await assert.rejects(reader([peer], objects)({ name }), refused("not_found"));
+  assert.equal((await reader([], objects)({ name })).ref, ref);
+});
+
+test("descriptor and alias metadata have bounded streamed bodies", async () => {
+  const body = " ".repeat(65000);
+  const huge = httpUpstream("https://peer.test/api", async () => new Response(body));
+  await assert.rejects(huge.describe(objectId), refused("result_too_large"));
+  await assert.rejects(huge.name(name), refused("result_too_large"));
+});

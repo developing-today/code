@@ -1,7 +1,7 @@
 // Private signed case controls. The preview contains only data from
 // transparency(), never a raw filing, receipt or operator reason.
 export function caseReview(caseId, ui) {
-  const { element, labelled, button, call, commit } = ui;
+  const { element, labelled, select, button, call, commit } = ui;
   const section = element("section");
   section.setAttribute("aria-label", "Case decisions");
   async function open(after = null, prior = null) {
@@ -23,6 +23,27 @@ export function caseReview(caseId, ui) {
       if (entry.namespace) card.append(element("p", "Namespace · " + entry.namespace, "hash"));
       if (entry.username) card.append(element("p", "Target username · " + entry.username));
       card.append(element("p", "Receipt · " + entry.provenance, "hash"));
+      if (ui.peers?.length && entry.hash && ["grant", "suspended", "clear", "annotated", "confirmed",
+        "restored", "temporary-lift", "temporary-lift-denied"].includes(entry.action)) {
+        const choose = select([["", "Choose a server"], ...ui.peers.map(({ home, label }) => [home, label])]);
+        const selected = element("p", "", "hash"), state = element("p", "");
+        choose.addEventListener("change", () => {
+          selected.textContent = choose.value;
+          state.textContent = "";
+        });
+        card.append(labelled("Send notice to", choose), selected,
+          element("p", "Share the public decision without usernames or private evidence. The other server decides what to do."),
+          button("Send peer notice", async () => {
+            const home = choose.value;
+            if (!home || selected.textContent !== home) return "Choose a server first.";
+            const reply = await call("deliverPeerNotice", { home, provenance: entry.provenance });
+            if (!reply.id || reply.peer !== home || reply.provenance !== entry.provenance)
+              throw Error("Receipt unavailable");
+            state.textContent = "Receipt verified · " + reply.id;
+            state.className = "hash";
+            return "The receiving server retained the notice.";
+          }), state);
+      }
       preview.append(card);
     }
     section.append(preview);

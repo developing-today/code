@@ -61,8 +61,12 @@ fn grouping_strategy() -> impl Strategy<Value = Grouping> {
 
 fn hosted_scope() -> HostedScope {
     let mut scope = HostedScope::new();
-    scope.host("quiz-hall", &Records::new()).expect("host quiz-hall");
-    scope.host("chat-den", &Records::new()).expect("host chat-den");
+    scope
+        .host("quiz-hall", &Records::new())
+        .expect("host quiz-hall");
+    scope
+        .host("chat-den", &Records::new())
+        .expect("host chat-den");
     scope
 }
 

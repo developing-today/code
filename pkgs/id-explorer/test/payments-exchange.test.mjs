@@ -1,3 +1,5 @@
+import { NamespaceAuthority, graphRecord } from "../src/namespace-registry.mjs";
+import { MarketListings } from "../src/payments/market-listings.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CurrencyDesk } from "../src/payments/currency-desk.mjs";
@@ -132,7 +134,7 @@ async function fixture(t) {
       ]);
     }
   }
-  return { ...service, registry, restart, market, give, take, treasury, buyer, operator, authorize, actors,
+  return { ...service, registry, restart, catalog, fund, market, give, take, treasury, buyer, operator, authorize, actors,
     checkDecision, released };
 }
 
@@ -297,4 +299,136 @@ test("oracle: a canceled paired reservation voids the unused issuance, leaving t
   assert.equal((await take.account("escrow")).held, "0");
   const tx = await give.transaction((await give.log(0, 100)).at(-1).record.tx_id);
   assert.deepEqual(tx.outputs.map(({ account, amount }) => [account, amount]), [["escrow", "-13"], ["issuance", "13"]]);
+});
+
+// The desk, seller catalog and two units use their real signature and
+// authorization paths. The exchange sees only a pinned listing, never
+// a caller-supplied description or a floating quote.
+async function listed(t) {
+  const f = await fixture(t);
+  await f.fund(goods, "17");
+  await f.fund(platform, "9");
+  const authority = new NamespaceAuthority(f.catalog);
+  const { genesis, proof } = await authority.primary("u-" + f.treasury.id);
+  await authority.primary("u-" + f.buyer.id);
+  const at = Date.now(), valid_until = at + 120000;
+  const give = { unit: goods, amount: "13", funding: "balance" };
+  const take = { unit: platform, amount: "5" };
+  const rate = { action: "open", desk: goods, give, take, previous: null, at, valid_until };
+  const signAs = async (person, domain, record) =>
+    ({ record, signature: await sign(person.key, domain, record) });
+  const issue = await f.market().commit(await signAs(f.treasury, "currency-desk", rate));
+  const object = f.market().object(issue.id);
+  assert.equal(object.id, issue.id);
+  const terms = graphRecord({ schema: "test.paired-terms/v1", offer: issue.id });
+  const files = new Map([object, terms].map(row => [row.id, { ...row, classification: "private" }]));
+  const open = () => {
+    const listings = new MarketListings(f.catalog, {
+      authority, registry: f.registry, ceiling: () => "private", readable: id => files.get(id),
+      currency: id => desk.resolve(id),
+    });
+    const desk = new CurrencyDesk(f.catalog, { registry: f.registry, listings,
+      ledger: unit => unit === goods ? f.give : f.take });
+    return { desk, listings };
+  };
+  const { desk, listings } = open();
+  const entry = { namespace: genesis.id, seller: f.treasury.id, era: proof.id, title: "World credits",
+    objects: [issue.id], good: null, terms: terms.id, fulfilment: "instant-digital", purpose: "currency",
+    classification: "private", unit: platform, amount: "5", nonce: "currency", at, valid_until };
+  const publish = async patch => listings.publish(await signAs(f.treasury, "market-listing", { ...entry, ...patch }));
+  const listing = await publish({});
+  const quote = await desk.quoteListing(listing.id, f.buyer.id);
+  const signed = async patch => {
+    const record = { ...quote, idempotency_key: "pair-one", ...patch };
+    return { record, issuerSignature: await sign(f.treasury.key, "currency-exchange", record),
+      buyerSignature: await sign(f.buyer.key, "currency-exchange", record) };
+  };
+  const withdraw = async () => listings.revoke(await signAs(f.treasury, "market-revoke",
+    { target: listing.id, actor: f.treasury.id, nonce: "withdraw", at: Date.now() }));
+  return { ...f, open, listings, desk, quote, listing, publish, signed, withdraw, signAs, files, terms };
+}
+
+test("signed seller listing exchanges the quoted pair and recovers after both hosts restart", async t => {
+  const f = await listed(t);
+  const { desk, listings, buyer, listing, quote, signed, exchange } = f;
+  assert.deepEqual((await listings.page(null)).listings, []);
+  const found = await listings.page(buyer.id, { query: "World credits" });
+  assert.deepEqual(found.listings.map(item => item.id), [listing.id]);
+  assert.equal(quote.listing, listing.id);
+  assert.equal(quote.offer, listing.record.objects[0]);
+  assert.equal(quote.give.amount, "13");
+  assert.equal(quote.take.amount, "5");
+  const order = await desk.authorize(await signed({}));
+  assert.equal(order.current(), true);
+  const proof = await exchange.settle(order);
+  await f.checkDecision(f.decisions, order, proof, "release");
+  await f.released(order, false);
+  const restored = await f.restart();
+  const recovered = await f.open().desk.revalidate(structuredClone(order));
+  assert.deepEqual(await restored.exchange.settle(recovered), proof);
+  await f.released(order, false);
+});
+
+test("a catalog exchange rejects ordinary checkout, substituted amounts, expired authority and hidden terms", async t => {
+  const { desk, listings, market, signed, quote, listing, publish, treasury, buyer, files, terms, signAs } =
+    await listed(t);
+  await assert.rejects(publish({ amount: "7", nonce: "price" }));
+  await assert.rejects(publish({ objects: [quote.offer, terms.id], nonce: "extra" }));
+  await assert.rejects(listings.offer(await signAs(treasury, "market-offer", {
+    listing: listing.id, namespace: listing.record.namespace, seller: treasury.id, buyer: buyer.id, actor: treasury.id,
+    unit: platform, amount: "5", nonce: "single", at: Date.now(), valid_until: quote.valid_until,
+  })));
+  await assert.rejects(desk.authorize(await signed({ give: { ...quote.give, amount: "26" },
+    take: { ...quote.take, amount: "10" } })));
+  await assert.rejects(desk.authorize(await signed({ offer: null })));
+  const original = await signed({});
+  await assert.rejects(market().authorize(original));
+  const order = await desk.authorize(original);
+  files.delete(terms.id);
+  assert.equal(order.current(), false);
+  await assert.rejects(desk.quoteListing(listing.id, buyer.id));
+  await assert.rejects(desk.revalidate(original));
+});
+
+test("withdrawal after both holds bars release and refunds both parties in their original units", async t => {
+  const { desk, signed, withdraw, exchange, decisions, checkDecision, give, take, treasury, buyer, restart } = await listed(t);
+  const order = await desk.authorize(await signed({}));
+  const id = await decisions.begin(order);
+  const proofs = [await exchange.prepare(order, "take"), await exchange.prepare(order, "give")];
+  await withdraw();
+  assert.equal(order.current(), false);
+  await assert.rejects(decisions.decide(id, proofs, "release"));
+  const restored = await restart();
+  const proof = await restored.exchange.recoverListing(id);
+  await checkDecision(restored.decisions, order, proof, "refund");
+  assert.deepEqual(await restored.exchange.recoverListing(id), proof);
+  assert.equal((await give.account(treasury.id)).available, "17");
+  assert.equal((await take.account(buyer.id)).available, "9");
+  for (const ledger of [give, take]) assert.equal((await ledger.account("escrow")).held, "0");
+});
+
+test("a committed listed exchange survives partial delivery, restart and subsequent delisting", async t => {
+  const { desk, signed, withdraw, exchange, decisions, restart, released } = await listed(t);
+  const order = await desk.authorize(await signed({}));
+  await assert.rejects(exchange.recoverListing(order.id));
+  const id = await decisions.begin(order);
+  const receipts = [await exchange.prepare(order, "take"), await exchange.prepare(order, "give")];
+  const decision = await decisions.decide(id, receipts, "release");
+  await exchange.apply(id, platform, "take");
+  assert.equal(decisions.complete(id), false);
+  await withdraw();
+  assert.equal(order.current(), false);
+  const restored = await restart();
+  assert.deepEqual(await restored.exchange.recoverListing(id), decision);
+  await released(order, false);
+  assert.deepEqual(await restored.exchange.recoverListing(id), decision);
+  await released(order, false);
+});
+
+test("listed recovery cannot finalize an ordinary desk order", async t => {
+  const { authorize, exchange, decisions } = await fixture(t);
+  const order = await authorize("balance");
+  await decisions.begin(order);
+  await assert.rejects(exchange.recoverListing(order.id));
+  assert.equal(decisions.decision(order.id), null);
 });

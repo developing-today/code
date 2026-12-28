@@ -418,8 +418,12 @@ describe("#32510 encrypted group editor", () => {
     const { host } = fixture();
     const pm = corpus.cases[0].base;
     const saved = await host.create({
-      owner: { kind: "group", id: graph("4") }, classification: "private", mode: "rich",
-      editor: { schema: "richSchema", build: options.build }, pm, snapshot: digest(savedPM(pm)),
+      owner: { kind: "group", id: graph("4") },
+      classification: "private",
+      mode: "rich",
+      editor: { schema: "richSchema", build: options.build },
+      pm,
+      snapshot: digest(savedPM(pm)),
     });
     const start = { ...opening, doc: saved.snapshot.doc };
     const access = { ...start, head: start.initialHead, writable: false, roster: graph("a") };
@@ -429,8 +433,12 @@ describe("#32510 encrypted group editor", () => {
       signal: lifetime.signal,
       join: vi.fn(async () => access),
       initial: vi.fn(async () => ({ saved, pm })),
-      send: vi.fn(async (): Promise<Batch> => { throw Error("unexpected send"); }),
-      receive: vi.fn(async (): Promise<{ frame: Uint8Array; batch: Batch }> => { throw Error("unavailable"); }),
+      send: vi.fn(async (): Promise<Batch> => {
+        throw Error("unexpected send");
+      }),
+      receive: vi.fn(async (): Promise<{ frame: Uint8Array; batch: Batch }> => {
+        throw Error("unavailable");
+      }),
     };
     const parent = document.createElement("div");
     document.body.append(parent);
@@ -441,8 +449,9 @@ describe("#32510 encrypted group editor", () => {
     const { host, saved, start, access, replica, parent } = await group();
     try {
       expect(() => graphDocumentId(saved.descriptor, host)).toThrow(/encrypted group/);
-      await expect(createGraphDocument(editor(), { ...options, owner: saved.descriptor.owner }, host))
-        .rejects.toThrow(/encrypted group/);
+      await expect(createGraphDocument(editor(), { ...options, owner: saved.descriptor.owner }, host)).rejects.toThrow(
+        /encrypted group/,
+      );
       await expect(openGraphEditor(editor(), saved, opening, host)).rejects.toThrow(/encrypted group/);
       const active = await openPrivateGroupEditor(parent, start, replica);
       expect("checkpoint" in active).toBe(false);
@@ -455,7 +464,9 @@ describe("#32510 encrypted group editor", () => {
       access.head = hex("c");
       await expect(active.refresh()).rejects.toThrow();
       expect(parent.textContent).toBe("");
-    } finally { parent.remove(); }
+    } finally {
+      parent.remove();
+    }
   });
 
   it("does not load the private snapshot before admission or expose a late reply after removal", async () => {
@@ -468,7 +479,9 @@ describe("#32510 encrypted group editor", () => {
       const active = await openPrivateGroupEditor(parent, start, replica);
       let finish!: () => void;
       replica.join.mockImplementationOnce(async () => {
-        await new Promise<void>(resolve => { finish = resolve; });
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
         return { ...start, head: start.initialHead, writable: true, roster: graph("b") };
       });
       const refreshing = active.refresh();
@@ -479,6 +492,8 @@ describe("#32510 encrypted group editor", () => {
       await expect(active.flush()).rejects.toThrow();
       expect(replica.send).not.toHaveBeenCalled();
       expect(parent.textContent).toBe("");
-    } finally { parent.remove(); }
+    } finally {
+      parent.remove();
+    }
   });
 });

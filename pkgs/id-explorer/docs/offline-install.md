@@ -32,6 +32,22 @@ uses these inputs.
   history, source, admission expiry, catalog publication and live status
   checks still apply. Loss of required fresh permission blocks use.
 
+## Local decisions at delivery
+
+The private server checks the signed name, binding, namespace and
+manifest against its own account catalog. It checks the boot plan,
+all late plans, each authorized descriptor and byte hash, and the
+bundle actually returned, including a partial response. A signed
+suspension affecting the installation returns a withdrawal on the
+next authenticated status or pack request. An annotation alone does
+not block a transfer.
+
+This gate runs on the server. Disconnected copies still follow their
+existing last-known permissions. On reconnect a withdrawal can close
+a running app and block opening the installed copy. Local historical
+receipts and user saves are unchanged. After restoration, installation
+requires current host permission and fresh verification.
+
 ## Acquire and open
 
 1. Use `inspect()` before acquisition. It reports the number of required

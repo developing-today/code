@@ -98,7 +98,8 @@ fn domain_separated_commitments_are_order_independent_and_reject_duplicate_slots
     };
     let records_cid = blob_cid(b"records");
     let plan_cid = blob_cid(b"next-plan");
-    let bundle_1 = compute_output_bundle_cid(&[out_a.clone(), out_b.clone()], &records_cid, &plan_cid)?;
+    let bundle_1 =
+        compute_output_bundle_cid(&[out_a.clone(), out_b.clone()], &records_cid, &plan_cid)?;
     let bundle_2 = compute_output_bundle_cid(&[out_b, out_a], &records_cid, &plan_cid)?;
     assert_eq!(bundle_1, bundle_2);
 
@@ -134,8 +135,7 @@ fn runtime_profile_digest_and_dsse_pae_framing_are_canonical() -> Result<(), Box
 
     let encoded = pae(COMPUTE_VERIFIER_PAYLOAD_TYPE, b"abc");
     assert!(encoded.starts_with(b"DSSEv1"));
-    let expected_len =
-        6 + 4 + COMPUTE_VERIFIER_PAYLOAD_TYPE.len() + 4 + 3;
+    let expected_len = 6 + 4 + COMPUTE_VERIFIER_PAYLOAD_TYPE.len() + 4 + 3;
     assert_eq!(encoded.len(), expected_len);
     Ok(())
 }

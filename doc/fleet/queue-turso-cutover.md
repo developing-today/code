@@ -467,3 +467,10 @@ the fake timer":
   by one auditable migration (event kind
   `handoff_status_migration`); rows carrying a genuine wait
   stayed `parked`.
+## Schedule-registry cross-reference
+
+Current schedules and retirement states for the queue backup, sweeper, and legacy export jobs referenced in this historical cutover record are maintained in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):** `fleet-queue-backup-d1.yml` (`15 2 * * *` Drive snapshot export + `45 10,16,22 * * *` read-only Drive freshness check + `workflow_dispatch`; active, `#32787`).
+- **Surface 2 (laptop systemd timers):** `fleet-queue-sweeper.timer` (`OnCalendar=*-*-* 05:17:00` + `RandomizedDelaySec=10m`, installed and enabled — daily fleet-queue prune and park revalidation, `#6803`); legacy laptop `fleet-queue-backup-*` timers are retired per the 2026-12-27 Drive-only cutover note.
+- **Surface 1 (Muse cron):** `runtime-db-export` (historical Supabase runtime DB export entry tracked in Surface 1).

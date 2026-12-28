@@ -93,3 +93,10 @@ First asked 2026-10-07:
 - Tracking epic: developing-today/code#8805
 - Design artifact: Bitwarden project "developing today" items listed above;
   script `~/tools/bws-backup-secrets.sh`
+## Schedule-registry cross-reference
+
+Recurring credential-freshness, secrets-reconciliation, and Cloudflare quota jobs that depend on these scoped tokens and Bitwarden Secrets Manager items are tracked in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 4 (GitHub Actions schedules):** `bws-freshness.yml` (`23 6 * * *` daily UTC + `workflow_dispatch`).
+- **Surface 1 (Muse cron):** `op-bws-reconcile-seat-init` (secrets reconciliation second-source seat init + cadence, `#17142`).
+- **Surface 2 (laptop systemd timers):** `cloudflare-quota-export.timer`.

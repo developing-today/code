@@ -42,8 +42,8 @@ Takedown intake records content, namespace, regular copyright and official
 DMCA form notifications in the filing transaction. Held reports enter
 screening. The same notification opens the case once approved. Existing
 account reviews use the user category. Retained DMCA receipts use the
-priority destination. The isolated fixture provides synthetic references
-only. The #32560 coexistence proposal remains under review. This integration
+priority destination. The isolated fixture uses synthetic delivery receipts.
+The #32560 coexistence proposal remains under review. This integration
 does not consume mail, send notifications outside the catalog or mount a
 public route. The shared admin interface is tracked in #32553.
 
@@ -97,9 +97,49 @@ the report, evidence, private reasons or accuser to the owner. A counter or
 appeal keeps the current restriction until a signed ruling changes it.
 
 This covers the notifications and takedown slice of #32553. The harness
-uses synthetic account review and retained-delivery references. Real host
+uses signed account reports and synthetic delivery references. Real host
 mounts, production activity adapters, live mail and wider PM administration
 remain separate work.
+
+## Private account reports
+
+The authenticated ID or PM host supplies a list of permitted
+`{ id, label }` entries in `host.reportTargets`. The form displays the full
+selected account ID, clears the reason and optional evidence on target
+change, and uses the current account signer. Only the trusted catalog
+chooses which accounts and evidence the reporter may reference.
+
+- Bind `reportUser` and `reviewUser` to the corresponding methods on
+  `TakedownIntake`. Each receives a same-origin POST and one signed
+  command. Provide `reportableAccount(actor, target)` returning a verified
+  `{ id, proof, classification }` or no result. Also provide the normal
+  standing, evidence, key and classification checks.
+- A filing requires a current account in good standing, a different
+  active target, a reason and up to 32 distinct graph references. Its
+  immutable home receipt and private notice commit together. The inbox
+  shows only an opaque reference until the operator opens it.
+- A trusted `accountReportMatter(event)` may identify the same normalized
+  matter used by graph intake. This binds the common case ID into the
+  home attestation. Returning no matter keeps the report independent.
+  Reporters cannot choose the matter. A shared target alone is insufficient.
+- Bind `accountReport` to `intake.accountReport(request, input.id, input.after)`.
+  A direct operator session needs private clearance and the current
+  `canReadReview(actor, id)` grant. The catalog verifies both signatures
+  before showing the reporter, target, statement and evidence. It verifies
+  every related report and its individual ruling before returning a summary.
+  The next cursor is an authorized filing ID. Hidden reports supply neither
+  cursor nor count. Each page contains up to eight related reports.
+- When graph filings share this case, the private operator may open them
+  through the existing `reports` route. That route independently rechecks
+  the operator and the current case classification. No account details
+  or account counts enter a graph receipt or its public projection.
+- An independent operator can sign a referral or dismissal with a
+  reason. A second decision cannot replace it. Reading a notice leaves
+  the report pending. Any change to sign-in, response access or profile
+  visibility requires its own separate administration decision.
+
+These reports have no automatic enforcement, public log entry or email
+delivery. Graph takedowns retain their four original scopes and procedures.
 
 ## Private Circles integration
 
@@ -132,3 +172,48 @@ Run `node --experimental-transform-types --test test/circle-activity.test.mjs te
 and the Chromium command above in Fleet. The integration uses isolated
 accounts and actual SQLite Circles operations. It adds no public
 binding, live delivery or mail transport.
+
+## Transaction delivery
+
+The optional private host sets `trust.transactions` to the registered
+`ledger`, its pinned `authority`, `walletFor(actor)`, a synchronous
+`canRead(actor, wallet, unit, tx_id)` check and optionally
+`facts(actor, unit, tx_id)` for settlement-time multi-stage and
+offline-party facts. Never infer presence from a missing signature.
+
+An authenticated `sync-transactions` with `owner` and `wallet` reads
+one page of the wallet's actual statement and verifies the authority
+signature on each result. It returns `more` for catch-up. Failed
+payments are eligible only for the authenticated submitter present
+in the ledger statement. A retried page produces no duplicates. The
+private index stores no amounts, raw failure reasons, counterparties,
+provider records, approval credentials, signatures or private terms.
+
+Pass `transactions: { wallet, enabled, mode }` on inbox, resolve and
+mark commands to include matching transaction notices. This selection
+can only filter items. On every read the catalog checks the original
+recipient, active root wallet, private clearance and current per-item
+access. A selection never gives access to another wallet's notices.
+
+To enable presentation in ID and PM, supply `host.transactions` with
+the authenticated wallet as `user` and an optional display label. The
+account signer enables [shared signed preferences](transaction-notifications.md).
+Without a signer, the harness keeps its local device controls. A custom
+preference store remains available for independent trusted hosts.
+The host's `open` receives only the authorized reference, transaction
+ID, unit and outcome alongside ordinary notice metadata. Recheck
+access on that destination independently. The host owns cancellation
+on logout or a wallet change. Delivery runs on inbox refresh. Nothing
+pushes externally, edits payments or removes unsigned receipts.
+
+For a trusted top-level wallet on HTTPS, set `host.transactions.receipts`
+to the [receipt inbox](../src/payments/recording.md#private-receipt-inbox)
+configuration for the same unit. Supply its pinned `authority`, `unit`,
+`current(account, unit, tx_id)`, `phase(tx_id)` and optional
+`signEscalation(record)`. Keep this configuration stable for the session.
+The account panel supplies the authenticated wallet, transaction ID
+and lifetime. Only settled notices for that unit offer **Review receipt**.
+Opening it rechecks the notice and the wallet's current queue separately.
+It signs nothing. **Open transaction** remains available independently
+for ordinary history, including failures. The receipt view closes on
+navigation, refresh or sign-out.

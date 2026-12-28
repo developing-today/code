@@ -99,6 +99,16 @@ export type RouteDecision = "asset-cache-first" | "blob-cache-first" | "page-net
 export type RoutableRequest = { method: string; url: string; mode: string; headers?: Pick<Headers, "has"> };
 
 const ONLINE_ONLY_PREFIXES = ["/api/", "/ws/", "/blob/", "/.well-known/"];
+const CREDENTIAL_QUERY_PARAMS = new Set(["token", "access_token", "auth", "grant", "ucan", "capability"]);
+
+function hasRequestCredential(url: URL, headers?: Pick<Headers, "has">): boolean {
+  if (url.username.length > 0 || url.password.length > 0) return true;
+  if (headers?.has("authorization")) return true;
+  for (const key of url.searchParams.keys()) {
+    if (CREDENTIAL_QUERY_PARAMS.has(key.toLowerCase())) return true;
+  }
+  return false;
+}
 
 export function classifyRequest(request: RoutableRequest, origin: string): RouteDecision {
   if (request.method !== "GET") return "passthrough";
@@ -109,11 +119,12 @@ export function classifyRequest(request: RoutableRequest, origin: string): Route
     return "passthrough";
   }
   if (url.origin !== origin) return "passthrough";
+  // A credential must never become a cache key or be served from shared offline storage.
+  if (hasRequestCredential(url, request.headers)) return "passthrough";
   const path = url.pathname;
   if (BLOB_PATH.test(path)) {
-    // A credential must never become a cache key, and a partial (range)
-    // response cannot answer a whole-blob request.
-    if (url.searchParams.has("token") || request.headers?.has("range")) return "passthrough";
+    // A partial (range) response cannot answer a whole-blob request.
+    if (request.headers?.has("range")) return "passthrough";
     return "blob-cache-first";
   }
   if (path === "/sw.js" || ONLINE_ONLY_PREFIXES.some((prefix) => path.startsWith(prefix))) return "passthrough";
@@ -122,8 +133,6 @@ export function classifyRequest(request: RoutableRequest, origin: string): Route
     return HASHED_JS.test(name) || HASHED_CSS.test(name) ? "asset-cache-first" : "passthrough";
   }
   if (request.mode === "navigate") {
-    // A credential must never become a cache key (security.rs `?token=` bootstrap).
-    if (url.searchParams.has("token")) return "passthrough";
     return "page-network-first";
   }
   return "passthrough";
@@ -151,8 +160,13 @@ export function isCacheablePageResponse(response: Response): boolean {
 export function isCacheableBlobResponse(response: Response): boolean {
   if (response.status !== 200 || response.redirected) return false;
   if (response.type !== "basic" && response.type !== "default") return false;
+  if (response.headers.has("set-cookie")) return false;
   const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
-  if (!/(^|[\s,])immutable($|[\s,])/.test(cacheControl) || /(^|[\s,])no-store($|[\s,])/.test(cacheControl)) {
+  if (
+    !/(^|[\s,])immutable($|[\s,])/.test(cacheControl) ||
+    /(^|[\s,])no-store($|[\s,])/.test(cacheControl) ||
+    /(^|[\s,])private($|[\s,=])/.test(cacheControl)
+  ) {
     return false;
   }
   const length = response.headers.get("content-length");
