@@ -21,30 +21,31 @@ export async function prepareBootRelease({ artifact, demos, source = null, ...op
 }
 
 export function bootReader(resolve, observe) {
-  return async ({ id, variant, artifact, demos, source, signal, approved }) => {
+  return async ({ id, variant, artifact, demos, source, signal, approved: releaseApproved }) => {
     const options = await resolve(id, signal);
+    const { cache, cacheIntent } = options;
+    requireBoot(cache === undefined || [undefined, "install", "open"].includes(cacheIntent));
+    const approved = () => {
+      if (cache !== undefined) assertBootCacheAccess(cache);
+      return releaseApproved();
+    };
     requireBoot(approved() && options.plan?.rows?.length <= 1000);
     const plan = structuredClone(options.plan);
     const rows = new Map(plan.rows.map(row => [row.object, row.file]));
     const media = new Set([artifact, ...demos]);
     requireBoot([...media].every(key => rows.has(key)) && !rows.has(source) &&
       Number.isSafeInteger(plan.wireBytes) && plan.wireBytes > 0 && plan.wireBytes <= 40 << 20);
-    const { scope, store, cache } = options;
-    const checkHost = () => {
-      requireBoot(approved());
-      if (cache !== undefined) assertBootCacheAccess(cache);
-    };
+    const { scope, store } = options;
     const authorize = async row => {
-      checkHost();
+      requireBoot(approved());
       const decision = await options.authorize(row, scope);
-      checkHost();
+      requireBoot(approved());
       return decision;
     };
     const { transfer, startup } = await loadBootPack({ ...options, id, variant, plan, signal, authorize });
-    checkHost();
-    requireBoot(transfer && startup);
+    requireBoot(approved());
     try { await observe?.({ ...transfer, startup }); } catch {}
-    checkHost();
+    requireBoot(approved());
     return {
       wireBytes: plan.wireBytes,
       async read(object) {
