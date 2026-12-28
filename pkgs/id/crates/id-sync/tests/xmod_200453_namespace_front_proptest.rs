@@ -172,8 +172,8 @@ proptest! {
         prop_assert_eq!(front.lookup(&key, due), Lookup::Fetch { serve: Some(value) });
         let in_lease = front.complete(&key, Fetched::Unavailable, due);
         prop_assert_eq!(
-            in_lease.answer,
-            Answer::Offline(OfflineAnswer {
+            &in_lease.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::WithinLease { age_ms: due - t0 },
             })
@@ -184,8 +184,8 @@ proptest! {
         prop_assert_eq!(front.lookup(&key, past), Lookup::Fetch { serve: None });
         let stale = front.complete(&key, Fetched::Unavailable, past);
         prop_assert_eq!(
-            stale.answer,
-            Answer::Offline(OfflineAnswer {
+            &stale.answer,
+            &Answer::Offline(OfflineAnswer {
                 value,
                 staleness: Staleness::Stale { age_ms: past - t0 },
             })
