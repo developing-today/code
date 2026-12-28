@@ -39,9 +39,17 @@ proptest! {
             records: None,
         };
         let encoded = encode(&header, &[]);
-        let decoded = decode(&encoded).expect("decode encoded fixture");
-        prop_assert_eq!(decoded.header, header);
-        prop_assert!(decoded.events.is_empty());
+        // Current production contract (world_fixture::check_window): an empty
+        // event list decodes only when the history is partial or the head is
+        // sequence 0 — a complete history at sequence >= 1 with no sequenced
+        // events is refused at decode.
+        if complete && current_sequence > 0 {
+            prop_assert!(decode(&encoded).is_err());
+        } else {
+            let decoded = decode(&encoded).expect("decode encoded fixture");
+            prop_assert_eq!(decoded.header, header);
+            prop_assert!(decoded.events.is_empty());
+        }
     }
 
     #[test]
