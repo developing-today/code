@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use super::{GroupAuthority, grant_id};
 
 pub mod audit;
+pub mod relay;
 mod sign;
 pub use sign::Position;
 

@@ -15,6 +15,11 @@ use super::*;
 use super::super::super::signed::{Live, SignedGroup};
 use super::super::super::super::directory::{Carrier, Directory, SignedHint};
 
+use super::super::relay::OpaqueRelay;
+use super::super::audit::{Admission, Evidence};
+
+mod browser;
+
 const TIER: &str = "private";
 
 fn cleared(_: &Key, tier: &str) -> bool {
@@ -152,7 +157,18 @@ fn test_signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<
         assert!(peer.join(denied, Some(guest), cleared).is_err());
     }
     assert!(peer.join(read, Some(reader), |_, _| false).is_err());
-    let words = frame(0)?;
+    let owner_live = Live { actor: key(1), ..start };
+    let writers = [
+        leader.join_access(owner_live, Some(manager), cleared)?.1,
+        leader.join_access(start, Some(editor), cleared)?.1,
+        peer.join_access(delegated, Some(guest), cleared)?.1,
+    ];
+    assert_eq!(writers, [true, true, false]);
+    let mut ui = browser::Editors::start()?;
+    let words = ui.edit(json!({
+        "action": "open", "descriptor": d, "opening": opening, "roster": current,
+        "writers": writers, "authors": [hex_encode(&key(1)), hex_encode(&key(2)), hex_encode(&key(6))],
+    }), 0)?;
     assert!(peer.send(delegated, &signer(6), &words, Some(guest), cleared).is_err());
     assert!(leader.send(start, &admin, &words, Some(editor), cleared).is_err());
     let packet = leader.send(start, &signer(2), &words, Some(editor), cleared)?;
@@ -160,16 +176,45 @@ fn test_signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<
     // The non-member host retains and checks only ciphertext and the
     // author-signed header. Both independent accounts use the same wire.
     let relay = tempfile::tempdir()?;
-    let retained = relay.path().join("opaque");
-    std::fs::write(&retained, packet.encode()?)?;
-    let first = Packet::decode(&std::fs::read(&retained)?, true)?;
+    let retained = relay.path().join("opaque.redb");
+    let wire = packet.encode()?;
+    assert!(!wire.windows(words.len()).any(|w| w == words));
+    let mut small = OpaqueRelay::open(&retained, &d, u64::try_from(wire.len())? - 1)?;
+    assert!(leader.retain_packet(start, &mut small, &wire, cleared).is_err());
+    drop(small);
+    let mut store = OpaqueRelay::open(&retained, &d, 16 << 20)?;
+    let mut damaged = wire.clone();
+    *damaged.last_mut().context("wire")? ^= 1;
+    assert!(leader.retain_packet(start, &mut store, &damaged, cleared).is_err());
+    assert!(leader.retain_packet(owner_live, &mut store, &wire, cleared).is_err());
+    assert!(leader.retain_packet(start, &mut store, &wire, |_, _| false).is_err());
+    let committed = leader.retain_packet(start, &mut store, &wire, cleared)?;
+    drop(store);
+    let mut wrong = d.clone();
+    wrong.origin = "a1".repeat(32);
+    assert!(OpaqueRelay::open(&retained, &wrong, 16 << 20).is_err());
+    let mut store = OpaqueRelay::open(&retained, &d, 16 << 20)?;
+    assert_eq!(leader.retain_packet(start, &mut store, &wire, cleared)?, committed);
+    let mut other_devices = devices(&audience, &[1, 2, 3, 6])?;
+    let rival = leader.send(owner_live, &admin, &frame(0)?, Some(&mut other_devices[0]), cleared)?;
+    let conflict = leader.retain_packet(owner_live, &mut store, &rival.encode()?, cleared).unwrap_err();
+    assert!(conflict.is::<id_store::collab_graph::DocumentConflict>());
+    assert!(peer.relay_packet(Live { leaf: None, ..delegated }, &store, cleared).is_err());
+    assert!(peer.relay_packet(Live { now_ms: 90_000, ..delegated }, &store, cleared).is_err());
+    assert!(peer.relay_packet(read, &store, |_, _| false).is_err());
+    let first = peer.relay_packet(read, &store, cleared)?;
+    assert_eq!(first.encode()?, wire);
     let (_, prior) = first.audit_at(true, Position::default())?;
     assert_eq!(prior.author, hex_encode(&key(2)));
     assert_eq!(prior.authority, current);
     assert_eq!(peer.receive(read, &first, Some(reader), cleared)?.frame, words);
-    assert_eq!(peer.receive(delegated, &first, Some(guest), cleared)?.frame, words);
-    let owner_live = Live { actor: key(1), ..start };
-    assert_eq!(leader.receive(owner_live, &first, Some(manager), cleared)?.frame, words);
+    let guest_copy = peer.relay_packet(delegated, &store, cleared)?;
+    let delivered = peer.receive(delegated, &guest_copy, Some(guest), cleared)?.frame;
+    assert_eq!(delivered, words);
+    let own_copy = leader.relay_packet(owner_live, &store, cleared)?;
+    assert_eq!(leader.receive(owner_live, &own_copy, Some(manager), cleared)?.frame, words);
+    assert_eq!(prior, &committed);
+    ui.accept(json!({"action": "confirmed", "batch": prior, "frame": delivered}))?;
 
     // Replication of the demotion alone blocks service until the separate
     // document access record catches up. The old hint also remains stale.
@@ -184,7 +229,10 @@ fn test_signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<
     assert!(leader.join(stale, Some(editor), cleared).is_err());
     let down = directory(&opening, &prior.operation, &demoted)?;
     let viewer = Live { directory: &down, ..stale };
-    leader.join(viewer, Some(editor), cleared)?;
+    let (target, writable) = leader.join_access(viewer, Some(editor), cleared)?;
+    assert!(!writable);
+    ui.accept(json!({"action": "demoted", "writable": writable, "roster": target.roster}))?;
+    assert!(leader.relay_packet(start, &store, cleared).is_err());
     assert!(leader.send(viewer, &signer(2), &frame(1)?, Some(editor), cleared).is_err());
     let remove = ingest([&mut a, &mut b], Some(g), 4, Some(demote), &operation("remove", 2, 0)?)?;
     let change = next(&log, 32_000)?;
@@ -208,14 +256,39 @@ fn test_signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<
         guest.process(&control)?;
         editor.process(&control)?;
     }
-    let body = frame(1)?;
+    let next_guest = Live { actor: key(6), leaf: Some(leaf), ..next };
+    let (target, writable) = leader.join_access(next, Some(manager), cleared)?;
+    assert!(writable);
+    assert!(!peer.join_access(next_guest, Some(guest), cleared)?.1);
+    let body = ui.edit(json!({"action":"removed", "roster": target.roster}), 1)?;
     let packet = leader.send(next, &admin, &body, Some(manager), cleared)?;
+    let second = leader.retain_packet(next, &mut store, &packet.encode()?, cleared)?;
+    drop(store);
+    let store = OpaqueRelay::open(&retained, &d, 16 << 20)?;
     let receiver = Live { actor: key(3), carrier: Carrier::Iroh, ..next };
+    assert!(peer.relay_packet(Live { actor: key(2), ..next }, &store, cleared).is_err());
+    let packet = peer.relay_packet(receiver, &store, cleared)?;
     assert_eq!(peer.receive(receiver, &packet, Some(reader), cleared)?.frame, body);
+    let copy = peer.relay_packet(next_guest, &store, cleared)?;
+    let delivered = peer.receive(next_guest, &copy, Some(guest), cleared)?.frame;
+    assert_eq!(delivered, body);
+    ui.finish(json!({"action":"confirmed", "batch": second, "frame": delivered}))?;
     let Body::Encrypted { messages, .. } = packet.body else { anyhow::bail!("private body") };
     let held = editor.process(messages.last().context("message")?)?;
     assert!(matches!(held.as_slice(), [Received::Withheld(_)]));
-    assert_eq!(first.audit_at(true, Position::default())?.1.author, hex_encode(&key(2)));
+    let feed = b.membership_history(&g)?.context("signed history")?;
+    let evidence = Evidence { log: &replica, descriptor: &d, group: g, verified: &feed, ceiling: TIER };
+    let then = Admission { opening: &opening, position: Position::default(), authority: &current, at_ms: 30_000 };
+    assert_eq!(store.audit(evidence, then, cleared)?, committed);
+    assert!(store.audit(evidence, Admission { authority: &latest, ..then }, cleared).is_err());
+    assert_eq!(store.audit(evidence, Admission {
+        opening: &opening, position: next.position, authority: &latest, at_ms: 32_000,
+    }, cleared)?, second);
+    drop(store);
+    let disk = std::fs::read(retained)?;
+    for plain in [&words, &body] {
+        assert!(!disk.windows(plain.len()).any(|value| value == plain));
+    }
     Ok(())
 }
 
