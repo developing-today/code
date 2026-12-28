@@ -109,15 +109,31 @@ async function check(work) {
           "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:; style-src 'self'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" } });
     });
     let time = 1_768_000_000_000;
+    let previous;
     for (const [phase, expected] of Object.entries(expectations)) {
       const page = await context.newPage();
       page.on("pageerror", error => errors.push(String(error)));
       await page.clock.setFixedTime(new Date(++time));
       await page.goto(home);
       assert.deepEqual(errors, []);
-      await page.waitForFunction(() => document.body.dataset.state === "ready" &&
+      const ready = () => page.waitForFunction(() => document.body.dataset.state === "ready" &&
         document.querySelector("#records")?.textContent.includes('"steps":1'), null, { timeout: 12_000 })
         .catch(async error => { console.error(phase, errors, await page.locator("#status").textContent()); throw error; });
+      await ready();
+      if (previous) {
+        // Reopening resumes the saved guest. Start a fresh guest through
+        // the real UI. Its graph store must outlive the activity reset.
+        assert.deepEqual(JSON.parse(await page.locator("#records").textContent()), previous);
+        page.once("dialog", async dialog => {
+          if (dialog.type() === "confirm" && dialog.message().startsWith("Start over in this browser?"))
+            return dialog.accept();
+          errors.push("unexpected reset dialog");
+          await dialog.dismiss();
+        });
+        await Promise.all([page.waitForEvent("load", { timeout: 12_000 }),
+          page.locator("#restart").click({ timeout: 5_000 })]);
+        await ready();
+      }
       // The unmodified player delivers a canonical result to the guest. Its
       // deterministic accumulator must equal a direct ABI run of that event.
       const oracle = await WebWasmApp.instantiate(guest, BigInt(time));
@@ -125,6 +141,7 @@ async function check(work) {
       const value = ok ? { ref, size: content.length, encoding: "utf8", data } : { error: "unavailable" };
       oracle.sendHostEvent(JSON.parse(canonicalRunJson({ cap: "result", id: "draw", ok, value })));
       assert.deepEqual(JSON.parse(await page.locator("#records").textContent()), oracle.records(), phase);
+      previous = oracle.records();
       const answer = await page.evaluate(`(async () => {
         ${harness}
         const host = await import("../graph/android-ordered.mjs");
