@@ -61,7 +61,7 @@ proptest! {
                 let issued = handle
                     .issue(
                         name,
-                        WorldScopes::JOIN | WorldScopes::CHAT | WorldScopes::INPUT | WorldScopes::HISTORY,
+                        WorldScopes::JOIN.union(WorldScopes::CHAT).union(WorldScopes::INPUT).union(WorldScopes::HISTORY),
                     )
                     .await;
                 assert!(issued.is_ok());
@@ -121,7 +121,7 @@ proptest! {
                 let handle = WorldHandle::spawn(core);
 
                 let parent = handle
-                    .issue(parent_name, WorldScopes::JOIN | WorldScopes::CHAT)
+                    .issue(parent_name, WorldScopes::JOIN.union(WorldScopes::CHAT))
                     .await;
                 assert!(parent.is_ok());
                 let Ok((parent_p, parent_tok)) = parent else { return };
@@ -129,7 +129,7 @@ proptest! {
                 let child = handle
                     .attenuate(
                         parent_tok.clone(),
-                        WorldScopes::JOIN | WorldScopes::CHAT,
+                        WorldScopes::JOIN.union(WorldScopes::CHAT),
                         CapabilityBounds::default(),
                         child_name,
                     )

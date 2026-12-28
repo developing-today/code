@@ -44,7 +44,7 @@ proptest! {
             expires_at: None,
             uses: Some(budget),
         };
-        let issued = core.issue_capability(&name, WorldScopes::JOIN | WorldScopes::INPUT, bounds);
+        let issued = core.issue_capability(&name, WorldScopes::JOIN.union(WorldScopes::INPUT), bounds);
         prop_assert!(issued.is_ok());
         let Ok((_participant, token)) = issued else { return Ok(()) };
 
@@ -77,7 +77,7 @@ proptest! {
 
         let parent = core.issue_capability(
             &parent_name,
-            WorldScopes::JOIN | WorldScopes::CHAT,
+            WorldScopes::JOIN.union(WorldScopes::CHAT),
             CapabilityBounds::default(),
         );
         prop_assert!(parent.is_ok());
@@ -87,7 +87,7 @@ proptest! {
         prop_assert!(
             core.attenuate(
                 &parent_tok,
-                WorldScopes::JOIN | WorldScopes::CHAT | WorldScopes::INPUT,
+                WorldScopes::JOIN.union(WorldScopes::CHAT).union(WorldScopes::INPUT),
                 CapabilityBounds::default(),
                 &child_name,
             )
@@ -96,7 +96,7 @@ proptest! {
 
         let child = core.attenuate(
             &parent_tok,
-            WorldScopes::JOIN | WorldScopes::CHAT,
+            WorldScopes::JOIN.union(WorldScopes::CHAT),
             CapabilityBounds::default(),
             &child_name,
         );
@@ -144,7 +144,7 @@ proptest! {
 
         let speaker = core.issue_capability(
             &speaker_name,
-            WorldScopes::JOIN | WorldScopes::CHAT | WorldScopes::HISTORY,
+            WorldScopes::JOIN.union(WorldScopes::CHAT).union(WorldScopes::HISTORY),
             CapabilityBounds::default(),
         );
         let observer = core.issue_capability(
