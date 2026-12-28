@@ -82,7 +82,10 @@ test("exact prepared server and client required for independent release review a
   assert.ok(current());
   const { release, remote } = await bind(t, keys, review, result);
   assert.deepEqual(remote.services, [reference]);
-  assert.ok((await remote.run({ actions: [{ op: "view" }] })).ok);
+  // The client service fixture has a privileged clock dependency.
+  // Its separate launch approval is deliberately absent.
+  assert.equal((await remote.run({ actions: [{ op: "view" }] })).reason, "library");
+  assert.ok((await remote.checkDemo(input.demos[0])).summary.replayed);
   assert.deepEqual(release.services, [reference]);
   assert.ok((await release.checkDemo(input.demos[0])).summary.replayed);
   assert.equal(identity.started, 2);
@@ -91,7 +94,7 @@ test("exact prepared server and client required for independent release review a
   assert.equal(release.current(), false);
   assert.equal(release.signal.aborted, true);
   await assert.rejects(release.run(), /release-unavailable/);
-  await assert.rejects(remote.run(), /release-unavailable/);
+  await assert.rejects(remote.checkDemo(input.demos[0]), /release-unavailable|demo-unavailable/);
   assert.ok(remote.signal.aborted);
   assert.equal(current(), false);
   assert.throws(() => server.permitsRelease(reference, actor, buildSha256));

@@ -127,3 +127,40 @@ Checklist across a pressure pause, actor reconstruction and idle rejoin
 against uninterrupted execution of the same module. A second shard shares
 the pool and retains its own checkpoint. The example uses private test SQL
 and isolated workers. Placement labels exercise policy only.
+
+## Private release review
+
+A server submission returns a `reference` for the exact version of its
+request. The digest covers the plan, interval and submission. The client
+release names that reference in `services`. Only the reference belongs
+in the client manifest. Keep the server form, proof and database private.
+
+For a private signed-in host, bind `backendReleasePolicy(reviewHost, admissions)`
+from `scripts/roc-review-ledger.mjs`. Supply its `servicesAdmitted` to
+the review host and its `servicesCurrent` to the named resolver or the
+trusted `serveRelease` policy. Use the same synchronous authorization
+boundary for the private stores. Pass the exact service list when creating
+a release or boot manifest. A service-free release keeps its original ID.
+
+The adapter limits this path to a server submitted by the publishing
+account. A group member needs both the group publication grant and
+independent server admission under that account. The operator must first
+approve and prepare the server version with the SHA-256 of the client in
+its allowed set. Source custody, dependencies, version status and revocation
+are checked again during review, publication and connected use. A missing
+policy cannot open a pinned release. Changing even one service changes
+the signed manifest and requires a fresh review. No step here starts a
+server, joins a world, allocates budget or grants execution privileges.
+
+Run the linked verification from `pkgs/id-explorer`.
+
+```sh
+node --experimental-transform-types --test test/roc-backend-review.test.mjs test/named-release.test.mjs
+```
+
+The signed ABI fixture uses temporary accounts and isolated workers. It
+checks the release through a reopened metered archive and a signed name,
+including a separately authenticated connected reader. The signed client
+needs separate launch approval for its clock library. Replay can still
+verify the demo with no execution grant. No compiler or
+public service is used by this fixture.
