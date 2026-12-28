@@ -4,9 +4,7 @@
 //! coalescing, refresh-ahead serving, negative-cache interaction, offline
 //! staleness badges, and `u64::MAX` saturating timestamp boundaries.
 
-use id_sync::namespace_front::{
-    Answer, Fetched, Lookup, ResolverFront, is_current, name_key,
-};
+use id_sync::namespace_front::{Answer, Fetched, Lookup, ResolverFront, is_current, name_key};
 use id_sync::namespace_refresh::{OfflineAnswer, Staleness};
 use proptest::prelude::*;
 
