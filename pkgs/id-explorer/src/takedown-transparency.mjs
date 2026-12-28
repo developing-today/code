@@ -157,6 +157,14 @@ export function appendModeration(sql, id, signed, review, receipt, accept) {
 
 const alias = value => typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.-]{0,62}$/.test(value) ? value : null;
 
+// A case's internal ceiling is not authority to expose an internal target.
+// The host must independently resolve the exact reference as public.
+function publicTarget(trust, target, owner) {
+  const row = trust.publicTarget?.(target, owner);
+  return row?.classification === "public" && row.scope === target.scope && row.id === target.id &&
+    row.namespace === target.namespace ? row : null;
+}
+
 export function logDecision(sql, trust, id, signed, review, at) {
   const { operation, data: { filing, rationale, state } } = signed.event;
   const row = sql("SELECT actor,review FROM takedown_filings WHERE id=?", filing)[0];
@@ -166,11 +174,18 @@ export function logDecision(sql, trust, id, signed, review, at) {
   filing, row.actor, subject(review.target), grounds, id);
   if (operation === "find-bad-faith")
     sql("INSERT INTO takedown_findings VALUES(?,?,?,?)", filing, row.actor, id, rationale);
-  const username = review.classification === "internal" ?
-    alias(trust.publicTarget?.(review.target, review.owner)) : null;
+  const projected = review.classification === "internal" && publicTarget(trust, review.target, review.owner);
+  const username = projected ? alias(projected.username) : null;
   const action = operation === "grant-takedown" ? "grant" :
     operation === "find-bad-faith" ? "finding" : state;
   append(sql, id, review.caseId, at, action, review.target, rationale, "stands", username);
+}
+
+export function logLift(sql, id, decision, at, approved) {
+  const prior = sql("SELECT * FROM takedown_log WHERE event=?", decision)[0];
+  check(prior);
+  append(sql, id, prior.case_id, at, approved ? "temporary-lift" : "temporary-lift-denied",
+    JSON.parse(prior.target), prior.rationale, "stands", prior.username, decision);
 }
 
 export function logOutcome(sql, id, decision, at, result) {
@@ -188,35 +203,49 @@ export function logOutcome(sql, id, decision, at, result) {
 export function transparency(sql, trust, { after = null, caseId = null, limit = 32 } = {}) {
   check((after === null || graph(after)) && (caseId === null || graph(caseId)) &&
     Number.isInteger(limit) && limit > 0 && limit <= 64);
-  const rows = sql(`SELECT l.* FROM takedown_log l JOIN takedown_cases c ON c.id=l.case_id
-    WHERE c.classification='internal' AND (?1 IS NULL OR l.case_id=?1)
-    AND (?2 IS NULL OR l.seq>(SELECT seq FROM takedown_log WHERE event=?2))
-    ORDER BY l.seq LIMIT ?3`, caseId, after, limit);
   const cases = new Map();
-  for (const row of rows) {
-    const key = row.case_id;
-    if (!cases.has(key)) cases.set(key, { caseId: key, entries: [] });
-    const privacy = sql(`SELECT action FROM takedown_log WHERE case_id=? AND
-      action IN ('anonymize','restore-username') ORDER BY seq DESC LIMIT 1`, key)[0];
-    const target = row.target && JSON.parse(row.target);
-    const event = { caseId: key, at: row.at, action: row.action, status: row.status,
-      rationale: row.rationale, reason: reasons[row.rationale], provenance: row.event };
-    if (row.original) event.original = row.original;
-    if (target) {
-      event.scope = target.scope;
-      event.hash = target.id;
-      if (privacy?.action !== "anonymize" && row.username) event.username = row.username;
-      if (target.scope === "name" && sql("SELECT 1 FROM takedown_log WHERE case_id=? AND action='show-string' LIMIT 1", key).length) {
-        const name = alias(trust.publicSpelling?.(target));
-        if (name) event.name = name;
+  let cursor = after, visible = 0, last = null;
+  while (visible < limit) {
+    const rows = sql(`SELECT l.* FROM takedown_log l JOIN takedown_cases c ON c.id=l.case_id
+      WHERE c.classification='internal' AND (?1 IS NULL OR l.case_id=?1)
+      AND (?2 IS NULL OR l.seq>(SELECT seq FROM takedown_log WHERE event=?2))
+      ORDER BY l.seq LIMIT 32`, caseId, cursor);
+    if (!rows.length) break;
+    for (const row of rows) {
+      cursor = row.event;
+      const key = row.case_id, target = row.target && JSON.parse(row.target);
+      if (target && !publicTarget(trust, target)) continue;
+      if (!target) {
+        const subject = sql("SELECT target FROM takedown_log WHERE case_id=? AND target IS NOT NULL LIMIT 1", key)[0];
+        if (!subject || !publicTarget(trust, JSON.parse(subject.target))) continue;
       }
+      const privacy = sql(`SELECT action FROM takedown_log WHERE case_id=? AND
+        action IN ('anonymize','restore-username') ORDER BY seq DESC LIMIT 1`, key)[0];
+      const event = { caseId: key, at: row.at, action: row.action, status: row.status,
+        rationale: row.rationale, reason: reasons[row.rationale], provenance: row.event };
+      if (row.original) event.original = row.original;
+      if (target) {
+        event.scope = target.scope;
+        event.hash = target.id;
+        if (privacy?.action !== "anonymize" && row.username) event.username = row.username;
+        if (target.scope === "name" && trust.disclosureActive?.(key, "show-string") === true &&
+          sql("SELECT 1 FROM takedown_log WHERE case_id=? AND action='show-string' LIMIT 1", key).length) {
+          const name = alias(trust.publicSpelling?.(target));
+          if (name) event.name = name;
+        }
+      }
+      if (row.action === "include-accuser" && trust.disclosureActive?.(key, row.action) === true &&
+        !sql(`SELECT 1 FROM takedown_filings WHERE case_id=?
+          AND json_extract(signed,'$.event.data.type')='T4' LIMIT 1`, key).length) {
+        const named = trust.publicAccusers?.(key);
+        if (Array.isArray(named) && named.length <= 32 && named.every(alias)) event.accusers = named;
+      }
+      const id = graphRecord({ schema: "id.takedown.transparency/v1", event }).id;
+      if (!cases.has(key)) cases.set(key, { caseId: key, entries: [] });
+      cases.get(key).entries.push({ id, ...event });
+      last = row.event;
+      if (++visible === limit) break;
     }
-    if (row.action === "include-accuser") {
-      const named = trust.publicAccusers?.(key);
-      if (Array.isArray(named) && named.length <= 32 && named.every(alias)) event.accusers = named;
-    }
-    const id = graphRecord({ schema: "id.takedown.transparency/v1", event }).id;
-    cases.get(key).entries.push({ id, ...event });
   }
-  return { after: rows.at(-1)?.event ?? null, cases: [...cases.values()] };
+  return { after: last, cases: [...cases.values()] };
 }

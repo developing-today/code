@@ -1,7 +1,7 @@
 // #32531. Only the authenticated account catalog dispatches these private
 // commands. Sending deposits a notice in the affected owner's local inbox.
 // There is no mail, remote dispatch, public route or automatic temporary lift.
-import { logOutcome } from "./takedown-transparency.mjs";
+import { logLift, logOutcome } from "./takedown-transparency.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { initializeDisputes, applyCounterDispute } from "./namespace-disputes.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
@@ -140,6 +140,7 @@ export function appendReview(sql, trust, id, signed, review, receipt) {
   else if (action === "request-lift") requested = id;
   else if (action === "decide-lift") {
     requested = null;
+    logLift(sql, id, decision, now, details.approve);
     if (details.approve) effect = "annotated";
   } else {
     const operation = action === "counter" ? "file" : action;

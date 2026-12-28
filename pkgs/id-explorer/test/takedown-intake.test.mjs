@@ -54,7 +54,8 @@ async function fixture(t) {
             objectOwner: () => this.owner ?? "${operator}",
             ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
             publicText: text => text === "reviewed",
-            publicTarget: () => "target-account",
+            publicTarget: target => ({ ...target, username: "target-account",
+              classification: this.sealed === target.id ? "internal" : "public" }),
             publicSpelling: () => "public-label",
             newTakedownEvidence: (actor, target, decision, refs) =>
               refs.find(ref => ref.id === proof(55))?.id,
@@ -133,6 +134,7 @@ async function fixture(t) {
             else if (op === "clock") offset = value;
             else if (op === "fraud") this.fraud = value;
             else if (op === "owner") this.owner = value;
+            else if (op === "seal") this.sealed = value;
             else if (op === "pending") return Response.json(await this.intake.pending(request, value));
             else if (op === "moderate") return Response.json(await this.intake.moderate(request, value));
             else if (op === "log") return Response.json(this.intake.publicLog(value));
@@ -632,7 +634,7 @@ test("workerd: counter keeps suspension, temporary lift is explicit, dismissal a
   assert.equal(events.reviews.at(-1).effect, "clear");
   assert.equal(events.reviews.length, 11);
   const log = (await send(null, "log")).cases[0].entries;
-  assert.deepEqual(log.map(entry => entry.action), ["suspended", "confirmed", "restored"]);
+  assert.deepEqual(log.map(entry => entry.action), ["suspended", "temporary-lift", "confirmed", "restored"]);
   assert.equal(log.at(-1).status, "reversed-on-appeal");
   assert.equal(log.at(-1).original, id);
   assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 1 });
@@ -669,6 +671,11 @@ test("workerd: decision log groups adjudicated items and redacts names, private 
   assert.deepEqual(await change(operator, "include-accuser"), rejected);
   assert.deepEqual(await change(operator, "show-string"), rejected);
   assert.deepEqual(await change(operator, "anonymize", d1.id), rejected);
+  await send(operator, "seal", object.id);
+  const filtered = await send(null, "log", { limit: 1 });
+  assert.deepEqual(filtered.cases[0].entries, [entries[1]]);
+  assert.equal(filtered.after, d2.id);
+  await send(operator, "seal", null);
   const action = await change(operator, "anonymize");
   assert.ok(action.id);
   await restart();
