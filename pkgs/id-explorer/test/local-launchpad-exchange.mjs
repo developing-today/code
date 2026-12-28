@@ -144,6 +144,30 @@ try {
   assert.equal(retained.upstream, "verified");
   assert.equal(retained.root, root);
   assert.equal(writes, 1);
+  // Unsigned peers and partial histories stay usable for explicitly
+  // authorized transfers. Neither one can assert a complete upstream.
+  const silent = await copyPublicFile(selection, { ...host, source: { read: source.read } });
+  assert.equal(silent.upstream, "unsigned");
+  const partial = await copyPublicFile(selection, { ...host, source: { ...source,
+    async receipts() {
+      const unknown = digest(new TextEncoder().encode("not held"));
+      return [await observeGraphFile(item, "serve", [unknown], sender, policy)];
+    },
+  } });
+  assert.equal(partial.upstream, "missing");
+  const gap = await reviewObservations(subject, [partial.hold], right, policy);
+  assert.equal(gap.status, "missing");
+  const unlinked = await copyPublicFile(selection, { ...host, source: { ...source,
+    async receipts() { return [await observeGraphFile(item, "serve", [], sender, policy)]; },
+  } });
+  assert.equal(unlinked.upstream, "incomplete");
+  // Without an independent readback there must be no additional hold.
+  let holds = 0;
+  await assert.rejects(copyPublicFile(selection, { ...host,
+    destination: { ...destination, read: async () => new Response(null, { status: 503 }) },
+    policy: { ...policy, retain(row) { if (row.operation === "hold") holds++; return true; } },
+  }));
+  assert.equal(holds, 0);
   const audit = () => reviewObservations(subject, [retained.hold], observationStore(b.bucket, scope), policy);
   visible = false;
   assert.deepEqual(await audit(), { status: "withheld" });
