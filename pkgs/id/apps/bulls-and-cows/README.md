@@ -86,5 +86,5 @@ bash stdio/build.sh
 - **Capabilities (`wants`)**: `game/Game.roc:744` returns `"{}"` (no live host
   subscriptions or requests), matching `purity = "pure"` and `permissions = []`
   in `app.toml` under the host capability contract in
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  [`../../examples/roc-world/ABI.md#capability-protocol`](../../examples/roc-world/ABI.md#capability-protocol)
   (59 inline `expect` checks in `game/Game.roc`).

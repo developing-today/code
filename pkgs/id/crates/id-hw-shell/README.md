@@ -84,6 +84,6 @@ cargo test -p id-hw-shell
 `pkgs/id/crates/id-hw-shell` is a `pkgs/id` workspace member exercised by
 [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
 on the nightly `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch`
-(`10–360 min` timeout per job). This schedule is inventoried in
+(`5–60 min` timeout per job). This schedule is inventoried in
 [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 under Surface 4.

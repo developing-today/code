@@ -1185,7 +1185,7 @@ restore_json = |text| {
                     difficulty: difficulty,
                     stage: stage,
                     pos: pos,
-                    tail: if entry { [0, 11] } else { decode_tail(doc, stage, pos, 3 + fruit) },
+                    tail: if entry { [0, 11] } else { decode_tail(doc, stage, pos, 3 + fruit, phase == "lost") },
                     fruit: fruit,
                     shed: !entry and json_bool(doc, "shed", Bool.False),
                     lives: lives,
@@ -1215,9 +1215,10 @@ restore_json = |text| {
 
 # Tail length is at most 3 + fruit (start 2, +1 per fruit, +1 for the
 # segment appended on a fatal fruit step); segments are unique, never in
-# rocks or on the head, and the last segment always touches the head.
-decode_tail : RocJson, U64, U64, U64 -> List(U64)
-decode_tail = |doc, stage, pos, cap|
+# rocks. A terminal collision can leave the head on its own ribbon.
+# The last segment always touches the head.
+decode_tail : RocJson, U64, U64, U64, Bool -> List(U64)
+decode_tail = |doc, stage, pos, cap, lost|
     match RocJson.get(doc, "tail") {
         Err(_) => []
         Ok(val) =>
@@ -1226,7 +1227,7 @@ decode_tail = |doc, stage, pos, cap|
                 Ok(items) => {
                     folded = List.fold(items, [], |acc, item| {
                         tp = clamp(parse_json_u64(item, 0), 0, 98)
-                        if List.len(acc) >= cap or List.len(acc) >= max_tail_cap or rock_at(stage, tp) or tp == pos or List.contains(acc, tp) {
+                        if List.len(acc) >= cap or List.len(acc) >= max_tail_cap or rock_at(stage, tp) or (!lost and tp == pos) or List.contains(acc, tp) {
                             acc
                         } else {
                             List.append(acc, tp)
@@ -1975,4 +1976,10 @@ expect {
     hit.phase == "in_progress" and hit.pos == 12 and hit.lives == 1 and hit.invuln == 4
     and Str.contains(hit.notice, "Hit - life lost, respawned shielded")
     and Str.contains(danger_line(incoming), "hazard moving onto your tile")
+}
+
+expect {
+    hit = step({ ..init(2), lives: 1 }, "a")
+    hit.phase == "lost" and List.contains(hit.tail, hit.pos)
+    and snapshot(restore(snapshot(hit))) == snapshot(hit)
 }

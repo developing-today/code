@@ -2,7 +2,7 @@
 // The embedding host supplies both the trusted request and a dedicated port.
 // No URL, store command, upload or publisher token creates one.
 import { storeCatalog } from "./store.mjs";
-import { releaseNames, releaseQuery, resolveRelease } from "./named-release.mjs";
+import { hasAppAdmission, releaseNames, releaseQuery, resolveRelease } from "./named-release.mjs";
 import { NamespaceDelegates } from "./namespace-delegates.mjs";
 
 function requireLive(value) {
@@ -16,9 +16,19 @@ function project(item) {
   return { file: structuredClone(item.file), bytes: new Uint8Array(item.bytes) };
 }
 
-export function serveRelease(port, request, {
+export function serveRelease(port, request, host) {
+  return connect(port, request, host, false);
+}
+
+// The publisher already admitted this exact release. Only the read-only
+// release handle comes here. The broker stays with the trusted host.
+export function serveAdmittedRelease(port, request, host, appRelease) {
+  return connect(port, request, host, true, appRelease);
+}
+
+function connect(port, request, {
   storage, accounts, home, authority, pins, archive, policy, signal,
-}) {
+}, bound, appRelease) {
   const catalog = storeCatalog(storage);
   // Only the committed history reader is used. No signing authority or
   // delegation-writing trust callbacks are assigned to this connection.
@@ -51,8 +61,15 @@ export function serveRelease(port, request, {
     requireLive(session.sessionHash === account.sessionHash && session.id === account.id &&
       session.root === account.root && session.expires === account.expires);
   }
+  function authorized() {
+    if (!bound) return true;
+    if (!release) return hasAppAdmission(appRelease);
+    return appRelease.binding === release.binding && appRelease.manifest === release.manifest &&
+      appRelease.namespace === release.namespace && appRelease.name === release.name &&
+      hasAppAdmission(appRelease, signed.record, catalog.publicationRevision(release.app));
+  }
   function permitted() {
-    return !live.aborted && account.expires > Date.now() &&
+    return !live.aborted && authorized() && account.expires > Date.now() &&
       (!proofId || policy.evidenceAllowed(account.id, proofId) === true);
   }
   async function admission(artifact) {
@@ -74,7 +91,7 @@ export function serveRelease(port, request, {
     return result === "active" && permitted() ? "active" : "revoked";
   }
   async function refresh() {
-    requireLive(!live.aborted && release.current());
+    requireLive(!live.aborted && authorized() && release.current());
     await admission(release.artifact);
     requireLive(await status(release.app, release.buildSha256, live, signed.record) === "active");
     // The decision can rotate while its status is in flight.
@@ -86,7 +103,7 @@ export function serveRelease(port, request, {
     const query = releaseQuery(input);
     await authenticate();
     const reader = account.id;
-    requireLive(reader === expectedReader);
+    requireLive(reader === expectedReader && authorized());
     const names = releaseNames(delegates, {
       home, ceiling: () => policy.ceiling(reader),
       eligible: (ns, name) => policy.eligible(reader, ns, name),
@@ -156,7 +173,7 @@ export function serveRelease(port, request, {
           await refresh();
         } else value = true;
       }
-      requireLive(!live.aborted && release.current());
+      requireLive(!live.aborted && authorized() && release.current());
       port.postMessage({ channel, seq, value });
       arm();
     } catch { close("revoked"); }
@@ -169,7 +186,13 @@ export function serveRelease(port, request, {
   port.addEventListener("messageerror", off, { signal: live });
   port.addEventListener("close", off, { signal: live });
   signal?.addEventListener("abort", off, { signal: live, once: true });
-  if (signal?.aborted) close();
+  if (bound) {
+    if (!hasAppAdmission(appRelease)) close("revoked");
+    else appRelease.signal.addEventListener("abort", () =>
+      close(appRelease.signal.reason === "disconnected" ? "disconnected" : "revoked"),
+      { signal: live, once: true });
+  }
+  if (signal?.aborted || live.aborted) close();
   else port.start();
   return Object.freeze({ signal: live, disconnect: off });
 }

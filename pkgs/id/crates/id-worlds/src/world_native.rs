@@ -51,6 +51,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::world::WorldEvent;
 
+pub mod graph_pages;
 pub mod graph_reads;
 
 /// Resource bounds for one native worker.

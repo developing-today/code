@@ -47,9 +47,9 @@ export async function ok(pending) {
   return response;
 }
 
-export async function signIn(mf, signingPair) {
-  const auth = command => ok(mf.dispatchFetch(origin + "/try/store/auth", {
-    method: "POST", body: JSON.stringify(command), headers: { origin, "content-type": "application/json" },
+export async function signIn(mf, signingPair, site = origin) {
+  const auth = command => ok(mf.dispatchFetch(site + "/try/store/auth", {
+    method: "POST", body: JSON.stringify(command), headers: { origin: site, "content-type": "application/json" },
   }));
   const { ticket, options } = await (await auth({ op: "key" })).json();
   const keys = signingPair ?? await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);

@@ -1,9 +1,10 @@
 // #32474. One SQLite Durable Object per principal and release variant.
 // Its host chooses the opaque partition and access policy after admission.
 // No shared user directory, client-selected SQL, or public read endpoint.
+import { stageContributor } from "./run-admin-stages.mjs";
 import { runFrame, runObservation, runReport, runScope } from "../player/run-metering.mjs";
 
-import { runStage, stageSource, stageReport } from "../player/run-trace.mjs";
+import { runStage, stageSource, stageReport, stageViews } from "../player/run-trace.mjs";
 
 const day = 86_400_000;
 function check(value) {
@@ -12,7 +13,7 @@ function check(value) {
 const integer = n => Number.isSafeInteger(n) && n >= 0;
 const capacityLimit = { runs: 4096, frames: 65536, spans: 4096 };
 
-export function runMeterStore({ storage, scope, tags: input, allowed, now = Date.now,
+export function runMeterStore({ storage, scope, tags: input, allowed, allowContribution, now = Date.now,
   retentionMs = 900_000, capacity = 512, frameCapacity = 4096 }) {
   check(typeof scope === "string" && /^[0-9a-f]{64}$/.test(scope) &&
     typeof allowed === "function" && typeof now === "function");
@@ -124,6 +125,10 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
     });
   }
   return Object.freeze({
+    ...(typeof allowContribution === "function" && {
+      contribute: stageContributor({ scope, tags, allowed: allowContribution,
+        snapshot: () => snapshot("aggregate", retentionMs, true) }),
+    }),
     observe, frames, frame: value => frames([value]), writer,
     spans: windowMs => snapshot("receipts", windowMs, true),
     stages(windowMs, filter) {
@@ -131,6 +136,12 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
       const result = stageReport(spans, filter);
       check(permitted("aggregate"));
       return { ...window, ...result };
+    },
+    views(windowMs, sites) {
+      const { spans, ...window } = snapshot("aggregate", windowMs, true);
+      const views = stageViews(spans, sites);
+      check(permitted("aggregate"));
+      return { ...window, views };
     },
     read: windowMs => snapshot("receipts", windowMs),
     report: windowMs => runReport(snapshot("aggregate", windowMs)),

@@ -45,7 +45,7 @@ public final class DownloadBridgeProtocol0244zTest {
         DownloadBridgeProtocol.BridgeMessage abort = DownloadBridgeProtocol.parse("{\"id\":7,\"op\":\"abort\"}");
         assertEquals(DownloadBridgeProtocol.Kind.ABORT, abort.kind);
 
-        DownloadBridgeProtocol.BridgeMessage errBlank = DownloadBridgeProtocol.parse("{\"id\":7,\"op\":\"error\",\"message\":\"\r\n\"}");
+        DownloadBridgeProtocol.BridgeMessage errBlank = DownloadBridgeProtocol.parse("{\"id\":7,\"op\":\"error\",\"message\":\"\\r\\n\"}");
         assertEquals(DownloadBridgeProtocol.Kind.ERROR, errBlank.kind);
         assertEquals("Download failed.", errBlank.error);
 

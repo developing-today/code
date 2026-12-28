@@ -31,3 +31,23 @@ The scale test seeds 100,000 SQLite listings before migration, records index
 preparation separately, then measures 30 consecutive 40-item pages per query.
 It verifies keyset order, counts and query plans. The fixture size does not
 set a product limit.
+
+## Private store clients
+
+The private store's default GET keeps its finite bundled launch targets and
+loads up to 40 visible uploads. A direct link by ID, alias or namespace/name
+can add its one visible target. Following the opaque `window.nextCursor`
+continues after the regular page, independent of the link. Filtered windows
+(`q`, `genre`, `category`) return at most 40 rows including matching bundled
+apps. The **Search server** form works across the index. The suggestions,
+ranking, library filters and directory work on the loaded page. Previous
+page history is limited to 64 steps and Catalog home resets it.
+
+`mode=publisher&publisher=…` selects a visible namespace.
+`mode=saved` lists only the actor's still-visible bookmarks.
+Only an administrator may request `mode=moderate` to manage hidden releases.
+The latter two do not contribute discovery totals. Discovery responses
+accept the same catalog cursor, keep fixed extra fixtures on the first
+unfiltered window, and label the returned record count as page-local.
+The Public Launchpad and community administration binding retain their
+existing API and eligibility controls.

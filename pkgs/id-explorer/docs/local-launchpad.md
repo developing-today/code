@@ -1,0 +1,53 @@
+# Run Launchpad locally
+
+From `pkgs/id-explorer`, use Node 24 and the project's locked dependencies.
+Start from a trusted checkout and a matching staged `built/try` directory.
+Use the same release preparation as CI to make that directory when needed
+(`nix-shell starter-tools.nix --run 'bash build-starter.sh'` after installing
+dependencies). Preparing a full catalog compiles its apps and needs the
+build toolchain. The running host uses the prepared files offline.
+
+```sh
+node scripts/local-launchpad.mjs
+```
+
+Open [the local Store](https://127.0.0.1:8787/try/store/). The host uses
+the local runtime's development certificate. A browser may flag it as
+untrusted. Only use that development instance on loopback. The terminal
+prints the address when the listener is ready. Pass a different port
+between 1024 and 65535 as the sole argument if needed. Use Ctrl+C to stop.
+
+The release bundle includes its normal simulation and validator modules.
+Compiled app hashes must match the staged catalog. Use a trusted release
+as the source of both. The host reports its version as `local`. Each
+local instance keeps its own SQLite actors, D1 graph and R2 data on disk
+under `~/.local/share/id-launchpad`. Give each running instance a distinct
+private `ID_LOCAL_STATE` path outside the asset tree. Restart with the same
+path to keep the local graph.
+
+The listener is limited to 127.0.0.1. The Worker refuses foreign origins
+and has no external fetch service. Use a local device identity for writes.
+Cloudflare credentials, a hosted account and external sign-in are unnecessary.
+External providers and cross-machine transports are separate configuration
+work. The release client still has its own user-selected network features.
+
+## Verification
+
+With staged assets and `CHROME_BIN` pointing to Chromium, run the following
+in Fleet.
+
+```sh
+node test/local-launchpad-cli.mjs
+node test/local-launchpad.mjs
+node test/local-launchpad-exchange.mjs
+```
+
+The CLI test exercises startup and shutdown. The browser exercise renders the actual Store, signs in to an isolated actor,
+uploads two chunks and checks a byte range spanning them before and after
+restarting the runtime. The exchange test uses separate storage directories,
+account services and HTTPS listeners. Each home verifies the same owner's
+independent permission to publish a name. The receiver checks the pack,
+declines altered bytes and serves the original object while the sender is
+absent. The name belongs to a different primary namespace on each home.
+This exercise transfers bytes only. It grants no permission to execute
+the transferred code and establishes no public federation trust.

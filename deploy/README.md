@@ -12,6 +12,15 @@ from `#5766`): every `services.nix` target is cross-referenced here via
   tooling, IaC-input, workflow, and path-classification map (`schema:
 "deploy-units/v1"`).
 - `deploy/units.schema.json` — Draft 2020-12 schema for `deploy/units.json`.
+- `deploy/workers-migration-matrix.json` — Cloudflare Workers migration
+  inventory (`schema: "workers-migration-matrix/v1"`) cataloging tracked
+  Workers across structural families (`a-wrapper`, `b-bespoke`,
+  `c-unregistered`, `d-external`) and the orthogonal `e-baseline-missing`
+  overlay (`#28197`).
+- `deploy/test_workers_matrix.py` — stdlib verification test checking
+  `deploy/workers-migration-matrix.json` parity against `deploy/units.json`,
+  `pm-stack/platform/workers.json`, tracked `wrangler` configs, secret-name
+  hygiene, and deterministic ordering.
 
 ## Commands
 
@@ -20,6 +29,7 @@ Run via `fleet`:
 ```sh
 fleet deploy plan --sha <40-hex-commit-sha> --format json
 fleet deploy registry check --repo . --format json
+python3 deploy/test_workers_matrix.py
 ```
 
 ## Editing rules

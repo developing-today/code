@@ -5,6 +5,8 @@ import { MANIFEST, readChunkGroup, readChunkManifest, storeChunkedObject } from 
 import { PARTIAL_DISCREPANCY, partialStore, syncPartial } from "../graph/partial.mjs";
 import { createPullSource } from "../graph/read-pull.mjs";
 import { MAX_ANSWER } from "../player/graph-read.mjs";
+import { measurePeerSync } from "../player/run-peer-sync.mjs";
+import { newRunSpan, runTraceParent } from "../player/run-trace.mjs";
 
 const authorize = () => true;
 const report = record => assert.fail(JSON.stringify(record));
@@ -219,4 +221,40 @@ test("forged fragments, transport refusal, loss of authority and budget exhausti
   assert.equal(records[0].reason, "chunk");
   assert.ok(!store.has(target.object));
   assert.ok(!store.has(target.chunks[0][0]));
+});
+
+test("peer sync traces verified bytes and reuse without changing authorization, budget or error delivery", async () => {
+  const bytes = fixture(100003), target = await build(bytes), store = new Map();
+  const { pull, pulls } = peer(target);
+  const expected = newRunSpan(), header = runTraceParent(expected);
+  const seen = [];
+  const measure = (options = {}, context = {}) => measurePeerSync({
+    object: target.object, file: target.file, store, pull, authorize, report, ...options,
+  }, { header, expected, observe: row => seen.push(row), ...context });
+  await assert.rejects(measure({ authorize: () => false }), { code: "forbidden" });
+  await assert.rejects(measure({ bandwidthBytes: 0 }), { code: "bandwidthBytes" });
+  assert.equal(pulls.length, 0);
+  for (const failure of seen) {
+    assert.equal(failure.outcome, "failed");
+    assert.equal(Object.hasOwn(failure, "transferredBytes"), false);
+  }
+  const received = await measure();
+  assert.deepEqual(received.bytes, bytes);
+  const cold = seen.at(-1);
+  assert.equal(cold.trace.traceId, expected.traceId);
+  assert.equal(cold.trace.parentSpanId, expected.spanId);
+  assert.equal(cold.requests, pulls.length);
+  assert.equal(cold.transferredBytes, received.metering.metadataBytes + bytes.length);
+  assert.deepEqual([cold.stage, cold.query, cold.cacheHits, cold.cacheBytes], ["sync", "pull", 0, 0]);
+  const warm = await measure({ bandwidthBytes: 0 }, { header: runTraceParent(newRunSpan()) });
+  assert.deepEqual(warm.bytes, bytes);
+  const local = seen.at(-1);
+  assert.notEqual(local.trace.traceId, expected.traceId);
+  assert.equal(local.trace.parentSpanId, undefined);
+  assert.deepEqual([local.requests, local.transferredBytes, local.cacheHits, local.cacheBytes],
+    [0, 0, target.chunks.length, bytes.length]);
+  assert.equal(JSON.stringify(seen).includes("raw-blake3"), false);
+  const unavailable = { observe: async () => { throw Error("telemetry unavailable"); } };
+  assert.deepEqual((await measure({}, unavailable)).bytes, bytes);
+  await assert.rejects(measure({ authorize: () => false }, unavailable), { code: "forbidden" });
 });
