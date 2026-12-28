@@ -37,9 +37,11 @@ proptest! {
             "method": method,
             "url": url,
         });
-        let encoded = serde_json::to_string(&payload).expect("serialize request args");
+        let encoded = serde_json::to_string(&payload)
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let decoded: serde_json::Value =
-            serde_json::from_str(&encoded).expect("deserialize request args");
+            serde_json::from_str(&encoded)
+                .map_err(|error| TestCaseError::fail(error.to_string()))?;
         prop_assert_eq!(decoded["method"].as_str(), Some(method));
         prop_assert_eq!(decoded["url"].as_str(), Some(url.as_str()));
     }
