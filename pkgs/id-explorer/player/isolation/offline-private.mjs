@@ -174,7 +174,16 @@ export async function mountPrivateOffline(options) {
     if (!owner) return;
     const attach = store ? (await import("/try/store/store.mjs")).attachOfflineStore :
       (await import("/try/super/main.mjs")).attachOfflineSuper;
-    attach(await connectPrivateOffline({ ...options,owner,signal }));
+    const library = await connectPrivateOffline({ ...options,owner,signal });
+    attach(library);
+    const notice = document.querySelector("[data-offline-status]");
+    if (notice) {
+      const link = document.createElement("a");
+      link.href = "/private-offline/";
+      link.textContent = "Open offline library";
+      notice.replaceChildren(link);
+      library.signal.addEventListener("abort",()=>notice.replaceChildren(),{ once:true });
+    }
   } catch {
     controller.abort();
     const notice = document.querySelector("[data-offline-status]");

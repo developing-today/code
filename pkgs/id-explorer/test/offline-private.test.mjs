@@ -38,7 +38,11 @@ async function setup(t,bytes) {
     },
     entry:{ ...record,title:"Checklist" },
     policy:{ eligible:()=>f.status.eligible,access:()=>state.access },
-    pack:async (_,id)=>{ await state.wait?.(); return f.pack(id); },
+    pack:async (_,id,signal,transfer)=>{
+      if (transfer) await state.wait?.();
+      const pack = f.pack(id);
+      return state.blocked===id ? { ...pack,authorize:()=>false } : pack;
+    },
   });
   return { ...f,state,roots,accounts,service };
 }
@@ -83,6 +87,10 @@ test("signed session required for plans and every pack, including after an async
   const pack = { ...check,id:boot.id,members:boot.plan.rows.map(row=>row.object) };
   assert.equal((await query("pack",{ ...pack,members:[source.id] },cookie)).status,400);
   assert.equal((await query("pack",pack,cookie)).status,200);
+  state.blocked = record.late[0];
+  assert.equal((await query("status",check,cookie)).status,410);
+  assert.equal((await query("pack",pack,cookie)).status,410);
+  state.blocked = null;
   state.status = "revoked";
   assert.equal((await query("status",check,cookie)).status,410);
   state.status = "active";
@@ -145,10 +153,10 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
           return reply('<button>Sign out</button><script type="module">import {signOut} from "/try/store/account.mjs";'+
             'document.querySelector("button").onclick=signOut;</script>');
         if (url.pathname==="/private.mjs") return reply(client,"text/javascript");
-        if (url.pathname==="/try/store/") {
-          const html = await readFile("store/index.html","utf8");
+        if (url.pathname==="/try/store/" || url.pathname==="/try/super/") {
+          const html = await readFile(url.pathname.slice(5)+"index.html","utf8");
           return reply(html.replace("<body>","<body data-private-offline>")+
-            '<script type="module" src="/private.mjs"></script>');
+            '<aside data-offline-status></aside><script type="module" src="/private.mjs"></script>');
         }
         if (url.pathname==="/try/store/launchpad.wasm") return reply(
           await readFile(join(process.env.ID_OWNED_PLAYER,"apps/launchpad-web.wasm")),"application/wasm");
@@ -183,6 +191,7 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
       context = await chromium.launchPersistentContext(profile,{ executablePath:process.env.CHROME_BIN,
         headless:true,viewport:{ width:390,height:844 },hasTouch:true });
       context.setDefaultTimeout(10000);
+      await context.routeWebSocket("**/*",socket=>socket.close());
       const page = context.pages()[0]??await context.newPage();
       page.on("pageerror",error=>errors.push(error.message.slice(0,120)));
       return page;
@@ -211,6 +220,14 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
     await tap(first,"Open offline");
     await card.getByText(/Offline play/).waitFor();
     const home = origin+path;
+    await first.goto(origin+"/try/super/");
+    const link = first.getByRole("link",{ name:"Open offline library" });
+    await link.waitFor({ state:"attached" });
+    assert.equal(await link.getAttribute("href"),"/private-offline/");
+    await first.locator("#menu").tap();
+    await tap(first,"Offline apps");
+    await tap(first,"Checklist · 1 · Last used");
+    await first.getByText("Ready offline.",{ exact:true }).waitFor();
     // No connected visit to the offline page. Store prepared the shell.
     assert.equal(await first.evaluate(async url=>(await navigator.serviceWorker.getRegistration(url))?.scope,home),home);
     await context.close();
@@ -238,6 +255,14 @@ test("signed-in Store installation survives real shutdown and withdrawal ends co
     assert.equal(await previous.textContent(),"");
     assert.equal(await cold.getByLabel("App command").count(),0);
     assert.deepEqual(transfers,[record.boot,...record.late]);
+    // A new unlock while disconnected must honor the prior ruling.
+    await tap(cold,"Lock library");
+    await context.setOffline(true);
+    await tap(cold,"Unlock offline apps");
+    await tap(cold,"Checklist · 1 · Last used");
+    await cold.getByText(/withdrawn. Opening is blocked/).waitFor();
+    assert.equal(await cold.getByRole("button",{ name:"Open offline" }).count(),0);
+    await context.setOffline(false);
     const other = await context.newPage();
     await other.goto(origin+"/logout");
     await tap(other,"Sign out");

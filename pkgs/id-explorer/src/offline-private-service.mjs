@@ -1,5 +1,6 @@
 // Optional private host boundary. One provisioned, publicly classified
 // release per scope. No route, credential or grant comes from a listing.
+import { resolveCachePolicy } from "../graph/cache-policy.mjs";
 import { checkBundleSet } from "../graph/bundle.mjs";
 import { serveBootPack } from "../graph/boot.mjs";
 import { digest } from "../graph/pack.mjs";
@@ -96,21 +97,24 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       await admit({ record,signature },{ authority,status },signal);
       if (!current()) return refuse(410);
       let response;
+      // A change to even a late dependency ends the whole permission.
+      // A status check only needs plans and current clearance.
+      const plans = {};
+      for (const key of ids) {
+        const source = await pack(reader,key,signal,false);
+        const row = source?.plan;
+        if (source?.scope!==undefined || !row?.rows?.length || row.rows.length>1000 ||
+            hash(["id.boot/v1",row])!==key || row.target!=="web") return refuse(410);
+        await checkBundleSet(row.rows,{ authorize:source.authorize,signal });
+        plans[key] = row;
+      }
       if (op==="catalog") {
         const { id,signed,receipt,chain } = names.resolve(plan.query);
-        const plans = {};
-        for (const key of ids) {
-          const source = await pack(reader,key,signal);
-          const row = source.plan;
-          requireAccess(row?.rows?.length && row.rows.length<=1000 &&
-            hash(["id.boot/v1",row])===key && row.target==="web");
-          await checkBundleSet(row.rows,{ authorize:source.authorize,signal });
-          plans[key] = row;
-        }
+        const policy = resolveCachePolicy(permit.policy).preferences;
         const grant = { schema:"id.offline-permit/v1",origin:url.origin,epoch,owner:reader,
           session:identityPin,approval:revisionPin,issued:Date.now(),
           expires:Math.min(permit.expires,who.expires,release.expires),home,plan,
-          publisher:release.publisher,admission:hash(record),policy:permit.policy };
+          publisher:release.publisher,admission:hash(record),policy };
         const proof = await crypto.subtle.sign("Ed25519",signingKey,encode(grant));
         const payload = encode({ grant,proof:[...new Uint8Array(proof)],title,plans,
           binding:{ id,signed,receipt,chain },artifact,
@@ -118,7 +122,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
         requireAccess(payload.length<=2<<20);
         response = new Response(payload,{ headers:{ ...headers,"content-type":"application/json" } });
       } else if (op==="pack") {
-        const source = await pack(reader,body.id,signal);
+        const source = await pack(reader,body.id,signal,true);
         requireAccess(source.scope===undefined);
         if (body.members.some(id=>!source.plan.rows.some(row=>row.object===id)) ||
             new Set(body.members).size!==body.members.length) return refuse(400);
@@ -136,7 +140,7 @@ export function privateOfflineService({ storage,accounts,home,authority,signingK
       if (!current()) return refuse(410);
       return response;
     } catch (error) {
-      return refuse(error?.code==="revoked" ? 410 : 503);
+      return refuse(["revoked","forbidden"].includes(error?.code) ? 410 : 503);
     }
   };
 }
