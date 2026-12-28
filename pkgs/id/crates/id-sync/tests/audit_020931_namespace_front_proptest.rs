@@ -110,7 +110,7 @@ proptest! {
             prop_assert!(matches!(
                 offline_within.answer,
                 Answer::Offline(ref ans) if matches!(ans.staleness, Staleness::WithinLease { .. })
-            ));
+            ), "expected Offline answer with WithinLease staleness");
             prop_assert!(is_current(&offline_within.answer));
         }
 
