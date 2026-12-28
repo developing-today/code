@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backendCapacity } from "../../src/backend/capacity.mjs";
-import { countryPrivilege } from "../../src/backend/country.mjs";
-import { makeSuperWorldCtx } from "../e2e-teamwork/helpers/doubles.mjs";
-import { all, cost, fixture, policy, receipt, tag } from "./fixture.mjs";
+import { backendCapacity } from "../src/backend/capacity.mjs";
+import { countryPrivilege } from "../src/backend/country.mjs";
+import { makeSuperWorldCtx } from "./e2e-teamwork/helpers/doubles.mjs";
+import { all, cost, fixture, policy, receipt, tag } from "./backend/fixture.mjs";
 
 test("workerd: shared reservations, measured refunds, hard limits and interrupted work survive actor restart", async t => {
   const { send, restart } = await fixture(t);
@@ -17,6 +17,10 @@ test("workerd: shared reservations, measured refunds, hard limits and interrupte
   assert.deepEqual(await send("reserve", ["a2", 1, cost(14)]), { ok: false, reason: "hard", metric: "fuel" });
   assert.deepEqual(await send("reserve", ["a2", 1, cost(1, 81)]), { ok: false, reason: "hard", metric: "memoryBytes" });
   await restart();
+  assert.equal(await send("reservation", ["a1"], 0, { deny: "reconcile" }), "refused");
+  assert.deepEqual(await send("reservation", ["a1"]), {
+    backend: "garden", shard: "east", host: "edge", sequence: 1, pending: true, pause: null,
+  });
   assert.equal(await send("settle", ["a1", 1, receipt(cost(73))]), "refused");
   assert.deepEqual(await send("settle", ["a1", 1, receipt(cost(60, 10))]), { charged: cost(60, 10) });
   assert.equal(await send("settle", ["a1", 1, receipt(cost(1))]), "refused");

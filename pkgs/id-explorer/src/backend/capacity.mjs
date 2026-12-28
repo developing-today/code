@@ -246,10 +246,19 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
     });
   }
 
+  // Recovery is a separate host privilege. Expose only the selected
+  // binding, its current generation and the in-flight sequence fence.
+  function reservation(instance) {
+    return commit("reconcile", instance, (state, slot, row, app) => ({
+      backend: slot.backend, shard: slot.shard, host: slot.host,
+      sequence: row.sequence, pending: !!row.pending, pause: app.pause,
+    }));
+  }
+
   function report() {
     return commit("aggregate", null, state => ({
       at: state.at, window: state.window, backends: summarize(state), history: state.history,
     }));
   }
-  return Object.freeze({ pulse, demand, reserve, settle, recover, report });
+  return Object.freeze({ pulse, demand, reserve, settle, recover, reservation, report });
 }

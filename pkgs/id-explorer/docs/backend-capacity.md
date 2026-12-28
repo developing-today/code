@@ -68,5 +68,5 @@ Run the isolated tests from `pkgs/id-explorer` with Node 24 and the package
 dependencies installed.
 
 ```sh
-node --experimental-transform-types --test test/backend/*.test.mjs
+node --experimental-transform-types --test test/backend-*.test.mjs
 ```
