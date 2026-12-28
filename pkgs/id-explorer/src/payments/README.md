@@ -71,6 +71,44 @@ conditions are rejected. The broader currency-library condition language
 belongs to #32554. The [payments authority](authority.md) handles caller
 access, operator instruments, appeals and result signatures (#32537).
 
+## Currency registrations in the graph
+
+A private catalog can call `publishCurrency(storage, env, unit)` after
+admission or on retry. It writes the existing signed registration and
+control objects to the names shard. The operator's primary namespace owns
+`currency/<unit hash>`. The hash is the same unit commitment used by
+checkpoints. The newest registry binding points to the latest published
+event. Each control commits to its predecessor. A regular name or version
+with the same spelling cannot advance the registry.
+
+Each invocation advances up to eight links and returns `pending` when
+there is more to publish. The last binding is the retry cursor. Every
+link consumes a regular slot in the existing namespace quota. A full
+quota or a graph outage can delay publication. Local controls continue
+to govern movements immediately. An old graph view never authorizes
+a payment.
+
+The independent reader needs the operator, trusted account home,
+platform and requested unit. Supply `resolveName` and `readBlob` from
+the graph read API and independent treasury and appeal authority where
+applicable. `readCurrency` requires trusted `currency_id` and
+`registry_head` pins and checks the current binding twice. It verifies
+the primary claim, exact object bytes, all signed predecessors and each
+control transition. Its default limit of 64 events can be raised up to
+the namespace quota. Incomplete history fails the read.
+
+For a past payment, `readPaymentCurrency` verifies the existing signed
+outputs from `lookup(unit, tx_id)` against a separately pinned ledger
+authority. It returns the requested historical state and the published
+head separately. This proves the currency terms attached to the payment.
+It cannot establish freshness beyond the caller's trusted pins.
+
+For supply at a specific ledger count, `readCurrencySupply` joins
+the registration to a checkpoint under the same primary claim. Pass
+the current registry pins, ledger authority and count. The reader
+checks the signed issuance, revoked and escrow totals without a local
+registry or a privileged ledger handle.
+
 ## Verification
 
 Run `node --test test/payments-ledger.test.mjs test/payments-checkpoint-quota.test.mjs test/r2-cdn.test.mjs` in
@@ -129,3 +167,48 @@ and held amounts stay separate for each currency. The host rechecks
 both grants and registry heads before returning either result. Hiding
 or refreshing the wallet clears the display. No purchase action runs
 during a balance read.
+
+## Explicit holder exchange
+
+The private checkout can offer an exchange once the owner policy's
+method window has elapsed. Enable it only with a trusted coordinator,
+the signed owner-order host or an independent conversion verifier,
+and private exchange settings. The settings provide the reference
+actor resolver `ledger(unit)`, the operator-selected offer lifetime in
+milliseconds and a separate `approve(record, buyerSignature)` callback
+for the currency owner. The client needs a trusted copy of the verified
+policy and an `approve(order, hold, signal)` callback in its `exchange`
+option. Neither server nor marketplace receives the holder's key.
+
+The holder reviews the actual units, owner, amount and expiry, then
+signs both the bilateral order and the exact provisional hold. A fresh
+issuance trace limits the offer to the amount still held by that buyer
+from that purchase. The host checks for spending before requesting the
+owner's signature and checks again at admission. A changed offer needs
+a new review. No price desk or automatic exchange runs here.
+
+An admitted order is durable before either currency can reserve funds.
+A private wake processes at most one interrupted order alongside normal
+payment reconciliation. It delivers the existing joint decision or
+requests a refund if no decision survived. Neither outcome can switch
+after the decision is signed and saved. Review the order again after a
+lost reply. The wallet does not expose a half-applied exchange.
+
+## Private marketplace
+
+Use `privateMarket({ env, market, listings, accounts, origin, walletFor })`
+for same-origin POST requests to `/private/marketplace` in a private host.
+Pass the registered `marketHost` and its `MarketListings` source. The host
+maps each direct, signed-in publisher session to its own wallet key.
+Catalog pages retain the caller's classification ceiling. An instant
+purchase requires a published seller listing and a current seller offer
+addressed to this buyer. Delayed delivery continues to use escrow.
+
+Mount `mountPrivateMarket` in the trusted wallet with its buyer, operator,
+catalog home signer, trusted currency resolver, session check `current`,
+abort signal and buyer approval callback. The wallet verifies the seller
+and listing evidence and displays terms, price and fees. Separate clicks
+sign the acceptance and the payment. Reopen a completed purchase with
+its order ID. Access to an item still requires a current grant check on
+each use, including after a refund or chargeback. No game RPC or public
+marketplace route is installed.

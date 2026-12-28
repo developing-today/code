@@ -108,6 +108,12 @@ export function moderationSource(sql, event, ceiling) {
   return row;
 }
 
+export function usernameHidden(sql, caseId) {
+  const privacy = sql(`SELECT action FROM takedown_log WHERE case_id=? AND
+    action IN ('anonymize','restore-username') ORDER BY seq DESC LIMIT 1`, caseId)[0];
+  return privacy?.action === "anonymize";
+}
+
 export function assessModeration(sql, trust, event, ceiling, reassess) {
   const row = moderationSource(sql, event, ceiling);
   const result = { moderation: true, classification: row.classification };
@@ -123,6 +129,10 @@ export function assessModeration(sql, trust, event, ceiling, reassess) {
   }
   const latest = sql("SELECT event,at FROM takedown_log WHERE case_id=? ORDER BY seq DESC LIMIT 1", row.id)[0];
   check(latest && latest.event === data.prior && event.at >= latest.at);
+  if (["anonymize", "restore-username"].includes(data.mode)) {
+    check(usernameHidden(sql, row.id) === (data.mode === "restore-username"));
+    if (data.mode === "restore-username") check(row.classification === "internal");
+  }
   // Exceptional disclosure is disabled unless a separate host policy
   // explicitly grants this exact operation on this case. Never expose T4.
   if (["show-string", "include-accuser"].includes(data.mode)) {
@@ -219,15 +229,13 @@ export function transparency(sql, trust, { after = null, caseId = null, limit = 
         const subject = sql("SELECT target FROM takedown_log WHERE case_id=? AND target IS NOT NULL LIMIT 1", key)[0];
         if (!subject || !publicTarget(trust, JSON.parse(subject.target))) continue;
       }
-      const privacy = sql(`SELECT action FROM takedown_log WHERE case_id=? AND
-        action IN ('anonymize','restore-username') ORDER BY seq DESC LIMIT 1`, key)[0];
       const event = { caseId: key, at: row.at, action: row.action, status: row.status,
         rationale: row.rationale, reason: reasons[row.rationale], provenance: row.event };
       if (row.original) event.original = row.original;
       if (target) {
         event.scope = target.scope;
         event.hash = target.id;
-        if (privacy?.action !== "anonymize" && row.username) event.username = row.username;
+        if (row.username && !usernameHidden(sql, key)) event.username = row.username;
         if (target.scope === "name" && trust.disclosureActive?.(key, "show-string") === true &&
           sql("SELECT 1 FROM takedown_log WHERE case_id=? AND action='show-string' LIMIT 1", key).length) {
           const name = alias(trust.publicSpelling?.(target));

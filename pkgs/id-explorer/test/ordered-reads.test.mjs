@@ -194,3 +194,24 @@ test("a direct peer can leave and rejoin without changing the held object or its
     assert.throws(() => orderedHttp({ id: "other", endpoint }));
   }
 });
+
+test("a memory hit never reopens disk or grants a later scope access", async () => {
+  let enabled = true, reads = 0;
+  const peer = endpoint("peer", "ok");
+  const cache = { get() { reads++; }, set() { throw Error("quota"); } };
+  const read = reader([peer], { cache, authorize: row => enabled || !row.object });
+  const first = await read(ref);
+  assert.equal(first.from, "peer");
+  first.value.data = "changed";
+  first.evidence.file.label = "other";
+  const before = reads;
+  const warm = await read(ref);
+  assert.equal(warm.from, "local");
+  assert.equal(warm.value.data, "shared drawing");
+  assert.equal(warm.evidence.file.label, "kept");
+  assert.equal(reads, before);
+  assert.equal(peer.calls(), 1);
+  enabled = false;
+  assert.equal((await read(ref)).status, "denied-by-classification");
+  assert.equal((await reader([], { cache })(ref)).status, "not-held");
+});

@@ -15,6 +15,9 @@ export const MAX_BINDINGS = 10_000;
 // every numeric version and cannot be produced by versionRank. Old rows,
 // including user-created names resembling ledger paths, stay ordinary.
 export const CHECKPOINT_RANK = "ledger-checkpoint";
+// Only the private registry publisher may advance this chain. Its rows
+// still consume the ordinary namespace allowance.
+export const CURRENCY_RANK = "currency-registry";
 
 export const NAME_TABLES = [
   ...NAMESPACE_TABLES,
@@ -62,6 +65,7 @@ const row = r => ({
   name: (r.raw ?? r.namespace) + "/" + r.path, version: r.version || null, target: r.target,
   created: r.created, seq: r.seq,
   ...(r.rank === CHECKPOINT_RANK ? { ledgerCheckpoint: true } : {}),
+  ...(r.rank === CURRENCY_RANK ? { currencyRegistry: true } : {}),
   ...(r.claim_id ? { namespaceId: r.namespace, claimId: r.claim_id } : {}),
 });
 
@@ -116,16 +120,18 @@ export async function bindName(db, message, actor, created, options) {
   const primary = await publishPrimary(db, authority, actor, at.namespace, check);
   const decorate = result => row({ ...result, raw: actor, claim_id: primary.claimId });
   const current = await db.prepare(
-    `SELECT * FROM graph_names WHERE namespace=? AND path=? AND rank IN (?,'${CHECKPOINT_RANK}')
+    `SELECT * FROM graph_names WHERE namespace=? AND path=? AND rank IN (?,'${CHECKPOINT_RANK}','${CURRENCY_RANK}')
       ORDER BY rank DESC,seq DESC LIMIT 1`,
   ).bind(primary.id, at.path, rank).first();
   check(current?.rank !== CHECKPOINT_RANK, "This ledger checkpoint is immutable", 409);
+  check(current?.rank !== CURRENCY_RANK, "Only the registry can advance this currency name", 409);
   if (current?.target === message.target) return decorate(current);
   const saved = await db.prepare(
     `INSERT INTO graph_names(namespace,path,version,rank,target,created)
      SELECT ?1,?2,?3,?4,?5,?6 WHERE
        (SELECT count(*) FROM graph_names WHERE namespace=?1 AND rank!='${CHECKPOINT_RANK}')<?7
-       AND NOT EXISTS(SELECT 1 FROM graph_names WHERE namespace=?1 AND path=?2 AND rank='${CHECKPOINT_RANK}')
+       AND NOT EXISTS(SELECT 1 FROM graph_names WHERE namespace=?1 AND path=?2
+         AND rank IN ('${CHECKPOINT_RANK}','${CURRENCY_RANK}'))
      RETURNING *`,
   ).bind(primary.id, at.path, version, rank, message.target, created, MAX_BINDINGS).first();
   check(saved, "This ID has reached its name limit", 409);

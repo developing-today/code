@@ -18,23 +18,32 @@ export const version = (n, extra = {}) => ({
 });
 export const request = (sequence, payload = "5") => ({ sequence, payload });
 
+export const grant = () => ({
+  id: tag(200), actor: tag(54), abi: "id.backend.call/v1", operation: "input", maxBytes: 32, expires: 4000,
+  source: { backend: "grove", shard: "east", instance: "b1", version: tag(8), generation: 1 },
+  target: { backend: "garden", shard: "east", instance: "a1", version: tag(1), generation: 1 },
+});
+export const caller = () => ({ actor: { kind: "backend", id: tag(54), artifact: tag(93) }, link: grant() });
+
 export async function worlds(t, manifests = [version(1)]) {
   const { send, restart } = await fixture(t, worldPolicy(),
     `import { hostedWorld } from "./src/backend/world.mjs";
      import { counterService } from "./src/backend/counter.mjs";`,
     `if (action === "world") {
-       const [instance, actor, method, params, rows] = args;
+       const [instance, actor, method, params, rows, link] = args;
        let active = true;
        const service = counterService();
        const world = hostedWorld({ storage, pool, instance, now: () => at,
          authority: {
            caller: () => actor,
+           link: () => link,
            allowed: grant => active && deny !== grant.action,
            admitted: (backend, version) => rows.find(row => row.version === version),
            interval: () => deny !== "interval",
          },
          executor: { ...service, run: (m, input) => {
            if (fault === "revoked") active = false;
+           if (fault === "withdraw-link") link.expires = at;
            if (fault === "crash") throw Error("guest-refused");
            const result = service.run(m, input);
            if (fault === "overspend") result.receipt.fuel = 1000;
@@ -43,8 +52,8 @@ export async function worlds(t, manifests = [version(1)]) {
        });
        return Response.json(await world[method](...params));
      }`);
-  const call = (method, params, at, { instance = "a1", actor = player(1), ...options } = {}) =>
-    send("world", [instance, actor, method, params, manifests], at, options);
+  const call = (method, params, at, { instance = "a1", actor = player(1), link, ...options } = {}) =>
+    send("world", [instance, actor, method, params, manifests, link], at, options);
   return { send, restart, call,
     install: (n = 1, expected = null, at = 0, options) => call("install", [tag(n), expected], at, options),
     turn: (action, input = {}, at = 0, options) => call("turn", [action, input], at, options),

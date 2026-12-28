@@ -21,18 +21,24 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
       typeof buildSha256 !== "string" || !/^[a-f0-9]{64}$/.test(buildSha256)) {
     throw new TypeError("Expected an exact connected release and status channel");
   }
+  // Optional binding from the private account host. Never sourced from a
+  // guest command, release manifest or uploaded package.
+  const execution = host.executionPolicy?.bind(app, host.budget);
+  if (execution) host = { ...host, budget: execution.budget };
   const lease = new AbortController();
   // The local catalog pins a committed publication revision. Remote hosts
   // also supply a one-shot live signal for this particular connection.
   const revision = catalog.publicationRevision?.(app);
   let cached;
   const unwatch = catalog.watchPublication(app, refresh);
+  const stopWatching = execution?.watch(refresh);
   function withdraw(reason) {
     if (lease.signal.aborted) return;
     // Only this connection's ephemeral copy. No save, replay or offline
     // pin is deleted, and another server's decision is independent.
     cached = undefined;
     unwatch();
+    stopWatching?.();
     releaseSignal.removeEventListener("abort", notice);
     lease.abort(reason);
   }
@@ -42,7 +48,7 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
   function refresh() {
     if (lease.signal.aborted) return false;
     try {
-      if (catalog.published(app, publisher, buildSha256, revision)) return true;
+      if (catalog.published(app, publisher, buildSha256, revision) && (!execution || execution.current())) return true;
       withdraw("revoked");
     } catch {
       withdraw("disconnected");
@@ -51,6 +57,7 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
   }
   if (releaseSignal.aborted) notice();
   else releaseSignal.addEventListener("abort", notice, { once: true });
+  if (execution) refresh();
 
   // runIsolated has already verified the signature before calling status.
   // The catalog check only narrows the existing admission decision.

@@ -221,7 +221,7 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
       check(row.pending && row.sequence === sequence);
       const sample = receipt && runObservation(slot.tags, receipt);
       let charged = row.pending;
-      if (sample && !sample.partial) {
+      if (sample && sample.outcome === "complete" && !sample.partial) {
         const actual = { timeMs: Math.ceil(sample.elapsedMs), fuel: sample.fuel,
           memoryBytes: sample.memoryBytes, bandwidthBytes: sample.bandwidthBytes };
         check(metrics.every(key => natural(actual[key])) && !over(actual, row.pending));

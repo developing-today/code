@@ -55,7 +55,7 @@ async function serviceBuild(authority, bytes) {
   return { source, artifact: () => admitRocBuild(source, service) };
 }
 
-function worker() {
+export function worker() {
   const thread = new Worker(new URL("../isolation-worker.mjs", import.meta.url), { workerData: {} });
   const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
   thread.on("message", data => adapter.onmessage({ data }));

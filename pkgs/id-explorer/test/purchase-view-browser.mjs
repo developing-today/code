@@ -246,6 +246,7 @@ try {
   assert.deepEqual(errors, []);
   console.log("PASS private hosted purchase notice, buyer proof, safe redirect, retry and receipt recovery");
   await privateCheckoutBrowser(browser);
+  await privateCheckoutBrowser(browser, { marketplace: true });
 } finally {
   await browser.close();
   for (const fn of cleanup.reverse()) await fn();

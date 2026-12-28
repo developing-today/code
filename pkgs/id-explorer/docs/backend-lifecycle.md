@@ -80,3 +80,86 @@ generation and deadline, so a stale retry cannot delay a new schedule.
 The workerd test waits for an actual private SQLite actor alarm and
 checks that cancellation clears it. Deterministic tests cover scheduler
 restart, failed arming, delayed recovery and two-shard fairness.
+
+## Scoped server calls
+
+The private host resolves the authenticated backend principal from its
+transport. It separately supplies a current `link(actor)` grant for one
+`id.backend.call/v1` input operation. A client-provided route, role or
+grant cannot substitute for this lookup. The grant records the actor,
+decision ID, expiry, byte limit and both admitted endpoints. Each
+endpoint identifies the backend, shard, instance, exact version and
+installation generation.
+
+The operator checks the source world's current state and artifact,
+the target's admitted caller allowlist, the exact endpoints and both
+invocation and receipt permissions. The same checks run after execution
+before the checkpoint can commit. The private audit records the grant ID,
+caller artifact, source version and generation alongside the destination
+version and generation. Renewing a grant leaves the caller's replay
+sequence intact. Backend inputs never count as a human activity pulse.
+
+The workerd test uses the same operator custody store for edge and
+operator-managed placements. The transport adapter must authenticate
+each origin independently and map it to the approved principal. No test
+establishes a tunnel, delegates a network capability to a guest or
+changes the existing graph and peer transport implementation.
+
+## Input ordering across catch-up chunks
+
+The first committed catch-up chunk for a player or backend input reserves
+that input's position and original simulation time. The actor persists
+the caller commitment, sequence, payload digest and deadline alongside
+the checkpoint. A retry must repeat the same authenticated input. Later
+inputs and alarms receive backpressure while the reservation is active.
+Only the last chunk applies the input. The inspected state exposes a
+waiting flag without the pending payload or caller commitment.
+
+A caller leaving the world releases its position. Pause, revocation and
+replacement also clear a pending position. To prevent an abandoned input
+from indefinitely delaying other users, the private host defaults to a
+30-second retry lease, configurable up to five minutes. A retry never
+extends it. Expiry releases the position without executing the abandoned
+input. Its caller can submit the still-unused sequence as a new request.
+
+## Private execution placement
+
+Use `placedExecutor` as the world's executor for an operator-backed slot.
+The pool supplies `edge` or `operator`, the instance, shard and unique
+reservation sequence. Edge execution stays local. Operator execution
+sends one bounded transition to the configured private Fetcher. A failed
+remote call cannot fall back to local execution. The host resolves an
+authenticated binding and stable, opaque placement grant for each exact
+version and target. Keep the grant and its sequence store stable across
+restarts. Replacing a binding requires draining its outstanding work first.
+
+The receiver uses `backendOperator` behind an authenticated channel.
+Supply the sender from the trusted service binding or authenticated tunnel
+gateway, independently of request parameters. The receiver authorizes
+the exact scope and resolves its own current manifest and executable.
+Both sides bind a turn to the grant, instance, shard, installation generation,
+version, capacity sequence, manifest digest and exact transition digest.
+Digests correlate messages. The channel authenticates its endpoints.
+Never expose this receiver as a public origin or provide a Fetcher to
+the guest. The private transport carries the checkpoint and current event,
+so keep request bodies out of logs and only use authorized operator hosts.
+
+The controller retains player and backend call authority, SQL checkpoints,
+replay order and pooled limits. The remote endpoint keeps one high-water
+mark per admitted slot. It retains neither input text nor the new state.
+A completed transition charges at least the serialized round trip. A
+missing, late, oversized or mismatched response leaves the full reservation
+pending across restart and accounting windows. Other slots share that
+charge. Invoke `drain(instance)` through an independently authorized
+operator action. A drain arriving before a delayed request fences that
+sequence permanently. A busy executor stays fenced until it finishes.
+If the operator process died, supply `stopped(ticket)` only with independent
+proof that this exact execution was terminated. Losing a connection or
+waiting for the deadline is insufficient. A successful drain retains the
+full cost without advancing the world or the caller's sequence.
+
+The private workerd tests cross a Miniflare service binding into a separate
+host with its own SQLite receipts. The [Checklist backend proof](backend-admission.md)
+also sends the real isolated model across that boundary and compares its
+recovered checkpoint and user-visible view against continuous execution.
+No production route, tunnel configuration or credential is installed.

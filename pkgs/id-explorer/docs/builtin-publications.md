@@ -29,3 +29,34 @@ release when finished. `open(release, host, { pinned: true })` accepts
 an exact historical release with current authority. Withdrawal and
 admission expiry still apply. SQL stores only pointers. This integration
 adds no public endpoint or deployment configuration.
+
+## Check a staged release directory
+
+The private Node release host can supply the already parsed entries from
+`built/try/player/catalog.json` to `stagedPlayer` in
+`scripts/staged-builtins.mjs`. The first argument is the absolute player
+directory, the second is its array of browser entries. Keep the directory
+immutable during the release. Duplicate IDs and service rows are refused.
+
+For each app, call the returned function with the catalog ID, verified
+named release, publication index, trusted host and
+`{ revision, previous }`. Use the full Git commit and the previous
+promoted binding, or null for the first release. This reads one module,
+checks its actual size and SHA-256 against both the selected release and
+the stage, and matches the numeric version to the signed binding.
+
+The host must provide a synchronous `approveStage(selection)` that returns
+true only for a separately approved, current candidate. Match the revision
+and successful catalog gate, the intended predecessor, the catalog slot
+and version, artifact and build hash, app, publisher, storage scope,
+namespace, name, signed binding, manifest, source and platform. Compare
+against independent release records. Never derive this approval from the
+submitted catalog or the ability to read an object. Revocation must take
+effect during verification. Do not start a nested storage transaction.
+
+A lost acknowledgement can be retried with the same approval. A current
+match reopens the original evidence without a second upload or history
+entry. Every other head change requires fresh review. Record the returned
+binding, manifest and evidence ID against the release revision in private
+operator logs. This operation does not deploy a Worker or allow a failed
+catalog gate to be marked successful.

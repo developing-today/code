@@ -4,8 +4,9 @@ import { WebWasmApp, computeWasmSha256, parseTickIntervals } from "../../../id/e
 import { digest } from "../../graph/pack.mjs";
 import { MAX_ANSWER, createGraphReader, validGraphRequest } from "../graph-read.mjs";
 import { check, instrument, Refusal } from "./instrument.mjs";
-import { paymentOp } from "./currency-scope.mjs";
+import { pageArgs } from "../graph-pages.mjs";
 import { journalRef, rangeArgs, sameRequest, workerPolicy, workerReads } from "./reads.mjs";
+import { paymentOp } from "./currency-scope.mjs";
 
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
@@ -48,25 +49,40 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
 
   // Exact hashes only. No credentialed request, caller-selected URL, redirects,
   // unbounded response.json(), or access to the signed-in browser object cache.
-  async function object(ref) {
+  async function object(ref, content) {
+    // No HTTP byte range overlaps an empty representation. Request the
+    // whole object only for the exact empty digest. A successful response
+    // still has to prove existence, zero length and an empty body.
+    const empty = content === digest(new Uint8Array());
     const room = Math.min(MAX_ANSWER, budget.bandwidthBytes - used.bandwidthBytes);
     check(room > 0, "bandwidthBytes");
     let response;
     try {
       response = await send("/try/graph/api?" + new URLSearchParams({ blob: ref }), {
         credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
-        headers: { Range: "bytes=0-" + (room - 1) },
+        headers: empty ? {} : { Range: "bytes=0-" + (room - 1) },
       });
     } catch { throw new Refusal("unavailable"); }
     try {
       check(response.status !== 404, "not_found");
-      check(response.status === 206 && response.body, "unavailable");
-      const range = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get("content-range"));
-      check(range && !response.headers.has("content-encoding"), "bad_range");
-      const total = Number(range[2]), declared = response.headers.get("content-length");
-      check(total <= room, "bandwidthBytes");
-      check(total > 0 && Number(range[1]) + 1 === total &&
-        (declared === null || Number(declared) === total), "bad_range");
+      check(response.status === (empty ? 200 : 206), "unavailable");
+      check(!response.headers.has("content-encoding"), "bad_range");
+      const declared = response.headers.get("content-length");
+      let total = 0;
+      if (empty) {
+        // workerd may omit Content-Length. Still require EOF before
+        // accepting any byte and reject inconsistent framing.
+        check((declared === null || declared === "0") && !response.headers.has("content-range"), "bad_range");
+        if (!response.body) return new Uint8Array();
+      } else {
+        check(response.body, "unavailable");
+        const range = /^bytes 0-(\d+)\/(\d+)$/.exec(response.headers.get("content-range"));
+        check(range, "bad_range");
+        total = Number(range[2]);
+        check(total <= room, "bandwidthBytes");
+        check(total > 0 && Number(range[1]) + 1 === total &&
+          (declared === null || Number(declared) === total), "bad_range");
+      }
       const reader = response.body.getReader(), data = new Uint8Array(total);
       let size = 0;
       try {
@@ -134,7 +150,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
         check(permissionPort && request.args && JSON.stringify(request).length <= 4096, "capability");
       } else {
         check(request.cap === "graph.get" &&
-          (validGraphRequest(request.args) || (reads && rangeArgs(request.args))) &&
+          (validGraphRequest(request.args) || (reads && (rangeArgs(request.args) || pageArgs(request.args)))) &&
           known(request.args.ref), "capability");
       }
       ids.add(request.id);
@@ -198,11 +214,13 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     chargeScope(ref);
     if (additional.has(ref)) await authorize("begin", ref);
     const recorded = replay?.[events.length];
-    if (rangeArgs(request.args)) {
+    const page = pageArgs(request.args);
+    if (rangeArgs(request.args) || page) {
       if (replay) check(recorded?.binding && recorded.id === id, "replay");
       const event = await reads.next(request);
-      spend("outputBytes", event.value.size);
-      debit(event.value.size);
+      const size = page ? new TextEncoder().encode(JSON.stringify(event.value)).length : event.value.size;
+      spend("outputBytes", size);
+      debit(size);
       if (additional.has(ref)) await authorize("deliver", ref);
       check(Date.now() < admission.expires, "revoked");
       app.sendHostEvent(event);
@@ -216,7 +234,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     if (pin?.size > MAX_ANSWER) error = "result_too_large";
     else if (!error) {
       try {
-        data = replay ? recorded.bytes : pin?.bytes ?? await object(ref);
+        data = replay ? recorded.bytes : pin?.bytes ?? await object(ref, content);
       } catch (e) {
         if (!pin?.descriptor || !(e instanceof Refusal) || !["not_found", "unavailable"].includes(e.code)) throw e;
         error = e.code;

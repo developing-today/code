@@ -1,6 +1,6 @@
 // Trusted host orchestration over #32484 batches. An upstream is a
 // configured transport, never a resolver supplied by the guest.
-import { graphGetValue, loadBatch } from "./batch.mjs";
+import { graphGetValue, loadBatch, recordGraphGet } from "./batch.mjs";
 import { natural, requireRead as check } from "./read-pull.mjs";
 import { descriptor, digest } from "./pack.mjs";
 import { createGraphReader, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
@@ -29,13 +29,18 @@ async function bounded(parent, ms, job) {
   }
 }
 
+export function orderedKey(scope, policy, id) {
+  check(token(scope) && token(policy) && typeof id === "string", "configuration");
+  return JSON.stringify(["id.ordered/v1", scope, policy, id]);
+}
+
 // Use the same adapter when extracting eligible pack entries. Opaque string
 // keys also work with IndexedDB, KV and durable object storage. A global
 // content hash must not become a lookup into another account's private cache.
 export function orderedCache(cache, scope, policy) {
   check(token(scope) && token(policy) && typeof cache?.get === "function" &&
     typeof cache.set === "function", "configuration");
-  const partition = id => JSON.stringify(["id.ordered/v1", scope, policy, id]);
+  const partition = id => orderedKey(scope, policy, id);
   return {
     get: id => cache.get(partition(id)),
     set: (id, value) => cache.set(partition(id), value),
@@ -48,7 +53,7 @@ export function orderedCache(cache, scope, policy) {
 // and negative evidence. An ordinary peer or HTTP 404 cannot attest absence.
 export function orderedReads({
   node, scope, policy, current, cache, verify, authorize, authority, canForward,
-  upstreams = [], maxHops = 4, timeoutMs = 4000, hopMs = 1200, allowStale = false,
+  held, upstreams = [], maxHops = 4, timeoutMs = 4000, hopMs = 1200, allowStale = false,
 }) {
   check([node, scope, policy].every(token) && [current, verify, authorize, authority, canForward]
     .every(fn => typeof fn === "function") && typeof allowStale === "boolean", "configuration");
@@ -60,6 +65,13 @@ export function orderedReads({
     return { id, send, forward };
   });
   const open = new Map(), memory = new Map();
+  const retained = held === undefined ? undefined : bootMembers.get(held);
+  check(held === undefined || retained, "configuration");
+  function remember(index, answer) {
+    if (answer.status !== "ok") return;
+    memory.set(index, { ...structuredClone(answer), from: "local" });
+    if (memory.size > 128) memory.delete(memory.keys().next().value);
+  }
   const key = args => JSON.stringify([args.ref, args.name, args.version]);
   const eligible = (row, signal) => !signal?.aborted && current(scope) === true &&
     authorize(structuredClone(row)) === true;
@@ -86,7 +98,7 @@ export function orderedReads({
     async function local() {
       if (!permitted(item)) return stop(denied);
       try {
-        const entry = structuredClone(args.ref ? memory.get(index) ?? await store.get(index) : await store.get(index));
+        const entry = structuredClone(await store.get(index));
         if (!entry && args.ref) {
           // Pack extraction already stores the hash and optional descriptor.
           // No name or authority can be inferred from these bytes.
@@ -110,6 +122,32 @@ export function orderedReads({
       } catch { signal.throwIfAborted(); return null; }
     }
     if (args.ref) {
+      // A retained media object stays under its boot lease. Never revive
+      // withdrawn material through a cache or a new transport.
+      const member = retained?.get(args.ref);
+      if (member) {
+        if (!permitted({ ...item, object: member.object, hash: member.hash })) return stop(denied);
+        try {
+          const { file, bytes } = await member.read(member.object);
+          if (!permitted(item)) return stop(denied);
+          check(file.hash === member.hash && bytes instanceof Uint8Array &&
+            bytes.length === file.size && file.size <= MAX_ANSWER, "bad_content");
+          const result = { status: "ok", object: member.object, file };
+          const value = await graphGetValue({ ...result, bytes: bytes.slice(), hash: file.hash, size: file.size });
+          const evidence = await recordGraphGet({ item, policy, result, value });
+          if (!permitted(evidence)) return stop(denied);
+          return { status: "ok", value, from: "boot", stale: false, evidence };
+        } catch {
+          signal.throwIfAborted();
+          return stop(permitted(item) ? "unavailable" : denied);
+        }
+      }
+      const saved = memory.get(index);
+      if (saved) {
+        if (permitted(saved.evidence)) return structuredClone(saved);
+        memory.delete(index);
+        return stop(denied);
+      }
       const hit = await local();
       if (hit) return hit;
     }
@@ -164,11 +202,11 @@ export function orderedReads({
           }
           if (!permitted(row)) return stop(denied);
           await store.set(index, entry);
-          if (args.ref) memory.set(index, entry);
         } catch { signal.throwIfAborted(); }
         if (!permitted(row)) return stop(denied);
-        if (memory.size > 128) memory.delete(memory.keys().next().value);
-        return deliver(row, id, journal);
+        const answer = await deliver(row, id, journal);
+        if (args.ref) remember(index, answer);
+        return answer;
       } catch {
         signal.throwIfAborted();
         unavailable = true;
@@ -212,4 +250,23 @@ export function orderedHttp({ id, endpoint, forward = false, transport = fetch }
     credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
     signal, body: JSON.stringify({ batch, path }),
   }) };
+}
+
+// The launch host selects the exact demo and artifact descriptors from
+// its verified plan. The boot reader independently rechecks membership,
+// account, policy and bytes on every read. No copy enters a second store.
+const bootMembers = new WeakMap();
+export function retainedMedia(delivery, rows) {
+  check(typeof delivery?.read === "function" && Array.isArray(rows) &&
+    rows.length > 0 && rows.length <= 1000, "configuration");
+  const members = new Map();
+  for (const { object, file } of rows) {
+    check(file?.kind === "file" && descriptor(file) === object, "configuration");
+    const member = { object, hash: file.hash, read: delivery.read.bind(delivery) };
+    members.set(object, member);
+    if (!members.has(file.hash)) members.set(file.hash, member);
+  }
+  const handle = Object.freeze({});
+  bootMembers.set(handle, members);
+  return handle;
 }
