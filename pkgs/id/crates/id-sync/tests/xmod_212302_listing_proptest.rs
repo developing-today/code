@@ -150,7 +150,7 @@ proptest! {
         let Ok(listing) = verify_listing(&announcement, None, ListingSource::Registry, issued_at) else {
             return Err(TestCaseError::fail("expected valid unbound listing"));
         };
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
         if is_app {
             prop_assert_eq!(
@@ -195,7 +195,7 @@ proptest! {
         };
 
         let reg = verify_listing(&announcement, None, ListingSource::Registry, issued_at);
-        prop_assert_eq!(reg, Err(ListingRefusal::UnlistedInRegistry));
+        prop_assert_eq!(reg.as_ref(), Err(&ListingRefusal::UnlistedInRegistry));
         if let Err(refusal) = reg {
             prop_assert_eq!(refusal.code(), "listing.unlisted_in_registry");
         }
@@ -244,19 +244,19 @@ proptest! {
         };
 
         let missing = verify_listing(&bound, None, ListingSource::Registry, issued_at);
-        prop_assert_eq!(missing, Err(ListingRefusal::FactsMissing));
+        prop_assert_eq!(missing.as_ref(), Err(&ListingRefusal::FactsMissing));
         if let Err(refusal) = missing {
             prop_assert_eq!(refusal.code(), "listing.facts_missing");
         }
 
         let mismatch = verify_listing(&bound, Some(&other), ListingSource::Registry, issued_at);
-        prop_assert_eq!(mismatch, Err(ListingRefusal::FactsMismatch));
+        prop_assert_eq!(mismatch.as_ref(), Err(&ListingRefusal::FactsMismatch));
         if let Err(refusal) = mismatch {
             prop_assert_eq!(refusal.code(), "listing.facts_mismatch");
         }
 
         let bad_sig = verify_listing(&bound, Some(&wrong_sig), ListingSource::Registry, issued_at);
-        prop_assert_eq!(bad_sig, Err(ListingRefusal::FactsSignature));
+        prop_assert_eq!(bad_sig.as_ref(), Err(&ListingRefusal::FactsSignature));
         if let Err(refusal) = bad_sig {
             prop_assert_eq!(refusal.code(), "listing.facts_signature");
         }
@@ -313,7 +313,7 @@ proptest! {
         };
         let facts_arg = if pass_facts { Some(&record) } else { None };
         let res = verify_listing(&announcement, facts_arg, source, issued_at);
-        prop_assert_eq!(res, Err(ListingRefusal::FactsOnApp));
+        prop_assert_eq!(res.as_ref(), Err(&ListingRefusal::FactsOnApp));
         if let Err(refusal) = res {
             prop_assert_eq!(refusal.code(), "listing.facts_on_app");
         }
