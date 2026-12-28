@@ -18,12 +18,12 @@ RFC 9537 defines the `redacted` RDAP extension to explicitly signal policy-redac
 
 RFC 9537 standardizes four redaction methods:
 
-| Method | Behavior | Constraints |
-| --- | --- | --- |
-| `removal` (default) | Removes the redacted object or field entirely from the JSON response. | MUST NOT be used to remove positional array elements (e.g., fixed-index fields inside jCard RFC 7095 arrays). |
-| `emptyValue` | Replaces the value with `""` (for text fields) or `null` (for non-text fields). | MUST be used **only** for positional array fields that cannot be removed structurally (such as the required vCard/jCard `fn` property at index 3, RFC 6350). |
-| `partialValue` | Strips a portion of a formatted value while retaining non-sensitive parts (e.g., removing street lines from a jCard `adr` `label`). | Field remains present in the response; `postPath` MUST be set. |
-| `replacementValue` | Replaces the original value with an anonymized substitute (e.g., anonymized contact email) or an alternative property (e.g., `contact-uri` web form). | When replacing with an alternative property, pair `prePath` with `replacementPath`. |
+| Method              | Behavior                                                                                                                                              | Constraints                                                                                                                                                  |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `removal` (default) | Removes the redacted object or field entirely from the JSON response.                                                                                 | MUST NOT be used to remove positional array elements (e.g., fixed-index fields inside jCard RFC 7095 arrays).                                                |
+| `emptyValue`        | Replaces the value with `""` (for text fields) or `null` (for non-text fields).                                                                       | MUST be used **only** for positional array fields that cannot be removed structurally (such as the required vCard/jCard `fn` property at index 3, RFC 6350). |
+| `partialValue`      | Strips a portion of a formatted value while retaining non-sensitive parts (e.g., removing street lines from a jCard `adr` `label`).                   | Field remains present in the response; `postPath` MUST be set.                                                                                               |
+| `replacementValue`  | Replaces the original value with an anonymized substitute (e.g., anonymized contact email) or an alternative property (e.g., `contact-uri` web form). | When replacing with an alternative property, pair `prePath` with `replacementPath`.                                                                          |
 
 ## 3. Response Signaling & Object Schema (Section 4)
 
@@ -35,15 +35,15 @@ A server supporting this extension MUST include `"redacted"` in the top-level `r
 
 Each affected RDAP lookup object (or each object in a search result array) includes a `"redacted"` array of redaction objects. Each redaction object contains:
 
-| Member | Requirement | Description |
-| --- | --- | --- |
-| `name` | **REQUIRED** | Object identifying the redacted field: either `{"type": "<registered>"}` from the IANA `"redacted name"` registry or `{"description": "<unregistered>"}`. |
-| `prePath` | OPTIONAL | Expression targeting the field in the **unredacted** JSON response. Mutually exclusive with `postPath`. |
-| `postPath` | OPTIONAL | Expression targeting the field in the **redacted** JSON response. MUST be set when the field remains in the response (`emptyValue`, `partialValue`, or in-place `replacementValue`). Mutually exclusive with `prePath`. |
-| `replacementPath` | OPTIONAL | Expression targeting the replacement field in the redacted JSON when `method` is `"replacementValue"` and an alternative property is used. |
-| `pathLang` | OPTIONAL | Expression language identifier (default: `"jsonpath"` per RFC 9535). |
-| `method` | OPTIONAL | One of `"removal"` (default), `"emptyValue"`, `"partialValue"`, or `"replacementValue"`. |
-| `reason` | OPTIONAL | Object explaining why the field was redacted (`type` from IANA `"redacted reason"` or free-text `description`, plus optional `lang` defaulting to `"en"`). |
+| Member            | Requirement  | Description                                                                                                                                                                                                             |
+| ----------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | **REQUIRED** | Object identifying the redacted field: either `{"type": "<registered>"}` from the IANA `"redacted name"` registry or `{"description": "<unregistered>"}`.                                                               |
+| `prePath`         | OPTIONAL     | Expression targeting the field in the **unredacted** JSON response. Mutually exclusive with `postPath`.                                                                                                                 |
+| `postPath`        | OPTIONAL     | Expression targeting the field in the **redacted** JSON response. MUST be set when the field remains in the response (`emptyValue`, `partialValue`, or in-place `replacementValue`). Mutually exclusive with `prePath`. |
+| `replacementPath` | OPTIONAL     | Expression targeting the replacement field in the redacted JSON when `method` is `"replacementValue"` and an alternative property is used.                                                                              |
+| `pathLang`        | OPTIONAL     | Expression language identifier (default: `"jsonpath"` per RFC 9535).                                                                                                                                                    |
+| `method`          | OPTIONAL     | One of `"removal"` (default), `"emptyValue"`, `"partialValue"`, or `"replacementValue"`.                                                                                                                                |
+| `reason`          | OPTIONAL     | Object explaining why the field was redacted (`type` from IANA `"redacted reason"` or free-text `description`, plus optional `lang` defaulting to `"en"`).                                                              |
 
 ```json
 {

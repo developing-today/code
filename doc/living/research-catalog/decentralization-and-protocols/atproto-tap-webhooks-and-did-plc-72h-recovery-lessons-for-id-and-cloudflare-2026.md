@@ -49,13 +49,13 @@ Per the `did:plc` Method Specification (`v0.3.1`, November 2026):
 
 ### Comparison: Tap Webhook + Cloudflare Worker vs. Direct Firehose Consumer
 
-| Dimension | Self-Hosted Tap -> Cloudflare Worker Webhook | Direct Firehose / Relay in Cloudflare Durable Object |
-| :--- | :--- | :--- |
-| **MST & Signature Verification** | Offloaded to Tap Go binary (CAR + MST + DID checks) | Must execute CAR/DAG-CBOR/MST/ECDSA verification inside Worker CPU budget |
-| **Backfill vs. Live Ordering** | Handled natively by Tap (`live: false` drain before `live: true`) | Custom state machine required per DID in Durable Object storage |
-| **Cursor & Replay Recovery** | Tap outbox buffers until HTTP `200` ack | Durable Object must persist cursor and survive relay disconnects |
-| **Operational Footprint** | Small Go container (SQLite/Postgres) on `Fleet` + stateless Worker receiver | Zero external VM, but high Worker/DO complexity and cold-start risk |
-| **Auth & Security Boundary** | HTTP Basic (`TAP_ADMIN_PASSWORD`) over TLS; verify idempotency in DO/D1 | Direct public relay stream; no inbound webhook auth surface |
+| Dimension                        | Self-Hosted Tap -> Cloudflare Worker Webhook                                | Direct Firehose / Relay in Cloudflare Durable Object                      |
+| :------------------------------- | :-------------------------------------------------------------------------- | :------------------------------------------------------------------------ |
+| **MST & Signature Verification** | Offloaded to Tap Go binary (CAR + MST + DID checks)                         | Must execute CAR/DAG-CBOR/MST/ECDSA verification inside Worker CPU budget |
+| **Backfill vs. Live Ordering**   | Handled natively by Tap (`live: false` drain before `live: true`)           | Custom state machine required per DID in Durable Object storage           |
+| **Cursor & Replay Recovery**     | Tap outbox buffers until HTTP `200` ack                                     | Durable Object must persist cursor and survive relay disconnects          |
+| **Operational Footprint**        | Small Go container (SQLite/Postgres) on `Fleet` + stateless Worker receiver | Zero external VM, but high Worker/DO complexity and cold-start risk       |
+| **Auth & Security Boundary**     | HTTP Basic (`TAP_ADMIN_PASSWORD`) over TLS; verify idempotency in DO/D1     | Direct public relay stream; no inbound webhook auth surface               |
 
 ## Cloudflare Workers + Durable Object Receiver Pattern (Closing the `r1` Open Gap)
 

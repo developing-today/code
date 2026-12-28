@@ -116,7 +116,9 @@ def judge(entry, days, now):
     if not entry.get("home_repo") or not entry.get("workflow_file"):
         result["verdict"] = "red — enabled but home_repo/workflow_file unset in store"
         return result
-    runs, error = workflow_runs(entry["home_repo"], entry["workflow_file"], entry["owner"])
+    runs, error = workflow_runs(
+        entry["home_repo"], entry["workflow_file"], entry["owner"]
+    )
     if error:
         result["verdict"] = f"red — {error}"
         return result
@@ -173,7 +175,9 @@ def render_report(results, disabled, days, now, run_id):
     lines += ["", "## Not yet installed (disabled in schedules.json)", ""]
     if disabled:
         for entry in disabled:
-            lines.append(f"- {entry['owner']}: {entry.get('notes') or 'not yet installed'}")
+            lines.append(
+                f"- {entry['owner']}: {entry.get('notes') or 'not yet installed'}"
+            )
     else:
         lines.append("- none")
     lines += [

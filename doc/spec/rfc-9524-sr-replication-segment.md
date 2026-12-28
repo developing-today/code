@@ -13,12 +13,12 @@ A **Replication segment** is uniquely identified by `<Replication-ID, Node-ID>` 
 
 Primary service use cases include Multicast VPN (MVPN, RFC 6513) and EVPN Broadcast, Unknown Unicast, and Multicast (BUM, RFC 7432 / RFC 7988).
 
-| Node Role | Replication State (`RS`) | Behavior |
-| --- | --- | --- |
-| **Root (Head)** | Non-empty branch list | Replicates ingress service packets toward downstream branches |
-| **Transit** | Non-empty branch list | Replicates received packets to downstream branches; no local service delivery |
-| **Leaf** | Empty `RS` | Delivers packet off-tree to local service context |
-| **Bud** | Non-empty branch list + local leaf role | Performs both local off-tree service delivery and downstream replication |
+| Node Role       | Replication State (`RS`)                | Behavior                                                                      |
+| --------------- | --------------------------------------- | ----------------------------------------------------------------------------- |
+| **Root (Head)** | Non-empty branch list                   | Replicates ingress service packets toward downstream branches                 |
+| **Transit**     | Non-empty branch list                   | Replicates received packets to downstream branches; no local service delivery |
+| **Leaf**        | Empty `RS`                              | Delivers packet off-tree to local service context                             |
+| **Bud**         | Non-empty branch list + local leaf role | Performs both local off-tree service delivery and downstream replication      |
 
 ## 2. SR-MPLS Data-Plane Behavior (RFC 8660)
 

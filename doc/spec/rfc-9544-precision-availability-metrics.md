@@ -17,11 +17,11 @@ RFC 9544 defines **Precision Availability Metrics (PAMs)** -- compact, actionabl
 
 A fixed measurement time-unit interval (configurable per session, e.g., 1 second per ITU-T G.826 or decamilliseconds for latency-sensitive flows) is classified into one of three mutually exclusive categories:
 
-| Metric / Classification | Definition |
-| --- | --- |
-| **Violated Interval (`VI`)** | Time interval during which at least one performance parameter degraded below its configurable **optimal** threshold. |
+| Metric / Classification                | Definition                                                                                                            |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Violated Interval (`VI`)**           | Time interval during which at least one performance parameter degraded below its configurable **optimal** threshold.  |
 | **Severely Violated Interval (`SVI`)** | Time interval during which at least one performance parameter degraded below its configurable **critical** threshold. |
-| **Violation-Free Interval (`VFI`)** | Time interval during which all performance parameters remained at or better than their pre-defined optimal levels. |
+| **Violation-Free Interval (`VFI`)**    | Time interval during which all performance parameters remained at or better than their pre-defined optimal levels.    |
 
 ### Basic Counters
 
@@ -54,6 +54,7 @@ While a normative state machine is out of scope, RFC 9544 defines two hysteresis
 For multi-tiered statistical SLAs (e.g., latency `<= 30 ms` for all packets, `<= 25 ms` for 99.999%, `<= 20 ms` for 99%), individual packets in intermediate tiers are not standalone violations; assessing compliance requires bucketed histogram metrics corresponding to SLA tiers.
 
 Identified future extensions include:
+
 - A **YANG data model** for configuring and retrieving PAMs over NETCONF/RESTCONF.
 - **IPFIX Information Elements** for exporting PAMs alongside flow records.
 - Second-order metrics (e.g., longest consecutive SVI disruption) and SLO-aligned **histogram metrics**.
