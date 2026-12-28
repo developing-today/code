@@ -113,6 +113,11 @@ concurrent choice or changed approval leaves the old ledger intact.
 
 Each fresh resolution creates a new signed ledger ID and links the prior
 one. Device and server overrides and replacements mark altered play.
+Count hard filters, the rules supporting the winning vote and positive
+preferences on its winning score, even when an app pin chose the same
+bytes. A zero weight or losing preference does not count. Replay and score
+checks use the signed proposals from that run, including for older ledgers
+where the primary rule alone determined the stored flag.
 Keep these manifests separate from the default board. A normal authorized
 rebind can change a fresh answer without invalidating a previous one.
 
