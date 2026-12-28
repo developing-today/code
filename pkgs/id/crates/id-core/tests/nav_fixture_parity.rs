@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! The #32882 cross-language oracle: shared nav fixtures.
 //!
 //! The fixture suite under `pkgs/id/nav-worker/test/fixtures/` holds,
