@@ -98,10 +98,10 @@ node pkgs/id/apps/fillomino/test-web.mjs
 
 - `roc test pkgs/id/apps/fillomino/game/main.roc` runs the inline `expect`
   tests in `game/Game.roc`, including exact record and save parity with the generic JSON encoder.
-- `program/build.sh` outputs `program/fillomino.wasm` and `web/build.sh`
-  outputs `web/fillomino-web.wasm` (`--target=wasm32 --wasm-memory=8454144`,
-  `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`);
-  the web build uses `--no-cache --opt=size`, adds `-Oz --reorder-functions` and checks `wasm_size_budget fillomino fillomino-web.wasm`.
+- `program/build.sh` outputs `program/fillomino.wasm`.
+- `web/build.sh` uses the isolated compact web host, Roc `--no-cache --opt=size`
+  and the restricted `wasm-opt -Oz` feature set. It strips and validates the
+  final module and checks its 400 KiB budget before writing `web/fillomino-web.wasm`.
 - `stdio/build.sh` outputs `stdio/fillomino-stdio` (`--target=x64musl`).
 - All three `build.sh` scripts reject any CLI arguments (`exit 2`), and
   `test-web.mjs` throws on unexpected arguments (`process.argv.length !== 2`).

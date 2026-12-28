@@ -7,7 +7,7 @@ import test from "node:test";
 import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
 import { browserRebuild, browserSources } from "../scripts/browser-sources.mjs";
 
-const compactGames = ["brass-lantern-if"];
+const compactGames = ["brass-lantern-if", "fillomino"];
 const compactApps = [...compactGames, "drive-time", "pet-feeding-calc", "race-pace-splits", "whiteboard"];
 const compactBuilder = "examples/roc-web-wasm/build-compact.sh";
 

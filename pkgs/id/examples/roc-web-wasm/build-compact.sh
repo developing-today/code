@@ -13,6 +13,10 @@ case "$slug" in
 whiteboard) packages=() ;;
 race-pace-splits) packages=(id-app-kit id-foundation id-utility-kit) ;;
 drive-time | pet-feeding-calc) packages=(id-app-kit id-foundation id-portions id-utility-kit) ;;
+fillomino)
+  source_dir=game
+  packages=()
+  ;;
 brass-lantern-if)
   source_dir=game
   packages=(id-brass-lantern)
