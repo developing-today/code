@@ -88,7 +88,7 @@ proptest! {
         prop_assert_eq!(collector.pending_count(), 0);
 
         let answer = collector.finish();
-        prop_assert_eq!(answer.results, local);
+        prop_assert_eq!(&answer.results, &local);
         prop_assert_eq!(answer.completeness, None);
         prop_assert!(answer.provenance.is_empty());
         prop_assert!(answer.unanswered_peers.is_empty());
