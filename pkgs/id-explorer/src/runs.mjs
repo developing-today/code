@@ -19,6 +19,7 @@ import {
 import { rallyGame } from "../super/rally.mjs";
 import { advanceWitness, beginWitness, scoreGame, verifyScore } from "./score-verifier.mjs";
 import { graphResponse } from "./graph.mjs";
+import { ownerHistory } from "./history-routes.mjs";
 import { isPoolExcluded as isPoolApp } from "./pool-id.mjs";
 
 export const runsPath = "/try/runs";
@@ -1450,6 +1451,17 @@ export async function serveRuns(state, env, request) {
     });
   }
 
+  if (op === "history_binding" || (op === "read_bundle" && payload.historyGeneration !== undefined)) {
+    if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
+    const row = sql.exec(`SELECT generation, app_id AS appId, app_version AS appVersion,
+      build_sha256 AS buildSha256, frame_count AS frameCount, total_bytes AS totalBytes
+      FROM run_heads JOIN run_attestations USING(run_id)
+      WHERE run_id=? AND private_archive=1 AND status='ended'`, payload.runId).toArray()[0];
+    if (!row?.generation) return fail(404, "Run not found.");
+    if (op === "history_binding") return jsonReply(row);
+    if (payload.historyGeneration !== row.generation) return fail(409, "Run changed.");
+  }
+
   if (op === "read_bundle") {
     if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
     let data;
@@ -2022,6 +2034,28 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
         syncState,
         run: { ...data.run, graphActionId: actionId ?? data.run.graphActionId },
         ...(poolGuard(data.run.appId) ? { leaderboard: poolGuard(data.run.appId) } : {}),
+      });
+    }
+
+    const history = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})\/history$/);
+    if (history) {
+      if (!env.PRIVATE_HISTORY) return fail(404, "Unknown runs endpoint.");
+      if (expectedViewer !== viewer || url.search) return fail(400, "Select the signed-in ID.");
+      if (admit && !admit("runs-history:" + viewer, 60)) return fail(429, "Too many history requests.");
+      const read = await readBoundedText(request, 16384, "History command exceeds 16 KiB.");
+      if (read.error) return read.error;
+      let command;
+      try { command = JSON.parse(read.text); } catch { return fail(400, "Invalid JSON."); }
+      const runId = history[1];
+      return ownerHistory(request, env, viewer, runId, command, async (op, historyGeneration) => {
+        const response = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+          method: "POST", headers: { "x-runs-owner": viewer },
+          body: JSON.stringify({ op, runId, historyGeneration }),
+        });
+        if (!response.ok) throw Object.assign(Error("History unavailable"), {
+          reason: response.status === 404 ? "missing-source" : "source-changed",
+        });
+        return response.json();
       });
     }
 

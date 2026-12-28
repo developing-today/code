@@ -21,3 +21,21 @@ The supported effect is the player's scalar `graph.get` by name, raw content has
 ## Verification
 
 Run `node --test test/historical-play.test.mjs` with Node 24. For the signed boot pack and offline Chromium check, stage an owned Checklist player with its catalog and run `ID_HISTORICAL_BROWSER=1 ID_OWNED_PLAYER=/path/to/player node --test test/boot-checklist-proof.mjs` with the package dependencies and Playwright Chromium available.
+
+## Opening an owner's stored run
+
+The private catalog can install an actor-local binding once with `privateHistoryHost` from `src/history-routes.mjs`. Supply the configured `issuer`, that catalog's `PublisherAccounts`, synchronous `authorize`, `recorded` and `allow` callbacks, and any server-controlled descriptors or versioned adapter and current reader. Use the resulting token as `env.PRIVATE_HISTORY`. The issuer must match `RUN_ISSUER` and the request origin. Install the frozen archive prepared by the first-party builder as `RUN_VALIDATOR_HISTORY`. No release configuration enables this automatically.
+
+- `authorize({ owner, sourceId, release, read, source })` returns `active`, `quarantined` or `retracted`. Other results deny use. The initial and generation checks pass a null read before opening any transcript. Require current authorization to the complete retained closure at this point. A restricted release returns inspection-only status without opening its stored batches. Server playback has no local retraction exception.
+- `recorded({ owner, source, release, request, issue, completion })` retrieves an independently held observation for the original positions, including the original name binding. It must be a local lookup by the complete immutable association. Return `{ bytes, encoding, binding, version, via }` for a name, `{ bytes, encoding, binding }` for an object, or `{ miss }` for a recorded unavailable or absent result. For objects the binding equals the original requested ID. A failed lookup withholds the run. A recorded miss can drive a fresh selection. No service is called to repair an old transcript.
+- `allow` receives the normal historical player request with the authenticated owner and source ID. Reader methods take `{ owner, sourceId, args, release }`. They must scope every authorized read independently.
+
+Use same-origin JSON POST to `/try/runs/<runId>/history` with the signed-in session and matching `x-id-viewer`. The server obtains the ended run from that owner's store, requiring private archive consent. It takes no transcript or validator from the request.
+
+1. Send `{"action":"exact"}` for replay status, or `{"action":"start"}` to create a new private session. Start returns `playId`, `next`, inert `viewText` and selection `decisions`.
+2. Include the returned `playId` and use `next` as the next command's `step`. Send `input` with `text`, `tick` with `interval`, `end`, or `cancel` as the action. A stale or concurrent step fails.
+3. End returns a new private export with its decisions. The original is unchanged. Nothing is automatically retained, published, replicated or submitted for ranking.
+
+The session requires the same active account and login throughout, including after asynchronous reads. Generation changes, authorization loss and unavailable evidence invalidate playback. The actor keeps at most four sessions, one per owner, for up to five minutes. An actor restart requires a fresh start. Both source and new runs are limited to 2 MiB, source transcripts to 4096 frames and commands to 16 KiB.
+
+Run `node --experimental-transform-types --test test/history-routes.test.mjs` in the package with Node 24. For the first-party archive integration use `ID_ARCHIVED_BOARD=1` with the archive builder installed and set `ID_EARLIER_BRICKS_WASM` to the guest built from `7c22207c7d58`.
