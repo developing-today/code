@@ -402,6 +402,15 @@ digest). Use the matching entry sources. The test checks the file hash
 of each selected module and exercises only the private fixture authority.
 A staged pass cannot prove an independent rebuild or public promotion.
 
+For a complete check across forms, portable games and individual listings,
+use `ID_LISTING_DEMOS=@catalog node --test test/builtin-catalog-demos.test.mjs`.
+For four Fleet jobs, select `@catalog:0/4` through `@catalog:3/4` on the
+same revision and stage. The check sorts all executable IDs, excludes
+services and assigns each ID to exactly one job. It refuses a missing
+preview or a different staged roster before splitting the work. This
+includes the Notes Wall tutorial in its actual source directory. The
+existing `all` selection still checks just the individual listings.
+
 ### Measure paired demo openings
 
 In the private Fleet exercise, set `ID_DEMO_PROFILE=1` alongside

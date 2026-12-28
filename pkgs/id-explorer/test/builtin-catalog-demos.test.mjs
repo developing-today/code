@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { catalogDemo, captureCatalogDemo, listingIds, previewCoverage } from "../scripts/builtin-catalog-demos.mjs";
+import { browserFolder } from "../scripts/browser-sources.mjs";
 import { formDemo } from "../scripts/builtin-form-demos.mjs";
 import { gameDemo } from "../scripts/builtin-game-demos.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
@@ -50,6 +51,40 @@ test("inventory separates authored inputs from missing previews and service rows
     listings: groups.listing.length, services: groups.services.length, missing: groups.missing }));
 });
 
+// A complete check takes its roster from the source registry. An absent
+// staged app must not silently shrink a shard, even when the stage is pinned.
+function roster(entries) {
+  const { form, portable, listing, missing } = previewCoverage(entries);
+  assert.deepEqual(missing, [], "missing publisher previews: " + missing.join(", "));
+  const ids = [...form, ...portable, ...listing].sort();
+  assert.ok(ids.length, "empty preview roster");
+  return ids;
+}
+
+function selectCatalog(request, registry, stagedEntries) {
+  const match = /^@catalog(?::(0|[1-9]\d*)\/([1-9]\d*))?$/.exec(request);
+  assert.ok(match, "expected @catalog or @catalog:K/N");
+  const ids = roster(registry);
+  if (stagedEntries) assert.deepEqual(roster(stagedEntries), ids, "staged preview roster");
+  const index = Number(match[1] ?? 0), count = Number(match[2] ?? 1);
+  assert.ok(index < count && count <= ids.length, "invalid preview shard");
+  return ids.filter((_, i) => i % count === index);
+}
+
+test("whole-catalog selection covers every guest once and rejects incomplete stages before slicing", () => {
+  const registry = ["notes-wall", "reversi", "lounge"].map(id => ({ id, service: false }));
+  const stage = [...registry].reverse();
+  registry.push({ id: "remote-only", service: true });
+  assert.deepEqual(selectCatalog("@catalog", registry, stage), ["lounge", "notes-wall", "reversi"]);
+  assert.deepEqual(selectCatalog("@catalog:0/2", registry, stage), ["lounge", "reversi"]);
+  assert.deepEqual(selectCatalog("@catalog:1/2", registry), ["notes-wall"]);
+  assert.throws(() => selectCatalog("@catalog:0/2", registry, [stage[0], stage[2]]), /staged preview roster/);
+  assert.throws(() => selectCatalog("@catalog", registry, [...stage, stage[0]]), /builtin-preview-entry/);
+  assert.throws(() => selectCatalog("@catalog", [{ id: "unlisted-app", service: false }]), /missing publisher/);
+  for (const invalid of ["@catalog:1/1", "@catalog:0/4", "@catalog:1/0", "@catalog:01/2", "@catalog:0/2x"])
+    assert.throws(() => selectCatalog(invalid, registry), /preview shard|expected @catalog/);
+});
+
 // For private verification against a trusted first-party browser release,
 // the caller pins the catalog separately. A local build is the default.
 async function stagedReader(root, pin) {
@@ -57,25 +92,28 @@ async function stagedReader(root, pin) {
   assert.equal(sha(catalog), pin, "catalog digest");
   const entries = JSON.parse(catalog);
   previewCoverage(entries);
-  return async id => {
+  const read = async id => {
     const row = entries.find(entry => entry.id === id && !entry.service);
     assert.ok(row, id);
     const bytes = await readFile(join(root, "apps", id + "-web.wasm"));
     assert.equal(sha(bytes), row.wasmSha256, id);
     return bytes;
   };
+  return { entries, read };
 }
 
 const requested = process.env.ID_LISTING_DEMOS;
 const staged = requested && process.env.ID_LISTING_STAGE &&
   await stagedReader(process.env.ID_LISTING_STAGE, process.env.ID_LISTING_CATALOG_SHA256);
-const ids = requested === "all" ? listingIds : requested ? requested.split(",") : [];
+const ids = requested?.startsWith("@catalog")
+  ? selectCatalog(requested, JSON.parse(await readFile("src/packaged.json")), staged?.entries)
+  : requested === "all" ? listingIds : requested ? requested.split(",") : [];
 const samples = requested && process.env.ID_DEMO_PROFILE === "1" ? [] : null;
 for (const id of ids) {
   const { seed, actions, clock } = catalogDemo(id);
   test("#32440 " + id + " changes the view and replays offline", async t => {
-    const path = join("../id/apps", id, "web");
-    const bytes = new Uint8Array(staged ? await staged(id) : await readFile(join(path, id + "-web.wasm")));
+    const path = join("../id", browserFolder(id), "web");
+    const bytes = new Uint8Array(staged ? await staged.read(id) : await readFile(join(path, id + "-web.wasm")));
     const source = new Uint8Array(await readFile(join(path, "main.roc")));
     const f = await builtIn(t, { storeName: id, bytes, source, seed, actions, maxBytes: 24 << 20,
       ...(clock && { clock, recordedDemoClock: true,
