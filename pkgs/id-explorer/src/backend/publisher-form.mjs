@@ -86,7 +86,8 @@ export function mountBackendSubmission(root, { host, project, signal }) {
   return run(async () => {
     const disclosure = await call("describe", scope);
     content.append(line("Backend", backend), line("Server ABI", scope.abi), line("Artifact", artifact),
-      line("Idle behavior", idle === "pure" ? "Bounded catch-up" : "Freeze while empty"));
+      line("Idle behavior", idle === "pure" ? "Bounded catch-up" : "Freeze while empty"),
+      line("Maximum steps", maxSteps), line("Step duration", stepMs + " ms"));
     for (const client of clients) content.append(line("Client", client));
     privileges(content, disclosure);
     let justification, confirm;
