@@ -10,7 +10,7 @@ use id_caps::query_cap::{
     AttenuateError, PathAttenuateError, PathIssueError, QueryCap, QueryPathCap, ServeError, serve,
     serve_path,
 };
-use id_caps::quota_cap::token::{QuotaCapToken, is_valid_subscope, verify_chain};
+use id_caps::quota_cap::{QuotaCapToken, is_valid_subscope, verify_chain};
 use id_caps::quota_cap::{QuotaCapError, ResourceVector};
 use id_caps::role_config::{QuotaClass, RoleRegistry};
 use id_caps::task_delegation::{

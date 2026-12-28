@@ -12,7 +12,7 @@ use ed25519_dalek::SigningKey;
 use id_caps::account_quota::AccountQuotas;
 use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc, OptionalClause};
 use id_caps::cap_profile::{CapName, CapProfileError, TypedCapProfile};
-use id_caps::quota_cap::token::{
+use id_caps::quota_cap::{
     MAX_QUOTA_CHAIN_DEPTH, QUOTA_CAP_VERSION, QuotaCapToken, is_valid_subscope, verify_chain,
 };
 use id_caps::quota_cap::{QuotaCapError, ResourceVector};
@@ -276,7 +276,7 @@ proptest! {
         let profile_res = TypedCapProfile::from_doc(&doc);
         prop_assert!(profile_res.is_ok());
         let Ok(profile) = profile_res else { return Ok(()); };
-        prop_assert_eq!(profile.to_doc(), doc);
+        prop_assert_eq!(profile.to_doc(), doc.clone());
         prop_assert_eq!(profile.has_optional(), !profile.optional.is_empty());
 
         let union: BTreeSet<CapName> = profile
