@@ -127,8 +127,8 @@ goal_line = |m| if m.game_status == 1 {
 }
 
 panel_actions : Model -> List({ id : Str, action : Str, label : Str })
-panel_actions = |m| if m.game_status == 1 and m.has_prev {
-    [
+panel_actions = |m| if m.game_status == 1 {
+    dial = [
         { id: "plus", action: "+", label: "+" },
         { id: "plus10", action: "+10", label: "+10" },
         { id: "plus100", action: "+100", label: "+100" },
@@ -137,23 +137,12 @@ panel_actions = |m| if m.game_status == 1 and m.has_prev {
         { id: "minus100", action: "-100", label: "-100" },
         { id: "answer", action: "answer", label: "Answer" },
         { id: "hint", action: "hint", label: "Hint" },
-        { id: "undo", action: "undo", label: "Undo pick" },
+    ]
+    ready = if m.has_prev { List.append(dial, { id: "undo", action: "undo", label: "Undo pick" }) } else { dial }
+    List.concat(ready, [
         { id: "score", action: "score", label: "Score" },
         { id: "quit", action: "quit", label: "Quit" },
-    ]
-} else if m.game_status == 1 {
-    [
-        { id: "plus", action: "+", label: "+" },
-        { id: "plus10", action: "+10", label: "+10" },
-        { id: "plus100", action: "+100", label: "+100" },
-        { id: "minus", action: "-", label: "-" },
-        { id: "minus10", action: "-10", label: "-10" },
-        { id: "minus100", action: "-100", label: "-100" },
-        { id: "answer", action: "answer", label: "Answer" },
-        { id: "hint", action: "hint", label: "Hint" },
-        { id: "score", action: "score", label: "Score" },
-        { id: "quit", action: "quit", label: "Quit" },
-    ]
+    ])
 } else if m.game_status == 2 or m.game_status == 3 {
     [
         { id: "next", action: "next", label: "Next" },
@@ -1073,8 +1062,6 @@ game_valid = |words, numbers| {
     set_fields = if List.len(words) >= 20 { List.concat(base_fields, [18, 19]) } else { base_fields }
     canonical_fields = if List.len(words) == 21 { List.append(set_fields, 20) } else { set_fields }
     canonical = List.all(canonical_fields, |idx| word_is(words, idx, game_number(numbers, idx)))
-    prev_caps = [(9, 8), (10, 9999999), (11, 3), (12, 3), (13, 99999), (14, 3), (15, 8), (16, 3), (17, 1)]
-    prev_ok = List.all(prev_caps, |(index, maximum)| game_number(numbers, index) <= maximum)
     status_ok = (status == 1 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level)
         or (status == 2 and level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak >= 1 and streak <= 8)
         or (status == 3 and lives == 0 and tries == 0 and streak == 0)
@@ -1088,8 +1075,16 @@ game_valid = |words, numbers| {
         and banked <= set_no * 1980
         and score >= banked
         and score <= banked + max_earned(level, status)
-        and prev_ok
+        and game_number(numbers, 9) <= 8
+        and game_number(numbers, 10) <= 9999999
+        and game_number(numbers, 11) <= 3
+        and game_number(numbers, 12) <= 3
         and game_number(numbers, 13) >= 1
+        and game_number(numbers, 13) <= 99999
+        and game_number(numbers, 14) <= 3
+        and game_number(numbers, 15) <= 8
+        and game_number(numbers, 16) <= 3
+        and game_number(numbers, 17) <= 1
 }
 
 with_game : Model, List(Str), List(U64) -> Model
@@ -1560,4 +1555,13 @@ expect {
     m = update(init(0), 1, "challenge")
     score_text(m) == "Score: 0  Job: 1/8  Lives: 3  Tries: 3  Streak: 0"
     and Commands.arg(game_lines(m), 0) == "Job 1/8  Score: 0  Lives: 3  Tries: 3  Streak: 0  Hints: 0/3"
+}
+
+
+expect {
+    challenge = update(init(0), 1, "challenge")
+    before = List.map(panel_actions(challenge), |button| button.id)
+    after = List.map(panel_actions(update(challenge, 1, "+10")), |button| button.id)
+    before == ["plus", "plus10", "plus100", "minus", "minus10", "minus100", "answer", "hint", "score", "quit"]
+        and after == ["plus", "plus10", "plus100", "minus", "minus10", "minus100", "answer", "hint", "undo", "score", "quit"]
 }
