@@ -28,7 +28,7 @@ restored.restore(calculated.snapshot);
 assert.equal(restored.snapshot(), calculated.snapshot);
 assert.equal(restored.recordsRaw(), calculated.records);
 app.update(1, "size 150 21");
-verifyStage(lab, /3150\.0 litres/);
+verifyStage(lab, /Storage needed: 3150 litres/);
 app.update(1, "challenge");
 verifyStage(["+", "answer", "hint", "quit", "help"], /Goal: clear all 8 jobs/);
 for (const amount of [900, 1400, 25, 2700, 9, 400, 7500, 5700]) app.update(1, "answer " + amount);
