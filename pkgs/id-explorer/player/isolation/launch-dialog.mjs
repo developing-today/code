@@ -89,8 +89,20 @@ export function launchDialog(surface) {
       add(retained, "summary", "Previously allowed (" + model.retained.length + ")");
       toggles(retained, model.retained, true);
     }
-    add(dialog, "p", model.noAdditional ? "This app cannot ask for additional access." :
+    const changes = model.laterChanges;
+    if (changes && (changes.added.length || changes.removed.length || changes.restrictionChanged)) {
+      add(dialog, "h3", "Changes to requests during use");
+      add(dialog, "p", "These changes do not grant access.");
+      if (changes.restrictionChanged) add(dialog, "strong", model.noAdditional ?
+        "The app can no longer ask for additional access." : "The app can now ask for additional access.");
+      for (const key of changes.removed)
+        add(dialog, "p", "No longer declared for later · " + details(key, model.previousLimits));
+      for (const key of changes.added)
+        add(dialog, "p", "Newly declared for later · " + details(key, model.limits));
+    }
+    if (!model.noAdditional) add(dialog, "p",
       "Additional requests follow your permission rules. Declared for later requests " + model.laterCount + ".");
+    else if (!changes?.restrictionChanged) add(dialog, "p", "This app cannot ask for additional access.");
     const label = add(dialog, "label", "Allow access for ");
     const period = add(label, "select");
     const days = model.windowMs / day;
