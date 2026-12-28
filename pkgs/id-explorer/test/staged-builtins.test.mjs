@@ -138,7 +138,8 @@ if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its v
   const row = catalog.find(x => x.id === "checklist");
   const bytes = new Uint8Array(await readFile(join(directory, "apps/checklist-web.wasm")));
   const source = new Uint8Array(await readFile("../id/apps/checklist/web/main.roc"));
-  const f = await builtIn(t, { bytes, source, checklist: true, actions: [
+  const f = await builtIn(t, { bytes, source, checklist: true,
+    maxBytes: process.env.ID_BUILTIN_SOURCES === "1" ? 2 << 20 : 1 << 20, actions: [
     { op: "input", participant: 1, text: "add sample" },
     { op: "touch", participant: 1, text: "check sample" },
   ] });
