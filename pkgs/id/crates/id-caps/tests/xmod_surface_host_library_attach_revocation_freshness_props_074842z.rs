@@ -579,7 +579,7 @@ proptest! {
         let d_age = decide("ns", &age_only, &conf, now);
         if confirmed_at > now {
             prop_assert_eq!(
-                d_age,
+                d_age.clone(),
                 FreshnessDecision::Refuse(FreshnessRefusal::ConfirmedInFuture { confirmed_at, now })
             );
             if let Some(r) = d_age.refusal() {
@@ -608,7 +608,7 @@ proptest! {
         let d_comb = decide("ns", &combined, &unconf, now);
         if have_cp < req_cp {
             prop_assert_eq!(
-                d_comb,
+                d_comb.clone(),
                 FreshnessDecision::Refuse(FreshnessRefusal::Behind {
                     missing: Vec::new(),
                     lagging: vec![InputId::new("revocations")],

@@ -191,7 +191,7 @@ proptest! {
         let rt = round_trip(&manifest);
         prop_assert!(rt.is_ok());
         if let Ok(decoded) = rt {
-            prop_assert_eq!(decoded, manifest);
+            prop_assert_eq!(decoded, manifest.clone());
         }
 
         let mut state = WorldState::default();
