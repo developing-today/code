@@ -334,3 +334,14 @@ In Fleet, build the listed games from the same trusted checkout. Run
 the variable to a comma-separated subset. The private exercise checks
 actual visible changes and Midway outcomes, promotes a signed test release
 and reopens the retained demo without its source. No score is submitted.
+
+Portable previews can use the authored clock plan for up to sixteen
+ticks. Each step records the exact subscription interval and cumulative
+elapsed milliseconds. The isolated host checks every timer request
+against the running guest and the signed grant. An altered subscription
+therefore invalidates that preview. The complete gameplay routes stay
+in the cross-host test suite.
+
+Territory, Glass Orchard, Loomdeep, Sonar Hunt and Tide Lines start in
+their local preset. Territory seats its first participant on the first
+claim. None of these examples needs a live roster or a clock grant.
