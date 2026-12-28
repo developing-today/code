@@ -1926,7 +1926,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
       browser,
       server,
     );
-    await page2.route("**/try/store/api", async (route) => {
+    await page2.route(/\/try\/store\/api(?:\?.*)?$/, async (route) => {
       if (route.request().method() === "GET") {
         await route.fulfill({
           status: 200,
@@ -2016,7 +2016,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
         return null;
       };
     });
-    await page.route("**/try/store/api", async (route) => {
+    await page.route(/\/try\/store\/api(?:\?.*)?$/, async (route) => {
       if (route.request().method() === "GET") {
         apiGetCount += 1;
         const listings = realCatalog.listings.map((item) =>
@@ -2239,7 +2239,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
       browser,
       server,
     );
-    await page2.route("**/try/store/api", async (route) => {
+    await page2.route(/\/try\/store\/api(?:\?.*)?$/, async (route) => {
       if (route.request().method() === "GET") {
         await route.fulfill({
           status: 200,
@@ -2430,7 +2430,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
     page.on("response", (res) => {
       if (res.status() === 404) notFoundUrls.push(res.url());
     });
-    await page.route("**/try/store/api", async (route) => {
+    await page.route(/\/try\/store\/api(?:\?.*)?$/, async (route) => {
       if (route.request().method() === "GET") {
         await route.fulfill({
           status: 200,
@@ -2654,7 +2654,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
       const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server, {
         viewport,
       });
-      await page.route("**/try/store/api", async (route) => {
+      await page.route(/\/try\/store\/api(?:\?.*)?$/, async (route) => {
         if (route.request().method() === "GET") {
           const response = await route.fetch();
           const headers = { ...response.headers(), "x-launchpad-accounts": "passkeys" };
@@ -3155,7 +3155,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
 
     const { page: pubPage, assertNoExternalRequests: assertNoPubExt, assertNoPageErrors: assertNoPubErr } =
       await openPage(t, browser, server);
-    await pubPage.route("**/try/store/api", async (route) => {
+    await pubPage.route(/\/try\/store\/api(?:\?.*)?$/, async (route) => {
       if (route.request().method() === "GET") {
         await route.fulfill({
           status: 200,
@@ -3247,7 +3247,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
     };
 
     const { page, assertNoExternalRequests, assertNoPageErrors } = await openPage(t, browser, server);
-    await page.route("**/try/store/api", async (route) => {
+    await page.route(/\/try\/store\/api(?:\?.*)?$/, async (route) => {
       if (route.request().method() === "GET") {
         await route.fulfill({
           status: 200,

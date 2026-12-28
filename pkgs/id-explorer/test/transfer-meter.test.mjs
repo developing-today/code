@@ -24,6 +24,7 @@ async function fixture(t) {
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { transferMeter } from "./src/transfer-meter.mjs";
       import { durableTransferMeter, transferMeterAlarm } from "./src/durable-transfer-meter.mjs";
+      import { cacheMembership, createCacheSummary } from "./graph/cache-summary.mjs";
       import { deliverTransfer } from "./graph/transfer-delivery.mjs";
       import { resolveTransferPolicy } from "./graph/transfer-policy.mjs";
       import { descriptor, digest } from "./graph/pack.mjs";
@@ -57,6 +58,46 @@ async function fixture(t) {
             };
             const meter = durable ? await durableTransferMeter(this.ctx, options) : transferMeter(options);
             if (action === "prune") return Response.json(meter.prune());
+            if (action === "bloom") {
+              const policy = resolveTransferPolicy(), store = new Map();
+              const inventory = Array.from({ length: 512 }, (_, i) => {
+                const bytes = new TextEncoder().encode("private-inventory-" + i);
+                const hash = digest(bytes);
+                store.set(hash, bytes);
+                return hash;
+              });
+              const cache = { scope: { upstream: "fixture", tier: "public", session: "private-session" },
+                entitled: () => true, classify: () => "public" };
+              const summary = await createCacheSummary({ ...cache, held: inventory, measureBloom: true });
+              const has = await cacheMembership(summary, cache);
+              const payloads = new Map(), items = [];
+              function add(bytes, label) {
+                const file = { kind: "file", format: "text", label, sources: [], size: bytes.length, hash: digest(bytes) };
+                items.push({ object: descriptor(file), file, ratio: 1 });
+                payloads.set(file.hash, bytes);
+              }
+              const encode = text => new TextEncoder().encode(text);
+              for (let i = 0; i < 3; i++) add(store.get(inventory[i]), "private-item-" + i);
+              store.delete(inventory[1]);
+              store.set(inventory[2], encode("damaged"));
+              let positive, negative;
+              for (let i = 0; i < 10000 && (!positive || !negative); i++) {
+                const bytes = encode("absent-" + i);
+                if (has(digest(bytes))) positive = bytes;
+                else negative = bytes;
+              }
+              add(positive, "private-positive");
+              add(positive, "private-alias");
+              add(negative, "private-negative");
+              const result = await deliverTransfer({
+                policy, expectedVersion: policy.version, cache, summary, items, meter, store, authorize: () => "public",
+                inputs: { load: 0.3, parallel: 2, overheadMs: 0, latencyMs: 3,
+                  bandwidth: 100, assemblyMs: 2, bundleRatio: 0.9 },
+                source: ({ file }) => payloads.get(file.hash),
+              });
+              return Response.json({ observed: result.observed, verified: items.every(({ file }) =>
+                digest(store.get(file.hash)) === file.hash), actualBytes: result.decision.actualBytes });
+            }
             if (action === "deliver") {
               const policy = resolveTransferPolicy();
               const bytes = new TextEncoder().encode("private-note");
@@ -242,4 +283,25 @@ test("workerd deletes the last idle transfer decision without changing the batch
     if (after.n === 0) break;
   } while (Date.now() < end);
   assert.deepEqual(after, { n: 0, deadline: null });
+});
+
+test("workerd stores real Bloom trials with the transfer decision and no inventory or identifiers", async t => {
+  const call = await fixture(t);
+  const options = { durable: true, now: Date.now() + 60_000 };
+  const result = await call("bloom", {}, options);
+  assert.equal(result.observed, true);
+  assert.equal(result.verified, true);
+  const report = await call("read", { decisions: true }, options);
+  assert.equal(report.n, 1);
+  assert.equal(report.decisions[0].completed, true);
+  assert.equal(report.decisions[0].actualBytes, result.actualBytes);
+  assert.deepEqual(report.series.bloom, [[1, 2, 0.5]]);
+  assert.doesNotMatch(JSON.stringify(report), /raw-blake3|private-|absent-|fixture|damaged/);
+  const denied = await call("bloom", {}, { ...options, permissions: [] });
+  assert.equal(denied.observed, false);
+  assert.equal(denied.verified, true);
+  const after = await call("read", {}, { ...options, permissions: ["aggregate"] });
+  assert.equal(after.n, 1);
+  assert.equal(after.decisions, undefined);
+  assert.deepEqual(after.series.bloom, report.series.bloom);
 });

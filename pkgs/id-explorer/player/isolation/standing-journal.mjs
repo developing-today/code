@@ -1,5 +1,6 @@
 // Private host only. The authenticated account service owns the SQLite
 // handle and controls the current head. Local copies are never authority.
+import { narrower } from "./currency-scope.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
 
 const listeners = new WeakMap();
@@ -45,8 +46,8 @@ async function grantFrom(head, publicKey) {
   const narrowed = limited !== undefined;
   if (narrowed) requireValid(limited && Object.getPrototypeOf(limited) === Object.prototype &&
     Object.keys(limited).length > 0 && Object.entries(limited).every(([key, value]) =>
-      Array.isArray(selected) && selected.includes(key) && positive(value) &&
-      positive(declared?.bounds?.[key]?.maxUses) && value < declared.bounds[key].maxUses));
+      Array.isArray(selected) && selected.includes(key) && (narrower(declared?.bounds?.[key], value) ||
+        (positive(value) && positive(declared?.bounds?.[key]?.maxUses) && value < declared.bounds[key].maxUses))));
   requireValid(same(event, { schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256,
     admission, declared, selected, once, expires, ...(narrowed && { limited }), decision, at, previous }) &&
     hash(buildSha256) && hash(admission) && (previous === null || hash(previous)) &&

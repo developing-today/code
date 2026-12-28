@@ -17,6 +17,7 @@ import {
 } from "../store/publish.mjs";
 import { defaultRegistry } from "../platforms/system-registry.mjs";
 import { catalogDb } from "./catalog-db.mjs";
+import { fetchPublishedCartridges, mergeAndFilterCartridges } from "../system/system.mjs";
 
 const COMMIT_A = "a".repeat(40);
 const COMMIT_B = "b".repeat(40);
@@ -635,4 +636,18 @@ test("oracle: bindReleasePreview invokes optional onInspect callback with sha256
   input.files = [{ name: "demo.ch8", size: 4 }];
   await onChange();
   assert.equal(inspected?.sha256, SHA256_A);
+});
+
+test("an off-page cartridge link resolves by ID even when the first window has the same slug", async () => {
+  const requests = [];
+  const listing = id => ({ kind:"cartridge", systemId:"chip8", id, cartridgeSlug:"same" });
+  const fetchImpl = async path => {
+    requests.push(path);
+    return Response.json({ listings: path.endsWith("?id=last") ? [listing("last")] : [listing("first")] });
+  };
+  const published = await fetchPublishedCartridges("chip8", "last", fetchImpl);
+  assert.deepEqual(requests, ["/try/store/api?kind=cartridge&systemId=chip8", "/try/store/api?id=last"]);
+  assert.equal(mergeAndFilterCartridges({ published })[0].appId, "last");
+  const refetched = await fetchPublishedCartridges("chip8", "last", async () => Response.json({listings:[]}));
+  assert.ok(!refetched.some(row => row.appId === "last"));
 });

@@ -1528,6 +1528,19 @@
       "related_issues": [6370]
     },
     {
+      "id": "id.hosted-worker.graph-binding",
+      "paths": ["pkgs/id/hosted-worker/smoke/graph-binding.test.mjs"],
+      "invocation": "cd pkgs/id/hosted-worker && npm install && node --test smoke/graph-binding.test.mjs",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Test hosted graph service bindings in workerd",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [34609, 34301, 6188]
+    },
+    {
       "id": "id.native-shell.transcript",
       "paths": ["pkgs/id/crates/id-native-shell/tests/*.rs", "pkgs/id/crates/id-native-shell/src/tag_suggestions.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-native-shell runs cargo nextest -p id-native-shell)",

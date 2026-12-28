@@ -1120,19 +1120,37 @@ async function fetchCoreBytes(systemId) {
   return { ...(spec.extra || {}), [spec.optionKey]: bytes };
 }
 
-async function fetchPublishedCartridges(systemId) {
+export async function fetchPublishedCartridges(systemId, requestedAppId, fetchImpl = fetch) {
+  const first = await firstPublishedCartridges(systemId, fetchImpl);
+  if (!requestedAppId) return first;
+  const selected = first.find(item => item.appId === requestedAppId);
+  if (selected) return [...first.filter(item => item !== selected), selected];
+  // A typed window can stop before this exact published cartridge. Resolve
+  // just its visible ID and never accumulate traversed pages or link targets.
+  try {
+    const res = await fetchImpl("/try/store/api?id=" + encodeURIComponent(requestedAppId));
+    if (res.ok) {
+      const entry = extractPublishedCartridgesFromStore(await res.json(), systemId)
+        .find(item => item.appId === requestedAppId);
+      if (entry) return [...first, entry];
+    }
+  } catch { /* An unavailable listing grants no fallback access. */ }
+  return first;
+}
+
+async function firstPublishedCartridges(systemId, fetchImpl) {
   if (!systemId) return [];
   if (publishedCartsCache.has(systemId)) {
     return publishedCartsCache.get(systemId);
   }
   let entries = [];
   try {
-    const resp = await fetch(`/try/store/api?kind=cartridge&systemId=${encodeURIComponent(systemId)}`);
+    const resp = await fetchImpl(`/try/store/api?kind=cartridge&systemId=${encodeURIComponent(systemId)}`);
     if (resp.ok) {
       const json = await resp.json();
       entries = extractPublishedCartridgesFromStore(json, systemId);
     } else {
-      const fallback = await fetch("/try/store/api");
+      const fallback = await fetchImpl("/try/store/api");
       if (fallback.ok) {
         const json = await fallback.json();
         entries = extractPublishedCartridgesFromStore(json, systemId);
@@ -1501,7 +1519,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   });
   activeAdapter = adapter;
 
-  const publishedCarts = await fetchPublishedCartridges(sys.systemId);
+  const publishedCarts = await fetchPublishedCartridges(sys.systemId, requestedAppId);
   if (seq !== switchSeq) return;
 
   const builtInCatalogCarts = smokeEntry ? [smokeEntry, ...allArchiveCarts] : allArchiveCarts;
@@ -1519,8 +1537,8 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     matchedByAppId ? null : requestedSlug,
     allCatalogCarts.length || 12,
   );
-  const matched = matchedByAppId || slugMatched;
-  const notFound = matchedByAppId ? false : slugNotFound;
+  const matched = requestedAppId ? matchedByAppId : slugMatched;
+  const notFound = requestedAppId ? !matchedByAppId : slugNotFound;
 
   const loadChip8Cart = async (entry, expectedShaPrefix = null) => {
     stopRunLoop();
@@ -1762,7 +1780,7 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     };
   });
 
-  const publishedCarts = await fetchPublishedCartridges(sys.systemId);
+  const publishedCarts = await fetchPublishedCartridges(sys.systemId, requestedAppId);
   const cartEntries = mergeAndFilterCartridges({
     builtIn: builtInEntries,
     published: publishedCarts,
@@ -1890,8 +1908,8 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     cartEntries,
     matchedByAppId ? null : requestedSlug,
   );
-  const initialCart = matchedByAppId || slugCart;
-  const notFound = matchedByAppId ? false : slugNotFound;
+  const initialCart = requestedAppId ? matchedByAppId : slugCart;
+  const notFound = requestedAppId ? !matchedByAppId : slugNotFound;
   if (notFound) {
     activeCartEntry = null;
     activeCartDigest = null;

@@ -6,6 +6,7 @@ import { MAX_ANSWER, createGraphReader, validGraphRequest } from "../graph-read.
 import { check, instrument, Refusal } from "./instrument.mjs";
 import { pageArgs } from "../graph-pages.mjs";
 import { journalRef, rangeArgs, sameRequest, workerPolicy, workerReads } from "./reads.mjs";
+import { paymentOp } from "./currency-scope.mjs";
 
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
@@ -144,7 +145,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     for (const request of requests) {
       check(token(request?.id) && !ids.has(request.id) &&
         Object.keys(request).every(k => ["cap", "id", "args"].includes(k)), "capability");
-      if (permission(request)) {
+      if (permission(request) || paymentOp(request.cap)) {
         check(!replay, "replay");
         check(permissionPort && request.args && JSON.stringify(request).length <= 4096, "capability");
       } else {
@@ -154,8 +155,8 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       }
       ids.add(request.id);
     }
-    reads?.reconcile(requests.filter(r => !permission(r)));
-    return requests.filter(r => !permission(r) || !answered.has(r.id));
+    reads?.reconcile(requests.filter(r => r.cap === "graph.get"));
+    return requests.filter(r => r.cap === "graph.get" || !answered.has(r.id));
   }
 
   function chargeEffects(count) {
@@ -174,7 +175,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     app.sendHostEvent({ cap: "result", id, ok: true, value });
   }
 
-  const outstanding = (current, request) => current.some(r => r.cap === request.cap && (permission(r) ?
+  const outstanding = (current, request) => current.some(r => r.cap === request.cap && (r.cap !== "graph.get" ?
     JSON.stringify(r) === JSON.stringify(request) : sameRequest(r, request)));
 
   async function permissions(app, pending, index, current) {
@@ -333,7 +334,26 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
             const current = wants(app), request = pending[i];
             if (!outstanding(current, request)) continue;
             if (permission(request)) i += await permissions(app, pending, i, current) - 1;
-            else await answer(app, request);
+            else if (paymentOp(request.cap)) {
+              // Settle once per effect id. Refuse replay before opening a
+              // channel, and debit the effect budget before any interaction.
+              chargeEffects(1);
+              // Refuse before a possible debit if even its bounded reply
+              // would not fit. A unit amount is at most 39 decimal digits.
+              const longest = request.cap === "currency.charge" ? "insufficient-funds" :
+                { unit: request.args.unit, available: "9".repeat(39), held: "9".repeat(39) };
+              const reserve = new TextEncoder().encode(JSON.stringify({
+                cap: "result", id: request.id, ok: true, value: longest,
+              })).length;
+              check(reserve <= budget.outputBytes - used.outputBytes, "outputBytes");
+              const { value } = await askHost({ op: "currency", effect: request });
+              const event = { cap: "result", id: request.id, ok: true, value };
+              const size = new TextEncoder().encode(JSON.stringify(event)).length;
+              spend("outputBytes", size);
+              debit(size);
+              answered.add(request.id);
+              app.sendHostEvent(event);
+            } else await answer(app, request);
           }
           break;
         }

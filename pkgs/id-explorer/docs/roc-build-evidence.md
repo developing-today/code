@@ -314,3 +314,105 @@ version. It compares the records and snapshot with the local run and
 withdraws the SQL publication while a new worker is running. Use the
 same disposable runner, verified toolchain and supervisor restrictions
 described above. Never supply a production credential.
+
+### Compare isolated Checklist jobs
+
+Use two fresh dedicated Fleet workers at the same tested revision. Prepare
+the exact platform host, supervisor and pinned static compiler independently
+on each worker. From `pkgs/id-explorer`, run the first command on the sender
+and the second on the receiver. Each job invokes the isolated compiler once.
+
+```sh
+node test/roc-supervisor-smoke.mjs "$ROC" --save-receipt /tmp/checklist.json
+node test/roc-supervisor-smoke.mjs "$ROC" --check-receipt /tmp/checklist.json "$EXPECTED_SHA256"
+```
+
+Transfer only this owned test receipt over the private test channel. Pin
+`EXPECTED_SHA256` on the receiver from the trusted sender log separately.
+Never derive it from the file under test. The receipt contains the
+disposable public identities, a builder signature, signed counters, digests
+and the authored public demo. Keep private graph packs, source, signing
+keys, credentials and catalog sessions on their original workers.
+
+The [comparison](../test/roc-supervisor-reproduction.mjs) distinguishes
+changed inputs from a changed result. The diagnostic input digest covers
+the complete ordered graph, including the exact host, authorization
+evidence for each file, compiler, ABI, supervisor, options and budgets.
+Only the fixture app, publisher, scope and builder identities vary between
+jobs. The compiler uses `--no-cache` and `--jobs=1` inside fresh isolation.
+The private service archive still uses the **full** authorized recipe key.
+Neither matching Wasm nor matching diagnostic digests permit a cache hit.
+
+The receiver uses freshly approved files and its own compiled Wasm to
+reconstruct the sender's signed statement and complete graph pack. It
+checks their exact SHA-256 values, verifies the original builder signature,
+reopens the archive read-only, and tests denial after lost authorization
+or revocation. Under a fresh local admission it reconstructs the original
+manifest and replays the pinned demo, including save and restore. This
+owned test grants no catalog lease or permission to republish a name.
+The service result is raw Wasm. Public release optimization and size
+checks remain separate.
+
+### Cache-first private builder
+
+The trusted Linux service calls
+[`buildOrReuseAuthorized(source, service, runner)`](../scripts/roc-builder.mjs)
+with a pinned compiler path and the builder's private signing key in
+`runner`. Use `packet` as the admitted result. The `cacheHit` flag describes
+the initial lookup. The optional `candidate` on a cold build is private
+diagnostic evidence. A competing first writer may already have signed the
+same result at a different time. Only the stored evidence ID in `packet`
+belongs to the published result.
+
+Every call walks the authorized graph before reading the private bucket.
+A hit verifies the pack and builder signature, checks current status and
+signs a fresh short-lived admission. No compiler is needed for a hit.
+The bucket must report a missing key with `null` or `undefined`. A thrown
+error, malformed object, denied dependency, invalid signature or inactive
+build ends the request without launching a replacement.
+
+For a miss the builder repeats authorization before touching the compiler.
+It checks the original recipe key and both deadlines, runs the isolated
+compiler, then repeats authorization before signing. Admission rechecks
+the proof against the live graph and the first stored result. The private
+archive reader and the connected player have no path to this launcher.
+Keep the single-build disposable runner rule for every cold job.
+
+### Signed-in publisher entry updates
+
+The private host can call
+[`submitRocEntry(request, host, runner)`](../scripts/roc-submission.mjs)
+to build a candidate for an existing personal or group listing. Supply
+the exact HTTPS origin, PublisherAccounts, catalog and its transactional
+storage in `host`. Enable the private catalog allowance policy first.
+The developer sends one same-origin POST with an exact Content-Length
+and the UTF-8 entry as `text/plain`. The 6 MiB input limit includes all
+dependencies. A switched peer session cannot submit on the owner's behalf.
+
+The trusted `host.profile` supplies the normal build service configuration,
+including the existing app ID, publisher, policy scope and source root.
+Its `authorizeEntry` callback checks the exact entry ID and descriptor and
+returns the normal authorization decision, evidence, expiry and approved
+edges with an explicit null library slot. The adapter supplies the bytes.
+All other files come from `authorizedFile`. Both callbacks and `status`
+receive the host's original scope, the authenticated actor ID and a
+`submission` digest binding the policy, app, publisher, actor and entry.
+That digest scopes the signed recipe and cache lookup. Keep the policy
+current for every callback, including read-only archive opens.
+
+Each authorized attempt consumes an upload before body processing, even
+on a cache hit. The source must fit the listing's replacement allowance.
+Private archive retention and its storage accounting belong to the
+trusted archive provider. The adapter never installs a candidate or
+writes the source into catalog history. Publishing the admitted Wasm
+still requires normal package quotas, a signed name and release checks.
+Keep the result on the trusted host. After publication, `openArchive`
+rechecks the exact published package, verifies the cached build and
+requires independent reader policy. The player receives no publisher
+session or compiler. A publication change invalidates the reader.
+
+On a fresh disposable worker with the verified prerequisites above, use
+`node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --submit`
+to exercise the owned Checklist entry from signed-in upload through cold
+compilation, warm reuse, SQL publication, connected replay and withdrawal.
+This integration adds no public endpoint or automatic release.

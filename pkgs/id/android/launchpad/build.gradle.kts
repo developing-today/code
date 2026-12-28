@@ -24,6 +24,20 @@ val seedCatalog by tasks.registering(Sync::class) {
         into("try/player")
         include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "touch/*.mjs")
     }
+    // Only add player dependencies for an actual shell. Keep catalog-only
+    // builds free of an incomplete player tree. The handoff contains just
+    // built/try/player, so take the support modules from this checkout.
+    if (rootProject.file("../../id-explorer/built/try/player/index.html").isFile) {
+        from(rootProject.file("../../id-explorer")) {
+            include("community/presence.mjs", "store/icon.svg",
+                "platforms/diagnostics-panel.mjs", "platforms/notices-panel.mjs",
+                "platforms/first-load-notice.mjs", "platforms/system-registry.mjs",
+                "player/graph-stream.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+                "graph/batch.mjs", "graph/bundle-manifest.mjs", "graph/chunks.mjs",
+                "graph/read-pull.mjs", "graph/pack.mjs", "graph/blake3.mjs")
+            into("try")
+        }
+    }
     // Bundle compact SVG cabinet icons and genre fallbacks for native Launchpad rows.
     // PRIVATE_MODULES remains true; no *-web.wasm files are ever copied here.
     from(rootProject.file("../../id-explorer/store/cabinet-icons")) {

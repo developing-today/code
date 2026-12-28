@@ -1,0 +1,144 @@
+// Trusted private Linux host only. The sole request payload is a Roc
+// entry file for an existing listing. The host chooses every service pin,
+// dependency edge and privilege. Neither an HTTP route nor a deploy hook.
+import { descriptor, digest } from "../graph/pack.mjs";
+import { readBoundedText } from "../src/bounded-body.mjs";
+import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
+import { buildOrReuseAuthorized } from "./roc-builder.mjs";
+
+const utf8 = new TextEncoder();
+const graphId = id => typeof id === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(id);
+
+function requireUpload(ok, reason = "submission-denied") {
+  if (!ok) throw Error(reason);
+}
+
+function eligible(ctx, sha, revision) {
+  const { catalog, listing, actor, profile: { app, publisher } } = ctx;
+  if (!catalog.published(app, publisher, sha, revision)) return false;
+  try {
+    catalog.checkPublisher(actor, listing);
+    return true;
+  } catch { return false; }
+}
+
+function scopedService(ctx, check, { published, deadline } = {}) {
+  const { profile, actor, file, source, bytes, scope } = ctx;
+  const { app, publisher, archive } = profile;
+  const authorized = async request => {
+    requireUpload(request.scope === scope && request.app === app && request.publisher === publisher);
+    await check();
+    return { ...request, scope: profile.scope, submission: scope, actor: actor.id };
+  };
+  return {
+    ...profile, scope,
+    async authorizedFile(request) {
+      const grant = await authorized(request);
+      if (request.id !== source) {
+        const approved = await profile.authorizedFile(grant);
+        await check();
+        return approved;
+      }
+      // Uploaded text cannot declare its own visibility, dependencies,
+      // library slot or authority. Preserve the exact verified bytes.
+      const decision = await profile.authorizeEntry({ ...grant, file: structuredClone(file) });
+      await check();
+      requireUpload(decision?.allowed === true && decision.library === null, "entry-denied");
+      const expires = Number.isSafeInteger(decision.expires) && deadline !== undefined ?
+        Math.min(decision.expires, deadline) : decision.expires;
+      return { ...decision, expires, file, bytes };
+    },
+    async status(request) {
+      const grant = await authorized(request);
+      if (published && (request.build !== published.build || request.result !== published.artifact))
+        return "revoked";
+      const status = await profile.status(grant);
+      await check();
+      return status;
+    },
+    archive: {
+      async get(key) {
+        await check();
+        const value = await archive.get(key);
+        await check();
+        return value;
+      },
+      async put(key, value, options) {
+        requireUpload(!published);
+        await check();
+        return archive.put(key, value, options);
+      },
+    },
+  };
+}
+
+// Once the ordinary publication gates accept the compiled package, the
+// reader needs an independent grant. Never retain the submitter's cookie
+// or lend its session to the player. Reopen the signed cache read-only.
+function publishedArchive(ctx, { record, build, artifact }) {
+  const { buildSha256 } = JSON.parse(record);
+  return async access => {
+    const revision = ctx.catalog.publicationRevision(ctx.profile.app);
+    const { app, publisher } = ctx.profile;
+    const current = () => ctx.catalog.published(app, publisher, buildSha256, revision);
+    const check = () => requireUpload(current(), "publication-unavailable");
+    check();
+    const service = scopedService(ctx, check, { published: { build, artifact } });
+    const archive = await rocReleaseArchive(ctx.source, service, {
+      ...access, allowed: (...args) => current() && access.allowed(...args) === true,
+    });
+    check();
+    return archive;
+  };
+}
+
+// Return to the trusted publisher host only. A candidate is not an
+// executable listing. No request field can name a publisher, app, source
+// path, compiler, cache, signing key, capability or publication policy.
+export async function submitRocEntry(request, { origin, accounts, catalog, storage, profile }, runner) {
+  const url = new URL(request.url);
+  const size = request.headers.get("content-length");
+  requireUpload(url.protocol === "https:" && url.origin === origin &&
+    request.headers.get("origin") === origin && request.method === "POST" &&
+    /^text\/plain(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("content-type")) &&
+    !request.headers.has("content-encoding") && request.body, "submission-request");
+  requireUpload(/^[1-9][0-9]{0,6}$/.test(size) && Number(size) <= (6 << 20), "submission-size");
+  profile = { ...profile };
+  const { app, publisher, sourceRoot } = profile;
+  requireUpload(graphId(profile.scope) && typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot) &&
+    typeof profile.authorizeEntry === "function", "submission-profile");
+  const session = await accounts.sessionInfo(request);
+  requireUpload(session && session.id === session.root && /^[a-f0-9]{64}$/.test(session.sessionHash) &&
+    session.expires > Date.now() && !request.signal.aborted);
+  const actor = { id: session.id };
+  const release = catalog.one("SELECT name,sha256 FROM releases WHERE id=? AND namespace=?", app, publisher);
+  requireUpload(release);
+  const listing = { namespace: publisher, name: release.name, shards: 1 };
+  const revision = catalog.publicationRevision(app);
+  const identity = { catalog, listing, profile, actor };
+  const current = () => !request.signal.aborted && eligible(identity, release.sha256, revision);
+  async function check() {
+    const live = await accounts.sessionInfo(request);
+    requireUpload(live && live.sessionHash === session.sessionHash && live.id === actor.id &&
+      live.root === actor.id && live.expires > Date.now() && current());
+  }
+  storage.transactionSync(() => {
+    requireUpload(current());
+    // Require the private allowance policy and charge one attempt before
+    // reading the body. Retries, including cache hits, consume their own
+    // allowance. Final publication retains the standard package checks.
+    catalog.publicationAllowance(actor, { op: "allowance", namespace: publisher });
+    catalog.reservePublication(publisher, release.name, Number(size), Date.now());
+  });
+  const bytes = utf8.encode(await readBoundedText(request, Number(size)));
+  requireUpload(bytes.length === Number(size), "submission-size");
+  await check();
+  const file = { kind: "file", label: "apps/" + sourceRoot + "/web/main.roc",
+    format: "text", hash: digest(bytes), size: bytes.length, sources: [] };
+  const source = descriptor(file);
+  const scope = digest(utf8.encode(JSON.stringify(["id.roc.upload/v1", profile.scope, app, publisher, actor.id, source])));
+  const ctx = { ...identity, bytes, file, source, scope };
+  const result = await buildOrReuseAuthorized(source, scopedService(ctx, check, { deadline: session.expires }), runner);
+  await check();
+  return { ...result, source, openArchive: publishedArchive(ctx, result.packet) };
+}
