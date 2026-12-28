@@ -403,7 +403,7 @@ proptest! {
         let replay_res = reopened
             .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
             .map_err(|err| TestCaseError::fail(format!("open_journal after reopen failed: {err}")))?;
-        prop_assert!(matches!(replay_res.status, JournalStatus::Clean { head_seq, .. } if head_seq == expected_head_seq));
+        prop_assert!(matches!(replay_res.status, JournalStatus::Clean { head_seq, .. } if head_seq == expected_head_seq), "replay status is Clean at the expected head_seq");
     }
 
     /// After reconciliation with a replacement writer set, the successor writer
@@ -496,7 +496,7 @@ proptest! {
         let opened = store
             .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
             .map_err(|err| TestCaseError::fail(format!("open_journal failed: {err}")))?;
-        prop_assert!(matches!(opened.status, JournalStatus::Clean { head_seq: hs, .. } if hs == head_seq));
+        prop_assert!(matches!(opened.status, JournalStatus::Clean { head_seq: hs, .. } if hs == head_seq), "opened status is Clean at the expected head_seq");
     }
 
     /// An unforked linear `StrictChain` journal rejects `inspect_fork` with a
@@ -523,9 +523,9 @@ proptest! {
         let opened = store
             .open_journal(&genesis.id, None, CheckpointTrustPolicy::FullChainOnly)
             .map_err(|err| TestCaseError::fail(format!("open_journal failed: {err}")))?;
-        prop_assert!(matches!(opened.status, JournalStatus::Clean { .. }));
+        prop_assert!(matches!(opened.status, JournalStatus::Clean { .. }), "opened status is Clean");
         let expected_head = u64::try_from(prefix_len)
             .map_err(|err| TestCaseError::fail(format!("prefix_len overflow: {err}")))?;
-        prop_assert!(matches!(opened.status, JournalStatus::Clean { head_seq, .. } if head_seq == expected_head));
+        prop_assert!(matches!(opened.status, JournalStatus::Clean { head_seq, .. } if head_seq == expected_head), "opened status is Clean at the expected head");
     }
 }
