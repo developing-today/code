@@ -1,6 +1,6 @@
 // Explicit Fleet integration target. Requires the pinned static Linux compiler
 // and the trusted, prebuilt wasm32 platform host. Owned fixtures only.
-// ROC [--submit | --first | --save-receipt FILE | --check-receipt FILE SHA256], absolute paths only.
+// ROC [--submit | --first | --preview | --group-preview | --save-receipt FILE | --check-receipt FILE SHA256], absolute paths only.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
@@ -10,17 +10,18 @@ import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { fixtureArchive, installRebuild, loadReceipt, receipt, saveReceipt } from "./roc-supervisor-reproduction.mjs";
 import { checklistPublication, replayRebuild } from "./roc-supervisor-release.mjs";
 import { archiveFixture } from "./roc-archive-fixture.mjs";
-import { submitRocEntry, reopenSubmittedRoc } from "../scripts/roc-submission.mjs";
+import { previewRocEntry, submitRocEntry, reopenSubmittedRoc } from "../scripts/roc-submission.mjs";
 import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
 
 const [compiler, mode, file, pin] = process.argv.slice(2);
-const submitted = mode === "--submit" || mode === "--first";
+const previewing = mode === "--preview";
+const submitted = mode === "--submit" || mode === "--first" || previewing;
 const absolute = path => typeof path === "string" && isAbsolute(path);
 if (!absolute(compiler) || !(process.argv.length === 3 ||
-    (submitted && process.argv.length === 4) ||
+    ((submitted || mode === "--group-preview") && process.argv.length === 4) ||
     (mode === "--save-receipt" && absolute(file) && process.argv.length === 5) ||
     (mode === "--check-receipt" && absolute(file) && /^[a-f0-9]{64}$/.test(pin) && process.argv.length === 6))) {
-  console.error("Usage: node test/roc-supervisor-smoke.mjs ROC [--submit | --first | --save-receipt FILE | --check-receipt FILE SHA256]");
+  console.error("Usage: node test/roc-supervisor-smoke.mjs ROC [--submit | --first | --preview | --group-preview | --save-receipt FILE | --check-receipt FILE SHA256]");
   process.exit(2);
 }
 const previous = mode === "--check-receipt" ? await loadReceipt(file, pin) : null;
@@ -60,9 +61,20 @@ const pins = {
 const dir = submitted ? await mkdtemp("/tmp/roc-archive-") : null;
 let publication;
 try {
-  publication = await checklistPublication(inputs.get(source).bytes, submitted, mode === "--first",
-    dir ? dir + "/owned.sqlite" : undefined);
-  await compileAndReplay();
+  if (mode === "--group-preview") {
+    const { verifyGroupPreview } = await import("./roc-group-browser.mjs");
+    const { bytes, file, ...decision } = inputs.get(source);
+    inputs.delete(source);
+    const pin = Buffer.from(await crypto.subtle.exportKey("raw", builder.publicKey)).toString("hex");
+    await verifyGroupPreview({
+      entry: { source, file, bytes, decision }, key: admission.publicKey, runner: { compiler, signingKey: builder.privateKey },
+      service: (app, publisher) => makeService({ app, publisher, builder: pin }, new Map()),
+    });
+  } else {
+    publication = await checklistPublication(inputs.get(source).bytes, submitted, mode === "--first" || previewing,
+      dir ? dir + "/owned.sqlite" : undefined);
+    await compileAndReplay();
+  }
 } finally {
   publication?.close();
   if (dir) await rm(dir, { recursive: true, force: true });
@@ -108,10 +120,22 @@ async function compileAndReplay() {
       return decision;
     } };
     publisherHost = { profile, storage: host.storage, catalog: host.catalog };
-    build = runner => submitRocEntry(new Request(origin + "/owned", {
+    const submit = previewing ? previewRocEntry : submitRocEntry;
+    build = runner => submit(new Request(origin + "/owned", {
       method: "POST", headers: { origin, cookie, "content-type": "text/plain",
         "content-length": String(bytes.length) }, body: bytes,
     }), { origin, ...host, profile, archives: ledger.open() }, runner);
+  }
+  if (previewing) {
+    const { verifyAuthorPreview } = await import("./roc-author-browser.mjs");
+    const preview = await build(runner);
+    assert.equal(cache.size, 0);
+    await verifyAuthorPreview(preview, admission.publicKey, publication.upload);
+    const { usage, accountUsage, rate } = ledger.report();
+    assert.ok(usage.storedBytes > 0);
+    assert.equal(usage.storedBytes, accountUsage.storedBytes);
+    assert.equal(rate.uploads, 1);
+    return;
   }
   const { packet: built, candidate: proof, cacheHit } = await build(runner);
   assert.equal(cacheHit, false);

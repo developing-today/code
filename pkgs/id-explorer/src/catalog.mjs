@@ -630,7 +630,7 @@ export class Catalog {
 
   // The optional third argument comes only from the completed R2 transfer,
   // and a draft only from the private host. Neither comes from a command.
-  publish(actor, { listing, bytes, sha256, filename }, token, now = Date.now(), draft) {
+  publish(actor, { listing, bytes, sha256, filename }, token, now = Date.now(), draft, beforeCommit) {
     const { name, namespace } = this.checkPublisher(actor, listing, token);
     if (draft !== undefined) {
       this.checkDraft(actor, draft, token);
@@ -664,6 +664,11 @@ export class Catalog {
     const id = existing?.id ?? draft?.id ?? crypto.randomUUID();
     this.#checkManifestBudget(namespace, id, size);
     this.#allowances?.admit(namespace, name, totalSize, now, !token);
+    // Both private first-release paths must bind the current actor's
+    // group grant to this exact package in the same write transaction.
+    // The host supplies this guard, never the serialized upload.
+    if (draft && namespace !== actor.id)
+      requireValue(beforeCommit?.(draft, listing, sha256) === true, "Missing group promotion grant.", 403);
     // Invalidate before writing. A rollback costs one cold read, never an
     // uncommitted view. Both inline publication and finalized R2 uploads pass here.
     shared.delete(this.#sql);

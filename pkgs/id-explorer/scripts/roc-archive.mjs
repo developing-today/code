@@ -108,6 +108,7 @@ export function privateRocArchives(storage, { locate, authorize, ceiling, operat
     }
     let last;
     return Object.freeze({
+      owner: Object.freeze({ namespace, account, era }),
       key() { check(keyOf(last)); return last; },
       live(key) {
         try { permit("access", key); return !!lookup(key); } catch { return false; }

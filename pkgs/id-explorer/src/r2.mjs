@@ -111,7 +111,8 @@ export async function putPackage(request, catalog, storage, actor, bucket, initi
     // A private first release also reopens its exact admitted build
     // and verifies the uploader session after R2 has consumed the body.
     if (initial) await initial.recheck(token);
-    return storage.transactionSync(() => catalog.publish(actor, command, token, Date.now(), initial?.draft));
+    return storage.transactionSync(() => catalog.publish(actor, command, token, Date.now(),
+      initial?.draft, initial?.beforeCommit));
   } catch (error) {
     catalog.rows("UPDATE package_objects SET phase = 'trash' WHERE token = ? AND phase = 'writing'", token);
     throw error;

@@ -4,6 +4,9 @@ import { archiveFixture } from "./roc-archive-fixture.mjs";
 import { digest } from "../graph/pack.mjs";
 import { submitRocEntry } from "../scripts/roc-submission.mjs";
 import { Catalog } from "../src/catalog.mjs";
+import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
+import { signNamespaceAction } from "../src/namespace-signatures.mjs";
+import { catalogRoot } from "../src/namespace-state.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { admitRocBuild } from "../src/roc-build.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -13,13 +16,13 @@ import { signIn } from "./roc-supervisor-connected.mjs";
 const encode = text => new TextEncoder().encode(text);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 
-export async function setup(t, { group = false, allowances = true, first = false, extra = {}, filename } = {}) {
+export async function setup(t, { group = false, allowances = true, first = false, extra = {}, filename, keys } = {}) {
   const f = await fixture();
   const { source, service, files, attest, visits, lookups } = f;
   const storage = catalogDb(filename);
   t.after(storage.close);
   const accounts = new PublisherAccounts(storage);
-  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  keys ??= await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
   const { reader, request } = await signIn(accounts, keys);
   const origin = new URL(request.url).origin;
   const cookie = request.headers.get("cookie");
@@ -77,6 +80,28 @@ export async function setup(t, { group = false, allowances = true, first = false
     return packet;
   }
   const host = { origin, storage, catalog, accounts, profile, draft, archives };
+  let authority;
+  if (group && first) {
+    const { account: owner, namespace } = ledger;
+    const { era } = catalogRoot(accounts.namespaces.sql, namespace);
+    const state = { member: digest(encode("publisher membership")) };
+    const delegates = new NamespaceDelegates(accounts.namespaces, {
+      key: who => who.slice(2), ceiling: () => "private", exists: () => false,
+      membership: (id, who, action, ns, at) =>
+        id === owner && who === reader && ns === namespace && at === era ? state.member : null,
+    });
+    const commit = async fields => delegates.commit(await signNamespaceAction(keys.privateKey, {
+      schema: "id.namespace.action/v1", actor: reader, namespace, owner, era, grant: null,
+      at: Date.now(), nonce: crypto.randomUUID(), ...fields,
+    }));
+    async function issue(overrides = {}, grant = null) {
+      const at = Date.now();
+      return (await commit({ operation: "grant", grant, at, area: { namespace,
+        role: "publish", recipient: reader, start: at, prefix: "apps/checklist", ...overrides } })).id;
+    }
+    host.group = { namespace, delegates, grant: await issue() };
+    authority = { state, issue, revoke: target => commit({ operation: "revoke", target }) };
+  }
   const upload = (headers, body = bytes, signal) => new Request(origin + "/owned", {
     method: "POST", headers: { origin, cookie, "content-type": "text/plain",
       "content-length": String(body.length), ...headers }, body, signal,
@@ -86,6 +111,6 @@ export async function setup(t, { group = false, allowances = true, first = false
     method: "POST", headers: { origin, cookie, "content-type": "application/json" },
     body: JSON.stringify({ op: "logout" }),
   }));
-  return { ...f, cache, ledger, host, catalog, draft, profile, upload, submit, actor, publisher, write, publish, previous,
+  return { ...f, cache, ledger, host, authority, catalog, draft, profile, upload, submit, actor, publisher, write, publish, previous,
     hide, limits, usage, accounts, warm, logout, decision };
 }

@@ -490,3 +490,94 @@ The `--first` and `--submit` Fleet proofs close and reopen the disposable
 file-backed database before warm reuse and again before connected
 replay. Both check the catalog, exact pack charge, namespace and
 account totals, one upload and zero internal network egress.
+
+### Author-only browser drafts
+
+Use `previewRocEntry(request, host, runner)` in the private builder with
+the personal draft above. It takes the same authenticated, bounded Roc
+entry upload, charges the attempt and uses the isolated compiler or the
+verified cache. It requires the author's own account. Existing listings
+and group publishers are ineligible for this personal flow.
+
+Keep the returned adapter on the trusted host. Bind its `read` and
+`current` methods to fresh, same-origin, empty POSTs authenticated by
+the original device session. Route them to that session's adapter only.
+The server rechecks the draft, dependency permissions, archived build
+and live status before responding. Only `read` returns bytes, together
+with the admission record and its signature. Use private no-store
+transport. Never send the session cookie, keys, uploader or archive to
+the player. Discard the adapter at its signed expiry or on disconnect.
+
+In the author's trusted page, load the private `store/author-preview.mjs`
+entry and the usual isolated `worker.mjs` beside its browser bundle.
+Call `mountAuthorPreview(parent, options)` with the signed-in `reader`,
+pinned `authority` verification key, library `pins`, host `budget` and
+a `signal` aborted at logout or account change. Pass `preview` containing
+the service's exact `author`, `app`, `build` and `expires` plus the two
+authenticated callbacks. Browser callbacks take the session abort
+signal. Decode the signed bytes and signature as Uint8Array values.
+The optional `observe` callback receives local worker counters.
+
+Each opening lasts at most the remaining minute of the signed admission.
+It shows the build and Wasm digest. A fresh status check guards each run
+and delivery of its result. A worker has no granted effects, graph
+connection, score issuer or server budget. A local snapshot lasts only
+for the preview. No namespace, release, listing or history row is written.
+Publication requires a separate submission through the applicable release
+checks. This private integration adds no public route or group trust grant.
+
+With the same disposable Fleet prerequisites, Node 24 and Playwright
+Chromium installed, run the private browser oracle from `pkgs/id-explorer`.
+
+```sh
+node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --preview
+```
+
+### Private group drafts and promotion
+
+A group draft uses the same personal device session and metered private
+archive. The host connects `host.group` to `NamespaceDelegates` on the
+same account authority. Supply the delegates object, stable namespace
+and signed grant ID as `{ delegates, namespace, grant }`. Both catalog
+membership and a current group mandate for the actor are required. The
+delegation chain must permit publishing to `apps/<listing name>`. The
+group account, namespace and ownership era must match the storage
+authority. Replacing the grant requires a new submission.
+
+For a separate share request call
+`shareRocEntry(request, host, runner, viewer)`. The viewer is one exact
+account selected by the publisher. Keep this adapter on the private host.
+Its authenticated operations use the same empty POST convention as the
+personal preview. Bind the viewer's session to `describe`, `trust`,
+`read`, `current` and `revoke`. Only the original publisher session can
+`withdraw` the invitation. Trust, revocation and withdrawal take the exact
+invitation ID after the request. No operation on this adapter publishes
+a package, binds a name or grants a server capability.
+
+On the viewer's private page call `mountGroupPreview(parent, options)`
+from the author preview entry. Supply the viewer's `reader`, pinned
+`authority`, `pins`, `budget`, abort `signal` and an `invitation` adapter.
+The adapter exposes the five viewer operations. Pass the invitation ID
+first for trust or revocation and the abort signal last for all calls.
+Show the group principal, name, exact build and expiry before consent.
+The viewer needs no membership. The Meadowcap preview area is limited to
+that viewer, path and time. It cannot be delegated or used for namespace
+actions. The host also pins the device session and signed build. Revoking
+trust closes the player. The invitation expires with its signed admission
+or when its private host is discarded.
+
+For the first group package, call `submitRocEntry` separately and use the
+normal `publishFirst` path. Both inline and large-object promotions recheck
+the signed lineage, membership and exact package at commit. The private
+`roc_group_promotions` row records the app, validated listing, artifact,
+build, publisher, actor, membership proof, grant, lineage and ownership
+era in the same transaction. Package admission does not create a signed
+namespace binding. Existing listings and general release review have
+their own gates.
+
+On a fresh disposable Fleet worker with the compiler and browser
+prerequisites above, run the group oracle from `pkgs/id-explorer`.
+
+```sh
+node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --group-preview
+```
