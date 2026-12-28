@@ -27,6 +27,7 @@ export async function placement(t, { config, manifest, initial, executor, admitt
     ++control.requests;
     const replay = request.clone();
     control.replay = () => receive(replay);
+    if (control.drop === "redirect") return Response.redirect("https://refused.invalid", 307);
     if (control.drop === "before") return new Response(null, { status: 503 });
     if (control.drop === "running") {
       const started = new Promise(resolve => { control.started = resolve; });

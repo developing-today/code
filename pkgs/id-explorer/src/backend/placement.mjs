@@ -145,8 +145,10 @@ async function exchange(binding, payload, timeMs, limit) {
       }, timeMs);
     });
     const invoke = async () => {
+      // workerd supports manual redirects without a compatibility flag.
+      // Reject every redirect below. Never forward a private checkpoint.
       const response = await binding.fetch(new Request(url, {
-        headers, method: "POST", body, signal: controller.signal, redirect: "error",
+        headers, method: "POST", body, signal: controller.signal, redirect: "manual",
       }));
       check(response.status === 200 && !response.redirected);
       const { body: reply, bytes } = await read(response, limit - sent);

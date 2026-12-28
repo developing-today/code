@@ -45,7 +45,7 @@ test("workerd places a bounded transition on a separate host and keeps custody a
 test("lost delivery is fenced durably before retry, including a delayed original and a lost result", async t => {
   const { control, inspect, turn, send, restart, drain, advance } = await setup(t);
   const before = await inspect();
-  for (const drop of ["before", "after", "mismatch", "oversize"]) {
+  for (const drop of ["before", "redirect", "after", "mismatch", "oversize"]) {
     control.drop = drop;
     assert.equal(await turn("call", request(1)), "refused");
     const { replay } = control;
