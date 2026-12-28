@@ -771,3 +771,170 @@ test("oracle: workerd links the generated first-party static import and never co
   await bucket.put(key, Buffer.from(fixture.document.toString().replace("bricks", "forged")));
   assert.equal((await verify()).status, "missing_evidence");
 });
+
+test("Chromium resumes one private offline score after a lost receipt, four pending checks and cold reloads",
+  { skip: !process.env.CHROME_BIN, timeout: 60000 }, async t => {
+    const { chromium } = await import("playwright-core");
+    const { env, board, published } = harness(t);
+    const runId = "browser-resume";
+    const bundle = await run(runId, true);
+    bundle.header.participants[0].playerId = owner;
+    bundle.header.consent.publicGraph = false;
+    const wire = structuredClone(bundle.frames);
+    bundle.frames.at(-1).payload.app_result = { score: 400, note: "local only" };
+    const signer = env.signRunReceipt;
+    delete env.signRunReceipt;
+    // Exercise the same queue, consent and IndexedDB code as the hosted
+    // Player. The game shell and session identity are fixture boundaries.
+    const source = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+    const queue = source.slice(source.indexOf("function trackLocalWrite("), source.indexOf("function startFreshRunSession("));
+    const script = `
+      import {createLocalRunStore, createRunSyncClient, readRunConsent} from "./replay-viewer.mjs";
+      const verifiedRunSyncOwner = () => ${JSON.stringify(owner)};
+      const isRunHosted = () => true, isPoolApp = () => false;
+      const activeRunConsent = () => readRunConsent({defaultPrivate:true});
+      const runStore = createLocalRunStore({ownerId:verifiedRunSyncOwner});
+      const runSync = createRunSyncClient({ownerId:verifiedRunSyncOwner,requireOwner:true,scoreGame:id=>id==="bricks",
+        canUpload: () => activeRunConsent().privateArchive});
+      const syncedRunIds = new Set(), verifiedRunIds = new Set(), verifyDoneRunIds = new Set();
+      const verifyBackoff = new Map(), pendingLocalWrites = new Map();
+      let runSession, replayPanel, activeSyncRunId, runSyncPromise = Promise.resolve();
+      const emitSyncState = (state,detail) => window.state = {state,...detail};
+      ${queue}
+      window.recovery = {runStore, flushQueuedRuns, createLocalRunStore};
+    `;
+    const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    const requests = [];
+    let lost = false;
+    await page.route("**/*", async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      const path = url.pathname;
+      if (path === "/") return route.fulfill({ contentType: "text/html", body: '<script type="module" src="/queue.mjs"></script>' });
+      if (path === "/queue.mjs") return route.fulfill({ contentType: "text/javascript", body: script });
+      if (path === "/replay-viewer.mjs" || path === "/replay-overlay.mjs")
+        return route.fulfill({ contentType: "text/javascript", body: readFileSync(new URL("../player" + path, import.meta.url)) });
+      if (!path.startsWith("/try/runs/")) return route.abort();
+      const method = request.method();
+      const response = await routeRuns(new Request(url, {
+        method, headers: request.headers(), body: request.postData() ?? undefined,
+      }), env, { id: owner });
+      requests.push([path.split("/").at(-1), response.status]);
+      if (path.endsWith("/frames") && !lost) {
+        lost = true;
+        return route.abort("connectionreset");
+      }
+      return route.fulfill({ status: response.status, contentType: "application/json", body: await response.text() });
+    });
+    const flush = () => page.evaluate(async runId => {
+      const {runStore, flushQueuedRuns} = window.recovery;
+      await flushQueuedRuns();
+      const row = await runStore.getRun(runId);
+      return { synced: row.synced, status: row.verificationStatus, attempts: row.verifyAttempts,
+        after: row.verifyAfter, done: row.verifyDone, offline: row.offline, label: window.state?.label,
+        unsynced: (await runStore.stats()).unsyncedCount };
+    }, runId);
+    await page.goto(origin);
+    await page.context().setOffline(true);
+    assert.equal(await page.evaluate(async bundle => {
+      const result = await window.recovery.runStore.putRun({ ...bundle, runId: bundle.header.runId, appId: "bricks",
+        offline: true, synced: false, summary: { lifecycle: "ended", offline: true } });
+      return result.stored;
+    }, bundle), true);
+    assert.equal((await flush()).synced, false);
+    assert.deepEqual(requests, []);
+    await page.context().setOffline(false);
+    assert.equal((await flush()).synced, false);
+    assert.deepEqual(requests, [["start", 200], ["frames", 200]]);
+    await page.reload();
+    let pending = await flush();
+    assert.deepEqual(requests.slice(2), [["start", 200], [runId, 200], ["verify", 200]]);
+    for (let attempts = 1; attempts <= 4; ++attempts) {
+      assert.equal(pending.synced, true);
+      assert.equal(pending.attempts, attempts);
+      assert.equal(pending.unsynced, 1);
+      assert.equal(pending.status, "verification_pending");
+      assert.equal(pending.done, undefined);
+      assert.match(pending.label, /retrying/);
+      await page.reload();
+      const count = requests.length;
+      await flush();
+      assert.equal(requests.length, count, "stored backoff survived reload");
+      await page.clock.setFixedTime(pending.after + 1);
+      if (attempts === 4) env.signRunReceipt = signer;
+      pending = await flush();
+      assert.deepEqual(requests.slice(count), [["verify", 200]]);
+    }
+    assert.equal(pending.status, "verified");
+    assert.equal(pending.done, true);
+    assert.equal(pending.offline, true);
+    assert.equal(pending.unsynced, 0);
+    await page.reload();
+    await flush();
+    assert.equal(requests.length, 9);
+    assert.equal(await page.evaluate(async runId => {
+      const {createLocalRunStore, runStore} = window.recovery;
+      const next = createLocalRunStore({ownerId: () => "u-" + "b".repeat(64)});
+      await next.clearRuns();
+      const local = createLocalRunStore();
+      return !await next.getRun(runId) && !(await next.listRuns()).length &&
+        !await local.getRun(runId) && Boolean(await runStore.getRun(runId));
+    }, runId), true);
+    const read = await routeRuns(new Request(origin + "/try/runs/" + runId + "?format=json"), env, { id: owner });
+    const { summary, frames } = await read.json();
+    assert.equal(summary.receipt.mode, "replay");
+    assert.equal(summary.receipt.score, 30);
+    assert.deepEqual(frames, wire);
+    assert.equal((await routeRuns(new Request(origin + "/try/runs/" + runId), env)).status, 404);
+    assert.deepEqual((await board()).rows, []);
+    assert.equal(published.length, 0);
+  });
+
+test("Authenticated replay projection keeps the raw owner and result local on both automatic upload paths", async t => {
+  const { env, published, post } = harness(t);
+  const { createRunSyncClient } = await import("../player/replay-viewer.mjs");
+  const client = createRunSyncClient({ origin, ownerId: () => owner, requireOwner: true, scoreGame: id => id === "bricks",
+    fetchFn: (url, init) => routeRuns(new Request(url, {
+      ...init, headers: { ...init.headers, origin },
+    }), env, { id: owner }) });
+  for (const queued of [false, true]) {
+    const runId = queued ? "public-queued" : "public-live";
+    const bundle = await run(runId, queued);
+    bundle.header.participants[0].playerId = owner;
+    bundle.frames.at(-1).payload.app_result = { score: 400, note: "local only" };
+    const snapshot = structuredClone(bundle);
+    let result;
+    if (queued) result = await client.uploadBundle(bundle);
+    else {
+      assert.equal((await client.startRun(bundle.header)).ok, true);
+      assert.equal((await client.flushFrames(runId, bundle.frames.slice(0, 2))).ok, true);
+      result = await client.flushFrames(runId, bundle.frames.slice(2));
+    }
+    assert.equal(result.data.verified, true);
+    assert.equal(result.data.score, 30);
+    assert.equal(result.data.receipt.mode, "replay");
+    assert.deepEqual(bundle, snapshot);
+    const read = await routeRuns(new Request(origin + "/try/runs/" + runId + "?format=json"), env);
+    assert.equal(read.status, 200);
+    const { header, frames } = await read.json();
+    assert.deepEqual(header.participants, [{ seat: 1, playerId: "local" }]);
+    assert.equal(frames.at(-1).payload.app_result, undefined);
+    assert.equal(frames.at(-1).stateHash, snapshot.frames.at(-1).stateHash);
+    assert.equal((await client.uploadBundle(bundle)).ok, true);
+  }
+  const old = await run("old-archive", true);
+  old.header.participants[0].playerId = owner;
+  old.header.consent.publicGraph = false;
+  await post("start", old.header);
+  await post("old-archive/frames", { frames: old.frames.slice(0, 2) });
+  const resumed = await client.uploadBundle(old);
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.data.verified, false);
+  const legacy = await client.fetchRun("old-archive");
+  assert.equal(legacy.header.participants[0].playerId, owner);
+  assert.deepEqual(legacy.frames, old.frames);
+  assert.equal(published.length, 0);
+});
