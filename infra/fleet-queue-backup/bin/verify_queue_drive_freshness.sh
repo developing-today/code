@@ -13,9 +13,11 @@ while IFS= read -r entry; do
     continue
   fi
   manifest="$(rclone cat "$path/verified.json")"
-  jq -e '.format == 1 and .source == "fleet-queue" and .archive == "queue.sql.gz" and
+  jq -e '.source == "fleet-queue" and
+    ((.format == 1 and .archive == "queue.sql.gz" and
+      (.sha256 | type == "string" and test("^[a-f0-9]{64}$"))) or
+     (.format == 2 and .archive == "delta-gzip-sql")) and
     (.archive_bytes | type == "number" and . > 0) and
-    (.sha256 | type == "string" and test("^[a-f0-9]{64}$")) and
     (.tables.tasks | type == "number" and . > 0)' <<<"$manifest" >/dev/null
   epoch="$(date -u -d "$(jq -er .exported_at <<<"$manifest")" +%s)"
   age=$((now - epoch))
@@ -23,11 +25,15 @@ while IFS= read -r entry; do
     echo "::error::Latest verified Fleet Queue Drive snapshot is stale or future dated"
     exit 1
   fi
-  expected="$(jq -er .archive_bytes <<<"$manifest")"
-  actual="$(rclone lsjson --stat "$path/queue.sql.gz" | jq -er 'select(.IsDir == false) | .Size')"
-  if [[ $expected != "$actual" ]]; then
-    echo "::error::Verified Fleet Queue Drive snapshot size differs from its manifest"
-    exit 1
+  if [[ "$(jq -er .format <<<"$manifest")" == 2 ]]; then
+    python3 "$(dirname "$0")/queue_drive_delta.py" check-available "$base" <<<"$manifest"
+  else
+    expected="$(jq -er .archive_bytes <<<"$manifest")"
+    actual="$(rclone lsjson --stat "$path/queue.sql.gz" | jq -er 'select(.IsDir == false) | .Size')"
+    if [[ $expected != "$actual" ]]; then
+      echo "::error::Verified Fleet Queue Drive snapshot size differs from its manifest"
+      exit 1
+    fi
   fi
   echo "FLEET_QUEUE_DRIVE_FRESHNESS_OK: newest verified snapshot is ${age}s old"
   exit 0

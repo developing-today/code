@@ -14,7 +14,10 @@ type Revision = { id: string; document: string; bytes: Uint8Array };
 type Choice = { conflict: string; choice: GraphResolution["side"] };
 type Request = { base: Revision; left: Revision; right: Revision; resolutions: Choice[] };
 type Pins = { doc: string; base: string; left: string; right: string };
-type Resolve = (pins: Pins, actor: string) => {
+type Resolve = (
+  pins: Pins,
+  actor: string,
+) => {
   path: GraphDivergence;
   // Registered catalog IDs for the exact native pins, in base/left/right
   // order. A previous merged checkpoint retains its catalog object ID.
@@ -23,8 +26,14 @@ type Resolve = (pins: Pins, actor: string) => {
 
 function fileFor(pm: unknown, source: string) {
   const bytes = savedPM(pm);
-  const file = { kind: "file", format: "record", label: "id.collab.snapshot/v1",
-    sources: [source], hash: digest(bytes), size: bytes.length };
+  const file = {
+    kind: "file",
+    format: "record",
+    label: "id.collab.snapshot/v1",
+    sources: [source],
+    hash: digest(bytes),
+    size: bytes.length,
+  };
   return { file, bytes, id: descriptor(file) as string };
 }
 
@@ -45,17 +54,23 @@ export function graphDocumentMerge(resolve: Resolve) {
     const pins = { doc: base.document, base: base.id, left: left.id, right: right.id };
     const { path, objects } = resolve({ ...pins }, actor);
     const tips = [path.base, path.left, path.right];
-    requireGraph([base, left, right].every((item, i) =>
-      item.document === path.doc && item.id === objects[i] && same(item.bytes, tips[i].pm)), "fork binding");
+    requireGraph(
+      [base, left, right].every(
+        (item, i) => item.document === path.doc && item.id === objects[i] && same(item.bytes, tips[i].pm),
+      ),
+      "fork binding",
+    );
 
     const initial = mergeGraphDocument(path);
     const ids = (key: string) => graphRecord({ schema: "id.collab.conflict/v1", ...pins, key }).id as string;
-    const available = new Map(initial.conflicts.filter(c => c.reason === "overlap").map(c => [ids(c.id), c.id]));
+    const available = new Map(initial.conflicts.filter((c) => c.reason === "overlap").map((c) => [ids(c.id), c.id]));
     requireGraph(resolutions.length <= available.size, "fork resolution count");
-    const decisions = resolutions.map(item => {
+    const decisions = resolutions.map((item) => {
       const conflict = available.get(item.conflict);
-      requireGraph(conflict && Object.keys(item).length === 2 && ["left", "right"].includes(item.choice),
-        "fork resolution");
+      requireGraph(
+        conflict && Object.keys(item).length === 2 && ["left", "right"].includes(item.choice),
+        "fork resolution",
+      );
       available.delete(item.conflict);
       return { conflict, side: item.choice };
     });
@@ -66,24 +81,40 @@ export function graphDocumentMerge(resolve: Resolve) {
       const after = graphNode(path.mode, path[side].pm);
       const map = new Mapping();
       for (const edit of changes[side]) map.appendMap(Step.fromJSON(before.type.schema, edit.step).getMap());
-      return (from: number, to: number) =>
-        after.textBetween(map.map(from, -1), map.map(to, 1), "\n", "•");
+      return (from: number, to: number) => after.textBetween(map.map(from, -1), map.map(to, 1), "\n", "•");
     }
-    const projectLeft = project("left"), projectRight = project("right");
-    const conflicts = result.conflicts.map(problem => {
+    const projectLeft = project("left"),
+      projectRight = project("right");
+    const conflicts = result.conflicts.map((problem) => {
       const ranges = [...problem.left, ...problem.right];
-      const start = Math.min(...ranges.map(r => r.from)), end = Math.max(...ranges.map(r => r.to));
+      const start = Math.min(...ranges.map((r) => r.from)),
+        end = Math.max(...ranges.map((r) => r.to));
       const original = before.textBetween(start, end, "\n", "•");
-      return { conflict: ids(problem.id), start, end, reason: problem.reason,
+      return {
+        conflict: ids(problem.id),
+        start,
+        end,
+        reason: problem.reason,
         base: start === end ? "Insertion at " + start : original,
-        left: projectLeft(start, end) || "(removed)", right: projectRight(start, end) || "(removed)" };
+        left: projectLeft(start, end) || "(removed)",
+        right: projectRight(start, end) || "(removed)",
+      };
     });
-    const lineage = graphRecord({ schema: "id.collab.merge-parents/v1", ...pins,
-      baseHead: result.base, parents: result.parents }).id;
+    const lineage = graphRecord({
+      schema: "id.collab.merge-parents/v1",
+      ...pins,
+      baseHead: result.base,
+      parents: result.parents,
+    }).id;
     const output = result.output ? fileFor(result.output.pm, lineage) : null;
-    const proof = graphRecord({ schema: "id.collab.merge/v1", lineage,
-      choices: decisions, unresolved: conflicts.map(c => c.conflict),
-      steps: result.output?.steps ?? [], target: output?.id ?? null }).id;
+    const proof = graphRecord({
+      schema: "id.collab.merge/v1",
+      lineage,
+      choices: decisions,
+      unresolved: conflicts.map((c) => c.conflict),
+      steps: result.output?.steps ?? [],
+      target: output?.id ?? null,
+    }).id;
     return { proof, conflicts, output, changes };
   };
 }
@@ -93,44 +124,87 @@ import { verifyFork } from "../../../id-explorer/src/graph-forks.mjs";
 
 type CatalogRecord = {
   id: string;
-  signed: { event: {
-    actor: string; namespace: string; era: string; operation: string;
-    data: { classification: string; base: string; parents: string[]; target: string; proof: string; resolutions: Choice[] };
-  } };
+  signed: {
+    event: {
+      actor: string;
+      namespace: string;
+      era: string;
+      operation: string;
+      data: {
+        classification: string;
+        base: string;
+        parents: string[];
+        target: string;
+        proof: string;
+        resolutions: Choice[];
+      };
+    };
+  };
   receipt: { event: { key: string } };
   evidence: { document: string };
 };
 type CatalogAuthority = {
-  home: string; actor: string; namespace: string; era: string; signer: string;
-  classification: string; objects: [string, string, string];
+  home: string;
+  actor: string;
+  namespace: string;
+  era: string;
+  signer: string;
+  classification: string;
+  objects: [string, string, string];
 };
 
 // The host resolves authority independently of the signed record and
 // supplies the current verified native branch projection under the writer.
 // Check the receipt and rerun every transform before returning any PM.
-export async function replayDocumentMerge(path: GraphDivergence, catalog: string,
-  record: CatalogRecord, authority: CatalogAuthority) {
+export async function replayDocumentMerge(
+  path: GraphDivergence,
+  catalog: string,
+  record: CatalogRecord,
+  authority: CatalogAuthority,
+) {
   const source = structuredClone(path);
   const signed = structuredClone(record);
   const auth = structuredClone(authority);
-  requireGraph(signed.id === catalog && await verifyFork(signed, auth.home), "catalog signature");
+  requireGraph(signed.id === catalog && (await verifyFork(signed, auth.home)), "catalog signature");
   const { actor, namespace, era, operation, data } = signed.signed.event;
-  requireGraph(operation === "merge" && actor === auth.actor && namespace === auth.namespace &&
-    era === auth.era && auth.signer === signed.receipt.event.key && data.classification === auth.classification &&
-    signed.evidence.document === source.doc && data.base === auth.objects[0] &&
-    data.parents[0] === auth.objects[1] && data.parents[1] === auth.objects[2], "catalog authority");
+  requireGraph(
+    operation === "merge" &&
+      actor === auth.actor &&
+      namespace === auth.namespace &&
+      era === auth.era &&
+      auth.signer === signed.receipt.event.key &&
+      data.classification === auth.classification &&
+      signed.evidence.document === source.doc &&
+      data.base === auth.objects[0] &&
+      data.parents[0] === auth.objects[1] &&
+      data.parents[1] === auth.objects[2],
+    "catalog authority",
+  );
   const engine = graphDocumentMerge(() => ({ path: source, objects: auth.objects }));
-  const revision = (index: number, tip: GraphDivergence["base"]) =>
-    ({ id: auth.objects[index], bytes: savedPM(tip.pm), document: source.doc });
-  const { output, proof, conflicts } = engine({
-    base: revision(0, source.base), left: revision(1, source.left), right: revision(2, source.right),
-    resolutions: data.resolutions,
-  }, actor);
-  requireGraph(!conflicts.length && output && output.id === data.target && proof === data.proof,
-    "catalog proof");
+  const revision = (index: number, tip: GraphDivergence["base"]) => ({
+    id: auth.objects[index],
+    bytes: savedPM(tip.pm),
+    document: source.doc,
+  });
+  const { output, proof, conflicts } = engine(
+    {
+      base: revision(0, source.base),
+      left: revision(1, source.left),
+      right: revision(2, source.right),
+      resolutions: data.resolutions,
+    },
+    actor,
+  );
+  requireGraph(!conflicts.length && output && output.id === data.target && proof === data.proof, "catalog proof");
   return {
-    receipt: { base: source.base.head, objects: auth.objects, resolutions: data.resolutions,
-      proof, target: output.id, catalog },
+    receipt: {
+      base: source.base.head,
+      objects: auth.objects,
+      resolutions: data.resolutions,
+      proof,
+      target: output.id,
+      catalog,
+    },
     pm: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(output.bytes)),
   };
 }

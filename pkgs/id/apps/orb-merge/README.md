@@ -25,7 +25,7 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
   - Chain step `k` (1-indexed within a drop) producing tier `T` contributes `T * T * k` base points. Consecutive merging drops increment `combo` (`x1`, `x2`, `x3`, ...); a non-merging drop resets `combo` to `0` (and says so). Drop score gain is `chain_base * combo`; every drop notice reports points gained and the running score. Settling without a merge scores +0.
 - **Target tier progression, levels & winning**: Level 1 starts at goal `T4 Amber`. Whenever `best_tier` reaches `target_tier`, awards a `target_tier * 25` bonus, increments `targets_cleared`, and advances `target_tier` up to `T10 Nova`; the final +250 Nova bonus is paid exactly once. Reaching Nova wins (`phase = "won"`): you may keep merging for score, or press `[next]` to archive the run and start the next, harder level on a fresh seed, with the starting goal one tier higher (Lv2 → T5, … Lv7+ → T10). `next` is only earned at run end: mid-run it merely shows the queue (the offered button is `[queue]`). `reset` retries the same seed at the same level. The S–F grade (best tier, goals cleared, net score after hint debt, merges, win bonus, minus hint/attempt penalties; S≥1800, A≥1500, B≥1100, C≥700, D≥350) is shown on the win/lose banners and in the side panel.
 - **Danger warnings & losing**:
-  - The `DANGER:` status line warns *before* you lose: `DANGER: warning, stack high…` when the highest orb top reaches `y <= 360`, `DANGER: stack crossed y180 line…` at `y <= 180` (also `in_danger`), and `DANGER: drop here tops out` whenever the currently aimed drop would be blocked — aiming at such a column warns immediately too.
+  - The `DANGER:` status line warns _before_ you lose: `DANGER: warning, stack high…` when the highest orb top reaches `y <= 360`, `DANGER: stack crossed y180 line…` at `y <= 180` (also `in_danger`), and `DANGER: drop here tops out` whenever the currently aimed drop would be blocked — aiming at such a column warns immediately too.
   - A blocked drop (`TopOut` or `Full` from `Drop.land`) ends the run (`phase = "top_out"`) and records a failure marker in the replay overlay; reaching 256 accepted drops ends it as `turn_limit` (a Nova on the last turn still wins). After a loss, `[next]` archives the run and starts a fresh-seed run eased one level (floor Lv1); `[reset]` retries the same seed/level. Neither is a dead end, and attempt count and hint debt survive both.
 - **Hint/scout oracle (capped, escalating debt)**: `hint` scouts every column (plus every orb's exact `x`) with the real landing/chain physics and aims at the best drop; `scout` previews the exact landing at the current aim. Both draw on one shared budget of 5 uses per session at escalating debt 10/20/40/80/160 points (deducted from net score/grade, shown in every notice). The budget and debt survive `reset`, `next`, `seed`, loss, and snapshot restore, so they cannot be shed; a 6th oracle is a loud `ERROR` with no state change, and the `[hint]`/`[scout]` buttons disappear once spent.
 - **Deterministic seeding**: `init(seed)` and `seed <n>` normalize `seed mod 1_000_000` and produce identical orb sequences, physics, scores, snapshots, and JSON exports. `seed <n>` archives the current run and starts the new seed at the same level, preserving level, attempt count, hint debt, and the replay timeline (and logging the seed change on the snapshot tape), so it cannot shed difficulty or debt; `reset`/`next` preserve them too.
@@ -43,26 +43,26 @@ Buttons: [back] ...                                                    (inspect/
 
 Inspect views (`help`/`legend`/`orbs`/`trace`/`records`) show the GOAL/DANGER lines and current notice, so feedback is never hidden; any click off the Buttons row leaves the `records` JSON view.
 
-| Command                  | Effect                                                                |
-| ------------------------ | --------------------------------------------------------------------- |
-| `left` / `a` / `h`       | Aim left by 40 board units (1 column)                                 |
-| `right` / `d` / `l`      | Aim right by 40 board units (1 column)                                |
-| `col <0-20>`             | Aim directly at column `n` (`x = n * 40`)                             |
-| `x <0-800>`              | Aim directly at exact integer board coordinate `x`                    |
-| `drop` / `space` / `enter` / `" "` | Drop the next orb at the current aim position               |
-| `drop <0-800>`           | Aim at `x` and drop immediately                                       |
-| `hint` / `tip` / `suggest` | Oracle: aim at the best drop (shared 5-use cap, escalating debt)    |
-| `scout`                  | Oracle: preview landing here (shared 5-use cap, escalating debt)      |
+| Command                             | Effect                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `left` / `a` / `h`                  | Aim left by 40 board units (1 column)                                                                       |
+| `right` / `d` / `l`                 | Aim right by 40 board units (1 column)                                                                      |
+| `col <0-20>`                        | Aim directly at column `n` (`x = n * 40`)                                                                   |
+| `x <0-800>`                         | Aim directly at exact integer board coordinate `x`                                                          |
+| `drop` / `space` / `enter` / `" "`  | Drop the next orb at the current aim position                                                               |
+| `drop <0-800>`                      | Aim at `x` and drop immediately                                                                             |
+| `hint` / `tip` / `suggest`          | Oracle: aim at the best drop (shared 5-use cap, escalating debt)                                            |
+| `scout`                             | Oracle: preview landing here (shared 5-use cap, escalating debt)                                            |
 | `next` / `continue` / `again` / `n` | Mid-run: show the 3-orb queue. After a win: harder level, fresh seed. After a loss: eased level, fresh seed |
-| `queue` / `preview`      | Show the 3-orb preview queue only (never starts a run)                |
-| `orbs`                   | Toggle exact integer orb list inspector                                |
-| `trace` / `replay`       | Toggle `id-replay-overlay` attempt timeline & failure markers         |
-| `seed <n>`               | New seed `n mod 1_000_000`; level/attempts/hint debt/timeline preserved |
-| `reset` / `retry` / `restart` / `r` | Archive the current run into the replay overlay and retry the same seed/level |
-| `records`                | Toggle raw JSON export (`stdio_program` and `view`)                   |
-| `help` / `?` / `menu`    | Toggle command reference                                              |
-| `legend`                 | Toggle tier radius legend                                             |
-| `look` / `back` / `close` / `board` | Return to the board                                        |
+| `queue` / `preview`                 | Show the 3-orb preview queue only (never starts a run)                                                      |
+| `orbs`                              | Toggle exact integer orb list inspector                                                                     |
+| `trace` / `replay`                  | Toggle `id-replay-overlay` attempt timeline & failure markers                                               |
+| `seed <n>`                          | New seed `n mod 1_000_000`; level/attempts/hint debt/timeline preserved                                     |
+| `reset` / `retry` / `restart` / `r` | Archive the current run into the replay overlay and retry the same seed/level                               |
+| `records`                           | Toggle raw JSON export (`stdio_program` and `view`)                                                         |
+| `help` / `?` / `menu`               | Toggle command reference                                                                                    |
+| `legend`                            | Toggle tier radius legend                                                                                   |
+| `look` / `back` / `close` / `board` | Return to the board                                                                                         |
 
 Empty, unknown, missing-arg, and extra-arg input is a loud `ERROR:` notice with zero state change (board, tape, debt, and inspect view preserved).
 

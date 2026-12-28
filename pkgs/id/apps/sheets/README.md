@@ -50,3 +50,12 @@ Remove one literal or formula with `UNSET A1` or `{"cmd":"UNSET","cell":"A1"}` (
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/sheets-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["exec.python"]` (note: `core/App.roc:146` currently returns `wants = |_model| "{}"` and evaluates formulas in pure Roc alongside the optional host Python helper `core/eval_py.py`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, `core/eval_py.py`, and `core/App.roc` (16 `expect` checks via `roc test pkgs/id/apps/sheets/core/main.roc`)
+
+## Host ABI & Platform Contract
+
+This app binds to the three canonical Roc host platforms via thin entrypoints:
+
+- **Native world host (`program/main.roc` -> `App.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Browser WASM host (`web/main.roc` -> `App.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/sheets-web.wasm` for route `/sheets` (`[interfaces.web] mode = "adapter"`).
+- **Stdio host (`stdio/main.roc` -> `App.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants`:** `core/App.roc` (line 146) returns `wants = |_model| "{}"`, while `app.toml` declares `purity = "impure"`, `permissions = ["exec.python"]` (for the optional host Python helper `core/eval_py.py`), `default_surface = "semantic"`, and `line_mode = true`.

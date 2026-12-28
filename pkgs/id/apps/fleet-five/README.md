@@ -45,7 +45,7 @@ All three ships arrive for 15 cargo and the outcome `delivered`. A final total b
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `fleet-five` (`name = "Fleet Five"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/fleet-five"`, `wasm_bundle = "web/fleet-five-web.wasm"`).
+- **App ID / Route**: `fleet-five` (`name = "Fleet Five"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/fleet-five"`, `wasm_bundle = "web/fleet-five-web.wasm"`).
 - **Platforms (8)**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
 - **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
 

@@ -59,9 +59,13 @@ impl super::history::AccessHistory {
     /// history. The grant set, role projection and signed commitment must
     /// come from the same replay.
     pub fn delivery<'a>(
-        &'a self, opening: &'a Session, now: u64, cleared: impl Fn(&Key, &str) -> bool,
+        &'a self,
+        opening: &'a Session,
+        now: u64,
+        cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<Delivery<'a>> {
-        self.authority.delivery(&self.projection, opening, &self.current, now, cleared)
+        self.authority
+            .delivery(&self.projection, opening, &self.current, now, cleared)
     }
 }
 
@@ -78,10 +82,14 @@ impl GroupAuthority {
         cleared: impl Fn(&Key, &str) -> bool,
     ) -> Result<Delivery<'a>> {
         let group = groups.group(&self.group).context("group unavailable")?;
-        ensure!(group.is_active() && group.members == self.members
-            && self.policy.as_ref() == Some(&group.policy)
-            && opening.doc == self.doc && super::super::directory::graph(authority),
-            "stale group or document");
+        ensure!(
+            group.is_active()
+                && group.members == self.members
+                && self.policy.as_ref() == Some(&group.policy)
+                && opening.doc == self.doc
+                && super::super::directory::graph(authority),
+            "stale group or document"
+        );
         let classification = self.descriptor.classification.as_str();
         let mut audience = group.clone();
         if classification == "private" && audience.policy.scheme.is_none() {
@@ -90,12 +98,16 @@ impl GroupAuthority {
                 version: encryption::SCHEME_V1,
             });
         }
-        ensure!(classification != "sensitive" || audience.policy.scheme.is_some(),
-            "sensitive documents require an explicit encryption scheme");
+        ensure!(
+            classification != "sensitive" || audience.policy.scheme.is_some(),
+            "sensitive documents require an explicit encryption scheme"
+        );
         if audience.policy.scheme.is_some() {
             encryption::negotiate(&audience.policy)?;
         }
-        audience.members.retain(|actor, role| *role >= Role::Read && cleared(actor, classification));
+        audience
+            .members
+            .retain(|actor, role| *role >= Role::Read && cleared(actor, classification));
         for (id, record) in &self.records {
             let actor = record.grant.grantee_key;
             if !self.members.contains_key(&actor)
@@ -106,7 +118,12 @@ impl GroupAuthority {
                 audience.members.insert(actor, Role::Read);
             }
         }
-        Ok(Delivery { opening, authority, classification, audience })
+        Ok(Delivery {
+            opening,
+            authority,
+            classification,
+            audience,
+        })
     }
 }
 
@@ -127,13 +144,19 @@ impl Delivery<'_> {
     /// At join or after rekey, require the exact current account roster.
     /// Reject a stale epoch still containing even one removed reader.
     pub fn join(&self, account: &Key, cipher: Option<&Cipher>) -> Result<()> {
-        ensure!(self.audience.members.contains_key(account), "document unavailable");
+        ensure!(
+            self.audience.members.contains_key(account),
+            "document unavailable"
+        );
         if self.encrypted() {
             let cipher = cipher.context("missing document keys")?;
-            ensure!(cipher.local_device() == *account && cipher.is_welcomed()
-                && cipher.epoch().is_some()
-                && cipher.members()? == DeviceSets::new().expand(&self.audience),
-                "document key rotation required");
+            ensure!(
+                cipher.local_device() == *account
+                    && cipher.is_welcomed()
+                    && cipher.epoch().is_some()
+                    && cipher.members()? == DeviceSets::new().expand(&self.audience),
+                "document key rotation required"
+            );
         } else {
             ensure!(cipher.is_none(), "unexpected encryption session");
         }
@@ -142,10 +165,17 @@ impl Delivery<'_> {
 
     fn writer(&self, opening: &Session, batch: &Batch) -> Result<Key> {
         let key = author(batch)?;
-        ensure!(opening == self.opening && batch.authority == self.authority
-            && batch.classification == self.classification
-            && self.audience.members.get(&key).is_some_and(|r| *r >= Role::Write),
-            "document edit denied");
+        ensure!(
+            opening == self.opening
+                && batch.authority == self.authority
+                && batch.classification == self.classification
+                && self
+                    .audience
+                    .members
+                    .get(&key)
+                    .is_some_and(|r| *r >= Role::Write),
+            "document edit denied"
+        );
         Ok(key)
     }
 
@@ -165,12 +195,18 @@ impl Delivery<'_> {
         let body = if let Some(cipher) = cipher {
             let messages = cipher.send(&signed.frame, &Default::default())?;
             let bytes = commitment(&signed.header, &messages)?;
-            Body::Encrypted { messages, signature: signer.sign(&bytes).to_bytes().to_vec() }
+            Body::Encrypted {
+                messages,
+                signature: signer.sign(&bytes).to_bytes().to_vec(),
+            }
         } else {
             Body::Clear(signed.frame.clone())
         };
         let packet = Packet {
-            opening: self.opening.clone(), batch, header: signed.header.clone(), body,
+            opening: self.opening.clone(),
+            batch,
+            header: signed.header.clone(),
+            body,
         };
         packet.audit(self.encrypted())?;
         Ok(packet)
@@ -179,7 +215,11 @@ impl Delivery<'_> {
     /// Recheck audience and writer before processing the application
     /// message. Withheld or out-of-order data requires a new verified sync.
     pub fn open(
-        &self, packet: &Packet, position: Position<'_>, reader: &Key, cipher: Option<&mut Cipher>,
+        &self,
+        packet: &Packet,
+        position: Position<'_>,
+        reader: &Key,
+        cipher: Option<&mut Cipher>,
     ) -> Result<SignedBatch> {
         self.join(reader, cipher.as_deref())?;
         let (opening, batch) = packet.audit_at(self.encrypted(), position)?;
@@ -199,8 +239,14 @@ impl Delivery<'_> {
             (Body::Clear(frame), None) => frame.clone(),
             _ => anyhow::bail!("wrong body protection"),
         };
-        let signed = SignedBatch { header: packet.header.clone(), frame };
-        ensure!(signed.decode()?.0 == *batch, "decrypted commitment mismatch");
+        let signed = SignedBatch {
+            header: packet.header.clone(),
+            frame,
+        };
+        ensure!(
+            signed.decode()?.0 == *batch,
+            "decrypted commitment mismatch"
+        );
         Ok(signed)
     }
 }
@@ -209,7 +255,10 @@ impl Delivery<'_> {
 #[serde(deny_unknown_fields)]
 enum Body {
     Clear(Vec<u8>),
-    Encrypted { messages: Vec<Envelope>, signature: Vec<u8> },
+    Encrypted {
+        messages: Vec<Envelope>,
+        signature: Vec<u8>,
+    },
 }
 
 /// A bounded record for an opaque relay. Storage does not require keys.
@@ -228,7 +277,10 @@ fn author(batch: &Batch) -> Result<Key> {
 }
 
 fn commitment(header: &[u8], messages: &[Envelope]) -> Result<Vec<u8>> {
-    ensure!((1..=MAX_MESSAGES).contains(&messages.len()), "message count");
+    ensure!(
+        (1..=MAX_MESSAGES).contains(&messages.len()),
+        "message count"
+    );
     let bytes = rmp_serde::to_vec_named(&(DOMAIN, header, messages))?;
     ensure!(bytes.len() <= MAX_PACKET, "message size");
     Ok(bytes)
@@ -239,34 +291,55 @@ fn commitment(header: &[u8], messages: &[Envelope]) -> Result<Vec<u8>> {
 fn check_header(bytes: &[u8], opening: &Session, batch: &Batch) -> Result<()> {
     ensure!(bytes.len() <= MAX_FRAME_BYTES, "oversize header");
     let raw = AnyHeader::decode(bytes)?;
-    ensure!(raw.encode() == bytes && raw.verifying_key.as_bytes() == &author(batch)?
-        && raw.hash().to_hex() == batch.operation
-        && u64::from(raw.seq_num) == batch.author_sequence
-        && raw.backlink.map(|h| h.to_hex()) == batch.backlink
-        && raw.payload_hash.context("missing commitment")?.to_hex() == batch.body_hash
-        && u64::from(raw.payload_size) == batch.frame_bytes
-        && (1..=1000).contains(&batch.steps)
-        && batch.sequence <= MAX_INDEX && opening.initial_version <= MAX_INDEX
-        && batch.base_version <= MAX_INDEX - batch.steps
-        && batch.step_bytes >= batch.steps && batch.step_bytes < batch.frame_bytes
-        && batch.frame_bytes <= u64::try_from(MAX_FRAME_BYTES)?
-        && matches!(batch.classification.as_str(), "public" | "internal" | "private" | "sensitive")
-        && super::super::directory::graph(&batch.doc)
-        && super::super::directory::graph(&batch.authority)
-        && super::super::directory::hash(&opening.initial_head)
-        && super::super::directory::hash(&opening.host)
-        && (1..=512).contains(&opening.session.len())
-        && (batch.sequence == 0) == batch.previous_batch.is_none()
-        && batch.previous_batch.as_deref().is_none_or(super::super::directory::hash)
-        && (batch.author_sequence == 0) == batch.backlink.is_none()
-        && (batch.sequence != 0 || batch.base_version == opening.initial_version)
-        && batch.doc == opening.doc && batch.session == opening.session
-        && batch.host == opening.host && batch.schema == "id.collab.steps/v1"
-        && batch.encoding == "msgpack", "incorrect signed projection");
+    ensure!(
+        raw.encode() == bytes
+            && raw.verifying_key.as_bytes() == &author(batch)?
+            && raw.hash().to_hex() == batch.operation
+            && u64::from(raw.seq_num) == batch.author_sequence
+            && raw.backlink.map(|h| h.to_hex()) == batch.backlink
+            && raw.payload_hash.context("missing commitment")?.to_hex() == batch.body_hash
+            && u64::from(raw.payload_size) == batch.frame_bytes
+            && (1..=1000).contains(&batch.steps)
+            && batch.sequence <= MAX_INDEX
+            && opening.initial_version <= MAX_INDEX
+            && batch.base_version <= MAX_INDEX - batch.steps
+            && batch.step_bytes >= batch.steps
+            && batch.step_bytes < batch.frame_bytes
+            && batch.frame_bytes <= u64::try_from(MAX_FRAME_BYTES)?
+            && matches!(
+                batch.classification.as_str(),
+                "public" | "internal" | "private" | "sensitive"
+            )
+            && super::super::directory::graph(&batch.doc)
+            && super::super::directory::graph(&batch.authority)
+            && super::super::directory::hash(&opening.initial_head)
+            && super::super::directory::hash(&opening.host)
+            && (1..=512).contains(&opening.session.len())
+            && (batch.sequence == 0) == batch.previous_batch.is_none()
+            && batch
+                .previous_batch
+                .as_deref()
+                .is_none_or(super::super::directory::hash)
+            && (batch.author_sequence == 0) == batch.backlink.is_none()
+            && (batch.sequence != 0 || batch.base_version == opening.initial_version)
+            && batch.doc == opening.doc
+            && batch.session == opening.session
+            && batch.host == opening.host
+            && batch.schema == "id.collab.steps/v1"
+            && batch.encoding == "msgpack",
+        "incorrect signed projection"
+    );
     let extension = Header::<Value>::try_from(raw)?.extensions;
     let mut fields = serde_json::to_value(batch)?;
     let map = fields.as_object_mut().context("missing fields")?;
-    for field in ["author", "authorSequence", "backlink", "operation", "bodyHash", "frameBytes"] {
+    for field in [
+        "author",
+        "authorSequence",
+        "backlink",
+        "operation",
+        "bodyHash",
+        "frameBytes",
+    ] {
         map.remove(field);
     }
     map.insert("initialHead".into(), opening.initial_head.clone().into());
@@ -281,16 +354,29 @@ impl Packet {
     pub fn audit(&self, require_encryption: bool) -> Result<(&Session, &Batch)> {
         check_header(&self.header, &self.opening, &self.batch)?;
         match &self.body {
-            Body::Encrypted { messages, signature } => {
+            Body::Encrypted {
+                messages,
+                signature,
+            } => {
                 let actor = author(&self.batch)?;
                 let bytes = commitment(&self.header, messages)?;
-                VerifyingKey::from_bytes(&actor)?.verify_strict(&bytes, &Signature::from_slice(signature)?)?;
-                ensure!(Envelope::application_bundle(messages, &actor), "invalid document bundle");
+                VerifyingKey::from_bytes(&actor)?
+                    .verify_strict(&bytes, &Signature::from_slice(signature)?)?;
+                ensure!(
+                    Envelope::application_bundle(messages, &actor),
+                    "invalid document bundle"
+                );
             }
             Body::Clear(frame) => {
-                ensure!(!require_encryption && matches!(self.batch.classification.as_str(), "public" | "internal"),
-                    "plaintext denied");
-                let signed = SignedBatch { header: self.header.clone(), frame: frame.clone() };
+                ensure!(
+                    !require_encryption
+                        && matches!(self.batch.classification.as_str(), "public" | "internal"),
+                    "plaintext denied"
+                );
+                let signed = SignedBatch {
+                    header: self.header.clone(),
+                    frame: frame.clone(),
+                };
                 ensure!(signed.decode()?.0 == self.batch, "invalid clear body");
             }
         }

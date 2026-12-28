@@ -118,7 +118,10 @@ fn v3_keyset_cursor_enforces_non_empty_and_max_keyset_entries_bounds() {
         .map(|i| assertion(u32::try_from(i).expect("fits u32")))
         .collect();
     let ok_cursor = Cursor::keyset(frontier, query, 1, scope, &at_max);
-    assert_eq!(ok_cursor.resume_keyset(frontier, query, 1, scope), Ok(at_max));
+    assert_eq!(
+        ok_cursor.resume_keyset(frontier, query, 1, scope),
+        Ok(at_max)
+    );
 
     // MAX_KEYSET_ENTRIES + 1 is rejected as Mismatch.
     let over_max: Vec<AssertionRef> = (0..=MAX_KEYSET_ENTRIES)

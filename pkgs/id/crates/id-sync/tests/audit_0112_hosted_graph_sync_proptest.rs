@@ -257,7 +257,11 @@ fn custody_record_rejects_invalid_wire_state_and_enums_round_trip() {
     });
     assert!(serde_json::from_value::<CustodyRecord>(bad_json).is_err());
 
-    for dir in [SyncDirection::Push, SyncDirection::Pull, SyncDirection::Both] {
+    for dir in [
+        SyncDirection::Push,
+        SyncDirection::Pull,
+        SyncDirection::Both,
+    ] {
         let wire = serde_json::to_vec(&dir).unwrap();
         let back: SyncDirection = serde_json::from_slice(&wire).unwrap();
         assert_eq!(back, dir);

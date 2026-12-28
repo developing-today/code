@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 use std::error::Error;
 
 use id_caps::world_caps::{
-    MAX_ARGS_BYTES, MAX_LOC_WATCHES, MAX_NAME_BYTES, MAX_TICK_INTERVALS,
-    MIN_LOC_WATCH_INTERVAL_MS, Subscription, Wants, parse_wants,
+    MAX_ARGS_BYTES, MAX_LOC_WATCHES, MAX_NAME_BYTES, MAX_TICK_INTERVALS, MIN_LOC_WATCH_INTERVAL_MS,
+    Subscription, Wants, parse_wants,
 };
 use serde_json::{Value, json};
 

@@ -3,18 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  handleInitialBindingRequest,
-  type InitialBindingRouteEnv,
-} from "../src/initial-binding-route.ts";
+import { handleInitialBindingRequest, type InitialBindingRouteEnv } from "../src/initial-binding-route.ts";
 import type { TenancyDatabase, TenancyRegistryStatement } from "../src/tenancy-registry.ts";
 
 const VALID_TOKEN = "shared-login-service-write-token-0503z";
 const VALID_IROH_ID = "0123456789abcdef".repeat(4);
 
-function makeReadMockDb(
-  accounts: ReadonlyMap<string, Record<string, unknown>>,
-): TenancyDatabase {
+function makeReadMockDb(accounts: ReadonlyMap<string, Record<string, unknown>>): TenancyDatabase {
   return {
     prepare(query: string): TenancyRegistryStatement {
       let bound: Array<string | number | null> = [];
@@ -311,12 +306,17 @@ test("initial-binding-route read endpoints handle parameter validation and 40 co
   assert.equal(responses.length, 40);
   for (const [i, response] of responses.entries()) {
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), i < 20 ? {
-      result: "found",
-      accountId: `acct-${i}`,
-      sub: `oidc-sub-${i}`,
-      state: "active",
-      tier: "standard",
-    } : { result: "missing" });
+    assert.deepEqual(
+      await response.json(),
+      i < 20
+        ? {
+            result: "found",
+            accountId: `acct-${i}`,
+            sub: `oidc-sub-${i}`,
+            state: "active",
+            tier: "standard",
+          }
+        : { result: "missing" },
+    );
   }
 });

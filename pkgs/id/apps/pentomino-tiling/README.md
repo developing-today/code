@@ -20,18 +20,18 @@ A live arcade score kept across puzzles (500 a tiled puzzle, 10 a covered cell a
 
 ## Commands
 
-| Command                                   | Effect                                       |
-| ----------------------------------------- | -------------------------------------------- |
-| `as p1\|spectator`                        | Choose the viewer                            |
-| `show <piece>`                            | List a piece's numbered orientations         |
-| `place <piece> <orientation> <row> <col>` | Put a piece on the board                     |
-| `remove <piece>`                          | Take a piece back to the tray                |
-| `undo`                                    | Take back the piece placed last              |
-| `hint`                                    | Fix one wrong piece or place one right piece |
+| Command                                   | Effect                                              |
+| ----------------------------------------- | --------------------------------------------------- |
+| `as p1\|spectator`                        | Choose the viewer                                   |
+| `show <piece>`                            | List a piece's numbered orientations                |
+| `place <piece> <orientation> <row> <col>` | Put a piece on the board                            |
+| `remove <piece>`                          | Take a piece back to the tray                       |
+| `undo`                                    | Take back the piece placed last                     |
+| `hint`                                    | Fix one wrong piece or place one right piece        |
 | `next`                                    | Deal the next puzzle once this one is tiled or lost |
-| `retry`                                   | Redeal this puzzle (not once tiled)          |
-| `new <seed>`                              | Start a new match                            |
-| `help`, `quit`                            | Show the commands, or end the session        |
+| `retry`                                   | Redeal this puzzle (not once tiled)                 |
+| `new <seed>`                              | Start a new match                                   |
+| `help`, `quit`                            | Show the commands, or end the session               |
 
 ## Host ABI & Platform Contracts
 

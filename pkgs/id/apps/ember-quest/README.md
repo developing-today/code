@@ -5,6 +5,7 @@ A top-down action-adventure written in pure Roc (`roc-world` + `roc-web-wasm` + 
 ## World Map (8 Connected Rooms)
 
 **Overworld (Rooms 0–3):**
+
 ```
 [2: Ruined Bridge] -- [3: Ember Crag]  (North portal 'D' -> Dungeon)
          |                  |
@@ -12,6 +13,7 @@ A top-down action-adventure written in pure Roc (`roc-world` + `roc-web-wasm` + 
 ```
 
 **Ember Keep Dungeon (Rooms 4–7):**
+
 ```
 [6: Armory Vault]  --L-- [7: Ember Sanctum (Boss)]
          L
@@ -29,18 +31,18 @@ A top-down action-adventure written in pure Roc (`roc-world` + `roc-web-wasm` + 
 
 ## Controls
 
-| Action | Keys | Stdio Command |
-|--------|------|---------------|
-| Move | `WASD` / Arrow keys | `up`, `down`, `left`, `right` |
-| Sword Slash | `Space` / `J` / `Z` / `Enter` | `slash` |
-| Shield Block (4 ticks, blocks front shots) | `F` / `X` | `shield` |
-| Boomerang (stun & fetch pickups) | `B` / `K` | `boomerang` |
-| Bomb (3×3 blast, breaks `%` & boss armor; **hurts you too — retreat during the fuse**) | `E` / `C` | `bomb` |
-| Pause / Resume | `P` | `pause` |
-| Help Overlay | `?` / `H` | `help` |
-| Restart (keeps `best_score`; `Enter`/`R` after win = Quest+1) | `R` | `restart` |
-| Next / Continue (Enter: slash in play, Quest+1 after win) | `Enter` | `next`, `continue`, `enter` |
-| Wait one tick | `T` / `.` | `tick`, `wait` |
+| Action                                                                                 | Keys                          | Stdio Command                 |
+| -------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------- |
+| Move                                                                                   | `WASD` / Arrow keys           | `up`, `down`, `left`, `right` |
+| Sword Slash                                                                            | `Space` / `J` / `Z` / `Enter` | `slash`                       |
+| Shield Block (4 ticks, blocks front shots)                                             | `F` / `X`                     | `shield`                      |
+| Boomerang (stun & fetch pickups)                                                       | `B` / `K`                     | `boomerang`                   |
+| Bomb (3×3 blast, breaks `%` & boss armor; **hurts you too — retreat during the fuse**) | `E` / `C`                     | `bomb`                        |
+| Pause / Resume                                                                         | `P`                           | `pause`                       |
+| Help Overlay                                                                           | `?` / `H`                     | `help`                        |
+| Restart (keeps `best_score`; `Enter`/`R` after win = Quest+1)                          | `R`                           | `restart`                     |
+| Next / Continue (Enter: slash in play, Quest+1 after win)                              | `Enter`                       | `next`, `continue`, `enter`   |
+| Wait one tick                                                                          | `T` / `.`                     | `tick`, `wait`                |
 
 Word commands work everywhere (text box, terminal, stdio), in any case, and
 the on-screen button row (`[Up][Down][Left][Right][Slash][Bomb]` /

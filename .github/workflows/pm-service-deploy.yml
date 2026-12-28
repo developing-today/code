@@ -98,6 +98,7 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && inputs.rollback_version == ''
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PMCF_OWNER_EMAIL: ${{ secrets.PMCF_OWNER_EMAIL }}
         run: |
           set -euo pipefail
           vars_file="$RUNNER_TEMP/extra-vars.txt"
@@ -108,13 +109,10 @@ jobs:
               printf '%s:%s\n' "$key" "$val" >> "$vars_file"
             fi
           }
-          add_var "ACCESS_TEAM_DOMAIN" "snowy-sun-58a9.cloudflareaccess.com"
-          access_aud=""
           access_emails=""
           if apps_json="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/access/apps")"; then
-            app_id="$(jq -r '.result[]? | select(.domain == "pm.security.cab") | .id // empty' <<< "$apps_json" | head -n 1)"
-            access_aud="$(jq -r '.result[]? | select(.domain == "pm.security.cab") | .aud // empty' <<< "$apps_json" | head -n 1)"
+            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/access/apps?per_page=200")"; then
+            app_id="$(jq -r '.result[]? | select(.domain == "pm.security.cab" or ((.self_hosted_domains // []) | index("pm.security.cab"))) | .id // empty' <<< "$apps_json" | head -n 1)"
             if [ -n "$app_id" ]; then
               if policies_json="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
                 "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/access/apps/${app_id}/policies")"; then
@@ -122,7 +120,9 @@ jobs:
               fi
             fi
           fi
-          add_var "ACCESS_AUD" "$access_aud"
+          if [ -z "$access_emails" ] && [ -n "$PMCF_OWNER_EMAIL" ]; then
+            access_emails="$PMCF_OWNER_EMAIL"
+          fi
           add_var "ACCESS_OWNER_EMAILS" "$access_emails"
           # Preserve existing non-secret PM_MCPX_* plain_text vars set on the Worker.
           mcpx_status=""
@@ -140,8 +140,8 @@ jobs:
           fi
           {
             echo "### pm-service Access & MCPX var status"
-            echo "- \`ACCESS_TEAM_DOMAIN\`: present"
-            echo "- \`ACCESS_AUD\`: $([ -n "$access_aud" ] && echo present || echo unset)"
+            echo "- \`ACCESS_TEAM_DOMAIN\`: pinned in wrangler.toml"
+            echo "- \`ACCESS_AUD\`: pinned in wrangler.toml"
             echo "- \`ACCESS_OWNER_EMAILS\`: $([ -n "$access_emails" ] && echo present || echo unset)"
             printf '%b\n' "$mcpx_status"
           } >> "$GITHUB_STEP_SUMMARY"

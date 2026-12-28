@@ -18,14 +18,14 @@ A deal starts from a path that snakes through every cell, shuffles it with backb
 
 ## Controls
 
-| Surface | Control                                                                                                                                |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Text    | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints (aliases: `path`, `route`, `line`; the colour may also be its number, `draw 1 ...`) |
-| Text    | `clear <letter>` (aliases: `erase`, `remove`), `reset` (alias: `restart`), `new <seed> [5\|6\|7\|8]`, `help`                          |
+| Surface | Control                                                                                                                                                                                                    |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text    | `draw <letter> <row,col> ...` replaces that letter's path, starting at one of its endpoints (aliases: `path`, `route`, `line`; the colour may also be its number, `draw 1 ...`)                            |
+| Text    | `clear <letter>` (aliases: `erase`, `remove`), `reset` (alias: `restart`), `new <seed> [5\|6\|7\|8]`, `help`                                                                                               |
 | Text    | `up`/`down`/`left`/`right` extend the active path one step from its tip; also `north`/`south`/`east`/`west`, `arrowup` etc., `↑↓←→`, `w`/`a`/`s`/`d`, `n`/`e`, and `extend`/`step`/`go`/`move <direction>` |
-| Text    | `hint` (alias: `?`), `undo` (alias: `back`), `next` (alias: `continue`, after a win or a loss)                                        |
-| Pointer | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish |
-| Pointer | A secondary tap clears the path under it                                                                                               |
+| Text    | `hint` (alias: `?`), `undo` (alias: `back`), `next` (alias: `continue`, after a win or a loss)                                                                                                             |
+| Pointer | Tap an endpoint to start its path, tap next to the tip to extend it, tap a path cell to cut back to it, tap the far endpoint to finish                                                                     |
+| Pointer | A secondary tap clears the path under it                                                                                                                                                                   |
 
 Rows and columns are numbered from 1, so `draw a 1,1 1,2 2,2` runs from the top-left corner. Commands are case-insensitive and tabs count as spaces; the text box and the Quake-style terminal take exactly the same commands. The view footer carries a state-aware `Buttons:` row — for example `Buttons: [Hint] [Help]` on a fresh board, `Buttons: [Hint] [Undo] [Reset] [Help]` mid-game, `Buttons: [Next] [Undo] [Reset] [Help]` after a win — listing only labels that work right now, and each label works typed exactly as shown. Aliases and direction words are canonicalised to `draw`/`clear` (with the colour as a letter) before they are recorded, so the move history only ever holds canonical moves.
 

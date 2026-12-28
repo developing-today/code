@@ -67,7 +67,11 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 }
 
 fn schema_id(tag: u16) -> ContentId {
-    ContentId::of_bytes(HashProfile::RawBlake3_256, format!("schema-{tag}").as_bytes()).unwrap()
+    ContentId::of_bytes(
+        HashProfile::RawBlake3_256,
+        format!("schema-{tag}").as_bytes(),
+    )
+    .unwrap()
 }
 
 fn rename_plan(from_field: &str, to_field: &str) -> SchemaPlan {

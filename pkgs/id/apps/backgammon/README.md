@@ -150,6 +150,7 @@ bash stdio/build.sh
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

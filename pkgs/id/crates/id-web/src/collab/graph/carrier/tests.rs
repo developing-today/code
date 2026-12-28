@@ -29,19 +29,54 @@ fn target(carrier: Carrier, host: [u8; 32]) -> Target {
 fn corpus() -> Vec<Vec<u8>> {
     let step = json!({"stepType":"replace","from":1,"to":1});
     let mut frames: Vec<_> = [
-        CollabMessage::Init { version: 0, doc: json!({"type":"doc"}), mode: "rich".into() },
-        CollabMessage::Steps { version: 0, steps: vec![step.clone()], client_id: 7 },
-        CollabMessage::Update { steps: vec![step], client_ids: vec![7] },
+        CollabMessage::Init {
+            version: 0,
+            doc: json!({"type":"doc"}),
+            mode: "rich".into(),
+        },
+        CollabMessage::Steps {
+            version: 0,
+            steps: vec![step.clone()],
+            client_id: 7,
+        },
+        CollabMessage::Update {
+            steps: vec![step],
+            client_ids: vec![7],
+        },
         CollabMessage::Ack { version: 1 },
-        CollabMessage::Cursor { client_id: 7, head: 1, anchor: 1, name: None, idle_secs: None },
-        CollabMessage::Error { error: "refused".into() },
+        CollabMessage::Cursor {
+            client_id: 7,
+            head: 1,
+            anchor: 1,
+            name: None,
+            idle_secs: None,
+        },
+        CollabMessage::Error {
+            error: "refused".into(),
+        },
         CollabMessage::CursorRemove { client_id: 7 },
-        CollabMessage::NewVersion { hash: "a".repeat(64), name: "document".into() },
-        CollabMessage::Auth { token: "wire-test-only".into() },
-        CollabMessage::AuthOk { client_id: "test".into(), name: None, token: None },
-        CollabMessage::Checkpoint { text: "x".repeat(MAX_FRAME_BYTES - 7) },
-        CollabMessage::Checkpointed { head: "e".repeat(64) },
-    ].iter().map(CollabMessage::encode).collect();
+        CollabMessage::NewVersion {
+            hash: "a".repeat(64),
+            name: "document".into(),
+        },
+        CollabMessage::Auth {
+            token: "wire-test-only".into(),
+        },
+        CollabMessage::AuthOk {
+            client_id: "test".into(),
+            name: None,
+            token: None,
+        },
+        CollabMessage::Checkpoint {
+            text: "x".repeat(MAX_FRAME_BYTES - 7),
+        },
+        CollabMessage::Checkpointed {
+            head: "e".repeat(64),
+        },
+    ]
+    .iter()
+    .map(CollabMessage::encode)
+    .collect();
     // A legal non-minimal version encoding is part of the author's signed
     // bytes. A decode/encode round trip would silently change this payload.
     frames[1].splice(2..3, [0xcc, 0]);
@@ -59,23 +94,31 @@ async fn browser(valid: bool, member: Arc<AtomicBool>) -> Result<(Client, Result
     let (send, mut receive) = mpsc::channel(1);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
-    let router = Router::new().route("/", get(move |upgrade: WebSocketUpgrade| {
-        let ids = identities.clone();
-        let slot = target.clone();
-        let tx = send.clone();
-        let allow = Arc::clone(&member);
-        async move {
-            websocket_upgrade(upgrade).on_upgrade(move |socket| async move {
-                let live = LiveCarrier::authenticate_websocket(socket, &slot, &ids,
-                    move |peer| peer == pin && allow.load(Ordering::SeqCst)).await;
-                let _ = tx.send(live).await;
-            })
-        }
-    }));
+    let router = Router::new().route(
+        "/",
+        get(move |upgrade: WebSocketUpgrade| {
+            let ids = identities.clone();
+            let slot = target.clone();
+            let tx = send.clone();
+            let allow = Arc::clone(&member);
+            async move {
+                websocket_upgrade(upgrade).on_upgrade(move |socket| async move {
+                    let live =
+                        LiveCarrier::authenticate_websocket(socket, &slot, &ids, move |peer| {
+                            peer == pin && allow.load(Ordering::SeqCst)
+                        })
+                        .await;
+                    let _ = tx.send(live).await;
+                })
+            }
+        }),
+    );
     let server = tokio::spawn(async move { axum::serve(listener, router).await });
     let (mut socket, _) = connect_async(format!("ws://{address}/")).await?;
     let token = if valid { token } else { "forged".to_owned() };
-    socket.send(Frame::Binary(CollabMessage::Auth { token }.encode().into())).await?;
+    socket
+        .send(Frame::Binary(CollabMessage::Auth { token }.encode().into()))
+        .await?;
     let live = receive.recv().await.context("upgrade dropped")?;
     server.abort();
     if let Ok(carrier) = &live {
@@ -83,15 +126,18 @@ async fn browser(valid: bool, member: Arc<AtomicBool>) -> Result<(Client, Result
         let Frame::Binary(data) = socket.next().await.context("missing auth reply")?? else {
             bail!("missing binary auth reply");
         };
-        assert!(matches!(CollabMessage::decode(&data), Some(CollabMessage::AuthOk {
+        assert!(
+            matches!(CollabMessage::decode(&data), Some(CollabMessage::AuthOk {
             client_id, token: None, ..
-        }) if client_id == client.client_id));
+        }) if client_id == client.client_id)
+        );
     }
     Ok((socket, live))
 }
 
 #[tokio::test]
-async fn websocket_requires_real_token_and_live_membership_then_preserves_every_byte() -> Result<()> {
+async fn websocket_requires_real_token_and_live_membership_then_preserves_every_byte() -> Result<()>
+{
     timeout(LIMIT, async {
         let member = Arc::new(AtomicBool::new(false));
         assert!(browser(true, Arc::clone(&member)).await?.1.is_err());
@@ -109,11 +155,16 @@ async fn websocket_requires_real_token_and_live_membership_then_preserves_every_
             assert_eq!(reply, Frame::Binary(frame.into()));
         }
         member.store(false, Ordering::SeqCst);
-        assert!(host.send(&CollabMessage::Ack { version: 2 }.encode()).await.is_err());
+        assert!(
+            host.send(&CollabMessage::Ack { version: 2 }.encode())
+                .await
+                .is_err()
+        );
         assert_eq!(host.recv().await?, None);
         host.close().await?;
         Ok(())
-    }).await?
+    })
+    .await?
 }
 
 #[tokio::test]
@@ -131,7 +182,8 @@ async fn websocket_refuses_a_second_value_and_nonempty_text() -> Result<()> {
             assert_eq!(host.recv().await?, None);
         }
         Ok(())
-    }).await?
+    })
+    .await?
 }
 
 async fn endpoint(seed: u8) -> Result<Endpoint> {
@@ -164,19 +216,32 @@ async fn direct_and_operator_paths_cannot_fall_back_to_one_another() -> Result<(
     assert!(operator_address(&guest, pin).is_err());
     for url in [OPERATOR_RELAY, "https://unapproved.example.org"] {
         let relayed = EndpointAddr::new(host.id()).with_relay_url(url.parse()?);
-        assert!(LiveCarrier::connect(&guest, relayed.clone(), &route, |_| true).await.is_err());
+        assert!(
+            LiveCarrier::connect(&guest, relayed.clone(), &route, |_| true)
+                .await
+                .is_err()
+        );
         let mut mixed = address(&host);
         mixed.addrs.extend(relayed.addrs);
-        assert!(LiveCarrier::connect(&guest, mixed, &route, |_| true).await.is_err());
+        assert!(
+            LiveCarrier::connect(&guest, mixed, &route, |_| true)
+                .await
+                .is_err()
+        );
     }
     Ok(())
 }
 
 async fn accept(node: &Endpoint, route: &Target, expected: [u8; 32]) -> Result<LiveCarrier> {
     let incoming = node.accept().await.context("listener stopped")?;
-    LiveCarrier::accept(incoming.await?, route, *node.id().as_bytes(), expected, move |peer| {
-        peer == expected
-    }).await
+    LiveCarrier::accept(
+        incoming.await?,
+        route,
+        *node.id().as_bytes(),
+        expected,
+        move |peer| peer == expected,
+    )
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -194,7 +259,11 @@ async fn direct_quic_preserves_every_frame_and_a_cancelled_receive_does_not_desy
         assert_eq!(client.peer(), local);
         assert_eq!(authority.peer(), remote);
         let (mut read, mut write) = authority.split();
-        assert!(timeout(Duration::from_millis(5), read.recv()).await.is_err());
+        assert!(
+            timeout(Duration::from_millis(5), read.recv())
+                .await
+                .is_err()
+        );
         for frame in corpus() {
             let (_, incoming) = tokio::try_join!(client.send(&frame), read.recv())?;
             assert_eq!(incoming.as_ref(), Some(&frame));
@@ -204,13 +273,20 @@ async fn direct_quic_preserves_every_frame_and_a_cancelled_receive_does_not_desy
         assert!(write.send(&vec![0; MAX_FRAME_BYTES + 1]).await.is_err());
         client.close().await?;
         assert_eq!(read.recv().await?, None);
-        assert!(write.send(&CollabMessage::Ack { version: 0 }.encode()).await.is_err());
+        assert!(
+            write
+                .send(&CollabMessage::Ack { version: 0 }.encode())
+                .await
+                .is_err()
+        );
         Ok(())
-    }).await?
+    })
+    .await?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn quic_refuses_wrong_identity_document_and_session_without_directory_fallback() -> Result<()> {
+async fn quic_refuses_wrong_identity_document_and_session_without_directory_fallback() -> Result<()>
+{
     timeout(LIMIT, async {
         let host = endpoint(11).await?;
         let peer = endpoint(12).await?;
@@ -218,9 +294,21 @@ async fn quic_refuses_wrong_identity_document_and_session_without_directory_fall
         let remote = *peer.id().as_bytes();
         let live = target(Carrier::Iroh, local);
         let wrong = target(Carrier::Iroh, [13; 32]);
-        assert!(LiveCarrier::connect(&peer, address(&host), &wrong, |_| true).await.is_err());
-        assert!(LiveCarrier::connect(&peer, address(&host), &live, |_| false).await.is_err());
-        assert!(LiveCarrier::connect(&peer, host.id().into(), &live, |_| true).await.is_err());
+        assert!(
+            LiveCarrier::connect(&peer, address(&host), &wrong, |_| true)
+                .await
+                .is_err()
+        );
+        assert!(
+            LiveCarrier::connect(&peer, address(&host), &live, |_| false)
+                .await
+                .is_err()
+        );
+        assert!(
+            LiveCarrier::connect(&peer, host.id().into(), &live, |_| true)
+                .await
+                .is_err()
+        );
         for changed in ["peer", "document", "session", "head", "roster"] {
             let mut offer = live.clone();
             let mut allowed = remote;
@@ -239,7 +327,8 @@ async fn quic_refuses_wrong_identity_document_and_session_without_directory_fall
             assert!(client.is_err(), "unexpected connection for {changed}");
         }
         Ok(())
-    }).await?
+    })
+    .await?
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -249,9 +338,9 @@ async fn interrupted_or_oversize_quic_frames_end_only_that_transport() -> Result
         let peer = endpoint(18).await?;
         let route = target(Carrier::Iroh, *host.id().as_bytes());
         for prefix in [
-            vec![0, 0],                     // truncated envelope
-            vec![0, 0, 0, 3, 0x92, 3],     // missing the last ack byte
-            vec![0, 0x10, 0, 1],           // 1 MiB + 1, with no body
+            vec![0, 0],                // truncated envelope
+            vec![0, 0, 0, 3, 0x92, 3], // missing the last ack byte
+            vec![0, 0x10, 0, 1],       // 1 MiB + 1, with no body
         ] {
             let (mut server, mut client) = tokio::try_join!(
                 accept(&host, &route, *peer.id().as_bytes()),
@@ -275,5 +364,6 @@ async fn interrupted_or_oversize_quic_frames_end_only_that_transport() -> Result
         client.send(&[0x92, 3, 1]).await?;
         assert_eq!(server.recv().await?, Some(vec![0x92, 3, 1]));
         Ok(())
-    }).await?
+    })
+    .await?
 }
