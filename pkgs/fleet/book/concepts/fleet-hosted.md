@@ -7,16 +7,17 @@ TypeScript, package name `fleet-hosted`, version `0.1.0`) that is the
 hosted peer of the native fleet binary. It is component C of the
 hosted-editions epic #9078, designed in #9081 (design record
 `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`, §3.1). One
-Worker puts twelve front doors over one shared auth/tenancy plumbing
+Worker puts thirteen front doors over one shared auth/tenancy plumbing
 layer, plus a session registry: the five doors of the original design
-set — **stamping, query, queue, ingestion, sync** — and seven added
+set — **stamping, query, queue, ingestion, sync** — and eight added
 since: **bridge** (#14373) and **kv-upload** (#13318, both covered by
 their own section in this chapter below), **kv** (#13316, covered by
 the kv reference chapter), **secrets** (#17180, covered by its own
 section in this chapter below), **decisions** (#18224, covered by
 its own section in this chapter below), **feed** (#18229, covered by
-its own section in this chapter below), and
-**actions-exec** (#18230, covered by its own section in this chapter
+its own section in this chapter below), **actions-exec** (#18230,
+covered by its own section in this chapter below), and
+**mcp-tools** (#32235, covered by its own section in this chapter
 below). The door inventory of record is `HOSTED_DOORS` in
 `src/capabilities.ts`, mirrored by the `/health` door list. Work enqueued at the hosted queue door is claimed at the native
 door and vice versa, because both editions speak the same broker
@@ -41,7 +42,7 @@ D1 queue store of #14868, over the fleet-queue D1 database), while
 the other doors' production wiring (RP issuer, tenancy DB, GitHub
 App material) is still owned elsewhere — absent that config they
 fail closed. The package documentation's phrase "every door is live"
-is true of the code — `/capabilities` reports all twelve `HOSTED_DOORS` entries
+is true of the code — `/capabilities` reports all thirteen `HOSTED_DOORS` entries
 `state: "live"` (including `actions-exec` for the five public runner
 `/actions-exec-*` routes, while its seat-side routes ride on the `queue` door)
 and an in-process smoke run answers the acceptance
@@ -76,8 +77,11 @@ is refused with its own code, `data_plane_credential_refused` — design
 §3.3 rule 3: a data-plane credential is never a service credential.
 
 Configuration is by name only. The environment names are verified in
-`src/config.ts` (`HostedEnv`): `RP_ISSUER`, `RP_AUDIENCE` (declared in
-`[vars]` in `wrangler.toml` alongside `DECISION_EVENTS_WEBHOOK_URL`, value `fleet-hosted`), `RP_JWKS_URI`,
+`src/config.ts` (`HostedEnv`): `VERSION` (stamped per deploy by
+`cf-worker-versions-release.yml` and reported by `/version`, #15793),
+`RP_ISSUER`, `RP_AUDIENCE` (declared in `[vars]` in `wrangler.toml`
+alongside `DECISION_EVENTS_WEBHOOK_URL`, value `fleet-hosted`),
+`RP_JWKS_URI`, `DECISION_EVENTS_WEBHOOK_SECRET` (#18231),
 `TENANCY_FIXTURE_JSON`, `TENANCY_EXTRA_JSON` (the additive tenancy
 source: records issued after the primary fixture — per-caller service
 tokens above all — consulted after it, the primary winning on a key
@@ -89,22 +93,31 @@ older one whose full contents cannot be read back),
 `TENANCY_EXTRA_3_JSON` through `TENANCY_EXTRA_7_JSON` (later additive
 tenancy sources in `src/config.ts`, consulted in order after `TENANCY_EXTRA_2_JSON`),
 `TENANCY_D1` (authoritative D1 binding for KV tenancy/membership checks),
+`FLEET_CONFIG_D1` (authoritative fleet-config D1 binding containing `ainventory_sources`),
 `STAMP_SIGNING_KEY_PKCS8`,
 `STAMP_SIGNING_KEY_ID`, `STAMP_VERIFY_KEYS_JSON`, `GITHUB_APP_ID`,
 `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`,
+the secondary/tertiary/personal GitHub pool legs (`GITHUB_APP_DEVTODAY_ID`,
+`GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8`, `GITHUB_APP_DEVTODAY_INSTALLATION_IDS`,
+`GITHUB_APP_BACKUP_ID`, `GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8`,
+`GITHUB_APP_BACKUP_INSTALLATION_IDS`, `GITHUB_PERSONAL_TOKEN`,
+`GITHUB_PERSONAL_HOSTS_YML`, `GITHUB_POOL_ORDER`; #32361, #13310),
 `GITHUB_WEBHOOK_SECRET`, `INGESTION_REPOS`, `METADATA_DB_ID`,
 `QUEUE_DB_ID`, `DIRECT_READ_SIGNING_KEY_PKCS8`,
-`DIRECT_READ_SIGNING_KEY_ID`, `DIRECT_READ_VERIFY_KEYS_JSON` and
-`DIRECT_READ_MAX_TTL_SECONDS` (default 3600). Malformed key material
+`DIRECT_READ_SIGNING_KEY_ID`, `DIRECT_READ_VERIFY_KEYS_JSON`,
+`DIRECT_READ_MAX_TTL_SECONDS` (default 3600), `REHOST_BASE_URL`
+(#32234 replica freshness API base URL, default `https://git.security.cab`),
+and the `mcp-tools` ceilings `MCP_ALLOWED_REPOS` and
+`MCP_SERVICE_POLICIES_JSON` (#32235). Malformed key material
 parses to null and the dependent path fails closed; it never falls
 open.
 
 ## The original five doors
 
 The five doors of the original design set, in the order the design
-record names them. The seven later doors are covered below the five:
-secrets, decisions, feed, actions-exec, and bridge/kv-upload in their
-own sections in this chapter, and kv by the kv reference chapter.
+record names them. The eight later doors are covered below the five:
+secrets, decisions, feed, actions-exec, bridge/kv-upload, and mcp-tools
+in their own sections in this chapter, and kv by the kv reference chapter.
 
 ### Stamping — the hosted world's only stamping authority
 

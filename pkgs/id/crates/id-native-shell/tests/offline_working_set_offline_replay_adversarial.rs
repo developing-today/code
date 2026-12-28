@@ -68,9 +68,8 @@ fn offline_replay_selected_response_order_leakage_and_value_mismatch_fail_closed
     // Tampered local readback value must never become Ready: locally_available is false -> Missing.
     let mut tampered_local = BTreeMap::new();
     tampered_local.insert("a".to_owned(), json!({"k": 999}));
-    let obs =
-        observations_from_selected_response(&req, &valid_selection, &live, &tampered_local)
-            .unwrap();
+    let obs = observations_from_selected_response(&req, &valid_selection, &live, &tampered_local)
+        .unwrap();
     assert!(!obs[0].locally_available);
     let projected = plan(&req, &obs, false).unwrap();
     assert_eq!(projected.status_for("a"), Some(&Status::Missing));
@@ -98,7 +97,10 @@ fn offline_replay_offline_flag_overrides_prior_grants_and_never_consumes_ready_b
     ];
 
     let offline_plan = plan(&req, &observations, true).unwrap();
-    assert_eq!(offline_plan.status_for("a"), Some(&Status::OfflineUnverified));
+    assert_eq!(
+        offline_plan.status_for("a"),
+        Some(&Status::OfflineUnverified)
+    );
     assert_eq!(offline_plan.status_for("b"), Some(&Status::Missing));
     assert_eq!(offline_plan.ready_objects, 0);
     assert_eq!(offline_plan.ready_bytes, 0);

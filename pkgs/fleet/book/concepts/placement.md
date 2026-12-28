@@ -25,8 +25,8 @@ owners: {…}, surfaces: […]}`. Each surface entry carries:
 | Field                    | Meaning                                                                                                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `id`                     | Surface identity; the `--surface` pin, session records, and tie-breaks key on it.                                                                                  |
-| `kind`                   | Adapter selector: `github-actions`, `blacksmith`, `codespace`, or `laptop`. Any other value has no adapter and is invisible to the cascade (and cannot be pinned). |
-| `status`                 | `base_eligible` requires exactly `active` for Actions/Blacksmith surfaces. Shipped values: `active`, `standby`, `pending-scope`, `handoff-only`.                   |
+| `kind`                   | Adapter selector: `github-actions`, `blacksmith`, `codespace`, or `laptop`. Any other value has no adapter and is invisible to the cascade (and cannot be pinned). The `blacksmith` kind is disabled since 2026-12-28 (see the Blacksmith section below). |
+| `status`                 | `base_eligible` requires exactly `active` for Actions/Blacksmith surfaces. Shipped values: `active`, `standby`, `pending-scope`, `handoff-only`, `disabled` (`fleet-org-blacksmith` since 2026-12-28).                   |
 | `owner`                  | The account whose cap, load, and budget the surface draws on. Load is aggregated per owner, not per surface.                                                       |
 | `repo`                   | The _runner-host_ repo the workflow is dispatched in (not the target repo); null for codespace and laptop.                                                         |
 | `workflow`               | The workflow file dispatched; `fleet-command.yml` for all Actions/Blacksmith surfaces.                                                                             |
@@ -39,17 +39,18 @@ owners: {…}, surfaces: […]}`. Each surface entry carries:
 | `sticky_queue_threshold` | Follow-up stickiness threshold; code default 2, minimum 1. All shipped surfaces: 2.                                                                                |
 | `selection_priority`     | Tier-1 sort key; code default 50. Shipped: 10 everywhere except `org-run` at 20. Lower sorts first.                                                                |
 | `public_targets_only`    | Only `fleet-forks` (true): eligibility does a live repo read and requires `"private": false`.                                                                      |
-| `budget`                 | Blacksmith: `{free_minutes_monthly, paid_cap_minutes, rate_note}`. Codespace: `{core_hours_monthly, note}`.                                                        |
+| `budget`                 | Blacksmith: `{free_minutes_monthly, paid_cap_minutes, rate_note}` (inert since the 2026-12-28 disable; kept as the historical record). Codespace: `{core_hours_monthly, note}`.                                                        |
 | `max_live`               | Only `codespace-overflow`: 3. **Advisory**: printed in the capacity summary, never enforced (the surface only reuses existing codespaces).                         |
 
 The seven shipped surfaces: `fleet-personal` (github-actions, dezren39/fleet,
 App dispatch, active), `fleet-org` (github-actions, developing-today/fleet,
-user dispatch, active; also the Blacksmith host), `fleet-forks`
+user dispatch, active; formerly also the Blacksmith host), `fleet-forks`
 (github-actions, developing-today-forks/fleet, user dispatch, active,
 public targets only), `org-run` (standby — because eligibility requires
 `active`, it can never be selected or pinned; retained for manual use),
 `fleet-org-blacksmith` (blacksmith, Linux-only fallback on the fleet-org
-host), `codespace-overflow` (codespace, `pending-scope`), and `laptop`
+host; **disabled 2026-12-28** — status `disabled`, refused by the cascade
+and by the coordinator), `codespace-overflow` (codespace, `pending-scope`), and `laptop`
 (`handoff-only` — a placement record only; its adapter never runs shell
 commands on the laptop). Actions/Blacksmith surfaces target
 `dezren39/*`, `developing-today/*`, and `developing-today-forks/*`, except
@@ -90,9 +91,9 @@ macOS-specific load measurement anywhere.
 
 0. **Hard pin.** `--surface ID` looks the id up in the adapter map (unknown
    id is fatal) and runs that adapter's eligibility; ineligible is fatal —
-   no fall-through. A pin is a placement choice, not a paid-usage
-   authorisation: a pinned Blacksmith surface is still subject to its budget
-   check.
+   no fall-through. Pinning a Blacksmith surface is refused outright since
+   2026-12-28 (the pin dies as ineligible with the disable reason, before
+   any budget check).
 1. **Follow-up affinity** — a soft preference (below); falls through on
    failure.
 2. **Tier 1 — free GitHub-hosted Actions.** Every `github-actions` surface
@@ -108,8 +109,12 @@ surface_id)`: least-loaded owner first; among equals, the
    load — under the unknown-capacity rule, which the pick's reasoning line
    names. A surface whose known subtotal already reaches its cap is proven
    saturated and is never picked this way.
-3. **Tier 2 — Blacksmith.** `blacksmith` surfaces in registry order; the
-   first eligible one with `remaining_total_minutes > 0` wins.
+3. **Tier 2 — Blacksmith. Removed 2026-12-28** (Drew's order; Blacksmith
+   backed out org-wide). The tier is commented out in `decide` and the
+   decision's reasoning records `tier2 disabled`; Blacksmith surfaces are
+   never selected. Follow-up affinity likewise releases a Blacksmith
+   surface instead of keeping it. The pre-disable behaviour is recorded
+   in the Blacksmith section below.
 4. **Tier 3 — Codespaces.** `codespace` surfaces in registry order; the
    first eligible wins. Eligibility itself enforces the last-resort
    condition.
@@ -118,9 +123,10 @@ surface_id)`: least-loaded owner first; among equals, the
    its handle printed — the job stays queued, recorded, never dropped; the
    repo queue remains its system of record.
 
-Runner pinning interacts before sorting: `--runner blacksmith` makes every
-github-actions adapter ineligible, `--runner github` makes the Blacksmith
-adapter ineligible, and `--runner auto` (the default) leaves both open.
+Runner pinning interacts before sorting: `--runner blacksmith` dies in
+`decide` with the disable reason (since 2026-12-28), `--runner github`
+makes the Blacksmith adapter ineligible, and `--runner auto` (the
+default) leaves the GitHub-hosted surfaces open.
 
 ## Load measurement
 
@@ -177,9 +183,24 @@ Staying on the same host matters beyond queueing: GitHub Actions caches are
 scoped to the repository the workflow runs in, so the same cache key string
 in two host repos is two different caches.
 
-## Blacksmith budget rules
+## Blacksmith (disabled 2026-12-28)
 
-Blacksmith is orgs-only: **3,000 free minutes per month**, then paid
+Blacksmith was backed out org-wide on Drew's order, 2026-12-28, and is
+not selectable at any layer: the cascade's tier 2 is commented out,
+`--runner blacksmith` and Blacksmith surface pins die in `decide`, the
+shipped registry carries `fleet-org-blacksmith` as status `disabled`,
+and the placement coordinator refuses Blacksmith claims (reason
+`blacksmith-disabled`). `--allow-paid-blacksmith` and
+`--assume-blacksmith-used` are still parsed but inert. The adapter,
+the local usage ledger, and the coordinator's confirm/release
+accounting remain in the tree so sessions dispatched before the
+disable still report status and settle. The budget rules below are
+the pre-disable record, kept for that accounting and for a possible
+re-enable.
+
+### Budget rules (pre-disable, historical)
+
+Blacksmith was orgs-only: **3,000 free minutes per month**, then paid
 per-minute (it charges for public-repo minutes past the free tier). The
 registry budget on `fleet-org-blacksmith` is `free_minutes_monthly: 3000`,
 `paid_cap_minutes: 0` — paid overage is disabled unless a dispatch
@@ -301,9 +322,12 @@ a help flag after the subcommand prints the session usage —
 
 Before dispatching, the client consults the queue backend's central
 placement coordinator (`placement/coordinator.rs`) over a bounded
-roundtrip (`COORD_BUDGET = 5s`). A Blacksmith claim reserves
-`CLAIM_ESTIMATE_MINUTES = 10.0` against the fleet-wide budget until the
-run settles on release. Every coordinator call is best-effort: when the
+roundtrip (`COORD_BUDGET = 5s`). A claim reserves the surface's slot
+against the owner's cap; a claim naming a Blacksmith surface is
+refused outright (reason `blacksmith-disabled`, since 2026-12-28) —
+before the disable, such a claim instead reserved
+`CLAIM_ESTIMATE_MINUTES = 10.0` against the fleet-wide budget until
+the run settled on release. Every coordinator call is best-effort: when the
 coordinator is unreachable or disabled, the client falls back to the
 pre-coordinator singular path and records
 `placement_path: "singular-fallback"` alongside `coord_error`.

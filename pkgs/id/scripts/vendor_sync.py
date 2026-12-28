@@ -68,6 +68,10 @@ CHIP8_PLATFORM_TO_SYSTEM = {
 GENERIC_FILENAMES = frozenset(
     {
         "rom.bin",
+        "output.rom",
+        "output.ulx",
+        "cart.p8",
+        "game.p8",
         "cart.c",
         "main.zig",
         "main.c",
@@ -76,6 +80,10 @@ GENERIC_FILENAMES = frozenset(
         "makefile",
         "cmakelists.txt",
     }
+)
+
+GENERIC_PARENT_DIRS = frozenset(
+    {"sample", "examples", "out", "release", "bin", "src", "dist"}
 )
 
 
@@ -174,7 +182,23 @@ def _matches_any(path: str, patterns: list[str]) -> bool:
 def _extract_text_metadata(path: str, data: bytes) -> tuple[str | None, str | None]:
     """Best-effort title & author extraction from cartridge source headers."""
     ext = Path(path).suffix.lower()
-    if ext not in (".lua", ".fnl", ".fth", ".py", ".nx", ".wat", ".c", ".zig"):
+    if ext not in (
+        ".lua",
+        ".fnl",
+        ".fth",
+        ".py",
+        ".nx",
+        ".wat",
+        ".c",
+        ".zig",
+        ".p8",
+        ".tal",
+        ".asm",
+        ".s",
+        ".6502",
+        ".8o",
+        ".mkcd",
+    ):
         return None, None
     try:
         head = data[:2048].decode("utf-8", errors="ignore")
@@ -184,16 +208,16 @@ def _extract_text_metadata(path: str, data: bytes) -> tuple[str | None, str | No
     author: str | None = None
     for line in head.splitlines()[:25]:
         stripped = line.strip()
-        m_title = re.match(r"^(?:--|#|//|;;|')\s*title:\s*(.+)$", stripped, re.IGNORECASE)
+        m_title = re.match(r"^(?:--|#|//|;;?|')\s*title:\s*(.+)$", stripped, re.IGNORECASE)
         if m_title and not title:
             title = m_title.group(1).strip()
-        m_author = re.match(r"^(?:--|#|//|;;|')\s*author:\s*(.+)$", stripped, re.IGNORECASE)
+        m_author = re.match(r"^(?:--|#|//|;;?|')\s*author:\s*(.+)$", stripped, re.IGNORECASE)
         if m_author and not author:
             author = m_author.group(1).strip()
     return title, author
 
 
-def _derive_slug_from_path(path: str, mode: str) -> str:
+def _derive_slug_from_path(path: str, mode: str, repo_name: str | None = None) -> str:
     """Derive a clean kebab-case cartridge slug from a repo-relative path."""
     p = Path(path)
     parts = list(p.parts)
@@ -212,9 +236,17 @@ def _derive_slug_from_path(path: str, mode: str) -> str:
         dir_parts = [
             seg
             for seg in parts[:-1]
-            if seg.lower() not in ("sample", "examples", "out", "release", "bin", "src")
+            if seg.lower() not in GENERIC_PARENT_DIRS
         ]
-        if name_lower not in ("rom.bin",):
+        if not dir_parts and repo_name:
+            base = re.sub(
+                r"\.(?:rom|ulx|p8|tic|nes|gb|gbc|gba|zzt|ch8|wasm|uw8|v32|lk12|nx|com|sfc|smc|md|bin|exe|z64)$",
+                "",
+                repo_name,
+                flags=re.IGNORECASE,
+            )
+            return _to_kebab_slug(base)
+        if name_lower not in ("rom.bin", "output.rom", "output.ulx", "cart.p8", "game.p8"):
             dir_parts.append(p.stem)
         return _to_kebab_slug("-".join(dir_parts))
 
@@ -429,7 +461,7 @@ def discover_cartridges(
     # Compute slugs and disambiguate any collisions using parent directory segments.
     raw_slugs: dict[str, list[str]] = {}
     for path in matched:
-        slug = _derive_slug_from_path(path, mode)
+        slug = _derive_slug_from_path(path, mode, repo_name=repo)
         raw_slugs.setdefault(slug, []).append(path)
 
     path_to_slug: dict[str, str] = {}
@@ -462,11 +494,16 @@ def discover_cartridges(
         digest = hashlib.sha256(raw).hexdigest()
         slug = path_to_slug[path]
         extracted_title, extracted_author = _extract_text_metadata(path, raw)
-        default_title = (
-            _humanize_title(Path(path).parent.name)
-            if Path(path).name.lower() in GENERIC_FILENAMES
-            else _humanize_title(Path(path).stem)
-        )
+        p_obj = Path(path)
+        if p_obj.name.lower() in GENERIC_FILENAMES:
+            parent_name = p_obj.parent.name
+            default_title = (
+                _humanize_title(parent_name)
+                if parent_name and parent_name.lower() not in GENERIC_PARENT_DIRS
+                else _humanize_title(slug)
+            )
+        else:
+            default_title = _humanize_title(p_obj.stem)
         return {
             "cartridgeId": f"{source_system_id}/{slug}",
             "path": path,
@@ -491,6 +528,125 @@ def discover_cartridges(
 
     entries.sort(key=lambda c: c["cartridgeId"])
     return entries
+
+
+def disambiguate_cross_source_cartridge_ids(
+    next_sources: dict[str, dict[str, Any]],
+    *,
+    prev_lock: dict[str, Any] | None = None,
+    mutable_source_ids: set[str] | None = None,
+) -> dict[str, list[tuple[str, str]]]:
+    """Deterministically disambiguate cross-source colliding cartridgeIds in place.
+
+    Preserves all immutable sources (when mutable_source_ids is given) and all
+    (sourceId, cartridgeId) pairs already locked in prev_lock, then assigns
+    remaining entries in sorted sourceId order. Colliding entries receive a
+    deterministic kebab-case disambiguated slug prefixed with their source tag.
+
+    Returns a mapping of sourceId -> list of (old_cartridge_id, new_cartridge_id)
+    renames performed.
+    """
+    prev_owned: dict[str, set[str]] = {}
+    if isinstance(prev_lock, dict) and isinstance(prev_lock.get("sources"), dict):
+        for sid, rec in prev_lock["sources"].items():
+            if isinstance(rec, dict) and isinstance(rec.get("cartridges"), list):
+                prev_owned[sid] = {
+                    c["cartridgeId"]
+                    for c in rec["cartridges"]
+                    if isinstance(c, dict) and isinstance(c.get("cartridgeId"), str)
+                }
+
+    all_sids = sorted(next_sources.keys())
+    mutable = set(all_sids) if mutable_source_ids is None else (set(mutable_source_ids) & set(all_sids))
+
+    claimed: dict[str, str] = {}
+    source_used: dict[str, set[str]] = {sid: set() for sid in all_sids}
+    finalized: dict[str, set[int]] = {sid: set() for sid in all_sids}
+
+    # Pass 1a: claim all cartridgeIds belonging to immutable sources first.
+    for sid in all_sids:
+        if sid in mutable:
+            continue
+        carts = next_sources[sid].get("cartridges") or []
+        for idx, c in enumerate(carts):
+            cid = c.get("cartridgeId", "")
+            if isinstance(cid, str) and cid:
+                claimed.setdefault(cid, sid)
+                source_used[sid].add(cid)
+            finalized[sid].add(idx)
+
+    # Pass 1b: preserve already-locked (sid, cartridgeId) ownership from prev_lock.
+    for sid in all_sids:
+        if sid not in mutable:
+            continue
+        owned = prev_owned.get(sid)
+        if not owned:
+            continue
+        carts = next_sources[sid].get("cartridges") or []
+        for idx, c in enumerate(carts):
+            cid = c.get("cartridgeId", "")
+            if isinstance(cid, str) and cid in owned and cid not in claimed and cid not in source_used[sid]:
+                claimed[cid] = sid
+                source_used[sid].add(cid)
+                finalized[sid].add(idx)
+
+    # Pass 2: assign remaining entries and disambiguate any cross-source collisions.
+    renames: dict[str, list[tuple[str, str]]] = {}
+    for sid in all_sids:
+        if sid not in mutable:
+            continue
+        carts = next_sources[sid].get("cartridges") or []
+        pending_indices = [idx for idx in range(len(carts)) if idx not in finalized[sid]]
+        pending_indices.sort(
+            key=lambda i: (str(carts[i].get("cartridgeId", "")), str(carts[i].get("path", "")))
+        )
+        for idx in pending_indices:
+            c = carts[idx]
+            cid = str(c.get("cartridgeId", ""))
+            if cid not in claimed and cid not in source_used[sid]:
+                claimed[cid] = sid
+                source_used[sid].add(cid)
+                finalized[sid].add(idx)
+                continue
+
+            if "/" in cid:
+                sys_id, slug = cid.split("/", 1)
+            else:
+                sys_id = str(next_sources[sid].get("systemId", "unknown"))
+                slug = _to_kebab_slug(cid)
+
+            prefix = f"{sys_id}-"
+            source_tag = sid[len(prefix) :] if sid.startswith(prefix) and len(sid) > len(prefix) else sid
+
+            candidates = [
+                f"{sys_id}/{_to_kebab_slug(f'{source_tag}-{slug}')}",
+                f"{sys_id}/{_to_kebab_slug(f'{sid}-{slug}')}",
+            ]
+            chosen: str | None = None
+            for cand in candidates:
+                if cand not in claimed and cand not in source_used[sid]:
+                    chosen = cand
+                    break
+            if chosen is None:
+                base_slug = _to_kebab_slug(f"{sid}-{slug}")
+                n = 2
+                while True:
+                    cand = f"{sys_id}/{base_slug}-{n}"
+                    if cand not in claimed and cand not in source_used[sid]:
+                        chosen = cand
+                        break
+                    n += 1
+
+            c["cartridgeId"] = chosen
+            claimed[chosen] = sid
+            source_used[sid].add(chosen)
+            finalized[sid].add(idx)
+            renames.setdefault(sid, []).append((cid, chosen))
+
+        if carts:
+            carts.sort(key=lambda item: item["cartridgeId"])
+
+    return renames
 
 
 def check_zero_loss(
@@ -620,6 +776,23 @@ def validate_lock_file(
     configured = {s["id"]: s for s in sources_cfg.get("sources", [])}
     target_ids = [source_filter] if source_filter else sorted(configured.keys())
 
+    global_seen_cart_ids: dict[str, str] = {}
+    if source_filter is not None:
+        for other_sid in sorted(lock_sources.keys()):
+            if other_sid == source_filter:
+                continue
+            other_rec = lock_sources.get(other_sid)
+            if not isinstance(other_rec, dict):
+                continue
+            other_carts = other_rec.get("cartridges")
+            if not isinstance(other_carts, list):
+                continue
+            for other_c in other_carts:
+                if isinstance(other_c, dict):
+                    other_cid = other_c.get("cartridgeId")
+                    if isinstance(other_cid, str) and other_cid not in global_seen_cart_ids:
+                        global_seen_cart_ids[other_cid] = other_sid
+
     for sid in target_ids:
         if sid not in configured:
             errors.append(f"unknown source id {sid!r}")
@@ -690,6 +863,13 @@ def validate_lock_file(
                 errors.append(f"{sid}: invalid cartridgeId {cid!r}")
             elif cid in seen_cart_ids:
                 errors.append(f"{sid}: duplicate cartridgeId {cid!r}")
+            elif cid in global_seen_cart_ids:
+                errors.append(
+                    f"{sid}: duplicate cartridgeId {cid!r} across sources "
+                    f"(already defined in {global_seen_cart_ids[cid]!r})"
+                )
+            else:
+                global_seen_cart_ids[cid] = sid
             seen_cart_ids.add(cid)
             if not isinstance(c.get("sha256"), str) or not SHA256_RE.match(c["sha256"]):
                 errors.append(f"{sid}/{cid}: sha256 must be 64-char lowercase hex")
@@ -993,6 +1173,12 @@ def main(argv: list[str] | None = None) -> int:
     except SyncNetworkError as exc:
         print(f"FAIL network: {exc}", file=sys.stderr)
         return 2
+
+    disambiguate_cross_source_cartridge_ids(
+        next_sources,
+        prev_lock=prev_lock,
+        mutable_source_ids=({args.source} if args.source else None),
+    )
 
     next_lock = {
         "schema": LOCK_SCHEMA,

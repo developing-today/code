@@ -115,7 +115,7 @@ test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD
   // Each form consumes its own exact operands. Compare the fuel delta
   // to the number of opcodes, independent of immediate or LEB width.
   const v = [0x20,1];
-  const pairs = [0x23,0x24,0x25,0x28,0x2c,0x37,0x38,0x3b,0x4f,0x51,0x66,0x79,0x86,0xb5,0xce,0xd1,0xd5,0xd6,0xd7,0xd8,0xd9];
+  const pairs = [0x23,0x24,0x25,0x28,0x2c,0x37,0x38,0x3b,0x4f,0x51,0x66,0x79,0x86,0xb1,0xb5,0xce,0xd1,0xd5,0xd6,0xd7,0xd8,0xd9];
   const unary = [0x4d,0x53,0x64,0x83,0x84,0x89,0xa3,0xa4,0xa7,0xa9,0xc7,0xc9];
   const shifts = [0x6b,0x6c,0x6d,0x8b,0x8c,0x8d,0xac,0xcb,0xcc,0xcd];
   const code = op => op < 128 ? [0xfd,op] : [0xfd,op,1];
@@ -432,6 +432,25 @@ test("oracle: a Roc Worker consumes exact verified frames, including after inter
   const forged = await refused("replay", { ...request, replay: corrupt }, policy(retained));
   assert.equal(forged.metering.inputBytes, 0);
   t.diagnostic(JSON.stringify({ payload: content.length, frames: expected.length, ...m }));
+});
+
+test("oracle: dropping the entire range journal and the effect step cannot satisfy a retained pin", async t => {
+  const { input, policy, ref } = await rangeFixture();
+  const request = await input([{ ref, start: 1, end: 4 }]);
+  const live = await runIsolated(request, policy());
+  assert.ok(live.ok && live.journalRef && live.events.length === 1);
+  const pull = t.mock.fn(assert.fail), resolve = t.mock.fn(assert.fail);
+  const truncated = { ...request, actions: [{ op: "records" }], replay: [] };
+  const pinned = { pull, resolve, replayRef: live.journalRef };
+  const result = await refused("replay", truncated, policy(pinned));
+  assert.equal(result.metering.bandwidthBytes, 0);
+  // Preflight refusals happen before a worker reports transfer counters.
+  const openPermissions = t.mock.fn(assert.fail);
+  await refused("replay", request, policy(pinned, {}, { openPermissions }));
+  await refused("replay", truncated, policy({ ...pinned, replayRef: "bad-pin" }));
+  assert.equal(openPermissions.mock.callCount(), 0);
+  assert.equal(pull.mock.callCount(), 0);
+  assert.equal(resolve.mock.callCount(), 0);
 });
 
 test("oracle: a short range never releases a bad fragment or reads outside the grant", async () => {
@@ -816,6 +835,9 @@ test("isolated pages pin ordered public results and recheck every ID on offline 
     assert.equal(live.metering.bandwidthBytes, entry.bytes.length);
     const offline = { ...input, replay: live.events };
     const pin = { replayRef: live.journalRef };
+    assert.equal((await run(input, pin)).reason, "replay");
+    const truncated = await run({ ...input, actions: [], replay: [] }, pin, { bandwidthBytes: 0 });
+    assert.equal(truncated.reason, "replay");
     const again = await run(offline, pin, { bandwidthBytes: 0 });
     assert.equal(again.ok, true, again.reason);
     assert.equal(again.metering.bandwidthBytes, 0);
@@ -834,4 +856,33 @@ test("isolated pages pin ordered public results and recheck every ID on offline 
     grants.clear();
     assert.equal((await run(offline, pin)).reason, "capability");
   }
+});
+
+test("recorded first-party ticks need current, explicit clock authority on every pass", async () => {
+  const release = await fixture(original, { route: "first-party", approval: hash });
+  const policy = host({}, { recordedDemoClock: true });
+  const beat = { op: "tick", interval: 50, now: 50 };
+  const tape = { seed: "0", clock: "recorded", actions: [beat] };
+  const { object, summary } = await captureDemo(release, policy, tape);
+  assert.ok(summary.replayed && summary.restored);
+  assert.equal(summary.touchCommands, 0);
+  const proof = await verifyDemo(release, policy, object.id, object.bytes);
+  assert.equal(proof.object.id, object.id);
+  assert.ok(proof.metering.every(r => r.bandwidthBytes === 0));
+  assert.throws(() => captureDemo(release, policy, { ...tape, clock: undefined }), /demo-input/);
+  for (const change of [{ interval: -1 }, { now: 51 }, { participant: 0 }, { op: "effects" }])
+    assert.throws(() => captureDemo(release, policy, { ...tape, actions: [{ ...beat, ...change }] }), /demo-input/);
+  await assert.rejects(captureDemo(release, policy, {
+    ...tape, actions: [{ op: "tick", interval: 10, now: 10 }],
+  }), /capability/);
+  await assert.rejects(captureDemo(release, { ...policy, budget: { effects: 0 } }, tape), /effects/);
+  await assert.rejects(captureDemo(await fixture(), policy, tape), /capability/);
+  const notAsked = await fixture(original, { route: "first-party", approval: hash,
+    priv: { askedFor: [], canAskFor: [tick], noAdditional: false } });
+  await assert.rejects(captureDemo(notAsked, policy, tape), /capability/);
+  for (const h of [host(), { ...policy, grants: new Set() }])
+    await assert.rejects(verifyDemo(release, h, object.id, object.bytes), /capability/);
+  const grants = new Set(["time.tick"]);
+  const withdrawn = { ...policy, grants, observe() { grants.clear(); } };
+  await assert.rejects(verifyDemo(release, withdrawn, object.id, object.bytes), /capability|revoked/);
 });

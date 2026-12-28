@@ -67,7 +67,7 @@ Declared in `app.toml`:
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
 - **Identity & Program:** `id = "sticky-didit"` (`name = "Sticky Did-It"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "utility"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`)
 - **Web Interface:** `mode = "adapter"`, `route = "/sticky-didit"`, `wasm_bundle = "web/sticky-didit-web.wasm"`
-- **Purity & Permissions:** `purity = "impure"`, `permissions = ["document.put", "notes"]` (`core/App.roc:738` emits `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"`, subscribing to `"notes"` with empty `requests`; `"document.put"` is declared in `app.toml` `permissions` but not currently requested in `wants`; 22 inline `expect` checks in `core/App.roc`)
+- **Purity & Permissions** · `purity = "impure"`, `permissions = ["document.put", "notes"]`. The app normally subscribes to `notes`. It makes no `document.put` requests.
 
 Run from the repository root inside the pinned `pkgs/id` Nix shell:
 
@@ -85,4 +85,13 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/sticky-didit/stdio/build.sh
 - **Server / multi-surface host (`program/main.roc` -> `App.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `App.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
 - **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface backed by the same `core/App.roc` state machine.
-- **Host subscriptions & capability requests**: conforms to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `core/App.roc:738` defines `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"`, subscribing to the `notes` host stream while `app.toml` declares `permissions = ["document.put", "notes"]` and `purity = "impure"` (`"document.put"` is not currently emitted in `requests`).
+- The default [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) response is `{"v":1,"subscribe":["notes"],"requests":[]}`.
+
+### Local replay
+
+To start without the `notes` stream, pass the reserved unsigned seed
+`18446744073709551615` (`U64` maximum) at launch. In JavaScript, use
+`18446744073709551615n`. The app accepts the same participant inputs
+and asks for no subscriptions or requests, including before the first input.
+Only local saves include `"local_only":1`. Restoring one keeps the stream
+off. Existing `SD1` saves and other seeds retain the default subscription.

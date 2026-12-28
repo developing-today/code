@@ -1192,6 +1192,13 @@ const capBridgeModeGetter = /** @type {() => "embed" | "integrate"} */ (
   Object.getOwnPropertyDescriptor(CapBridge.prototype, "mode")?.get
 );
 
+// Match the replay verifier's first eight distinct tick subscriptions.
+// Browsers coerce longer delays to a signed 32-bit value, potentially
+// turning an out-of-range request into a rapid interval.
+export function hostTickIntervals(wants) {
+  return [...new Set(parseTickIntervals(wants))].slice(0, 8).filter(ms => ms <= 0x7fffffff);
+}
+
 /**
  * Persistent host session pool managing live `WebWasmApp` instances across
  * layout/tab/page switches without resetting WASM state when backgrounded.
@@ -1708,7 +1715,7 @@ export class WasmSessionPool {
       ) {
         continue;
       }
-      const intervals = parseTickIntervals(session.app.wants());
+      const intervals = hostTickIntervals(session.app.wants());
       for (const intervalMs of intervals) {
         const subName = `time.tick:${intervalMs}`;
         const gate = capBridgeCanSubscribe.call(session.capBridge, subName);
@@ -1986,6 +1993,7 @@ export function createRocWasmAppElementClass(
     #capBridge = null;
     #resizeObserver = null;
     #tickTimers = [];
+    #clockSignature = "";
     #state = "idle";
     #lastCols = null;
     #lastRows = null;
@@ -2173,20 +2181,28 @@ export function createRocWasmAppElementClass(
         clearInterval(timerId);
       }
       this.#tickTimers = [];
+      this.#clockSignature = "";
     }
 
     #syncTickTimers() {
-      this.#clearTickTimers();
-      if (this.#state !== "ready") return;
-      if (!this.#isAutoTickEnabled()) return;
       const sid = this.#sessionId;
-      if (!sid || !this.#pool.has(sid) || !this.#capBridge) return;
-      const intervals = parseTickIntervals(this.#pool.getWants(sid));
+      if (this.#state !== "ready" || !this.#isAutoTickEnabled() ||
+          !sid || !this.#pool.has(sid) || !this.#capBridge) {
+        if (this.#clockSignature) this.#clearTickTimers();
+        return;
+      }
+      const intervals = hostTickIntervals(this.#pool.getWants(sid));
+      const signature = intervals.join(",");
+      if (signature === this.#clockSignature) return;
+      this.#clearTickTimers();
+      this.#clockSignature = signature;
+      const timers = this.#tickTimers;
       for (const ms of intervals) {
         const gate = capBridgeCanSubscribe.call(this.#capBridge, `time.tick:${ms}`);
         if (!gate.ok) continue;
         const timerId = setInterval(() => {
-          if (this.#sessionId !== sid || !this.#pool.has(sid) || this.#state !== "ready") return;
+          if (timers !== this.#tickTimers || this.#sessionId !== sid ||
+              !this.#pool.has(sid) || this.#state !== "ready") return;
           this.#pool.sendHostEvent(sid, {
             cap: "time.tick",
             interval: ms,
@@ -2477,6 +2493,8 @@ export function createRocWasmAppElementClass(
       this.#ensureShadow();
       const sid = this.#sessionId;
       if (!sid || !this.#pool.has(sid) || !this.#stage) return null;
+      // An input, tick or restored snapshot can change the guest's clock.
+      this.#syncTickTimers();
       const rawView = this.#pool.getView(sid, this.#configuredDims());
       const safeOptions = options !== null && typeof options === "object" ? options : {};
       return renderSurface(this.#stage, rawView, {

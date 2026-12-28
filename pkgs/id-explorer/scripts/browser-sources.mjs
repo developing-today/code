@@ -7,7 +7,7 @@ import { digest, descriptor, MAX_PACK } from "../graph/pack.mjs";
 import { defaultBudget } from "../player/isolation/sandbox.mjs";
 
 const sha = data => createHash("sha256").update(data).digest("hex");
-const folder = slug => slug === "notes-wall" ? "examples/tutorials/notes-wall" : "apps/" + slug;
+export const browserFolder = slug => slug === "notes-wall" ? "examples/tutorials/notes-wall" : "apps/" + slug;
 const web = "examples/roc-web-wasm";
 const platform = web + "/platform.roc";
 const host = web + "/targets/wasm32/host.wasm";
@@ -70,17 +70,18 @@ export async function browserSources(root) {
     check(typeof slug === "string" && /^[a-z0-9-]{1,128}$/.test(slug), "app");
     check(storeId === undefined || typeof storeId === "string" &&
       /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(storeId), "store");
-    const dir = folder(slug);
+    const dir = browserFolder(slug);
     const main = dir + "/web/main.roc";
+    const compact = slug === "rain-harvest-calc" || slug === "launchpad";
     let linkedHost = host;
-    if (expectedBuild !== undefined || slug === "rain-harvest-calc") {
+    if (expectedBuild !== undefined || compact) {
       // The output is an admitted module and can exceed one graph pack.
       // Do not cache module buffers across a full registry.
       const output = dir + "/web/" + slug + "-web.wasm";
       const build = sha(await readFile(await local(output, false, defaultBudget.moduleBytes)));
       if (expectedBuild !== undefined) check(expectedBuild === build, output);
       // Only the final module digest selects the compact linked host.
-      if (slug === "rain-harvest-calc") linkedHost = dir + "/web/.review-host-" + build + ".wasm";
+      if (compact) linkedHost = dir + "/web/.review-host-" + build + ".wasm";
     }
     const records = new Map(), visiting = new Set();
     async function visit(name) {
@@ -160,7 +161,7 @@ export async function browserRebuild({ root, registry }, pins, catalogSha256) {
     if (service) continue;
     const pin = pins.get(id);
     check(pin && pin.id === id && pin.version === version && pin.revision === sourceCommit &&
-      sourcePath === "pkgs/id/" + folder(id) && typeof pin.app === "string" &&
+      sourcePath === "pkgs/id/" + browserFolder(id) && typeof pin.app === "string" &&
       typeof pin.wasmSha256 === "string" && /^[a-f0-9]{64}$/.test(pin.wasmSha256), "registry");
     entries.push({ ...row, wasmSha256: pin.wasmSha256 });
   }

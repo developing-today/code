@@ -257,3 +257,36 @@ Restrictions apply to responses by the signer or on behalf of a restricted
 owner. Reading a delivered notice, revoking a representative, reporting
 abuse and signing in remain independent. Login restrictions do not impose
 this restriction. All controls use the same private SQLite catalog.
+
+## Stage metrics in private PM and ID
+
+Set `host.stageMetrics` to true in an authenticated review mount to
+offer **Stage metrics**. This page uses the existing same-origin
+administration POST. The request carries only `op` set to `stages`
+and `owner` set to the current account. Keep the response uncached.
+Abort the mount on account, role, assignment or surface changes.
+
+The service requires the direct operator, private clearance and a
+separate `metrics` permission before collecting and again at delivery.
+A runtime editor or PM site operator has no metrics access by default.
+The metrics role grants no edits. The trusted `stagePlan(actor)` binding
+returns the options for one [approved comparison](run-admin-stages.md).
+The service must fix membership, filters, retention, read cadence and
+the access signal. Every partition and the administrator must still
+authorize the read. A denied refresh clears the previous result.
+
+Both apps display the same redacted stage costs, transfer percentiles,
+window and loss warning. Site selection identifies the scope of the
+comparison without exposing deployment or instance IDs. Browsers have
+no controls over the measured group or cutoff. The private fixture
+uses a fixed clock and two synthetic contributions. No public route,
+live assignment or PM offline cache is configured.
+
+For Fleet verification, run the following from `pkgs/id-explorer`
+with Chromium available.
+
+```sh
+node --experimental-transform-types --test test/account-administration.test.mjs test/run-admin-stages.test.mjs
+node --experimental-transform-types test/account-review-browser.mjs
+node test/run-dashboard-browser.mjs
+```

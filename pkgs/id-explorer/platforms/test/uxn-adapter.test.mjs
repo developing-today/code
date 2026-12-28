@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { assertAdapterContract, validateDiagnostics } from "../adapter-contract.mjs";
 import {
   createUxnAdapter,
+  validateUxnCoreWasm,
   validateUxnRom,
   UXN_WIDTH,
   UXN_HEIGHT,
@@ -18,6 +19,10 @@ import { sha256Hex } from "../sha256.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixturesDir = path.resolve(here, "../fixtures/uxn");
+const coreWasmBytes = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "core/uxn_core.wasm")));
+const badImportWasm = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "bad-import.wasm")));
+const oversizedMemWasm = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "oversized-mem.wasm")));
+const startSectionWasm = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "start-section.wasm")));
 const beaconRom = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "beacon.rom")));
 const denyProbeRom = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "deny-probe.rom")));
 const infLoopRom = new Uint8Array(fs.readFileSync(path.join(fixturesDir, "infinite-loop.rom")));
@@ -28,7 +33,7 @@ function pixelRgba(rgba, x, y) {
   return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]];
 }
 
-test("Uxn adapter satisfies Contract #3 with true instructionStep (oracle: adapter-contract.mjs)", () => {
+test("Uxn adapter satisfies Contract #3 with true instructionStep and browser-wasm-sync (oracle: adapter-contract.mjs)", () => {
   const adapter = createUxnAdapter();
   const desc = assertAdapterContract(adapter);
   assert.equal(desc.systemId, "uxn");
@@ -39,7 +44,28 @@ test("Uxn adapter satisfies Contract #3 with true instructionStep (oracle: adapt
   const diag = adapter.getDiagnostics();
   assert.equal(validateDiagnostics(diag).ok, true);
   assert.equal(diag.instructionStep, true);
-  assert.equal(diag.executionTier, "browser-js-interpreter");
+  assert.equal(diag.executionTier, "browser-wasm-sync");
+
+  // Lazy load fails closed when coreWasmBytes is omitted.
+  const noCore = adapter.load(beaconRom, { cartId: "uxn/beacon" });
+  assert.equal(noCore.ok, false);
+  assert.equal(noCore.code, "missing_core_wasm");
+});
+
+test("Uxn WASM core is import-free and rejects negative WASM fixtures (oracle: W3C WASM section contract)", () => {
+  const valid = validateUxnCoreWasm(coreWasmBytes);
+  assert.equal(valid.ok, true);
+  const mod = new WebAssembly.Module(coreWasmBytes);
+  assert.equal(WebAssembly.Module.imports(mod).length, 0);
+
+  assert.equal(validateUxnCoreWasm(badImportWasm).code, "imports_forbidden");
+  assert.equal(validateUxnCoreWasm(oversizedMemWasm).code, "memory_too_large");
+  assert.equal(validateUxnCoreWasm(startSectionWasm).code, "start_section_forbidden");
+
+  const adapter = createUxnAdapter();
+  assert.equal(adapter.load(beaconRom, { coreWasmBytes: badImportWasm }).code, "imports_forbidden");
+  assert.equal(adapter.load(beaconRom, { coreWasmBytes: oversizedMemWasm }).code, "memory_too_large");
+  assert.equal(adapter.load(beaconRom, { coreWasmBytes: startSectionWasm }).code, "start_section_forbidden");
 });
 
 test("Uxn validator rejects empty, non-byte, and oversized ROMs (oracle: 64 KiB RAM - 0x0100)", () => {
@@ -50,16 +76,6 @@ test("Uxn validator rejects empty, non-byte, and oversized ROMs (oracle: 64 KiB 
 });
 
 test("Uxn CPU executes all core opcodes, modes (2/r/k), div-by-zero, and circular stack wrap (oracle: Uxn spec)", () => {
-  // Hand-assembled micro-program testing:
-  // LIT2 0x0304 ADD2k -> keeps 0x0304, wait let's test:
-  // LIT 0x05 LIT 0x03 ADD (0x08)
-  // LIT 0x05 LIT 0x03 SUB (0x02)
-  // LIT 0x05 LIT 0x03 MUL (0x0f)
-  // LIT 0x09 LIT 0x00 DIV (0x00 — Uxn div-by-zero yields 0)
-  // LIT 0x10 LIT 0x21 SFT (0x10 >> 1 << 2 = 0x20)
-  // LITr 0x42 STHr (moves 0x42 from rst to wst)
-  // LIT 0xaa DUPk POP (keep mode preserves 0xaa)
-  // LIT2 0x1234 SWP2 (0x3412? no, SWP2 swaps two shorts)
   const prog = new Uint8Array([
     0x80, 0x05, 0x80, 0x03, 0x18,       // -> [8]
     0x80, 0x05, 0x80, 0x03, 0x19,       // -> [8, 2]
@@ -77,7 +93,7 @@ test("Uxn CPU executes all core opcodes, modes (2/r/k), div-by-zero, and circula
     0x80, 0xff, 0x80, 0x0f, 0x1e,       // EOR -> 0xf0
     0x00,                               // BRK
   ]);
-  const adapter = createUxnAdapter();
+  const adapter = createUxnAdapter({ coreWasmBytes });
   assert.equal(adapter.load(prog, { cartId: "uxn/op-test" }).ok, true);
 
   // Step 1 instruction at a time and confirm cycles increments by exactly 1.
@@ -96,7 +112,7 @@ test("Uxn CPU executes all core opcodes, modes (2/r/k), div-by-zero, and circula
 });
 
 test("Uxn beacon.rom renders 2bpp sprite, handles Controller input, emits Audio0 metadata, and snapshots cleanly (oracle: build_fixtures.mjs)", () => {
-  const adapter = createUxnAdapter();
+  const adapter = createUxnAdapter({ coreWasmBytes });
   const loadRes = adapter.load(beaconRom, { cartId: "uxn/beacon" });
   assert.equal(loadRes.ok, true);
 
@@ -152,7 +168,7 @@ test("Uxn beacon.rom renders 2bpp sprite, handles Controller input, emits Audio0
 });
 
 test("Uxn default-denies System/expansion, Console, File0/1, Datetime, and reserved ports (oracle: deny-probe.rom)", () => {
-  const adapter = createUxnAdapter();
+  const adapter = createUxnAdapter({ coreWasmBytes });
   assert.equal(adapter.load(denyProbeRom, { cartId: "uxn/deny-probe" }).ok, true);
   const res = adapter.runFrame();
   assert.equal(res.ok, true);
@@ -174,7 +190,7 @@ test("Uxn default-denies System/expansion, Console, File0/1, Datetime, and reser
 });
 
 test("Uxn enforces bounded instruction fuel per frame on infinite-loop.rom (oracle: maxFuelPerFrame)", () => {
-  const adapter = createUxnAdapter();
+  const adapter = createUxnAdapter({ coreWasmBytes });
   assert.equal(adapter.load(infLoopRom, { cartId: "uxn/infinite-loop" }).ok, true);
   const res = adapter.runFrame();
   assert.equal(res.ok, false);
@@ -200,33 +216,53 @@ test("Uxn fixtures manifest matches schema and on-disk SHA-256 digests (oracle: 
   }
 });
 
-test("Uxn restore() rejects negative frameCount/cycles, out-of-range pc/wstPtr/rstPtr, and partial palette atomically (oracle: state invariants)", () => {
-  const adapter = createUxnAdapter();
+test("Uxn restore() rejects corrupt binary state headers, checksum mismatches, and out-of-range fields atomically (oracle: state invariants)", () => {
+  const adapter = createUxnAdapter({ coreWasmBytes });
   assert.equal(adapter.load(beaconRom, { cartId: "uxn/beacon" }).ok, true);
   assert.equal(adapter.runFrame().ok, true);
   const snap = adapter.snapshot();
   assert.equal(snap.ok, true);
+  assert.equal(typeof snap.envelope.payload.stateBase64, "string");
+  assert.equal(typeof snap.envelope.payload.stateSha256, "string");
   const baseline = adapter.getDiagnostics();
 
-  const cases = [
-    ["negative frameCount", (p) => { p.frameCount = -1; }],
-    ["negative cycles", (p) => { p.cycles = -5; }],
-    ["pc > 0xffff", (p) => { p.pc = 0x10000; }],
-    ["pc < 0", (p) => { p.pc = -1; }],
-    ["wstPtr > 0xff", (p) => { p.wstPtr = 256; }],
-    ["rstPtr < 0", (p) => { p.rstPtr = -1; }],
-    ["partial palette (palR only)", (p) => { delete p.palG; delete p.palB; }],
-    ["palette length mismatch", (p) => { p.palR = [0, 1, 2]; }],
-  ];
-  for (const [name, mutate] of cases) {
+  const rawBytes = new Uint8Array(Buffer.from(snap.envelope.payload.stateBase64, "base64"));
+
+  const makeMutatedEnv = (mutateBytes) => {
+    const copy = new Uint8Array(rawBytes);
+    mutateBytes(copy);
     const env = structuredClone(snap.envelope);
-    mutate(env.payload);
+    env.payload.stateBase64 = Buffer.from(copy).toString("base64");
+    env.payload.stateSha256 = sha256Hex(copy);
+    return env;
+  };
+
+  const cases = [
+    ["bad magic", makeMutatedEnv((b) => { b[0] ^= 0xff; }), "invalid_payload"],
+    ["bad state header version", makeMutatedEnv((b) => { new DataView(b.buffer).setUint32(4, 99, true); }), "invalid_payload"],
+    ["pc > 0xffff", makeMutatedEnv((b) => { new DataView(b.buffer).setUint32(8, 0x10000, true); }), "invalid_payload"],
+    ["wstPtr > 0xff", makeMutatedEnv((b) => { new DataView(b.buffer).setUint32(12, 256, true); }), "invalid_payload"],
+    ["rstPtr > 0xff", makeMutatedEnv((b) => { new DataView(b.buffer).setUint32(16, 256, true); }), "invalid_payload"],
+    ["invalid vectorKind", makeMutatedEnv((b) => { new DataView(b.buffer).setUint32(24, 99, true); }), "invalid_payload"],
+    ["checksum mismatch", (() => {
+      const env = structuredClone(snap.envelope);
+      env.payload.stateSha256 = "0".repeat(64);
+      return env;
+    })(), "state_checksum_mismatch"],
+    ["truncated stateBase64", (() => {
+      const env = structuredClone(snap.envelope);
+      env.payload.stateBase64 = Buffer.from(rawBytes.subarray(0, 64)).toString("base64");
+      env.payload.stateSha256 = sha256Hex(rawBytes.subarray(0, 64));
+      return env;
+    })(), "invalid_payload"],
+  ];
+
+  for (const [name, env, expectedCode] of cases) {
     const res = adapter.restore(env);
     assert.equal(res.ok, false, `expected reject for ${name}`);
-    assert.equal(res.code, "invalid_payload", `expected invalid_payload for ${name}`);
+    assert.equal(res.code, expectedCode, `expected ${expectedCode} for ${name}, got ${res.code}`);
     assert.equal(adapter.getDiagnostics().frameCount, baseline.frameCount);
     assert.equal(adapter.getDiagnostics().pc, baseline.pc);
     assert.equal(adapter.getDiagnostics().cycles, baseline.cycles);
   }
 });
-

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
+import { createPageSession } from "../player/graph-page-session.mjs";
+import { graphPageSnapshot } from "../player/graph-pages.mjs";
 import {
   RunSession, exportRunJson, reimportRunBundle, verifyRunTranscript,
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
@@ -266,4 +269,86 @@ test("file-object replies require the held descriptor, exact bytes and size, and
   assert.equal(result.decisions[0].binding, ref);
   assert.equal(result.decisions[0].ref, file.hash);
   assert.equal((await pinned.exact(result.transcript)).status, "exact");
+});
+
+async function pageRecording(wasm) {
+  const ids = Array.from({ length: 5 }, (_, i) => digest(Uint8Array.of(i)));
+  const query = "search:café", snapshot = graphPageSnapshot(query, ids, ids.length);
+  const args = { query, ref: snapshot.ref, limit: 2, cursor: null };
+  const entry = catalogEntry(wasm ?? buildSyntheticRocWasmBytes({}, {
+    wants: JSON.stringify({ requests: [{ cap: "graph.get", id: "p0", args }] }),
+    afterUpdateWants: '{"requests":[]}',
+  }));
+  entry.evidence.appId = "viewer";
+  const { appId, appVersion, buildSha256 } = entry.evidence;
+  const run = new RunSession({ appId, appVersion, buildSha256, seed: 13n, runId: "prior-viewer",
+    guest: await WebWasmApp.fromModule(entry.module, 13n, { buildSha256 }) });
+  const options = {
+    admission: { publisher: "host", app: appId, buildSha256, allowed: [snapshot.ref], expires: Date.now() + 60_000 },
+    policy: "viewer-policy", active: id => id === snapshot.ref, maxPageSize: 2,
+    visible: (_, id) => id === snapshot.ref || ids.includes(id), resolve: () => snapshot,
+    budget: { source: "viewer", maxOpen: 1, maxObjectBytes: 1 << 20, inFlightBytes: 1 << 20,
+      bandwidthBytes: 1 << 20, outputBytes: 1 << 20, effects: 8 },
+  };
+  run.start();
+  if (wasm) run.input(JSON.stringify({ query, ref: snapshot.ref }));
+  const pages = createPageSession(options);
+  for (let i = 0; i < (wasm ? 3 : 1); ++i) assert.equal(await pages.issue(run), 1);
+  assert.equal(await pages.issue(run), 0);
+  run.end();
+  const { events, journalRef } = pages.finish();
+  const held = { ...options, replay: events, replayRef: journalRef, budget: { ...options.budget, bandwidthBytes: 0 } };
+  const bundle = run.exportBundle(), text = exportRunJson(bundle);
+  const host = { archive: [entry], local: () => "active", retainedPages: () => held };
+  return { ids, held, host, text, bundle };
+}
+
+test("exact page replay requires the local journal, snapshot and original ordered cursor, without live effects", async t => {
+  const { ids, held, host, text, bundle } = await pageRecording();
+  t.mock.method(globalThis, "fetch", assert.fail);
+  const reader = { id: "never/v1", read: t.mock.fn(assert.fail) };
+  const selected = [];
+  const player = historicalPlayer({ ...host, adapter: reader, current: reader, retainedPages(context) {
+    selected.push(context);
+    return held;
+  } });
+  assert.deepEqual(await player.exact(text), { status: "exact", publishable: false,
+    finalStateHash: bundle.frames.at(-1).stateHash, retracted: false });
+  assert.deepEqual(selected, [{ release: host.archive[0].evidence,
+    source: { runId: "prior-viewer", sha256: JSON.parse(text).sha256 } }]);
+  await assert.rejects(player.play(text), /unsupported-effect/);
+  for (const [patch, reason] of [
+    [{ replay: undefined }, "missing-page-journal"], [{ replayRef: undefined }, "missing-page-journal"],
+    [{ replay: [] }, "invalid-page-journal"], [{ policy: "different" }, "invalid-page-journal"],
+    [{ admission: { ...held.admission, buildSha256: sha("another build") } }, "changed-release"],
+    [{ visible: (_, id) => id !== ids[1] }, "invalid-page-journal"],
+    [{ resolve: () => null }, "invalid-page-journal"],
+  ]) {
+    const result = await historicalPlayer({ ...host, retainedPages: () => ({ ...held, ...patch }) }).exact(text);
+    assert.deepEqual(result, { status: "incomplete", reason, publishable: false });
+  }
+  const quarantined = historicalPlayer({ ...host, local: () => "quarantined", retainedPages: assert.fail });
+  assert.equal((await quarantined.exact(text)).status, "inspection-only");
+  const safe = historicalPlayer({ ...host, local: () => "local-retracted" });
+  assert.equal((await safe.exact(text)).retracted, true);
+  for (const change of [v => v.items.reverse(), v => { v.cursor.context = ids[0]; }]) {
+    const { header, frames } = structuredClone(bundle);
+    change(frames.find(f => f.kind === "host_event").payload.event.value);
+    const result = await historicalPlayer(host).exact(exportRunJson({ header, frames }));
+    assert.equal(result.reason, "changed-page");
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(reader.read.mock.callCount(), 0);
+});
+
+if (process.env.ID_GRAPH_PAGES_WEB) test("retained Roc viewer verifies all three historical pages offline", async t => {
+  const { host, held, text, bundle, ids } = await pageRecording(await readFile(process.env.ID_GRAPH_PAGES_WEB));
+  t.mock.method(globalThis, "fetch", assert.fail);
+  assert.deepEqual(bundle.frames.filter(f => f.kind === "host_event").flatMap(f => f.payload.event.value.items), ids);
+  const result = await historicalPlayer(host).exact(text);
+  assert.equal(result.status, "exact", result.reason);
+  assert.equal(result.finalStateHash, bundle.frames.at(-1).stateHash);
+  const wrong = { ...held, replay: held.replay.toReversed() };
+  assert.equal((await historicalPlayer({ ...host, retainedPages: () => wrong }).exact(text)).reason, "invalid-page-journal");
+  assert.equal(fetch.mock.callCount(), 0);
 });

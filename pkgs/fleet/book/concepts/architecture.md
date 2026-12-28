@@ -175,8 +175,9 @@ pools, the Cloudflare leg versus the tailnet fallback, recovery — are in
    repos, read from the GitHub API.
 3. The tier cascade picks a surface: a hard `--surface` pin first, then
    follow-up affinity, then free GitHub-hosted Actions (least-loaded owner,
-   least-recently-used rotation), then Blacksmith within its minute budget,
-   then codespaces as the last resort. Every step appends a reasoning line.
+   least-recently-used rotation), then codespaces as the last resort. (A
+   Blacksmith tier sat between Actions and codespaces until it was
+   disabled on 2026-12-28.) Every step appends a reasoning line.
 4. The adapter mints the token the surface dispatches as (a GitHub App
    installation token, or the signed-in user's token), snapshots the host
    repo's existing workflow runs, and POSTs the `fleet-command.yml` workflow
@@ -188,3 +189,10 @@ pools, the Cloudflare leg versus the tailnet fallback, recovery — are in
 6. The caller follows the run with `fleet queue session status|result
 <handle>`; the portable form `OWNER/REPO#RUN_ID` resolves the same run
    without the local store. Full detail: [Placement and remote dispatch](placement.md).
+## Scheduled fleet automation
+
+While placement dispatches on-demand runs across GitHub Actions, Blacksmith,
+and codespaces, recurring fleet automation across Muse cron, OpenCode and
+laptop systemd timers, GitHub Actions scheduled workflows, and Cloudflare
+Worker cron triggers is cataloged in the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

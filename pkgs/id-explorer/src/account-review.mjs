@@ -9,6 +9,7 @@ import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
 import { showAccountReport, showReportForm } from "./account-report-view.mjs";
 import { caseReview } from "./account-case-review.mjs";
 import { showOutbox } from "./account-notice-outbox.mjs";
+import { showStageMetrics } from "./account-stage-metrics.mjs";
 import { showCounters } from "./account-counter-review.mjs";
 
 const names = {
@@ -719,6 +720,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     ...(candidates.length ? [["report", "Report an account"]] : []),
     ...(preferences ? [["transactions", "Transaction settings"]] : []),
     ...(host.storage === true ? [["storage", "Storage"]] : []),
+    ...(host.stageMetrics === true ? [["stages", "Stage metrics"]] : []),
     ...(host.administration === true ? [
       ...(host.peerNotices === true ? [["peers", "Peer notices"]] : []),
       ["priority", "Priority review"], ["outbox", "Notice outbox"], ["operator", "Counter review"], ["admin", "Administration"],
@@ -743,6 +745,13 @@ export function mountAccountReview(root, { app, host, signal }) {
       list.replaceChildren();
       detail.replaceChildren();
       settingsPanel = showTransactionNotifications(list, { ...host.transactions, user: wallet, store, signal });
+    } else if (name === "stages") {
+      list.replaceChildren();
+      if (host.stageMetrics !== true) throw Error("Metrics unavailable");
+      const report = await call("administration", { owner: actor, op: "stages" });
+      live();
+      if (host.stageMetrics !== true || view !== name) throw Error("Metrics unavailable");
+      showStageMetrics(list, report, element);
     } else if (name === "storage") {
       list.replaceChildren();
       detail.replaceChildren();

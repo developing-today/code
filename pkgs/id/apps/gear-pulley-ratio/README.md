@@ -12,14 +12,14 @@ Tooth counts run from 1 to 10000, diameters and centre distances from 0.1 to 999
 
 `app.toml` (`id = "gear-pulley-ratio"`, `name = "Gear & Pulley Ratio"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gear-pulley-ratio`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gear-pulley-ratio-web.wasm"` (`core/App.roc` returns `wants = |_model| "{}"` and includes 59 inline `expect` tests).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/gear-pulley-ratio/core/main.roc  # 59 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && bash program/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && bash web/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && bash stdio/build.sh'
+nix develop ./pkgs/id --command bash -c 'cd pkgs/id/apps/gear-pulley-ratio && node test-web.mjs'
 ```
 
 ## Host ABI & Platform Contract
