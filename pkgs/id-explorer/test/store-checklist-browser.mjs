@@ -460,7 +460,8 @@ try {
   await end();
   await open.tap();
   await start.tap();
-  await prompt.waitFor();
+  await prompt.getByText("Allowed for one run (1)", { exact: true }).waitFor();
+  assert.equal(await prompt.getByRole("checkbox", { name: "Receive clock ticks" }).isChecked(), false);
   await allowClock();
   assert.deepEqual((await state()).decisions.slice(3), [
     ["grant", ["time.tick"]], ["revoke", ["time.tick"]], ["grant", ["time.tick"]], ["grant", ["time.tick"]],

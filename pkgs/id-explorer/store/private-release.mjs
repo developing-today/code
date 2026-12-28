@@ -66,7 +66,7 @@ function install({ signal, reader, publisher, app, query: input, home,
   // A new port proves that the release is still available. It does not
   // create another wallet. Keep only this reader's decisions in memory,
   // never the release, its bytes, the worker, or its session snapshot.
-  const prompts = document.createElement("div");
+  const appSurface = document.createElement("div");
   let policy;
 
   function matches(row) {
@@ -86,7 +86,8 @@ function install({ signal, reader, publisher, app, query: input, home,
     const surface = document.createElement("div");
     const dashboard = document.createElement("div");
     const permissions = document.createElement("div");
-    region.append(button, state, surface, dashboard, permissions, prompts);
+    appSurface.replaceChildren(surface);
+    region.append(button, state, appSurface, dashboard, permissions);
     let view;
 
     button.addEventListener("click", async event => {
@@ -107,7 +108,7 @@ function install({ signal, reader, publisher, app, query: input, home,
         if (!lifetime.aborted) state.textContent = accepted ? "Private session closed." : "Release unavailable.";
       }, { once: true });
       try {
-        policy ??= createLaunchPolicy({ user: reader, keys, prompt: launchDialog(prompts), append });
+        policy ??= createLaunchPolicy({ user: reader, keys, prompt: launchDialog(appSurface), append });
         const launchPolicy = policy;
         port = await connect(live);
         clearTimeout(timeout);
