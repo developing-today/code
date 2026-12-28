@@ -114,3 +114,13 @@ node pkgs/id/apps/fillomino/test-web.mjs
 
 All game rules live in `game/Game.roc`; `program/main.roc` and `web/main.roc`
 expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.
+
+## Host ABI & Platform Contracts
+
+Follows the [`roc-world` Host ABI](../../examples/roc-world/ABI.md):
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; `game/Game.roc:63`).
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`; built by `web/build.sh` to `web/fillomino-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc:69`), wrapping `update(m, 0, line)`.
+- **ABI Callbacks & Purity:** `layout` (`game/Game.roc:554`) delegates to `view(model)`; `wants = |_model| "{}"` (`game/Game.roc:557`) matches `app.toml` `purity = "pure"` and `permissions = []`; `records` (`game/Game.roc:565`), `snapshot` (`game/Game.roc:601`), and `restore` (`game/Game.roc:616`) implement the canonical JSON state and snapshot hooks.
+- **Text-Surface Adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through `program/main.roc` with `default_surface = "text"` and `line_mode = true`.
