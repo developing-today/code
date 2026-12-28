@@ -115,3 +115,8 @@ id world join HOST_NODE --capability TOKEN       # then: /input 33  (drops in co
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:987-988` returns `wants = |_model| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "pure"`, `permissions = []`; `Game.program` at
+  `game/Game.roc:72`, 103 inline `expect` checks).

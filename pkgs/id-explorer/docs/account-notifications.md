@@ -205,3 +205,15 @@ ID, unit and outcome alongside ordinary notice metadata. Recheck
 access on that destination independently. The host owns cancellation
 on logout or a wallet change. Delivery runs on inbox refresh. Nothing
 pushes externally, edits payments or removes unsigned receipts.
+
+For a trusted top-level wallet on HTTPS, set `host.transactions.receipts`
+to the [receipt inbox](../src/payments/recording.md#private-receipt-inbox)
+configuration for the same unit. Supply its pinned `authority`, `unit`,
+`current(account, unit, tx_id)`, `phase(tx_id)` and optional
+`signEscalation(record)`. Keep this configuration stable for the session.
+The account panel supplies the authenticated wallet, transaction ID
+and lifetime. Only settled notices for that unit offer **Review receipt**.
+Opening it rechecks the notice and the wallet's current queue separately.
+It signs nothing. **Open transaction** remains available independently
+for ordinary history, including failures. The receipt view closes on
+navigation, refresh or sign-out.

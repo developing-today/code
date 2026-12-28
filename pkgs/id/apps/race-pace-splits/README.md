@@ -50,3 +50,10 @@ bash stdio/build.sh           # builds stdio/race-pace-splits-stdio
   - [stdio/main.roc](stdio/main.roc) — binds `App.stdio_program` to [roc-stdio/platform.roc](../../examples/roc-stdio/platform.roc).
 - **Manifest parity ([app.toml](app.toml))**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
+
+## Scheduled Checks & Fleet Registry
+
+Recurring CI verification covering the `race-pace-splits` Roc Plaza calculator app (`pkgs/id/apps/race-pace-splits`) is cataloged in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md):
+
+- [ID Roc Game Checks](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *` UTC daily)
+- [ID Workspace Checks](../../../../.github/workflows/id-check.yml) (`41 8 * * *` UTC daily)

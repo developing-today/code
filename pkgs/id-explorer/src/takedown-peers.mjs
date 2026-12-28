@@ -84,13 +84,13 @@ export async function issuePeerNotice(authority, trust, provenance, authorize) {
   return packet;
 }
 
-export async function retainPeerNotice(authority, trust, input) {
+export async function retainPeerNotice(authority, trust, input, current = () => true) {
   let packet;
   try { packet = federationSnapshot(input); } catch { check(false); }
   check(packet && Object.keys(packet).join() === "notice,attestation");
   const { sql, atomic } = authority;
   const { home: origin, provenance } = validate(packet.notice);
-  const allowed = () => home(sql) !== origin && trust.takedownPeer?.(origin) === true;
+  const allowed = () => home(sql) !== origin && trust.takedownPeer?.(origin) === true && current() === true;
   check(allowed());
   const id = await verify(packet);
   return atomic(() => {

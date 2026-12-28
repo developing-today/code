@@ -9,11 +9,14 @@ const mounted = new WeakMap();
 const check = ok => { if (!ok) throw Error("receipt-unavailable"); };
 const routes = { site: "site admins", world: "world owners", both: "world owners and site admins" };
 
-export function mountReceiptInbox(region, { account, unit, authority, signal, current, phase, signEscalation }) {
+export function mountReceiptInbox(region, {
+  account, unit, authority, signal, current, phase, signEscalation, tx_id: selected,
+}) {
   const doc = region.ownerDocument, view = doc.defaultView;
   check(view && view === view.top && view.location.protocol === "https:" && region !== doc.body &&
     doc.body?.contains(region) && signal instanceof AbortSignal && !signal.aborted &&
-    publicKey(account) && publicKey(authority) && identifier(unit) && current(account, unit) === true);
+    publicKey(account) && publicKey(authority) && identifier(unit) && current(account, unit) === true &&
+    (selected === undefined || graphId(selected)));
   mounted.get(region)?.();
   const lifetime = new AbortController();
   const panel = doc.createElement("section");
@@ -27,7 +30,8 @@ export function mountReceiptInbox(region, { account, unit, authority, signal, cu
     parent.append(node);
     return node;
   }
-  add(panel, "h2", "Pending receipts · " + unit);
+  add(panel, "h2", (selected ? "Receipt · " : "Pending receipts · ") + unit);
+  if (selected) add(panel, "code", selected);
   const status = add(panel, "p");
   status.setAttribute("role", "status");
   const content = add(panel, "div");
@@ -63,7 +67,7 @@ export function mountReceiptInbox(region, { account, unit, authority, signal, cu
       if (live()) {
         reset();
         status.textContent = "Could not confirm this receipt. Reload to check its current state.";
-        button(content, "Reload receipts", () => list(0));
+        button(content, selected ? "Reload receipt" : "Reload receipts", open);
       }
     } finally {
       busy = false;
@@ -87,6 +91,21 @@ export function mountReceiptInbox(region, { account, unit, authority, signal, cu
     const result = await response.json();
     check(live());
     return result;
+  }
+  async function locate() {
+    const { item, after } = await request("locate", { tx_id: selected });
+    check(live() && (item === null || (item.tx_id === selected && graphId(item.digest) &&
+      Number.isSafeInteger(after) && after >= 0)));
+    return { item, after };
+  }
+  async function open() {
+    if (!selected) return list(0);
+    reset();
+    status.textContent = "Checking this receipt…";
+    const { item, after } = await locate();
+    if (item) return review(item, after);
+    status.textContent = "No pending receipt for this transaction.";
+    button(content, "Refresh receipt", open);
   }
   async function list(after, notice) {
     reset();
@@ -117,7 +136,7 @@ export function mountReceiptInbox(region, { account, unit, authority, signal, cu
     const selection = { after, tx_id, digest };
     const proof = await request("verify", selection);
     check(live() && (proof.recording === null || graphId(proof.recording)));
-    button(content, "Back to receipts", () => list(0));
+    button(content, selected ? "Refresh receipt" : "Back to receipts", open);
     status.textContent = !proof.recording ? "Awaiting recording publication." :
       proof.verified ? "Recording verified." : "Recording verification incomplete.";
     const details = add(content, "details");
@@ -133,6 +152,9 @@ export function mountReceiptInbox(region, { account, unit, authority, signal, cu
     nested = mountPhaseReview(box, { signer, nextIntent, principal: account, account, unit, tx_id, authority,
       current: live, signal: lifetime.signal, async load() {
         check(live());
+        // Recheck private access and queue residence even if the phase
+        // loader can still read a published recording after withdrawal.
+        if (selected) check((await locate()).item?.digest === digest);
         const data = await load();
         check(live() && data.verification.digest === digest);
         return data;
@@ -147,19 +169,23 @@ export function mountReceiptInbox(region, { account, unit, authority, signal, cu
     for (const target of item.choices) {
       check(Object.hasOwn(routes, target));
       button(form, "Sign escalation to " + routes[target], async () => {
-        const fresh = await request("queue", { after });
-        check(live() && form.textContent === original && fresh.items.some(row =>
-          row.tx_id === tx_id && row.digest === digest && row.choices.includes(target)));
+        const rows = selected ? [(await locate()).item] : (await request("queue", { after })).items;
+        check(live() && form.textContent === original && rows.some(row =>
+          row?.tx_id === tx_id && row.digest === digest && row.choices.includes(target)));
         const record = Object.freeze({ unit, tx_id, account, digest, target,
           idempotency_key: "receipt-" + crypto.randomUUID(), valid_until: Date.now() + 120_000 });
         const signature = await signEscalation(record);
         check(await verifies(account, signature, "escalate", record) && live() && form.textContent === original);
         const result = await request("escalate", { ...selection, proof: { record, signature } });
         check(graphId(result.event) && result.target === target);
-        await list(after, "Escalated to " + routes[target] + ". Refresh to check the queue.");
+        const notice = "Escalated to " + routes[target] + ". Refresh to check the queue.";
+        if (!selected) return list(after, notice);
+        reset();
+        status.textContent = notice;
+        button(content, "Refresh receipt", open);
       });
     }
     const original = form.textContent;
   }
-  return Object.freeze({ ready: run(() => list(0)), close });
+  return Object.freeze({ ready: run(open), close });
 }

@@ -20,17 +20,17 @@ Use `example` (runs `yield 50 20 90`), `help`, or `reset` (clears the challenge 
 - **Route:** `/rain-harvest-calc` (`[interfaces.web] mode = "adapter"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rain-harvest-calc-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` emits `{}`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:36` `wants = |_model| "{}"`; see [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 - **Tests:** `core/App.roc` contains 31 inline `expect` checks (`roc test core/main.roc`)
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/rain-harvest-calc/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/rain-harvest-calc/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/rain-harvest-calc/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/rain-harvest-calc/stdio/build.sh
 ```
 
 ## Challenge mode
@@ -51,4 +51,4 @@ This app binds to the three canonical Roc host platforms via thin entrypoints:
 - **Native world host (`program/main.roc` -> `App.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
 - **Browser WASM host (`web/main.roc` -> `App.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/rain-harvest-calc-web.wasm` for route `/rain-harvest-calc` (`[interfaces.web] mode = "adapter"`).
 - **Stdio host (`stdio/main.roc` -> `App.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities & `wants`:** `core/App.roc` (line 36) returns `wants = |_model| "{}"`, matching `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`).
+- **Capabilities & `wants` (`core/App.roc:36`):** returns `wants = |_model| "{}"` (zero host capability requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `app.toml` (`purity = "pure"`, `permissions = []`, `default_surface = "semantic"`, `line_mode = true`).

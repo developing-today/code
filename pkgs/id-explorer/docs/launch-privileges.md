@@ -303,3 +303,17 @@ ends old handles. Reopening after rotation checks historical use proofs
 against the old binding before restoring a still-valid app grant.
 The ordinary read-only port remains available for plays without this
 trusted host integration.
+
+## Binding charges to a purpose
+
+A signed `currency.charge` declaration may include an exact `purpose`
+identifier such as `tool:pickaxe`. The launch and mid-run prompts show it
+with the approved amounts. The app must supply the same case-sensitive
+identifier on the charge. Missing or different purposes fail the wallet
+grant's required condition, including after the wallet reopens. The
+ordinary caps and approval threshold still apply. Balance reads do not
+take a purpose. A conflicting purpose from the host blocks prompt grouping
+and the request. App explanation text has no effect on the condition.
+
+The check binds the declared identifier to the recorded operation.
+Fulfilment of a purchase remains a separate marketplace responsibility.

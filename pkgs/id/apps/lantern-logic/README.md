@@ -14,12 +14,12 @@ You have three lantern presses per switch (12 on the Tutorial, 18 on Normal, 21 
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "lantern-logic"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/lantern-logic`.
+`app.toml` declares `id = "lantern-logic"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web]` `mode = "adapter"`, `route = "/lantern-logic"`.
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "text"`, `line_mode = true`
 - **Web bundle:** `web/lantern-logic-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`)
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:420-421` returns `wants = |_m| "{}"`; see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 
 ## Build and test
 

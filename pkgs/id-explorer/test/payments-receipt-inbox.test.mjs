@@ -58,7 +58,26 @@ test("#32538 only signed, authorized escalations survive paging and never consum
   const read = async (after = 0) => (await call("queue", { ...page, after })).json();
   const { items, next } = await read();
   assert.equal(items.length, 16);
-  assert.equal((await read(next)).items.length, 2);
+  const later = (await read(next)).items;
+  assert.equal(later.length, 2);
+  const last = later.at(-1);
+  const locate = { account, unit, tx_id: last.tx_id };
+  const found = await (await call("locate", locate)).json();
+  assert.deepEqual(found.item, last);
+  assert.equal(found.after > next, true);
+  assert.equal((await call("verify", { ...locate, after: found.after, digest: last.digest })).status, 200);
+  assert.equal((await call("verify", { ...locate, after: found.after, digest: items[0].digest })).status, 403);
+  assert.equal((await call("locate", { ...locate, after: 0 })).status, 403);
+  assert.equal((await call("locate", { ...locate, tx_id: "bad" })).status, 403);
+  assert.equal((await call("locate", { ...locate, unit: "other" })).status, 403);
+  assert.equal((await call("locate", { ...locate, account: "0".repeat(64) })).status, 403);
+  assert.equal((await call("locate", locate, { cookie: "" })).status, 403);
+  assert.deepEqual(await currency.pendingReceipt("0".repeat(64), last.tx_id), { item: null });
+  state.blocked.add(last.tx_id);
+  assert.equal((await call("locate", locate)).status, 403);
+  state.blocked.clear();
+  const failed = await pay("declined", "999", "failed");
+  assert.deepEqual(await (await call("locate", { account, unit, tx_id: failed })).json(), { item: null });
   assert.equal(items[0].tx_id, issue);
   const { digest } = items.find(row => row.tx_id === first);
   const record = { account, unit, tx_id: first, digest, idempotency_key: "inbox",

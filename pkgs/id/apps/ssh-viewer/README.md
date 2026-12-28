@@ -72,3 +72,8 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/ssh-viewer/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capability protocol (`core/App.roc:157`)**: `wants = |_model| "{}"`
+  emits no runtime capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (code-level discrepancy: `app.toml` declares `purity = "impure"` and
+  `permissions = ["net.connect"]`).
