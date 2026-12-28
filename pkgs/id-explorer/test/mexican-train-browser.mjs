@@ -109,7 +109,7 @@ async function exercise(width) {
     assert.equal(await plays.count(), 0, "waiting p1 has no legal-play controls");
     await page.waitForFunction(m => Object.entries(localStorage).some(([key, value]) => {
       if (!key.startsWith("id-activity/v1/mexican-train")) return false;
-      try { return JSON.parse(JSON.parse(value).state).moves?.includes(m); }
+      try { return JSON.parse(JSON.parse(value).state).moves?.includes("p1 " + m); }
       catch { return false; }
     }), move);
     await page.reload();

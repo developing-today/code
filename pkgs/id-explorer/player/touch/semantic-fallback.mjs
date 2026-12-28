@@ -141,7 +141,6 @@ export const semanticFallbackTools = {
   ],
   "mexican-train": [
     "View table as: as {Seat|=p1 p2 p3 p4 spectator}",
-    "Help: help",
   ],
   "mini-crossword": [
     "Across: across {Clue number|1} {Word|CODE}",
