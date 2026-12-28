@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
-import { submitRocEntry } from "../scripts/roc-submission.mjs";
+import { previewRocEntry, submitRocEntry } from "../scripts/roc-submission.mjs";
 import { Catalog } from "../src/catalog.mjs";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { admitRocBuild } from "../src/roc-build.mjs";
@@ -316,4 +316,77 @@ test("first release uses real R2 reservation and cleanup, reauthorizing after th
     assert.equal(usage().reservedApps, 0);
     assert.equal(usage().uploadsPerMinute, 3);
   }
+});
+
+test("private preview oracle: the exact actor and device can open one signed draft without publication", async t => {
+  const { host, accounts, catalog, draft, upload, warm, decision, actor, usage, logout } =
+    await setup(t, { first: true });
+  const built = await warm();
+  const post = (request = upload(), origin = host.origin) => new Request(host.origin, {
+    method: "POST", headers: { origin, cookie: request.headers.get("cookie") },
+  });
+  const preview = await previewRocEntry(upload(), host);
+  assert.deepEqual(Object.keys(preview).sort(), ["app", "author", "build", "current", "expires", "read"]);
+  assert.ok(Object.isFrozen(preview));
+  assert.equal(preview.app, draft.id);
+  assert.equal(preview.author, actor.id);
+  assert.equal(preview.build, built.build);
+  const first = await preview.read(post());
+  assert.deepEqual(Object.keys(first).sort(), ["bytes", "record", "signature"]);
+  assert.deepEqual(first.bytes, built.bytes);
+  assert.equal(JSON.parse(first.record).expires, preview.expires);
+  assert.ok(preview.expires <= Date.now() + 60_000);
+  first.bytes.fill(0);
+  first.signature.fill(0);
+  const next = await preview.read(post());
+  assert.deepEqual(next.bytes, built.bytes);
+  assert.equal(next.record, first.record);
+  assert.equal(await preview.current(post()), true);
+  const { request } = await signIn(accounts);
+  for (const denied of [post(request), post(upload(), "https://elsewhere.invalid"),
+    new Request(host.origin), upload()]) {
+    await assert.rejects(preview.read(denied), /submission-denied/);
+    assert.equal(await preview.current(denied), false);
+  }
+  decision.allowed = false;
+  await assert.rejects(preview.read(post()), /entry-denied/);
+  assert.equal(await preview.current(post()), false);
+  decision.allowed = true;
+  assert.equal((await logout()).status, 200);
+  assert.equal(await preview.current(post()), false);
+  await assert.rejects(preview.read(post()), /submission-denied/);
+  assert.deepEqual(catalog.rows("SELECT * FROM releases"), []);
+  assert.deepEqual(catalog.rows("SELECT * FROM release_history"), []);
+  assert.equal(usage().apps, 0);
+  assert.equal(usage().uploadsPerMinute, 1);
+});
+
+test("private preview oracle: no existing listing or group fallback, stale and replaced drafts fail closed", async t => {
+  for (const options of [{ first: false }, { first: true, group: true }]) {
+    const { host, upload, warm, usage, lookups } = await setup(t, options);
+    await warm();
+    const before = usage();
+    await assert.rejects(previewRocEntry(upload(), host), /submission-denied/);
+    assert.deepEqual(lookups, []);
+    assert.deepEqual(before, usage());
+  }
+  const { host, upload, warm, cache, submit, catalog, publisher } = await setup(t, { first: true });
+  await warm();
+  const post = () => new Request(host.origin, { method: "POST",
+    headers: { origin: host.origin, cookie: upload().headers.get("cookie") } });
+  const preview = await previewRocEntry(upload(), host);
+  const [[key, original]] = cache;
+  cache.set(key, Uint8Array.of(1));
+  assert.equal(await preview.current(post()), false);
+  await assert.rejects(preview.read(post()));
+  cache.set(key, original);
+  assert.equal(await preview.current(post()), true);
+  // Publication requires a distinct submission. The preview cannot
+  // become a named run, even if the released Wasm bytes are identical.
+  const separate = await submit();
+  assert.equal(separate.packet.build, preview.build);
+  const { id } = await separate.publishFirst();
+  assert.ok(catalog.published(id, publisher, sha(separate.packet.bytes)));
+  assert.equal(await preview.current(post()), false);
+  await assert.rejects(preview.read(post()), /submission-denied/);
 });
