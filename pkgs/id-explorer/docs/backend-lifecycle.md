@@ -80,3 +80,27 @@ generation and deadline, so a stale retry cannot delay a new schedule.
 The workerd test waits for an actual private SQLite actor alarm and
 checks that cancellation clears it. Deterministic tests cover scheduler
 restart, failed arming, delayed recovery and two-shard fairness.
+
+## Scoped server calls
+
+The private host resolves the authenticated backend principal from its
+transport. It separately supplies a current `link(actor)` grant for one
+`id.backend.call/v1` input operation. A client-provided route, role or
+grant cannot substitute for this lookup. The grant records the actor,
+decision ID, expiry, byte limit and both admitted endpoints. Each
+endpoint identifies the backend, shard, instance, exact version and
+installation generation.
+
+The operator checks the source world's current state and artifact,
+the target's admitted caller allowlist, the exact endpoints and both
+invocation and receipt permissions. The same checks run after execution
+before the checkpoint can commit. The private audit records the grant ID,
+caller artifact, source version and generation alongside the destination
+version and generation. Renewing a grant leaves the caller's replay
+sequence intact. Backend inputs never count as a human activity pulse.
+
+The workerd test uses the same operator custody store for edge and
+operator-managed placements. The transport adapter must authenticate
+each origin independently and map it to the approved principal. No test
+establishes a tunnel, delegates a network capability to a guest or
+changes the existing graph and peer transport implementation.
