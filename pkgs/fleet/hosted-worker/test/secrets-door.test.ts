@@ -321,3 +321,73 @@ test("the KV-backed store serves the same by-name contract", async () => {
   assert.equal(await store.delete("gamma-secret"), false);
   assert.equal(await store.get("gamma-secret"), null);
 });
+
+test("Actions OIDC write: pm-service-deploy.yml on main writes only granted names and never deletes", async () => {
+  const harness = await makeHarness();
+  const store = new FixtureSecretsStore();
+  const deps: AuthDeps = { ...harness.deps, secretsStore: store };
+  const now = Math.floor(Date.now() / 1000);
+  const signFor = (workflow: string, ref: string, event_name = "push") =>
+    harness.sign({
+      iss: "https://token.actions.githubusercontent.com",
+      aud: "fleet-secrets-turso-admin",
+      sub: `repo:developing-today/code:${event_name}`,
+      iat: now,
+      exp: now + 300,
+      repository: "developing-today/code",
+      ref,
+      event_name,
+      workflow_ref: `developing-today/code/.github/workflows/${workflow}@${ref}`,
+    });
+  const sync = (token: string | null, body: unknown) =>
+    dispatch(
+      new Request("https://fleet-hosted.test/v1/secrets/actions/sync", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+      }),
+      deps,
+    );
+
+  // Missing bearer token -> 401.
+  assert.equal((await sync(null, { entries: [{ name: "pm-service.access-aud", value: "v" }] })).status, 401);
+
+  const goodToken = await signFor("pm-service-deploy.yml", "refs/heads/main", "push");
+  const ok = await sync(goodToken, {
+    entries: [{ name: "pm-service.access-aud", value: "aud-123" }],
+  });
+  assert.equal(ok.status, 200);
+  const okBody = (await ok.json()) as { written: string[]; deleted: string[] };
+  assert.deepEqual(okBody.written, ["pm-service.access-aud"]);
+  assert.deepEqual(okBody.deleted, []);
+  assert.equal(await store.get("pm-service.access-aud"), "aud-123");
+
+  // Pull-request ref is denied.
+  const prToken = await signFor("pm-service-deploy.yml", "refs/pull/42/merge", "pull_request");
+  assert.equal(
+    (await sync(prToken, { entries: [{ name: "pm-service.access-aud", value: "evil" }] })).status,
+    403,
+  );
+
+  // Wrong workflow is denied.
+  const otherWf = await signFor("fleet-hosted-deploy.yml", "refs/heads/main", "push");
+  assert.equal(
+    (await sync(otherWf, { entries: [{ name: "pm-service.access-aud", value: "evil" }] })).status,
+    403,
+  );
+
+  // Secret outside write grant is denied.
+  const badName = await sync(goodToken, {
+    entries: [{ name: "cloudflare.api-token-account-wide", value: "evil" }],
+  });
+  assert.equal(badName.status, 403);
+  assert.equal(((await badName.json()) as { error: string }).error, "secret_name_denied");
+
+  // Deletes are refused.
+  const del = await sync(goodToken, { delete: ["pm-service.access-aud"] });
+  assert.equal(del.status, 403);
+  assert.equal(((await del.json()) as { error: string }).error, "secret_delete_denied");
+});
