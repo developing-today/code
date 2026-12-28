@@ -13,6 +13,13 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
+# Isolate compile state from the shard and populate the cache consistently
+# before lowering. The pinned Roc optimizer otherwise emits different sizes
+# depending on prior work in this app or its shared packages.
+cache="$(mktemp -d)"
+trap 'rm -rf -- "$cache"' EXIT
+export XDG_CACHE_HOME="$cache"
+"$ROC" check main.roc
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=rain-harvest-calc-web.wasm
 $WASM_OPT -Os --all-features rain-harvest-calc-web.wasm -o rain-harvest-calc-web.wasm.opt
 mv rain-harvest-calc-web.wasm.opt rain-harvest-calc-web.wasm

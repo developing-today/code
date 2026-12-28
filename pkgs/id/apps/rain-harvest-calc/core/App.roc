@@ -1768,7 +1768,9 @@ expect {
     lost_hard = restore("game 8 1980 0 0 1 0 0 3 8 1980 1 1 100 0 0 1 1 1 1980 0 2 0")
     eased = update(lost_hard, 1, "next")
     capped_start = press(m1, "answer", 3)
-    capped = update(update(update(update(update(update(update(update(capped_start, 1, "answer 1080"), 1, "answer 2100"), 1, "answer 30"), 1, "answer 3600"), 1, "answer 10"), 1, "answer 480"), 1, "answer 9000"), 1, "answer 6840")
+    # Losing a life changes the deal, not the set: the last roof is
+    # 220 m2 at 30 mm and 95%, not the harder set's 240 m2 roof.
+    capped = update(update(update(update(update(update(update(update(capped_start, 1, "answer 1080"), 1, "answer 2100"), 1, "answer 30"), 1, "answer 3600"), 1, "answer 10"), 1, "answer 480"), 1, "answer 9000"), 1, "answer 6270")
     won.game_status == 2 and !junk.ok and junk.game_status == 2 and junk.game_score == 1980
         and !bad_calc.ok and bad_calc.game_status == 2 and bad_calc.game_score == 1980
         and forged_prev == init(0) and forged_streak == init(0)
