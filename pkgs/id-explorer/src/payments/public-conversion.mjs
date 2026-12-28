@@ -58,7 +58,18 @@ function matches(policy, issuance, take, give) {
     movement(give.record, "release", "escrow", sink.from, sink.amount);
 }
 
-export async function verifyPublicConversion({ policy, issuance, conversion, release, ...readers }) {
+// A private authority can additionally pin the exact signed release it
+// is replaying. Public-only verification remains independent of the
+// decision journal. Match pins against the very same verified bytes.
+function bound(expected, source, take, give) {
+  const [sink] = take.record.legs;
+  return expected.issuance === source.id && expected.recording === take.id &&
+    expected.exchange_id === sink.exchange_id && expected.purchase_id === sink.purchase_id &&
+    expected.at === take.record.at && expected.take === take.record.authority &&
+    expected.give === give.record.authority;
+}
+
+export async function verifyPublicConversion({ policy, issuance, conversion, release, expected, ...readers }) {
   const result = { verified: false, pair: "missing" };
   if (!isProvisionalPolicy(policy) || ![issuance, conversion, release].every(graphId)) return result;
   const [source, take, give] = await Promise.all([
@@ -72,7 +83,7 @@ export async function verifyPublicConversion({ policy, issuance, conversion, rel
   if (![source, take, give].every(row => row.record)) return result;
   result.pair = "broken";
   try {
-    if (matches(policy, source, take, give)) {
+    if (matches(policy, source, take, give) && (expected === undefined || bound(expected, source, take, give))) {
       result.pair = "verified";
       result.verified = true;
     }

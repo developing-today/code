@@ -216,6 +216,38 @@ export class ExchangeDecision {
     });
   }
 
+  // Private recovery only. A durable decision is not a completed
+  // exchange. Reauthenticate the original parties, both reservations and
+  // both application receipts before presenting a release to a reader.
+  async completedRelease(id) {
+    const decision = this.decision(id);
+    if (decision?.record.action !== "release" || !this.complete(id)) return null;
+    const { record, admitted } = this.#read(id);
+    const { issuerSignature, buyerSignature } =
+      JSON.parse(this.#sql("SELECT data FROM exchange_orders WHERE id=?", id)[0].data);
+    const { prepared } = this.#sql("SELECT prepared FROM exchange_decisions WHERE id=?", id)[0];
+    const holds = capture(JSON.parse(prepared), record, id);
+    const applied = capture([this.#applied(id, "take"), this.#applied(id, "give")], record, id, true);
+    check(holds.length === 2 && clock(decision.record.at) && decision.record.at >= admitted &&
+      decision.record.at < record.valid_until && applied.every(row => row.record.action === "release"));
+    this.#trusted([...holds, ...applied]);
+    check(await verifies(record.issuer, issuerSignature, "currency-exchange", record) &&
+      await verifies(record.buyer, buyerSignature, "currency-exchange", record) &&
+      await verifies(this.#authority, decision.signature, "exchange-decision", decision.record));
+    for (const proof of holds)
+      check(await verifies(proof.record.authority, proof.signature, "exchange-prepared", proof.record));
+    for (const proof of applied)
+      check(await verifies(proof.record.authority, proof.signature, "exchange-applied", proof.record));
+    this.#trusted([...holds, ...applied]);
+    // Keep the order nonce and the parties' private admission proofs
+    // inside the coordinator. Return only the settlement pins.
+    const [take, give] = applied;
+    const { buyer, issuer, purchase_id, issuance, policy_id } = record;
+    return { decision, take: take.record, give: give.record,
+      terms: { buyer, issuer, purchase_id, issuance, policy_id,
+        take: record.take.amount, give: record.give.amount } };
+  }
+
   complete(id) {
     const decision = this.decision(id);
     return !!decision && ["give", "take"].every(side =>

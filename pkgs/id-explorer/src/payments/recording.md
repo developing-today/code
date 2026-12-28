@@ -90,3 +90,20 @@ and corresponding escrow debits, sink and recipient. Missing evidence
 cannot establish a pair. A verified historical pair confers no right to
 reserve funds, convert again or resume a contract. Those decisions
 still require current authority and a complete journal.
+
+## Historical owner releases
+
+The private purchase host admits both signed sets of terms through
+`ownerOrder` against a fresh, authenticated issuance trace. Reservation
+still requires that exact tip at the provisional participant. Recovery
+does not create an exchange or permit a fresh hold without admission.
+
+When an exchange coordinator is present, replay needs its completed
+release. `completedRelease` authenticates the original holder and owner,
+the two prepared proofs, the signed decision and both application
+receipts. The purchase host checks the signed terms and matches the
+decision time, exchange ID, unit authorities, purchase and descriptor
+pins against the same bytes verified by `verifyPublicConversion`.
+An incomplete decision or a missing counterpart recording prevents
+replay. Retry after the normal checkpoint publisher catches up. No
+replay step submits a settlement or publishes the private order nonce.
