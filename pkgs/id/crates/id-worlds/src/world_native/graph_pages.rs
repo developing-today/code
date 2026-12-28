@@ -587,4 +587,57 @@ mod tests {
         }
         Ok(())
     }
+
+    // Oracle: the compiled guest must consume opaque cursors itself. It
+    // resumes from a mid-cursor save and ends with all authorized IDs.
+    #[cfg(all(feature = "sandbox-exec", target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires the x64musl Roc page reader and Linux Landlock"]
+    fn test_roc_native_pages() -> Result<()> {
+        use crate::world_native::{NativeLimits, NativeProgram};
+
+        let path = std::env::var_os("ID_GRAPH_PAGES_NATIVE").context("missing native fixture")?;
+        let launch = |save: Option<&str>| {
+            NativeProgram::new(Path::new(&path), 13, NativeLimits::default(), save)
+        };
+        for query in [
+            format!("links:{}", cid(&[0])),
+            "names:owner/".to_owned(),
+            "search:café".to_owned(),
+        ] {
+            let snapshot = fixture(&query, 5)?;
+            let grant = grant(&snapshot);
+            let (_, expected) = run(&grant, 2, None)?;
+            let receipt = expected.reference()?;
+            for replay in [false, true] {
+                let mut reader = launch(None)?;
+                reader.update(&WorldEvent {
+                    sequence: 0,
+                    participant_id: 1,
+                    kind: WorldEventKind::Input(serde_json::to_vec(&json!({
+                        "ref": snapshot.reference(), "query": query
+                    }))?),
+                })?;
+                let mut session =
+                    Session::open(&grant, replay.then_some((&expected, receipt.as_str())))?;
+                session.answer(&mut reader)?;
+                let mid = reader.snapshot()?.context("missing mid-page save")?;
+                drop(reader);
+                let mut reader = launch(Some(&mid))?;
+                session.answer(&mut reader)?;
+                session.answer(&mut reader)?;
+                let final_save = reader.snapshot()?.context("missing completed save")?;
+                let state: Value = serde_json::from_str(&final_save)?;
+                assert_eq!(state["items"], json!(snapshot.items));
+                assert_eq!(state["done"], true);
+                assert_eq!(reader.records()?.as_deref(), Some("{}"));
+                let journal = session.finish()?;
+                assert_eq!(journal.reference()?, receipt);
+                if replay {
+                    assert_eq!(journal.bandwidth, 0);
+                }
+            }
+        }
+        Ok(())
+    }
 }

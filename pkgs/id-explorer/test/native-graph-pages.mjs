@@ -1,5 +1,7 @@
 // Native conformance oracle. Run from the Rust test with Node 24.
 // Emits the observed page events and private journal references.
+import { readFile } from "node:fs/promises";
+import { exercisePages } from "./page-app-probe.mjs";
 import assert from "node:assert/strict";
 import { digest } from "../graph/pack.mjs";
 import { graphPageSnapshot, pageReaders } from "../player/graph-pages.mjs";
@@ -30,6 +32,11 @@ for (const query of ["links:" + ids[0], "names:owner/", "search:café"]) {
   }
   const { events, journal } = await read();
   assert.deepEqual((await read(journal)).events, events);
+  if (process.env.ID_GRAPH_PAGES_WEB) {
+    const wasm = await readFile(process.env.ID_GRAPH_PAGES_WEB);
+    const result = await exercisePages({ wasm, ids, query, buildSha256: admission.buildSha256 });
+    assert.equal(result.journalRef, journalRef(journal));
+  }
   rows.push({ snapshot: snapshot.ref, events, receipt: journalRef(journal) });
 }
 process.stdout.write(JSON.stringify(rows));

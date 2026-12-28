@@ -1,65 +1,57 @@
-// Exercise the actual two bundled isolation entrypoints in a browser.
+// Real browser proof for the compiled page consumer, hosted on an
+// intercepted origin. An offline second run cannot contact a graph.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { chromium } from "playwright-core";
 import { build } from "esbuild";
-import { digest } from "../graph/pack.mjs";
-import { graphPageSnapshot } from "../player/graph-pages.mjs";
-import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+import { chromium } from "playwright-core";
 
-const staged = process.env.ID_STAGED_ISOLATION;
-const scripts = new Map();
-for (const name of ["sandbox.mjs", "worker.mjs"]) {
-  const script = staged ? await readFile(join(staged, name)) :
-    (await build({ entryPoints: ["player/isolation/" + name], bundle: true,
-      write: false, format: "esm" })).outputFiles[0].contents;
-  scripts.set("/" + name, Buffer.from(script));
-}
-const ids = [1, 2, 3].map(x => digest(Uint8Array.of(x)));
-const query = "names:art", { ref } = graphPageSnapshot(query, ids, 3);
-const wants = JSON.stringify({ requests: [
-  { cap: "graph.get", id: "page1", args: { ref, query, limit: 2, cursor: null } },
-] });
-const module = [...buildSyntheticRocWasmBytes({}, { wants })];
+const module = await readFile(process.env.ID_GRAPH_PAGES_WEB);
+const harness = (await build({ format: "esm", bundle: true, platform: "browser", write: false, stdin: {
+  resolveDir: process.cwd(), contents: [
+    'export { exercisePages } from "./test/page-app-probe.mjs";',
+    'export { digest } from "./graph/pack.mjs";',
+  ].join("\n"),
+} })).outputFiles[0].contents;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
-  const page = await browser.newPage();
-  const unexpected = [];
-  await page.route("**/*", route => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 840 } });
+  let attempts = 0;
+  const errors = [];
+  page.on("pageerror", err => errors.push(String(err)));
+  await page.route("**/*", async route => {
+    attempts++;
     const url = new URL(route.request().url());
-    if (url.origin === "https://host.test") {
-      if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<!doctype html>" });
-      if (scripts.has(url.pathname)) return route.fulfill({ contentType: "text/javascript", body: scripts.get(url.pathname) });
-    }
-    unexpected.push(url.pathname);
+    if (url.origin !== "https://host.test") return route.abort();
+    if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: "<!doctype html>",
+      headers: { "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'" } });
+    if (url.pathname === "/reader.wasm") return route.fulfill({ contentType: "application/wasm", body: module });
+    if (url.pathname === "/host.mjs")
+      return route.fulfill({ contentType: "text/javascript", body: Buffer.from(harness) });
     return route.abort();
   });
   await page.goto("https://host.test/");
-  const got = await page.evaluate(async ({ ref, query, ids, module }) => {
-    const { graphPageSnapshot, runIsolated } = await import("./sandbox.mjs");
-    const held = graphPageSnapshot(query, ids, 3);
-    const bytes = new Uint8Array(module);
-    const buildSha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
-      n => n.toString(16).padStart(2, "0")).join("");
-    const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
-    const record = JSON.stringify({ schema: "id.roc.admission/v1", app: "page", publisher: "probe",
-      route: "first-party", approval: buildSha256, buildSha256, expires: Date.now() + 60000,
-      abi: "id.roc-web-wasm/v1", libraries: [],
-      priv: { askedFor: [{ op: "graph.get", ref }], canAskFor: [], noAdditional: true } });
-    const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, new TextEncoder().encode(record)));
-    const input = { bytes, signature, record, actions: [{ op: "effects" }] };
-    const host = { authority: keys.publicKey, status: () => "active", grants: new Set([ref]),
-      publicGraph: { policy: "art", resolve: () => ({ visibility: "public" }),
-        pages: { maxPageSize: 2, resolve: () => held, visible: (_, id) => id === ref || ids.includes(id) } } };
-    const run = await runIsolated(input, host);
-    if (!run.ok) throw Error(run.reason);
-    host.publicGraph.replayRef = run.journalRef;
-    const again = await runIsolated({ ...input, replay: run.events }, host);
-    if (!again.ok || again.metering.bandwidthBytes !== 0) throw Error(again.reason || "transfer");
-    return JSON.parse(new TextDecoder().decode(again.events[0].bytes));
-  }, { ref, ids, query, module });
-  assert.deepEqual(got, { items: ids.slice(0, 2), next: "2" });
-  assert.deepEqual(unexpected, []);
-  console.log("PASS bundled page projection and offline replay");
+  const live = await page.evaluate(async () => {
+    const { exercisePages, digest } = await import("./host.mjs");
+    const wasm = new Uint8Array(await (await fetch("./reader.wasm")).arrayBuffer());
+    const buildSha256 = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", wasm)),
+      b => b.toString(16).padStart(2, "0")).join("");
+    const ids = Array.from({ length: 5 }, (_, n) => digest(Uint8Array.of(n)));
+    const execute = (query, replay) => exercisePages({ wasm, ids, query, buildSha256, replay });
+    const queries = ["links:" + ids[0], "names:owner/", "search:café"];
+    const receipts = [];
+    for (const query of queries) receipts.push(await execute(query));
+    window.playOffline = async () => {
+      const out = [];
+      for (const [i, query] of queries.entries())
+        out.push((await execute(query, receipts[i])).journalRef);
+      return out;
+    };
+    return receipts.map(receipt => receipt.journalRef);
+  });
+  const before = attempts;
+  await page.context().setOffline(true);
+  assert.deepEqual(await page.evaluate(() => window.playOffline()), live);
+  assert.equal(attempts, before);
+  assert.deepEqual(errors, []);
+  console.log("PASS 3 queries × 3 pages in Chromium, mid-cursor restore, transcript and offline replay");
 } finally { await browser.close(); }
