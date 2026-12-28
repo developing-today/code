@@ -17,7 +17,9 @@ const ownerTitles = {
 function deadlineLabel(item) {
   if (item.deadline === null) return "This evidence period is closed.";
   const label = item.deadline <= Date.now() ? "Evidence period ended" : "Evidence due";
-  return label + " " + new Date(item.deadline).toLocaleString(undefined, { timeZoneName: "short" });
+  return label + " " + new Date(item.deadline).toLocaleString(undefined, {
+    year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+  });
 }
 const reasons = [["abusive-content", "Abusive content"], ["impersonation", "Impersonation"],
   ["misattribution", "Misattribution"], ["fraud-deception", "Fraud or deception"],

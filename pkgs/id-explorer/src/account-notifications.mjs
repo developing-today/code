@@ -151,12 +151,13 @@ export class AccountNotifications {
     }
     // Filter before pagination. Other notifications must never bury the
     // priority queue or consume any of its page slots.
-    const filter = priority ? "e.kind='dmca-email'" : `(e.recipient=?1 OR e.recipient GLOB 'group:*' OR
+    const filter = priority ? "e.kind='dmca-email'" : `(e.recipient=?1 OR (?4=1 AND e.recipient GLOB 'group:*') OR
       (e.recipient IS NULL AND e.actor IS NULL AND ?3=1) OR EXISTS(
       SELECT 1 FROM notification_follows f WHERE f.owner=?1 AND f.start_seq<e.seq AND f.started<=e.at
       AND ((f.kind='user' AND f.subject=e.actor) OR (f.kind='thread' AND f.subject=e.thread) OR
         (f.kind='chatroom' AND f.subject=e.chatroom))))`;
-    const role = priority ? [] : [Number(this.#trust.operator(actor) === true)];
+    const role = priority ? [] : [Number(this.#trust.operator(actor) === true),
+      Number(typeof this.#trust.membership === "function")];
     const result = [];
     let cursor = before;
     while (result.length < limit) {
