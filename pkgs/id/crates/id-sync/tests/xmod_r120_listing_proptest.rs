@@ -128,7 +128,7 @@ proptest! {
             };
             prop_assert_eq!(listing.world_id(), ann.announcement.world_id);
             prop_assert_eq!(listing.content_address, expected_addr);
-            prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+            prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
             prop_assert_eq!(listing.operator(), None);
             let expected_subject = if is_app {
                 ListingSubject::App {
@@ -181,7 +181,7 @@ proptest! {
             prop_assert!(false, "matching signed facts must verify");
             return Ok(());
         };
-        prop_assert_eq!(verified.facts, ListingFacts::Verified(record.clone()));
+        prop_assert_eq!(&verified.facts, &ListingFacts::Verified(record.clone()));
         prop_assert_eq!(verified.operator(), Some(&record.facts.operator));
 
         // 2. Missing facts when bound.
