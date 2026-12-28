@@ -15,8 +15,9 @@ const errors=[];
 const mime={html:"text/html",css:"text/css",mjs:"text/javascript",json:"application/json",wasm:"application/wasm",svg:"image/svg+xml"};
 async function seed(actor,name,ruleset,score) {
   for (const data of [{action:"profile",name,avatar:"owl"},{action:"score",score}]) {
+    const body = JSON.stringify(data);
     const response=await leagueResponse(new Request(origin+path+"?game=pacifism&difficulty="+ruleset,{
-      method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify(data),
+      method:"POST", headers:{origin,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}, body,
     }),storage,actor,()=>true,{});
     assert.equal(response.status,200,await response.clone().text());
   }
