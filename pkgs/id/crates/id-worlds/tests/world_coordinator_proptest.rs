@@ -392,7 +392,13 @@ proptest! {
         let before_stuck = coord.in_transit_status(&entity, t0.saturating_add(STUCK_THRESHOLD_MS - 1));
         prop_assert_eq!(before_stuck.map(|s| s.stage), Some(TransitStage::Exported));
 
-        let at_stuck = coord.in_transit_status(&entity, t0.saturating_add(STUCK_THRESHOLD_MS));
+        // Production `is_stuck` is strict: idle must EXCEED the threshold
+        // (world/coordinator.rs `idle_ms(now_ms) > STUCK_THRESHOLD_MS`; its
+        // inline tests pin not-stuck at exactly +THRESHOLD, stuck at +1).
+        let at_threshold = coord.in_transit_status(&entity, t0.saturating_add(STUCK_THRESHOLD_MS));
+        prop_assert_eq!(at_threshold.map(|s| s.stage), Some(TransitStage::Exported));
+
+        let at_stuck = coord.in_transit_status(&entity, t0.saturating_add(STUCK_THRESHOLD_MS + 1));
         prop_assert_eq!(at_stuck.map(|s| s.stage), Some(TransitStage::Stuck));
     }
 }
