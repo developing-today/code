@@ -50,6 +50,18 @@ impl ServerError {
         )
     }
 
+    /// The streaming search stopped because the client closed
+    /// the socket (#34352): a clean stop the WebSocket layer
+    /// answers by simply closing, never by surfacing an error to
+    /// a client that is no longer there. Identified by its code.
+    pub fn stream_cancelled() -> ServerError {
+        ServerError::new(
+            499,
+            "stream_cancelled",
+            "streaming search cancelled by the client",
+        )
+    }
+
     pub fn rate_limited(retry_after_seconds: u64, queue_depth: usize) -> ServerError {
         ServerError {
             status: 429,
