@@ -131,9 +131,13 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
   const kept = async ref => Promise.resolve(objects?.get(ref)).catch(() => undefined);
   const keep = async (ref, value) => { await Promise.resolve(objects?.set(ref, value)).catch(() => {}); };
 
+  function scalarSize(size) {
+    if (size > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
+  }
+
   function bound(bytes) {
     if (!(bytes instanceof Uint8Array)) throw refusal("bad_content", "Expected bytes.");
-    if (bytes.length > MAX_ANSWER) throw refusal("result_too_large", "This object is too large for one answer.");
+    scalarSize(bytes.length);
     return digest(bytes);
   }
 
@@ -146,6 +150,7 @@ export function createGraphReader({ digest, descriptor, objects, upstreams }) {
     if (found === undefined) return null;
     if (found instanceof Uint8Array && bound(found) === ref) return { ref, bytes: found };
     if (describes(found?.file, ref)) {
+      scalarSize(found.file.size);
       const bytes = await kept(found.file.hash);
       if (bytes instanceof Uint8Array && bound(bytes) === found.file.hash) {
         checkSize(found.file, bytes);
