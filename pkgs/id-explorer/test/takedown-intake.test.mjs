@@ -54,6 +54,11 @@ async function fixture(t) {
             objectOwner: () => this.owner ?? "${operator}",
             ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
             publicText: text => text === "reviewed",
+            publicTarget: target => ({ ...target, username: "target-account",
+              classification: this.sealed === target.id ? "internal" : "public" }),
+            publicSpelling: () => "public-label",
+            newTakedownEvidence: (actor, target, decision, refs) =>
+              refs.find(ref => ref.id === proof(55))?.id,
             disputeEvidence: (actor, namespace, evidence, ground) =>
               ground === "takedown" && [proof(12),proof(13),proof(14)].includes(evidence),
             newEvidence: (id, evidence) => evidence === proof(14),
@@ -67,7 +72,7 @@ async function fixture(t) {
             assess: event => {
               const ref = event.data.evidence.find(item => item.id === proof(2) && item.kind === "first-publish" ||
                 item.id === proof(1) && item.kind === "provenance");
-              return { matter: event.data.targets[0].id === proof(77) ? proof(77) : proof(40),
+              return { matter: event.data.targets[0].id === proof(77) ? proof(77) : proof(40), grounds: proof(41),
                 classification: "internal", tier: ref?.kind ?? "statement",
                 basis: ref?.id, credible: event.data.reason !== "unassessed" };
             },
@@ -129,6 +134,10 @@ async function fixture(t) {
             else if (op === "clock") offset = value;
             else if (op === "fraud") this.fraud = value;
             else if (op === "owner") this.owner = value;
+            else if (op === "seal") this.sealed = value;
+            else if (op === "pending") return Response.json(await this.intake.pending(request, value));
+            else if (op === "moderate") return Response.json(await this.intake.moderate(request, value));
+            else if (op === "log") return Response.json(this.intake.publicLog(value));
             else if (op === "review") return Response.json(await this.intake.review(request, value));
             else if (op === "reviews") return Response.json(await this.intake.reviews(request, value.id, value.page));
             else if (op === "notices") return Response.json(await this.intake.notices(request, value));
@@ -624,5 +633,112 @@ test("workerd: counter keeps suspension, temporary lift is explicit, dismissal a
   assert.equal(events.reviews.at(-1).reconsidered, proof(42));
   assert.equal(events.reviews.at(-1).effect, "clear");
   assert.equal(events.reviews.length, 11);
+  const log = (await send(null, "log")).cases[0].entries;
+  assert.deepEqual(log.map(entry => entry.action), ["suspended", "temporary-lift", "confirmed", "restored"]);
+  assert.equal(log.at(-1).status, "reversed-on-appeal");
+  assert.equal(log.at(-1).original, id);
   assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 1 });
+});
+
+const moderate = (actor, operation, data) =>
+  submit(actor, { ...data, reason: "private operator rationale" }, { operation });
+
+test("workerd: decision log groups adjudicated items and redacts names, private evidence and accusers", async t => {
+  const { a, b, operator, send, restart } = await fixture(t);
+  const rejected = { refused: true }, empty = { cases: [], after: null };
+  const targets = [object, named(a)[1]];
+  const first = await send(a, "file", await submit(a, note(a, "T4", [targets[0]])));
+  const second = await send(b, "file", await submit(b, note(b, "T1", [targets[1]])));
+  assert.deepEqual(await send(null, "log"), empty);
+  const d1 = await send(operator, "decide", await decision(operator, first.id, 0));
+  const d2 = await send(operator, "decide", await decision(operator, second.id, 0, { rationale: "misattribution" }));
+  const rows = await send(null, "log");
+  assert.equal(rows.cases.length, 1);
+  const [{ caseId, entries }] = rows.cases;
+  assert.deepEqual(entries.map(entry => entry.hash), targets.map(target => target.id));
+  assert.deepEqual(entries.map(entry => entry.provenance), [d1.id, d2.id]);
+  assert.deepEqual(entries.map(entry => entry.reason), ["Abusive content", "Misattribution"]);
+  for (const { id, ...event } of entries) {
+    assert.equal(event.username, "target-account");
+    assert.equal(id, graphRecord({ schema: "id.takedown.transparency/v1", event }).id);
+  }
+  for (const hidden of [a.actor, b.actor, operator.actor, "private", "public-label", "evidence", "accuser"])
+    assert.equal(JSON.stringify(rows).includes(hidden), false);
+  assert.deepEqual((await send(null, "log", { caseId, after: d1.id })).cases[0].entries, [entries[1]]);
+  const change = async (actor, mode, prior = d2.id) => send(actor, "moderate", await moderate(actor,
+    "set-takedown-publicity", { caseId, mode, prior }));
+  assert.deepEqual(await change(b, "anonymize"), rejected);
+  assert.deepEqual(await change(operator, "include-accuser"), rejected);
+  assert.deepEqual(await change(operator, "show-string"), rejected);
+  assert.deepEqual(await change(operator, "anonymize", d1.id), rejected);
+  await send(operator, "seal", object.id);
+  const filtered = await send(null, "log", { limit: 1 });
+  assert.deepEqual(filtered.cases[0].entries, [entries[1]]);
+  assert.equal(filtered.after, d2.id);
+  await send(operator, "seal", null);
+  const action = await change(operator, "anonymize");
+  assert.ok(action.id);
+  await restart();
+  const redacted = (await send(null, "log")).cases[0].entries;
+  assert.equal(redacted.at(-1).action, "anonymize");
+  assert.equal(JSON.stringify(redacted).includes("target-account"), false);
+  assert.equal(redacted.length, 3);
+  await send(b, "file", await submit(b, note(b, "T1", [{ ...object, id: proof(7) }])));
+  assert.deepEqual(await send(null, "log"), empty);
+  assert.deepEqual(await send(null, "log", { caseId }), empty);
+});
+
+test("workerd: findings silence interim annotations and then require an operator screen before opening", async t => {
+  const { a, operator, send, restart } = await fixture(t);
+  const denied = { refused: true };
+  const file = async n => send(a, "file", await submit(a, note(a, "T1", [{ ...object, id: proof(n) }])));
+  const find = async (filing, rationale) => send(operator, "decide", await decision(operator,
+    filing.id, 0, { state: "clear", rationale }, { operation: "find-bad-faith" }));
+  const one = await file(5);
+  assert.ok((await find(one, "bad-faith")).id);
+  const two = await file(6);
+  assert.deepEqual((await send(a, "inspect", { target: proof(6) })).takedowns, []);
+  assert.ok((await find(two, "not-substantiated")).id);
+  const held = await file(77);
+  assert.deepEqual(Object.keys(held), ["id"]);
+  await restart();
+  assert.equal((await send(operator, "queue")).length, 1);
+  assert.deepEqual(await send(a, "pending"), denied);
+  const [pending] = await send(operator, "pending");
+  assert.equal(pending.accuser, a.actor);
+  assert.equal(pending.id, held.id);
+  assert.equal((await send(operator, "model")).count, 2);
+  const screen = async (user, filing, accepted) => moderate(user, "screen-takedown", { filing, accepted });
+  assert.deepEqual(await send(a, "moderate", await screen(a, held.id, true)), denied);
+  const approval = await screen(operator, held.id, true);
+  assert.deepEqual(await send(operator, "moderate", approval, "demote"), denied);
+  await send(operator, "demote", false);
+  const result = await send(operator, "moderate", approval);
+  assert.ok(result.id);
+  assert.deepEqual(await send(operator, "moderate", approval), result);
+  assert.deepEqual(await send(operator, "pending"), []);
+  assert.equal((await send(operator, "queue")).length, 2);
+  assert.deepEqual((await send(a, "inspect", { target: proof(77) })).takedowns, []);
+  const more = await file(91);
+  assert.ok((await send(operator, "moderate", await screen(operator, more.id, false))).id);
+  assert.deepEqual(await send(operator, "pending"), []);
+  assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 3 });
+});
+
+test("workerd: rewording a decided allegation fails without genuinely new corroboration", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const denied = { refused: true };
+  const file = async (actor, reason, evidence = []) =>
+    send(actor, "file", await submit(actor, note(actor, "T1", [object], { reason, evidence })));
+  const one = await file(a, "original");
+  await send(operator, "decide", await decision(operator, one.id, 0));
+  assert.deepEqual(await file(a, "different wording"), denied);
+  assert.deepEqual(await file(a, "unverified claim", [{ id: proof(54), kind: "support" }]), denied);
+  assert.ok((await file(b, "independent witness")).id);
+  const evidence = [{ id: proof(55), kind: "support" }];
+  const next = await file(a, "new source", evidence);
+  assert.ok(next.id);
+  await send(operator, "decide", await decision(operator, next.id, 0));
+  assert.deepEqual(await file(a, "recycled", evidence), denied);
+  assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 3 });
 });
