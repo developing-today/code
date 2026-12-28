@@ -8,20 +8,20 @@ The app is pure and exact. Every length is a Roc `Dec` worked out from the speed
 
 ## Commands
 
-| Command             | Effect                                                       |
-| ------------------- | ------------------------------------------------------------ |
-| `dipole f= [vf=]`   | A half-wave dipole's total length and the length of each leg |
-| `vertical f= [vf=]` | A quarter-wave vertical's element                            |
-| `folded f= [vf=]`   | A folded dipole's length, the same half wave as a dipole     |
-| `wave f=`           | The free-space wavelength                                    |
-| `save`              | Keep the current result in the saved list (50 at most)       |
-| `clear`             | Forget the current result (saved entries are kept)           |
-| `play` / `next`     | Start a campaign / move to the next one after it ends        |
+| Command             | Effect                                                          |
+| ------------------- | --------------------------------------------------------------- |
+| `dipole f= [vf=]`   | A half-wave dipole's total length and the length of each leg    |
+| `vertical f= [vf=]` | A quarter-wave vertical's element                               |
+| `folded f= [vf=]`   | A folded dipole's length, the same half wave as a dipole        |
+| `wave f=`           | The free-space wavelength                                       |
+| `save`              | Keep the current result in the saved list (50 at most)          |
+| `clear`             | Forget the current result (saved entries are kept)              |
+| `play` / `next`     | Start a campaign / move to the next one after it ends           |
 | `answer <n>`        | Answer the live challenge job; bare `answer` commits a set pick |
-| `hint`, `score`     | Take a staged hint, or show the campaign state               |
-| `undo`              | Take back a pick move (`+` / `-` / `up` / `down`) only       |
-| `reset`             | Forfeit to the next campaign, keeping the calculator setup   |
-| `help`, `quit`      | Show the commands, or end the session / leave the campaign   |
+| `hint`, `score`     | Take a staged hint, or show the campaign state                  |
+| `undo`              | Take back a pick move (`+` / `-` / `up` / `down`) only          |
+| `reset`             | Forfeit to the next campaign, keeping the calculator setup      |
+| `help`, `quit`      | Show the commands, or end the session / leave the campaign      |
 
 A frequency takes a unit, `Hz`, `kHz`, `MHz` or `GHz` in either case, from 1 kHz to 300 GHz. A bare number is MHz, so `f=50` and `f=50MHz` are the same.
 
@@ -86,8 +86,7 @@ At the base tier rounds 1-5 allow three tries and rounds 6-8 only two,
 with three lives a campaign. The award is 50 + 25 per round + 25 per
 unused try (capped at the base allowance, so eased extra tries do not
 inflate the grade) + 10 per streak - the tier's hint cost per hint, a
-miss costs the tier base plus 5 per round past the first (floored at
-0) and says only too low or too high, and a finished campaign is
+miss costs the tier base plus 5 per round past the first (floored at 0) and says only too low or too high, and a finished campaign is
 graded S/A/B/C/D for a win or F for a loss. Three staged hints per job
 give the method, the substitution and a range - never the exact value -
 and hints stay spent across a life loss; a failed round never reveals
@@ -131,3 +130,9 @@ labels (`[Play]`, `[+]`), either case and aliases (`start`, `clue`,
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc` exports the
+  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (lines 68,
+  136), matching `purity = "pure"` and `permissions = []` in `app.toml` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (verified by 64 inline `expect` tests in `core/App.roc`).

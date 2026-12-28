@@ -57,7 +57,13 @@ fn arb_forwarding_metrics() -> impl Strategy<Value = ForwardingMetrics> {
         any::<u64>(),
     )
         .prop_map(
-            |(local_delivered, boundary_refused, fanout_spawned, fanout_delivered, fanout_failed)| {
+            |(
+                local_delivered,
+                boundary_refused,
+                fanout_spawned,
+                fanout_delivered,
+                fanout_failed,
+            )| {
                 ForwardingMetrics {
                     local_delivered,
                     boundary_refused,
@@ -214,7 +220,11 @@ fn metrics_boundary_u64_max_saturates_cleanly() {
     };
     assert!(!max_fwd.is_empty());
     assert!(max_fwd.delta_since(&max_fwd).is_empty());
-    assert!(ForwardingMetrics::default().delta_since(&max_fwd).is_empty());
+    assert!(
+        ForwardingMetrics::default()
+            .delta_since(&max_fwd)
+            .is_empty()
+    );
     assert_eq!(CHAINED_RELAY_ALPN, b"/id-chained-relay/1");
     let drop_local = DropLocal;
     let copied = drop_local;

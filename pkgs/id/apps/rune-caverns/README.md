@@ -4,17 +4,17 @@ A solo, turn-based dungeon crawl with two procedural floors. Find a key
 on each floor, then use the stairs to descend or escape before your
 lantern burns out. Escape quickly or take a detour for more treasure.
 
-| Control | Action                                                     |
-| ------- | ---------------------------------------------------------- |
-| V / level / mode | Choose Easy, Normal or Hard before taking a turn. The word `level` is locked (with a warning) once the run starts; it never moves you |
-| WASD, arrows, words | Walk, pick up an item or strike a neighboring foe. `< ^ v >`, bracketed `[<] [^] [v] [>]`, `left/up/down/right`, `west/north/south/east` and verb phrases (`go left`, `move east`) all work. `[v]` is always down; bare `v` is down once the first turn is taken. Case does not matter |
-| X / Wait | Wait for enemies to approach                              |
-| Z / Tonic | Drink a tonic and recover up to six HP (`drink tonic` works too) |
-| F / Frost | Spend a frost rune to stop enemies for the next five turns |
-| hint / ? / h | Toggle a contextual hint (goal, low HP, nearby foes, lantern) |
-| next / rematch / again / new game | After a win, open a new cave one difficulty harder (on Hard, Heat +1 up to the unlocked cap). After a loss, open a new cave one difficulty **easier** (on Easy, Heat -1). History/unlocks kept; next seed mixes in the finished run's turns. Mid-run it refuses with `ERROR:` |
-| retry / replay | Fresh run, same seed/difficulty/Heat, keeping history and unlocks. Abandoning a live run records a failed attempt (no shards), so it cannot dodge a loss |
-| reset | Same as retry: restart preserving seed, difficulty, Heat, ledger and profile; abandoning a live run is recorded |
+| Control                           | Action                                                                                                                                                                                                                                                                                 |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| V / level / mode                  | Choose Easy, Normal or Hard before taking a turn. The word `level` is locked (with a warning) once the run starts; it never moves you                                                                                                                                                  |
+| WASD, arrows, words               | Walk, pick up an item or strike a neighboring foe. `< ^ v >`, bracketed `[<] [^] [v] [>]`, `left/up/down/right`, `west/north/south/east` and verb phrases (`go left`, `move east`) all work. `[v]` is always down; bare `v` is down once the first turn is taken. Case does not matter |
+| X / Wait                          | Wait for enemies to approach                                                                                                                                                                                                                                                           |
+| Z / Tonic                         | Drink a tonic and recover up to six HP (`drink tonic` works too)                                                                                                                                                                                                                       |
+| F / Frost                         | Spend a frost rune to stop enemies for the next five turns                                                                                                                                                                                                                             |
+| hint / ? / h                      | Toggle a contextual hint (goal, low HP, nearby foes, lantern)                                                                                                                                                                                                                          |
+| next / rematch / again / new game | After a win, open a new cave one difficulty harder (on Hard, Heat +1 up to the unlocked cap). After a loss, open a new cave one difficulty **easier** (on Easy, Heat -1). History/unlocks kept; next seed mixes in the finished run's turns. Mid-run it refuses with `ERROR:`          |
+| retry / replay                    | Fresh run, same seed/difficulty/Heat, keeping history and unlocks. Abandoning a live run records a failed attempt (no shards), so it cannot dodge a loss                                                                                                                               |
+| reset                             | Same as retry: restart preserving seed, difficulty, Heat, ledger and profile; abandoning a live run is recorded                                                                                                                                                                        |
 
 The view ends with a state-aware button row, e.g.
 `Buttons: [right] [wait] [frost] [level] [hint] [history]` at the start
@@ -64,13 +64,13 @@ Integrates `pkgs/id/packages/id-roguelike` (`RunHistory`, `Progression`)
 and `pkgs/id/packages/id-graph` (`Graph`) with `["graph", "graph.read"]`
 permissions in `app.toml`.
 
-| Command                            | Action                                                                                                                                                                  |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `retry`                            | Start a fresh run on the same seed at the same difficulty while keeping ledger history, ghosts, shards, and unlocks                                                  |
-| `next` | After a win: new seed one difficulty harder (Hard: Heat +1 to cap). After a loss: one difficulty easier (Easy: Heat -1). Ledger, ghosts, shards, unlocks kept |
-| `history`                          | Toggle the run history, death ghosts, meta-currency, heat, and unlocks panel                                                                                            |
-| `graph`                            | Toggle ID-graph JSONL / operation export for attempts, floor ghosts, and profile                                                                                        |
-| `heat <0-20>` | Select an unlocked heat level before taking a turn (lantern -3/level, foe vision +1 per 5); locked/mid-run attempts refuse with `ERROR:` |
+| Command                            | Action                                                                                                                                                                                                                                                             |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `retry`                            | Start a fresh run on the same seed at the same difficulty while keeping ledger history, ghosts, shards, and unlocks                                                                                                                                                |
+| `next`                             | After a win: new seed one difficulty harder (Hard: Heat +1 to cap). After a loss: one difficulty easier (Easy: Heat -1). Ledger, ghosts, shards, unlocks kept                                                                                                      |
+| `history`                          | Toggle the run history, death ghosts, meta-currency, heat, and unlocks panel                                                                                                                                                                                       |
+| `graph`                            | Toggle ID-graph JSONL / operation export for attempts, floor ghosts, and profile                                                                                                                                                                                   |
+| `heat <0-20>`                      | Select an unlocked heat level before taking a turn (lantern -3/level, foe vision +1 per 5); locked/mid-run attempts refuse with `ERROR:`                                                                                                                           |
 | `unlock <class\|relic\|perk> <id>` | Spend shards before the first turn or after a finish (mid-run refuses). All mechanical: `iron-tonic` +1 starting tonic, `gold-compass` gold worth 30, `frost-sigil` +1 starting rune, `lantern-oil` +20 lantern, `spelunker` water costs no HP, `warden` +3 max HP |
 
 `reset` and `retry` both restart preserving seed, difficulty, Heat,
@@ -108,12 +108,33 @@ otherwise; legacy heat-0 `R1` snapshots restore unchanged.
 (`route = "/rune-caverns"`), and `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/rune-caverns-web.wasm"`,
 `purity = "pure"`, and `permissions = ["graph", "graph.read"]`.
-`game/Game.roc` defines `wants = |_m| "{}"` (graph operations are exported
-passively in `records` JSON) and contains 63 `expect` tests.
+`game/Game.roc:810` defines `wants = |_m| "{}"` (graph operations are exported
+passively in `records` JSON rather than requested via `wants`) and contains
+63 inline `expect` tests. All three build scripts (`program/build.sh`,
+`web/build.sh`, and `stdio/build.sh`) delegate to
+[`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/rune-caverns/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/rune-caverns/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  and [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
+  (`Inspect.stdio(Game.program)`) targeting the native `x64musl` 3-callback
+  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

@@ -26,6 +26,42 @@ test("oracle: only pending push builds coalesce, active builds and explicit rele
   assert.doesNotMatch(top, /\n  queue: max/);
 });
 
+test("oracle: the release candidate measures payments alone and gates on every Node test exactly once", t => {
+  const candidate = workflow.split("\n  candidate:\n")[1].split("\n  image:\n")[0];
+  const step = candidate.split("      - name: Check source before compiling the catalog\n")[1]
+    .split("\n        run: |\n")[1].split("\n      - name: ")[0];
+  const dir = mkdtempSync(tmpdir() + "/release-tests-");
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const payment = "test/payment-fuzz.test.mjs";
+  const others = ["test/alpha.test.mjs", "test/payment-fuzz-extra.test.mjs", "test/with spaces.test.mjs",
+    "super/payment-fuzz.test.mjs", "../id/peer-explorer/view.test.ts"];
+  const cwd = dir + "/explorer";
+  for (const file of [payment, ...others, "test/helper.mjs"]) {
+    const path = cwd + "/" + file;
+    mkdirSync(path.slice(0, path.lastIndexOf("/")), { recursive: true });
+    writeFileSync(path, "");
+  }
+  // Record argument boundaries without running the repository's build or tests.
+  const shell = [
+    'python3() { :; }',
+    'bash() { :; }',
+    'node() {',
+    '  if [[ $1 == --check ]]; then return 0; fi',
+    '  printf "%s\\n" "$@" "END"',
+    '  [[ $3 != "$FAIL" ]]',
+    '}',
+    step,
+  ].join("\n");
+  const flags = ["--experimental-transform-types", "--test"];
+  for (const fail of ["", payment, others[0]]) {
+    const result = spawnSync("bash", ["-c", shell], {
+      cwd, encoding: "utf8", env: { PATH: process.env.PATH, LC_ALL: "C", FAIL: fail },
+    });
+    assert.equal(result.status, fail ? 1 : 0, result.stderr);
+    assert.deepEqual(result.stdout.trimEnd().split("\n"), [...flags, payment, "END", ...flags, ...others, "END"]);
+  }
+});
+
 test("oracle: build output, ancestry check, publish and census stay in the same order", () => {
   const build = workflow.split("\n  apps:\n")[1].split("\n  publish:\n")[0];
   assert.match(build, /name: id-browser-apps\n          path: pkgs\/id-explorer\/built/);
@@ -369,7 +405,6 @@ test("oracle: compiler pins and shared web inputs trigger the release before any
   assert.ok([...nonShipping, "pkgs/id-explorer/super/rally.mjs"].some(included));
 
   const candidate = workflow.split("\n  candidate:\n")[1].split("\n  image:\n")[0];
-  assert.match(candidate, /node --experimental-transform-types --test test\/\*\.test\.mjs/);
   assert.match(candidate, /python3 test\/browser_shards_test\.py/);
   for (const job of ["image","browser-modules"])
     assert.ok(workflow.includes("\n  "+job+":\n    needs: candidate\n"),job);

@@ -1,0 +1,46 @@
+name: github-backup archive (developing-today)
+
+# Caller for the estate-wide GitHub backup (#34346): runs the reusable
+# archive workflow in dezren39/fleet for owner developing-today. The
+# reusable workflow enumerates every developing-today repo, applies the
+# tier rules in infra/github-backup/config.json, and uploads verified
+# bundles to Drive. This repo only hosts the schedule; all management
+# lives in the github-backup manager (infra/github-backup/).
+#
+# The cron line below sits between MANAGED SCHEDULE banners: it is
+# owned by the manager's schedule store (infra/github-backup/
+# schedules.json) and may only be changed through
+# infra/github-backup/bin/manager_apply.py.
+
+on:
+  workflow_dispatch:
+  schedule:
+# >>> MANAGED SCHEDULE — DO NOT EDIT DIRECTLY >>>
+# This cron is owned by the github-backup manager in developing-today/code
+# (infra/github-backup/schedules.json). Change the schedule there; the
+# manager rewrites the line between these banners. Direct edits will be
+# overwritten and flagged by the weekly check.
+
+
+    - cron: "47 5 * * 1"
+
+
+# <<< MANAGED SCHEDULE — DO NOT EDIT DIRECTLY <<<
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: github-backup-archive-developing-today
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    name: Archive developing-today to Drive
+    permissions:
+      contents: read
+      id-token: write
+    uses: dezren39/fleet/.github/workflows/github-backup-archive.yml@main
+    with:
+      owner: developing-today

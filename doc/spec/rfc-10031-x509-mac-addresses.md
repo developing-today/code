@@ -42,10 +42,10 @@ MACAddress ::= OCTET STRING (SIZE (6 | 8 | 12 | 16))
 
 `NameConstraints` entries with `id-on-MACAddress` appear only in CA certificates (per RFC 5280 Section 4.2.1.10) and carry a big-endian `value || mask` octet string:
 
-| Address Family | Total Length | Structure |
-| :--- | :--- | :--- |
-| EUI-48 | `12` octets | `6-octet value \|\| 6-octet mask` |
-| EUI-64 | `16` octets | `8-octet value \|\| 8-octet mask` |
+| Address Family | Total Length | Structure                         |
+| :------------- | :----------- | :-------------------------------- |
+| EUI-48         | `12` octets  | `6-octet value \|\| 6-octet mask` |
+| EUI-64         | `16` octets  | `8-octet value \|\| 8-octet mask` |
 
 - **Canonical Zero-Mask Rule:** A CA MUST NOT assert (set to `1`) any bit in `value` whose corresponding bit in `mask` is `0`.
 - **Examples:**

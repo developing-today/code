@@ -24,7 +24,7 @@ export async function browserAuthRoute(
     const cookies = (request.headers.get("cookie") ?? "")
       .split(";")
       .map((part) => part.trim())
-      .filter((part) => /^__Host-pm_(oauth_state|session)=/.test(part));
+      .filter((part) => /^__Host-pm_(oauth_state|oauth_next|session)=/.test(part));
     if (cookies.length) headers.set("cookie", cookies.join("; "));
     const response = await service.fetch(
       new Request(request.url, { method: request.method, headers, redirect: "manual", signal: controller.signal }),

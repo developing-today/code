@@ -3149,7 +3149,8 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
   return Object.freeze({
     describe: () => descriptor,
     validate: (bytes) => validateCart(bytes),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const cartId = typeof meta.cartId === "string" && meta.cartId.trim() ? meta.cartId.trim() : null;
       return loadInternal(bytes, { preserveCartData: false, cartId });
     },
@@ -3163,7 +3164,8 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
       if (!loaded || !state) return { ok: false, frameCount: 0 };
       return { ok: true, frameCount: state.getFrameCount() };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !state) return;
       if (typeof input.buttons === "number") state.buttons[0] = input.buttons >>> 0;
       if (typeof input.gamepad1 === "number") {
@@ -3205,7 +3207,8 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     },
     pause() { paused = true; },
     resume() { paused = false; },
-    resetSameRom({ preserveCartData = true } = {}) {
+    resetSameRom(rawOpts) {
+      const { preserveCartData = true } = rawOpts !== null && typeof rawOpts === "object" ? rawOpts : {};
       if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
       return loadInternal(pinnedBytes, { preserveCartData, cartId: loadedCartId });
     },

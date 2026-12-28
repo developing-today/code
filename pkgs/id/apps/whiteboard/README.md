@@ -34,24 +34,24 @@ The challenge belongs to the participant who started it: only they can `check`, 
 
 ## Commands
 
-| Command                                  | Effect                                      |
-| ---------------------------------------- | ------------------------------------------- |
-| `note <x> <y> <color> <text>`            | Place a note                                |
-| `frame <x> <y> <w> <h> <title>`          | Place a frame, 1 to 2000 units on each side |
-| `link <from> <to> [label]`               | Link two notes or frames                    |
-| `move <id> <x> <y>`                      | Move a note or frame                        |
-| `edit <id> <text>`, `color <id> <color>` | Change the text or colour                   |
-| `delete <id>`                            | Delete an element, its links and its dots   |
-| `lock <id>`, `unlock <id>`               | Hold or release an element                  |
-| `vote <id>`                              | Put a dot on an element, or take it back    |
-| `cursor <x> <y>`                         | Share where you are pointing                |
-| `ingest <clock> <author> <operation>`    | Take an operation from another replica      |
-| `play` / `challenge start`               | Start the six-round challenge               |
-| `check` / `answer` / `guess`             | Judge the current challenge round           |
-| `hint`                                   | Challenge hint, costs points (max 2/round)  |
-| `next`                                   | Advance a cleared challenge round           |
-| `as <1-99>`                              | Choose the participant (stdio only)         |
-| `help`, `quit`                           | Show the commands; quit ends a running challenge, else the session       |
+| Command                                  | Effect                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| `note <x> <y> <color> <text>`            | Place a note                                                       |
+| `frame <x> <y> <w> <h> <title>`          | Place a frame, 1 to 2000 units on each side                        |
+| `link <from> <to> [label]`               | Link two notes or frames                                           |
+| `move <id> <x> <y>`                      | Move a note or frame                                               |
+| `edit <id> <text>`, `color <id> <color>` | Change the text or colour                                          |
+| `delete <id>`                            | Delete an element, its links and its dots                          |
+| `lock <id>`, `unlock <id>`               | Hold or release an element                                         |
+| `vote <id>`                              | Put a dot on an element, or take it back                           |
+| `cursor <x> <y>`                         | Share where you are pointing                                       |
+| `ingest <clock> <author> <operation>`    | Take an operation from another replica                             |
+| `play` / `challenge start`               | Start the six-round challenge                                      |
+| `check` / `answer` / `guess`             | Judge the current challenge round                                  |
+| `hint`                                   | Challenge hint, costs points (max 2/round)                         |
+| `next`                                   | Advance a cleared challenge round                                  |
+| `as <1-99>`                              | Choose the participant (stdio only)                                |
+| `help`, `quit`                           | Show the commands; quit ends a running challenge, else the session |
 
 Coordinates run from -10000 to 10000. Colours are yellow, blue, green, pink, orange, purple and gray. Text is 1 to 120 bytes and keeps every word as typed.
 
@@ -72,3 +72,12 @@ bash apps/whiteboard/stdio/build.sh
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/whiteboard-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (25 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)
+
+## Host ABI & Platform Contracts
+
+This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **World platform (`program/main.roc`)**: exports `App.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
+- **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/whiteboard"`, `mode = "adapter"`, `wasm_bundle = "web/whiteboard-web.wasm"`).
+- **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` (`wants = |_model| "{}"`; no host capability requests).

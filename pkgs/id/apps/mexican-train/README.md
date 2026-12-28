@@ -30,20 +30,20 @@ Every view is a projection for one viewer, picked with `as p1` to `as p4` or `as
 
 ## Commands
 
-| Command                           | Effect                                             |
-| --------------------------------- | -------------------------------------------------- |
-| `solo`, `cpu` (`single`, `computer`) | Toggle computer seats after `p1` before the first move and before viewing another hand (viewer becomes `p1`) |
-| `as p1\|p2\|p3\|p4\|spectator` (`watch`) | Choose the viewer                             |
-| `play <tile> [mine\|mex\|mexican\|p1..p4]` (`put`/`place`/`lay`/`drop`; `me`/`my`/`own` for your train, `centre`/`middle` for the Mexican train) | Play a tile on a train (your own by default) |
-| `draw` (`d`)                      | Draw from the boneyard when you have no play       |
-| `pass` (`skip`)                   | End a turn with no play and put out your marker    |
-| `hint` (`suggest`)                | Name your best play and pips shed, or draw / pass / waiting (3 a seat a round) |
-| `auto` (`autopilot`)              | Make your best play, or draw, or pass (lowers the grade) |
-| `rematch` (`again`, `replay`)     | After a match is done, escalate: +2 rounds to 13, then +1 seat to 4, cpu level +1 (seed + 1, streak kept) |
-| `next`                            | After a match is done, start another at the same table and cpu level (seed + 1, streak kept) |
-| `reset` (`restart`)               | Redeal the same table any time (seed + 1, setup and cpu level kept, streak broken) |
-| `new <seed> [players] [rounds]`   | Start a new match for 2 to 4 seats, 1 to 13 rounds (streak reset) |
-| `help` (`?`, `h`, `commands`), `quit` | Show the commands, or end the session          |
+| Command                                                                                                                                          | Effect                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `solo`, `cpu` (`single`, `computer`)                                                                                                             | Toggle computer seats after `p1` before the first move and before viewing another hand (viewer becomes `p1`) |
+| `as p1\|p2\|p3\|p4\|spectator` (`watch`)                                                                                                         | Choose the viewer                                                                                            |
+| `play <tile> [mine\|mex\|mexican\|p1..p4]` (`put`/`place`/`lay`/`drop`; `me`/`my`/`own` for your train, `centre`/`middle` for the Mexican train) | Play a tile on a train (your own by default)                                                                 |
+| `draw` (`d`)                                                                                                                                     | Draw from the boneyard when you have no play                                                                 |
+| `pass` (`skip`)                                                                                                                                  | End a turn with no play and put out your marker                                                              |
+| `hint` (`suggest`)                                                                                                                               | Name your best play and pips shed, or draw / pass / waiting (3 a seat a round)                               |
+| `auto` (`autopilot`)                                                                                                                             | Make your best play, or draw, or pass (lowers the grade)                                                     |
+| `rematch` (`again`, `replay`)                                                                                                                    | After a match is done, escalate: +2 rounds to 13, then +1 seat to 4, cpu level +1 (seed + 1, streak kept)    |
+| `next`                                                                                                                                           | After a match is done, start another at the same table and cpu level (seed + 1, streak kept)                 |
+| `reset` (`restart`)                                                                                                                              | Redeal the same table any time (seed + 1, setup and cpu level kept, streak broken)                           |
+| `new <seed> [players] [rounds]`                                                                                                                  | Start a new match for 2 to 4 seats, 1 to 13 rounds (streak reset)                                            |
+| `help` (`?`, `h`, `commands`), `quit`                                                                                                            | Show the commands, or end the session                                                                        |
 
 Aliases are canonicalised before anything is recorded: `put 12/3 mexican` is kept in the move list as `play 12-3 mex`, so snapshots only ever hold canonical moves.
 
@@ -53,18 +53,22 @@ Tiles are written as two pips, either way round, with a dash or another separato
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root, through Fleet:
 
 ```sh
-roc test apps/mexican-train/core/main.roc
-bash apps/mexican-train/program/build.sh
-bash apps/mexican-train/web/build.sh
-bash apps/mexican-train/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/mexican-train/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/mexican-train/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/mexican-train/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/mexican-train/stdio/build.sh
 ```
 
-## Manifest & Platforms
+## Host ABI & Platform Contracts
 
-- **Manifest:** `pkgs/id/apps/mexican-train/app.toml` (`id = "mexican-train"`, `name = "Mexican Train"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at `route = "/mexican-train"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mexican-train-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (34 `expect` checks via `roc test pkgs/id/apps/mexican-train/core/main.roc`)
+Declared in [`app.toml`](app.toml) and verified against `core/App.roc` and the platform adapters:
+
+- **Identity & genres:** `id = "mexican-train"`, `name = "Mexican Train"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "tabletop"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/mexican-train"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mexican-train-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:187`; 34 inline `expect` checks)
+- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `App.program`; `stdio/main.roc` exports `App.stdio_program`

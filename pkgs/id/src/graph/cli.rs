@@ -109,7 +109,12 @@ pub async fn dispatch(args: GraphArgs) -> Result<()> {
     use GraphCommand as Cmd;
     if !matches!(
         args.command,
-        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) | Cmd::Federate(_) | Cmd::QueryHost(_)
+        Cmd::Bind { .. }
+            | Cmd::Fork(_)
+            | Cmd::Offer(_)
+            | Cmd::Fetch(_)
+            | Cmd::Federate(_)
+            | Cmd::QueryHost(_)
     ) {
         return run(args);
     }
@@ -118,6 +123,7 @@ pub async fn dispatch(args: GraphArgs) -> Result<()> {
         .context("choose a private collection with id graph --store PATH")?;
     let mut store = GraphStore::open(&root, args.inline)?;
     let report = match args.command {
+        Cmd::Fork(opts) => super::fork::run(&mut store, opts).await?,
         Cmd::Federate(opts) => {
             let query = match &opts.pattern {
                 Some(pattern) => syntax::parse(pattern)?,
@@ -222,7 +228,12 @@ pub fn run(args: GraphArgs) -> Result<()> {
                 )?)?
             }
         ),
-        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) | Cmd::Federate(_) | Cmd::QueryHost(_) => {
+        Cmd::Bind { .. }
+        | Cmd::Fork(_)
+        | Cmd::Offer(_)
+        | Cmd::Fetch(_)
+        | Cmd::Federate(_)
+        | Cmd::QueryHost(_) => {
             anyhow::bail!("use graph::dispatch for identity and peer commands")
         }
         Cmd::Snapshot => println!("{}", json!({"objects":store.snapshot()?})),
@@ -280,7 +291,7 @@ pub fn run(args: GraphArgs) -> Result<()> {
             value,
         } => {
             let value = parse_json_without_duplicate_keys(&value)?;
-            println!("{}", store.insert(property(&subject, &key, value)?)?);
+            println!("{}", store.insert(property(&subject, &key, &value)?)?);
         }
         Cmd::Path {
             from,

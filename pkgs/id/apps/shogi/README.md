@@ -43,17 +43,17 @@ Squares use USI coordinates: files 9 to 1 from left to right as sente sees
 the board, ranks a to i from top to bottom. Commands are ASCII
 case-insensitive.
 
-| Surface     | Action                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------ |
-| stdio, text | `7g7f` moves, `8h2b+` promotes, `P*5e` drops (any case; the drop `*` may be omitted, e.g. `p5e`); a forced promotion may leave out the `+` |
-| stdio, text | `hint` suggests a move (3 per game, 150 points each, charged even if you then undo; the score can go into debt)          |
-| stdio, text | `undo` / `takeback` takes back a move (a full round vs the CPU; 3 per game, 100 points each; never after the game ends) |
-| stdio, text | `moves` / `legal` lists legal moves; `help` / `?` lists commands                                                         |
-| stdio, text | `cpu` / `solo` toggles the solo opponent — only before the first move or between games, so a losing side cannot be taken over mid-game |
-| stdio, text | `resign` / `concede` / `surrender`; `restart` / `reset` retries the same level with the same setup and record           |
+| Surface     | Action                                                                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| stdio, text | `7g7f` moves, `8h2b+` promotes, `P*5e` drops (any case; the drop `*` may be omitted, e.g. `p5e`); a forced promotion may leave out the `+`          |
+| stdio, text | `hint` suggests a move (3 per game, 150 points each, charged even if you then undo; the score can go into debt)                                     |
+| stdio, text | `undo` / `takeback` takes back a move (a full round vs the CPU; 3 per game, 100 points each; never after the game ends)                             |
+| stdio, text | `moves` / `legal` lists legal moves; `help` / `?` lists commands                                                                                    |
+| stdio, text | `cpu` / `solo` toggles the solo opponent — only before the first move or between games, so a losing side cannot be taken over mid-game              |
+| stdio, text | `resign` / `concede` / `surrender`; `restart` / `reset` retries the same level with the same setup and record                                       |
 | stdio, text | `new <seed>` starts a seeded game at the same level; `next` / `rematch` after a result moves to the next level (win raises, loss eases, draw holds) |
-| web, world  | Click a piece of the side to move, then a square. Row `y` 9 is sente's hand and 10 gote's, `x` 0 to 6 for P L N S G B R. |
-| web, world  | On the target square a primary click promotes when promotion is allowed; a secondary click declines it.                  |
+| web, world  | Click a piece of the side to move, then a square. Row `y` 9 is sente's hand and 10 gote's, `x` 0 to 6 for P L N S G B R.                            |
+| web, world  | On the target square a primary click promotes when promotion is allowed; a secondary click declines it.                                             |
 
 Restarting or starting a new seed while a game is in progress (moves
 played, or hint/undo budget spent) abandons it and counts as a loss, so a

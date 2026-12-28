@@ -17,7 +17,11 @@ fn validation_precedence_and_closed_attribute_rejection_hold() {
     let mut server = AppendListServer::new();
 
     server
-        .create_append_list("user/notes", owner.verifying_key(), &AttributeConfig::default())
+        .create_append_list(
+            "user/notes",
+            owner.verifying_key(),
+            &AttributeConfig::default(),
+        )
         .expect("create succeeds");
     server
         .declare_other_attribute("user/scalar")
@@ -31,19 +35,37 @@ fn validation_precedence_and_closed_attribute_rejection_hold() {
 
     // 1. Hash mismatch wins even on an unopened attribute.
     assert_eq!(
-        server.submit("user/notes", obj, &wrong_hash, &owner.verifying_key(), &sig_valid),
+        server.submit(
+            "user/notes",
+            obj,
+            &wrong_hash,
+            &owner.verifying_key(),
+            &sig_valid
+        ),
         Err(Refusal::HashMismatch)
     );
 
     // 2. Bad signature wins before attribute lookup / open check.
     assert_eq!(
-        server.submit("user/notes", obj, &hash, &owner.verifying_key(), &sig_wrong_key),
+        server.submit(
+            "user/notes",
+            obj,
+            &hash,
+            &owner.verifying_key(),
+            &sig_wrong_key
+        ),
         Err(Refusal::BadSignature)
     );
 
     // 3. Non-append-list attribute fails closed with NotAnAppendList.
     assert_eq!(
-        server.submit("user/scalar", obj, &hash, &owner.verifying_key(), &sig_valid),
+        server.submit(
+            "user/scalar",
+            obj,
+            &hash,
+            &owner.verifying_key(),
+            &sig_valid
+        ),
         Err(Refusal::NotAnAppendList)
     );
 
@@ -61,7 +83,11 @@ fn idempotent_replay_preserves_sequence_and_pending_submissions_stay_hidden_from
     let mut server = AppendListServer::new();
 
     server
-        .create_append_list("user/log", owner.verifying_key(), &AttributeConfig::default())
+        .create_append_list(
+            "user/log",
+            owner.verifying_key(),
+            &AttributeConfig::default(),
+        )
         .expect("create succeeds");
     server
         .open("user/log", &owner.verifying_key())
@@ -72,7 +98,13 @@ fn idempotent_replay_preserves_sequence_and_pending_submissions_stay_hidden_from
     let member_sig = owner.sign(&member_hash.0);
 
     let first = server
-        .submit("user/log", member_obj, &member_hash, &owner.verifying_key(), &member_sig)
+        .submit(
+            "user/log",
+            member_obj,
+            &member_hash,
+            &owner.verifying_key(),
+            &member_sig,
+        )
         .expect("member appends");
     assert_eq!(first, SubmitOutcome::Appended(0));
 
@@ -81,7 +113,13 @@ fn idempotent_replay_preserves_sequence_and_pending_submissions_stay_hidden_from
         .close("user/log", &owner.verifying_key())
         .expect("owner closes attribute");
     let replay = server
-        .submit("user/log", member_obj, &member_hash, &owner.verifying_key(), &member_sig)
+        .submit(
+            "user/log",
+            member_obj,
+            &member_hash,
+            &owner.verifying_key(),
+            &member_sig,
+        )
         .expect("idempotent replay succeeds even when closed");
     assert_eq!(replay, SubmitOutcome::AlreadyAppended(0));
 
@@ -93,7 +131,13 @@ fn idempotent_replay_preserves_sequence_and_pending_submissions_stay_hidden_from
     let ext_hash = ContentHash::of(ext_obj);
     let ext_sig = outsider.sign(&ext_hash.0);
     let pending_outcome = server
-        .submit("user/log", ext_obj, &ext_hash, &outsider.verifying_key(), &ext_sig)
+        .submit(
+            "user/log",
+            ext_obj,
+            &ext_hash,
+            &outsider.verifying_key(),
+            &ext_sig,
+        )
         .expect("outsider queued");
     assert!(matches!(pending_outcome, SubmitOutcome::Pending(_)));
 

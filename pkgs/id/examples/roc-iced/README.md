@@ -73,3 +73,7 @@ the software-rendered Slint comparison slice lives alongside it in
 [`../roc-slint/README.md`](../roc-slint/README.md). Committed IME text,
 assistive technology and timed measurements on physical devices remain
 separate work. Software display evidence covers the tested configuration only.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` (including this Iced comparison slice) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `10`–`360` minute per-job timeouts).

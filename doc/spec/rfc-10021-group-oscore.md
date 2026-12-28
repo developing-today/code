@@ -85,14 +85,14 @@ external_aad = [
 
 ## 5. Mandatory-to-Implement Algorithms (Section 10)
 
-| Component | Mandatory-to-Implement Algorithm(s) |
-| --- | --- |
-| Key Derivation (HKDF) | HKDF SHA-256 |
-| Group Mode Encryption (AEAD) | `AES-CCM-16-64-128` |
-| Group Mode Encryption (Non-AEAD) | `A128CTR` |
-| Group Mode Signature | Ed25519 and/or ECDSA P-256 |
-| Pairwise Mode AEAD | `AES-CCM-16-64-128` |
-| Pairwise Key Agreement | `ECDH-SS + HKDF-256` with X25519 and/or P-256 |
+| Component                        | Mandatory-to-Implement Algorithm(s)           |
+| -------------------------------- | --------------------------------------------- |
+| Key Derivation (HKDF)            | HKDF SHA-256                                  |
+| Group Mode Encryption (AEAD)     | `AES-CCM-16-64-128`                           |
+| Group Mode Encryption (Non-AEAD) | `A128CTR`                                     |
+| Group Mode Signature             | Ed25519 and/or ECDSA P-256                    |
+| Pairwise Mode AEAD               | `AES-CCM-16-64-128`                           |
+| Pairwise Key Agreement           | `ECDH-SS + HKDF-256` with X25519 and/or P-256 |
 
 ## 6. IANA Registrations (Section 14)
 

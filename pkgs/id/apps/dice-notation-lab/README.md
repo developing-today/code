@@ -15,12 +15,12 @@ Commands work the same on every host, and the view ends with a state-aware butto
 `challenge` starts a five-round game (it clears the lab dice; `lab` returns to free play at any time). Each round fixes a dice pool and a target total:
 
 | Round | Pool | Target |
-| --- | --- | --- |
-| 1 | 4d6 | 13 |
-| 2 | 3d8 | 14 |
-| 3 | 5d6 | 17 |
-| 4 | 2d20 | 15 |
-| 5 | 6d6 | 20 |
+| ----- | ---- | ------ |
+| 1     | 4d6  | 13     |
+| 2     | 3d8  | 14     |
+| 3     | 5d6  | 17     |
+| 4     | 2d20 | 15     |
+| 5     | 6d6  | 20     |
 
 Enter any keep/drop notation for the round's pool (no modifier — `4d6`, `4d6kh3` and `4d6kl2` are all legal in round 1, `2d20+5` is not), read its exact odds in the table, then `roll`. You get three attempts per round and may change notation between attempts, but the seeded generator runs on, so changing notation never replays the same dice. A round banks its best attempt:
 
@@ -39,10 +39,10 @@ The table comes from counting, not sampling: the app places dice on faces from t
 
 ## Manifest and platforms
 
-`app.toml` declares `id = "dice-notation-lab"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/dice-notation-lab` (`mode = "adapter"`):
+`app.toml` declares `id = "dice-notation-lab"`, `name = "Dice Notation & Probability Lab"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "calculator"]`, `[program] kind = "roc-world"` (`source = "program/"`), and web adapter route `/dice-notation-lab` (`mode = "adapter"`):
 
 - **Supported platforms (8):** `roc-world` (`program/main.roc` -> `program/dice-notation-lab.wasm`), `roc-web-wasm` (`web/main.roc` -> `web/dice-notation-lab-web.wasm`), `roc-stdio` (`stdio/main.roc` -> `stdio/dice-notation-lab-stdio`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"`)
+- **Surface & execution:** `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:35` implements `wants = |_model| "{}"`)
 - **Snapshots:** Semicolon-delimited canonical command strings. A plain lab session keeps the compact form it always had (for example `seed 42; dice 4d6kh3; roll 2`), and old lab snapshots restore exactly as before (an old challenge history replays the same commands, but its rolls now come from the shifted challenge generator). Once a challenge begins, the snapshot is its canonical history (for example `seed 42; challenge; dice 4d6kh3; roll; next; ...`), with aliases and notation spellings normalized (`play`, `4D6KH3` and `r` save as `challenge`, `dice 4d6kh3` and `roll`); lab commands after leaving a challenge keep appending to that history. A plain lab/first-run snapshot is byte-identical to the legacy form; once debt, tier or run count carry state, an additive `; check N` token seals the history, so deleting a `hint`/`again` part or altering the token makes `restore` fall back to `init(0)` instead of forging a cleaner state (legacy snapshots without the token still replay as before). `restore` replays the parts and falls back to `init(0)` on invalid input; a snapshot carries no score field, so replaying one cannot forge a result
 
 ## Build and test

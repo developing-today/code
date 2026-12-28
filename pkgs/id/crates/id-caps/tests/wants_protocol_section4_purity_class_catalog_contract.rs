@@ -147,7 +147,13 @@ fn every_production_and_client_catalog_entry_has_known_purity_and_cap_class() {
 
 #[test]
 fn unregistered_wildcard_and_unknown_markers_fail_closed() {
-    for marker in ["*", "<unknown>", "", "nonexistent.provider", "client.unknown"] {
+    for marker in [
+        "*",
+        "<unknown>",
+        "",
+        "nonexistent.provider",
+        "client.unknown",
+    ] {
         assert_eq!(
             PROVIDER_REGISTRY.purity_for_name(marker),
             PurityClass::Impure(ImpurityKind::Unknown),
@@ -175,7 +181,11 @@ fn unregistered_wildcard_and_unknown_markers_fail_closed() {
 fn purity_level_lattice_order_ordinals_and_wire_names_round_trip() {
     let ordered = [
         (PurityLevel::L1Pure, 1_u8, "pure"),
-        (PurityLevel::L2ReproducibleWithDeps, 2_u8, "reproducible_with_deps"),
+        (
+            PurityLevel::L2ReproducibleWithDeps,
+            2_u8,
+            "reproducible_with_deps",
+        ),
         (PurityLevel::L3JournalPure, 3_u8, "journal_pure"),
         (PurityLevel::L4GraphContained, 4_u8, "graph_contained"),
         (PurityLevel::L5FetchImpure, 5_u8, "fetch_impure"),

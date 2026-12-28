@@ -38,14 +38,14 @@ Static `/preview/{path}` endpoints only render editor-time resources without dyn
 
 Mirroring Defold's split between static/build operations and live runtime control, ROC Arcade's desktop and headless debug hosts should expose an opt-in HTTP surface gated behind `--debug-http` (bound strictly to `127.0.0.1:<ephemeral-port>` with a per-session bearer token written alongside the port file in `.internal/roc-arcade-debug.json` with `0600` permissions):
 
-| Endpoint | Method | Purpose | Deterministic Contract |
-| --- | --- | --- | --- |
-| `/openapi.json` | `GET` | Live schema discovery | Self-describing OpenAPI 3.1 contract; agents read this first |
-| `/v1/state` | `GET` | Inspect tick, seed, entity summary | Read-only JSON snapshot at deterministic frame boundary |
-| `/v1/step` | `POST` | Advance fixed-timestep simulation | Accepts `{frames, inputs[]}`; returns `{tick, hash, events}` |
-| `/v1/input` | `POST` | Queue normalized input events | Validates key/gamepad names; rejects unknown tokens before queueing |
-| `/v1/capture/png` | `POST` | Framebuffer PNG snapshot | Captures exact post-step framebuffer without OS compositor lag |
-| `/v1/capture/mp4` | `POST` | Start/stop desktop debug H.264 clip | Debug-only; bounded max duration/FPS to cap CI disk usage |
+| Endpoint          | Method | Purpose                             | Deterministic Contract                                              |
+| ----------------- | ------ | ----------------------------------- | ------------------------------------------------------------------- |
+| `/openapi.json`   | `GET`  | Live schema discovery               | Self-describing OpenAPI 3.1 contract; agents read this first        |
+| `/v1/state`       | `GET`  | Inspect tick, seed, entity summary  | Read-only JSON snapshot at deterministic frame boundary             |
+| `/v1/step`        | `POST` | Advance fixed-timestep simulation   | Accepts `{frames, inputs[]}`; returns `{tick, hash, events}`        |
+| `/v1/input`       | `POST` | Queue normalized input events       | Validates key/gamepad names; rejects unknown tokens before queueing |
+| `/v1/capture/png` | `POST` | Framebuffer PNG snapshot            | Captures exact post-step framebuffer without OS compositor lag      |
+| `/v1/capture/mp4` | `POST` | Start/stop desktop debug H.264 clip | Debug-only; bounded max duration/FPS to cap CI disk usage           |
 
 ### 3.2 Generational Entity Handles in Shared Roc Libraries
 

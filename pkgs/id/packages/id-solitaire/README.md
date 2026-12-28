@@ -6,18 +6,18 @@ A trusted local caller supplies a valid ordered 52-card deal to `Session.start`,
 
 `package.roc` exports 10 zero-dependency modules:
 
-| Module | Key entry points | Role |
-| --- | --- | --- |
-| `Deal` | `open : List(Str) -> Try(Opening, Failure)` | Validate and deal an ordered 52-card deck (`BadSize`, `UnknownCard`, `DuplicateCard`). |
-| `Stock` | `from_deal`, `draw`, `recycle` | Draw-one stock/waste transitions (`EmptyStock`, `StockNotEmpty`, `EmptyWaste`, `RecycleUsed`). |
-| `Game` | `start`, `play` | Pure Klondike turn engine (`Won`, `InvalidMove`, `Supply(Stock.Failure)`). |
-| `View` | `player : Game.State -> Player` | Redacted player-facing projection (`View.Player`) hiding concealed cards. |
-| `Checkpoint` | `rules_version` (`1`), `restore : List(Str), Record -> Try(Game.State, Failure)` | In-memory replay boundary from deal plus accepted moves. |
-| `Command` | `parse`, `format`, `turn` | Local text command codec (64-byte UTF-8 cap) and single-turn adapter. |
-| `Session` | `start`, `shown`, `submit`, `saved`, `resume` | Stateful session wrapper pairing `Game.State` with its `Checkpoint.Record` journal. |
-| `Archive` | `encode`, `decode` | Trusted local text framing (`ID-SOLITAIRE-REPLAY 1`, up to 2048 commands / 65536 bytes). |
-| `Text` | `render : View.Player -> Str` | Plain-text board renderer consuming only `View.Player`. |
-| `Hints` | `commands : Session.State -> List(Str)` | Immediate legal commands filtered through the move engine (no lookahead or solver). |
+| Module       | Key entry points                                                                 | Role                                                                                           |
+| ------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `Deal`       | `open : List(Str) -> Try(Opening, Failure)`                                      | Validate and deal an ordered 52-card deck (`BadSize`, `UnknownCard`, `DuplicateCard`).         |
+| `Stock`      | `from_deal`, `draw`, `recycle`                                                   | Draw-one stock/waste transitions (`EmptyStock`, `StockNotEmpty`, `EmptyWaste`, `RecycleUsed`). |
+| `Game`       | `start`, `play`                                                                  | Pure Klondike turn engine (`Won`, `InvalidMove`, `Supply(Stock.Failure)`).                     |
+| `View`       | `player : Game.State -> Player`                                                  | Redacted player-facing projection (`View.Player`) hiding concealed cards.                      |
+| `Checkpoint` | `rules_version` (`1`), `restore : List(Str), Record -> Try(Game.State, Failure)` | In-memory replay boundary from deal plus accepted moves.                                       |
+| `Command`    | `parse`, `format`, `turn`                                                        | Local text command codec (64-byte UTF-8 cap) and single-turn adapter.                          |
+| `Session`    | `start`, `shown`, `submit`, `saved`, `resume`                                    | Stateful session wrapper pairing `Game.State` with its `Checkpoint.Record` journal.            |
+| `Archive`    | `encode`, `decode`                                                               | Trusted local text framing (`ID-SOLITAIRE-REPLAY 1`, up to 2048 commands / 65536 bytes).       |
+| `Text`       | `render : View.Player -> Str`                                                    | Plain-text board renderer consuming only `View.Player`.                                        |
+| `Hints`      | `commands : Session.State -> List(Str)`                                          | Immediate legal commands filtered through the move engine (no lookahead or solver).            |
 
 ## Commands
 

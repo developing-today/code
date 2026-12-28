@@ -5,7 +5,7 @@ import lib.RocNum
 # managing your seven-breath meter, diving under logs (=), bracing against
 # currents and whirlpools (%), and hiding in kelp (K) from heron (G) and pike (P).
 # Controls: WASD, arrows, plain words, or the state-aware Buttons row all
-# canonicalise to tape keys (w/a/s/d/x/z, plus h hint, n next, u undo).
+# canonicalise to tape keys (w/a/s/d/x/z, plus . wait, h hint, n next, u undo).
 # Junk and inapplicable commands are a loud ERROR with zero game change.
 # Hints cost score and are capped per stage; undo is taped and costs an
 # escalating score penalty, so neither can brute-force a perfect run for
@@ -770,7 +770,7 @@ toggle_dive = |m| {
 
 # Every input spelling — WASD, arrow glyphs, plain words, button labels —
 # canonicalises to one tape key, so the tape (and snapshot replay) only ever
-# holds w/a/s/d/x/z plus h (hint), n (next), u (undo), and error markers
+# holds w/a/s/d/x/z plus . (wait), h (hint), n (next), u (undo), and error markers
 # ! (unknown) / e (inapplicable). Reset clears the tape. Unknown or
 # inapplicable input is a loud ERROR: status only, zero game change.
 canonical : Str -> Str
@@ -787,6 +787,8 @@ canonical = |key|
         "x"
     } else if List.contains(["z", "Z", "dive", "Dive", "DIVE", "surface", "Surface", "[Dive]"], key) {
         "z"
+    } else if List.contains([".", "wait", "Wait", "WAIT", "[Wait]"], key) {
+        "."
     } else if List.contains(["h", "H", "hint", "Hint", "HINT", "[Hint]"], key) {
         "h"
     } else if List.contains(["u", "U", "undo", "Undo", "UNDO", "[Undo]"], key) {
@@ -984,7 +986,8 @@ step = |m, key|
         do_hint(m)
     } else if key == "h" {
         error_model(m, Bool.False)
-    } else if key == "w" or key == "a" or key == "s" or key == "d" {
+    } else if key == "w" or key == "a" or key == "s" or key == "d" or key == "." {
+        # "." waits in place: a stroke that spends air and advances patrols.
         swim(m, key)
     } else {
         error_model(m, Bool.True)
@@ -1145,7 +1148,7 @@ button_list = |m| {
         )
         brace_btn = if m.braced { [] } else { ["brace"] }
         dive_btn = if dry(ground) or ground == "=" { [] } else if m.diving { ["surface"] } else { ["dive"] }
-        hint_btn = if m.legacy or m.hints < 3 { ["hint"] } else { [] }
+        hint_btn = if m.legacy or m.hints < 3 { ["hint", "wait"] } else { ["wait"] }
         List.concat(List.concat(List.concat(List.concat(moves, brace_btn), dive_btn), hint_btn), List.concat(undo_btn, ["reset"]))
     }
 }
@@ -1211,7 +1214,7 @@ records = |m| {
 # New format: GO3:<base_seed>:<start_best>:<tape>:<checksum>, where the
 # checksum covers everything before it, so editing start_best (or seed /
 # tape) by hand no longer forges a save. The tape holds canonical keys
-# (w/a/s/d/x/z, h hint, n next, u undo, !/e error markers) and restore
+# (w/a/s/d/x/z, . wait, h hint, n next, u undo, !/e error markers) and restore
 # validates by full replay. Legacy GO2:<seed>:<best>:<tape> saves still
 # restore bit-exactly under the old rules (free hint, 4 patrol phases,
 # un-eased retry) and re-snapshot as GO2; reset starts a fresh GO3 run.
@@ -1670,7 +1673,7 @@ expect {
     pike_near = { ..st1, x: 5, y: 8 }
     Str.contains(view(pike_near), "pike P adjacent")
 }
-expect Str.contains(view(init(0)), "Buttons: down right brace hint reset")
+expect Str.contains(view(init(0)), "Buttons: down right brace hint wait reset")
 expect Str.contains(view(init(0)), "GOAL: gather 3 more pearl(s) *, then den H")
 expect Str.contains(view(s2_opt), "Buttons: next undo reset") and Str.contains(view(s2_opt), "Grade S")
 expect !Str.contains(view(s0_mid), "brace") and Str.contains(view(play(init(0), "dd")), "dive")
@@ -1681,6 +1684,15 @@ expect List.all(Str.split_on(view(init(0)), "\n"), |line| Str.count_utf8_bytes(l
 expect List.all(Str.split_on(view(s2_opt), "\n"), |line| Str.count_utf8_bytes(line) <= 78)
 expect Str.contains(records(update(s2_opt, 1, "next")), "\"lap\":2")
 
+# Test 21: Wait (".") spends a stroke in place; taped, replayable, undoable
+expect play(init(0), "dd.").x == play(init(0), "dd").x
+expect play(init(0), "dd.").steps == 3
+expect play(init(0), "ddd.").air == 4 and play(init(0), "ddd.").x == play(init(0), "ddd").x
+expect play(init(0), "dd.").tape == "dd."
+expect restore(snapshot(play(init(0), "dd."))) == play(init(0), "dd.")
+expect update(play(init(0), "dd."), 1, "undo").x == play(init(0), "dd").x and update(play(init(0), "dd."), 1, "undo").steps == 2 and update(play(init(0), "dd."), 1, "undo").tape == "dd.u"
+expect update(play(init(0), "dd"), 1, "wait") == play(init(0), "dd.")
+expect update(init(0), 1, "D") == play(init(0), "d")
 # Test 21: Grade S-F, GO3 checksum anti-forge, legacy GO2 bit-exact, seed phases
 expect grade(s2_opt) == "S" and Str.contains(records(s2_opt), "\"grade\":\"S\"")
 expect {

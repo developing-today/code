@@ -38,7 +38,7 @@ export const GENRE_CATALOG = Object.freeze([
   "survivors-like", "tabletop", "tactics", "utility",
 ]);
 const GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
+const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "tostring", "valueof", "hasownproperty"]);
 
 function isValidGenreSlug(value) {
   return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
@@ -201,6 +201,14 @@ export function bindReleasePreview(input, preview, inspect = inspectPackageFile)
 
 // The server rechecks publisher rights and every field when saving. Namespace
 // choices and locks here keep updates targeted to the intended listing.
+export function publicationUsage({ usage, limits }) {
+  return [
+    `${usage.apps} of ${limits.apps} listings`,
+    `${usage.storageBytes} of ${limits.storageBytes} package bytes`,
+    `${usage.uploadsPerMinute} of ${limits.uploadsPerMinute} uploads in the last minute`,
+  ].join(" · ") + ". Includes pending reservations.";
+}
+
 export function publishForm(container, data, submit, existing, apiCall) {
   const form = document.createElement("form");
   form.className = "pub-form";
@@ -276,6 +284,25 @@ export function publishForm(container, data, submit, existing, apiCall) {
   } else {
     field("namespace").value = data.actor.id;
   }
+  if (data.privateAllowances && apiCall) {
+    const usage = document.createElement("p");
+    usage.setAttribute("role", "status");
+    form.querySelector(".pub-limit").after(usage);
+    let request = 0;
+    async function loadUsage() {
+      const current = ++request;
+      const namespace = field("namespace").value;
+      usage.textContent = "Checking publication limits…";
+      try {
+        const result = await apiCall({ op: "allowance", namespace });
+        if (current === request) usage.textContent = publicationUsage(result);
+      } catch {
+        if (current === request) usage.textContent = "Publication limits unavailable.";
+      }
+    }
+    field("namespace").addEventListener("change", loadUsage);
+    void loadUsage();
+  }
   function updateHelp() {
     const group = field("namespace").value !== data.actor.id;
     form.querySelector(".pub-role").textContent = (group
@@ -337,7 +364,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
         if (listing[key]) {
           let parsed = null;
           try { parsed = new URL(listing[key]); } catch {}
-          if (!parsed || parsed.protocol !== "https:") {
+          if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) {
             invalid(field(key), "Use an HTTPS address for hosted apps and media.");
           }
         }

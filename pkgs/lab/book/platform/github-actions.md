@@ -56,7 +56,9 @@ Actions estate itself.
   2026-11-16): no pull-request or push CI triggers and no required
   checks; CI runs **nightly on main** (07:17 UTC by default) and on
   manual dispatch; deploys keep their push triggers. Merges never
-  wait for CI — main-branch CI is post-merge evidence.
+  wait for CI — main-branch CI is post-merge evidence. The live
+  inventory of scheduled workflows, timers, and cron jobs across
+  the estate is maintained in `doc/fleet-schedule-registry.md`.
 
 ## What the record plans
 

@@ -1377,7 +1377,8 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
         maxMemoryBytes: descriptor.limits.maxMemoryBytes,
         profileId: descriptor.profileId,
       }),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const res = loadStory(bytes);
       if (res.ok) {
         loadedCartId =

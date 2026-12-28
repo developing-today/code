@@ -36,22 +36,22 @@ Buttons that could only warn in the current phase — Roll with all
 dice held or no re-rolls left, Hint/Auto once the assists are spent —
 are not offered.
 
-| Key / word | Action |
-| ---------- | ------ |
-| `x` / `roll` / `throw` / `reroll` | Roll all five dice, then re-roll the unheld dice |
-| `a` / `left`, `d` / `right` | Pick the previous / next die |
-| `z` / `hold` | Hold or release the picked die |
-| `1`–`5` | Hold or release that die directly |
-| `f` / `stand` / `pass` / `bank` | Stand and score the hand |
-| `hint` / `tip` | Spend an assist: hold the suggested dice (or be told to stand) |
-| `b` / `auto` | Spend an assist: play one decision for the current human |
-| `advance` / `Advance CPU` | Play every CPU seat in a row |
-| `c` / `step` | Play one decision for a CPU seat |
-| `u` / `humans` | Before the first roll, cycle 1–4 human seats (default 1) |
-| `v` / `level` | Before the first roll, cycle the CPU level (default Normal) |
-| `next` / `Next match` | After the match, same table, fresh dice |
-| `rematch` | After the match, fresh dice with the CPU level raised (capped at Hard) |
-| `reset` / `restart` | Abandon the match: same table, fresh dice |
+| Key / word                        | Action                                                                 |
+| --------------------------------- | ---------------------------------------------------------------------- |
+| `x` / `roll` / `throw` / `reroll` | Roll all five dice, then re-roll the unheld dice                       |
+| `a` / `left`, `d` / `right`       | Pick the previous / next die                                           |
+| `z` / `hold`                      | Hold or release the picked die                                         |
+| `1`–`5`                           | Hold or release that die directly                                      |
+| `f` / `stand` / `pass` / `bank`   | Stand and score the hand                                               |
+| `hint` / `tip`                    | Spend an assist: hold the suggested dice (or be told to stand)         |
+| `b` / `auto`                      | Spend an assist: play one decision for the current human               |
+| `advance` / `Advance CPU`         | Play every CPU seat in a row                                           |
+| `c` / `step`                      | Play one decision for a CPU seat                                       |
+| `u` / `humans`                    | Before the first roll, cycle 1–4 human seats (default 1)               |
+| `v` / `level`                     | Before the first roll, cycle the CPU level (default Normal)            |
+| `next` / `Next match`             | After the match, same table, fresh dice                                |
+| `rematch`                         | After the match, fresh dice with the CPU level raised (capped at Hard) |
+| `reset` / `restart`               | Abandon the match: same table, fresh dice                              |
 
 Capitalised button labels and single keys (`X`, `F`, …) work too.
 A known command in the wrong phase, and any unknown typed command,

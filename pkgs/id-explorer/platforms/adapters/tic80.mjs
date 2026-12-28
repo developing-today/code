@@ -229,7 +229,20 @@ export const TIC80_SYSTEM_DESCRIPTOR = deepFreeze({
   cabinetRoute: "/try/system/tic80/",
 });
 
+const NativeUint8Array = Uint8Array;
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+const STRICT_BASE64_RE =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?$/;
+
 function bytesToBase64(bytes) {
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64"
+    );
+  }
   let binary = "";
   const step = 0x8000;
   for (let i = 0; i < bytes.length; i += step) {
@@ -239,8 +252,21 @@ function bytesToBase64(bytes) {
 }
 
 function base64ToBytes(b64) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) {
+    throw new Error("non-canonical base64");
+  }
+  if (NativeBufferFrom && NativeBufferToString) {
+    const buf = NativeBufferFrom(b64, "base64");
+    if (NativeBufferToString.call(buf, "base64") !== b64) {
+      throw new Error("non-canonical base64");
+    }
+    return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  if (!STRICT_BASE64_RE.test(b64)) {
+    throw new Error("non-canonical base64");
+  }
   const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
+  const out = new NativeUint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
   return out;
 }
@@ -3234,7 +3260,8 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
   return Object.freeze({
     describe: () => descriptor,
     validate: (bytes) => validateCart(bytes),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const cartId = typeof meta.cartId === "string" && meta.cartId.trim() ? meta.cartId.trim() : null;
       return loadInternal(bytes, { preservePmem: false, cartId });
     },
@@ -3250,7 +3277,8 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
       if (!loaded || !state) return { ok: false, frameCount: 0 };
       return { ok: true, frameCount: state.getFrameCount() };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !state) return;
       if (typeof input.buttons === "number") state.buttons[0] = input.buttons >>> 0;
       if (typeof input.gamepad1 === "number") {
@@ -3309,7 +3337,8 @@ export function createTic80Adapter(systemDescriptor = TIC80_SYSTEM_DESCRIPTOR) {
     },
     pause() { paused = true; },
     resume() { paused = false; },
-    resetSameRom({ preservePmem = true } = {}) {
+    resetSameRom(rawOpts) {
+      const { preservePmem = true } = rawOpts !== null && typeof rawOpts === "object" ? rawOpts : {};
       if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
       return loadInternal(pinnedBytes, { preservePmem, cartId: loadedCartId });
     },

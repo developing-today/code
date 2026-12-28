@@ -20,38 +20,41 @@ Online multiplayer Sandbox RPG showcase combining all three shared Roc libraries
 
 ## Quick Command Reference
 
-| Category          | Commands                                                                                                                                                                        |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Character & World | `register <handle> <class>`, `travel <zone>`, `status`, `who`, `tick [n]`, `reset`                                                                                              |
-| NPCs & Quests     | `talk <npc>`, `buy <item> [qty]`, `quest list`, `quest accept <id>`, `quest progress <id>`                                                                                      |
-| Inventory         | `inv`, `equip <item>`, `unequip <slot>`                                                                                                                                         |
-| Atomic Trade      | `trade open <peer>`, `trade offer <gold\|gems\|shards> <n>`, `trade offer item <id> [qty]`, `trade lock`, `trade unlock`, `trade confirm [rev]`, `trade cancel`, `trade status` |
-| Auction House     | `ah list <item> <start> <buyout> [currency] [duration]` (prices ≤1000000, duration ≤1000), `ah bid <id> <amt>`, `ah buyout <id>`, `ah settle [id]`, `ah search [tag]`, `ah cancel <id>`, `ah claim`                           |
-| Combat            | `boss status`, `boss attack`, `boss reset`, `next` (harder tier after victory/wipe), `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `duel cancel`, `duel status`, `team battle` (fallen adventurers cannot duel, team-battle, or self-revive with a potion)   |
-| Guidance & Aliases | `hint`, `help`; aliases canonicalised before history: `atk`/`attack`/`fight` = `boss attack`, `go <zone>` = `travel <zone>`, `q` = `quest list`, `i` = `inv`, `s`/`look` = `status`, `heal`/`potion` = `use health_potion`, `n` = `next` |
-| Social            | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]`      |
-| Records           | `records`                                                                                                                                                                       |
+| Category           | Commands                                                                                                                                                                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Character & World  | `register <handle> <class>`, `travel <zone>`, `status`, `who`, `tick [n]`, `reset`                                                                                                                                                                                                          |
+| NPCs & Quests      | `talk <npc>`, `buy <item> [qty]`, `quest list`, `quest accept <id>`, `quest progress <id>`                                                                                                                                                                                                  |
+| Inventory          | `inv`, `equip <item>`, `unequip <slot>`                                                                                                                                                                                                                                                     |
+| Atomic Trade       | `trade open <peer>`, `trade offer <gold\|gems\|shards> <n>`, `trade offer item <id> [qty]`, `trade lock`, `trade unlock`, `trade confirm [rev]`, `trade cancel`, `trade status`                                                                                                             |
+| Auction House      | `ah list <item> <start> <buyout> [currency] [duration]` (prices ≤1000000, duration ≤1000), `ah bid <id> <amt>`, `ah buyout <id>`, `ah settle [id]`, `ah search [tag]`, `ah cancel <id>`, `ah claim`                                                                                         |
+| Combat             | `boss status`, `boss attack`, `boss reset`, `next` (harder tier after victory/wipe), `duel challenge <peer> [stake]`, `duel accept`, `duel attack`, `duel forfeit`, `duel cancel`, `duel status`, `team battle` (fallen adventurers cannot duel, team-battle, or self-revive with a potion) |
+| Guidance & Aliases | `hint`, `help`; aliases canonicalised before history: `atk`/`attack`/`fight` = `boss attack`, `go <zone>` = `travel <zone>`, `q` = `quest list`, `i` = `inv`, `s`/`look` = `status`, `heal`/`potion` = `use health_potion`, `n` = `next`                                                    |
+| Social             | `guild create <id> <name>`, `guild invite <handle>`, `guild join <id>`, `guild ready [on\|off]`, `party ...`, `say <channel> <msg>`, `dm <handle> <msg>`, `chat [channel]`                                                                                                                  |
+| Records            | `records`                                                                                                                                                                                                                                                                                   |
 
-## Platforms & Manifest
+## Host ABI & Platform Contracts
 
 Declared in `app.toml` and `game/Game.roc`:
 
-- **Identity & genres**: `id = "guildhall-frontier"`, `name = "Guildhall Frontier"`, `version = "0.1.0"`, `primary_genre = "mmorpg"`, `genres = ["mmorpg", "sandbox", "economy"]`
+- **App metadata**: `id = "guildhall-frontier"`, `name = "Guildhall Frontier"`, `version = "0.1.0"`, `primary_genre = "mmorpg"`, `genres = ["mmorpg", "sandbox", "economy"]`
 - **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/guildhall-frontier"`), `wasm_bundle = "web/guildhall-frontier-web.wasm"`
 - **Supported platforms (3)**: `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`)
-- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` returns `wants = |_m| "{"v":1,"subscribe":["players","chat"],"requests":[]}"` (per `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`, `"players"` parses as `Subscription::Players`, while `"chat"` parses as `Subscription::Unknown("chat")`; `"graph"`, `"graph.read"`, and `"chat.say"` are declared in `app.toml` but not currently requested in `wants`)
-- **Entrypoints**: `program/main.roc`, `stdio/main.roc`, and `web/main.roc` (`web/build.sh` builds the WASM bundle and `stdio/build.sh` builds the `roc-stdio` binary via `../../../scripts/build-midway.sh`; no `program/build.sh` script exists)
+- **Source & WANTS contract**: `purity = "impure"`, `permissions = ["players", "graph", "graph.read", "chat.say"]`; `game/Game.roc` (21 inline `expect` tests) defines `wants = |_m| "{\"v\":1,\"subscribe\":[\"players\",\"chat\"],\"requests\":[]}"` at `game/Game.roc:2556`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (per `WANTS_PROTOCOL.md`, `"players"` parses as `Subscription::Players`, while `"chat"` parses as `Subscription::Unknown("chat")`; `"graph"`, `"graph.read"`, and `"chat.say"` are declared in `app.toml` but not currently requested in `wants`).
+- **Host adapters**:
+  - `program/main.roc` (`roc-world`): binds `Game.program` (note: no `program/build.sh` script exists)
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/guildhall-frontier-web.wasm`): binds `Game.program` (`web/build.sh` delegates to `../../../scripts/build-midway.sh`)
+  - `stdio/main.roc` (`roc-stdio`): binds `Game.stdio_program` (`stdio/build.sh` delegates to `../../../scripts/build-midway.sh`)
 
 ## Verification
 
-Run inside the repo dev shell (e.g., `nix develop ./pkgs/id`); `game/Game.roc` defines 21 inline `expect` tests (including solo quest-chain progression with the Vanguard companion, alias/arity canonicalisation with exact snapshot replay, score caps, escrow-safe restart, schedule-following NPC talk, and a continuous campaign played to a Tier 1 victory and then to a party wipe):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` defines 21 inline `expect` tests including solo quest-chain progression with the Vanguard companion, alias/arity canonicalisation with exact snapshot replay, score caps, escrow-safe restart, schedule-following NPC talk, and a continuous campaign played to a Tier 1 victory and then to a party wipe):
 
 ```bash
-roc test pkgs/id/apps/guildhall-frontier/game/main.roc
-roc check pkgs/id/apps/guildhall-frontier/program/main.roc
-roc check pkgs/id/apps/guildhall-frontier/web/main.roc
-roc check pkgs/id/apps/guildhall-frontier/stdio/main.roc
-bash pkgs/id/apps/guildhall-frontier/web/build.sh
-bash pkgs/id/apps/guildhall-frontier/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/guildhall-frontier/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/guildhall-frontier/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/guildhall-frontier/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/guildhall-frontier/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/guildhall-frontier/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/guildhall-frontier/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app guildhall-frontier
 ```

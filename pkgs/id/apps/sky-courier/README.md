@@ -25,6 +25,7 @@ roc test game/main.roc
 for target in web program stdio; do bash "$target/build.sh"; done
 node test-hosts.mjs
 ```
+
 ## Host ABI & Platform Contracts
 
 This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:

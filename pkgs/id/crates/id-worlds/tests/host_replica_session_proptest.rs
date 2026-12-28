@@ -21,13 +21,13 @@ fn hex_digest_64() -> impl Strategy<Value = String> {
 }
 
 fn cursor_strategy() -> impl Strategy<Value = ReplicaCursor> {
-    (1u64..100_000u64, 0u64..100_000u64, 1u32..16u32).prop_map(|(entries, sequence, header_version)| {
-        ReplicaCursor {
+    (1u64..100_000u64, 0u64..100_000u64, 1u32..16u32).prop_map(
+        |(entries, sequence, header_version)| ReplicaCursor {
             entries,
             sequence,
             header_version,
-        }
-    })
+        },
+    )
 }
 
 proptest! {

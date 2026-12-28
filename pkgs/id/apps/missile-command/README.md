@@ -39,3 +39,17 @@ node test-web.mjs
 
 - `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`, producing `program/missile-command.wasm` (`roc-world`, `--target=wasm32 --wasm-memory=8454144`), `web/missile-command-web.wasm` (`roc-web-wasm`, `--target=wasm32 --wasm-memory=8454144`), and `stdio/missile-command-stdio` (`roc-stdio`, `--target=x64musl`).
 - `node test-web.mjs` (run after `bash web/build.sh`) instantiates `web/missile-command-web.wasm` via `pkgs/id/examples/roc-web-wasm/web/runtime.mjs` and replays the seed-5 route from `game/Game.roc`, verifying snapshot round-trips, refused-input handling, the state-aware `Buttons:` row, grade line, and `14x25` sky.
+
+## Host ABI & Platform Contracts
+
+`missile-command` targets three Roc platform hosts declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/missile-command"`, `wasm_bundle = "web/missile-command-web.wasm"`):
+
+- **`roc-world`** (`program/main.roc` -> `Game.program`): Implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md) for in-process native/host execution.
+- **`roc-web-wasm`** (`web/main.roc` -> `Game.program`): Implements the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md) for browser WASM adapter delivery at `/missile-command`.
+- **`roc-stdio`** (`stdio/main.roc` -> `Inspect.stdio(Game.program)` via `id-midway-kit`): Bridges the shared `Game.program` contract to line-mode stdio inspection and CLI play.
+
+### Capabilities & Wants Contract
+
+- **Manifest declaration (`app.toml`)**: `purity = "impure"`, `permissions = ["time.tick"]`.
+- **Runtime `wants` (`game/Game.roc:466-467`)**: `wants = |m| RocCap.beat_subscription(m.path != "" and m.phase == "in_progress" and !m.paused, 200)` requests `time.tick:200` only while a session is active (`m.path != ""`), in progress (`m.phase == "in_progress"`), and unpaused (`!m.paused`).
+- **Audit status**: Manifest permissions and `wants` emissions match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

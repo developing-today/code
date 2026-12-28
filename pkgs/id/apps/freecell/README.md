@@ -16,18 +16,18 @@ A refused move, empty input, an unknown command or stray extra words changes not
 
 ## Commands
 
-| Command                    | Effect                                                 |
-| -------------------------- | ------------------------------------------------------ |
-| `move <from> <to> [count]` | Move cards; `m` is short for `move`                    |
-| `move <from><to>`, `<from><to>` | The same, written as one word: `move 3a`, `1h`    |
-| `auto` (`a`)               | Send home every card that no card still out could need |
-| `undo` (`u`)               | Reverse the last move (one card of an `auto` run); costs 10 score, never refunded |
-| `hint` (`tip`)             | Name a legal move: home first, then a fitting column; limited (3/2/1 by level), costs 25 × level, never refunded |
-| `score` (`status`)         | Show score, level, hints left, restarts and grade: 100/card home + 500 won − 2/move − hint/undo/restart costs |
-| `next`                     | After a win: next deal, level up, penalties clear. After a loss: next deal, level eases (floor 1), penalties clear. Mid-deal: abandon, same level, penalties carried |
-| `new <deal>` / `next <deal>` | Pick deal 1 to 1000000 by seed; level and penalties carry (no seed-replay reset), replaying the same played deal charges a restart |
-| `restart` (`reset`)        | Deal the same number again, keeping level and penalties; costs 50 once the deal has been played/hinted/undone |
-| `help` (`rules`), `quit`   | Show the commands, or end the session                  |
+| Command                         | Effect                                                                                                                                                               |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `move <from> <to> [count]`      | Move cards; `m` is short for `move`                                                                                                                                  |
+| `move <from><to>`, `<from><to>` | The same, written as one word: `move 3a`, `1h`                                                                                                                       |
+| `auto` (`a`)                    | Send home every card that no card still out could need                                                                                                               |
+| `undo` (`u`)                    | Reverse the last move (one card of an `auto` run); costs 10 score, never refunded                                                                                    |
+| `hint` (`tip`)                  | Name a legal move: home first, then a fitting column; limited (3/2/1 by level), costs 25 × level, never refunded                                                     |
+| `score` (`status`)              | Show score, level, hints left, restarts and grade: 100/card home + 500 won − 2/move − hint/undo/restart costs                                                        |
+| `next`                          | After a win: next deal, level up, penalties clear. After a loss: next deal, level eases (floor 1), penalties clear. Mid-deal: abandon, same level, penalties carried |
+| `new <deal>` / `next <deal>`    | Pick deal 1 to 1000000 by seed; level and penalties carry (no seed-replay reset), replaying the same played deal charges a restart                                   |
+| `restart` (`reset`)             | Deal the same number again, keeping level and penalties; costs 50 once the deal has been played/hinted/undone                                                        |
+| `help` (`rules`), `quit`        | Show the commands, or end the session                                                                                                                                |
 
 Commands are case-insensitive and aliases (`mv`, `status`, `reset`, `rules`, `exit`, plus the legacy capitalised labels) drive the same commands. The `Buttons:` row and the default-controls deck buttons are the exact lowercase commands available right now — e.g. `Buttons: auto | undo | hint | score | next | restart | help | quit` — omitting dead ones (no `undo` before a move, no `hint` when spent, no `auto`/`hint` once won or stuck), so a tap, a text-box entry and a terminal line run the identical command. Stray extra words and an explicit move count of 0 are refused with a usage error.
 
@@ -46,17 +46,23 @@ A snapshot holds the same table plus additive `level`, `hints_used`, `undos_used
 - **App ID / Route:** `freecell` (`name = "FreeCell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/freecell"`)
 - **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/freecell-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 27 inline `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:143` and 27 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test apps/freecell/core/main.roc
-bash apps/freecell/program/build.sh
-bash apps/freecell/web/build.sh
-bash apps/freecell/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/freecell/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/freecell/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/freecell/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/freecell/stdio/build.sh
 ```
 
 The layout follows the other card games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:143`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/freecell-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/freecell"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).
