@@ -164,8 +164,9 @@ proptest! {
             conflicting_seqs: Vec::new(),
         };
         prop_assert_eq!(full_span.span_seconds(), u64::MAX);
-        prop_assert_eq!(Continuity::default().span_seconds(), 0);
-        prop_assert_eq!(Continuity::default().latest(), None);
+        let empty_continuity = Continuity::default();
+        prop_assert_eq!(empty_continuity.span_seconds(), 0);
+        prop_assert_eq!(empty_continuity.latest(), None);
     }
 
     #[test]
