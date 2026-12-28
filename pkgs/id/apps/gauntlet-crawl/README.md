@@ -49,3 +49,10 @@ bash apps/gauntlet-crawl/stdio/build.sh
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "impure"`, `permissions = ["time.tick"]`.
   - `wants` (`game/Game.roc:792-793`) calls `RocCap.beat_subscription(started(m) and m.phase == "in_progress", 200)` (`time.tick:200` once started while in progress), matching `purity = "impure"` and `permissions = ["time.tick"]` with zero runtime ABI drift.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

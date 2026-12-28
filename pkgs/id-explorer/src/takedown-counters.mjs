@@ -1,0 +1,177 @@
+// #32531. Only the authenticated account catalog dispatches these private
+// commands. Sending deposits a notice in the affected owner's local inbox.
+// There is no mail, remote dispatch, public route or automatic temporary lift.
+import { logLift, logOutcome } from "./takedown-transparency.mjs";
+import { validPersonID } from "./linked-ids.mjs";
+import { initializeDisputes, applyCounterDispute } from "./namespace-disputes.mjs";
+import { canReadNamespace } from "./namespace-policy.mjs";
+import { stableId } from "./namespace-registry.mjs";
+
+const graph = id => typeof id === "string" && stableId.test(id);
+const group = owner => typeof owner === "string" && owner.startsWith("group:") && graph(owner.slice(6));
+const ownerCommands = ["counter", "request-lift", "evidence", "appeal"];
+const operations = {
+  delay: "reason,until", send: "", counter: "evidence", "request-lift": "reason",
+  "decide-lift": "approve,reason", screen: "accepted,rationale", extend: "rationale",
+  evidence: "evidence", decide: "outcome,rationale", appeal: "evidence",
+};
+
+function check(ok) {
+  if (!ok) throw Error("takedown-intake-refused");
+}
+
+export function initializeCounters(sql) {
+  initializeDisputes(sql);
+  sql(`CREATE TABLE IF NOT EXISTS takedown_notices(
+    seq INTEGER PRIMARY KEY, decision TEXT UNIQUE NOT NULL REFERENCES takedown_decisions(id),
+    owner TEXT NOT NULL, prior TEXT NOT NULL, delayed INTEGER, sent TEXT, dispute TEXT UNIQUE,
+    requested TEXT, effect TEXT, updated INTEGER NOT NULL)`);
+  sql("CREATE INDEX IF NOT EXISTS notice_outbox ON takedown_notices(sent,seq)");
+  sql("CREATE INDEX IF NOT EXISTS notice_owner ON takedown_notices(owner,seq)");
+  sql(`CREATE TABLE IF NOT EXISTS takedown_review_events(
+    seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, decision TEXT NOT NULL REFERENCES takedown_notices(decision),
+    actor TEXT NOT NULL, nonce TEXT NOT NULL, signed TEXT NOT NULL, review TEXT NOT NULL, receipt TEXT NOT NULL,
+    dispute TEXT, effect TEXT, reconsidered TEXT, UNIQUE(actor,nonce))`);
+  sql("CREATE INDEX IF NOT EXISTS takedown_review_timeline ON takedown_review_events(decision,seq)");
+  for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS preserve_review_${op}
+    BEFORE ${op} ON takedown_review_events BEGIN SELECT RAISE(ABORT,'immutable review'); END`);
+}
+
+export function noticeOwner(trust, target, root) {
+  // Content ownership may differ from the owner of its serving namespace.
+  const owner = target.scope === "object" ? trust.objectOwner?.(target) : root?.owner;
+  check(validPersonID(owner) || group(owner));
+  return owner;
+}
+
+export function queueNotice(sql, id, review, at) {
+  sql(`INSERT INTO takedown_notices(decision,owner,prior,updated) VALUES(?,?,?,?)`, id, review.owner, id, at);
+}
+
+function represents(trust, actor, row) {
+  return actor === row.owner || (group(row.owner) &&
+    graph(trust.membership?.(row.owner, actor, "counter-takedown", row.decision, row.decision)));
+}
+
+const source = `SELECT n.*,d.review AS ruling,d.rationale,d.filing,d.item,c.id AS case_id,c.classification
+  FROM takedown_notices n JOIN takedown_decisions d ON n.decision=d.id
+  JOIN takedown_filings f ON d.filing=f.id JOIN takedown_cases c ON c.id=f.case_id`;
+
+export function notices(sql, trust, actor, pending, after, limit) {
+  const ceiling = trust.ceiling(actor);
+  if (pending) check(trust.operator(actor) === true && canReadNamespace("internal", ceiling));
+  const where = pending ? "n.sent IS NULL" : "n.sent IS NOT NULL AND (n.owner=? OR n.owner LIKE 'group:%')";
+  const visible = [];
+  while (visible.length < limit) {
+    const rows = sql(source + " WHERE " + where + " AND n.seq>? ORDER BY n.seq LIMIT 32",
+      ...(pending ? [] : [actor]), after);
+    if (!rows.length) break;
+    after = rows.at(-1).seq;
+    for (const row of rows) {
+      if ((pending || represents(trust, actor, row)) &&
+        (row.classification !== "private" || canReadNamespace("private", ceiling))) visible.push(row);
+      if (visible.length === limit) break;
+    }
+  }
+  return visible.map(row => ({
+    seq: row.seq, decision: row.decision, prior: row.prior, target: JSON.parse(row.ruling).target,
+    rationale: row.rationale, dispute: row.dispute, sent: row.sent,
+    ...(pending ? { due: row.delayed ?? row.updated, owner: row.owner } : {
+      instructions: "Sign a counter-notice identifying this decision and your evidence. You may request a temporary lift.",
+    }),
+  }));
+}
+
+export function validateReview(event) {
+  const { action, decision, prior, details } = event.data;
+  check(event.operation === "review-takedown" && Object.keys(event.data).join() === "action,decision,details,prior" &&
+    graph(decision) && graph(prior) && typeof action === "string" && Object.hasOwn(operations, action) &&
+    details && typeof details === "object" && !Array.isArray(details) &&
+    Object.keys(details).join() === operations[action]);
+  if (operations[action].includes("reason")) check(typeof details.reason === "string" &&
+    details.reason.trim().length && details.reason.length <= 2048 && !/[\p{Bidi_Control}\u0000]/u.test(details.reason));
+}
+
+export function reviewSource(sql, trust, event) {
+  const { actor, data: { decision, action } } = event;
+  const row = sql(source + " WHERE n.decision=?", decision)[0];
+  const ceiling = trust.ceiling(actor);
+  check(row && (row.classification !== "private" || canReadNamespace("private", ceiling)));
+  if (ownerCommands.includes(action)) check(represents(trust, actor, row));
+  else check(trust.operator(actor) === true && canReadNamespace("internal", ceiling));
+  return row;
+}
+
+export function assessReview(sql, trust, event) {
+  const row = reviewSource(sql, trust, event);
+  const { action, decision, details, prior } = event.data;
+  check(prior === row.prior && event.at >= row.updated);
+  const result = { workflow: true, caseId: row.case_id, classification: row.classification,
+    owner: row.owner, decision, dispute: row.dispute, effect: row.effect };
+  if (action === "send") check(!row.sent);
+  else if (action === "delay") {
+    const ongoing = trust.ongoingFraud?.(decision);
+    check(!row.sent && row.delayed === null && row.rationale === "fraud-deception" && graph(ongoing?.proof) &&
+      Number.isSafeInteger(ongoing.expires) && Number.isSafeInteger(details.until) &&
+      details.until > Date.now() && details.until <= ongoing.expires);
+    result.ongoing = ongoing.proof;
+  } else {
+    const latest = sql(`SELECT id FROM takedown_decisions WHERE filing=? AND item=? ORDER BY seq DESC LIMIT 1`,
+      row.filing, row.item)[0];
+    check(latest.id === decision && (action === "counter" ? !row.dispute : !!row.dispute));
+    if (["request-lift", "decide-lift"].includes(action)) {
+      const dispute = sql("SELECT status FROM namespace_disputes WHERE case_id=?", row.dispute)[0];
+      check(dispute.status !== "decided" && (row.effect ?? "suspended") === "suspended");
+      if (action === "request-lift") check(!row.requested);
+      else check(row.requested && typeof details.approve === "boolean");
+    }
+  }
+  return result;
+}
+
+export function appendReview(sql, trust, id, signed, review, receipt) {
+  const { actor, nonce, data: { action, details, decision } } = signed.event;
+  const now = receipt.event.timestamp;
+  const row = reviewSource(sql, trust, signed.event);
+  let { sent, delayed, dispute, requested, effect } = row;
+  let reconsidered = null;
+  if (action === "send") sent = id;
+  else if (action === "delay") delayed = details.until;
+  else if (action === "request-lift") requested = id;
+  else if (action === "decide-lift") {
+    requested = null;
+    logLift(sql, id, decision, now, details.approve);
+    if (details.approve) effect = "annotated";
+  } else {
+    const operation = action === "counter" ? "file" : action;
+    const data = operation === "file" ? details : operation === "decide" ?
+      { caseId: dispute, remedies: details.outcome, rationale: details.rationale } : { caseId: dispute, ...details };
+    const result = applyCounterDispute({
+      sql, trust, now, id, operator: trust.operator(actor) === true,
+      acts: owner => owner === row.owner && represents(trust, actor, row),
+      root: { namespace: decision, era: decision, owner: row.owner, classification: row.classification, claimClass: "takedown" },
+      event: { actor, namespace: decision, era: decision, operation, data },
+    });
+    dispute = result.caseId;
+    if (result.status === "decided") {
+      requested = null;
+      // Rejecting an appeal at screening leaves the first outcome intact.
+      if (result.outcome) {
+        logOutcome(sql, id, decision, now, result);
+        effect = result.outcome[0] === "restore" ? "clear" : "suspended";
+        if (effect === "clear") {
+          const target = JSON.parse(row.ruling).target;
+          // The host re-evaluates available records inside the same catalog
+          // transaction. No new score can be published by this operation.
+          reconsidered = trust.reconsider(target, decision, id);
+          check(reconsidered === null || graph(reconsidered));
+        }
+      }
+    }
+  }
+  sql(`INSERT INTO takedown_review_events(id,decision,actor,nonce,signed,review,receipt,dispute,effect,reconsidered)
+    VALUES(?,?,?,?,?,?,?,?,?,?)`, id, decision, actor, nonce, JSON.stringify(signed),
+  JSON.stringify(review), JSON.stringify(receipt), dispute, effect, reconsidered);
+  sql(`UPDATE takedown_notices SET sent=?,delayed=?,prior=?,dispute=?,requested=?,effect=?,updated=? WHERE decision=?`,
+    sent, delayed, id, dispute, requested, effect, now, decision);
+}

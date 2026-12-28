@@ -195,8 +195,8 @@ pub use query_embed::{
 };
 pub use search::{
     BackendBranchExecutor, BranchPoolExecutor, SearchMode, SearchOptions, TraceJob, run_get_chunk,
-    run_get_chunk_with_context, run_search, run_search_traced, run_search_traced_with_query_embeds,
-    run_search_with_executor, run_search_with_executor_traced,
+    run_get_chunk_with_context, run_search, run_search_streaming, run_search_traced,
+    run_search_traced_with_query_embeds, run_search_with_executor, run_search_with_executor_traced,
     run_search_with_executor_traced_with_query_embeds,
 };
 pub use source_registry::{

@@ -169,13 +169,25 @@ async function readArchive(plan, object) {
   const proof = JSON.parse(decode.decode(blobs.get(record.hash)));
   const verified = await verify(plan, { record: proof.record, signature: proof.signature, bytes: blobs.get(output.hash) });
   requireBuild(objects.has(verified.evidence.id) && objects.has(verified.wasm.id), "build-archive");
-  return verified;
+  const file = objects.get(plan.recipe.source);
+  return { ...verified, entry: { id: plan.recipe.source, file, bytes: blobs.get(file.hash) } };
 }
 
 // The bucket must be private. Every hit repeats the entire authorization
 // walk and verifies the immutable graph pack and builder signature. Missing
 // proof never falls through to the host's compiler or a catalog build script.
 export async function admitRocBuild(source, service, proof) {
+  return (await verifiedBuild(source, service, proof)).packet;
+}
+
+// Builder side only. A cache-only opening never compiles or accepts
+// caller-supplied results. Project only the same verified pack's entry,
+// result and signed evidence. Other input files stay in private storage.
+export async function reopenRocBuild(source, service) {
+  return verifiedBuild(source, service);
+}
+
+async function verifiedBuild(source, service, proof) {
   const plan = await prepareRocBuild(source, service);
   const key = "private-roc-builds/v1/" + plan.key;
   const { archive } = service;
@@ -192,7 +204,7 @@ export async function admitRocBuild(source, service, proof) {
     await archive.put(key, pack({ objects, blobs }, true), { onlyIf: { etagDoesNotMatch: "*" } });
     stored = await archive.get(key);
   }
-  const { evidence, wasm, buildSha256 } = await readArchive(plan, stored);
+  const { evidence, wasm, entry, buildSha256 } = await readArchive(plan, stored);
   requireBuild(!candidate || candidate.wasm.id === wasm.id, "non-reproducible-build");
   const { app, publisher, scope, compiler, inputs } = plan.recipe;
   requireBuild(await service.status({ app, publisher, scope, build: evidence.id, result: wasm.id }) === "active",
@@ -206,5 +218,6 @@ export async function admitRocBuild(source, service, proof) {
     libraries, priv: plan.recipe.priv ?? { askedFor: [], canAskFor: [], noAdditional: true },
   });
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", service.admissionKey, utf8.encode(record)));
-  return { bytes: wasm.bytes, record, signature, build: evidence.id, artifact: wasm.id };
+  const packet = { bytes: wasm.bytes, record, signature, build: evidence.id, artifact: wasm.id };
+  return { packet, wasm, evidence, entry };
 }

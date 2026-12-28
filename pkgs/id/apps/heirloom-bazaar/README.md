@@ -118,3 +118,4 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app heirloom-bazaar
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity (`app.toml` vs `game/Game.roc`)**: conforms to [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md); `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, whereas `wants` (`game/Game.roc:1918-1919`) returns `wants = |_m| "{}"` unconditionally with zero runtime host subscriptions or capability requests (`Game.program` at `game/Game.roc:110`, `Game.stdio_program` at `game/Game.roc:117`, 42 inline `expect` checks).

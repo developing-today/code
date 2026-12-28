@@ -190,3 +190,9 @@ Command sequence: `warp 2`, `buy ore 20`, `warp 3`, `sell ore 20`, `buy organics
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:1780-1781` returns `wants = |_m| "{}"`
+  (zero runtime host subscriptions or capability requests per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  while `app.toml` declares `purity = "pure"` alongside
+  `permissions = ["graph", "graph.read"]` (`Game.program` at `game/Game.roc:112`,
+  `Game.stdio_program` at `game/Game.roc:124`, 46 inline `expect` checks).

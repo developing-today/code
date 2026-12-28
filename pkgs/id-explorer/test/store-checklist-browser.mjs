@@ -1,0 +1,320 @@
+// Fleet-only. The oracle is the owned module plus the signed release, the
+// SQLite account's actual session and the host's verified wallet receipts.
+// Only the Playwright transport below bridges the private MessagePorts.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+import { storeResponse } from "../src/store.mjs";
+import { fixture } from "./connected-listing-fixture.mjs";
+import { owner, sha } from "./release-fixture.mjs";
+
+const root = process.env.ID_OWNED_PLAYER;
+assert.ok(root, "stage the owned Checklist and Launchpad builds first");
+const bytes = new Uint8Array(await readFile(join(root, "apps/checklist-web.wasm")));
+const catalog = JSON.parse(await readFile(join(root, "catalog.json"), "utf8"));
+assert.equal(catalog.find(row => row.id === "checklist")?.wasmSha256, sha(bytes));
+const launchpad = await readFile(join(root, "apps/launchpad-web.wasm"));
+const source = new Uint8Array(await readFile("../id/apps/checklist/web/main.roc"));
+const actions = [{ op: "input", participant: 1, text: "add one Milk" },
+  { op: "touch", participant: 1, text: "check one" }];
+const bundle = async options => Buffer.from((await build({
+  ...options, bundle: true, write: false, format: "esm", platform: "browser",
+})).outputFiles[0].contents);
+const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
+const host = await bundle({
+  stdin: { resolveDir: process.cwd(), contents: [
+    'export { installChecklist } from "./store/private-checklist.mjs";',
+    'export { checklistMetrics } from "./store/checklist-metrics.mjs";',
+    'export { verifyDecision } from "./player/isolation/launch.mjs";',
+  ].join("\n") },
+  // Share the page's actual Store instance. Bundle only the private host.
+  plugins: [{ name: "shared-store", setup(builder) {
+    builder.onResolve({ filter: /\/store\.mjs$/ }, () => ({ path: "./store.mjs", external: true }));
+  } }],
+});
+const index = await readFile("store/index.html", "utf8");
+assert.doesNotMatch(index, /data-private-checklist|private-checklist\.mjs/);
+const origin = "https://store.test", home = origin + "/try/store/";
+const clean = [], browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
+try {
+  // Exercise an optional clock request in this signed test profile.
+  const f = await fixture({ after: close => clean.push(close) }, "first-party", true, {
+    checklist: true, bytes, source, actions,
+    privileges: () => ({ priv: { askedFor: [{ op: "time.tick" }], canAskFor: [], noAdditional: true } }),
+  });
+  const { id: copy } = f.db.transactionSync(() => f.host.catalog.write({ id: owner }, {
+    op: "publish", listing: { namespace: owner, name: "copy", title: "Checklist", shards: 1, version: "1",
+      kind: "app", route: "first-party", privateChecklist: true },
+    filename: "checklist.wasm", bytes: bytes.buffer, sha256: sha(bytes),
+  }));
+  const page = await browser.newPage({ viewport: { width: 390, height: 830 }, hasTouch: true, serviceWorkers: "block" });
+  page.setDefaultTimeout(12_000);
+  const errors = [], pairs = [];
+  let privateHost = false, invalidSession = false, workers = 0;
+  page.on("pageerror", error => errors.push(String(error)));
+  await page.route("**/*", async route => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) {
+      errors.push("external request");
+      return route.abort();
+    }
+    const js = body => route.fulfill({ contentType: "text/javascript", body });
+    if (url.pathname === "/try/store/") return route.fulfill({ contentType: "text/html",
+      headers: { "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" },
+      body: privateHost ? index.replace("<body>", "<body data-private-checklist>") : index,
+    });
+    if (url.pathname === "/try/store/api") {
+      assert.equal(route.request().method(), "GET");
+      const res = await storeResponse(new Request(url), f.db, { id: owner });
+      assert.equal(res.status, 200);
+      return route.fulfill({ contentType: "application/json", body: await res.text() });
+    }
+    // No game previews are staged for the two-app browser exercise.
+    if (url.pathname === "/try/player/club/openings.mjs") return js("export const scenes = {}; export default {};");
+    if (url.pathname === "/try/store/launchpad.wasm")
+      return route.fulfill({ contentType: "application/wasm", body: launchpad });
+    if (url.pathname === "/try/store/private.mjs") return js(host);
+    if (url.pathname === "/try/store/worker.mjs") { workers++; return js(worker); }
+    if (url.pathname === "/try/store/runtime.mjs" || ["midway", "runtime", "renderer", "live-session", "run-replay"]
+      .some(name => url.pathname === "/try/player/" + name + ".mjs"))
+      return js(await readFile("../id/examples/roc-web-wasm/web/" + url.pathname.split("/").at(-1)));
+    const asset = /^\/try\/((?:store|community|platforms|player|super|services)\/[a-z0-9./-]+\.(mjs|css|svg|png))$/.exec(url.pathname);
+    if (asset) {
+      const body = await readFile(asset[1]).catch(() => null);
+      if (body) return route.fulfill({ body, contentType: {
+        mjs: "text/javascript", css: "text/css", png: "image/png", svg: "image/svg+xml",
+      }[asset[2]] });
+      if (asset[2] === "mjs") errors.push("missing module " + asset[1]);
+    }
+    return route.fulfill({ status: 404, body: "" });
+  });
+  await page.exposeBinding("openPort", ({ frame }) => {
+    assert.equal(frame, page.mainFrame());
+    const pair = f.pair(invalidSession ? { request: new Request(origin) } : {});
+    const id = pairs.push(pair) - 1;
+    pair.client.on("message", packet => {
+      const text = JSON.stringify(packet, (_, value) => value instanceof Uint8Array ?
+        { octets: Buffer.from(value).toString("base64") } : value instanceof Map ? { entries: [...value] } : value);
+      assert.doesNotMatch(text, /archive-only|__Host-launchpad|sessionHash|privateKey/);
+      page.evaluate(args => window.deliver(args), { id, text }).catch(error => errors.push(String(error)));
+    });
+    return id;
+  });
+  await page.exposeBinding("sendPacket", ({ frame }, id, data) => {
+    assert.equal(frame, page.mainFrame());
+    pairs[id].client.postMessage(data);
+  });
+  const pub = [...new Uint8Array(await crypto.subtle.exportKey("raw", f.runtime.authority))];
+  const config = { pub, reader: owner, publisher: owner, app: f.app, home: f.runtime.home,
+    budget: f.runtime.budget, approval: JSON.parse(f.status.packet.record).approval, query: { ...f.query, pin: f.pin } };
+
+  async function enter() {
+    await page.goto(home + "?id=" + f.app + "&privateChecklist=1");
+    await page.locator("#detail #download").waitFor().catch(async error => {
+      console.error("Store failed to load", errors, (await page.locator("#notice").textContent()).slice(0, 140));
+      throw error;
+    });
+    if (errors.length) throw Error(errors.join(", "));
+    await page.evaluate(async ({ pub, ...config }) => {
+      const { installChecklist, verifyDecision, checklistMetrics } = await import("./private.mjs");
+      const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
+      const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+      const ports = new Map();
+      window.deliver = ({ id, text }) => ports.get(id)?.postMessage(JSON.parse(text, (_, value) =>
+        value?.octets ? Uint8Array.from(atob(value.octets), c => c.charCodeAt(0)) :
+          Array.isArray(value?.entries) ? new Map(value.entries) : value));
+      const state = window.testState = { decisions: [], started: [], outcomes: [], closed: 0 };
+      window.measurementGrant = new AbortController();
+      window.measurements = [];
+      window.stopped = 0;
+      let stage;
+      window.install = mode => {
+        stage?.abort();
+        stage = new AbortController();
+        const reader = mode === "wrong-reader" ? "u-" + "2".repeat(64) : config.reader;
+        return Boolean(installChecklist({
+          ...config, authority, reader, signal: stage.signal,
+          approval: mode === "wrong-approval" ? "0".repeat(64) : config.approval,
+          wallet: { owner: reader, keys, async append(receipt) {
+            const event = JSON.parse(receipt.record);
+            if (!await verifyDecision(keys.publicKey, receipt) || event.user !== reader ||
+                event.app !== config.app || event.publisher !== config.publisher) return false;
+            state.decisions.push([event.decision, event.selected]);
+            return true;
+          } },
+          async connect() {
+            const id = await window.openPort();
+            const channel = new MessageChannel();
+            ports.set(id, channel.port2);
+            channel.port2.onmessage = event => window.sendPacket(id, event.data);
+            return channel.port1;
+          },
+          mountMetrics: mode === "measured" ? checklistMetrics({
+            signal: window.measurementGrant.signal,
+            allowed: tags => tags.appId === config.app && tags.source === config.budget.source,
+            publish(tags, row, signal) {
+              window.measurements.push({ tags, row });
+              signal.addEventListener("abort", () => window.stopped++, { once: true });
+              throw Error("collector offline");
+            },
+          }) : mode === "no-metrics" ? undefined : ({ record, signal, region, budget }) => {
+            const claim = JSON.parse(record);
+            state.started.push([claim.app, claim.buildSha256, budget.source, region.isConnected]);
+            region.textContent = "Private measurement panel";
+            return {
+              observe(receipt, metrics) {
+                state.outcomes.push([receipt.outcome, !!metrics.startup]);
+                throw Error("measurements offline");
+              },
+              close() { if (signal.aborted) state.closed++; },
+            };
+          },
+        }));
+      };
+    }, config);
+  }
+  const install = mode => page.evaluate(mode => window.install(mode), mode);
+  const state = () => page.evaluate(() => window.testState);
+  const detail = page.locator("#detail");
+  const open = detail.getByRole("button", { name: "Open private Checklist" });
+  const player = detail.getByRole("region", { name: "Isolated app" });
+  const start = player.getByRole("button", { name: "Start app" });
+  const prompt = page.getByRole("dialog", { name: "App permissions" });
+  const ready = () => player.getByText("Ready", { exact: true }).waitFor();
+  const choose = id => page.locator('#cards [data-id="' + id + '"]').click();
+  const unavailable = () => detail.getByText("Release unavailable.", { exact: true }).waitFor();
+  await enter();
+  await assert.rejects(install(), /private-store-required/);
+  assert.equal(await open.count(), 0);
+  privateHost = true;
+  await enter();
+  await install("wrong-reader");
+  assert.equal(await open.count(), 0);
+  await install();
+  assert.match(await page.locator('#cards [aria-current="true"]').innerText(), /Private preview/);
+  await open.evaluate(element => element.click());
+  assert.equal(pairs.length, 0, "synthetic clicks cannot open the authenticated port");
+  await choose(copy);
+  assert.equal(await open.count(), 0, "identical upload bytes and claimed route do not opt in");
+  assert.match(await detail.innerText(), /Download only/);
+  await choose(f.app);
+  invalidSession = true;
+  await open.tap();
+  await unavailable();
+  invalidSession = false;
+  await install("wrong-approval");
+  await open.tap();
+  await unavailable();
+  assert.equal(await player.count(), 0);
+  assert.equal(workers, 0);
+  assert.equal((await state()).started.length, 0);
+
+  await install();
+  await open.tap();
+  await start.tap();
+  await prompt.waitFor();
+  assert.equal(workers, 0, "no guest worker before a trusted decision");
+  await prompt.getByRole("checkbox", { name: "Receive clock ticks" }).check();
+  await prompt.getByRole("button", { name: "Open with selected access" }).tap();
+  await ready();
+  const input = player.getByRole("textbox", { name: "App command" });
+  const view = player.locator("pre");
+  await input.fill("add one Milk <b>private</b>");
+  await input.press("Enter");
+  await ready();
+  const first = await view.innerText();
+  assert.match(first, /Milk <b>private<\/b>/);
+  assert.equal(await view.locator("b,script,img").count(), 0);
+  await input.fill("check one");
+  await player.getByRole("button", { name: "Send touch" }).tap();
+  await ready();
+  assert.notEqual(await view.innerText(), first);
+  await detail.getByRole("button", { name: "Verify demo 1" }).tap();
+  await detail.getByText("Verified demo", { exact: true }).waitFor();
+  assert.match(await detail.innerText(), /Restored the saved state/);
+  assert.match(await detail.innerText(), /1 touch command in replay/);
+  await detail.getByRole("link", { name: "View Roc source" }).tap();
+  const code = detail.locator('pre[aria-label="Roc source text"]');
+  await code.waitFor();
+  assert.equal(await code.textContent(), new TextDecoder().decode(source));
+  assert.deepEqual(await state(), {
+    decisions: [["grant", ["time.tick"]]], started: [[f.app, sha(bytes), f.runtime.budget.source, true]],
+    outcomes: [["complete", true], ["complete", false], ["complete", false]], closed: 0,
+  });
+  await page.evaluate(() => { window.prior = [...document.querySelectorAll("#detail pre")]; });
+  f.hide();
+  await player.waitFor({ state: "detached" });
+  assert.ok(pairs.at(-1).service.signal.aborted);
+  assert.equal((await state()).closed, 1);
+  assert.doesNotMatch(await detail.innerText(), /Private measurement panel|Milk/);
+  assert.ok(await page.evaluate(() => window.prior.every(el => el.textContent === "")));
+  f.hide(false);
+  assert.equal(await player.count(), 0, "restoring identical bytes does not reopen a withdrawn session");
+
+  // A fresh binding has its own wallet. Host replacement dismisses an
+  // outstanding permission request without signing or starting a worker.
+  const before = workers;
+  await open.tap();
+  await start.tap();
+  await prompt.waitFor();
+  await install("no-metrics");
+  await prompt.waitFor({ state: "detached" });
+  assert.equal(workers, before);
+  assert.equal((await state()).closed, 2);
+  await open.tap();
+  await start.tap();
+  await prompt.getByRole("button", { name: "Open without access" }).tap();
+  await ready();
+  assert.deepEqual((await state()).decisions, [["grant", ["time.tick"]], ["deny", []]]);
+  assert.equal((await state()).started.length, 2);
+  await player.getByRole("button", { name: "End session" }).tap();
+  await player.waitFor({ state: "detached" });
+  // Withdrawing the measurement grant leaves play available.
+  await install("measured");
+  await open.tap();
+  const dashboard = detail.getByRole("region", { name: "Run metrics" });
+  await dashboard.waitFor();
+  await start.tap();
+  await prompt.getByRole("button", { name: "Open without access" }).tap();
+  await ready();
+  await input.fill("add one Milk");
+  await input.press("Enter");
+  await ready();
+  const warm = dashboard.getByRole("row", { name: /V1 · Warm/ });
+  assert.equal(await warm.locator("td").first().textContent(), "2");
+  const samples = await page.evaluate(() => window.measurements);
+  assert.equal(samples.length, 2);
+  for (const { tags, row } of samples) {
+    assert.equal(tags.appId, f.app);
+    assert.equal(tags.buildSha256, sha(bytes));
+    assert.equal(tags.source, f.runtime.budget.source);
+    assert.equal(tags.cache, "warm");
+    assert.ok(row.fuel > 0);
+    assert.equal(row.outcome, "complete");
+  }
+  assert.ok(samples[0].row.firstInteractiveMs > 0);
+  assert.doesNotMatch(JSON.stringify(samples) + await dashboard.innerText(), /Milk|sessionHash|privateKey|https:/);
+  await page.evaluate(() => window.measurementGrant.abort());
+  await dashboard.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.stopped), 2);
+  await input.fill("add two Bread");
+  await input.press("Enter");
+  await ready();
+  assert.match(await view.innerText(), /Bread/);
+  assert.equal(await page.evaluate(() => window.measurements.length), 2);
+  await player.getByRole("button", { name: "End session" }).tap();
+  await player.waitFor({ state: "detached" });
+  await open.tap();
+  await start.waitFor();
+  await choose(copy);
+  assert.equal(await player.count(), 0);
+  assert.equal(await open.count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("PASS private Store Checklist", JSON.stringify({ build: sha(bytes), bytes: bytes.length,
+    workers, signedChoices: 3, measured: samples.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
+} finally {
+  await browser.close();
+  for (const close of clean.reverse()) close();
+}

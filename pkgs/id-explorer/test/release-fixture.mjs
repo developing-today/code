@@ -18,7 +18,6 @@ const key = () => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]
 const hex = bytes => Buffer.from(bytes).toString("hex");
 const sign = (pair, text) => crypto.subtle.sign("Ed25519", pair.privateKey, encode(text));
 const owner = "u-" + "1".repeat(64);
-const name = "apps/arcade";
 
 function file(label, bytes, format = "bytes") {
   const file = { kind: "file", format, label, size: bytes.length, hash: digest(bytes), sources: [] };
@@ -71,10 +70,12 @@ async function setup(t, route = "reviewed", backing = false, owned) {
   const authority = new NamespaceAuthority(db);
   const primary = await authority.primary(owner);
   const namespace = primary.genesis.id;
+  const name = owned?.checklist ? "apps/checklist" : "apps/arcade";
   const catalog = new Catalog(db.sql, []);
   const wasm = file("id.roc.result/v1", owned?.bytes ?? buildSyntheticRocWasmBytes({}, { wants: "{}" }));
   const { id: app } = db.transactionSync(() => catalog.write({ id: owner }, {
-    op: "publish", listing: { namespace: owner, name: "test", shards: 1 },
+    op: "publish", listing: { namespace: owner, shards: 1, name: "test",
+      ...(owned?.checklist && { name: "checklist", title: "Checklist", version: "1", kind: "app" }) },
     filename: "app.wasm", bytes: wasm.bytes.buffer, sha256: sha(wasm.bytes),
   }));
   const source = file("apps/" + app + "/web/main.roc", owned?.source ?? encode(

@@ -1793,6 +1793,105 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         playerY: b.stats[0]?.y ?? 0,
       });
     },
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          regions: [],
+        };
+      }
+      const b = currentBoard();
+      const boardBytes = ZZT_TILES_PER_BOARD * 2;
+      const totalSize = state.boards.length * boardBytes;
+      const curBase = state.currentBoard * boardBytes;
+      return {
+        pc: state.currentBoard,
+        registers: {
+          boardIndex: state.currentBoard,
+          boardCount: state.boards.length,
+          health: state.health,
+          ammo: state.ammo,
+          gems: state.gems,
+          torches: state.torches,
+          score: state.score,
+          playerX: b?.stats[0]?.x ?? 0,
+          playerY: b?.stats[0]?.y ?? 0,
+          rng: state.rng,
+        },
+        flags: {
+          halted: state.halted,
+          isDark: Boolean(b?.isDark),
+          activeFlags: state.flags.length,
+          paused,
+        },
+        cycleCount: state.tick,
+        frameCount: state.frameCount,
+        memorySize: totalSize,
+        regions:
+          state.boards.length > 0
+            ? [
+                {
+                  name: "current_board_elems",
+                  offset: curBase,
+                  size: ZZT_TILES_PER_BOARD,
+                },
+                {
+                  name: "current_board_colors",
+                  offset: curBase + ZZT_TILES_PER_BOARD,
+                  size: ZZT_TILES_PER_BOARD,
+                },
+              ]
+            : [],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const boardBytes = ZZT_TILES_PER_BOARD * 2;
+      const totalSize = state.boards.length * boardBytes;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      const out = new Uint8Array(end - start);
+      let pos = start;
+      let outPos = 0;
+      while (pos < end) {
+        const boardIdx = Math.floor(pos / boardBytes);
+        const withinBoard = pos % boardBytes;
+        const board = state.boards[boardIdx];
+        if (!board) break;
+        if (withinBoard < ZZT_TILES_PER_BOARD) {
+          const take = Math.min(end - pos, ZZT_TILES_PER_BOARD - withinBoard);
+          out.set(board.elems.subarray(withinBoard, withinBoard + take), outPos);
+          pos += take;
+          outPos += take;
+        } else {
+          const colorOff = withinBoard - ZZT_TILES_PER_BOARD;
+          const take = Math.min(end - pos, ZZT_TILES_PER_BOARD - colorOff);
+          out.set(board.colors.subarray(colorOff, colorOff + take), outPos);
+          pos += take;
+          outPos += take;
+        }
+      }
+      return out;
+    },
+    getVramSnapshot() {
+      return {
+        width: ZZT_WIDTH,
+        height: ZZT_HEIGHT,
+        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
   });
 }
 

@@ -21,10 +21,9 @@
 #   ride the same archive. Script: ./pm-dashboard-backup.sh (vendored
 #   here; credentials from Bitwarden by name at runtime, never in the
 #   store).
-# - repo-archive-backup (daily ~05:15): the pre-existing restic job
-#   (~/repo-archive -> local + R2 + Drive). The unit + timer are declared
-#   here so the schedule lives in the flake; the script itself stays at
-#   ~/tools/repo-archive-backup.sh, the path its author maintains.
+# - repo-archive-backup (daily ~05:15): opt in the verified existing
+#   local + dedicated Drive Restic repositories with repoArchive.driveRepo.
+#   Until configured the existing operator script remains the entry point.
 # - laptop-state-backup (daily ~05:40): the small irreplaceable laptop
 #   state no other routine covers (code#1849) — ~/.local/state/opencode,
 #   ~/secrets/*.sops.yaml, ~/.ssh — as restic snapshots to a dedicated
@@ -119,6 +118,10 @@ let
   dashboardPkg = pkgs.writeShellScriptBin "pm-dashboard-backup" (
     builtins.readFile ./pm-dashboard-backup.sh
   );
+  repoArchivePkg = pkgs.writeShellScriptBin "repo-archive-backup" (
+    builtins.readFile ./repo-archive-backup.sh
+  );
+  repoArchiveManaged = cfg.repoArchive.driveRepo != null;
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
   # The atlas job runs the fleet binary's `fleet search backup` verb
   # (code#14129); atlas-backup.sh stays in the tree as the rollback script
@@ -204,7 +207,17 @@ in
       script = lib.mkOption {
         type = lib.types.str;
         default = "${home}/tools/repo-archive-backup.sh";
-        description = "Path of the repo-archive backup script to run.";
+        description = "Legacy script path used until an existing dedicated Drive repo is configured.";
+      };
+      driveRepo = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Existing Restic repository on the dedicated rclone backupdrive remote. Setting this opts into the managed writer; no automatic init.";
+      };
+      applyRetention = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Opt in to the previous tagged 7 last, 7 daily, 4 weekly policy only after restoring and verifying history.";
       };
     };
 
@@ -251,7 +264,12 @@ in
       enable = lib.mkOption {
         type = lib.types.bool;
         default = true;
-        description = "Daily restic backup of the OpenCode session database (sqlite VACUUM INTO snapshot, local + R2 + Drive) (code#10297).";
+        description = "Daily restic backup of the OpenCode session database (sqlite VACUUM INTO snapshot, local + dedicated backup Drive) (code#10297).";
+      };
+      fullCopyEnable = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Also transfer a full zstd image daily; normally use deduplicated Restic instead.";
       };
       onCalendar = lib.mkOption {
         type = lib.types.str;
@@ -405,10 +423,27 @@ in
       })
       (lib.mkIf cfg.repoArchive.enable {
         repo-archive-backup = {
-          Unit.Description = "Daily repo-archive backup (restic: local + R2 + Google Drive)";
+          Unit.Description =
+            if repoArchiveManaged then
+              "Daily repo-archive backup (Restic: local + dedicated backup Drive)"
+            else
+              "Daily repo-archive backup (legacy operator script)";
           Service = {
             Type = "oneshot";
-            ExecStart = cfg.repoArchive.script;
+            ExecStart =
+              if repoArchiveManaged then "${repoArchivePkg}/bin/repo-archive-backup" else cfg.repoArchive.script;
+          }
+          // lib.optionalAttrs repoArchiveManaged {
+            Environment = [
+              "PATH=${
+                lib.makeBinPath [
+                  fleetPackage
+                  pkgs.restic
+                ]
+              }:${servicePath}:/run/current-system/sw/bin"
+              "REPO_ARCHIVE_DRIVE_REPO=${cfg.repoArchive.driveRepo}"
+              "REPO_ARCHIVE_APPLY_RETENTION=${if cfg.repoArchive.applyRetention then "1" else "0"}"
+            ];
           };
         };
       })
@@ -424,20 +459,12 @@ in
       })
       (lib.mkIf cfg.atlas.enable {
         atlas-backup = {
-          Unit.Description = "Daily atlas.db backup - local + R2 + Drive (code#1515)";
+          Unit.Description = "Daily atlas backup - local + backup Drive + Drive (code#1515)";
           Service = {
             Type = "oneshot";
-            # code#14129: run the fleet binary's port of the shell
-            # original (`fleet search backup`, pkgs/fleet/crates/
-            # fleet-search/src/backup.rs) — same destinations, sha256
-            # verification, dedupe, rotation, verdict lines and exit
-            # codes, so the watchdog and the backup log see the same
-            # contract. The vendored shell script (atlas-backup.sh in
-            # this directory) stays in the tree as the rollback path
-            # until one nightly cycle has run on the verb; the verb reads
-            # its Bitwarden token from ~/.config/bws/access-token itself
-            # and finds bws via ~/tools/bin in the PATH below, exactly as
-            # the shell original did.
+            # code#14129/#30782: backupdrive replaces the old R2 leg;
+            # Atlas DB and extracts are independently verified and deduped.
+            # atlas-backup.sh is a DB-only rollback path; it never writes R2.
             ExecStart = "${fleetPackage}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";
@@ -457,13 +484,16 @@ in
       })
       (lib.mkIf cfg.opencodeDb.enable {
         opencode-db-backup = {
-          Unit.Description = "Daily OpenCode session DB backup - sqlite snapshot + restic local + R2 + Drive (code#10297)";
+          Unit.Description = "Daily OpenCode session DB backup - sqlite snapshot + restic local + backup Drive (code#10297)";
           Service = {
             Type = "oneshot";
             ExecStart = "${opencodeDbPkg}/bin/opencode-db-backup";
-            Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
+            Environment = [
+              "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
+              "OPENCODE_DB_FULL_COPY=${if cfg.opencodeDb.fullCopyEnable then "1" else "0"}"
+            ];
             # 240m: the snapshot alone copies ~25G, then integrity_check
-            # plus three restic legs each run backup + check + prune.
+            # plus two restic legs, each with backup and check.
             TimeoutStartSec = "240m";
           };
         };
@@ -516,6 +546,7 @@ in
             Environment = [
               "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin"
               "LAPTOP_BACKUPS_OFFSITE_CHECK=1"
+              "OPENCODE_DB_FULL_COPY=${if cfg.opencodeDb.fullCopyEnable then "1" else "0"}"
               "LAPTOP_BACKUPS_MESH_MAX_AGE_HOURS=${toString cfg.watchdog.meshMaxAgeHours}"
               "LAPTOP_BACKUPS_MESH_CLASS_B_LAST_SUCCESS_RECORD=${home}/backups/mesh/class-b-last-success.json"
               "LAPTOP_BACKUPS_MESH_CLASS_B_MAX_SNAPSHOT_AGE_HOURS=${toString cfg.watchdog.meshClassBMaxSnapshotAgeHours}"

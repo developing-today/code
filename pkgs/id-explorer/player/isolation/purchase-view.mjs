@@ -171,6 +171,23 @@ export function showPurchase(region, {
     }
     if (!message && receipt?.status === "pending" && payable()) button("I returned from " + methodLabel, "return");
     button("Refresh receipt", "refresh");
+    if (typeof service.balances === "function") button("View wallet balances", "balances");
+  }
+
+  function showBalances(rows) {
+    check(Array.isArray(rows) && rows.length === 2 && rows[0].unit !== rows[1].unit &&
+      rows[1].unit === record.unit && rows[1].label === record.label);
+    const balances = doc.createElement("dl");
+    balances.setAttribute("aria-label", "Wallet balances");
+    for (const row of rows) {
+      check(identifier(row.unit) && label(row.label) && ["active", "frozen"].includes(row.status));
+      amountOf(row.available, true);
+      amountOf(row.held, true);
+      add(add(balances, "dt"), "bdi", row.label + " (" + row.unit + ")");
+      add(balances, "dd", row.available + " available, " + row.held + " held" +
+        (row.status === "frozen" ? " (currency frozen)" : ""));
+    }
+    details.append(balances);
   }
 
   function accept(row) {
@@ -189,14 +206,21 @@ export function showPurchase(region, {
     const ticket = ++epoch;
     clearTimeout(timer);
     controls.replaceChildren();
+    details.replaceChildren();
     status.textContent = "Checking purchase…";
     if (!live(ticket)) return;
-    const payment = action !== "refresh";
+    const payment = action !== "refresh" && action !== "balances";
     try {
       if (payment) check(payable());
       const row = await service.status(id, buyer);
       if (!live(ticket)) return;
       accept(row);
+      if (action === "balances") {
+        const balances = await service.balances();
+        if (!live(ticket)) return;
+        draw();
+        return showBalances(balances);
+      }
       if (!payment || (receipt && receipt.status !== "pending")) return draw();
       check(commitment("purchase-intent", await service.quote(query)) === id);
       if (!live(ticket)) return;
@@ -242,7 +266,8 @@ export function showPurchase(region, {
       status.textContent = "Opening hosted checkout…";
       link.click();
     } catch {
-      if (live(ticket)) draw("Purchase unavailable. Refresh the receipt to check its status.");
+      if (live(ticket)) draw(action === "balances" ? "Wallet balances unavailable." :
+        "Purchase unavailable. Refresh the receipt to check its status.");
     }
   }
 
@@ -253,6 +278,7 @@ export function showPurchase(region, {
     }
     ++epoch;
     attempt?.abort();
+    details.replaceChildren();
     clearTimeout(timer);
     controls.replaceChildren();
   }

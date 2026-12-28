@@ -280,3 +280,10 @@ check whether the host can still equip it.
 - **`Equipment`** (types: `Slot`, `Gear`, `Assignment`, `Occupant`, `Row`, `Failure`, `Selection`, `Preview`, `PreviewFailure`): `max_slots` (`12`), `max_inventory` (`48`), `max_id_bytes` (`48`), `max_label_bytes` (`160`), `project`, `preview`, `find_row`, `is_equipped`, `has_alternatives`, `equipped_count`, `empty_slot_count`, `equipped_gear` (`NotEquipped`), `alternative_count`, `total_alternatives`, `is_preview_swap`.
 - **`CharacterCard`** (types: `Choice`, `Field`, `Draft`, `Card`, `Failure`): `project`.
 - **`AuctionTicker`** (types: `Phase`, `Row`, `Lead`, `Panel`, `Failure`): `project`, `leading_rows`.
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` packages are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).
