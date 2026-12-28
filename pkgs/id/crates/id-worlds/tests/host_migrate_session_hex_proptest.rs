@@ -63,9 +63,11 @@ proptest! {
             source,
             file: PathBuf::from(format!("/tmp/{file_stem}.export")),
         };
-        let encoded = serde_json::to_string(&record).expect("serialize MigrationOut");
+        let encoded = serde_json::to_string(&record)
+            .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let decoded: MigrationOut =
-            serde_json::from_str(&encoded).expect("deserialize MigrationOut");
+            serde_json::from_str(&encoded)
+                .map_err(|error| TestCaseError::fail(error.to_string()))?;
         prop_assert_eq!(decoded, record);
     }
 }
