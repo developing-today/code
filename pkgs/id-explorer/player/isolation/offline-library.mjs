@@ -15,6 +15,7 @@ const messages = {
   "pin-refused":"Your current policy does not allow this pin.",
   "cache-quota":"Not enough space. Remove a copy or review your storage allowance.",
   "storage-pressure":"Storage is full. Free space and resume this download.",
+  "cache-unavailable":"Storage is unavailable. Check this device and retry.",
   "cache-corrupt":"This copy is damaged. Remove it and download again.",
   "offline-incomplete":"Required files are missing. Resume the download before opening.",
   "not-held":"This source does not have the required files.",

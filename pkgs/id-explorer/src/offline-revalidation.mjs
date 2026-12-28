@@ -29,46 +29,54 @@ export function monitorOfflineAccess(runtime) {
   }
 
   async function scan() {
-    let checked = 0, blocked = 0;
-    while (active() && requested) {
-      requested = false;
-      let installed;
-      try { installed = new Set(await installedBootIds(cache)); }
-      catch {
-        if (active()) for (const id of [...listeners.keys()]) {
-          publish(id,{ error:"cache-corrupt" });
-          blocked++;
+    try {
+      let checked = 0, blocked = 0;
+      while (active() && requested) {
+        requested = false;
+        let installed;
+        try { installed = new Set(await installedBootIds(cache)); }
+        catch (error) {
+          if (active()) for (const id of [...listeners.keys()]) {
+            publish(id,{ error:error?.code??"cache-unavailable" });
+            blocked++;
+          }
+          break;
         }
-        break;
+        // Visible releases come first. Each other installed copy must also
+        // learn a denial even when no detail panel for it is open.
+        const first = [...listeners.keys()].filter(id=>installed.has(id));
+        for (const id of new Set([...first,...installed])) {
+          if (!active()) break;
+          let result;
+          try {
+            const control = await offlineInstallation(id,runtime);
+            result = await control.revalidate();
+          } catch (error) { result = { error:error?.code??"access-unknown" }; }
+          if (!active()) break;
+          checked++;
+          if (result.error) blocked++;
+          publish(id,result);
+        }
       }
-      // Visible releases come first. Each other installed copy must also
-      // learn a denial even when no detail panel for it is open.
-      const first = [...listeners.keys()].filter(id=>installed.has(id));
-      for (const id of new Set([...first,...installed])) {
-        if (!active()) break;
-        let result;
-        try {
-          const control = await offlineInstallation(id,runtime);
-          result = await control.revalidate();
-        } catch (error) { result = { error:error?.code??"offline-denied" }; }
-        if (!active()) break;
-        checked++;
-        if (result.error) blocked++;
-        publish(id,result);
-      }
+      return Object.freeze({ checked,blocked });
+    } finally {
+      // A wake in the next microtask must start a new pass rather than
+      // join a completed promise.
+      running = undefined;
     }
-    return Object.freeze({ checked,blocked });
   }
 
   function revalidate() {
     requested = true;
-    if (!running) running = Promise.resolve().then(scan).finally(()=>{ running=undefined; });
+    if (!running) running = Promise.resolve().then(scan);
     return running;
   }
   function wake() { revalidate().catch(()=>{}); }
+  const unwatch = runtime.watchAccess?.(revalidate,signal);
+  if (typeof unwatch==="function") signal.addEventListener("abort",unwatch,{ once:true });
   globalThis.addEventListener?.("online",wake,{ signal });
   globalThis.addEventListener?.("pageshow",event=>{ if (event.persisted) wake(); },{ signal });
   signal.addEventListener("abort",()=>listeners.clear(),{ once:true });
-  if (globalThis.navigator?.onLine===true) wake();
+  if (globalThis.document && globalThis.navigator?.onLine===true) wake();
   return Object.freeze({ watch,revalidate });
 }
