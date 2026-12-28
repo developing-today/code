@@ -16,7 +16,25 @@ The host supplies the following trusted functions outside the transcript.
 - `allow({ release, source, runId, request, tier, reader })` checks the current user's permission for this new run, request, tier and reader ID. Only literal true permits a read. This check runs before reads, after asynchronous work and before returning results. A session using locally permitted retracted content can use only recorded answers.
 - `adapter` and `current` are optional trusted readers with a versioned `id` such as `wardrobe/v1` and an async `read(args, release)` method. The adapter must explicitly support the release and requested data format. Each reader must restrict access to the authorized scope, bound its work and return an authenticated `{ answer, binding }`. For names, the binding is the immutable graph ID for that decision. For a content or file request it equals the requested graph ID, even when the returned byte hash differs. Current readers cannot relabel cached offline answers as current.
 
-The supported effect is the player's scalar `graph.get` by name, raw content hash or file descriptor ID. Each matching recorded answer is consumed once, in issue order. A new request or recorded `not_found` or `unavailable` result can use a compatible reader. Only an absent adapter or an explicit null result allows a current reader. Denials, changed immutable hashes, bad bindings, unsupported capabilities and missing effect frames halt the session. The new start frame identifies the source transcript and release. Each result frame carries the complete answer and its provenance, including the fallback reason and reader or original completion. These records describe local playback and confer no score authority.
+New historical sessions support the player's scalar `graph.get` by name, raw content hash or file descriptor ID. Each matching recorded answer is consumed once, in issue order. A new request or recorded `not_found` or `unavailable` result can use a compatible reader. Only an absent adapter or an explicit null result allows a current reader. Denials, changed immutable hashes, bad bindings, unsupported capabilities and missing effect frames halt the session. The new start frame identifies the source transcript and release. Each result frame carries the complete answer and its provenance, including the fallback reason and reader or original completion. These records describe local playback and confer no score authority.
+
+## Exact replay of retained pages
+
+A private host can opt `exact(text)` into checking recorded page queries.
+Supply a synchronous `retainedPages({ release, source })` lookup keyed by
+the authenticated release, run ID and export digest. Return null for a run
+without a page journal. Otherwise return the original `createPageSession`
+options with fresh authorization, the retained `replay` events and their
+independent `replayRef`. Use only locally held snapshots in `resolve`.
+The host must check current classification and membership in `visible`.
+See [verified graph reads](large-read.md) for the binding and budget rules.
+
+The checker validates ordered IDs and continuation cursors against the
+journal before running the archived module. Missing evidence, a changed
+build, a revoked grant or an extra answer prevents verification. This
+option does not enable page queries in new sessions, score submission
+or the owner catalog. For the three-page Roc reader integration, set
+`ID_GRAPH_PAGES_WEB` to the compiled web fixture when running the tests.
 
 ## Verification
 

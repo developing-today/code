@@ -1,20 +1,8 @@
-// Clean-room bounded LIKO-12 runtime adapter (Contract #3, Epic #31813 / #31705).
+// Clean-room bounded LIKO-12 runtime adapter (Contract #3 + #4, WASM ABI v1).
 //
-// Implements a clean-room subset of the public LIKO-12 / DiskOS specification:
-// - Bounded .lk12 virtual disk parser (LK12;OSData; / LK12;OSGame; header and
-//   ___section___ blocks: luacode, spritesheet, metadata).
-// - Hard-rejects oversized disks (> 1 MiB), invalid magic, > 32 sections,
-//   path traversal in headers/labels, invalid UTF-8 / null bytes, LuaJIT/Lua
-//   binary bytecode (\x1bLJ, \x1bLua), and oversized spritesheets.
-// - Fail-closed static AST security validator blocking require, ffi, io, os,
-//   debug, package, load, loadstring, loadfile, dofile, getmetatable,
-//   setmetatable, rawget, rawset, _G, _ENV, love, globalThis, process, eval.
-// - Map-backed sandboxed Lua-subset AST interpreter with fuel/depth/allocation
-//   limits, zero JS prototype exposure, zero eval/new Function, zero native DLLs,
-//   zero LuaJIT FFI, zero LOVE host fs/net/wall-clock.
-// - 192x128 16-color LIKO-12 palette framebuffer, clean-room 4x6 bitmap font,
-//   private 4096 B save slot, and full id.vm-save/v1 state serialization with
-//   O(N) 3-color cycle check on restore.
+// Executes LIKO-12 DiskOS Lua-subset cartridges inside a zero-import, zero-allocator
+// Zig 0.16.0 -> wasm32-freestanding core (`liko12_core.wasm`, `plaza_abi_version() === 1`).
+// No JS Lua interpreter fallback; no ambient filesystem/network/wall-clock access.
 
 import { sha256Hex } from "../sha256.mjs";
 import { createSaveEnvelope, validateSaveEnvelope } from "../save-envelope.mjs";
@@ -33,34 +21,83 @@ const MAX_SPRITESHEET_DIM = 256;
 const STORAGE_BYTES = 4096;
 const BUDGET_MS = 1000 / 60;
 const DEFAULT_MAX_FUEL = 250_000;
-const MAX_CALL_DEPTH = 48;
-const MAX_AST_DEPTH = 48;
-const MAX_TOKENS = 65_536;
 const MAX_STRING_LEN = 16_384;
-const MAX_IDENT_LEN = 256;
 const MAX_TABLE_ENTRIES = 4096;
 const MAX_TOTAL_ALLOC = 16_384;
 const MAX_AUDIO_EVENTS = 128;
 
-// Official public LIKO-12 16-color palette (based on public DiskOS palette).
-const LIKO12_PALETTE = new Uint8Array([
-  0x14, 0x0c, 0x1c, // 0 black
-  0x44, 0x24, 0x34, // 1 dark brown/purple
-  0x30, 0x34, 0x6d, // 2 dark blue
-  0x4e, 0x4a, 0x4e, // 3 dark gray
-  0x85, 0x4c, 0x30, // 4 brown
-  0x34, 0x65, 0x24, // 5 dark green
-  0xd0, 0x46, 0x48, // 6 red
-  0x75, 0x71, 0x61, // 7 gray
-  0x59, 0x7d, 0xce, // 8 blue
-  0xd2, 0x7d, 0x2c, // 9 orange
-  0x85, 0x95, 0xa1, // 10 light gray
-  0x6d, 0xaa, 0x2c, // 11 green
-  0xd2, 0xaa, 0x99, // 12 peach
-  0x6d, 0xc2, 0xca, // 13 cyan
-  0xda, 0xd4, 0x5e, // 14 yellow
-  0xde, 0xee, 0xd6, // 15 white
-]);
+const WASM_PAGE_BYTES = 65_536;
+const LIKO12_CORE_MAX_MEMORY_BYTES = 16 * 1024 * 1024;
+const LIKO12_MAX_CORE_WASM_BYTES = 2 * 1024 * 1024;
+const WASM_SECTION_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 10];
+
+const REQUIRED_CORE_EXPORTS = [
+  "plaza_abi_version",
+  "liko12_reset",
+  "liko12_load_rom",
+  "liko12_run_frame",
+  "liko12_step",
+  "liko12_set_button",
+  "liko12_set_input",
+  "liko12_render_rgba",
+  "liko12_save_state",
+  "liko12_load_state",
+  "liko12_get_fb_ptr",
+  "liko12_get_fb_len",
+  "liko12_get_fb_idx_ptr",
+  "liko12_get_rom_ptr",
+  "liko12_get_rom_cap",
+  "liko12_get_storage_ptr",
+  "liko12_get_storage_len",
+  "liko12_get_audio_ptr",
+  "liko12_get_audio_count",
+  "liko12_get_state_ptr",
+  "liko12_get_state_len",
+  "liko12_get_state_cap",
+  "liko12_get_pc",
+  "liko12_get_frame_count",
+  "liko12_get_fuel_used",
+  "liko12_get_draw_color",
+  "liko12_get_rng_state",
+  "liko12_get_global_count",
+  "liko12_get_func_count",
+  "liko12_get_halted",
+  "liko12_get_frame_dirty",
+  "liko12_clear_frame_dirty",
+  "liko12_get_last_error",
+  "liko12_read_byte",
+];
+
+const CORE_ERROR_CODES = {
+  1: "syntax_error",
+  2: "ast_depth",
+  3: "token_limit",
+  4: "forbidden_api",
+  5: "fuel_exhausted",
+  6: "alloc_limit",
+  7: "memory_limit",
+  8: "string_limit",
+  9: "missing_format_arg",
+  10: "numeric_overflow",
+  11: "division_by_zero",
+  12: "value_error",
+  13: "type_error",
+  14: "readonly_stdlib",
+  15: "stack_overflow",
+  16: "runtime_error",
+  17: "memory_limit",
+  18: "stack_overflow",
+  100: "invalid_magic",
+  101: "bytecode_forbidden",
+  102: "binary_or_null",
+  103: "invalid_utf8",
+  104: "path_traversal",
+  105: "invalid_section",
+  106: "duplicate_section",
+  107: "too_many_sections",
+  108: "missing_luacode",
+  109: "invalid_spritesheet",
+};
 
 const KEY_TO_BTN = Object.freeze({
   ArrowLeft: 1,
@@ -72,81 +109,12 @@ const KEY_TO_BTN = Object.freeze({
   Enter: 7, " ": 7,
 });
 
-const FORBIDDEN_GLOBALS = new Set([
-  "require", "ffi", "io", "os", "debug", "package",
-  "load", "loadstring", "loadfile", "dofile",
-  "getmetatable", "setmetatable", "rawget", "rawset", "rawequal",
-  "getfenv", "setfenv", "collectgarbage",
-  "_G", "_ENV", "love", "globalThis", "process", "eval", "Function",
-]);
+const STDLIB_ID_TO_NAME = { 1: "math", 2: "string", 3: "table" };
+const STDLIB_NAME_TO_ID = { math: 1, string: 2, table: 3 };
 
-// Clean-room 4x6 ASCII bitmap font (3 bits wide + 1px spacing).
-const FONT_4X6 = Object.freeze({
-  0x20: [0, 0, 0, 0, 0, 0],
-  0x21: [2, 2, 2, 0, 2, 0],
-  0x22: [5, 5, 0, 0, 0, 0],
-  0x23: [5, 7, 5, 7, 5, 0],
-  0x24: [3, 6, 2, 3, 6, 0],
-  0x25: [5, 1, 2, 4, 5, 0],
-  0x26: [2, 5, 2, 5, 3, 0],
-  0x27: [2, 2, 0, 0, 0, 0],
-  0x28: [1, 2, 2, 2, 1, 0],
-  0x29: [4, 2, 2, 2, 4, 0],
-  0x2a: [0, 5, 2, 5, 0, 0],
-  0x2b: [0, 2, 7, 2, 0, 0],
-  0x2c: [0, 0, 0, 2, 4, 0],
-  0x2d: [0, 0, 7, 0, 0, 0],
-  0x2e: [0, 0, 0, 0, 2, 0],
-  0x2f: [1, 1, 2, 4, 4, 0],
-  0x30: [7, 5, 5, 5, 7, 0],
-  0x31: [2, 6, 2, 2, 7, 0],
-  0x32: [7, 1, 7, 4, 7, 0],
-  0x33: [7, 1, 7, 1, 7, 0],
-  0x34: [5, 5, 7, 1, 1, 0],
-  0x35: [7, 4, 7, 1, 7, 0],
-  0x36: [7, 4, 7, 5, 7, 0],
-  0x37: [7, 1, 1, 2, 2, 0],
-  0x38: [7, 5, 7, 5, 7, 0],
-  0x39: [7, 5, 7, 1, 7, 0],
-  0x3a: [0, 2, 0, 2, 0, 0],
-  0x3b: [0, 2, 0, 2, 4, 0],
-  0x3c: [1, 2, 4, 2, 1, 0],
-  0x3d: [0, 7, 0, 7, 0, 0],
-  0x3e: [4, 2, 1, 2, 4, 0],
-  0x3f: [7, 1, 2, 0, 2, 0],
-  0x40: [7, 5, 7, 4, 7, 0],
-  0x41: [2, 5, 7, 5, 5, 0],
-  0x42: [6, 5, 6, 5, 6, 0],
-  0x43: [7, 4, 4, 4, 7, 0],
-  0x44: [6, 5, 5, 5, 6, 0],
-  0x45: [7, 4, 6, 4, 7, 0],
-  0x46: [7, 4, 6, 4, 4, 0],
-  0x47: [7, 4, 5, 5, 7, 0],
-  0x48: [5, 5, 7, 5, 5, 0],
-  0x49: [7, 2, 2, 2, 7, 0],
-  0x4a: [1, 1, 1, 5, 7, 0],
-  0x4b: [5, 5, 6, 5, 5, 0],
-  0x4c: [4, 4, 4, 4, 7, 0],
-  0x4d: [5, 7, 7, 5, 5, 0],
-  0x4e: [7, 5, 5, 5, 5, 0],
-  0x4f: [7, 5, 5, 5, 7, 0],
-  0x50: [7, 5, 7, 4, 4, 0],
-  0x51: [7, 5, 5, 7, 1, 0],
-  0x52: [6, 5, 6, 5, 5, 0],
-  0x53: [7, 4, 7, 1, 7, 0],
-  0x54: [7, 2, 2, 2, 2, 0],
-  0x55: [5, 5, 5, 5, 7, 0],
-  0x56: [5, 5, 5, 5, 2, 0],
-  0x57: [5, 5, 7, 7, 5, 0],
-  0x58: [5, 5, 2, 5, 5, 0],
-  0x59: [5, 5, 2, 2, 2, 0],
-  0x5a: [7, 1, 2, 4, 7, 0],
-  0x5b: [6, 4, 4, 4, 6, 0],
-  0x5c: [4, 4, 2, 1, 1, 0],
-  0x5d: [3, 1, 1, 1, 3, 0],
-  0x5e: [2, 5, 0, 0, 0, 0],
-  0x5f: [0, 0, 0, 0, 7, 0],
-});
+const _moduleCache = new Map();
+const _utf8Dec = new TextDecoder("utf-8", { fatal: true });
+const _utf8Enc = new TextEncoder();
 
 export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
   systemId: "liko12",
@@ -192,16 +160,37 @@ export const LIKO12_SYSTEM_DESCRIPTOR = deepFreeze({
   cabinetRoute: "/try/system/liko12/",
 });
 
-function makeError(code, reason) {
-  const err = new Error(reason);
-  err.code = code;
-  return err;
-}
-
 function nowMs() {
   return typeof performance !== "undefined" && typeof performance.now === "function"
     ? performance.now()
     : 0;
+}
+
+function toBytes(input) {
+  if (input instanceof Uint8Array) return new Uint8Array(input);
+  if (input instanceof ArrayBuffer) return new Uint8Array(input.slice(0));
+  if (ArrayBuffer.isView(input)) return new Uint8Array(input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength));
+  return null;
+}
+
+function readLebU32(bytes, st, limit) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (st.pos >= limit) {
+      return { ok: false, code: "truncated_section", reason: "unexpected EOF in LEB128 u32" };
+    }
+    const b = bytes[st.pos++];
+    result |= (b & 0x7f) << shift;
+    if ((b & 0x80) === 0) {
+      if (i === 4 && (b & 0xf0) !== 0) {
+        return { ok: false, code: "invalid_leb128", reason: "LEB128 u32 overflow" };
+      }
+      return { ok: true, value: result >>> 0 };
+    }
+    shift += 7;
+  }
+  return { ok: false, code: "invalid_leb128", reason: "LEB128 u32 exceeds 5 bytes" };
 }
 
 function hasUnsafePath(val) {
@@ -214,8 +203,7 @@ function hasUnsafePath(val) {
 
 /**
  * Strictly parse a LIKO-12 .lk12 virtual disk.
- * Rejects LuaJIT/Lua bytecode, invalid magic, oversized files/spritesheets,
- * excessive sections, path traversal in header fields, and invalid UTF-8.
+ * Exported for standalone validation & cartridge-compiler.test.mjs.
  */
 export function parseLk12Disk(inputBytes) {
   if (!(inputBytes instanceof Uint8Array) && !(inputBytes instanceof ArrayBuffer)) {
@@ -228,7 +216,6 @@ export function parseLk12Disk(inputBytes) {
   if (bytes.length > MAX_ROM_BYTES) {
     return { ok: false, code: "oversized_cartridge", reason: `LIKO-12 disk exceeds ${MAX_ROM_BYTES} bytes` };
   }
-  // Check raw bytecode signatures (\x1bLJ = LuaJIT, \x1bLua = PUC Lua).
   for (let i = 0; i + 2 < bytes.length; i++) {
     if (bytes[i] === 0x1b && (
       (bytes[i + 1] === 0x4c && bytes[i + 2] === 0x4a) ||
@@ -246,7 +233,7 @@ export function parseLk12Disk(inputBytes) {
 
   let text;
   try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    text = _utf8Dec.decode(bytes);
   } catch {
     return { ok: false, code: "invalid_utf8", reason: "LIKO-12 disk is not valid UTF-8" };
   }
@@ -276,7 +263,6 @@ export function parseLk12Disk(inputBytes) {
     }
   }
 
-  // Parse ___section___ blocks.
   const sections = new Map();
   let curSection = null;
   let curLines = [];
@@ -292,9 +278,7 @@ export function parseLk12Disk(inputBytes) {
       if (trailing.length > 0 || name === "" || name === "." || !/^[a-zA-Z0-9_.-]+$/.test(name)) {
         return { ok: false, code: "invalid_section", reason: `invalid section name '${name}'` };
       }
-      if (curSection !== null) {
-        sections.set(curSection, curLines.join("\n"));
-      }
+      if (curSection !== null) sections.set(curSection, curLines.join("\n"));
       if (sections.has(name) || curSection === name) {
         return { ok: false, code: "duplicate_section", reason: `duplicate section '${name}' in LIKO-12 disk` };
       }
@@ -305,20 +289,15 @@ export function parseLk12Disk(inputBytes) {
       curLines = [];
       continue;
     }
-    if (curSection !== null) {
-      curLines.push(line);
-    }
+    if (curSection !== null) curLines.push(line);
   }
-  if (curSection !== null) {
-    sections.set(curSection, curLines.join("\n"));
-  }
+  if (curSection !== null) sections.set(curSection, curLines.join("\n"));
 
   const code = sections.get("luacode") ?? "";
   if (!code.trim()) {
     return { ok: false, code: "missing_luacode", reason: "LIKO-12 disk missing ___luacode___ section" };
   }
 
-  // Optional spritesheet parsing (hex nibbles per pixel, WxH validated).
   let spriteW = 0;
   let spriteH = 0;
   let sprites = new Uint8Array(0);
@@ -376,521 +355,149 @@ export function parseLk12Disk(inputBytes) {
   };
 }
 
-// ---------- Lua-subset Lexer ----------
-
-const LUA_KEYWORDS = new Set([
-  "and", "break", "do", "else", "elseif", "end",
-  "false", "for", "function", "if", "in", "local",
-  "nil", "not", "or", "repeat", "return", "then",
-  "true", "until", "while",
-]);
-
-function lexLua(source) {
-  const tokens = [];
-  let i = 0;
-  let line = 1;
-  const n = source.length;
-
-  while (i < n) {
-    if (tokens.length > MAX_TOKENS) throw makeError("token_limit", "source exceeds token limit");
-    const ch = source[i];
-    if (ch === " " || ch === "\t" || ch === "\r") { i++; continue; }
-    if (ch === "\n") { line++; i++; continue; }
-    if (ch === "-" && source[i + 1] === "-") {
-      if (source.slice(i + 2, i + 4) === "[[") {
-        i += 4;
-        while (i < n && source.slice(i, i + 2) !== "]]") {
-          if (source[i] === "\n") line++;
-          i++;
-        }
-        i += 2;
-      } else {
-        while (i < n && source[i] !== "\n") i++;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      const startLine = line;
-      const quote = ch;
-      i++;
-      let val = "";
-      let closed = false;
-      while (i < n) {
-        if (source[i] === quote) { i++; closed = true; break; }
-        if (source[i] === "\\") {
-          i++;
-          if (i >= n) break;
-          const esc = source[i++];
-          if (esc === "n") val += "\n";
-          else if (esc === "t") val += "\t";
-          else if (esc === "r") val += "\r";
-          else val += esc;
-        } else {
-          if (source[i] === "\n") line++;
-          val += source[i++];
-        }
-        if (val.length > MAX_STRING_LEN) throw makeError("memory_limit", "string literal too long");
-      }
-      if (!closed) throw makeError("syntax_error", `unterminated string at line ${startLine}`);
-      tokens.push({ type: "STR", value: val, line: startLine });
-      continue;
-    }
-    if (ch >= "0" && ch <= "9") {
-      const start = i;
-      if (ch === "0" && (source[i + 1] === "x" || source[i + 1] === "X")) {
-        i += 2;
-        const hexStart = i;
-        while (i < n && /[0-9a-fA-F]/.test(source[i])) i++;
-        if (i === hexStart) {
-          throw makeError("syntax_error", `invalid hex literal at line ${line}`);
-        }
-        const hexVal = parseInt(source.slice(hexStart, i), 16);
-        if (!Number.isFinite(hexVal)) throw makeError("syntax_error", `invalid hex literal at line ${line}`);
-        tokens.push({ type: "NUM", value: hexVal, line });
-      } else {
-        while (i < n && /[0-9]/.test(source[i])) i++;
-        if (source[i] === "." && source[i + 1] !== ".") {
-          i++;
-          while (i < n && /[0-9]/.test(source[i])) i++;
-        }
-        if (source[i] === "e" || source[i] === "E") {
-          i++;
-          if (source[i] === "+" || source[i] === "-") i++;
-          while (i < n && /[0-9]/.test(source[i])) i++;
-        }
-        const num = Number(source.slice(start, i));
-        if (!Number.isFinite(num)) throw makeError("syntax_error", `invalid number at line ${line}`);
-        tokens.push({ type: "NUM", value: num, line });
-      }
-      continue;
-    }
-    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
-      const start = i;
-      while (i < n) {
-        const cc = source.charCodeAt(i);
-        if (!((cc >= 97 && cc <= 122) || (cc >= 65 && cc <= 90) || (cc >= 48 && cc <= 57) || cc === 95)) break;
-        i++;
-        if (i - start > MAX_IDENT_LEN) {
-          throw makeError("syntax_error", `identifier exceeds maximum length (${MAX_IDENT_LEN}) at line ${line}`);
-        }
-      }
-      const word = source.slice(start, i);
-      tokens.push({ type: LUA_KEYWORDS.has(word) ? "KW" : "ID", value: word, line });
-      continue;
-    }
-    const two = source.slice(i, i + 2);
-    if (["==", "~=", "<=", ">=", "..", "//", "<<", ">>"].includes(two)) {
-      tokens.push({ type: "OP", value: two, line });
-      i += 2;
-      continue;
-    }
-    if ("+-*/%^#&|~<>=".includes(ch)) {
-      tokens.push({ type: "OP", value: ch, line });
-      i++;
-      continue;
-    }
-    if ("(){}[],.;:".includes(ch)) {
-      tokens.push({ type: "PUNCT", value: ch, line });
-      i++;
-      continue;
-    }
-    throw makeError("syntax_error", `unexpected character '${ch}' at line ${line}`);
+/**
+ * Pure-JS pre-compile validator for the LIKO-12 WASM core binary.
+ */
+export function validateLiko12CoreWasm(
+  input,
+  { maxMemoryBytes = LIKO12_CORE_MAX_MEMORY_BYTES, maxCoreBytes = LIKO12_MAX_CORE_WASM_BYTES } = {},
+) {
+  const bytes = toBytes(input);
+  if (!bytes) {
+    return { ok: false, code: "invalid_input", reason: "core WASM must be Uint8Array or ArrayBuffer" };
   }
-  tokens.push({ type: "EOF", value: "", line });
-  return tokens;
-}
+  if (bytes.length > maxCoreBytes) {
+    return { ok: false, code: "core_too_large", reason: `WASM binary size ${bytes.length} exceeds limit ${maxCoreBytes}` };
+  }
+  if (bytes.length < 8) {
+    return { ok: false, code: "truncated_header", reason: "WASM binary shorter than 8-byte header" };
+  }
+  if (
+    bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 || bytes[5] !== 0x00 || bytes[6] !== 0x00 || bytes[7] !== 0x00
+  ) {
+    return { ok: false, code: "bad_wasm_header", reason: "invalid WASM v1 magic/version" };
+  }
 
-// ---------- Lua-subset Recursive-Descent Parser ----------
+  const maxPages = Math.floor(maxMemoryBytes / WASM_PAGE_BYTES);
+  const st = { pos: 8 };
+  let definedMemory = false;
+  let declaredPages = 0;
+  let lastSectionOrder = 0;
+  const seenSections = new Set();
 
-function parseLua(source) {
-  const tokens = lexLua(source);
-  let pos = 0;
-  const peek = (off = 0) => tokens[pos + off] || tokens[tokens.length - 1];
-  const consume = () => tokens[pos++];
-  const match = (type, value) => {
-    const t = peek();
-    if (t.type === type && (value === undefined || t.value === value)) { pos++; return t; }
-    return null;
+  while (st.pos < bytes.length) {
+    const secId = bytes[st.pos++];
+    if (secId > 12) {
+      return { ok: false, code: "invalid_section_id", reason: `unknown WASM section id ${secId}` };
+    }
+    const sizeRes = readLebU32(bytes, st, bytes.length);
+    if (!sizeRes.ok) return sizeRes;
+    const secEnd = st.pos + sizeRes.value;
+    if (secEnd > bytes.length) {
+      return { ok: false, code: "truncated_section", reason: `WASM section ${secId} exceeds EOF` };
+    }
+    if (secId === 8) {
+      return { ok: false, code: "start_section_forbidden", reason: "WASM start section is forbidden" };
+    }
+    if (secId === 2) {
+      return { ok: false, code: "imports_forbidden", reason: "LIKO-12 core WASM must not contain an import section (section 2)" };
+    }
+    if (secId !== 0) {
+      const order = WASM_SECTION_ORDER[secId];
+      if (seenSections.has(secId) || order <= lastSectionOrder) {
+        return { ok: false, code: "invalid_section_order", reason: `duplicate or out-of-order WASM section ${secId}` };
+      }
+      seenSections.add(secId);
+      lastSectionOrder = order;
+    }
+    if (secId === 5) {
+      const countRes = readLebU32(bytes, st, secEnd);
+      if (!countRes.ok) return countRes;
+      if (countRes.value !== 1) {
+        return { ok: false, code: "invalid_memory_count", reason: `WASM memory section must declare exactly 1 memory, found ${countRes.value}` };
+      }
+      if (st.pos >= secEnd) {
+        return { ok: false, code: "truncated_section", reason: "truncated memory limits" };
+      }
+      const flags = bytes[st.pos++];
+      if (flags !== 0x01) {
+        return { ok: false, code: "unbounded_memory", reason: `WASM memory must declare explicit maximum (flags=0x01), got 0x${flags.toString(16)}` };
+      }
+      const minRes = readLebU32(bytes, st, secEnd);
+      if (!minRes.ok) return minRes;
+      const maxRes = readLebU32(bytes, st, secEnd);
+      if (!maxRes.ok) return maxRes;
+      if (minRes.value > maxRes.value) {
+        return { ok: false, code: "invalid_memory_limits", reason: "WASM memory min > max" };
+      }
+      if (maxRes.value > maxPages) {
+        return { ok: false, code: "memory_too_large", reason: `WASM memory max ${maxRes.value} pages exceeds limit ${maxPages} pages` };
+      }
+      if (st.pos !== secEnd) {
+        return { ok: false, code: "trailing_section_bytes", reason: "trailing bytes in WASM memory section" };
+      }
+      definedMemory = true;
+      declaredPages = maxRes.value;
+    }
+    st.pos = secEnd;
+  }
+
+  if (!definedMemory) {
+    return { ok: false, code: "missing_memory", reason: "WASM binary missing memory section (section 5)" };
+  }
+
+  return {
+    ok: true,
+    digest: sha256Hex(bytes),
+    sizeBytes: bytes.length,
+    declaredPages,
   };
-  const expect = (type, value) => {
-    const t = match(type, value);
-    if (!t) {
-      const got = peek();
-      throw makeError("syntax_error", `expected ${value ?? type} at line ${got.line}, got '${got.value}'`);
-    }
-    return t;
-  };
-
-  function isBlockEnd(t) {
-    return t.type === "EOF" || (t.type === "KW" && ["end", "else", "elseif", "until"].includes(t.value));
-  }
-
-  function parseBlock(depth) {
-    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "nesting too deep");
-    const stmts = [];
-    while (!isBlockEnd(peek())) {
-      if (match("PUNCT", ";")) continue;
-      stmts.push(parseStmt(depth + 1));
-      match("PUNCT", ";");
-    }
-    return stmts;
-  }
-
-  function parseParams() {
-    expect("PUNCT", "(");
-    const params = [];
-    while (!(peek().type === "PUNCT" && peek().value === ")")) {
-      params.push(expect("ID").value);
-      if (!match("PUNCT", ",")) break;
-    }
-    expect("PUNCT", ")");
-    return params;
-  }
-
-  function parseStmt(depth) {
-    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "nesting too deep");
-    const t = peek();
-    if (t.type === "KW" && t.value === "local") {
-      consume();
-      if (match("KW", "function")) {
-        const name = expect("ID").value;
-        const params = parseParams();
-        const body = parseBlock(depth + 1);
-        expect("KW", "end");
-        return { type: "LocalFunc", name, params, body, line: t.line };
-      }
-      const names = [expect("ID").value];
-      while (match("PUNCT", ",")) names.push(expect("ID").value);
-      const values = [];
-      if (match("OP", "=")) {
-        do { values.push(parseExpr(depth + 1)); } while (match("PUNCT", ","));
-      }
-      return { type: "Local", names, values, line: t.line };
-    }
-    if (t.type === "KW" && t.value === "function") {
-      consume();
-      let target = { type: "Ident", name: expect("ID").value, line: t.line };
-      while (match("PUNCT", ".")) {
-        target = { type: "Member", object: target, prop: expect("ID").value, line: t.line };
-      }
-      const params = parseParams();
-      const body = parseBlock(depth + 1);
-      expect("KW", "end");
-      return { type: "Assign", targets: [target], values: [{ type: "FuncExpr", params, body, line: t.line }], line: t.line };
-    }
-    if (t.type === "KW" && t.value === "if") {
-      consume();
-      const test = parseExpr(depth + 1);
-      expect("KW", "then");
-      const branches = [{ test, body: parseBlock(depth + 1) }];
-      let orelse = [];
-      while (match("KW", "elseif")) {
-        const eTest = parseExpr(depth + 1);
-        expect("KW", "then");
-        branches.push({ test: eTest, body: parseBlock(depth + 1) });
-      }
-      if (match("KW", "else")) {
-        orelse = parseBlock(depth + 1);
-      }
-      expect("KW", "end");
-      return { type: "If", branches, orelse, line: t.line };
-    }
-    if (t.type === "KW" && t.value === "while") {
-      consume();
-      const test = parseExpr(depth + 1);
-      expect("KW", "do");
-      const body = parseBlock(depth + 1);
-      expect("KW", "end");
-      return { type: "While", test, body, line: t.line };
-    }
-    if (t.type === "KW" && t.value === "repeat") {
-      consume();
-      const body = parseBlock(depth + 1);
-      expect("KW", "until");
-      const test = parseExpr(depth + 1);
-      return { type: "Repeat", body, test, line: t.line };
-    }
-    if (t.type === "KW" && t.value === "for") {
-      consume();
-      const first = expect("ID").value;
-      if (match("OP", "=")) {
-        const start = parseExpr(depth + 1);
-        expect("PUNCT", ",");
-        const stop = parseExpr(depth + 1);
-        const step = match("PUNCT", ",") ? parseExpr(depth + 1) : null;
-        expect("KW", "do");
-        const body = parseBlock(depth + 1);
-        expect("KW", "end");
-        return { type: "ForNum", name: first, start, stop, step, body, line: t.line };
-      }
-      const names = [first];
-      while (match("PUNCT", ",")) names.push(expect("ID").value);
-      expect("KW", "in");
-      const iterExprs = [parseExpr(depth + 1)];
-      while (match("PUNCT", ",")) iterExprs.push(parseExpr(depth + 1));
-      expect("KW", "do");
-      const body = parseBlock(depth + 1);
-      expect("KW", "end");
-      return { type: "ForIn", names, iterExprs, body, line: t.line };
-    }
-    if (t.type === "KW" && t.value === "return") {
-      consume();
-      const values = [];
-      if (!isBlockEnd(peek()) && !(peek().type === "PUNCT" && peek().value === ";")) {
-        do { values.push(parseExpr(depth + 1)); } while (match("PUNCT", ","));
-      }
-      return { type: "Return", values, line: t.line };
-    }
-    if (t.type === "KW" && t.value === "break") {
-      consume();
-      return { type: "Break", line: t.line };
-    }
-    if (t.type === "KW" && t.value === "do") {
-      consume();
-      const body = parseBlock(depth + 1);
-      expect("KW", "end");
-      return { type: "Do", body, line: t.line };
-    }
-
-    const first = parsePostfix(depth + 1);
-    if (peek().type === "OP" && peek().value === "=" || peek().type === "PUNCT" && peek().value === ",") {
-      const targets = [first];
-      while (match("PUNCT", ",")) targets.push(parsePostfix(depth + 1));
-      expect("OP", "=");
-      const values = [];
-      do { values.push(parseExpr(depth + 1)); } while (match("PUNCT", ","));
-      return { type: "Assign", targets, values, line: t.line };
-    }
-    return { type: "ExprStmt", expr: first, line: t.line };
-  }
-
-  function parseExpr(depth) {
-    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression nesting too deep");
-    return parseOr(depth);
-  }
-  function parseOr(depth) {
-    let l = parseAnd(depth);
-    let d = depth;
-    while (match("KW", "or")) {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      l = { type: "BinOp", op: "or", left: l, right: parseAnd(d), line: l.line };
-    }
-    return l;
-  }
-  function parseAnd(depth) {
-    let l = parseCompare(depth);
-    let d = depth;
-    while (match("KW", "and")) {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      l = { type: "BinOp", op: "and", left: l, right: parseCompare(d), line: l.line };
-    }
-    return l;
-  }
-  function parseCompare(depth) {
-    let l = parseBitOr(depth);
-    let d = depth;
-    while (peek().type === "OP" && ["==", "~=", "<", "<=", ">", ">="].includes(peek().value)) {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseBitOr(d), line: l.line };
-    }
-    return l;
-  }
-  function parseBitOr(depth) {
-    let l = parseBitXor(depth);
-    let d = depth;
-    while (peek().type === "OP" && peek().value === "|") {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      consume();
-      l = { type: "BinOp", op: "|", left: l, right: parseBitXor(d), line: l.line };
-    }
-    return l;
-  }
-  function parseBitXor(depth) {
-    let l = parseBitAnd(depth);
-    let d = depth;
-    while (peek().type === "OP" && peek().value === "~") {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      consume();
-      l = { type: "BinOp", op: "~", left: l, right: parseBitAnd(d), line: l.line };
-    }
-    return l;
-  }
-  function parseBitAnd(depth) {
-    let l = parseShift(depth);
-    let d = depth;
-    while (peek().type === "OP" && peek().value === "&") {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      consume();
-      l = { type: "BinOp", op: "&", left: l, right: parseShift(d), line: l.line };
-    }
-    return l;
-  }
-  function parseShift(depth) {
-    let l = parseConcat(depth);
-    let d = depth;
-    while (peek().type === "OP" && (peek().value === "<<" || peek().value === ">>")) {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseConcat(d), line: l.line };
-    }
-    return l;
-  }
-  function parseConcat(depth) {
-    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-    const l = parseAdd(depth);
-    if (peek().type === "OP" && peek().value === "..") {
-      consume();
-      return { type: "BinOp", op: "..", left: l, right: parseConcat(depth + 1), line: l.line };
-    }
-    return l;
-  }
-  function parseAdd(depth) {
-    let l = parseMul(depth);
-    let d = depth;
-    while (peek().type === "OP" && (peek().value === "+" || peek().value === "-")) {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseMul(d), line: l.line };
-    }
-    return l;
-  }
-  function parseMul(depth) {
-    let l = parseUnary(depth);
-    let d = depth;
-    while (peek().type === "OP" && ["*", "/", "//", "%"].includes(peek().value)) {
-      if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-      const op = consume().value;
-      l = { type: "BinOp", op, left: l, right: parseUnary(d), line: l.line };
-    }
-    return l;
-  }
-  function parseUnary(depth) {
-    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-    const t = peek();
-    if ((t.type === "KW" && t.value === "not") || (t.type === "OP" && ["-", "#", "~"].includes(t.value))) {
-      consume();
-      return { type: "Unary", op: t.value, arg: parseUnary(depth + 1), line: t.line };
-    }
-    return parsePow(depth);
-  }
-  function parsePow(depth) {
-    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-    const l = parsePostfix(depth);
-    if (peek().type === "OP" && peek().value === "^") {
-      consume();
-      return { type: "BinOp", op: "^", left: l, right: parseUnary(depth + 1), line: l.line };
-    }
-    return l;
-  }
-  function parsePostfix(depth) {
-    let expr = parsePrimary(depth);
-    let d = depth;
-    while (true) {
-      const t = peek();
-      if (t.type === "PUNCT" && t.value === "(") {
-        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-        consume();
-        const args = [];
-        while (!(peek().type === "PUNCT" && peek().value === ")")) {
-          args.push(parseExpr(d));
-          if (!match("PUNCT", ",")) break;
-        }
-        expect("PUNCT", ")");
-        expr = { type: "Call", callee: expr, args, line: t.line };
-      } else if (t.type === "PUNCT" && t.value === ".") {
-        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-        consume();
-        const prop = expect("ID").value;
-        expr = { type: "Member", object: expr, prop, line: t.line };
-      } else if (t.type === "PUNCT" && t.value === "[") {
-        if (++d > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-        consume();
-        const index = parseExpr(d);
-        expect("PUNCT", "]");
-        expr = { type: "Index", object: expr, index, line: t.line };
-      } else {
-        break;
-      }
-    }
-    return expr;
-  }
-  function parsePrimary(depth) {
-    if (depth > MAX_AST_DEPTH) throw makeError("ast_depth", "expression too deeply nested");
-    const t = peek();
-    if (t.type === "NUM") { consume(); return { type: "Literal", value: t.value, line: t.line }; }
-    if (t.type === "STR") { consume(); return { type: "Literal", value: t.value, line: t.line }; }
-    if (t.type === "KW" && t.value === "true") { consume(); return { type: "Literal", value: true, line: t.line }; }
-    if (t.type === "KW" && t.value === "false") { consume(); return { type: "Literal", value: false, line: t.line }; }
-    if (t.type === "KW" && t.value === "nil") { consume(); return { type: "Literal", value: null, line: t.line }; }
-    if (t.type === "ID") { consume(); return { type: "Ident", name: t.value, line: t.line }; }
-    if (t.type === "KW" && t.value === "function") {
-      consume();
-      const params = parseParams();
-      const body = parseBlock(depth + 1);
-      expect("KW", "end");
-      return { type: "FuncExpr", params, body, line: t.line };
-    }
-    if (t.type === "PUNCT" && t.value === "(") {
-      consume();
-      const e = parseExpr(depth + 1);
-      expect("PUNCT", ")");
-      return e;
-    }
-    if (t.type === "PUNCT" && t.value === "{") {
-      consume();
-      const fields = [];
-      while (!(peek().type === "PUNCT" && peek().value === "}")) {
-        if (peek().type === "PUNCT" && peek().value === "[") {
-          consume();
-          const key = parseExpr(depth + 1);
-          expect("PUNCT", "]");
-          expect("OP", "=");
-          const value = parseExpr(depth + 1);
-          fields.push({ key, value });
-        } else if (peek().type === "ID" && peek(1).type === "OP" && peek(1).value === "=") {
-          const k = consume().value;
-          consume();
-          const value = parseExpr(depth + 1);
-          fields.push({ key: { type: "Literal", value: k, line: t.line }, value });
-        } else {
-          fields.push({ key: null, value: parseExpr(depth + 1) });
-        }
-        if (!match("PUNCT", ",") && !match("PUNCT", ";")) break;
-      }
-      expect("PUNCT", "}");
-      return { type: "Table", fields, line: t.line };
-    }
-    throw makeError("syntax_error", `unexpected token '${t.value}' at line ${t.line}`);
-  }
-
-  const body = parseBlock(0);
-  expect("EOF");
-  return { type: "Chunk", body };
 }
 
-// ---------- Fail-Closed Static Security Validator ----------
-
-function validateLuaAstSecurity(node) {
-  if (!node || typeof node !== "object") return;
-  if (Array.isArray(node)) {
-    for (const item of node) validateLuaAstSecurity(item);
-    return;
+function compileCoreModule(rawCoreBytes) {
+  const valid = validateLiko12CoreWasm(rawCoreBytes);
+  if (!valid.ok) return valid;
+  const cached = _moduleCache.get(valid.digest);
+  if (cached) return { ok: true, mod: cached, digest: valid.digest };
+  const bytes = toBytes(rawCoreBytes);
+  let mod;
+  try {
+    mod = new WebAssembly.Module(bytes);
+  } catch (err) {
+    return { ok: false, code: "wasm_compile_error", reason: err && err.message ? err.message : "failed to compile WASM module" };
   }
-  if (node.type === "Ident" && FORBIDDEN_GLOBALS.has(node.name)) {
-    throw makeError("forbidden_api", `'${node.name}' is forbidden in LIKO-12 sandbox`);
+  if (WebAssembly.Module.imports(mod).length !== 0) {
+    return { ok: false, code: "imports_forbidden", reason: "LIKO-12 core WASM must have zero imports" };
   }
-  if (node.type === "Member" && (node.prop === "__proto__" || node.prop === "constructor" || node.prop === "prototype")) {
-    throw makeError("forbidden_api", `property '${node.prop}' is forbidden in LIKO-12 sandbox`);
-  }
-  for (const key of Object.keys(node)) {
-    if (key === "type" || key === "line") continue;
-    const val = node[key];
-    if (val && typeof val === "object") validateLuaAstSecurity(val);
-  }
+  _moduleCache.set(valid.digest, mod);
+  return { ok: true, mod, digest: valid.digest };
 }
 
-// ---------- VM Helpers ----------
+function instantiateCore(mod) {
+  let inst;
+  try {
+    inst = new WebAssembly.Instance(mod, {});
+  } catch (err) {
+    return { ok: false, code: "wasm_instantiate_error", reason: err && err.message ? err.message : "failed to instantiate WASM core" };
+  }
+  const ex = inst.exports;
+  if (!(ex.memory instanceof WebAssembly.Memory)) {
+    return { ok: false, code: "missing_memory", reason: "LIKO-12 core WASM does not export memory" };
+  }
+  for (const name of REQUIRED_CORE_EXPORTS) {
+    if (typeof ex[name] !== "function") {
+      return { ok: false, code: "missing_export", reason: `LIKO-12 core WASM missing required export '${name}'` };
+    }
+  }
+  const abi = ex.plaza_abi_version();
+  if (abi !== 1) {
+    return { ok: false, code: "unsupported_abi_version", reason: `LIKO-12 core ABI version ${abi} !== 1` };
+  }
+  return { ok: true, exports: ex, memory: ex.memory };
+}
+
+// ---------- Snapshot Base64 & LK12 Binary <-> JSON Codec ----------
 
 function base64FromBytes(bytes) {
   let bin = "";
@@ -907,1436 +514,403 @@ function bytesFromBase64(b64) {
   return out;
 }
 
-const BREAK_SIG = { sig: "break" };
-const luaTruthy = (v) => v !== null && v !== false;
+function decodeLk12StateToJson(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 16 + FB_PIXELS + STORAGE_BYTES + 64) throw new Error("truncated LK12 state");
+  if (bytes[0] !== 0x4c || bytes[1] !== 0x4b || bytes[2] !== 0x31 || bytes[3] !== 0x32) {
+    throw new Error("bad LK12 state magic");
+  }
+  const frameCount = dv.getUint32(4, true);
+  const rngState = dv.getUint32(8, true);
+  const drawColor = bytes[12];
+  const halted = bytes[13] !== 0;
+  const audioCount = dv.getUint16(14, true);
+  let pos = 16;
 
-function luaStr(v) {
-  if (v === null || v === undefined) return "nil";
-  if (v === true) return "true";
-  if (v === false) return "false";
-  if (typeof v === "number" || typeof v === "string") return String(v);
-  return `<${v.kind || "val"}>`;
-}
+  const fb = bytes.subarray(pos, pos + FB_PIXELS);
+  pos += FB_PIXELS;
+  const storage = bytes.subarray(pos, pos + STORAGE_BYTES);
+  pos += STORAGE_BYTES;
+  const palMap = Array.from(bytes.subarray(pos, pos + 16));
+  pos += 16;
+  const paltMap = Array.from(bytes.subarray(pos, pos + 16));
+  pos += 16;
+  const buttons = Array.from(bytes.subarray(pos, pos + 16));
+  pos += 16;
+  const prevButtons = Array.from(bytes.subarray(pos, pos + 16));
+  pos += 16;
 
-function createLiko12Vm(disk, maxFuel) {
-  const fb = new Uint8Array(FB_PIXELS);
-  const storage = new Uint8Array(STORAGE_BYTES);
-  const palMap = new Uint8Array(16);
-  const paltMap = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) palMap[i] = i;
-  paltMap[0] = 1;
-
-  let drawColor = 15;
-  const buttons = new Uint8Array(16);
-  const prevButtons = new Uint8Array(16);
   const audioEvents = [];
-  let frameCount = 0;
-  let fuelUsed = 0;
-  let callDepth = 0;
-  let totalAlloc = 0;
-  let halted = false;
-  let dirty = true;
-  let lastError = null;
-  let rngState = 0x85ebca6b;
-
-  const globals = new Map();
-  const funcsById = new Map();
-  const astFuncMap = new Map();
-
-  function spendFuel(n = 1) {
-    if (!Number.isFinite(n) || n < 0 || fuelUsed + n > maxFuel) {
-      throw makeError("fuel_exhausted", `exceeded fuel budget (${maxFuel})`);
-    }
-    fuelUsed += n;
-  }
-  function chargeAlloc(n = 1) {
-    totalAlloc += n;
-    if (totalAlloc > MAX_TOTAL_ALLOC) throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
+  for (let i = 0; i < audioCount; i++) {
+    const id = dv.getInt32(pos, true);
+    const frame = dv.getUint32(pos + 4, true);
+    pos += 8;
+    audioEvents.push({ kind: "sfx", id, frame, muted: true });
   }
 
-  function requireFinite(v, code = "numeric_overflow", msg = "non-finite numeric result") {
-    if (!Number.isFinite(v)) throw makeError(code, msg);
-    return v;
+  // Decode VMST binary section
+  const readU32 = () => { const v = dv.getUint32(pos, true); pos += 4; return v; };
+  const readStr = () => {
+    const len = readU32();
+    const s = _utf8Dec.decode(bytes.subarray(pos, pos + len));
+    pos += len;
+    return s;
+  };
+  const readVal = () => {
+    const tag = bytes[pos++];
+    switch (tag) {
+      case 0: return { t: "nil" };
+      case 1: return { t: "bool", v: bytes[pos++] !== 0 };
+      case 2: { const v = dv.getFloat64(pos, true); pos += 8; return { t: "num", v }; }
+      case 3: return { t: "str", v: readStr() };
+      case 4: return { t: "ref", id: readU32() };
+      case 5: {
+        const sid = bytes[pos++];
+        return { t: "stdlib", name: STDLIB_ID_TO_NAME[sid] || "math" };
+      }
+      case 6: return { t: "fn", id: readU32() };
+      default: return { t: "nil" };
+    }
+  };
+
+  /* funcCount */ readU32();
+  const tblN = readU32();
+  /* envN */ readU32();
+  /* clsN */ readU32();
+  const userGN = readU32();
+  const delGN = readU32();
+
+  const userGlobals = [];
+  for (let i = 0; i < userGN; i++) {
+    const name = readStr();
+    const val = readVal();
+    userGlobals.push([name, val]);
   }
+  for (let i = 0; i < delGN; i++) readStr();
 
-  function toNum(v) {
-    if (typeof v === "number") return v;
-    if (typeof v === "string") {
-      spendFuel(Math.max(1, Math.ceil(v.length / 4)));
-      return Number(v);
+  const heap = [];
+  for (let i = 0; i < tblN; i++) {
+    const ec = readU32();
+    const entries = [];
+    for (let j = 0; j < ec; j++) {
+      const k = readVal();
+      const v = readVal();
+      entries.push([k, v]);
     }
-    if (typeof v === "boolean") return v ? 1 : 0;
-    if (v === null || v === undefined) return Number(v);
-    return Number.NaN;
-  }
-
-  function toCoord(v) {
-    if (v === null || v === undefined) return Number.NaN;
-    return toNum(v);
-  }
-
-  function meterStrCmp(l, r) {
-    const minLen = Math.min(l.length, r.length);
-    if (minLen > 32) spendFuel(Math.ceil(minLen / 64));
-  }
-
-  function meterKey(k) {
-    if (typeof k === "string" && k.length > 32) {
-      spendFuel(Math.ceil(k.length / 64));
-    }
-  }
-
-  function mapColor(c) {
-    const raw = toNum(c ?? drawColor);
-    if (!Number.isFinite(raw)) return palMap[drawColor & 0x0f] & 0x0f;
-    const idx = ((Math.trunc(raw) % 16) + 16) % 16;
-    return palMap[idx] & 0x0f;
-  }
-  function setPixelIndex(x, y, c) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const ix = Math.trunc(x);
-    const iy = Math.trunc(y);
-    if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return;
-    fb[iy * WIDTH + ix] = c;
-    dirty = true;
-  }
-  function setPixel(x, y, col) {
-    const nx = toNum(x);
-    const ny = toNum(y);
-    const c = mapColor(col);
-    setPixelIndex(nx, ny, c);
-  }
-  function getPixel(x, y) {
-    const nx = toNum(x);
-    const ny = toNum(y);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return 0;
-    const ix = Math.trunc(nx);
-    const iy = Math.trunc(ny);
-    if (ix < 0 || ix >= WIDTH || iy < 0 || iy >= HEIGHT) return 0;
-    return fb[iy * WIDTH + ix];
-  }
-  function drawLineColor(x1, y1, x2, y2, c) {
-    if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) return;
-    let ax = Math.trunc(x1);
-    let ay = Math.trunc(y1);
-    const bx = Math.trunc(x2);
-    const by = Math.trunc(y2);
-    spendFuel(Math.max(1, Math.ceil(Math.min(4096, Math.max(Math.abs(bx - ax), Math.abs(by - ay)) + 1) / 4)));
-    const dx = Math.abs(bx - ax);
-    const dy = -Math.abs(by - ay);
-    if (!Number.isFinite(dx + dy)) return;
-    const sx = ax < bx ? 1 : -1;
-    const sy = ay < by ? 1 : -1;
-    let err = dx + dy;
-    let guard = 0;
-    while (guard++ < 4096) {
-      setPixelIndex(ax, ay, c);
-      if (ax === bx && ay === by) break;
-      const e2 = 2 * err;
-      if (e2 >= dy) { err += dy; ax += sx; }
-      if (e2 <= dx) { err += dx; ay += sy; }
-    }
-  }
-  function drawLine(x1, y1, x2, y2, col) {
-    const nx1 = toCoord(x1);
-    const ny1 = toCoord(y1);
-    const nx2 = toCoord(x2);
-    const ny2 = toCoord(y2);
-    const c = mapColor(col);
-    if (!Number.isFinite(nx1) || !Number.isFinite(ny1) || !Number.isFinite(nx2) || !Number.isFinite(ny2)) return;
-    drawLineColor(nx1, ny1, nx2, ny2, c);
-  }
-  function drawRectFill(x, y, w, h, col) {
-    const nx = toCoord(x);
-    const ny = toCoord(y);
-    const nw = toCoord(w);
-    const nh = toCoord(h);
-    const c = mapColor(col);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
-    const ix = Math.trunc(nx);
-    const iy = Math.trunc(ny);
-    const iw = Math.trunc(nw);
-    const ih = Math.trunc(nh);
-    if (iw <= 0 || ih <= 0) return;
-    const x0 = Math.max(0, ix);
-    const y0 = Math.max(0, iy);
-    const x1 = Math.min(WIDTH, ix + iw);
-    const y1 = Math.min(HEIGHT, iy + ih);
-    const cw = x1 - x0;
-    const ch = y1 - y0;
-    if (!(cw > 0 && ch > 0)) return;
-    spendFuel(Math.max(1, Math.ceil((cw * ch) / 8)));
-    for (let py = y0; py < y1; py++) {
-      const row = py * WIDTH;
-      for (let px = x0; px < x1; px++) fb[row + px] = c;
-    }
-    dirty = true;
-  }
-  function drawRect(x, y, w, h, col) {
-    const nx = toCoord(x);
-    const ny = toCoord(y);
-    const nw = toCoord(w);
-    const nh = toCoord(h);
-    const c = mapColor(col);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || !Number.isFinite(nh)) return;
-    const ix = Math.trunc(nx);
-    const iy = Math.trunc(ny);
-    const iw = Math.trunc(nw);
-    const ih = Math.trunc(nh);
-    if (iw <= 0 || ih <= 0) return;
-    drawLineColor(ix, iy, ix + iw - 1, iy, c);
-    drawLineColor(ix, iy + ih - 1, ix + iw - 1, iy + ih - 1, c);
-    drawLineColor(ix, iy, ix, iy + ih - 1, c);
-    drawLineColor(ix + iw - 1, iy, ix + iw - 1, iy + ih - 1, c);
-  }
-  function drawCircleFill(cx, cy, r, col) {
-    const ncx = toCoord(cx);
-    const ncy = toCoord(cy);
-    const nr = toCoord(r);
-    const c = mapColor(col);
-    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
-    const ix = Math.trunc(ncx);
-    const iy = Math.trunc(ncy);
-    const ir = Math.trunc(nr);
-    if (ir < 0) return;
-    if (ix + ir < 0 || ix - ir >= WIDTH || iy + ir < 0 || iy - ir >= HEIGHT) return;
-    const rr = Math.min(ir, Math.max(WIDTH, HEIGHT) * 2);
-    const r2 = rr * rr;
-    const y0 = Math.max(0, iy - rr);
-    const y1 = Math.min(HEIGHT - 1, iy + rr);
-    const x0 = Math.max(0, ix - rr);
-    const x1 = Math.min(WIDTH - 1, ix + rr);
-    if (x0 > x1 || y0 > y1) return;
-    const rowFuel = Math.max(1, Math.ceil((x1 - x0 + 1) / 8));
-    let wrote = false;
-    for (let py = y0; py <= y1; py++) {
-      spendFuel(rowFuel);
-      const dy = py - iy;
-      const dy2 = dy * dy;
-      const row = py * WIDTH;
-      for (let px = x0; px <= x1; px++) {
-        const dx = px - ix;
-        if (dx * dx + dy2 <= r2) {
-          fb[row + px] = c;
-          wrote = true;
-        }
-      }
-    }
-    if (wrote) dirty = true;
-  }
-  function drawCircle(cx, cy, r, col) {
-    const ncx = toCoord(cx);
-    const ncy = toCoord(cy);
-    const nr = toCoord(r);
-    const c = mapColor(col);
-    if (!Number.isFinite(ncx) || !Number.isFinite(ncy) || !Number.isFinite(nr)) return;
-    const ix = Math.trunc(ncx);
-    const iy = Math.trunc(ncy);
-    const ir = Math.trunc(nr);
-    if (ir < 0) return;
-    if (ix + ir < 0 || ix - ir >= WIDTH || iy + ir < 0 || iy - ir >= HEIGHT) return;
-    if (ir > Math.max(WIDTH, HEIGHT) * 2) {
-      spendFuel(1);
-      return;
-    }
-    let x = ir;
-    let y = 0;
-    let err = 1 - x;
-    let iter = 0;
-    const maxIter = ir + 2;
-    while (x >= y && iter++ < maxIter) {
-      spendFuel(1);
-      setPixelIndex(ix + x, iy + y, c);
-      setPixelIndex(ix + y, iy + x, c);
-      setPixelIndex(ix - y, iy + x, c);
-      setPixelIndex(ix - x, iy + y, c);
-      setPixelIndex(ix - x, iy - y, c);
-      setPixelIndex(ix - y, iy - x, c);
-      setPixelIndex(ix + y, iy - x, c);
-      setPixelIndex(ix + x, iy - y, c);
-      y++;
-      if (err < 0) err += 2 * y + 1;
-      else { x--; err += 2 * (y - x + 1); }
-    }
-  }
-  function drawPrint(text, x, y, col) {
-    const nx = toNum(x ?? 0);
-    const ny = toNum(y ?? 0);
-    const c = mapColor(col);
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
-    const str = luaStr(text);
-    spendFuel(Math.max(1, Math.ceil(str.length * 2)));
-    let cx = Math.trunc(nx);
-    let cy = Math.trunc(ny);
-    const startX = cx;
-    for (let k = 0; k < str.length; k++) {
-      const ch = str[k];
-      if (ch === "\n") { cx = startX; cy += 6; continue; }
-      let code = ch.charCodeAt(0);
-      if (code >= 0x61 && code <= 0x7a) code -= 0x20;
-      const glyph = FONT_4X6[code] || FONT_4X6[0x20];
-      for (let ry = 0; ry < 6; ry++) {
-        const row = glyph[ry];
-        for (let rx = 0; rx < 3; rx++) {
-          if (row & (4 >> rx)) setPixelIndex(cx + rx, cy + ry, c);
-        }
-      }
-      cx += 4;
-    }
-  }
-  function drawSprite(id, x, y, scale = 1, flipX = false, flipY = false) {
-    if (!disk.sprites.length || disk.spriteW < 8 || disk.spriteH < 8) return;
-    const numId = toNum(id);
-    const nx = toNum(x);
-    const ny = toNum(y);
-    const rawScale = toNum(scale || 1);
-    if (!Number.isFinite(numId) || !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(rawScale)) return;
-    const idx = Math.trunc(numId);
-    if (idx < 0) return;
-    const cols = Math.floor(disk.spriteW / 8);
-    const sx0 = (idx % cols) * 8;
-    const sy0 = Math.floor(idx / cols) * 8;
-    if (sy0 + 8 > disk.spriteH) return;
-    const ix = Math.trunc(nx);
-    const iy = Math.trunc(ny);
-    const sc = Math.max(1, Math.min(4, Math.trunc(rawScale)));
-    if (ix + 8 * sc <= 0 || ix >= WIDTH || iy + 8 * sc <= 0 || iy >= HEIGHT) {
-      spendFuel(1);
-      return;
-    }
-    spendFuel(16);
-    for (let py = 0; py < 8; py++) {
-      const sy = sy0 + (flipY ? 7 - py : py);
-      for (let px = 0; px < 8; px++) {
-        const sx = sx0 + (flipX ? 7 - px : px);
-        const col = disk.sprites[sy * disk.spriteW + sx];
-        if (paltMap[col]) continue;
-        drawRectFill(ix + px * sc, iy + py * sc, sc, sc, col);
-      }
-    }
-  }
-  function nextRng() {
-    let x = rngState | 0;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    rngState = x >>> 0;
-    return rngState;
-  }
-
-  function makeTable(entries = [], readonly = false, stdlibName = null) {
-    const map = new Map(entries);
-    return readonly ? { kind: "table", map, readonly: true, stdlibName } : { kind: "table", map };
-  }
-  function makeNative(fn) {
-    return { kind: "native", fn };
-  }
-
-  // DiskOS safe API table.
-  const clearFn = makeNative((a) => {
-    spendFuel(Math.max(1, Math.ceil(FB_PIXELS / 128)));
-    const c = a.length > 0 ? mapColor(a[0]) : 0;
-    fb.fill(c);
-    dirty = true;
-    return null;
-  });
-  const pointFn = makeNative((a) => { setPixel(a[0], a[1], a[2]); return null; });
-  const rectFn = makeNative((a) => { drawRect(a[0], a[1], a[2], a[3], a[4]); return null; });
-  const rectFillFn = makeNative((a) => { drawRectFill(a[0], a[1], a[2], a[3], a[4]); return null; });
-  const circFn = makeNative((a) => { drawCircle(a[0], a[1], a[2], a[3]); return null; });
-  const circFillFn = makeNative((a) => { drawCircleFill(a[0], a[1], a[2], a[3]); return null; });
-
-  function minArgs(a) {
-    if (a.length === 0) throw makeError("value_error", "min expects at least one argument");
-    spendFuel(Math.max(1, Math.ceil(a.length / 8)));
-    let best = requireFinite(toNum(a[0]), "value_error");
-    for (let i = 1; i < a.length; i++) {
-      const v = requireFinite(toNum(a[i]), "value_error");
-      if (v < best) best = v;
-    }
-    return best;
-  }
-  function maxArgs(a) {
-    if (a.length === 0) throw makeError("value_error", "max expects at least one argument");
-    spendFuel(Math.max(1, Math.ceil(a.length / 8)));
-    let best = requireFinite(toNum(a[0]), "value_error");
-    for (let i = 1; i < a.length; i++) {
-      const v = requireFinite(toNum(a[i]), "value_error");
-      if (v > best) best = v;
-    }
-    return best;
-  }
-
-  const mathTbl = makeTable([
-    ["pi", Math.PI],
-    ["abs", makeNative((a) => requireFinite(Math.abs(toNum(a[0])), "value_error"))],
-    ["floor", makeNative((a) => requireFinite(Math.floor(toNum(a[0])), "value_error"))],
-    ["ceil", makeNative((a) => requireFinite(Math.ceil(toNum(a[0])), "value_error"))],
-    ["sin", makeNative((a) => requireFinite(Math.sin(toNum(a[0])), "value_error"))],
-    ["cos", makeNative((a) => requireFinite(Math.cos(toNum(a[0])), "value_error"))],
-    ["sqrt", makeNative((a) => {
-      const v = toNum(a[0]);
-      if (!Number.isFinite(v) || v < 0) throw makeError("value_error", "math.sqrt domain error");
-      return Math.sqrt(v);
-    })],
-    ["min", makeNative(minArgs)],
-    ["max", makeNative(maxArgs)],
-    ["random", makeNative((a) => {
-      const r = nextRng() / 0x100000000;
-      if (a.length === 0) return r;
-      if (a.length === 1) {
-        const hi = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
-        if (hi < 1) throw makeError("value_error", "math.random interval is empty");
-        return requireFinite(1 + Math.floor(r * hi), "value_error");
-      }
-      const lo = Math.trunc(requireFinite(toNum(a[0]), "value_error"));
-      const hi = Math.trunc(requireFinite(toNum(a[1]), "value_error"));
-      if (lo > hi) throw makeError("value_error", "math.random interval is empty");
-      const span = requireFinite(hi - lo + 1, "value_error");
-      return requireFinite(lo + Math.floor(r * span), "value_error");
-    })],
-  ], true, "math");
-
-  const stringTbl = makeTable([
-    ["len", makeNative((a) => luaStr(a[0]).length)],
-    ["upper", makeNative((a) => {
-      const s = luaStr(a[0]);
-      spendFuel(Math.max(1, Math.ceil(s.length / 4)));
-      const out = s.toUpperCase();
-      if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-      return out;
-    })],
-    ["lower", makeNative((a) => {
-      const s = luaStr(a[0]);
-      spendFuel(Math.max(1, Math.ceil(s.length / 4)));
-      const out = s.toLowerCase();
-      if (out.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-      return out;
-    })],
-    ["sub", makeNative((a) => {
-      const s = luaStr(a[0]);
-      let start = Math.trunc(toNum(a[1] ?? 1));
-      let end = a[2] !== undefined ? Math.trunc(toNum(a[2])) : s.length;
-      if (!Number.isFinite(start) || !Number.isFinite(end)) return "";
-      if (start < 0) start = s.length + start + 1;
-      if (end < 0) end = s.length + end + 1;
-      start = Math.max(1, start);
-      end = Math.min(s.length, end);
-      if (end < start) return "";
-      spendFuel(Math.max(1, Math.ceil((end - start + 1) / 32)));
-      return s.slice(start - 1, end);
-    })],
-    ["format", makeNative((a) => {
-      if (a.length < 1 || a[0] === undefined || a[0] === null) {
-        throw makeError("missing_format_arg", "string.format expects format string");
-      }
-      const fmt = luaStr(a[0]);
-      spendFuel(Math.max(1, Math.ceil(fmt.length / 8)));
-      let idx = 1;
-      let out = "";
-      for (let i = 0; i < fmt.length; i++) {
-        let piece;
-        if (fmt[i] === "%" && i + 1 < fmt.length && (fmt[i + 1] === "s" || fmt[i + 1] === "d")) {
-          const spec = fmt[i + 1];
-          i++;
-          if (idx >= a.length) {
-            throw makeError("missing_format_arg", `string.format missing argument #${idx}`);
-          }
-          const val = a[idx++];
-          piece = spec === "d" ? String(Math.trunc(toNum(val ?? 0))) : luaStr(val);
-          if (piece.length > 8) spendFuel(Math.ceil(piece.length / 8));
-        } else {
-          piece = fmt[i];
-        }
-        if (out.length + piece.length > MAX_STRING_LEN) {
-          throw makeError("string_limit", `string.format output exceeds ${MAX_STRING_LEN} chars`);
-        }
-        out += piece;
-      }
-      return out;
-    })],
-  ], true, "string");
-
-  const tableTbl = makeTable([
-    ["insert", makeNative((a) => {
-      const tbl = a[0];
-      if (!tbl || tbl.kind !== "table") throw makeError("type_error", "table.insert expects table");
-      if (tbl.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
-      if (tbl.map.size >= MAX_TABLE_ENTRIES) throw makeError("memory_limit", "table exceeds cap");
-      let idx = 1;
-      while (tbl.map.has(idx)) {
-        if ((idx & 7) === 0) spendFuel(1);
-        idx++;
-      }
-      tbl.map.set(idx, a[1] ?? null);
-      chargeAlloc(1);
-      return null;
-    })],
-    ["remove", makeNative((a) => {
-      const tbl = a[0];
-      if (!tbl || tbl.kind !== "table") throw makeError("type_error", "table.remove expects table");
-      if (tbl.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
-      let idx = a.length > 1 ? Math.trunc(toNum(a[1])) : 0;
-      if (idx === 0) {
-        while (tbl.map.has(idx + 1)) {
-          idx++;
-          if ((idx & 7) === 0) spendFuel(1);
-        }
-      }
-      const val = tbl.map.get(idx) ?? null;
-      tbl.map.delete(idx);
-      return val;
-    })],
-  ], true, "table");
-
-  const stdlibByName = new Map([
-    ["math", mathTbl],
-    ["string", stringTbl],
-    ["table", tableTbl],
-  ]);
-
-  const initialGlobals = [
-    ["clear", clearFn], ["cls", clearFn],
-    ["point", pointFn], ["pset", pointFn],
-    ["pget", makeNative((a) => getPixel(a[0], a[1]))],
-    ["color", makeNative((a) => {
-      if (a.length > 0 && a[0] !== null) {
-        const raw = toNum(a[0]);
-        if (Number.isFinite(raw)) {
-          drawColor = ((Math.trunc(raw) % 16) + 16) % 16;
-        }
-      }
-      return drawColor;
-    })],
-    ["rect", rectFn],
-    ["rectFill", rectFillFn], ["rectfill", rectFillFn],
-    ["circle", circFn], ["circ", circFn],
-    ["circleFill", circFillFn], ["circfill", circFillFn],
-    ["line", makeNative((a) => { drawLine(a[0], a[1], a[2], a[3], a[4]); return null; })],
-    ["print", makeNative((a) => { drawPrint(a[0], a[1], a[2], a[3]); return null; })],
-    ["spr", makeNative((a) => { drawSprite(a[0], a[1], a[2], a[3], a[4], a[5]); return null; })],
-    ["pal", makeNative((a) => {
-      if (a.length === 0) {
-        for (let i = 0; i < 16; i++) palMap[i] = i;
-      } else if (a.length >= 2) {
-        const r0 = toNum(a[0]);
-        const r1 = toNum(a[1]);
-        if (Number.isFinite(r0) && Number.isFinite(r1)) {
-          const c0 = ((Math.trunc(r0) % 16) + 16) % 16;
-          const c1 = ((Math.trunc(r1) % 16) + 16) % 16;
-          palMap[c0] = c1;
-        }
-      }
-      return null;
-    })],
-    ["palt", makeNative((a) => {
-      if (a.length === 0) {
-        paltMap.fill(0);
-        paltMap[0] = 1;
-      } else {
-        const r = toNum(a[0]);
-        if (Number.isFinite(r)) {
-          const c = ((Math.trunc(r) % 16) + 16) % 16;
-          paltMap[c] = a[1] === false ? 0 : 1;
-        }
-      }
-      return null;
-    })],
-    ["btn", makeNative((a) => {
-      const b = Math.trunc(toNum(a[0] ?? 0));
-      return b >= 0 && b < 16 && buttons[b] === 1;
-    })],
-    ["btnp", makeNative((a) => {
-      const b = Math.trunc(toNum(a[0] ?? 0));
-      return b >= 0 && b < 16 && buttons[b] === 1 && prevButtons[b] === 0;
-    })],
-    ["SFX", makeNative((a) => {
-      if (audioEvents.length < MAX_AUDIO_EVENTS) {
-        const raw = toNum(a[0] ?? 0);
-        audioEvents.push({
-          kind: "sfx",
-          id: Number.isFinite(raw) ? Math.trunc(raw) : 0,
-          frame: frameCount,
-          muted: true,
-        });
-      }
-      return null;
-    })],
-    ["sfx", makeNative((a) => {
-      if (audioEvents.length < MAX_AUDIO_EVENTS) {
-        const raw = toNum(a[0] ?? 0);
-        audioEvents.push({
-          kind: "sfx",
-          id: Number.isFinite(raw) ? Math.trunc(raw) : 0,
-          frame: frameCount,
-          muted: true,
-        });
-      }
-      return null;
-    })],
-    ["save_data", makeNative((a) => {
-      const idx = Math.trunc(toNum(a[0]));
-      if (idx >= 0 && idx < STORAGE_BYTES) storage[idx] = Math.trunc(toNum(a[1])) & 0xff;
-      return null;
-    })],
-    ["load_data", makeNative((a) => {
-      const idx = Math.trunc(toNum(a[0]));
-      return idx >= 0 && idx < STORAGE_BYTES ? storage[idx] : 0;
-    })],
-    ["flr", makeNative((a) => requireFinite(Math.floor(toNum(a[0])), "value_error"))],
-    ["abs", makeNative((a) => requireFinite(Math.abs(toNum(a[0])), "value_error"))],
-    ["min", makeNative(minArgs)],
-    ["max", makeNative(maxArgs)],
-    ["sin", makeNative((a) => requireFinite(Math.sin(toNum(a[0])), "value_error"))],
-    ["cos", makeNative((a) => requireFinite(Math.cos(toNum(a[0])), "value_error"))],
-    ["sqrt", makeNative((a) => requireFinite(Math.sqrt(Math.max(0, toNum(a[0]))), "value_error"))],
-    ["tostr", makeNative((a) => luaStr(a[0]))],
-    ["tonum", makeNative((a) => {
-      const v = toNum(a[0]);
-      return Number.isFinite(v) ? v : null;
-    })],
-    ["type", makeNative((a) => {
-      const v = a[0];
-      if (v === null || v === undefined) return "nil";
-      if (typeof v === "boolean") return "boolean";
-      if (typeof v === "number") return "number";
-      if (typeof v === "string") return "string";
-      if (v.kind === "table") return "table";
-      return "function";
-    })],
-    ["pairs", makeNative((a) => ({ kind: "iter", mode: "pairs", tbl: a[0] }))],
-    ["ipairs", makeNative((a) => ({ kind: "iter", mode: "ipairs", tbl: a[0] }))],
-    ["math", mathTbl],
-    ["string", stringTbl],
-    ["table", tableTbl],
-  ];
-  for (const [k, v] of initialGlobals) globals.set(k, v);
-
-  function makeEnv(parent) { return { vars: new Map(), parent }; }
-  function envGet(env, name) {
-    meterKey(name);
-    let cur = env;
-    while (cur) {
-      const lv = cur.vars.get(name);
-      if (lv !== undefined) return lv;
-      cur = cur.parent;
-    }
-    const gv = globals.get(name);
-    return gv !== undefined ? gv : null;
-  }
-  function envSet(env, name, val) {
-    meterKey(name);
-    let cur = env;
-    while (cur) {
-      if (cur.vars.has(name)) { cur.vars.set(name, val); return; }
-      cur = cur.parent;
-    }
-    globals.set(name, val);
-  }
-
-  function evalTableLen(v) {
-    if (typeof v === "string") return v.length;
-    if (v && v.kind === "table") {
-      let i = 0;
-      while (v.map.has(i + 1)) {
-        i++;
-        if ((i & 7) === 0) spendFuel(1);
-      }
-      return i;
-    }
-    throw makeError("type_error", "attempt to get length of invalid value");
-  }
-
-  function applyBinOp(op, l, r) {
-    if (op === "+") return requireFinite(toNum(l) + toNum(r));
-    if (op === "-") return requireFinite(toNum(l) - toNum(r));
-    if (op === "*") return requireFinite(toNum(l) * toNum(r));
-    if (op === "/") {
-      const d = toNum(r);
-      if (d === 0) throw makeError("division_by_zero", "division by zero");
-      return requireFinite(toNum(l) / d);
-    }
-    if (op === "//") {
-      const d = toNum(r);
-      if (d === 0) throw makeError("division_by_zero", "integer division by zero");
-      return requireFinite(Math.floor(toNum(l) / d));
-    }
-    if (op === "%") {
-      const d = toNum(r);
-      if (d === 0) throw makeError("division_by_zero", "modulo by zero");
-      return requireFinite(((toNum(l) % d) + d) % d);
-    }
-    if (op === "^") {
-      const res = Math.pow(toNum(l), toNum(r));
-      if (!Number.isFinite(res)) throw makeError("numeric_overflow", "exponentiation overflow");
-      return res;
-    }
-    if (op === "..") {
-      const ls = luaStr(l);
-      const rs = luaStr(r);
-      if (ls.length + rs.length > MAX_STRING_LEN) throw makeError("memory_limit", "string too long");
-      spendFuel(Math.max(1, Math.ceil((ls.length + rs.length) / 32)));
-      return ls + rs;
-    }
-    if (op === "==") {
-      if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
-      return l === r;
-    }
-    if (op === "~=") {
-      if (typeof l === "string" && typeof r === "string") meterStrCmp(l, r);
-      return l !== r;
-    }
-    if (op === "<" || op === "<=" || op === ">" || op === ">=") {
-      if (typeof l === "number" && typeof r === "number") {
-        if (op === "<") return l < r;
-        if (op === "<=") return l <= r;
-        if (op === ">") return l > r;
-        return l >= r;
-      }
-      if (typeof l === "string" && typeof r === "string") {
-        meterStrCmp(l, r);
-        if (op === "<") return l < r;
-        if (op === "<=") return l <= r;
-        if (op === ">") return l > r;
-        return l >= r;
-      }
-      throw makeError("type_error", `attempt to compare ${typeof l} with ${typeof r}`);
-    }
-    if (op === "&") return (Math.trunc(requireFinite(toNum(l))) & Math.trunc(requireFinite(toNum(r)))) | 0;
-    if (op === "|") return (Math.trunc(requireFinite(toNum(l))) | Math.trunc(requireFinite(toNum(r)))) | 0;
-    if (op === "~") return (Math.trunc(requireFinite(toNum(l))) ^ Math.trunc(requireFinite(toNum(r)))) | 0;
-    if (op === "<<") return (Math.trunc(requireFinite(toNum(l))) << (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
-    if (op === ">>") return (Math.trunc(requireFinite(toNum(l))) >> (Math.trunc(requireFinite(toNum(r))) & 31)) | 0;
-    throw makeError("runtime_error", `unknown op '${op}'`);
-  }
-
-  function invoke(callee, args) {
-    if (!callee || typeof callee !== "object") throw makeError("type_error", "attempt to call non-function");
-    if (callee.kind === "native") return callee.fn(args);
-    if (callee.kind === "func") {
-      if (++callDepth > MAX_CALL_DEPTH) throw makeError("stack_overflow", `call depth exceeded (${MAX_CALL_DEPTH})`);
-      try {
-        if (callee.params.length > 0) spendFuel(callee.params.length * 2);
-        const fnEnv = makeEnv(null);
-        for (let i = 0; i < callee.params.length; i++) {
-          meterKey(callee.params[i]);
-          fnEnv.vars.set(callee.params[i], args[i] !== undefined ? args[i] : null);
-        }
-        const res = execBlock(fnEnv, callee.body);
-        if (res && res.sig === "return") return res.values[0] !== undefined ? res.values[0] : null;
-        return null;
-      } finally {
-        callDepth--;
-      }
-    }
-    throw makeError("type_error", "attempt to call non-function");
-  }
-
-  function evalExpr(env, node) {
-    spendFuel(1);
-    switch (node.type) {
-      case "Literal": return node.value;
-      case "Ident": return envGet(env, node.name);
-      case "FuncExpr":
-        return astFuncMap.get(node);
-      case "Table": {
-        if (node.fields.length > MAX_TABLE_ENTRIES) throw makeError("memory_limit", "table literal too large");
-        chargeAlloc(node.fields.length + 1);
-        const tbl = makeTable();
-        let seq = 1;
-        for (const f of node.fields) {
-          const val = evalExpr(env, f.value);
-          if (f.key === null) tbl.map.set(seq++, val);
-          else {
-            const k = evalExpr(env, f.key);
-            meterKey(k);
-            tbl.map.set(k, val);
-          }
-        }
-        return tbl;
-      }
-      case "Unary": {
-        const v = evalExpr(env, node.arg);
-        if (node.op === "not") return !luaTruthy(v);
-        if (node.op === "-") return requireFinite(-toNum(v), "type_error");
-        if (node.op === "~") return ~Math.trunc(requireFinite(toNum(v), "type_error"));
-        if (node.op === "#") return evalTableLen(v);
-        throw makeError("runtime_error", `unknown unary '${node.op}'`);
-      }
-      case "BinOp": {
-        if (node.op === "and") {
-          const l = evalExpr(env, node.left);
-          return luaTruthy(l) ? evalExpr(env, node.right) : l;
-        }
-        if (node.op === "or") {
-          const l = evalExpr(env, node.left);
-          return luaTruthy(l) ? l : evalExpr(env, node.right);
-        }
-        return applyBinOp(node.op, evalExpr(env, node.left), evalExpr(env, node.right));
-      }
-      case "Member": {
-        const obj = evalExpr(env, node.object);
-        if (!obj || obj.kind !== "table") throw makeError("type_error", `attempt to index non-table with '${node.prop}'`);
-        meterKey(node.prop);
-        const v = obj.map.get(node.prop);
-        return v !== undefined ? v : null;
-      }
-      case "Index": {
-        const obj = evalExpr(env, node.object);
-        if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
-        const k = evalExpr(env, node.index);
-        meterKey(k);
-        const v = obj.map.get(k);
-        return v !== undefined ? v : null;
-      }
-      case "Call": {
-        const callee = evalExpr(env, node.callee);
-        const args = node.args.map((a) => evalExpr(env, a));
-        return invoke(callee, args);
-      }
-      default:
-        throw makeError("runtime_error", `unsupported expr '${node.type}'`);
-    }
-  }
-
-  function assignTarget(env, target, val) {
-    if (target.type === "Ident") envSet(env, target.name, val);
-    else if (target.type === "Member") {
-      const obj = evalExpr(env, target.object);
-      if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
-      if (obj.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
-      meterKey(target.prop);
-      const existed = obj.map.has(target.prop);
-      if (!existed && obj.map.size >= MAX_TABLE_ENTRIES) {
-        throw makeError("memory_limit", "table exceeds cap");
-      }
-      if (val === null) {
-        if (existed) obj.map.delete(target.prop);
-      } else {
-        if (!existed) chargeAlloc(1);
-        obj.map.set(target.prop, val);
-      }
-    } else if (target.type === "Index") {
-      const obj = evalExpr(env, target.object);
-      if (!obj || obj.kind !== "table") throw makeError("type_error", "attempt to index non-table");
-      if (obj.readonly) throw makeError("readonly_stdlib", "cannot modify read-only stdlib table");
-      const k = evalExpr(env, target.index);
-      meterKey(k);
-      const existed = obj.map.has(k);
-      if (!existed && obj.map.size >= MAX_TABLE_ENTRIES) {
-        throw makeError("memory_limit", "table exceeds cap");
-      }
-      if (val === null) {
-        if (existed) obj.map.delete(k);
-      } else {
-        if (!existed) chargeAlloc(1);
-        obj.map.set(k, val);
-      }
-    } else {
-      throw makeError("syntax_error", "invalid assignment target");
-    }
-  }
-
-  function execBlock(env, stmts) {
-    for (const stmt of stmts) {
-      spendFuel(1);
-      switch (stmt.type) {
-        case "Break": return BREAK_SIG;
-        case "Return": return { sig: "return", values: stmt.values.map((v) => evalExpr(env, v)) };
-        case "Do": {
-          const res = execBlock(makeEnv(env), stmt.body);
-          if (res) return res;
-          break;
-        }
-        case "LocalFunc": {
-          meterKey(stmt.name);
-          env.vars.set(stmt.name, astFuncMap.get(stmt));
-          break;
-        }
-        case "Local": {
-          const vals = stmt.values.map((v) => evalExpr(env, v));
-          if (stmt.names.length > 0) spendFuel(stmt.names.length * 2);
-          for (let i = 0; i < stmt.names.length; i++) {
-            meterKey(stmt.names[i]);
-            env.vars.set(stmt.names[i], vals[i] !== undefined ? vals[i] : null);
-          }
-          break;
-        }
-        case "Assign": {
-          const vals = stmt.values.map((v) => evalExpr(env, v));
-          if (stmt.targets.length > 0) spendFuel(stmt.targets.length * 2);
-          for (let i = 0; i < stmt.targets.length; i++) {
-            assignTarget(env, stmt.targets[i], vals[i] !== undefined ? vals[i] : null);
-          }
-          break;
-        }
-        case "ExprStmt":
-          evalExpr(env, stmt.expr);
-          break;
-        case "If": {
-          let matched = false;
-          for (const br of stmt.branches) {
-            if (luaTruthy(evalExpr(env, br.test))) {
-              const res = execBlock(makeEnv(env), br.body);
-              if (res) return res;
-              matched = true;
-              break;
-            }
-          }
-          if (!matched && stmt.orelse.length > 0) {
-            const res = execBlock(makeEnv(env), stmt.orelse);
-            if (res) return res;
-          }
-          break;
-        }
-        case "While": {
-          while (luaTruthy(evalExpr(env, stmt.test))) {
-            spendFuel(1);
-            const res = execBlock(makeEnv(env), stmt.body);
-            if (res === BREAK_SIG) break;
-            if (res && res.sig === "return") return res;
-          }
-          break;
-        }
-        case "Repeat": {
-          do {
-            spendFuel(1);
-            const res = execBlock(makeEnv(env), stmt.body);
-            if (res === BREAK_SIG) break;
-            if (res && res.sig === "return") return res;
-          } while (!luaTruthy(evalExpr(env, stmt.test)));
-          break;
-        }
-        case "ForNum": {
-          const start = requireFinite(toNum(evalExpr(env, stmt.start)), "type_error", "for start must be finite");
-          const stop = requireFinite(toNum(evalExpr(env, stmt.stop)), "type_error", "for stop must be finite");
-          const step = stmt.step ? requireFinite(toNum(evalExpr(env, stmt.step)), "type_error", "for step must be finite") : 1;
-          if (step === 0) throw makeError("value_error", "for step cannot be zero");
-          for (let v = start; step > 0 ? v <= stop : v >= stop; v += step) {
-            spendFuel(1);
-            const lenv = makeEnv(env);
-            meterKey(stmt.name);
-            lenv.vars.set(stmt.name, v);
-            const res = execBlock(lenv, stmt.body);
-            if (res === BREAK_SIG) break;
-            if (res && res.sig === "return") return res;
-          }
-          break;
-        }
-        case "ForIn": {
-          const iter = evalExpr(env, stmt.iterExprs[0]);
-          if (!iter || iter.kind !== "iter" || !iter.tbl || iter.tbl.kind !== "table") {
-            throw makeError("type_error", "for-in requires pairs() or ipairs()");
-          }
-          if (iter.mode === "ipairs") {
-            let i = 1;
-            while (iter.tbl.map.has(i)) {
-              spendFuel(1);
-              const lenv = makeEnv(env);
-              if (stmt.names[0]) { meterKey(stmt.names[0]); lenv.vars.set(stmt.names[0], i); }
-              if (stmt.names[1]) { meterKey(stmt.names[1]); lenv.vars.set(stmt.names[1], iter.tbl.map.get(i)); }
-              const res = execBlock(lenv, stmt.body);
-              if (res === BREAK_SIG) break;
-              if (res && res.sig === "return") return res;
-              i++;
-            }
-          } else {
-            for (const [k, v] of iter.tbl.map.entries()) {
-              spendFuel(1);
-              const lenv = makeEnv(env);
-              if (stmt.names[0]) { meterKey(stmt.names[0]); lenv.vars.set(stmt.names[0], k); }
-              if (stmt.names[1]) { meterKey(stmt.names[1]); lenv.vars.set(stmt.names[1], v); }
-              const res = execBlock(lenv, stmt.body);
-              if (res === BREAK_SIG) break;
-              if (res && res.sig === "return") return res;
-            }
-          }
-          break;
-        }
-        default:
-          throw makeError("runtime_error", `unsupported stmt '${stmt.type}'`);
-      }
-    }
-    return null;
-  }
-
-  // Parse, statically security-check, pre-register all AST functions deterministically,
-  // execute top-level, and call _init() if present.
-  const ast = parseLua(disk.code);
-  validateLuaAstSecurity(ast);
-  let staticFuncId = 1;
-  function registerAstFuncs(node) {
-    if (!node || typeof node !== "object") return;
-    if (Array.isArray(node)) {
-      for (const item of node) registerAstFuncs(item);
-      return;
-    }
-    if (node.type === "FuncExpr" || node.type === "LocalFunc") {
-      const id = staticFuncId++;
-      const fn = Object.freeze({ kind: "func", id, params: node.params, body: node.body });
-      funcsById.set(id, fn);
-      astFuncMap.set(node, fn);
-    }
-    for (const key of Object.keys(node)) {
-      if (key === "type" || key === "line" || key === "params") continue;
-      const val = node[key];
-      if (val && typeof val === "object") registerAstFuncs(val);
-    }
-  }
-  registerAstFuncs(ast);
-  fuelUsed = 0;
-  totalAlloc = 0;
-  execBlock(makeEnv(null), ast.body);
-  const initFn = globals.get("_init");
-  if (initFn && initFn.kind === "func") invoke(initFn, []);
-
-  // Preserve initial native globals map so unmodified bindings skip serialization
-  // while any user-overwritten globals or user tables are tracked and serialized cleanly.
-  const initialGlobalMap = new Map(initialGlobals);
-
-  function countLiveAlloc(rootMap = globals) {
-    const seen = new Set();
-    const stack = [];
-    for (const v of rootMap.values()) {
-      if (v && typeof v === "object" && v.kind === "table") stack.push(v);
-    }
-    let total = 0;
-    while (stack.length > 0) {
-      const tbl = stack.pop();
-      if (seen.has(tbl)) continue;
-      seen.add(tbl);
-      if (!tbl.readonly) total += 1 + tbl.map.size;
-      for (const [k, v] of tbl.map.entries()) {
-        if (k && typeof k === "object" && k.kind === "table") stack.push(k);
-        if (v && typeof v === "object" && v.kind === "table") stack.push(v);
-      }
-    }
-    return total;
-  }
-
-  function serializeState() {
-    const heap = [];
-    const objToId = new WeakMap();
-    const queue = [];
-
-    function encRef(val) {
-      if (val === null || val === undefined) return { t: "nil" };
-      if (typeof val === "boolean") return { t: "bool", v: val };
-      if (typeof val === "number") return { t: "num", v: val };
-      if (typeof val === "string") return { t: "str", v: val };
-      if (val.kind === "func") return { t: "fn", id: val.id };
-      if (val.kind === "native") return { t: "skip" };
-      if (val.kind === "table") {
-        if (val.readonly && val.stdlibName) return { t: "stdlib", name: val.stdlibName };
-        if (objToId.has(val)) return { t: "ref", id: objToId.get(val) };
-        const id = heap.length;
-        objToId.set(val, id);
-        heap.push(null);
-        queue.push({ id, val });
-        return { t: "ref", id };
-      }
-      return { t: "nil" };
-    }
-
-    const userGlobals = [];
-    for (const [k, v] of globals.entries()) {
-      if (initialGlobalMap.has(k) && initialGlobalMap.get(k) === v) continue;
-      const ev = encRef(v);
-      if (ev.t !== "skip") userGlobals.push([k, ev]);
-    }
-
-    for (let qHead = 0; qHead < queue.length; qHead++) {
-      const { id, val } = queue[qHead];
-      const entries = [];
-      for (const [k, v] of val.map.entries()) {
-        if ((k && typeof k === "object" && k.kind === "native") ||
-            (v && typeof v === "object" && v.kind === "native")) {
-          continue;
-        }
-        const ek = encRef(k);
-        const ev = encRef(v);
-        if (ek.t !== "skip" && ev.t !== "skip") entries.push([ek, ev]);
-      }
-      heap[id] = { t: "tbl", entries };
-    }
-    return {
-      fbBase64: base64FromBytes(fb),
-      storageBase64: base64FromBytes(storage),
-      palMap: [...palMap],
-      paltMap: [...paltMap],
-      drawColor,
-      buttons: [...buttons],
-      prevButtons: [...prevButtons],
-      frameCount,
-      halted,
-      rngState,
-      audioEvents: audioEvents.map((e) => ({ ...e })),
-      heap,
-      userGlobals,
-    };
-  }
-
-  function restoreState(s) {
-    if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
-    if (!Array.isArray(s.heap) || s.heap.length > MAX_TOTAL_ALLOC ||
-        !Array.isArray(s.userGlobals) || s.userGlobals.length > MAX_TABLE_ENTRIES) {
-      return { ok: false, code: "invalid_payload", reason: "invalid heap/globals in save" };
-    }
-    if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
-      return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
-    }
-    const nextPalMap = new Uint8Array(16);
-    for (let i = 0; i < 16; i++) nextPalMap[i] = i;
-    if (s.palMap !== undefined) {
-      if (!Array.isArray(s.palMap) || s.palMap.length !== 16) {
-        return { ok: false, code: "invalid_payload", reason: "invalid palMap in save" };
-      }
-      for (let i = 0; i < 16; i++) {
-        const v = s.palMap[i];
-        if (!Number.isInteger(v) || v < 0 || v > 15) {
-          return { ok: false, code: "invalid_payload", reason: "palMap entry out of 0..15 range in save" };
-        }
-        nextPalMap[i] = v;
-      }
-    }
-    const nextPaltMap = new Uint8Array(16);
-    nextPaltMap[0] = 1;
-    if (s.paltMap !== undefined) {
-      if (!Array.isArray(s.paltMap) || s.paltMap.length !== 16) {
-        return { ok: false, code: "invalid_payload", reason: "invalid paltMap in save" };
-      }
-      for (let i = 0; i < 16; i++) {
-        const v = s.paltMap[i];
-        if (v !== 0 && v !== 1 && typeof v !== "boolean") {
-          return { ok: false, code: "invalid_payload", reason: "invalid paltMap entry in save" };
-        }
-        nextPaltMap[i] = v ? 1 : 0;
-      }
-    }
-    if (s.drawColor !== undefined && (!Number.isInteger(s.drawColor) || s.drawColor < 0 || s.drawColor > 15)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid drawColor in save" };
-    }
-    const nextButtons = new Uint8Array(16);
-    if (s.buttons !== undefined) {
-      if (!Array.isArray(s.buttons) || s.buttons.length !== 16) {
-        return { ok: false, code: "invalid_payload", reason: "invalid buttons in save" };
-      }
-      for (let i = 0; i < 16; i++) {
-        const v = s.buttons[i];
-        if (v !== 0 && v !== 1 && typeof v !== "boolean") {
-          return { ok: false, code: "invalid_payload", reason: "invalid buttons entry in save" };
-        }
-        nextButtons[i] = v ? 1 : 0;
-      }
-    }
-    const nextPrevButtons = new Uint8Array(16);
-    if (s.prevButtons !== undefined) {
-      if (!Array.isArray(s.prevButtons) || s.prevButtons.length !== 16) {
-        return { ok: false, code: "invalid_payload", reason: "invalid prevButtons in save" };
-      }
-      for (let i = 0; i < 16; i++) {
-        const v = s.prevButtons[i];
-        if (v !== 0 && v !== 1 && typeof v !== "boolean") {
-          return { ok: false, code: "invalid_payload", reason: "invalid prevButtons entry in save" };
-        }
-        nextPrevButtons[i] = v ? 1 : 0;
-      }
-    }
-    if (s.halted !== undefined && typeof s.halted !== "boolean") {
-      return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
-    }
-    if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
-      return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
-    }
-    const nextAudioEvents = [];
-    if (s.audioEvents !== undefined) {
-      if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
-        return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
-      }
-      for (const ev of s.audioEvents) {
-        if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
-          return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
-        }
-        for (const k of Object.keys(ev)) {
-          if (k !== "kind" && k !== "id" && k !== "frame" && k !== "muted") {
-            return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
-          }
-        }
-        if (
-          ev.kind !== "sfx" ||
-          !Number.isInteger(ev.id) ||
-          !Number.isInteger(ev.frame) || ev.frame < 0 ||
-          (ev.muted !== undefined && typeof ev.muted !== "boolean")
-        ) {
-          return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
-        }
-        nextAudioEvents.push({
-          kind: "sfx",
-          id: ev.id,
-          frame: ev.frame,
-          muted: true,
-        });
-      }
-    }
-
-    // Count total slots across ALL heap tables (including unreferenced) before DFS.
-    let totalHeapSlots = 0;
-    for (let id = 0; id < s.heap.length; id++) {
-      const node = s.heap[id];
-      if (!node || typeof node !== "object" || node.t !== "tbl" ||
-          !Array.isArray(node.entries) || node.entries.length > MAX_TABLE_ENTRIES) {
-        return { ok: false, code: "invalid_payload", reason: "corrupt or oversized heap table in save" };
-      }
-      totalHeapSlots += 1 + node.entries.length;
-      if (totalHeapSlots > MAX_TOTAL_ALLOC) {
-        return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
-      }
-    }
-
-    // O(N) 3-color cycle check across heap table references.
-    const color = new Uint8Array(s.heap.length);
-    for (let id = 0; id < s.heap.length; id++) {
-      if (color[id] !== 0) continue;
-      const stack = [{ id, idx: 0, edges: null }];
-      color[id] = 1;
-      while (stack.length > 0) {
-        const top = stack[stack.length - 1];
-        if (top.edges === null) {
-          const node = s.heap[top.id];
-          const edges = [];
-          for (const pair of node.entries) {
-            if (!Array.isArray(pair) || pair.length !== 2) {
-              return { ok: false, code: "invalid_payload", reason: "corrupt table entry in save" };
-            }
-            for (const end of pair) {
-              if (end && end.t === "ref") {
-                if (!Number.isInteger(end.id) || end.id < 0 || end.id >= s.heap.length) {
-                  return { ok: false, code: "corrupt_heap_ref", reason: "heap ref out of bounds" };
-                }
-                edges.push(end.id);
-              }
-            }
-          }
-          top.edges = edges;
-        }
-        if (top.idx < top.edges.length) {
-          const nxt = top.edges[top.idx++];
-          if (color[nxt] === 1) return { ok: false, code: "cyclic_heap", reason: "cycle detected in save heap" };
-          if (color[nxt] === 0) { color[nxt] = 1; stack.push({ id: nxt, idx: 0, edges: null }); }
-        } else {
-          color[top.id] = 2;
-          stack.pop();
-        }
-      }
-    }
-
-    let nextFb;
-    let nextStorage;
-    try {
-      nextFb = bytesFromBase64(s.fbBase64);
-      nextStorage = bytesFromBase64(s.storageBase64);
-    } catch {
-      return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save" };
-    }
-    if (nextFb.length !== FB_PIXELS || nextStorage.length !== STORAGE_BYTES) {
-      return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
-    }
-    for (let i = 0; i < nextFb.length; i++) {
-      if (nextFb[i] >= 16) {
-        return { ok: false, code: "invalid_payload", reason: "framebuffer pixel index out of 0..15 range in save" };
-      }
-    }
-
-    // Two-pass iterative heap decoding: Pass 1 creates shells for ALL 0..s.heap.length - 1 tables.
-    const decHeap = new Map();
-    for (let id = 0; id < s.heap.length; id++) {
-      decHeap.set(id, makeTable());
-    }
-
-    function decLeafOrRef(v) {
-      if (!v || typeof v !== "object") throw makeError("invalid_payload", "bad value tag");
-      switch (v.t) {
-        case "nil": return null;
-        case "bool":
-          if (typeof v.v !== "boolean") throw makeError("invalid_payload", "bad boolean");
-          return v.v;
-        case "num":
-          if (typeof v.v !== "number" || !Number.isFinite(v.v)) throw makeError("invalid_payload", "bad number");
-          return v.v;
-        case "str":
-          if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN) throw makeError("invalid_payload", "bad string");
-          return v.v;
-        case "fn": {
-          if (!Number.isInteger(v.id)) throw makeError("invalid_payload", "bad function id");
-          const fn = funcsById.get(v.id);
-          if (!fn) throw makeError("invalid_payload", `missing function id ${v.id}`);
-          return fn;
-        }
-        case "stdlib": {
-          if (typeof v.name !== "string" || !stdlibByName.has(v.name)) {
-            throw makeError("invalid_payload", `unknown stdlib '${String(v.name)}'`);
-          }
-          return stdlibByName.get(v.name);
-        }
-        case "ref": {
-          if (!Number.isInteger(v.id) || v.id < 0 || v.id >= s.heap.length) {
-            throw makeError("corrupt_heap_ref", "invalid heap ref");
-          }
-          return decHeap.get(v.id);
-        }
-        default:
-          throw makeError("invalid_payload", `unknown tag '${v.t}'`);
-      }
-    }
-
-    // Pass 2: iteratively populate and validate ALL 0..s.heap.length - 1 heap tables (including unreferenced) and userGlobals.
-    const nextUserGlobals = new Map();
-    try {
-      for (let id = 0; id < s.heap.length; id++) {
-        const tbl = decHeap.get(id);
-        for (const pair of s.heap[id].entries) {
-          if (!Array.isArray(pair) || pair.length !== 2) {
-            throw makeError("invalid_payload", "corrupt table entry in save");
-          }
-          tbl.map.set(decLeafOrRef(pair[0]), decLeafOrRef(pair[1]));
-        }
-      }
-      for (const pair of s.userGlobals) {
-        if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
-          throw makeError("invalid_payload", "bad userGlobal entry");
-        }
-        nextUserGlobals.set(pair[0], decLeafOrRef(pair[1]));
-      }
-    } catch (err) {
-      return { ok: false, code: err.code || "invalid_payload", reason: err.message };
-    }
-
-    const nextLiveAlloc = countLiveAlloc(nextUserGlobals);
-    if (nextLiveAlloc > MAX_TOTAL_ALLOC) {
-      return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
-    }
-
-    // Atomic commit.
-    fb.set(nextFb);
-    storage.set(nextStorage);
-    palMap.set(nextPalMap);
-    paltMap.set(nextPaltMap);
-    drawColor = s.drawColor !== undefined ? s.drawColor : 15;
-    buttons.set(nextButtons);
-    prevButtons.set(nextPrevButtons);
-    globals.clear();
-    for (const [k, v] of initialGlobals) globals.set(k, v);
-    for (const [k, v] of nextUserGlobals.entries()) globals.set(k, v);
-    totalAlloc = nextLiveAlloc;
-    frameCount = s.frameCount;
-    halted = s.halted ?? false;
-    rngState = s.rngState !== undefined ? (s.rngState >>> 0) : 0x85ebca6b;
-    audioEvents.length = 0;
-    for (const ev of nextAudioEvents) audioEvents.push(ev);
-    dirty = true;
-    lastError = null;
-    return { ok: true };
+    heap.push({ t: "tbl", entries });
   }
 
   return {
-    getRgba() {
-      const rgba = new Uint8Array(FB_PIXELS * 4);
-      for (let i = 0; i < FB_PIXELS; i++) {
-        const p = fb[i] * 3;
-        const o = i * 4;
-        rgba[o] = LIKO12_PALETTE[p];
-        rgba[o + 1] = LIKO12_PALETTE[p + 1];
-        rgba[o + 2] = LIKO12_PALETTE[p + 2];
-        rgba[o + 3] = 255;
-      }
-      return rgba;
-    },
-    isDirty: () => dirty,
-    clearDirty: () => { dirty = false; },
-    isHalted: () => halted,
-    getFrameCount: () => frameCount,
-    getFuelUsed: () => fuelUsed,
-    getStorage: () => new Uint8Array(storage),
-    getAudioEvents: () => Object.freeze(audioEvents.map((e) => Object.freeze({ ...e }))),
-    setButton(id, pressed) {
-      if (id >= 0 && id < 16) buttons[id] = pressed ? 1 : 0;
-    },
-    stepFrame() {
-      if (halted) return { ok: false, ran: false, code: lastError || "halted" };
-      fuelUsed = 0;
-      totalAlloc = countLiveAlloc();
-      try {
-        if (totalAlloc > MAX_TOTAL_ALLOC) {
-          throw makeError("alloc_limit", `exceeded allocation cap (${MAX_TOTAL_ALLOC})`);
-        }
-        const upd = globals.get("_update");
-        if (upd && upd.kind === "func") invoke(upd, [1 / 60]);
-        const drw = globals.get("_draw");
-        if (drw && drw.kind === "func") invoke(drw, []);
-        frameCount += 1;
-        prevButtons.set(buttons);
-        return { ok: true, ran: true, frameCount, frameDirty: dirty };
-      } catch (err) {
-        halted = true;
-        lastError = err.code || "runtime_error";
-        return { ok: false, ran: false, code: lastError, reason: err.message };
-      }
-    },
-    serializeState,
-    restoreState,
-    getDebugInfo: () => ({
-      frameCount,
-      fuelUsed,
-      halted,
-      drawColor,
-      rngState,
-      globalCount: globals.size,
-    }),
-    readMemory(offset, length) {
-      const fbLen = fb.length;
-      const totalSize = fbLen + storage.length;
-      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
-        return new Uint8Array(0);
-      }
-      const start = Math.trunc(offset);
-      const len = Math.trunc(length);
-      if (start < 0 || len <= 0 || start >= totalSize) {
-        return new Uint8Array(0);
-      }
-      const end = Math.min(totalSize, start + len);
-      const out = new Uint8Array(end - start);
-      let pos = start;
-      let outPos = 0;
-      if (pos < fbLen) {
-        const take = Math.min(end - pos, fbLen - pos);
-        out.set(fb.subarray(pos, pos + take), outPos);
-        pos += take;
-        outPos += take;
-      }
-      if (pos < end) {
-        const storageOff = pos - fbLen;
-        const take = end - pos;
-        out.set(storage.subarray(storageOff, storageOff + take), outPos);
-      }
-      return out;
-    },
+    fbBase64: base64FromBytes(fb),
+    storageBase64: base64FromBytes(storage),
+    palMap,
+    paltMap,
+    drawColor,
+    buttons,
+    prevButtons,
+    frameCount,
+    halted,
+    rngState,
+    audioEvents,
+    heap,
+    userGlobals,
   };
 }
 
+function validateAndEncodeJsonToLk12(s, funcCount) {
+  if (!s || typeof s !== "object") return { ok: false, code: "invalid_payload", reason: "missing vm state" };
+  if (!Array.isArray(s.heap) || s.heap.length > MAX_TOTAL_ALLOC ||
+      !Array.isArray(s.userGlobals) || s.userGlobals.length > MAX_TABLE_ENTRIES) {
+    return { ok: false, code: "invalid_payload", reason: "invalid heap/globals in save" };
+  }
+  if (!Number.isInteger(s.frameCount) || s.frameCount < 0) {
+    return { ok: false, code: "invalid_payload", reason: "invalid frameCount in save" };
+  }
+  const nextPalMap = new Uint8Array(16);
+  for (let i = 0; i < 16; i++) nextPalMap[i] = i;
+  if (s.palMap !== undefined) {
+    if (!Array.isArray(s.palMap) || s.palMap.length !== 16) {
+      return { ok: false, code: "invalid_payload", reason: "invalid palMap in save" };
+    }
+    for (let i = 0; i < 16; i++) {
+      const v = s.palMap[i];
+      if (!Number.isInteger(v) || v < 0 || v > 15) {
+        return { ok: false, code: "invalid_payload", reason: "palMap entry out of 0..15 range in save" };
+      }
+      nextPalMap[i] = v;
+    }
+  }
+  const nextPaltMap = new Uint8Array(16);
+  nextPaltMap[0] = 1;
+  if (s.paltMap !== undefined) {
+    if (!Array.isArray(s.paltMap) || s.paltMap.length !== 16) {
+      return { ok: false, code: "invalid_payload", reason: "invalid paltMap in save" };
+    }
+    for (let i = 0; i < 16; i++) {
+      const v = s.paltMap[i];
+      if (v !== 0 && v !== 1 && typeof v !== "boolean") {
+        return { ok: false, code: "invalid_payload", reason: "invalid paltMap entry in save" };
+      }
+      nextPaltMap[i] = v ? 1 : 0;
+    }
+  }
+  if (s.drawColor !== undefined && (!Number.isInteger(s.drawColor) || s.drawColor < 0 || s.drawColor > 15)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid drawColor in save" };
+  }
+  const nextButtons = new Uint8Array(16);
+  if (s.buttons !== undefined) {
+    if (!Array.isArray(s.buttons) || s.buttons.length !== 16) {
+      return { ok: false, code: "invalid_payload", reason: "invalid buttons in save" };
+    }
+    for (let i = 0; i < 16; i++) {
+      const v = s.buttons[i];
+      if (v !== 0 && v !== 1 && typeof v !== "boolean") {
+        return { ok: false, code: "invalid_payload", reason: "invalid buttons entry in save" };
+      }
+      nextButtons[i] = v ? 1 : 0;
+    }
+  }
+  const nextPrevButtons = new Uint8Array(16);
+  if (s.prevButtons !== undefined) {
+    if (!Array.isArray(s.prevButtons) || s.prevButtons.length !== 16) {
+      return { ok: false, code: "invalid_payload", reason: "invalid prevButtons in save" };
+    }
+    for (let i = 0; i < 16; i++) {
+      const v = s.prevButtons[i];
+      if (v !== 0 && v !== 1 && typeof v !== "boolean") {
+        return { ok: false, code: "invalid_payload", reason: "invalid prevButtons entry in save" };
+      }
+      nextPrevButtons[i] = v ? 1 : 0;
+    }
+  }
+  if (s.halted !== undefined && typeof s.halted !== "boolean") {
+    return { ok: false, code: "invalid_payload", reason: "invalid halted flag in save" };
+  }
+  if (s.rngState !== undefined && (!Number.isInteger(s.rngState) || s.rngState < 0 || s.rngState > 0xffffffff)) {
+    return { ok: false, code: "invalid_payload", reason: "invalid rngState in save" };
+  }
+  const nextAudioEvents = [];
+  if (s.audioEvents !== undefined) {
+    if (!Array.isArray(s.audioEvents) || s.audioEvents.length > MAX_AUDIO_EVENTS) {
+      return { ok: false, code: "invalid_payload", reason: "invalid audioEvents in save" };
+    }
+    for (const ev of s.audioEvents) {
+      if (!ev || typeof ev !== "object" || Array.isArray(ev)) {
+        return { ok: false, code: "invalid_payload", reason: "invalid audioEvent entry in save" };
+      }
+      for (const k of Object.keys(ev)) {
+        if (k !== "kind" && k !== "id" && k !== "frame" && k !== "muted") {
+          return { ok: false, code: "invalid_payload", reason: `unexpected audioEvent field '${k}' in save` };
+        }
+      }
+      if (
+        ev.kind !== "sfx" ||
+        !Number.isInteger(ev.id) ||
+        !Number.isInteger(ev.frame) || ev.frame < 0 ||
+        (ev.muted !== undefined && typeof ev.muted !== "boolean")
+      ) {
+        return { ok: false, code: "invalid_payload", reason: "malformed audioEvent entry in save" };
+      }
+      nextAudioEvents.push({ id: ev.id, frame: ev.frame });
+    }
+  }
+
+  let totalHeapSlots = 0;
+  for (let id = 0; id < s.heap.length; id++) {
+    const node = s.heap[id];
+    if (!node || typeof node !== "object" || node.t !== "tbl" ||
+        !Array.isArray(node.entries) || node.entries.length > MAX_TABLE_ENTRIES) {
+      return { ok: false, code: "invalid_payload", reason: "corrupt or oversized heap table in save" };
+    }
+    totalHeapSlots += 1 + node.entries.length;
+    if (totalHeapSlots > MAX_TOTAL_ALLOC) {
+      return { ok: false, code: "alloc_limit", reason: `restored heap exceeds allocation cap (${MAX_TOTAL_ALLOC})` };
+    }
+  }
+
+  // O(N) 3-color cycle check across heap table references
+  const color = new Uint8Array(s.heap.length);
+  for (let id = 0; id < s.heap.length; id++) {
+    if (color[id] !== 0) continue;
+    const stack = [{ id, idx: 0, edges: null }];
+    color[id] = 1;
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      if (top.edges === null) {
+        const node = s.heap[top.id];
+        const edges = [];
+        for (const pair of node.entries) {
+          if (!Array.isArray(pair) || pair.length !== 2) {
+            return { ok: false, code: "invalid_payload", reason: "corrupt table entry in save" };
+          }
+          for (const end of pair) {
+            if (end && typeof end === "object" && end.t === "ref") {
+              if (!Object.prototype.hasOwnProperty.call(end, "id") || !Number.isInteger(end.id) || end.id < 0 || end.id >= s.heap.length) {
+                return { ok: false, code: "corrupt_heap_ref", reason: "heap ref out of bounds" };
+              }
+              edges.push(end.id);
+            }
+          }
+        }
+        top.edges = edges;
+      }
+      if (top.idx < top.edges.length) {
+        const nxt = top.edges[top.idx++];
+        if (color[nxt] === 1) return { ok: false, code: "cyclic_heap", reason: "cycle detected in save heap" };
+        if (color[nxt] === 0) { color[nxt] = 1; stack.push({ id: nxt, idx: 0, edges: null }); }
+      } else {
+        color[top.id] = 2;
+        stack.pop();
+      }
+    }
+  }
+
+  let nextFb;
+  let nextStorage;
+  try {
+    nextFb = bytesFromBase64(s.fbBase64);
+    nextStorage = bytesFromBase64(s.storageBase64);
+  } catch {
+    return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save" };
+  }
+  if (nextFb.length !== FB_PIXELS || nextStorage.length !== STORAGE_BYTES) {
+    return { ok: false, code: "invalid_payload_size", reason: "save buffer length mismatch" };
+  }
+  for (let i = 0; i < nextFb.length; i++) {
+    if (nextFb[i] >= 16) {
+      return { ok: false, code: "invalid_payload", reason: "framebuffer pixel index out of 0..15 range in save" };
+    }
+  }
+
+  // Validate all values and serialize to binary LK12
+  let buf = new Uint8Array(131072);
+  let dv = new DataView(buf.buffer);
+  let pos = 0;
+  const ensure = (extra) => {
+    const need = pos + extra;
+    if (need <= buf.length) return;
+    let nextCap = buf.length;
+    while (nextCap < need) nextCap *= 2;
+    const next = new Uint8Array(nextCap);
+    next.set(buf.subarray(0, pos));
+    buf = next;
+    dv = new DataView(buf.buffer);
+  };
+  const pushBytes = (u8) => { ensure(u8.length); buf.set(u8, pos); pos += u8.length; };
+  const pushU8 = (v) => { ensure(1); buf[pos++] = v & 0xff; };
+  const pushU16 = (v) => { ensure(2); dv.setUint16(pos, v & 0xffff, true); pos += 2; };
+  const pushU32 = (v) => { ensure(4); dv.setUint32(pos, v >>> 0, true); pos += 4; };
+  const pushI32 = (v) => { ensure(4); dv.setInt32(pos, v | 0, true); pos += 4; };
+  const pushF64 = (v) => { ensure(8); dv.setFloat64(pos, v, true); pos += 8; };
+  const pushStr = (str) => { const b = _utf8Enc.encode(str); pushU32(b.length); pushBytes(b); };
+
+  const encodeVal = (v) => {
+    if (!v || typeof v !== "object") return { ok: false, code: "invalid_payload", reason: "bad value tag" };
+    switch (v.t) {
+      case "nil": pushU8(0); return { ok: true };
+      case "bool":
+        if (typeof v.v !== "boolean") return { ok: false, code: "invalid_payload", reason: "bad boolean" };
+        pushU8(1); pushU8(v.v ? 1 : 0); return { ok: true };
+      case "num":
+        if (typeof v.v !== "number" || !Number.isFinite(v.v)) return { ok: false, code: "invalid_payload", reason: "bad number" };
+        pushU8(2); pushF64(v.v); return { ok: true };
+      case "str":
+        if (typeof v.v !== "string" || v.v.length > MAX_STRING_LEN) return { ok: false, code: "invalid_payload", reason: "bad string" };
+        pushU8(3); pushStr(v.v); return { ok: true };
+      case "ref":
+        if (!Object.prototype.hasOwnProperty.call(v, "id") || !Number.isInteger(v.id) || v.id < 0 || v.id >= s.heap.length) {
+          return { ok: false, code: "corrupt_heap_ref", reason: "invalid heap ref" };
+        }
+        pushU8(4); pushU32(v.id); return { ok: true };
+      case "stdlib": {
+        const sid = typeof v.name === "string" && Object.prototype.hasOwnProperty.call(STDLIB_NAME_TO_ID, v.name)
+          ? STDLIB_NAME_TO_ID[v.name] : 0;
+        if (!sid) return { ok: false, code: "invalid_payload", reason: `unknown stdlib '${String(v.name)}'` };
+        pushU8(5); pushU8(sid); return { ok: true };
+      }
+      case "fn":
+        if (!Number.isInteger(v.id) || v.id < 1 || v.id > funcCount) {
+          return { ok: false, code: "invalid_payload", reason: `missing function id ${v.id}` };
+        }
+        pushU8(6); pushU32(v.id); return { ok: true };
+      default:
+        return { ok: false, code: "invalid_payload", reason: `unknown tag '${v.t}'` };
+    }
+  };
+
+  // Header (16 bytes)
+  const hdr = new Uint8Array(16);
+  hdr[0] = 0x4c; hdr[1] = 0x4b; hdr[2] = 0x31; hdr[3] = 0x32; // "LK12"
+  const hdv = new DataView(hdr.buffer);
+  hdv.setUint32(4, s.frameCount >>> 0, true);
+  hdv.setUint32(8, (s.rngState !== undefined ? s.rngState : 0x85ebca6b) >>> 0, true);
+  hdr[12] = s.drawColor !== undefined ? s.drawColor : 15;
+  hdr[13] = s.halted ? 1 : 0;
+  hdv.setUint16(14, nextAudioEvents.length, true);
+  pushBytes(hdr);
+  pushBytes(nextFb);
+  pushBytes(nextStorage);
+  pushBytes(nextPalMap);
+  pushBytes(nextPaltMap);
+  pushBytes(nextButtons);
+  pushBytes(nextPrevButtons);
+  for (const ev of nextAudioEvents) {
+    pushI32(ev.id);
+    pushU32(ev.frame);
+  }
+
+  // VMST header
+  pushU32(funcCount);
+  pushU32(s.heap.length);
+  pushU32(0); // envs
+  pushU32(0); // closures
+  pushU32(s.userGlobals.length);
+  pushU32(0); // deletedGlobals
+
+  for (const pair of s.userGlobals) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || pair[0].length === 0 || pair[0].length > MAX_STRING_LEN) {
+      return { ok: false, code: "invalid_payload", reason: "bad userGlobal entry" };
+    }
+    pushStr(pair[0]);
+    const er = encodeVal(pair[1]);
+    if (!er.ok) return er;
+  }
+  for (let id = 0; id < s.heap.length; id++) {
+    const entries = s.heap[id].entries;
+    pushU32(entries.length);
+    for (const pair of entries) {
+      if (!Array.isArray(pair) || pair.length !== 2) {
+        return { ok: false, code: "invalid_payload", reason: "corrupt table entry in save" };
+      }
+      const ek = encodeVal(pair[0]);
+      if (!ek.ok) return ek;
+      const ev = encodeVal(pair[1]);
+      if (!ev.ok) return ev;
+    }
+  }
+
+  return { ok: true, bytes: buf.subarray(0, pos) };
+}
+
 /**
- * Create a Contract #3 compliant clean-room LIKO-12 adapter.
+ * Create a Contract #3 + #4 compliant clean-room LIKO-12 WASM adapter.
  */
-export function createLiko12Adapter(options = {}) {
-  const { descriptor: validatedDesc, isDirectDescriptor } = resolveSingleSystemAdapterDescriptor(
+export function createLiko12Adapter(options = {}, extraOpts = undefined) {
+  const { descriptor: validatedDesc } = resolveSingleSystemAdapterDescriptor(
     options,
     "liko12",
     "LIKO-12",
     LIKO12_SYSTEM_DESCRIPTOR,
   );
-  const rawMaxFuel =
-    !isDirectDescriptor && options !== null && typeof options === "object" && !Array.isArray(options)
-      ? options.maxFuelPerFrame
-      : undefined;
+  const primaryOpts =
+    options !== null && options !== undefined && typeof options === "object" && !Array.isArray(options)
+      ? options
+      : {};
+  const secondaryOpts =
+    extraOpts !== null && extraOpts !== undefined && typeof extraOpts === "object" && !Array.isArray(extraOpts)
+      ? extraOpts
+      : {};
+  const rawMaxFuel = secondaryOpts.maxFuelPerFrame ?? primaryOpts.maxFuelPerFrame;
   const maxFuelPerFrame =
     Number.isInteger(rawMaxFuel) && rawMaxFuel > 0
       ? rawMaxFuel
@@ -2345,12 +919,15 @@ export function createLiko12Adapter(options = {}) {
   if (!descRes.ok) throw new Error(`invalid LIKO-12 descriptor: ${descRes.errors.join("; ")}`);
   const descriptor = descRes.value;
 
+  let coreWasmBytes = secondaryOpts.coreWasmBytes || primaryOpts.coreWasmBytes || null;
+  let coreMod = null;
+  let core = null;
+
   let loaded = false;
   let paused = false;
   let pinnedBytes = null;
   let loadedSha256 = null;
   let loadedCartId = null;
-  let vm = null;
   let loadMs = 0;
   let frameMs = 0;
   let guestMs = 0;
@@ -2358,16 +935,61 @@ export function createLiko12Adapter(options = {}) {
   let budgetMisses = 0;
   let lastErrorCode = null;
 
+  function ensureCoreModule(overrideBytes) {
+    const raw = overrideBytes || coreWasmBytes;
+    if (!raw) {
+      return { ok: false, code: "missing_core_wasm", reason: "LIKO-12 adapter requires coreWasmBytes (zero JS VM fallback)" };
+    }
+    const res = compileCoreModule(raw);
+    if (!res.ok) return res;
+    if (overrideBytes) coreWasmBytes = overrideBytes;
+    coreMod = res.mod;
+    return res;
+  }
+
+  function loadIntoFreshCore(bytesCopy, overrideCoreBytes) {
+    const disk = parseLk12Disk(bytesCopy);
+    if (!disk.ok) return disk;
+    const modRes = ensureCoreModule(overrideCoreBytes);
+    if (!modRes.ok) return modRes;
+    const instRes = instantiateCore(modRes.mod);
+    if (!instRes.ok) return instRes;
+
+    const ex = instRes.exports;
+    const mem = new Uint8Array(instRes.memory.buffer);
+    ex.liko12_reset();
+    const romPtr = ex.liko12_get_rom_ptr();
+    const romCap = ex.liko12_get_rom_cap();
+    if (bytesCopy.length > romCap) {
+      return { ok: false, code: "oversized_cartridge", reason: `LIKO-12 disk exceeds core ROM cap ${romCap}` };
+    }
+    mem.set(bytesCopy, romPtr);
+    const rc = ex.liko12_load_rom(bytesCopy.length);
+    if (rc !== 0) {
+      const code = CORE_ERROR_CODES[rc] || "runtime_error";
+      return { ok: false, code, reason: `LIKO-12 core rejected disk (${code})` };
+    }
+    return { ok: true, core: instRes };
+  }
+
   function validate(bytes) {
     const disk = parseLk12Disk(bytes);
     if (!disk.ok) return disk;
-    try {
-      const ast = parseLua(disk.code);
-      validateLuaAstSecurity(ast);
-    } catch (err) {
-      return { ok: false, code: err.code || "syntax_error", reason: err.message };
-    }
     const rawBytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (coreWasmBytes) {
+      const modRes = ensureCoreModule(null);
+      if (!modRes.ok) return modRes;
+      const instRes = instantiateCore(modRes.mod);
+      if (!instRes.ok) return instRes;
+      const ex = instRes.exports;
+      ex.liko12_reset();
+      new Uint8Array(instRes.memory.buffer).set(rawBytes, ex.liko12_get_rom_ptr());
+      const rc = ex.liko12_load_rom(rawBytes.length);
+      if (rc !== 0) {
+        const code = CORE_ERROR_CODES[rc] || "syntax_error";
+        return { ok: false, code, reason: `LIKO-12 validation failed (${code})` };
+      }
+    }
     return {
       ok: true,
       profileId: descriptor.profileId,
@@ -2378,31 +1000,47 @@ export function createLiko12Adapter(options = {}) {
     };
   }
 
-  function compileAndInit(bytesCopy) {
-    const disk = parseLk12Disk(bytesCopy);
-    if (!disk.ok) return disk;
-    try {
-      return { ok: true, vm: createLiko12Vm(disk, maxFuelPerFrame) };
-    } catch (err) {
-      return { ok: false, code: err.code || "runtime_error", reason: err.message };
+  function readAudioEventsFromCore() {
+    if (!core) return Object.freeze([]);
+    const ex = core.exports;
+    const count = ex.liko12_get_audio_count();
+    const ptr = ex.liko12_get_audio_ptr();
+    const dv = new DataView(core.memory.buffer, ptr, count * 8);
+    const out = [];
+    for (let i = 0; i < count; i++) {
+      out.push(Object.freeze({
+        kind: "sfx",
+        id: dv.getInt32(i * 8, true),
+        frame: dv.getUint32(i * 8 + 4, true),
+        muted: true,
+      }));
     }
+    return Object.freeze(out);
   }
 
   function runOneFrame() {
-    if (!loaded || !vm) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+    if (!loaded || !core) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+    const ex = core.exports;
+    if (ex.liko12_get_halted() !== 0) {
+      const code = CORE_ERROR_CODES[ex.liko12_get_last_error()] || lastErrorCode || "halted";
+      return { ok: false, ran: false, code, frameCount: ex.liko12_get_frame_count(), frameDirty: ex.liko12_get_frame_dirty() !== 0 };
+    }
     const t0 = nowMs();
-    const res = vm.stepFrame();
+    const rc = ex.liko12_run_frame(maxFuelPerFrame);
     const elapsed = nowMs() - t0;
     guestMs = elapsed;
     frameMs = elapsed;
     abiMs = 0;
     if (elapsed > BUDGET_MS) budgetMisses += 1;
-    if (!res.ok) {
-      lastErrorCode = res.code;
-      return { ...res, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+    const fc = ex.liko12_get_frame_count();
+    const dirty = ex.liko12_get_frame_dirty() !== 0;
+    if (rc !== 0) {
+      const code = CORE_ERROR_CODES[rc] || "runtime_error";
+      lastErrorCode = code;
+      return { ok: false, ran: false, code, reason: `LIKO-12 runtime error (${code})`, frameCount: fc, frameDirty: dirty };
     }
     lastErrorCode = null;
-    return res;
+    return { ok: true, ran: true, frameCount: fc, frameDirty: dirty };
   }
 
   return Object.freeze({
@@ -2416,7 +1054,7 @@ export function createLiko12Adapter(options = {}) {
         return { ok: false, code: "invalid_input", reason: "expected Uint8Array or ArrayBuffer" };
       }
       const copy = bytes instanceof Uint8Array ? new Uint8Array(bytes) : new Uint8Array(bytes.slice(0));
-      const res = compileAndInit(copy);
+      const res = loadIntoFreshCore(copy, meta.coreWasmBytes || null);
       loadMs = nowMs() - t0;
       if (!res.ok) {
         lastErrorCode = res.code;
@@ -2424,9 +1062,8 @@ export function createLiko12Adapter(options = {}) {
       }
       pinnedBytes = copy;
       loadedSha256 = sha256Hex(copy);
-      const safeMeta = meta && typeof meta === "object" ? meta : {};
-      loadedCartId = typeof safeMeta.cartId === "string" && safeMeta.cartId.trim() ? safeMeta.cartId.trim() : `liko12/${loadedSha256.slice(0, 12)}`;
-      vm = res.vm;
+      loadedCartId = typeof meta.cartId === "string" && meta.cartId.trim() ? meta.cartId.trim() : `liko12/${loadedSha256.slice(0, 12)}`;
+      core = res.core;
       loaded = true;
       paused = false;
       frameMs = 0;
@@ -2437,53 +1074,60 @@ export function createLiko12Adapter(options = {}) {
       return { ok: true, sha256: loadedSha256, cartId: loadedCartId };
     },
     runFrame() {
-      if (!loaded || !vm) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
-      if (paused) return { ok: true, ran: false, paused: true, frameCount: vm.getFrameCount(), frameDirty: vm.isDirty() };
+      if (!loaded || !core) return { ok: false, ran: false, code: "not_loaded", frameCount: 0, frameDirty: false };
+      if (paused) {
+        const ex = core.exports;
+        return { ok: true, ran: false, paused: true, frameCount: ex.liko12_get_frame_count(), frameDirty: ex.liko12_get_frame_dirty() !== 0 };
+      }
       return runOneFrame();
     },
     step: runOneFrame,
     tickTimer() {
-      if (!loaded || !vm) return { ok: false, frameCount: 0 };
-      return { ok: true, paused, frameCount: vm.getFrameCount() };
+      if (!loaded || !core) return { ok: false, frameCount: 0 };
+      return { ok: true, paused, frameCount: core.exports.liko12_get_frame_count() };
     },
     setInput(state) {
-      if (!loaded || !vm || !state || typeof state !== "object") return false;
+      if (!loaded || !core || !state || typeof state !== "object") return false;
       if (Array.isArray(state.buttons)) {
         for (let b = 0; b < 16; b++) {
-          vm.setButton(b, Boolean(state.buttons[b]));
+          core.exports.liko12_set_button(b, state.buttons[b] ? 1 : 0);
         }
       }
       return true;
     },
     keyDown(key) {
-      if (!loaded || !vm || !Object.prototype.hasOwnProperty.call(KEY_TO_BTN, key)) return false;
-      vm.setButton(KEY_TO_BTN[key], true);
+      if (!loaded || !core || !Object.prototype.hasOwnProperty.call(KEY_TO_BTN, key)) return false;
+      core.exports.liko12_set_button(KEY_TO_BTN[key], 1);
       return true;
     },
     keyUp(key) {
-      if (!loaded || !vm || !Object.prototype.hasOwnProperty.call(KEY_TO_BTN, key)) return false;
-      vm.setButton(KEY_TO_BTN[key], false);
+      if (!loaded || !core || !Object.prototype.hasOwnProperty.call(KEY_TO_BTN, key)) return false;
+      core.exports.liko12_set_button(KEY_TO_BTN[key], 0);
       return true;
     },
     sendText() {
       return { ok: false, reason: "liko12 does not accept text stream input" };
     },
     getFrame() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return { width: WIDTH, height: HEIGHT, rgba: new Uint8Array(FB_PIXELS * 4), dirty: false };
       }
-      const dirty = vm.isDirty();
-      const rgba = vm.getRgba();
-      vm.clearDirty();
+      const ex = core.exports;
+      const dirty = ex.liko12_get_frame_dirty() !== 0;
+      ex.liko12_render_rgba();
+      const ptr = ex.liko12_get_fb_ptr();
+      const len = ex.liko12_get_fb_len();
+      const rgba = new Uint8Array(core.memory.buffer, ptr, len).slice();
+      ex.liko12_clear_frame_dirty();
       return { width: WIDTH, height: HEIGHT, rgba, dirty };
     },
     pause() { paused = true; },
     resume() { paused = false; },
     resetSameRom() {
       if (!pinnedBytes) return { ok: false, code: "not_loaded", reason: "no cartridge pinned to reset" };
-      const res = compileAndInit(new Uint8Array(pinnedBytes));
+      const res = loadIntoFreshCore(new Uint8Array(pinnedBytes), null);
       if (!res.ok) { lastErrorCode = res.code; return res; }
-      vm = res.vm;
+      core = res.core;
       paused = false;
       lastErrorCode = null;
       return { ok: true, sha256: loadedSha256 };
@@ -2494,7 +1138,7 @@ export function createLiko12Adapter(options = {}) {
       pinnedBytes = null;
       loadedSha256 = null;
       loadedCartId = null;
-      vm = null;
+      core = null;
       loadMs = 0;
       frameMs = 0;
       guestMs = 0;
@@ -2503,15 +1147,21 @@ export function createLiko12Adapter(options = {}) {
       lastErrorCode = null;
     },
     snapshot() {
-      if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
+      if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "no active cartridge to snapshot" };
       try {
+        const ex = core.exports;
+        const len = ex.liko12_save_state();
+        if (len === 0) return { ok: false, code: "snapshot_failed", reason: "WASM core failed to serialize state" };
+        const ptr = ex.liko12_get_state_ptr();
+        const bin = new Uint8Array(core.memory.buffer, ptr, len).slice();
+        const vmState = decodeLk12StateToJson(bin);
         const envelope = createSaveEnvelope({
           systemId: descriptor.systemId,
           profileId: descriptor.profileId,
           cartId: loadedCartId,
           sha256: loadedSha256,
           stateVersion: 1,
-          payload: { paused, vmState: vm.serializeState() },
+          payload: { paused, vmState },
         });
         return { ok: true, envelope };
       } catch (err) {
@@ -2522,7 +1172,7 @@ export function createLiko12Adapter(options = {}) {
       }
     },
     restore(blob) {
-      if (!loaded || !vm) return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
+      if (!loaded || !core) return { ok: false, code: "not_loaded", reason: "load cartridge before restoring snapshot" };
       let valid;
       try {
         valid = validateSaveEnvelope(blob, {
@@ -2552,20 +1202,34 @@ export function createLiko12Adapter(options = {}) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "invalid liko12 save payload" };
       }
-      const res = vm.restoreState(p.vmState);
-      if (!res.ok) { lastErrorCode = res.code; return res; }
+      const ex = core.exports;
+      const encRes = validateAndEncodeJsonToLk12(p.vmState, ex.liko12_get_func_count());
+      if (!encRes.ok) { lastErrorCode = encRes.code; return encRes; }
+      const stateCap = ex.liko12_get_state_cap();
+      if (encRes.bytes.length > stateCap) {
+        lastErrorCode = "invalid_payload_size";
+        return { ok: false, code: "invalid_payload_size", reason: "encoded state exceeds WASM state buffer" };
+      }
+      const statePtr = ex.liko12_get_state_ptr();
+      new Uint8Array(core.memory.buffer).set(encRes.bytes, statePtr);
+      const rc = ex.liko12_load_state(encRes.bytes.length);
+      if (rc !== 0) {
+        lastErrorCode = "invalid_payload";
+        return { ok: false, code: "invalid_payload", reason: "WASM core rejected restored state" };
+      }
       paused = p.paused;
       lastErrorCode = null;
       return { ok: true };
     },
     getDiagnostics() {
+      const ex = core ? core.exports : null;
       return Object.freeze({
         runtimeId: descriptor.runtimeId,
         systemId: descriptor.systemId,
         profileId: descriptor.profileId,
         guestHash: loaded ? loadedSha256 : null,
-        executionTier: "js-interpreter-bounded",
-        frameCount: vm ? vm.getFrameCount() : 0,
+        executionTier: "browser-wasm-sync",
+        frameCount: ex ? ex.liko12_get_frame_count() : 0,
         loadMs,
         frameMs,
         guestMs,
@@ -2573,14 +1237,14 @@ export function createLiko12Adapter(options = {}) {
         renderMs: 0,
         budgetMs: BUDGET_MS,
         budgetMisses,
-        fuelUsed: vm ? vm.getFuelUsed() : 0,
-        memBytes: vm ? FB_PIXELS + STORAGE_BYTES : 0,
+        fuelUsed: ex ? ex.liko12_get_fuel_used() : 0,
+        memBytes: ex ? FB_PIXELS + STORAGE_BYTES : 0,
         cycles: 0,
         timers: 0,
         audioUnderruns: 0,
-        halted: !loaded || paused || (vm ? vm.isHalted() : true),
-        frameDirty: vm ? vm.isDirty() : false,
-        audioEvents: vm ? vm.getAudioEvents().length : 0,
+        halted: !loaded || paused || (ex ? ex.liko12_get_halted() !== 0 : true),
+        frameDirty: ex ? ex.liko12_get_frame_dirty() !== 0 : false,
+        audioEvents: ex ? ex.liko12_get_audio_count() : 0,
         paused,
         loaded,
         stepMode: "frame",
@@ -2588,10 +1252,14 @@ export function createLiko12Adapter(options = {}) {
         lastErrorCode,
       });
     },
-    getStorage: () => (vm ? vm.getStorage() : new Uint8Array(STORAGE_BYTES)),
-    getAudioEvents: () => (vm ? vm.getAudioEvents() : Object.freeze([])),
+    getStorage() {
+      if (!loaded || !core) return new Uint8Array(STORAGE_BYTES);
+      const ex = core.exports;
+      return new Uint8Array(core.memory.buffer, ex.liko12_get_storage_ptr(), ex.liko12_get_storage_len()).slice();
+    },
+    getAudioEvents: readAudioEventsFromCore,
     getDebugState() {
-      if (!loaded || !vm) {
+      if (!loaded || !core) {
         return {
           pc: 0,
           registers: {},
@@ -2603,21 +1271,21 @@ export function createLiko12Adapter(options = {}) {
           regions: [],
         };
       }
-      const info = vm.getDebugInfo();
+      const ex = core.exports;
       return {
-        pc: 0,
+        pc: ex.liko12_get_pc(),
         registers: {
-          drawColor: info.drawColor,
-          rngState: info.rngState,
-          globalCount: info.globalCount,
-          fuelUsed: info.fuelUsed,
+          drawColor: ex.liko12_get_draw_color(),
+          rngState: ex.liko12_get_rng_state() >>> 0,
+          globalCount: ex.liko12_get_global_count(),
+          fuelUsed: ex.liko12_get_fuel_used(),
         },
         flags: {
-          halted: info.halted,
+          halted: ex.liko12_get_halted() !== 0,
           paused,
         },
         cycleCount: 0,
-        frameCount: info.frameCount,
+        frameCount: ex.liko12_get_frame_count(),
         memorySize: FB_PIXELS + STORAGE_BYTES,
         vramSize: FB_PIXELS,
         regions: [
@@ -2627,19 +1295,30 @@ export function createLiko12Adapter(options = {}) {
       };
     },
     readMemory(offset, length) {
-      if (!loaded || !vm) return new Uint8Array(0);
-      return vm.readMemory(offset, length);
+      if (!loaded || !core) return new Uint8Array(0);
+      const totalSize = FB_PIXELS + STORAGE_BYTES;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) return new Uint8Array(0);
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) return new Uint8Array(0);
+      const end = Math.min(totalSize, start + len);
+      const out = new Uint8Array(end - start);
+      const ex = core.exports;
+      for (let i = 0; i < out.length; i++) {
+        out[i] = ex.liko12_read_byte(start + i);
+      }
+      return out;
     },
     getVramSnapshot() {
-      return {
-        width: WIDTH,
-        height: HEIGHT,
-        pixels: loaded && vm ? vm.getRgba() : new Uint8Array(0),
-      };
+      if (!loaded || !core) return { width: WIDTH, height: HEIGHT, pixels: new Uint8Array(0) };
+      const ex = core.exports;
+      ex.liko12_render_rgba();
+      const pixels = new Uint8Array(core.memory.buffer, ex.liko12_get_fb_ptr(), ex.liko12_get_fb_len()).slice();
+      return { width: WIDTH, height: HEIGHT, pixels };
     },
   });
 }
 
-export function createAdapter(options) {
-  return createLiko12Adapter(options);
+export function createAdapter(options, extraOpts) {
+  return createLiko12Adapter(options, extraOpts);
 }

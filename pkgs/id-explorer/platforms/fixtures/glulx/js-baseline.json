@@ -1,0 +1,137 @@
+{
+  "schema": "id.vm-benchmark-baseline/v1",
+  "capturedAt": "2026-12-28T03:47:36.623Z",
+  "nodeVersion": "v22.23.5",
+  "systemId": "glulx",
+  "executionTier": "browser-js-interpreter",
+  "backend": "js",
+  "fixture": "beacon.ulx",
+  "fixtureSha256": "0595a66550a750282f416ccc4838e3a5abd316c3a546ae4609bde2a2cb69fdc8",
+  "golden": {
+    "commands": [
+      "probe",
+      "go",
+      "take",
+      "look",
+      "go",
+      "quit"
+    ],
+    "textOutput": "Glulx Beacon Observatory\nSignal ready.\n> probe\nRestricted Glk selectors denied.\n> go\nToo dark to descend without the lantern.\n> take\nTaken: lantern.\n> look\nA brass dome overlooking the tide.\nYou carry the lit lantern.\n> go\nYou sweep the beacon across the bay.\n> quit\nGoodbye.\n",
+    "textOutputSha256": "3f65e0515f590160aadabdeebb26b07594f1e240b1e60963c0e804032648076f",
+    "frameWidth": 320,
+    "frameHeight": 200,
+    "rgbaSha256": "c182b1463698373b2b30095b6b5a57219078185136842b3243ad1502515b2c10",
+    "diagnosticsKeys": [
+      "abiMs",
+      "audioEvents",
+      "audioUnderruns",
+      "budgetMisses",
+      "budgetMs",
+      "cycles",
+      "executionTier",
+      "frameCount",
+      "frameDirty",
+      "frameMs",
+      "fuelUsed",
+      "guestHash",
+      "guestMs",
+      "halted",
+      "instructionStep",
+      "lastErrorCode",
+      "loadMs",
+      "loaded",
+      "memBytes",
+      "paused",
+      "pc",
+      "profileId",
+      "renderMs",
+      "runtimeId",
+      "stepMode",
+      "systemId",
+      "timers"
+    ],
+    "diagnosticsSubset": {
+      "loaded": true,
+      "paused": false,
+      "halted": true,
+      "frameCount": 7,
+      "cycles": 101,
+      "pc": 571,
+      "stepMode": "turn",
+      "instructionStep": false,
+      "memBytes": 5376,
+      "lastErrorCode": null,
+      "fuelUsed": 8
+    },
+    "debugStateShape": {
+      "pc": 571,
+      "sp": 24,
+      "halted": true,
+      "flags": {
+        "waitingForInput": false,
+        "halted": true,
+        "paused": false
+      },
+      "registersKeys": [
+        "FP",
+        "SP",
+        "VA",
+        "activeWin",
+        "callDepth",
+        "iosysMode",
+        "localsPos",
+        "ramStart"
+      ],
+      "registers": {
+        "SP": 24,
+        "FP": 0,
+        "VA": 24,
+        "localsPos": 12,
+        "callDepth": 1,
+        "ramStart": 1024,
+        "iosysMode": 2,
+        "activeWin": 1
+      },
+      "memorySize": 1280,
+      "vramSize": null,
+      "memoryRegions": [
+        "rom",
+        "ram"
+      ]
+    },
+    "glkDenials": {
+      "total": 2,
+      "bySelector": {
+        "0x60": 1,
+        "0xf0": 1
+      }
+    }
+  },
+  "timing": {
+    "workload": "infinite-loop.ulx (5 warmup + 30 measured 100k-instr fuel runs)",
+    "warmupRuns": 5,
+    "measuredRuns": 30,
+    "loadMs": 0.09415,
+    "samples": 30,
+    "meanMs": 12.266115,
+    "medianMs": 11.355584,
+    "p95Ms": 17.519916,
+    "minMs": 10.662939,
+    "maxMs": 19.859063,
+    "throughputOpsPerSec": 8152.54,
+    "throughputUnit": "k-instr/sec"
+  },
+  "sessionTiming": {
+    "workload": "beacon.ulx (5 warmup + 50 measured 6-turn sessions)",
+    "warmupRuns": 5,
+    "measuredRuns": 50,
+    "samples": 50,
+    "meanMs": 0.217769,
+    "medianMs": 0.175678,
+    "p95Ms": 0.54475,
+    "minMs": 0.129914,
+    "maxMs": 0.553846,
+    "throughputOpsPerSec": 27552.11,
+    "throughputUnit": "turns/sec"
+  }
+}
