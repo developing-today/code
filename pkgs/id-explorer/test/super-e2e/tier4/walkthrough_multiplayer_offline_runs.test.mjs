@@ -1142,12 +1142,19 @@ defineSuperCase(
       const playerNav = await page.goto(`${target.origin}/try/player/?app=asteroids`, { waitUntil: "domcontentloaded" });
       ctx.assert.equal(playerNav?.status(), 200);
       try {
-        await page.locator("#replay-panel").waitFor({ state: "attached", timeout: 15000 });
+        await page.locator("body[data-state=ready] #replay-panel").waitFor({ state: "attached", timeout: 15000 });
+        const options = page.getByRole("button", { name: "Options", exact: true });
+        if (await options.isVisible()) await options.click();
+        await page.locator("#replay-panel > summary").click({ timeout: 10000 });
       } catch (error) {
         const assets = failedAssets.map(({ url, status }) => `${status} ${new URL(url).pathname}`);
-        throw new Error(`Player replay panel did not mount: ${JSON.stringify({ pageErrors, consoleErrors, assets })}`, { cause: error });
+        const player = await page.locator("body").evaluate((body) => ({
+          state: body.dataset.state,
+          cabinet: body.dataset.cabinet,
+          status: body.querySelector("#status")?.textContent,
+        }));
+        throw new Error(`Player replay panel did not open: ${JSON.stringify({ player, pageErrors, consoleErrors, assets })}`, { cause: error });
       }
-      await page.locator("#replay-panel > summary").click();
       await page.locator("#replay-play").waitFor({ state: "visible", timeout: 10000 });
       await page.locator("#replay-step").waitFor({ state: "visible" });
       await page.locator("#replay-scrubber").waitFor({ state: "visible" });
