@@ -126,3 +126,72 @@ test("nested JWE layers are refused, never unwrapped", async () => {
   assert.equal(e2.status, 401);
   assert.equal(e2.code, "invalid_token");
 });
+
+test("JWK alg, use, and key_ops restrictions are enforced (RFC 7517 §4.2-4.4)", async () => {
+  const token = await rs256Token(validPayload());
+
+  const mismatchAlgFetcher = async (): Promise<Jwks> => ({
+    keys: [{ ...publicJwk, kid: KID, alg: "PS256" }],
+  });
+  const eAlg = await refusal(validateRpToken(token, cfg, mismatchAlgFetcher));
+  assert.equal(eAlg.status, 401);
+  assert.equal(eAlg.code, "invalid_token");
+
+  const encUseFetcher = async (): Promise<Jwks> => ({
+    keys: [{ ...publicJwk, kid: KID, alg: "RS256", use: "enc" }],
+  });
+  const eUse = await refusal(validateRpToken(token, cfg, encUseFetcher));
+  assert.equal(eUse.status, 401);
+  assert.equal(eUse.code, "invalid_token");
+
+  const encryptOpsFetcher = async (): Promise<Jwks> => ({
+    keys: [{ ...publicJwk, kid: KID, alg: "RS256", key_ops: ["encrypt"] }],
+  });
+  const eOps = await refusal(validateRpToken(token, cfg, encryptOpsFetcher));
+  assert.equal(eOps.status, 401);
+  assert.equal(eOps.code, "invalid_token");
+});
+
+test("unsupported JWS crit header is refused (RFC 7515 §4.1.11)", async () => {
+  const input = `${b64urlEncode(JSON.stringify({ alg: "RS256", typ: "JWT", kid: KID, crit: ["exp"] }))}.${b64urlEncode(JSON.stringify(validPayload()))}`;
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("RSASSA-PKCS1-v1_5", keyPair.privateKey, new TextEncoder().encode(input)),
+  );
+  const e = await refusal(validateRpToken(`${input}.${b64urlEncode(sig)}`, cfg, fetcher));
+  assert.equal(e.status, 401);
+  assert.equal(e.code, "invalid_token");
+});
+
+test("malformed or future nbf is refused rather than silently bypassed (RFC 7519 §4.1.5)", async () => {
+  const strNbf = await rs256Token(validPayload({ nbf: "9999999999" }));
+  const eStr = await refusal(validateRpToken(strNbf, cfg, fetcher));
+  assert.equal(eStr.status, 401);
+  assert.equal(eStr.code, "invalid_token");
+
+  const nullNbf = await rs256Token(validPayload({ nbf: null }));
+  const eNull = await refusal(validateRpToken(nullNbf, cfg, fetcher));
+  assert.equal(eNull.status, 401);
+  assert.equal(eNull.code, "invalid_token");
+
+  const now = Math.floor(Date.now() / 1000);
+  const futureNbf = await rs256Token(validPayload({ nbf: now + 600 }));
+  const eFuture = await refusal(validateRpToken(futureNbf, cfg, fetcher));
+  assert.equal(eFuture.status, 401);
+  assert.equal(eFuture.code, "token_not_yet_valid");
+});
+
+test("non-string aud and blank RP validation config fail closed", async () => {
+  const mixedAud = await rs256Token(validPayload({ aud: [AUDIENCE, 42] }));
+  const eAud = await refusal(validateRpToken(mixedAud, cfg, fetcher));
+  assert.equal(eAud.status, 401);
+  assert.equal(eAud.code, "invalid_audience");
+
+  const token = await rs256Token(validPayload());
+  const eBlankIss = await refusal(validateRpToken(token, { ...cfg, issuer: "   " }, fetcher));
+  assert.equal(eBlankIss.status, 401);
+  assert.equal(eBlankIss.code, "invalid_token");
+
+  const eBlankAud = await refusal(validateRpToken(token, { ...cfg, audience: "" }, fetcher));
+  assert.equal(eBlankAud.status, 401);
+  assert.equal(eBlankAud.code, "invalid_token");
+});
