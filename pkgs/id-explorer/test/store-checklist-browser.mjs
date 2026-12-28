@@ -76,7 +76,7 @@ try {
     if (url.pathname === "/try/store/worker.mjs") { workers++; return js(worker); }
     if (url.pathname === "/try/store/runtime.mjs" || url.pathname === "/try/player/midway.mjs")
       return js(await readFile("../id/examples/roc-web-wasm/web/" + url.pathname.split("/").at(-1)));
-    const asset = /^\/try\/((?:store|community|platforms|player|super)\/[a-z0-9./-]+\.(mjs|css|svg|png))$/.exec(url.pathname);
+    const asset = /^\/try\/((?:store|community|platforms|player|super|services)\/[a-z0-9./-]+\.(mjs|css|svg|png))$/.exec(url.pathname);
     if (asset) {
       const body = await readFile(asset[1]).catch(() => null);
       if (body) return route.fulfill({ body, contentType: {
@@ -175,6 +175,7 @@ try {
   await install("wrong-reader");
   assert.equal(await open.count(), 0);
   await install();
+  assert.match(await page.locator('#cards [aria-current="true"]').innerText(), /Private preview/);
   await open.evaluate(element => element.click());
   assert.equal(pairs.length, 0, "synthetic clicks cannot open the authenticated port");
   await choose(copy);
@@ -214,6 +215,8 @@ try {
   assert.notEqual(await view.innerText(), first);
   await detail.getByRole("button", { name: "Verify demo 1" }).tap();
   await detail.getByText("Verified demo", { exact: true }).waitFor();
+  assert.match(await detail.innerText(), /Restored the saved state/);
+  assert.match(await detail.innerText(), /1 touch command in replay/);
   await detail.getByRole("link", { name: "View Roc source" }).tap();
   const code = detail.locator('pre[aria-label="Roc source text"]');
   await code.waitFor();
@@ -232,7 +235,7 @@ try {
   f.hide(false);
   assert.equal(await player.count(), 0, "restoring identical bytes does not reopen a withdrawn session");
 
-  // A fresh binding has its own wallet. Navigation also dismisses an
+  // A fresh binding has its own wallet. Host replacement dismisses an
   // outstanding permission request without signing or starting a worker.
   const before = workers;
   await open.tap();
@@ -248,6 +251,10 @@ try {
   await ready();
   assert.deepEqual((await state()).decisions, [["grant", ["time.tick"]], ["deny", []]]);
   assert.equal((await state()).started.length, 2);
+  await player.getByRole("button", { name: "End session" }).tap();
+  await player.waitFor({ state: "detached" });
+  await open.tap();
+  await start.waitFor();
   await choose(copy);
   assert.equal(await player.count(), 0);
   assert.equal(await open.count(), 0);

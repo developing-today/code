@@ -3292,7 +3292,8 @@ function browse(prefer = app.snapshot()) {
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
-    const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
+    const caption = privateChecklist(x) ? "Private preview" :
+      x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       isOfficialPlatformListing(x) ? "Browser platform" :
       isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
       isOfficialFixtureSubsetListing(x) ? "Fixture preview" : category(x);
@@ -3448,6 +3449,10 @@ function modeGuide(x) {
 const privateChecklistHost = document.body.hasAttribute("data-private-checklist") &&
   window === top && !community && !hasOverride(new URL(location.href).searchParams);
 let checklistStage, selectedChecklist;
+function privateChecklist(x) {
+  return checklistStage && x.namespace !== "id" && !data.actor.guest && !x.hidden &&
+    checklistStage.reader === data.actor.id && checklistStage.matches(x);
+}
 export function attachPrivateChecklist(stage) {
   if (!privateChecklistHost || checklistStage || !(stage.signal instanceof AbortSignal) ||
       stage.signal.aborted) throw Error("private-store-required");
@@ -3457,10 +3462,10 @@ export function attachPrivateChecklist(stage) {
     stage.signal.removeEventListener("abort",detach);
     checklistStage = undefined;
     selectedChecklist?.abort();
-    if (app && data && visible) show();
+    if (app && data && visible) browse();
   };
   stage.signal.addEventListener("abort",detach,{ once:true });
-  if (app && data && visible) show();
+  if (app && data && visible) browse();
   return detach;
 }
 
@@ -3699,11 +3704,12 @@ function show() {
     });
     actions.append(collection);
   }
+  const privatePreview = privateChecklist(x);
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
   if (x.filename && !x.hidden) {
     const downloads = builtIn && validLaunch && x.filename.endsWith(".wasm") ? tools : actions;
-    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch ? "" : "primary"));
+    downloads.append(button(fileLabel,()=>download(x),"download",validLaunch || privatePreview ? "" : "primary"));
   }
   if (!builtIn && !validLaunch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
@@ -3737,8 +3743,6 @@ function show() {
     }
   }
   body.append(actions);
-  const privatePreview = checklistStage && !builtIn && !data.actor.guest && !x.hidden &&
-    checklistStage.reader === data.actor.id && checklistStage.matches(x);
   if (privatePreview) {
     selectedChecklist = new AbortController();
     const preview = el("div");
@@ -4532,7 +4536,7 @@ async function start() {
     },
   });
   if (
-    "serviceWorker" in navigator &&
+    !privateChecklistHost && "serviceWorker" in navigator &&
     /^https?:$/.test(location.protocol) &&
     !hasOverride(new URLSearchParams(location.search))
   ) {

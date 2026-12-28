@@ -38,3 +38,64 @@ and touch commands, text-only output, restart, signed demo verification,
 authorized source access and immediate withdrawal. The test bridge's byte
 count includes its own encoding. It is unsuitable for release download
 estimates.
+
+## Checklist in a private Store
+
+The private stage uses the actual Store, its signed-in catalog projection
+and Launchpad selection UI. Host it on a dedicated trusted origin with
+`data-private-checklist` on the initial top-level Store body. Keep its
+private modules outside the public asset build. Load
+[the private entry](../store/private-checklist.mjs) with the same Store
+module instance, and bundle the existing sandbox worker alongside it.
+The private page skips Store service worker registration.
+
+```js
+const detach = installChecklist({
+  signal: accountSession.signal,
+  reader: accountSession.id,
+  publisher,
+  app,
+  approval,
+  home,
+  authority,
+  budget,
+  query: { namespace, name: "apps/checklist", version, pin: { binding, target } },
+  wallet: { owner: accountSession.id, keys, append },
+  connect,
+  mountMetrics,
+});
+```
+
+The host provisions every value independently of the listing. `app` is
+the exact Store release UUID. The signed name, manifest target, publisher,
+approval digest, version and owned module digest must all match. This
+stage accepts only the pinned first-party Checklist binary. It excludes
+publisher links, unapproved copies, libraries, late requests and external
+effects. A normal Checklist build requests no clock input. A signed
+profile that asks for clock input gets a host permission prompt before
+the worker starts. Supply the authenticated wallet's signing pair and
+an `append` which returns true only after accepting a signed decision.
+Choices last for this connection. See [host launch decisions](launch-privileges.md).
+
+A trusted click calls `connect(signal)` for a fresh private MessagePort.
+The peer runs [serveRelease](../src/release-service.mjs) with the original
+authenticated request, scoped archive and current policy. Keep signing
+credentials and session values on their respective hosts. Abort the stage
+on principal change. A different selection, loss of the live connection
+or a withdrawal clears the player, source and session snapshot. Restoring
+publication requires a fresh open. There is no disconnected execution grant.
+
+The optional synchronous `mountMetrics({ region, signal, record, budget })`
+runs after verification. It receives a dedicated host container and the
+signed admission record text. Return `{ observe(receipt, metrics), close() }`.
+The host owns authorization and retention. Use warm timing for interactions
+with this already verified release. The signal aborts and the view closes
+when the listing ends. The app can run without this observer.
+
+In Fleet, stage both `apps/checklist-web.wasm` and `apps/launchpad-web.wasm`
+plus the matching Checklist catalog in the owned player directory. Run
+`ID_OWNED_PLAYER=/tmp/owned-32438 node test/store-checklist-browser.mjs`.
+The private Chromium exercise uses an in-memory account, ephemeral keys
+and a signed test profile requesting optional clock access. It verifies
+both wallet choices, the real Store and worker, replay, live withdrawal
+and host cleanup without contacting a deployed service.

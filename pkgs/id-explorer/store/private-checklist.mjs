@@ -33,6 +33,7 @@ export function installChecklist({ signal, reader, publisher, app, approval, que
     const lifetime = AbortSignal.any([signal, selection]);
     const button = document.createElement("button");
     button.type = "button";
+    button.className = "primary";
     button.textContent = "Open private Checklist";
     const state = document.createElement("p");
     state.setAttribute("role", "status");
@@ -49,7 +50,10 @@ export function installChecklist({ signal, reader, publisher, app, approval, que
       const live = AbortSignal.any([lifetime, session.signal]);
       let port, metrics, accepted;
       const finish = () => session.abort();
+      const timeout = setTimeout(finish, 10_000);
+      window.addEventListener("pagehide", finish, { once: true, signal: live });
       live.addEventListener("abort", () => {
+        clearTimeout(timeout);
         try { metrics?.close(); } catch { /* telemetry cannot hold a session open */ }
         dashboard.replaceChildren();
         button.disabled = false;
@@ -58,6 +62,7 @@ export function installChecklist({ signal, reader, publisher, app, approval, que
       try {
         const launchPolicy = createLaunchPolicy({ user: reader, keys, prompt: launchDialog(surface), append });
         port = await connect(live);
+        clearTimeout(timeout);
         if (live.aborted || !region.isConnected) { port.close(); return finish(); }
         const close = await showConnectedRelease(surface, port, query, {
           reader, authority, home, signal: live, budget, launchPolicy,
