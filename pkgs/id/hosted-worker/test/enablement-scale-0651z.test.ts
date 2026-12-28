@@ -33,9 +33,7 @@ function makeValidatedPlan() {
       jurisdictions: {
         us: { durableObjects: "supported", runtimeTypes: "supported" },
       },
-      buckets: [
-        { bucketName: "user-blobs-us", actualJurisdiction: "us" },
-      ],
+      buckets: [{ bucketName: "user-blobs-us", actualJurisdiction: "us" }],
     },
   );
 }

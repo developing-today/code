@@ -244,7 +244,8 @@ async function tenantOpsFetch(
  * export stays open); everything else is a write. The bridge
  * WebSocket counts as a write: a session can push. */
 function isDataPlaneRead(method: string, path: string): boolean {
-  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world" && !isGraphSessionPath(path);
+  if (method === "GET" || method === "HEAD")
+    return path !== "/v1/bridge/ws" && path !== "/ws/world" && !isGraphSessionPath(path);
   return method === "POST" && path === "/v1/bridge/pull";
 }
 

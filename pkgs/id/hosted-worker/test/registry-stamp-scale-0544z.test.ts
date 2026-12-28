@@ -56,12 +56,15 @@ test("registry-stamp constants, TTL parser, and fact-sensitive hashing match con
   assert.equal(registryCacheTtl("0"), 0);
   assert.equal(registryCacheTtl("3600000"), 3_600_000);
   for (const bad of ["-1", "3600001", "10.5", "abc"]) {
-    assert.throws(() => registryCacheTtl(bad), (err: unknown) => {
-      assert.ok(err instanceof FailClosed);
-      assert.equal(err.status, 503);
-      assert.equal(err.code, "invalid_registry_cache_ttl");
-      return true;
-    });
+    assert.throws(
+      () => registryCacheTtl(bad),
+      (err: unknown) => {
+        assert.ok(err instanceof FailClosed);
+        assert.equal(err.status, 503);
+        assert.equal(err.code, "invalid_registry_cache_ttl");
+        return true;
+      },
+    );
   }
 
   const base = sampleBinding();

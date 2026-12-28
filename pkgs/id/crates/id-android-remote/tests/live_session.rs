@@ -244,8 +244,14 @@ async fn translated_drag_and_tap_reach_the_live_host() {
     .await
     .expect("the host answers the tap before the deadline");
     assert_eq!(
-        played.data, "----X----  plays=1 next=O",
+        played.data.lines().next(),
+        Some("----X----  plays=1 next=O"),
         "the drag plays nothing and the tap plays the centre cell"
+    );
+    assert!(
+        played.data.contains("- | - | -\n- | X | -\n- | - | -"),
+        "the rendered grid shows X in the centre cell: {:?}",
+        played.data
     );
     client_endpoint.close().await;
     // The router owns the host endpoint and closes it on shutdown;

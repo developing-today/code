@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_sync::replay::{
-    ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, Progress, Replica, check_id,
-};
+use id_sync::replay::{ALPN, DEFAULT_MAX_CONCURRENT_SLOTS, Progress, Replica, check_id};
 use iroh_base::SecretKey;
 use proptest::prelude::*;
 use tempfile::tempdir;

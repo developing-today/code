@@ -424,20 +424,12 @@ in
       })
       (lib.mkIf cfg.atlas.enable {
         atlas-backup = {
-          Unit.Description = "Daily atlas.db backup - local + R2 + Drive (code#1515)";
+          Unit.Description = "Daily atlas backup - local + backup Drive + Drive (code#1515)";
           Service = {
             Type = "oneshot";
-            # code#14129: run the fleet binary's port of the shell
-            # original (`fleet search backup`, pkgs/fleet/crates/
-            # fleet-search/src/backup.rs) — same destinations, sha256
-            # verification, dedupe, rotation, verdict lines and exit
-            # codes, so the watchdog and the backup log see the same
-            # contract. The vendored shell script (atlas-backup.sh in
-            # this directory) stays in the tree as the rollback path
-            # until one nightly cycle has run on the verb; the verb reads
-            # its Bitwarden token from ~/.config/bws/access-token itself
-            # and finds bws via ~/tools/bin in the PATH below, exactly as
-            # the shell original did.
+            # code#14129/#30782: backupdrive replaces the old R2 leg;
+            # Atlas DB and extracts are independently verified and deduped.
+            # atlas-backup.sh is a DB-only rollback path; it never writes R2.
             ExecStart = "${fleetPackage}/bin/fleet search backup";
             Environment = "PATH=${servicePath}:${home}/tools/bin:/run/current-system/sw/bin";
             TimeoutStartSec = "90m";

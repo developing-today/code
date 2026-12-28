@@ -42,7 +42,7 @@ each job from its prompt.
 
 - **Goal and buttons:** the view always shows a `GOAL` line and a declared,
   state-aware `Buttons:` row (for example `Buttons: [Answer] [+] [-] [Up]
-  [Down] [Hint] [Score] [Quit] [Reset]` while a job is live). Every label
+[Down] [Hint] [Score] [Quit] [Reset]` while a job is live). Every label
   works verbatim typed in the state where it is shown, case- and
   bracket-insensitively (`[Play]`, `PLAY` and `play` are the same command),
   and the Panel actions send the same words. Aliases (`start`, `clue`,
@@ -82,6 +82,7 @@ each job from its prompt.
   Challenge state cannot be typed in as a command, impossible scores and
   states are rejected, and a malformed save starts fresh with a notice
   instead of failing silently.
+
 ## Host ABI & Platform Contracts
 
 - **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)

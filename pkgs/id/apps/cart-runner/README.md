@@ -4,6 +4,8 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Controls
 
+Uppercase W, UP, S and R work, as do the displayed buttons `[JUMP]`, `[SLIDE]`, `[RESET]`, `[HELP]`, `[RESUME]` and `[RST]`.
+
 - `jump` (`j` / `w` / `x` / `up` / `space`) — leap over low (`#`) and double obstacles.
 - `slide` (`s` / `down`) — duck under high obstacles (or slam back to the ground from mid-air into a 4-tick slide).
 - `pause` / `resume` (`p` / `P` toggle) — freeze ticks and movement while `model.phase == "playing"` and drop the `time.tick` subscription.
@@ -19,7 +21,7 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Hosts and checks
 
-`app.toml` declares `id = "cart-runner"` (`name = "Cart Runner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 16 inline `expect` tests.
+`app.toml` declares `id = "cart-runner"` (`name = "Cart Runner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 17 inline `expect` tests.
 
 From `pkgs/id/apps/cart-runner`:
 

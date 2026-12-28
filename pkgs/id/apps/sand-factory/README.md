@@ -9,31 +9,31 @@ A deterministic 24×14 falling-sand physics, cellular reaction, and conveyor log
 
 ## Controls
 
-| Command                          | Action                                                                |
-| -------------------------------- | --------------------------------------------------------------------- |
-| `paint <mat> <x> <y>`            | Paint `<mat>` (symbol or name) at `(x, y)` using current brush radius |
-| `line <mat> <x1> <y1> <x2> <y2>` | Draw a straight line of `<mat>` between two grid coordinates          |
-| `brush <1-3>`                    | Set square brush radius (`1` = single cell, `2` = 3×3, `3` = 5×5)     |
-| `tool <mat>`                     | Select the active material used by `place` / `x`                      |
-| `w` / `a` / `s` / `d`            | Move the cursor (`@`) up, left, down, or right                        |
-| `x` / `place`                    | Paint the active `tool` at the cursor                                 |
-| `erase`                          | Clear cells at the cursor (`.`, free in contract mode)                |
-| `step [N]`                       | Advance the simulation by `1` or `N` ticks (`1..50`)                  |
-| `mode <contract\|sandbox>`       | Sandbox (unscored, progress discarded, campaign kept) or back to a fresh contract |
-| `contract <1-4>`                 | Replay an unlocked contract; later contracts are locked until won via `next` |
-| `blueprints`                     | List built-in and saved blueprints                                    |
-| `blueprint load <name>`          | Stamp a blueprint at the cursor (clamped inside grid bounds)          |
-| `blueprint save <name>`          | Capture a 6×4 region starting at the cursor                           |
-| `blueprint export [name]`        | Emit shareable `id.sand-factory/v1:...` ID-graph triples              |
-| `undo`                           | Restore the grid and budget prior to the last edit                    |
-| `clear`                          | Clear interior cells while preserving the outer stone frame           |
-| `reset`                          | Reset current contract/sandbox (keeps blueprints, tool, brush, cursor, campaign) |
-| `legend` / `help`                | Show the material/reaction table or command guide                     |
-| `hint`                           | Contract tip for **3 budget** (free in sandbox/after finish; lowers grade) |
+| Command                          | Action                                                                                                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `paint <mat> <x> <y>`            | Paint `<mat>` (symbol or name) at `(x, y)` using current brush radius                                                                                  |
+| `line <mat> <x1> <y1> <x2> <y2>` | Draw a straight line of `<mat>` between two grid coordinates                                                                                           |
+| `brush <1-3>`                    | Set square brush radius (`1` = single cell, `2` = 3×3, `3` = 5×5)                                                                                      |
+| `tool <mat>`                     | Select the active material used by `place` / `x`                                                                                                       |
+| `w` / `a` / `s` / `d`            | Move the cursor (`@`) up, left, down, or right                                                                                                         |
+| `x` / `place`                    | Paint the active `tool` at the cursor                                                                                                                  |
+| `erase`                          | Clear cells at the cursor (`.`, free in contract mode)                                                                                                 |
+| `step [N]`                       | Advance the simulation by `1` or `N` ticks (`1..50`)                                                                                                   |
+| `mode <contract\|sandbox>`       | Sandbox (unscored, progress discarded, campaign kept) or back to a fresh contract                                                                      |
+| `contract <1-4>`                 | Replay an unlocked contract; later contracts are locked until won via `next`                                                                           |
+| `blueprints`                     | List built-in and saved blueprints                                                                                                                     |
+| `blueprint load <name>`          | Stamp a blueprint at the cursor (clamped inside grid bounds)                                                                                           |
+| `blueprint save <name>`          | Capture a 6×4 region starting at the cursor                                                                                                            |
+| `blueprint export [name]`        | Emit shareable `id.sand-factory/v1:...` ID-graph triples                                                                                               |
+| `undo`                           | Restore the grid and budget prior to the last edit                                                                                                     |
+| `clear`                          | Clear interior cells while preserving the outer stone frame                                                                                            |
+| `reset`                          | Reset current contract/sandbox (keeps blueprints, tool, brush, cursor, campaign)                                                                       |
+| `legend` / `help`                | Show the material/reaction table or command guide                                                                                                      |
+| `hint`                           | Contract tip for **3 budget** (free in sandbox/after finish; lowers grade)                                                                             |
 | `next`                           | After a win: next contract, campaign score carried. After a loss (hazard or deadline): retry, campaign score restored, failed-attempt points discarded |
-| `run`                            | Advance 10 ticks (same as `step 10`)                                  |
-| `up`/`down`/`left`/`right`       | Cursor aliases for `w`/`s`/`a`/`d` (also `^`/`v`/`<`/`>`)             |
-| `records`                        | Emit host JSON with `app_result` and escaped `graph_triples`          |
+| `run`                            | Advance 10 ticks (same as `step 10`)                                                                                                                   |
+| `up`/`down`/`left`/`right`       | Cursor aliases for `w`/`s`/`a`/`d` (also `^`/`v`/`<`/`>`)                                                                                              |
+| `records`                        | Emit host JSON with `app_result` and escaped `graph_triples`                                                                                           |
 
 ## Materials
 

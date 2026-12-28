@@ -4,17 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AttachmentSource } from "../src/attachment-availability.ts";
-import {
-  MAX_EXPORT_BYTES,
-  exportAttachmentPage,
-  exportAttachmentPageWithMetrics,
-} from "../src/attachment-export.ts";
-import {
-  sha256Hex,
-  type ObjectReadCapability,
-  type Partition,
-  type ReadResult,
-} from "../src/object-plane.ts";
+import { MAX_EXPORT_BYTES, exportAttachmentPage, exportAttachmentPageWithMetrics } from "../src/attachment-export.ts";
+import { sha256Hex, type ObjectReadCapability, type Partition, type ReadResult } from "../src/object-plane.ts";
 import { FailClosed } from "../src/routing.ts";
 
 const PARTITION: Partition = { jurisdiction: "us", tier: "tenant-private" };
@@ -29,10 +20,7 @@ function mockSource(ids: readonly string[]): AttachmentSource {
   };
 }
 
-function makeGrant(
-  contentId: string,
-  overrides: Partial<ObjectReadCapability> = {},
-): ObjectReadCapability {
+function makeGrant(contentId: string, overrides: Partial<ObjectReadCapability> = {}): ObjectReadCapability {
   return {
     contentId,
     jurisdiction: PARTITION.jurisdiction,
@@ -64,24 +52,14 @@ test("exportAttachmentPageWithMetrics rejects malformed maxBytes boundaries befo
   };
 
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_EXPORT_BYTES + 1]) {
-    const res = await exportAttachmentPageWithMetrics(
-      source,
-      plane,
-      async () => null,
-      { maxBytes: bad },
-    );
+    const res = await exportAttachmentPageWithMetrics(source, plane, async () => null, { maxBytes: bad });
     assert.equal(res.ok, false);
     assert.equal(res.refusal.kind, "verification");
     assert.equal(res.refusal.reason, "malformed");
   }
   assert.equal(listCalls, 0);
 
-  const okMax = await exportAttachmentPageWithMetrics(
-    source,
-    plane,
-    async () => null,
-    { maxBytes: MAX_EXPORT_BYTES },
-  );
+  const okMax = await exportAttachmentPageWithMetrics(source, plane, async () => null, { maxBytes: MAX_EXPORT_BYTES });
   assert.equal(okMax.ok, true);
   assert.equal(okMax.value.export.objects.length, 0);
   assert.equal(okMax.value.export.sizeBytes, 0);
@@ -111,11 +89,7 @@ test("exportAttachmentPageWithMetrics fails closed on mismatched or range-scoped
   ];
 
   for (const grant of badGrants) {
-    const res = await exportAttachmentPageWithMetrics(
-      mockSource([id]),
-      plane,
-      async () => grant,
-    );
+    const res = await exportAttachmentPageWithMetrics(mockSource([id]), plane, async () => grant);
     assert.equal(res.ok, false);
     assert.deepEqual(res.refusal, { kind: "attachment", reason: "denied" });
   }
@@ -123,11 +97,7 @@ test("exportAttachmentPageWithMetrics fails closed on mismatched or range-scoped
 });
 
 test("exportAttachmentPageWithMetrics detects digest/head tampering and tracks deterministic phase metrics", async () => {
-  const payloads = [
-    new Uint8Array([1, 2, 3]),
-    new Uint8Array([4, 5, 6, 7]),
-    new Uint8Array([8, 9, 10, 11, 12]),
-  ];
+  const payloads = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6, 7]), new Uint8Array([8, 9, 10, 11, 12])];
   const entries = await Promise.all(
     payloads.map(async (bytes, i) => ({
       id: await sha256Hex(bytes),
@@ -214,8 +184,16 @@ test("exportAttachmentPage maps FailClosed and unexpected reader failures consis
   const id = await sha256Hex(payload);
 
   const cases: { err: unknown; expectedKind: string; expectedReason: string }[] = [
-    { err: new FailClosed(413, "object_too_large", "too big"), expectedKind: "attachment", expectedReason: "byte_limit" },
-    { err: new FailClosed(404, "object_not_found", "missing"), expectedKind: "attachment", expectedReason: "no_verified_copy" },
+    {
+      err: new FailClosed(413, "object_too_large", "too big"),
+      expectedKind: "attachment",
+      expectedReason: "byte_limit",
+    },
+    {
+      err: new FailClosed(404, "object_not_found", "missing"),
+      expectedKind: "attachment",
+      expectedReason: "no_verified_copy",
+    },
     { err: new FailClosed(401, "expired", "expired"), expectedKind: "attachment", expectedReason: "denied" },
     { err: new FailClosed(403, "forbidden", "forbidden"), expectedKind: "attachment", expectedReason: "denied" },
     { err: new Error("socket reset"), expectedKind: "unavailable", expectedReason: "store_unreachable" },

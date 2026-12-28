@@ -17,17 +17,17 @@ address gets the next free one. Each peer starts with its own address as a
 `/32`. Changing the subnet is refused while a peer would fall outside it
 or land on its network, interface or broadcast address.
 
-| Command                          | What it does                                     |
-| -------------------------------- | ------------------------------------------------ |
-| `subnet <cidr>`                  | Sets the tunnel network, from `/8` to `/30`.     |
-| `peer <name> [address]`          | Adds a peer at that address or the next free one |
-| `allow <name> <cidr,cidr…>`      | Replaces the peer's AllowedIPs.                  |
-| `endpoint <name> <host:port>`    | Sets where the peer is reached, or `none`.       |
-| `keepalive <name> <secs \| off>` | Sets PersistentKeepalive.                        |
-| `remove <name>`                  | Removes a peer.                                  |
-| `listen <port>`                  | Sets this interface's UDP ListenPort.            |
-| `config` / `summary`             | Switches between the config and the plan.        |
-| `example`                        | Loads the worked example (idle only).            |
+| Command                          | What it does                                                                    |
+| -------------------------------- | ------------------------------------------------------------------------------- |
+| `subnet <cidr>`                  | Sets the tunnel network, from `/8` to `/30`.                                    |
+| `peer <name> [address]`          | Adds a peer at that address or the next free one                                |
+| `allow <name> <cidr,cidr…>`      | Replaces the peer's AllowedIPs.                                                 |
+| `endpoint <name> <host:port>`    | Sets where the peer is reached, or `none`.                                      |
+| `keepalive <name> <secs \| off>` | Sets PersistentKeepalive.                                                       |
+| `remove <name>`                  | Removes a peer.                                                                 |
+| `listen <port>`                  | Sets this interface's UDP ListenPort.                                           |
+| `config` / `summary`             | Switches between the config and the plan.                                       |
+| `example`                        | Loads the worked example (idle only).                                           |
 | `help` / `reset`                 | Shows help; reset clears an idle plan, or restarts a campaign keeping the plan. |
 
 Commands are single-line and capped at 512 UTF-8 bytes (`core/App.roc`).
@@ -75,7 +75,7 @@ at most D, however many points were banked.
   15, then 30, then 45 points off that job's award; hints stay spent
   across a lost life, and a fourth hint is refused. A correct answer
   scores `50 + 25×level + 25×(tries left − 1) + 10×streak − hint
-  costs`, so later jobs are worth more.
+costs`, so later jobs are worth more.
 - `undo` restores only an uncommitted pick/step — answers, hints and
   finished campaigns are settled and cannot be refunded or revived.
   `score` reports the campaign, `quit` (alias `stop`) leaves it, and

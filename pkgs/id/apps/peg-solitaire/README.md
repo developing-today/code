@@ -33,15 +33,15 @@ The seed picks the hole that starts empty. Seed 0, and every multiple of 33, is 
 
 Every view ends with a state-aware `Buttons:` row. Each button label is exactly a command the parser accepts verbatim — the default-controls deck sends it as-is, and the text box / terminal take the same commands. Only live commands are offered (no `undo`/`reset` before a jump, no `hint` past the cap or after the end, no `next` until a WIN earns it). Button-only play works: `select` a peg that can jump, then press one of its `jump` buttons.
 
-| Surface | Control                                                               |
-| ------- | --------------------------------------------------------------------- |
-| Text    | `select <row,col>` selects a peg that can jump; `deselect` clears it  |
-| Text    | `jump <row,col> <row,col>` jumps from the first hole to the second    |
-| Text    | `hint` (capped, debt), `undo`, `reset` (retry seed, attempt +1)      |
-| Text    | `next` (only after a WIN), `quit`, `resume`                           |
+| Surface | Control                                                                                                                   |
+| ------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Text    | `select <row,col>` selects a peg that can jump; `deselect` clears it                                                      |
+| Text    | `jump <row,col> <row,col>` jumps from the first hole to the second                                                        |
+| Text    | `hint` (capped, debt), `undo`, `reset` (retry seed, attempt +1)                                                           |
+| Text    | `next` (only after a WIN), `quit`, `resume`                                                                               |
 | Pointer | Button row under the board (undo / hint / next / reset bands), routed through the same commands, so gating and debt apply |
-| Pointer | Click a peg that can jump to select it, then click a highlighted hole |
-| Pointer | Click the selected peg again to deselect it; a secondary click undoes |
+| Pointer | Click a peg that can jump to select it, then click a highlighted hole                                                     |
+| Pointer | Click the selected peg again to deselect it; a secondary click undoes                                                     |
 
 Rows and columns are numbered from 1, so the centre is `4,4`. Pointer events expect a JSON `type: "pointer"`, `event: "release"`, `is_click: true` payload with 0-based `x` (column) and `y` (row) and `button` set to `"primary"` or `"secondary"`. Junk, unknown and extra-argument input is a loud `ERROR:` notice and changes nothing else; a real click that does nothing is likewise an `ERROR:` (non-click pointer events such as presses are filtered silently).
 

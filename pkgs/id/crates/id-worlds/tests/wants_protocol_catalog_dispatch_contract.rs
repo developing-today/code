@@ -88,7 +88,8 @@ fn all_sensor_caps_are_excluded_from_world_limits_default_ceiling() {
 }
 
 #[test]
-fn subscription_parse_recognizes_host_armed_subscriptions_and_marks_unimplemented_catalog_subs_unknown() {
+fn subscription_parse_recognizes_host_armed_subscriptions_and_marks_unimplemented_catalog_subs_unknown()
+ {
     assert_eq!(Subscription::parse("players"), Subscription::Players);
     assert_eq!(
         Subscription::parse("time.tick:1000"),

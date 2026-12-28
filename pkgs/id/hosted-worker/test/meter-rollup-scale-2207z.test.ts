@@ -110,7 +110,8 @@ describe("meter-rollup scale & hardening (2207z)", () => {
   it("refuses missing jurisdiction and completes empty-table tick with WFP readiness metadata", async () => {
     const missingReg = { binding: async () => null } as unknown as TenancyRegistry;
     await assert.rejects(
-      () => readBindingRollup({}, () => ({ fetch: async () => new Response("{}") }), "missing", "2026-12-25", missingReg),
+      () =>
+        readBindingRollup({}, () => ({ fetch: async () => new Response("{}") }), "missing", "2026-12-25", missingReg),
       /no central tenant jurisdiction/,
     );
 

@@ -965,8 +965,11 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
         .unwrap();
     assert!(matches!(err, Error::Fatal(_)), "{err}");
 
-    // Index strategies are not offered on the shard path.
-    let err = be
+    // Index strategies are served per shard (#32979): this set's
+    // shards carry no verified index, so an index-mode request is
+    // answered by the exact scan — the same pool as scan mode,
+    // not a refusal.
+    let idx_pools = be
         .branch_pools(
             &BranchQuery {
                 query_text: None,
@@ -979,9 +982,9 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
             },
             &f,
         )
-        .err()
         .unwrap();
-    assert!(err.to_string().contains("exact-cosine scan only"), "{err}");
+    let idx_got: Vec<i64> = idx_pools.vector.iter().map(|h| h.chunk_id).collect();
+    assert_eq!(idx_got, want.iter().map(|w| w.0).collect::<Vec<_>>());
 
     // FTS-only never touches the shards.
     let pools = be

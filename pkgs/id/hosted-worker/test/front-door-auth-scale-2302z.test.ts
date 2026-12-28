@@ -133,9 +133,7 @@ test("frontDoorCallersFromEnv and cachedFrontDoorCallersFromEnv fail closed on b
 
 test("authenticateFrontDoor enforces 401 for missing/bad bearer and 403 for mismatched routing headers", () => {
   const bindingId = "12".repeat(16);
-  const directory = frontDoorCallersFromEnv(
-    JSON.stringify([{ token: "live-token", bindingId, jurisdiction: "eu" }]),
-  );
+  const directory = frontDoorCallersFromEnv(JSON.stringify([{ token: "live-token", bindingId, jurisdiction: "eu" }]));
 
   assert.throws(
     () => authenticateFrontDoor(new Request("https://hosted.example/v1/state"), directory),

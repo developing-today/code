@@ -22,7 +22,7 @@ Score is 10 points per column plus 500 for getting out, scaled by level (Easy 3/
 
 | Command | Action                                                                                                 |
 | ------- | ------------------------------------------------------------------------------------------------------ |
-| `retry` | Archive the current flight into the overlay timeline and restart the same seed, difficulty and streak |
+| `retry` | Archive the current flight into the overlay timeline and restart the same seed, difficulty and streak  |
 | `trace` | Toggle `id.replay-overlay/v1` JSON export compatible with `pkgs/id-explorer/player/replay-overlay.mjs` |
 | `graph` | Toggle ID-graph `{"operations":[...]}` export produced by `Graph.plan`                                 |
 

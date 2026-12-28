@@ -108,7 +108,10 @@ fn make_host() -> Result<SurfaceHost, TestCaseError> {
             },
         )]),
     };
-    if surfaces.define_document(&make_owner(), doc_def, TEST_T0).is_err() {
+    if surfaces
+        .define_document(&make_owner(), doc_def, TEST_T0)
+        .is_err()
+    {
         return Err(TestCaseError::fail("failed to define test document"));
     }
     Ok(SurfaceHost::new(surfaces))
@@ -147,9 +150,14 @@ fn poison_surface_host(host: &SurfaceHost) {
     let _ = std::thread::scope(|scope| {
         scope
             .spawn(|| {
-                let _ = host.write(&make_editor(1), &plan_surface(), TEST_T0, |_| -> Result<(), SurfaceError> {
-                    panic!("simulated writer crash for poison isolation test")
-                });
+                let _ = host.write(
+                    &make_editor(1),
+                    &plan_surface(),
+                    TEST_T0,
+                    |_| -> Result<(), SurfaceError> {
+                        panic!("simulated writer crash for poison isolation test")
+                    },
+                );
             })
             .join()
     });

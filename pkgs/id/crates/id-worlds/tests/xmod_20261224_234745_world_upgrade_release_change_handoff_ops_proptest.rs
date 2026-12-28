@@ -5,11 +5,10 @@
 //! Seed: Gemini|2026-12-24T23:47:45-06:00|2026-12-25T05:47:45Z
 
 use id_worlds::world::{
-    ActivationRecord, ClientRoute, Coordinator, CoordinatorError, DowngradePlan,
-    DowngradeRefusal, HandoffOperations, HandoffStage, OperationKind, OpsError, ProgramSnapshot,
-    ReleaseChange, ReleaseId, RouteDecision, RunningProgram, SNAPSHOT_FORMAT_CURRENT,
-    SNAPSHOT_FORMAT_V1, SNAPSHOT_MAGIC, UpgradeOutcome, classify_release_change, plan_downgrade,
-    upgrade_program,
+    ActivationRecord, ClientRoute, Coordinator, CoordinatorError, DowngradePlan, DowngradeRefusal,
+    HandoffOperations, HandoffStage, OperationKind, OpsError, ProgramSnapshot, ReleaseChange,
+    ReleaseId, RouteDecision, RunningProgram, SNAPSHOT_FORMAT_CURRENT, SNAPSHOT_FORMAT_V1,
+    SNAPSHOT_MAGIC, UpgradeOutcome, classify_release_change, plan_downgrade, upgrade_program,
 };
 use proptest::prelude::*;
 

@@ -163,9 +163,8 @@ impl PipelineTransport for SqliteTransport {
                 Some("execute") => {
                     let stmt = item.get("stmt").cloned().unwrap_or(Json::Null);
                     let mut fault = self.boundary_fault.lock().unwrap();
-                    let inject = fault.is_some_and(|sql| {
-                        stmt.get("sql").and_then(Json::as_str) == Some(sql)
-                    });
+                    let inject = fault
+                        .is_some_and(|sql| stmt.get("sql").and_then(Json::as_str) == Some(sql));
                     if inject {
                         fault.take();
                         return Err(TursoError::Protocol("injected boundary failure".to_owned()));

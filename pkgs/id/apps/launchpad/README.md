@@ -52,18 +52,18 @@ Alongside catalog navigation, `core/App.roc` (36 inline `expect` tests) supports
 
 An additive arcade mode over the catalog's own domain: identify the hidden
 listing each round. It needs no loaded catalog — it plays over a built-in
-deck of twelve listings, rotated deterministically from the seed (round *r*
+deck of twelve listings, rotated deterministically from the seed (round _r_
 targets deck index `(seed % 12 + (r - 1) * 5) % 12`, so rounds never repeat).
 Keyboard/text commands always work; the declared buttons send the same words.
 
-| Command             | Effect                                                                 |
-| ------------------- | ---------------------------------------------------------------------- |
-| `challenge [seed]`  | Start (alias `play`); default seed 7. While a game is running it refuses to reset it — use `restart`. Replaying a seed already seen carries 150 pt debt; a new seed is clean. |
-| `answer <...>`      | Guess the listing (alias `guess`), case-insensitively. Round 1 accepts the exact ID only (title is the clue), round 2 title/slug only (ID is the clue), rounds 3–5 any form, final round exact ID only. Right listing, wrong form: `NOTICE:`, no life lost. |
-| `hint`              | Escalating hint, costing points: category (−15), title pattern (−30), exact ID (−50). Three per round, six per game; cost the score cannot cover becomes debt eaten by the next award, so hints are never free. |
-| `next`              | Advance after solving a round. Outside a challenge, `next` still moves the catalog cursor. |
-| `restart`           | Restart preserving the seed setup (default seed when never played), with the 150 pt replay debt. |
-| `quit`              | Leave the challenge; the catalog and selection are untouched.          |
+| Command            | Effect                                                                                                                                                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `challenge [seed]` | Start (alias `play`); default seed 7. While a game is running it refuses to reset it — use `restart`. Replaying a seed already seen carries 150 pt debt; a new seed is clean.                                                                               |
+| `answer <...>`     | Guess the listing (alias `guess`), case-insensitively. Round 1 accepts the exact ID only (title is the clue), round 2 title/slug only (ID is the clue), rounds 3–5 any form, final round exact ID only. Right listing, wrong form: `NOTICE:`, no life lost. |
+| `hint`             | Escalating hint, costing points: category (−15), title pattern (−30), exact ID (−50). Three per round, six per game; cost the score cannot cover becomes debt eaten by the next award, so hints are never free.                                             |
+| `next`             | Advance after solving a round. Outside a challenge, `next` still moves the catalog cursor.                                                                                                                                                                  |
+| `restart`          | Restart preserving the seed setup (default seed when never played), with the 150 pt replay debt.                                                                                                                                                            |
+| `quit`             | Leave the challenge; the catalog and selection are untouched.                                                                                                                                                                                               |
 
 Six escalating rounds: title→ID, ID→title, title pattern + category,
 pattern only, category only, then category with the exact ID required.
@@ -134,7 +134,7 @@ JS
 | `app.id` / `app.name` / `app.version`        | `launchpad` / `ID Launchpad` / `0.1.0`                                                                    |
 | `app.primary_genre` / `app.genres`           | `productivity` / `["productivity", "dev-tool"]`                                                           |
 | `program.kind` / `program.source`            | `roc-world` / `program/`                                                                                  |
-| `interfaces.web.mode` / `route`              | `adapter` / `/try/store` (intentional ID Explorer catalog route, rather than `/launchpad`)               |
+| `interfaces.web.mode` / `route`              | `adapter` / `/try/store` (intentional ID Explorer catalog route, rather than `/launchpad`)                |
 | `platforms.supported`                        | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` |
 | `platforms.default_surface` / `line_mode`    | `semantic` / `true`                                                                                       |
 | `platforms.wasm_bundle`                      | `web/launchpad-web.wasm`                                                                                  |

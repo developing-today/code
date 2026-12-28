@@ -29,7 +29,10 @@ fn assert_five_key_refusal_events(
     assert_eq!(res_obj.get("cap"), Some(&serde_json::json!("result")));
     assert_eq!(res_obj.get("id"), Some(&serde_json::json!("req-1")));
     assert_eq!(res_obj.get("ok"), Some(&serde_json::json!(false)));
-    assert_eq!(res_obj.get("error"), Some(&serde_json::json!(expected_code)));
+    assert_eq!(
+        res_obj.get("error"),
+        Some(&serde_json::json!(expected_code))
+    );
     assert_eq!(
         res_obj.get("reason"),
         Some(&serde_json::json!(expected_reason))
@@ -47,7 +50,10 @@ fn assert_five_key_refusal_events(
         Some(&serde_json::json!("loc.watch:5000"))
     );
     assert_eq!(sub_obj.get("ok"), Some(&serde_json::json!(false)));
-    assert_eq!(sub_obj.get("error"), Some(&serde_json::json!(expected_code)));
+    assert_eq!(
+        sub_obj.get("error"),
+        Some(&serde_json::json!(expected_code))
+    );
     assert_eq!(
         sub_obj.get("reason"),
         Some(&serde_json::json!(expected_reason))
