@@ -5,6 +5,7 @@ import { snapshotControl, verifyControl } from "./namespace-control-signatures.m
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { activeAccount, catalogRoot, initializeControl } from "./namespace-state.mjs";
+import { AccountNotifications, notifyIntake } from "./account-notifications.mjs";
 import { assessCopyright, initializeCopyright, readContact, saveContact, validateCopyright } from "./takedown-copyright.mjs";
 import { appendModeration, assessModeration, holdFiling, initializeTransparency, logDecision, moderationSource,
   pendingFilings, screenFiling, transparency, validateModeration } from "./takedown-transparency.mjs";
@@ -90,6 +91,7 @@ export class TakedownIntake {
     initializeCounters(sql);
     initializeTransparency(sql);
     initializeCopyright(sql);
+    this.notifications = new AccountNotifications(accounts, trust);
   }
 
   #session(session) {
@@ -253,6 +255,7 @@ export class TakedownIntake {
       if (review.hold) holdFiling(sql, id, signed, review, receipt);
       else this.#open(id, signed, review, receipt);
       if (captured) saveContact(sql, id, captured);
+      notifyIntake(sql, id, event, review, at);
       return { id };
     });
   }

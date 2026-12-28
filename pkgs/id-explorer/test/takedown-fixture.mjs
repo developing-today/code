@@ -61,6 +61,10 @@ export async function fixture(t) {
                   standing: this.badStanding ? "blocked" : "good", gate: "standard",
                   minAgeMs: 0, minActivity: 1, verification: null } };
             },
+            notificationSource: ref => this.source?.ref === ref ? this.source : null,
+            canFollow: (actor, kind, subject) => subject !== proof(98) && subject !== this.unfollowable,
+            canReadActivity: (actor, ref) => ref !== this.revoked,
+            canReadReview: (actor, ref) => ref !== this.revoked,
             goodStanding: () => !this.badStanding,
             objectOwner: () => this.owner ?? "${operator}",
             ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
@@ -164,6 +168,14 @@ export async function fixture(t) {
               contacts: authority.sql("SELECT count(*) AS n FROM takedown_contacts")[0].n,
               reads: authority.sql("SELECT count(*) AS n FROM takedown_contact_reads")[0].n });
             else if (op === "official") return Response.json(await this.intake.file(request, value.signed, value.contact));
+            else if (op === "notifications") return Response.json(await this.intake.notifications.handle(request, value));
+            else if (op === "source") {
+              this.source = value;
+              try { return Response.json({ id: this.intake.notifications.recordSource(value.ref) }); }
+              finally { this.source = null; }
+            }
+            else if (op === "revoke") this.revoked = value;
+            else if (op === "unfollowable") this.unfollowable = value;
             else if (op === "pending") return Response.json(await this.intake.pending(request, value));
             else if (op === "moderate") return Response.json(await this.intake.moderate(request, value));
             else if (op === "log") return Response.json(this.intake.publicLog(value));
@@ -187,7 +199,8 @@ export async function fixture(t) {
             } else if (op === "bytes") return Response.json(await this.bytes());
             return Response.json({});
           } catch (error) {
-            if (error.message !== "takedown-intake-refused" && error.code !== "dispute") throw error;
+            if (!["takedown-intake-refused", "notification-refused"].includes(error.message) &&
+              error.code !== "dispute") throw error;
             return Response.json({ refused: true });
           } finally { authority.attestAction = original; }
         }
