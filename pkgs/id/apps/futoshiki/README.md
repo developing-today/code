@@ -59,7 +59,7 @@ The layout follows the other games here: the game lives in `core/App.roc`; `prog
 
 - **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `name = "Futoshiki"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/futoshiki"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/futoshiki-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:290`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:289-290` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))
 - **Entrypoints & tests:** `program/main.roc`, `web/main.roc` (`App.program`), `stdio/main.roc` (`App.stdio_program`), and `core/App.roc` (22 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)
 
 ## Scheduled CI & Fleet Registry
@@ -73,7 +73,7 @@ Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet 
 
 `futoshiki` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/futoshiki` (`wasm_bundle = "web/futoshiki-web.wasm"`).
 
-- **`roc-world` native host (`program/main.roc` -> `App.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-world` host (`program/main.roc` -> `App.program`):** targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **`wants` capability contract (`core/App.roc:290`):** returns `"{}"` (no host subscriptions or capability requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **`wants` capability contract (`core/App.roc:289-290`):** returns `"{}"` (no host subscriptions or capability requests per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in `app.toml`.
