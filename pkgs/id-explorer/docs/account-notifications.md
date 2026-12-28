@@ -42,8 +42,8 @@ Takedown intake records content, namespace, regular copyright and official
 DMCA form notifications in the filing transaction. Held reports enter
 screening. The same notification opens the case once approved. Existing
 account reviews use the user category. Retained DMCA receipts use the
-priority destination. The isolated fixture provides synthetic references
-only. The #32560 coexistence proposal remains under review. This integration
+priority destination. The isolated fixture uses synthetic delivery receipts.
+The #32560 coexistence proposal remains under review. This integration
 does not consume mail, send notifications outside the catalog or mount a
 public route. The shared admin interface is tracked in #32553.
 
@@ -97,9 +97,38 @@ the report, evidence, private reasons or accuser to the owner. A counter or
 appeal keeps the current restriction until a signed ruling changes it.
 
 This covers the notifications and takedown slice of #32553. The harness
-uses synthetic account review and retained-delivery references. Real host
+uses signed account reports and synthetic delivery references. Real host
 mounts, production activity adapters, live mail and wider PM administration
 remain separate work.
+
+## Private account reports
+
+The authenticated ID or PM host supplies a list of permitted
+`{ id, label }` entries in `host.reportTargets`. The form displays the full
+selected account ID, clears the reason and optional evidence on target
+change, and uses the current account signer. Only the trusted catalog
+chooses which accounts and evidence the reporter may reference.
+
+- Bind `reportUser` and `reviewUser` to the corresponding methods on
+  `TakedownIntake`. Each receives a same-origin POST and one signed
+  command. Provide `reportableAccount(actor, target)` returning a verified
+  `{ id, proof, classification }` or no result. Also provide the normal
+  standing, evidence, key and classification checks.
+- A filing requires a current account in good standing, a different
+  active target, a reason and up to 32 distinct graph references. Its
+  immutable home receipt and private notice commit together. The inbox
+  shows only an opaque reference until the operator opens it.
+- Bind `accountReport` to `intake.accountReport(request, input.id)`.
+  A direct operator session needs private clearance and the current
+  `canReadReview(actor, id)` grant. The catalog verifies both signatures
+  before showing the reporter, target, statement and evidence.
+- An independent operator can sign a referral or dismissal with a
+  reason. A second decision cannot replace it. Reading a notice leaves
+  the report pending. Any change to sign-in, response access or profile
+  visibility requires its own separate administration decision.
+
+These reports have no automatic enforcement, public log entry or email
+delivery. Graph takedowns retain their four original scopes and procedures.
 
 ## Private Circles integration
 
