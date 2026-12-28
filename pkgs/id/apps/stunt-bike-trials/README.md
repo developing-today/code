@@ -128,3 +128,10 @@ independent JavaScript port after every command.
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `game/Game.roc:873-879` returns
+  `"{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` while
+  `model.running and model.state == riding` and `"{}"` otherwise (100 ms `time.tick`
+  subscription per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)),
+  matching `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`;
+  `Game.program` at `game/Game.roc:58`, `Game.stdio_program` at `game/Game.roc:69`,
+  38 inline `expect` checks).
