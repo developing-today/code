@@ -189,7 +189,7 @@ export class AppBindings {
     };
   }
 
-  async commit(input) {
+  async commit(input, authorized = () => true) {
     const { record, signature } = snapshot(input);
     const { app, action } = record;
     const prior = this.head(app);
@@ -201,7 +201,9 @@ export class AppBindings {
     requireLedger(await verifies(issuer, signature, "app-binding", record), "bad-binding-signature");
     let inserted = false;
     const accepted = this.#storage.transactionSync(() => {
+      // Recheck any authenticated caller after asynchronous verification.
       // Another commit or a namespace transfer can land during verification.
+      requireLedger(authorized() === true, "binding-authorization-changed");
       const current = this.head(app);
       if (current?.signature === signature && JSON.stringify(record) === JSON.stringify(current.record)) return current;
       requireLedger(current?.id === prior?.id, "stale-binding");

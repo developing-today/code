@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { MessageChannel } from "node:worker_threads";
+import { fixture } from "./connected-listing-fixture.mjs";
+import { identityFixture } from "./release-identity-fixture.mjs";
+import { openApp, publisherApp } from "./private-app-fixture.mjs";
+import { owner } from "./release-fixture.mjs";
+import { signer } from "./payments/conformance.mjs";
+import { sign, verifies } from "../src/payments/signing.mjs";
+import { verifyAppAction } from "../src/payments/app-actions.mjs";
+import { graphRecord } from "../src/namespace-registry.mjs";
+
+async function setup(t) {
+  const f = await identityFixture(t, await fixture(t, "reviewed", true));
+  const resource = f.demo.id;
+  const receipts = new Map();
+  const actions = {
+    allow: action => action.app === f.id && action.resource === resource && action.reader === owner,
+    commit(id, receipt) {
+      assert.equal(graphRecord(receipt).id, id);
+      receipts.set(id, receipt);
+      return true;
+    },
+  };
+  async function session(account) {
+    const request = new Request("https://id.test", { headers: { cookie: "__Host-launchpad=" + "b".repeat(64) } });
+    const hash = await f.accounts.session(request);
+    f.db.sql.exec("INSERT INTO web_sessions VALUES(?,?,?)", hash, account, Date.now() + 60_000);
+    return { request, hash };
+  }
+  return { ...f, resource, actions, sessionFor: session, records: receipts,
+    logout: hash => f.db.sql.exec("DELETE FROM web_sessions WHERE hash=?", hash),
+    publish: options => publisherApp(t, f, { actions, ...options }) };
+}
+
+test("#32555 admission authenticates the publisher through the binding transaction", async t => {
+  const f = await setup(t);
+  await assert.rejects(f.publish({ request: new Request("https://id.test") }));
+  const other = await f.sessionFor("u-" + "2".repeat(64));
+  await assert.rejects(f.publish({ request: other.request }));
+  await assert.rejects(f.publish({ admission: { ...f.trusted, currentPublisher: () => false } }));
+  assert.equal(f.registry.head(f.id), null);
+  assert.equal(f.db.sql.exec("SELECT * FROM app_wrapped_keys").toArray().length, 0);
+  const commit = f.registry.commit.bind(f.registry);
+  f.registry.commit = (...args) => { f.logout(f.session); return commit(...args); };
+  await assert.rejects(f.publish());
+  assert.equal(f.registry.head(f.id), null);
+});
+
+test("#32555 private admission signs once and authorizes only the connected host's scoped actions", async t => {
+  const f = await setup(t);
+  const app = await f.publish(), head = f.registry.head(f.id);
+  assert.equal(app.binding, head.id);
+  assert.ok(await verifies(f.keyHex, head.signature, "app-binding", head.record));
+  assert.equal(f.registry.provenance(app.binding).id, app.binding);
+  assert.equal((await f.publish()).binding, app.binding);
+  assert.equal(f.registry.history(f.id).length, 1);
+  const viewer = await f.sessionFor(owner);
+  const { port1, port2 } = new MessageChannel();
+  const unopened = app.serve(port1, viewer.request);
+  t.after(() => { unopened.disconnect(); port2.close(); });
+  await assert.rejects(unopened.act("ops", f.resource));
+  const { service, release } = await openApp(t, f, app, viewer.request);
+  assert.ok((await release.run({ actions: [{ op: "view" }] })).ok);
+  for (const name of ["act", "currency", "challenge", "key", "rotate", "control", "signPublisher"]) {
+    assert.ok(!(name in release));
+  }
+  f.logout(f.session);
+  await assert.rejects(app.rotate());
+  await assert.rejects(app.control("revoke", app.binding, "stop"));
+  await assert.rejects(service.act("ops", f.manifest.id));
+  await assert.rejects(service.act("export-key", f.resource));
+  await assert.rejects(service.act("secrets", "arbitrary-text"));
+  assert.equal(f.custody.log(f.id).length, 0);
+  for (const purpose of ["record", "attest", "ops", "secrets"]) {
+    const id = await service.act(purpose, f.resource);
+    const receipt = f.records.get(id);
+    assert.equal(receipt.action.reader, owner);
+    assert.equal(receipt.action.manifest, f.manifest.id);
+    assert.equal(receipt.action.binding, app.binding);
+    assert.ok(await verifyAppAction(f.registry, id, receipt));
+    assert.ok(!JSON.stringify(receipt).includes(viewer.hash));
+    const changed = structuredClone(receipt);
+    changed.action.resource = f.manifest.id;
+    assert.equal(await verifyAppAction(f.registry, graphRecord(changed).id, changed), false);
+    if (receipt.statement) {
+      const wrong = structuredClone(receipt);
+      wrong.statement.nonce = "0".repeat(64);
+      assert.equal(await verifyAppAction(f.registry, graphRecord(wrong).id, wrong), false);
+    }
+  }
+  assert.equal(f.custody.log(f.id).length, 4);
+  f.logout(viewer.hash);
+  await assert.rejects(service.act("ops", f.resource));
+  await f.transition("revoke");
+  assert.ok(service.signal.aborted);
+  for (const [id, receipt] of f.records) assert.ok(await verifyAppAction(f.registry, id, receipt));
+});
+
+test("#32555 an operator suspension stops the host, retaining publisher appeal and revocation", async t => {
+  const f = await setup(t), app = await f.publish();
+  const { service } = await openApp(t, f, app);
+  await assert.rejects(app.control("suspend", app.binding, "denied"));
+  const suspension = await f.transition("suspend");
+  assert.ok(service.signal.aborted);
+  await assert.rejects(service.act("secrets", f.resource));
+  await assert.rejects(app.rotate());
+  await assert.rejects(app.control("appeal", app.binding, "stale"));
+  const appeal = await app.control("appeal", suspension.id, "review");
+  assert.equal(appeal.status, "suspended");
+  await assert.rejects(f.publish());
+  await f.transition("reinstate");
+  const next = await f.publish();
+  const fresh = await openApp(t, f, next);
+  await fresh.service.act("ops", f.resource);
+  const revoked = await next.control("revoke", next.binding, "stop");
+  assert.equal(revoked.status, "revoked");
+  assert.ok(fresh.service.signal.aborted);
+  await assert.rejects(fresh.service.act("ops", f.resource));
+  await assert.rejects(f.publish());
+  assert.equal(f.records.size, 1);
+});
+
+test("#32555 only current app policy and live signed admission can commit a host action", async t => {
+  const f = await setup(t), app = await f.publish();
+  const { service } = await openApp(t, f, app);
+  let checks = 0;
+  f.actions.allow = () => ++checks === 1;
+  await assert.rejects(service.act("secrets", f.resource));
+  assert.equal(checks, 2);
+  f.actions.allow = () => true;
+  f.actions.commit = () => false;
+  await assert.rejects(service.act("ops", f.resource));
+  f.status.packet = await f.reissue({ approval: "2".repeat(64) });
+  await assert.rejects(service.act("record", f.resource));
+  assert.equal(f.records.size, 0);
+});
+
+test("#32555 external possession, rotation and withdrawal retain signed historical evidence only", async t => {
+  const f = await setup(t), [one, two] = await Promise.all([signer(), signer()]);
+  const external = async (app, key, domain, body) =>
+    sign(key === one.id ? one.key : two.key, domain, body);
+  const admission = { ...f.trusted, selfHostedKey: one.id, signExternal: external };
+  await assert.rejects(f.publish({ admission: { ...admission,
+    signExternal: (a, k, d, b) => sign(two.key, d, b) } }));
+  const app = await f.publish({ admission });
+  const { service } = await openApp(t, f, app);
+  const id = await service.act("ops", f.resource);
+  await assert.rejects(app.rotate(one.id));
+  const rotated = await app.rotate(two.id);
+  assert.ok(service.signal.aborted);
+  assert.equal(rotated.key, two.id);
+  assert.equal(rotated.app, f.id);
+  assert.equal(rotated.record.previous, app.binding);
+  assert.ok(await verifyAppAction(f.registry, id, f.records.get(id)));
+  await assert.rejects(f.publish({ admission }));
+  const next = await f.publish({ admission: { ...admission, selfHostedKey: two.id,
+    async signExternal(...args) {
+      const value = await external(...args);
+      await f.transition("suspend");
+      return value;
+    },
+  } });
+  const fresh = await openApp(t, f, next);
+  await assert.rejects(fresh.service.act("secrets", f.resource));
+  assert.equal(f.records.size, 1);
+  assert.equal(f.custody.log(f.id).length, 0);
+  assert.equal(f.db.sql.exec("SELECT * FROM app_wrapped_keys").toArray().length, 0);
+});
