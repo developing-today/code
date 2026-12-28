@@ -51,3 +51,28 @@ declines altered bytes and serves the original object while the sender is
 absent. The name belongs to a different primary namespace on each home.
 This exercise transfers bytes only. It grants no permission to execute
 the transferred code and establishes no public federation trust.
+
+### Private transfer evidence
+
+Use `copyPublicFile` from `src/public-replica.mjs` only in a trusted host.
+The selected root must contain exactly one file, no external sources and
+its verified bytes. The reader chooses the exact object and hash in
+advance. The host supplies its own authorization callbacks, source read,
+destination write and independent destination readback. Keep the sender's
+and the receiver's service sessions separate. The destination write is
+an explicit local publication. Neither a signed observation nor a network
+connection permits publication, name binding or execution.
+
+When the sender participates, pass its cleared receipts in parent-first
+order ending with the actual serve record. Use an independently trusted
+actor and a private observation store for the same evidence scope. Only
+an authorized host should inspect or transfer receipt records. The helper
+reports an unsigned sender, gaps and incomplete ancestry separately. The
+receiver signs its own pull and signs a hold only after checked readback.
+If the readback fails, a local copy may exist without a verified hold.
+Authorization and freshness must be checked anew before use.
+
+The two-instance test sends app bytes across loopback. It passes cleared
+receipts through private test callbacks and reopens the receiver's R2
+store before auditing all four operations. Cross-machine receipt transport
+and production keys are separate work.
