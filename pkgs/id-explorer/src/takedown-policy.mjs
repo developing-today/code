@@ -26,10 +26,11 @@ export class TakedownPolicy {
     // One lift never cancels an independent suspension on the same target.
     // Return the bounded public vocabulary only. No case, operator, reporter,
     // reason text, receipt, counts or evidence escape into the resolver.
-    const rows = this.#sql(`SELECT DISTINCT coalesce(d.state,i.initial) AS state,
+    const rows = this.#sql(`SELECT DISTINCT coalesce(n.effect,d.state,i.initial) AS state,
       coalesce(d.rationale,i.rationale) AS rationale FROM takedown_items i
       LEFT JOIN takedown_decisions d ON d.seq=(SELECT max(seq) FROM takedown_decisions
         WHERE filing=i.filing AND item=i.item)
+      LEFT JOIN takedown_notices n ON n.decision=d.id
       WHERE i.scope=? AND i.subject=? AND i.namespace=? ORDER BY state,rationale`, scope, id, namespace);
     return rows.filter(row => row.state !== "clear").map(({ state, rationale }) => ({
       scope, state, rationale, ...(state === "annotated" ? { label: "under takedown review" } : {}),

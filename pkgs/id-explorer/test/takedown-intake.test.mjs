@@ -39,6 +39,9 @@ async function fixture(t) {
       import { descriptor, digest, unpack } from "./graph/pack.mjs";
       import { loadBatch } from "./graph/batch.mjs";
       const proof = n => digest(Uint8Array.of(n));
+      const wall = Date.now;
+      let offset = 0;
+      Date.now = () => wall() + offset;
       export class CatalogFixture {
         constructor(state) {
           this.accounts = new PublisherAccounts(state.storage);
@@ -48,6 +51,13 @@ async function fixture(t) {
             operator: id => id === "${operator}" && !this.demoted,
             ceiling: () => this.restricted ? "internal" : "private",
             goodStanding: () => !this.badStanding,
+            objectOwner: () => this.owner ?? "${operator}",
+            ongoingFraud: () => this.fraud ? { proof: proof(38), expires: Date.now() + 120000 } : null,
+            publicText: text => text === "reviewed",
+            disputeEvidence: (actor, namespace, evidence, ground) =>
+              ground === "takedown" && [proof(12),proof(13),proof(14)].includes(evidence),
+            newEvidence: (id, evidence) => evidence === proof(14),
+            reconsider: () => proof(42),
             pervasive: () => this.pervasive ? proof(66) : null,
             subject: target => target.id !== proof(99) &&
               { ...target, proof: proof(3), classification: target.id === proof(7) ? "private" : "public" },
@@ -101,6 +111,7 @@ async function fixture(t) {
             if (interrupt === "standing") this.badStanding = true;
             if (interrupt === "demote") this.demoted = true;
             if (interrupt === "scope") this.pervasive = false;
+            if (interrupt === "fraud") this.fraud = false;
             if (interrupt === "ceiling") this.restricted = true;
           };
           if (interrupt) authority.attestAction = async (...args) => {
@@ -115,6 +126,14 @@ async function fixture(t) {
             else if (op === "reports") return Response.json(await this.intake.reports(request, value.id, value.page));
             else if (op === "file") return Response.json(await this.intake.file(request, value));
             else if (op === "decide") return Response.json(await this.intake.decide(request, value));
+            else if (op === "clock") offset = value;
+            else if (op === "fraud") this.fraud = value;
+            else if (op === "owner") this.owner = value;
+            else if (op === "review") return Response.json(await this.intake.review(request, value));
+            else if (op === "reviews") return Response.json(await this.intake.reviews(request, value.id, value.page));
+            else if (op === "notices") return Response.json(await this.intake.notices(request, value));
+            else if (op === "dispute") return Response.json(authority.sql(
+              "SELECT case_id,namespace,status,freeze,round,deadline FROM namespace_disputes WHERE case_id=?", value)[0]);
             else if (op === "history") return Response.json(await this.intake.decisions(request, value.id, value.page));
             else if (op === "pervasive") this.pervasive = value;
             else if (op === "inspect") return Response.json(this.policy.inspect(value));
@@ -130,7 +149,7 @@ async function fixture(t) {
             } else if (op === "bytes") return Response.json(await this.bytes());
             return Response.json({});
           } catch (error) {
-            if (error.message !== "takedown-intake-refused") throw error;
+            if (error.message !== "takedown-intake-refused" && error.code !== "dispute") throw error;
             return Response.json({ refused: true });
           } finally { authority.attestAction = original; }
         }
@@ -499,4 +518,111 @@ test("workerd: generated scope transitions match the maximum effect of independe
     assert.deepEqual(actual.takedowns.map(mark => mark.state).sort(),
       [...new Set(rows.map(row => row.state).filter(state => state !== "clear"))].sort());
   }
+});
+
+// Oracle: one owner inbox record per grant, authenticated by the operator
+// event, plus the shared #32494 dispute state and its fourteen-day clock.
+const review = (actor, decision, prior, action, details = {}, offset = 0) =>
+  submit(actor, { decision, prior, action, details }, { operation: "review-takedown", at: Date.now() + offset });
+
+test("workerd: signed grant and delayed fraud notice persist until operator send, with no reporter exposure", async t => {
+  const { a, b, operator, send, restart } = await fixture(t);
+  const denied = { refused: true };
+  await send(operator, "owner", b.actor);
+  const filing = await send(a, "file", await submit(a, note(a, "T1")));
+  const { id } = await send(operator, "decide", await decision(operator, filing.id, 0,
+    { rationale: "fraud-deception" }, { operation: "grant-takedown" }));
+  const pending = { pending: true };
+  assert.equal((await send(operator, "notices", pending))[0].owner, b.actor);
+  assert.deepEqual(await send(b, "notices", pending), denied);
+  assert.deepEqual(await send(b, "notices"), []);
+  const until = Date.now() + 60_000;
+  const delay = await review(operator, id, id, "delay", { reason: "active diversion", until });
+  assert.deepEqual(await send(operator, "review", delay), denied);
+  await send(operator, "fraud", true);
+  assert.deepEqual(await send(operator, "review", delay, "fraud"), denied);
+  await send(operator, "fraud", true);
+  const saved = await send(operator, "review", delay);
+  assert.ok(saved.id);
+  assert.equal((await send(operator, "notices", pending))[0].due, until);
+  const again = await review(operator, id, saved.id, "delay", { reason: "active diversion", until });
+  assert.deepEqual(await send(operator, "review", again), denied);
+  await restart();
+  assert.deepEqual(await send(a, "review", await review(a, id, saved.id, "send")), denied);
+  const sendNow = await review(operator, id, saved.id, "send");
+  const sent = await send(operator, "review", sendNow);
+  assert.ok(sent.id);
+  assert.deepEqual(await send(operator, "review", sendNow), sent);
+  assert.deepEqual(await send(operator, "notices", pending), []);
+  assert.deepEqual(await send(a, "notices"), []);
+  const inbox = await send(b, "notices");
+  assert.equal(inbox.length, 1);
+  assert.equal(inbox[0].sent, sent.id);
+  assert.deepEqual(inbox[0].target, object);
+  assert.match(inbox[0].instructions, /counter-notice/);
+  for (const hidden of [a.actor, "active diversion", "private operator", proof(38)])
+    assert.equal(JSON.stringify(inbox).includes(hidden), false);
+});
+
+test("workerd: counter keeps suspension, temporary lift is explicit, dismissal and one appeal drive restoration", async t => {
+  let { a, b, operator, send, login } = await fixture(t);
+  const denied = { refused: true };
+  await send(operator, "owner", b.actor);
+  const filing = await send(a, "file", await submit(a, note(a, "T4")));
+  const { id } = await send(operator, "decide", await decision(operator, filing.id, 0));
+  let prior = id, offset = 0;
+  const act = async (user, action, details = {}, ok = true) => {
+    const signed = await review(user, id, prior, action, details, offset);
+    const result = await send(user, "review", signed);
+    if (!ok) return assert.deepEqual(result, denied);
+    assert.ok(result.id, action);
+    prior = result.id;
+    return result.id;
+  };
+  const advance = async days => {
+    offset += days * 86400000;
+    await send(operator, "clock", offset);
+    b = await login(b.keys);
+    operator = await login(operator.keys);
+  };
+  const state = () => send(operator, "inspect", { target: object.id });
+  await act(operator, "send");
+  await act(a, "counter", { evidence: proof(12) }, false);
+  const counter = await act(b, "counter", { evidence: proof(12) });
+  const screen = { accepted: true, rationale: "reviewed" };
+  await act(operator, "screen", screen);
+  assert.equal((await state()).withheld, true);
+  const row = await send(operator, "dispute", counter);
+  assert.equal(row.namespace, id);
+  assert.equal(row.status, "evidence");
+  assert.equal(row.freeze, "none");
+  await act(operator, "decide-lift", { approve: true, reason: "verified" }, false);
+  await act(b, "request-lift", { reason: "supporting record" });
+  assert.equal((await state()).withheld, true);
+  await act(operator, "decide-lift", { approve: true, reason: "verified" });
+  assert.equal((await state()).takedowns[0].state, "annotated");
+  await act(b, "evidence", { evidence: proof(13) });
+  const dismiss = { outcome: "dismiss", rationale: "reviewed" };
+  await act(operator, "decide", dismiss, false);
+  await act(operator, "extend", { rationale: "reviewed" });
+  await act(operator, "extend", { rationale: "reviewed" }, false);
+  assert.equal((await send(operator, "dispute", counter)).deadline - row.deadline, 14 * 86400000);
+  await advance(29);
+  await act(operator, "decide", dismiss);
+  assert.equal((await state()).withheld, true);
+  await act(b, "appeal", { evidence: proof(12) }, false);
+  await act(b, "appeal", { evidence: proof(14) });
+  await act(operator, "screen", screen);
+  await advance(15);
+  await act(operator, "decide", { outcome: "restore", rationale: "reviewed" });
+  assert.deepEqual((await state()).takedowns, []);
+  assert.equal((await send(operator, "bytes")).packed, 4);
+  assert.equal((await send(operator, "dispute", counter)).round, 1);
+  await act(b, "appeal", { evidence: proof(14) }, false);
+  const events = await send(operator, "reviews", { id, page: { limit: 16 } });
+  assert.equal(events.reviews.at(-1).dispute, counter);
+  assert.equal(events.reviews.at(-1).reconsidered, proof(42));
+  assert.equal(events.reviews.at(-1).effect, "clear");
+  assert.equal(events.reviews.length, 11);
+  assert.deepEqual(await send(operator, "model"), { freezes: 0, count: 1 });
 });
