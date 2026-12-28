@@ -140,8 +140,8 @@ export const semanticFallbackTools = {
     "Open stream: stream_open {Ceiling bytes?|}",
   ],
   "mexican-train": [
-    "Play tile: play {Tile|6-6} {Train|=mine mex p1 p2 p3 p4}",
-    "Turn: {Action|=draw pass help}",
+    "View table as: as {Seat|=p1 p2 p3 p4 spectator}",
+    "Help: help",
   ],
   "mini-crossword": [
     "Across: across {Clue number|1} {Word|CODE}",
