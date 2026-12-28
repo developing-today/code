@@ -21,10 +21,13 @@ test("Meadowcap oracle: a viewer area is finite, nondelegable and cannot be used
   assert.throws(() => namespaceArea(area));
   assert.throws(() => previewArea({ ...area, depth: 1 }));
   assert.throws(() => previewArea({ ...area, prefix: "" }));
+  const { end, ...unbounded } = area;
+  assert.throws(() => previewArea(unbounded));
   assert.equal(attenuates(publish, area), false);
   assert.equal(attenuates(area, area), false);
   assert.equal(permits(publish, action), false);
-  for (const change of [{ operation: "publish" }, { path: "apps/checklists" }, { at: 9 }, { at: 20 }])
+  for (const change of [{ operation: "publish" }, { path: "apps/checklists" },
+    { path: "apps/checklist/extra" }, { at: 9 }, { at: end }])
     assert.equal(permits(area, { ...action, ...change }), false);
 });
 
@@ -120,6 +123,13 @@ test("promotion transaction oracle: record exact actor, group, member and grant,
   await assert.rejects(publishFirst(), /count allowance/);
   assert.equal(catalog.one("SELECT count(*) AS n FROM releases").n, 0);
   limits({});
+  // Simulate a failure after the promotion receipt, during the package insert.
+  catalog.rows("CREATE TRIGGER interrupt BEFORE INSERT ON releases BEGIN SELECT RAISE(ABORT,'failed-write'); END");
+  await assert.rejects(publishFirst(), /failed-write/);
+  assert.deepEqual(catalog.rows("SELECT * FROM releases"), []);
+  // This is the first promotion, so creation of its table also rolls back.
+  assert.deepEqual(catalog.rows("SELECT 1 FROM sqlite_master WHERE name='roc_group_promotions'"), []);
+  catalog.rows("DROP TRIGGER interrupt");
   await publishFirst();
   const row = catalog.one("SELECT * FROM roc_group_promotions WHERE app=?", item.id);
   const record = JSON.parse(row.record);
@@ -157,4 +167,25 @@ test("large package oracle: revocation during R2 upload discards the object and 
   assert.match(removed, /^launchpad\/v1\//);
   assert.deepEqual(catalog.rows("SELECT * FROM releases"), []);
   assert.deepEqual(catalog.rows("SELECT * FROM release_history"), []);
+});
+
+test("group grant replacement oracle: previously admitted previews and promotions retain the old grant", async t => {
+  const { host, warm, submit, authority, accounts, upload, catalog } = await draft(t);
+  await warm();
+  const { reader, request } = await signIn(accounts);
+  const first = await submit();
+  const invite = await shareRocEntry(upload(), host, undefined, reader);
+  const viewer = () => post(host, request);
+  const { id } = await invite.describe(viewer());
+  await invite.trust(viewer(), id);
+  const next = await authority.issue();
+  assert.notEqual(next, host.group.grant);
+  host.group = { ...host.group, grant: next };
+  assert.equal(await invite.current(viewer()), false);
+  await assert.rejects(first.publishFirst(), denied);
+  assert.deepEqual(catalog.rows("SELECT * FROM releases"), []);
+  const separate = await submit();
+  assert.equal(separate.packet.build, first.packet.build);
+  await separate.publishFirst();
+  assert.equal(JSON.parse(catalog.one("SELECT record FROM roc_group_promotions").record).grant, next);
 });

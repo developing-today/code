@@ -10,10 +10,17 @@ function check(value) {
 }
 
 // IDs and trust lookups come from the host, never the uploaded file.
-export async function publisherScope(group, accounts, actor, name) {
-  const { delegates, namespace, grant } = group ?? {};
-  check(delegates instanceof NamespaceDelegates && delegates.authority === accounts.namespaces);
-  return delegates.publisherScope({ namespace, grant, actor, path: "apps/" + name });
+export async function publisherScope(host, actor, name) {
+  const { delegates, namespace, grant } = host.group ?? {};
+  check(delegates instanceof NamespaceDelegates && delegates.authority === host.accounts.namespaces);
+  const original = await delegates.publisherScope({ namespace, grant, actor, path: "apps/" + name });
+  // Switching to another valid grant still requires a new submission.
+  return Object.freeze({ ...original, current() {
+    const group = host.group;
+    check(group?.delegates === delegates && group.namespace === namespace && group.grant === grant &&
+      delegates.authority === host.accounts.namespaces);
+    return original.current();
+  } });
 }
 
 // Runs synchronously in the same transaction as the final catalog write,

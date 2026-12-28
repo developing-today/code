@@ -59,7 +59,7 @@ function area(input, create, preview = false) {
   const depth = create && row.depth === undefined ? roles.get(role).depth : row.depth;
   check(natural(end) && start < end && natural(depth) && depth <= MAX_DELEGATION_DEPTH);
   check((role === "preview") === preview);
-  check(!preview || (prefix !== "" && depth === 0));
+  check(!preview || (prefix !== "" && depth === 0 && row.end !== undefined));
   check(role !== "publish" || depth === 0);
   return Object.freeze({ namespace, prefix, role, recipient, start, end, depth });
 }
@@ -93,6 +93,7 @@ export function permits(grant, action) {
     const scope = area(grant, false, operation === "preview");
     return namespace === scope.namespace && recipient === scope.recipient &&
       natural(at) && scope.start <= at && at < scope.end && roles.get(scope.role).operations.includes(operation) &&
-      pathIn(namespace, path) && (path !== "" || operation !== "publish") && covers(scope.prefix, path);
+      pathIn(namespace, path) && (path !== "" || operation !== "publish") &&
+      (operation === "preview" ? scope.prefix === path : covers(scope.prefix, path));
   } catch { return false; }
 }

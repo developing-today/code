@@ -140,9 +140,8 @@ export function shareRocEntry(request, host, runner, viewer) {
   return intake(request, host, runner, "group", viewer);
 }
 
-async function intake(request, {
-  origin, accounts, catalog, storage, profile, draft, bucket, archives, group,
-}, runner, mode, viewer) {
+async function intake(request, host, runner, mode, viewer) {
+  const { origin, accounts, catalog, storage, draft, bucket, archives } = host;
   const url = new URL(request.url);
   const size = request.headers.get("content-length");
   requireUpload(url.protocol === "https:" && url.origin === origin &&
@@ -150,7 +149,7 @@ async function intake(request, {
     /^text\/plain(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get("content-type")) &&
     !request.headers.has("content-encoding") && request.body, "submission-request");
   requireUpload(/^[1-9][0-9]{0,6}$/.test(size) && Number(size) <= (6 << 20), "submission-size");
-  profile = { ...profile };
+  const profile = { ...host.profile };
   const { app, publisher, sourceRoot } = profile;
   requireUpload(graphId(profile.scope) && typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot) &&
     typeof profile.authorizeEntry === "function", "submission-profile");
@@ -166,7 +165,7 @@ async function intake(request, {
   const listing = draft ? firstListing(draft, app, publisher) : { namespace: publisher, name: release.name, shards: 1 };
   const revision = catalog.publicationRevision(app);
   const eligibility = draft && publisher !== actor.id ?
-    await publisherScope(group, accounts, actor.id, listing.name) : null;
+    await publisherScope(host, actor.id, listing.name) : null;
   const identity = { catalog, listing, profile, actor, draft, eligibility };
   const current = token => !request.signal.aborted && eligible(identity, release.sha256, revision, token);
   async function check(token) {
