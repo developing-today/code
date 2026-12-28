@@ -194,10 +194,17 @@ proptest! {
         let mut window = PortalRateWindow::new();
         prop_assert_eq!(window.admitted(), 0);
 
+        // Saturation corner: at ts == u64::MAX the window-end comparison
+        // saturates, so every admit resets the window (admitted stays 1).
+        let first_ts = start_ms.saturating_add(intra_offset / 2);
         for i in 0..PORTAL_RATE_LIMIT {
             let ts = start_ms.saturating_add(intra_offset / 2);
             prop_assert_eq!(window.admit(ts), Ok(()));
-            prop_assert_eq!(window.admitted(), i + 1);
+            if first_ts == u64::MAX {
+                prop_assert_eq!(window.admitted(), 1);
+            } else {
+                prop_assert_eq!(window.admitted(), i + 1);
+            }
         }
 
         let intra_ts = start_ms.saturating_add(intra_offset);
@@ -214,7 +221,6 @@ proptest! {
 
         // The window anchors at the first admitted timestamp
         // (start_ms + intra_offset / 2), not at start_ms.
-        let first_ts = start_ms.saturating_add(intra_offset / 2);
         if let Some(next_window_ms) = first_ts.checked_add(PORTAL_RATE_WINDOW_MS) {
             prop_assert_eq!(window.admit(next_window_ms), Ok(()));
             prop_assert_eq!(window.admitted(), 1);

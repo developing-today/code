@@ -15,7 +15,7 @@ use id_caps::pinned_deps::{
 };
 use id_caps::role_config::{QuotaClass, RoleRegistry};
 use id_caps::task_delegation::{Assignee, DelegationError, TaskDelegation, delegation_board};
-use id_caps::work_surfaces::{ItemDraft, SurfaceActor, WorkSurfaces};
+use id_caps::work_surfaces::{ItemDraft, SurfaceActor, SurfaceError, WorkSurfaces};
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::{ContentId, HashProfile};
 use proptest::prelude::*;
@@ -144,26 +144,34 @@ proptest! {
         surfaces.define_board(&owner, delegation_board("work"), T0).unwrap();
         let mut delegation = TaskDelegation::new(WORLD);
 
+        // create_item rejects trim-empty titles with SurfaceError::BadInput.
+        let title_blank = title.trim().is_empty();
         let draft = ItemDraft {
             title,
             description: body,
             ..ItemDraft::default()
         };
-        let item_id = delegation
-            .create(
-                &mut surfaces,
-                &registry,
-                &owner,
-                None,
-                "work",
-                draft,
-                Assignee::Agent {
-                    agent: AgentId([1u8; 32]).to_hex(),
-                    role: "participant".to_owned(),
-                },
-                T0 + 1,
-            )
-            .unwrap();
+        let created = delegation.create(
+            &mut surfaces,
+            &registry,
+            &owner,
+            None,
+            "work",
+            draft,
+            Assignee::Agent {
+                agent: AgentId([1u8; 32]).to_hex(),
+                role: "participant".to_owned(),
+            },
+            T0 + 1,
+        );
+        if title_blank {
+            prop_assert_eq!(
+                created,
+                Err(DelegationError::Surface(SurfaceError::BadInput))
+            );
+            return Ok(());
+        }
+        let item_id = created.unwrap();
 
         prop_assert!(delegation.assignment("work", item_id).is_some());
         prop_assert!(!delegation.events().is_empty());

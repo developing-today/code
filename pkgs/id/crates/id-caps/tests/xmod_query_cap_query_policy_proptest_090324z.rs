@@ -204,7 +204,9 @@ proptest! {
         let graph = graph_id(gid);
 
         prop_assert_eq!(ctx.effective_sensitivity(&graph), QuerySensitivity::S2);
-        let expected = origin.is_local() && clearance >= QuerySensitivity::S2;
+        // Only S3 is origin-blocked; the S2 default is permitted whenever
+        // clearance reaches S2, from either origin.
+        let expected = clearance >= QuerySensitivity::S2;
         prop_assert_eq!(ctx.permits_classification(&graph), expected);
 
         let snap = Snapshot::new(vec![make_assertion(gid, 4, 15)]);
