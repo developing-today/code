@@ -97,6 +97,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
     schema: "id.roc.admission/v1", app, publisher: owner, buildSha256: sha(wasm.bytes),
     abi: "id.roc-web-wasm/v1", route, approval: sha("review"), expires: Date.now() + 60_000,
     libraries: [], priv: { askedFor: [], canAskFor: [], noAdditional: true },
+    ...owned?.privileges?.({ app, namespace, name }),
     ...(backing && { sourceId: source.id, source: sha(source.bytes) }),
   };
   async function reissue(overrides) {
@@ -115,7 +116,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
     sourceAllowed: id => id === source.id && status.allowed,
     sourceNotice: reason => notices.push(reason),
     admission: id => id === wasm.id ? status.packet : null,
-    status: () => "active", pins: new Map(), budget: { source: "named-release", timeMs: 15_000 },
+    status: () => "active", pins: new Map(owned?.pins ?? []), budget: { source: "named-release", timeMs: 15_000 },
     createWorker() {
       ++status.workers;
       const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });

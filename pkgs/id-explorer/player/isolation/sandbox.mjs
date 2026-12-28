@@ -3,6 +3,7 @@
 import { descriptor } from "../../graph/pack.mjs";
 import { pageArgs, pageReaders } from "../graph-pages.mjs";
 import { workerPolicy } from "./reads.mjs";
+import { paymentOp } from "./currency-scope.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
 import { activeScope, ceiling, keyOf, privileges } from "./scopes.mjs";
@@ -55,7 +56,9 @@ export async function admit({ record, signature }, host, signal) {
     check(token(id) && !libraries.has(id) && hash(sha256) && pins?.get(id) === sha256, "library");
     libraries.add(id);
   }
-  const { askedFor } = privileges(claim.priv);
+  const { askedFor, canAskFor } = privileges(claim.priv);
+  if ([...askedFor, ...canAskFor].some(scope => paymentOp(scope.op)))
+    check(libraries.has("id.currency"), "library");
   // Deny missing or stale decisions. A trusted host can abort the worker
   // when a new takedown arrives via its revocation signal.
   check(typeof status === "function" &&
@@ -63,6 +66,9 @@ export async function admit({ record, signature }, host, signal) {
   check(claim.expires > Date.now() && !signal.aborted, "revoked");
   const allowed = [], bounded = [];
   for (const scope of askedFor) {
+    // A currency grant is read by the admitted library on the host. It
+    // must never be installed as a generic Worker effect or graph grant.
+    if (paymentOp(scope.op)) continue;
     const key = keyOf(scope);
     if (grants?.has(key) !== true || !activeScope(scope, claim, host)) continue;
     allowed.push(key);

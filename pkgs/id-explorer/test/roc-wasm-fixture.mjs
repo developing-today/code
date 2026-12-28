@@ -303,7 +303,8 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
     ...locals(0),
     ...(afterUpdate ? [
       OP.block, T.void,
-      ...load32(12), OP.i32_eqz, OP.br_if, 0,
+      ...load32(12), ...(fixture.wantsAfterSteps ? [...i32c(fixture.wantsAfterSteps), OP.i32_lt_u] : [OP.i32_eqz]),
+      OP.br_if, 0,
       ...store32(20, i32c(afterUpdate.len)),
       ...i32c(afterUpdate.start), OP.ret,
       OP.end,

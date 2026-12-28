@@ -22,6 +22,10 @@ const verified = new WeakSet();
 const admitted = new WeakMap();
 const brokers = new WeakSet();
 export const isAdmissionBroker = value => brokers.has(value);
+export function brokerAdmission(broker) {
+  requireRelease(isAdmissionBroker(broker) && hasAppAdmission(broker.release));
+  return admitted.get(broker.release).record;
+}
 const unavailable = () => Error("release-unavailable");
 function requireRelease(ok) {
   if (!ok) throw unavailable();
