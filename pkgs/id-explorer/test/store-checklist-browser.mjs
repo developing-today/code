@@ -10,8 +10,14 @@ import { storeResponse } from "../src/store.mjs";
 import { sqliteMeter } from "./run-meter-fixture.mjs";
 import { demoMeterScope } from "../player/isolation/release-demo.mjs";
 import { fixture } from "./connected-listing-fixture.mjs";
+import { digest } from "../graph/pack.mjs";
 import { owner, sha } from "./release-fixture.mjs";
 
+// The service route uses signed protocol fixtures around the exact owned
+// bytes. The independent compiler and rebuild proof run in the supervisor suite.
+const admissionRoute = process.argv[2] ?? "first-party";
+assert.ok(["first-party", "reviewed", "service-roc"].includes(admissionRoute));
+const approved = admissionRoute !== "first-party";
 const root = process.env.ID_OWNED_PLAYER;
 assert.ok(root, "stage the owned Checklist and Launchpad builds first");
 const bytes = new Uint8Array(await readFile(join(root, "apps/checklist-web.wasm")));
@@ -28,6 +34,7 @@ const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
 const host = await bundle({
   stdin: { resolveDir: process.cwd(), contents: [
     'export { installChecklist } from "./store/private-checklist.mjs";',
+    'export { installPrivateRelease } from "./store/private-release.mjs";',
     'export { checklistMetrics } from "./store/checklist-metrics.mjs";',
     'export { verifyDecision } from "./player/isolation/launch.mjs";',
   ].join("\n") },
@@ -37,13 +44,13 @@ const host = await bundle({
   } }],
 });
 const index = await readFile("store/index.html", "utf8");
-assert.doesNotMatch(index, /data-private-checklist|private-checklist\.mjs/);
+assert.doesNotMatch(index, /data-private-(?:checklist|approved)|private-(?:checklist|release)\.mjs/);
 const origin = "https://store.test", home = origin + "/try/store/";
 const clean = [], browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   // Exercise an optional clock request in this signed test profile.
-  const f = await fixture({ after: close => clean.push(close) }, "first-party", true, {
-    checklist: true, bytes, source, actions,
+  const f = await fixture({ after: close => clean.push(close) }, admissionRoute, admissionRoute !== "reviewed", {
+    ...(approved ? { storeName: "worklist" } : { checklist: true }), bytes, source, actions,
     privileges: () => ({ priv: { askedFor: [{ op: "time.tick" }], canAskFor: [], noAdditional: true } }),
   });
   const { id: copy } = f.db.transactionSync(() => f.host.catalog.write({ id: owner }, {
@@ -65,7 +72,7 @@ try {
     const js = body => route.fulfill({ contentType: "text/javascript", body });
     if (url.pathname === "/try/store/") return route.fulfill({ contentType: "text/html",
       headers: { "content-security-policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" },
-      body: privateHost ? index.replace("<body>", "<body data-private-checklist>") : index,
+      body: privateHost ? index.replace("<body>", approved ? "<body data-private-approved>" : "<body data-private-checklist>") : index,
     });
     if (url.pathname === "/try/store/api") {
       assert.equal(route.request().method(), "GET");
@@ -119,6 +126,8 @@ try {
   });
   const pub = [...new Uint8Array(await crypto.subtle.exportKey("raw", f.runtime.authority))];
   const config = { pub, reader: owner, publisher: owner, app: f.app, home: f.runtime.home,
+    route: admissionRoute, buildSha256: sha(bytes), name: approved ? "worklist" : "checklist",
+    admissionId: digest(new TextEncoder().encode(f.status.packet.record)),
     budget: f.runtime.budget, approval: JSON.parse(f.status.packet.record).approval, query: { ...f.query, pin: f.pin } };
 
   async function enter() {
@@ -129,7 +138,7 @@ try {
     });
     if (errors.length) throw Error(errors.join(", "));
     await page.evaluate(async ({ pub, ...config }) => {
-      const { installChecklist, verifyDecision, checklistMetrics } = await import("./private.mjs");
+      const { installChecklist, installPrivateRelease, verifyDecision, checklistMetrics } = await import("./private.mjs");
       const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
       const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
       const ports = new Map();
@@ -147,8 +156,16 @@ try {
         stage?.abort();
         stage = new AbortController();
         const reader = mode === "wrong-reader" ? "u-" + "2".repeat(64) : config.reader;
-        return Boolean(installChecklist({
+        const mount = config.route === "first-party" ? installChecklist : installPrivateRelease;
+        return Boolean(mount({
           ...config, authority, reader, signal: stage.signal,
+          grants: new Set(["time.tick"]), pins: new Map(),
+          route: mode === "wrong-route" ? (config.route === "reviewed" ? "service-roc" : "reviewed") :
+            mode === "unreviewed" ? "uploaded" : config.route,
+          buildSha256: mode === "wrong-hash" ? "0".repeat(64) : config.buildSha256,
+          admissionId: mode === "wrong-approval" ? "content/raw-blake3-256." + "0".repeat(64) : config.admissionId,
+          query: mode === "wrong-manifest" ? { ...config.query, pin: { ...config.query.pin,
+            target: "content/raw-blake3-256." + "0".repeat(64) } } : config.query,
           approval: mode === "wrong-approval" ? "0".repeat(64) : config.approval,
           wallet: { owner: reader, keys, async append(receipt) {
             const event = JSON.parse(receipt.record);
@@ -196,7 +213,7 @@ try {
   const install = mode => page.evaluate(mode => window.install(mode), mode);
   const state = () => page.evaluate(() => window.testState);
   const detail = page.locator("#detail");
-  const open = detail.getByRole("button", { name: "Open private Checklist" });
+  const open = detail.getByRole("button", { name: approved ? "Open private app" : "Open private Checklist" });
   const player = detail.getByRole("region", { name: "Isolated app" });
   const start = player.getByRole("button", { name: "Start app" });
   const prompt = page.getByRole("dialog", { name: "App permissions" });
@@ -222,6 +239,17 @@ try {
   await open.tap();
   await unavailable();
   invalidSession = false;
+  if (approved) {
+    await assert.rejects(install("unreviewed"), /private-release-required/);
+    await install("wrong-hash");
+    assert.equal(await open.count(), 0);
+    for (const mode of ["wrong-route", "wrong-manifest"]) {
+      await install(mode);
+      await open.tap();
+      await unavailable();
+      assert.equal(await player.count(), 0);
+    }
+  }
   await install("wrong-approval");
   await open.tap();
   await unavailable();
@@ -253,10 +281,18 @@ try {
   await detail.getByText("Verified demo", { exact: true }).waitFor();
   assert.match(await detail.innerText(), /Restored the saved state/);
   assert.match(await detail.innerText(), /1 touch command in replay/);
-  await detail.getByRole("link", { name: "View Roc source" }).tap();
-  const code = detail.locator('pre[aria-label="Roc source text"]');
-  await code.waitFor();
-  assert.equal(await code.textContent(), new TextDecoder().decode(source));
+  const sourceLink = detail.getByRole("link", { name: "View Roc source" });
+  if (admissionRoute === "reviewed") {
+    assert.match(await detail.innerText(), /Reviewed Wasm prebuilt/);
+    assert.match(await detail.innerText(), /source not available/);
+    assert.equal(await sourceLink.count(), 0);
+  } else {
+    if (approved) assert.match(await detail.innerText(), /Service-compiled Roc/);
+    await sourceLink.tap();
+    const code = detail.locator('pre[aria-label="Roc source text"]');
+    await code.waitFor();
+    assert.equal(await code.textContent(), new TextDecoder().decode(source));
+  }
   assert.deepEqual(await state(), {
     decisions: [["grant", ["time.tick"]]], started: [[f.app, sha(bytes), f.runtime.budget.source, true]],
     outcomes: [["complete", true], ["complete", false], ["complete", false]], closed: 0,
@@ -353,7 +389,7 @@ try {
   assert.equal(await player.count(), 0);
   assert.equal(await open.count(), 0);
   assert.deepEqual(errors, []);
-  console.log("PASS private Store Checklist", JSON.stringify({ build: sha(bytes), bytes: bytes.length,
+  console.log("PASS private Store", admissionRoute, JSON.stringify({ build: sha(bytes), bytes: bytes.length,
     workers, signedChoices: 3, measured: samples.length, frames: frames.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
 } finally {
   await browser.close();
