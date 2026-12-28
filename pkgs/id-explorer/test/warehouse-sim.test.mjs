@@ -428,3 +428,82 @@ test("Oracle: static HTML / CSS / ESM integrity & ui-conformance compliance", ()
   }
   assert.equal(/:hover\b/.test(stripped), false, "Found :hover selector outside @media (hover: hover)");
 });
+
+function mountPointerMap(t, capture) {
+  const listeners = new Map();
+  const canvas = {
+    getContext: createMockCanvasCtx,
+    getBoundingClientRect: () => ({ left: 12, top: 24, width: 900, height: 600 }),
+    addEventListener: (name, fn) => listeners.set(name, fn),
+    ...capture,
+  };
+  const sim = mountWarehouseSim({
+    getElementById: (id) => id === "sim-canvas" ? canvas : null,
+    addEventListener() {},
+  });
+  t.after(() => sim.destroy());
+  sim.controller.step(1);
+  const target = sim.controller.getSnapshot().placements[0];
+  sim.controller.setCamera({ ...target.worldPos, zoom: 0.5 });
+  // The first cabinet is at the canvas center, including its page offset.
+  const send = (name, pointerId, dx = 0) =>
+    listeners.get(name)({ pointerId, button: 0, clientX: 462 + dx, clientY: 324 });
+  return { send, target, snapshot: sim.controller.getSnapshot };
+}
+
+test("Oracle: failed pointer capture permits a local tap, but leaving cancels an uncaptured drag", (t) => {
+  const { send, snapshot, target } = mountPointerMap(t, {
+    setPointerCapture() { throw new DOMException("Pointer expired", "NotFoundError"); },
+  });
+  const start = snapshot().camera;
+  send("pointerdown", 1);
+  send("pointerleave", 1);
+  send("pointermove", 1, 20);
+  send("pointerup", 1);
+  assert.deepEqual(snapshot().camera, start);
+  assert.equal(snapshot().selectedId, null);
+
+  send("pointerdown", 2);
+  send("pointermove", 2, 1);
+  send("pointerup", 2);
+  assert.deepEqual(snapshot().camera, start);
+  assert.equal(snapshot().selectedId, target.id);
+});
+
+test("Oracle: only the owning pointer pans, and a slow drag never selects a cabinet", (t) => {
+  const captured = [];
+  const { send, snapshot } = mountPointerMap(t, {
+    setPointerCapture: (id) => captured.push(id),
+    hasPointerCapture: (id) => captured.includes(id),
+  });
+  const start = snapshot().camera;
+  send("pointerdown", 0);
+  send("pointerdown", 9);
+  send("pointermove", 9, 20);
+  send("pointerup", 9);
+  send("pointercancel", 9);
+  send("pointerleave", 0);
+  assert.deepEqual(captured, [0]);
+  assert.deepEqual(snapshot().camera, start);
+  assert.equal(snapshot().selectedId, null);
+  for (let dx = 1; dx <= 4; dx++) send("pointermove", 0, dx);
+  send("pointerup", 0, 4);
+  assert.equal(snapshot().camera.x, start.x - 4 / start.zoom);
+  assert.equal(snapshot().selectedId, null);
+});
+
+test("Oracle: cancellation and capture loss discard the gesture and its late release", (t) => {
+  const { send, snapshot, target } = mountPointerMap(t);
+  const start = snapshot().camera;
+  for (const end of ["pointercancel", "lostpointercapture"]) {
+    send("pointerdown", 3);
+    send(end, 3);
+    send("pointermove", 3, 10);
+    send("pointerup", 3);
+    assert.deepEqual(snapshot().camera, start);
+    assert.equal(snapshot().selectedId, null);
+  }
+  send("pointerdown", 4);
+  send("pointerup", 4);
+  assert.equal(snapshot().selectedId, target.id);
+});
