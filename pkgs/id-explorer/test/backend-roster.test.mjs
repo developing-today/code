@@ -15,7 +15,7 @@ const world = { activeSite: () => ({ ...site, ignored: "never-leave" }) };
 const receiver = options => serveWorldRoster({ scope, tags, id, worlds: [world], authenticate: allowed,
   allowed, ...options });
 function reader(fetch, options) {
-  return privateWorldRoster({ scope, tags, sources: [{ id, count: 1, binding: { fetch } }], allowed, ...options });
+  return privateWorldRoster({ scope, tags, sources: [{ id, deployments: [site.deployment], binding: { fetch } }], allowed, ...options });
 }
 
 test("private roster binds a fresh reply to the assignment and snapshot, with no partial results", async () => {
@@ -45,6 +45,7 @@ test("private roster binds a fresh reply to the assignment and snapshot, with no
   let checks = 0;
   await deny(reader(receiver({ allowed: () => ++checks < 2 })));
   for (const mutate of [reply => { ++reply.through; }, reply => { reply.sites = []; },
+      reply => { reply.sites[0].deployment = tag(33); },
       reply => { reply.sites[0].extra = "never"; }, reply => { reply.sites[0].instance = "east"; }]) {
     await deny(reader(async request => {
       const reply = await (await receive(request)).json();
@@ -53,11 +54,11 @@ test("private roster binds a fresh reply to the assignment and snapshot, with no
     }));
   }
   const other = tag(99);
-  const sources = [{ id, count: 1, binding: { fetch: receive } },
-    { id: other, count: 1, binding: { fetch: receiver({ id: other }) } }];
+  const sources = [{ id, deployments: [site.deployment], binding: { fetch: receive } },
+    { id: other, deployments: [site.deployment], binding: { fetch: receiver({ id: other }) } }];
   await deny(privateWorldRoster({ scope, tags, sources, allowed })); // duplicate pair
   assert.throws(() => privateWorldRoster({ scope, tags, sources: [sources[0], sources[0]], allowed }));
-  assert.throws(() => reader(receive, { sources: [{ ...sources[0], count: 17 }] }));
+  assert.throws(() => reader(receive, { sources: [{ ...sources[0], deployments: Array(17).fill(site.deployment) }] }));
   assert.throws(() => reader(receive, { sources: [] }));
   assert.throws(() => reader(receive, { timeoutMs: 0 }));
 });
@@ -70,7 +71,7 @@ test("roster authorization, timeout and cancellation stop every pending binding"
   };
   const controller = new AbortController();
   const read = reader(never, { signal: controller.signal,
-    sources: [id, tag(88)].map(id => ({ id, count: 1, binding: { fetch: never } })) });
+    sources: [id, tag(88)].map(id => ({ id, deployments: [site.deployment], binding: { fetch: never } })) });
   await assert.rejects(read(tag(89), tags, through));
   await assert.rejects(read(scope, { ...tags, variantHash: tag(99) }, through));
   await assert.rejects(reader(never, { allowed: () => false })(scope, tags, through));
@@ -118,6 +119,43 @@ test("the collector freezes spans before private reads and rechecks aggregate pe
   now += 100;
   release();
   await assert.rejects(expiring);
+});
+
+test("reverse completion preserves ordinal order and combines full-resolution active distributions", async t => {
+  const storage = catalogDb();
+  t.after(() => storage.close());
+  const other = { ...site, instance: tag(67) }, retired = { ...site, instance: tag(68) };
+  const activeSites = privateWorldRoster({ scope, tags, allowed,
+    sources: [site, other].map((origin, i) => {
+      const id = tag(85 + i);
+      const serve = receiver({ id, worlds: [{ activeSite: () => origin }] });
+      return { id, deployments: [origin.deployment], binding: { async fetch(request) {
+        if (!i) await new Promise(resolve => { release = resolve; });
+        const reply = await serve(request);
+        if (i) release();
+        return reply;
+      } } };
+    }),
+  });
+  let release;
+  const meter = runMeterStore({ storage, tags, scope, now: () => through, activeSites, allowed });
+  for (let i = 1; i <= 101; i++) {
+    const source = i <= 90 ? site : i <= 100 ? other : retired;
+    assert.equal(meter.writer(source)({ stage: "query", query: "get", trace: newRunSpan(),
+      outcome: "complete", requests: 1, elapsedMs: i, transferredBytes: i }), true);
+  }
+  const { views } = await meter.views();
+  assert.deepEqual(views.map(({ level, n }) => [level, n]),
+    [["app", 101], ["deployment", 100], ["instance", 90], ["instance", 10], ["query", 101]]);
+  const [all, deployed, first, second, query] = views;
+  assert.deepEqual(all.series, query.series);
+  assert.equal(query.query, "get");
+  assert.equal(all.series[0].totals.transferredBytes, 5151);
+  assert.equal(deployed.series[0].totals.transferredBytes, 5050);
+  assert.deepEqual(deployed.series[0].metrics.elapsedMs, { n: 100, p50: 50, p90: 90, p99: 99 });
+  assert.equal(first.series[0].metrics.elapsedMs.p50, 45);
+  assert.equal(second.series[0].metrics.elapsedMs.p50, 95);
+  assert.equal(second.series[0].metrics.elapsedMs.p99, null);
 });
 
 test("workerd synchronizes two private backend authorities with a separate SQLite collector", async t => {

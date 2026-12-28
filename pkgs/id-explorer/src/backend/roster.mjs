@@ -75,7 +75,7 @@ export function serveWorldRoster({ scope, tags: input, id, worlds, authenticate,
   };
 }
 
-async function requestSites({ binding, key, count }, through, signal) {
+async function requestSites({ binding, key, deployments }, through, signal) {
   const nonce = crypto.randomUUID();
   const response = await binding.fetch(new Request(url, {
     method: "POST", headers, redirect: "manual", signal, body: JSON.stringify({ key, nonce, through }),
@@ -84,9 +84,12 @@ async function requestSites({ binding, key, count }, through, signal) {
   const reply = await read(response, 4096);
   exact(reply, ["key", "nonce", "through", "sites"]);
   check(reply.key === key && reply.nonce === nonce && reply.through === through &&
-    Array.isArray(reply.sites) && reply.sites.length === count);
-  return reply.sites.map(site => {
-    if (site !== null) exact(site, ["deployment", "instance"]);
+    Array.isArray(reply.sites) && reply.sites.length === deployments.length);
+  return reply.sites.map((site, i) => {
+    if (site !== null) {
+      exact(site, ["deployment", "instance"]);
+      check(site.deployment === deployments[i]);
+    }
     return pair(site);
   });
 }
@@ -97,12 +100,13 @@ export function privateWorldRoster({ scope, tags: input, sources, allowed, signa
   const tags = runScope(input);
   check(Array.isArray(sources) && bounded(sources.length) &&
     natural(timeoutMs) && timeoutMs > 0 && timeoutMs <= 10000);
-  const plan = Array.from(sources, ({ id, count, binding }) => {
-    check(typeof binding?.fetch === "function");
-    return { id, binding, count, key: assignment(scope, tags, id, count) };
+  const plan = Array.from(sources, ({ id, deployments, binding }) => {
+    check(typeof binding?.fetch === "function" && Array.isArray(deployments) &&
+      bounded(deployments.length) && [...deployments].every(opaque));
+    return { id, binding, deployments: [...deployments], key: assignment(scope, tags, id, deployments.length) };
   });
   check(new Set(plan.map(item => item.id)).size === plan.length &&
-    bounded(plan.reduce((total, item) => total + item.count, 0)));
+    bounded(plan.reduce((total, item) => total + item.deployments.length, 0)));
   return async (principal, release, through) => {
     const controller = new AbortController();
     let timer, stop;

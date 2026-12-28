@@ -157,3 +157,50 @@ Local invocations omit this counter. The authority check runs before
 execution and again after checkpoint commit. Failed, duplicated or
 uncommitted calls add no successful turn. The capacity ledger remains
 authoritative for all charges, including interrupted work.
+
+### Private service bindings between actors
+
+Use the adapters in [backend/roster.mjs](../src/backend/roster.mjs)
+when the backend authorities and collector have separate SQLite stores.
+Keep the Fetcher bindings private to the trusted hosts. No public worker
+route or guest request selects an authority, a slot or a cutoff.
+
+On each backend host, configure
+`serveWorldRoster({ scope, tags, id, worlds, authenticate, allowed })`.
+Give it a fixed ordered list of admitted world handles. Authenticate the
+calling service using the trusted binding context. Check the current
+roster grant through `allowed(id, scope, tags, through)` on each host.
+Use a distinct opaque 256-bit assignment ID per authority and rotate
+it whenever the assignment or its order changes. The request digest
+and nonce bind a response to a read. Neither conveys permission.
+
+On the collector, configure the matching grant and bind one source per
+authority. Each source supplies the expected deployment digest for each
+slot in the same order. Several slots can share a deployment.
+
+```js
+const activeSites = privateWorldRoster({
+  scope,
+  tags,
+  sources: [{ id, binding, deployments }],
+  allowed,
+  signal,
+});
+const meter = durableRunMeter(ctx, { scope, tags, allowed: meterAllowed, activeSites });
+const report = await meter.views(windowMs);
+```
+
+The collector snapshots its window before starting parallel reads. It
+sends only an assignment digest, a fresh nonce and the collector cutoff.
+Each authority resolves its slots at that cutoff and returns one opaque
+deployment and instance pair per active slot, or null for an inactive
+slot. Across all authorities the maximum is 16 slots. The collector uses
+the configured order even if the responses arrive in a different order.
+
+Caller cancellation, an unavailable authority, a stale cutoff, an
+unexpected deployment, a duplicate pair or a missing slot fails the whole
+read. The default timeout is 1,500 ms and the maximum is 10,000 ms.
+No previous roster is cached. The collector verifies access and retention
+again before returning aggregates. Local SQLite transactions never wait
+on a network reply. A host using the original synchronous roster still
+gets a synchronous result.

@@ -85,7 +85,7 @@ export async function rosterWorkers(t) {
         let checked = 0;
         const read = privateWorldRoster({ scope, tags,
           sources: hosts.map((binding, i) => ({
-            id: i && fault === "changed" ? "${tag(88)}" : ids[i], count: 1,
+            id: i && fault === "changed" ? "${tag(88)}" : ids[i], deployments: [deployment],
             binding: i && fault === "missing" ? { fetch: () => new Response(null, { status: 503 }) } : binding,
           })), allowed: () => ++checked <= 2 || fault !== "withdrawn" });
         const meter = durableRunMeter(this.ctx, { scope, tags,
