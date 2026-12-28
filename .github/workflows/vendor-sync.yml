@@ -32,16 +32,17 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   vendor-sync:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      GH_TOKEN: ${{ secrets.VENDOR_ORG_TOKEN || secrets.GH_TOKEN || github.token }}
-      VENDOR_MODE: ${{ github.event_name == 'schedule' && 'sync' || inputs.mode }}
+      GH_TOKEN: ${{ github.token }}
+      VENDOR_MODE: ${{ github.event_name == 'schedule' && 'mirror-and-sync' || inputs.mode }}
       VENDOR_SOURCE: ${{ inputs.source }}
-      VENDOR_DRY_RUN: ${{ github.event_name == 'schedule' && 'true' || inputs.dry_run }}
+      VENDOR_DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,6 +53,47 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
+
+      - name: Fetch GitHub vendor org token via Fleet OIDC
+        if: ${{ env.VENDOR_MODE != 'check' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          oidc_response="$(curl -fsS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=fleet-secrets-turso-admin")"
+          oidc_token="$(jq -er '.value | strings | select(length > 0)' <<< "$oidc_response")"
+          lookup_file="$RUNNER_TEMP/vendor-gh-hosts-response"
+          token_file="$RUNNER_TEMP/vendor-gh-token"
+          curl -fsS -H "Authorization: Bearer ${oidc_token}" \
+            "https://fleet-hosted.developing-today.workers.dev/v1/secrets/actions/lookup?name=github-cli.hosts-yml" \
+            -o "$lookup_file"
+          python3 - "$lookup_file" "$token_file" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          if not data.get("found") or not isinstance(data.get("value"), str):
+              raise SystemExit("github-cli.hosts-yml not found in Fleet Secrets Door")
+          in_github = False
+          token = None
+          for raw in data["value"].splitlines():
+              if not raw.strip() or raw.lstrip().startswith("#"):
+                  continue
+              if not raw.startswith((" ", "\t")):
+                  in_github = raw.strip().rstrip(":") == "github.com"
+                  continue
+              if in_github and "oauth_token:" in raw:
+                  token = raw.split("oauth_token:", 1)[1].strip().strip("'\"")
+                  break
+          if not token:
+              raise SystemExit("oauth_token for github.com missing in github-cli.hosts-yml")
+          with open(sys.argv[2], "w", encoding="utf-8") as out:
+              out.write(token)
+          PY
+          rm -f "$lookup_file"
+          gh_token="$(<"$token_file")"
+          rm -f "$token_file"
+          echo "::add-mask::${gh_token}"
+          printf 'GH_TOKEN=%s\n' "${gh_token}" >> "$GITHUB_ENV"
+          echo "Fetched GitHub vendor org token via Fleet OIDC (github-cli.hosts-yml)." >> "$GITHUB_STEP_SUMMARY"
+          unset oidc_response oidc_token gh_token
 
       - name: Run license & vendor unit tests
         run: |
@@ -89,3 +131,34 @@ jobs:
           fi
           args+=(--json)
           python3 -I pkgs/id/scripts/vendor_sync.py "${args[@]}"
+
+      - name: Upload vendor_lock.json artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vendor-lock-${{ github.run_id }}
+          path: pkgs/id/scripts/vendor_lock.json
+
+      - name: Open PR if vendor_lock.json changed
+        if: ${{ env.VENDOR_MODE != 'check' && env.VENDOR_DRY_RUN != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git diff --quiet pkgs/id/scripts/vendor_lock.json; then
+            echo "vendor_lock.json unchanged; no PR needed." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="vendor-sync/lock-${GITHUB_RUN_ID}"
+          git config user.name "developing-today-vendor-sync[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${branch}"
+          git add pkgs/id/scripts/vendor_lock.json
+          git commit -m "chore(vendor): update vendor_lock.json from automated mirror sync"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/developing-today/code.git" "HEAD:refs/heads/${branch}"
+          pr_url="$(gh pr create \
+            --base main \
+            --head "${branch}" \
+            --title "chore(vendor): update vendor_lock.json from automated mirror sync" \
+            --body "Automated update from \`vendor-sync.yml\` run \`${GITHUB_RUN_ID}\` (mode: \`${VENDOR_MODE}\`, source: \`${VENDOR_SOURCE:-all}\`).")"
+          echo "Opened lockfile PR: ${pr_url}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Opened lockfile PR: ${pr_url}"
