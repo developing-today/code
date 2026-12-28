@@ -164,7 +164,7 @@ proptest! {
                 ingest: Ingest::Accepted { .. },
                 ..
             }
-        ));
+        ), "expected Committed/Accepted on first admission");
 
         let replay = admission
             .admit(
