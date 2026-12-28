@@ -22,14 +22,15 @@ export async function openReaderHarness(query, {
     const identity = Object.freeze({ publisher, app, buildSha256 });
     service = attach(port1);
     const { wallet, runtime } = await harness(reader, identity, service.signal);
-    const live = () => current() && !service.signal.aborted && !wallet.signal.aborted &&
-      release.current() && registry.resolve(binding.app)?.id === binding.id;
+    const bindingCurrent = () => current() && !service.signal.aborted && !wallet.signal.aborted &&
+      !release.signal.aborted && registry.resolve(binding.app)?.id === binding.id;
+    const live = () => bindingCurrent() && release.current();
     const refresh = async () => {
       check(live() && await releaseReader(service, release) === reader && live());
     };
     check(live());
     const launchDelegate = Object.freeze({
-      binding, current: live,
+      binding, current: live, bindingCurrent,
       witnessed: (at, prior, signer) => registry.asOfTime(binding.app, at, prior)?.key === signer,
       async record(subject) {
         await refresh();

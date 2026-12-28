@@ -69,9 +69,8 @@ test("#32570 removing the account during launch cannot mint a grant or release a
   } });
   const { open } = await f.publish(await f.wallet());
   const player = await open();
-  const result = await player.run({ actions: [step, step, tick] });
-  assert.equal(result.ok, false);
-  assert.equal(result.results, undefined);
+  await assert.rejects(player.run({ actions: [step, step, tick] }), /release-unavailable/);
+  assert.ok(player.signal.aborted);
   assert.deepEqual(f.signed, []);
   assert.deepEqual(f.objects(), []);
   assert.equal(f.custody.log(f.id).length, 0);

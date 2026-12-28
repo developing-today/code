@@ -169,8 +169,8 @@ export function launchLedger(rows, user, provider) {
     check(delegate.current() && proof.body.binding === binding.id && proof.body.key === binding.key);
     const record = { schema: "id.wallet.launch-usage/v1", event, proof };
     const usage = await verifyUsage({ ...grant, user }, record, delegate);
-    return { usage, write() {
-      check(delegate.current());
+    return { usage, authorize: () => check(delegate.current()), write() {
+      check(delegate.bindingCurrent ? delegate.bindingCurrent() : delegate.current());
       read(usage.capability);
       put(graph(record));
     } };
