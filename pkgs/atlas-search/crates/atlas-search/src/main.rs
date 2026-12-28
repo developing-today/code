@@ -35,7 +35,10 @@ use std::process::ExitCode;
 use std::sync::OnceLock;
 
 use atlas_core::filters::{Filters, split_csv};
-use atlas_core::shards::{ShardedBackend, TierCeiling, open_from_spec_with_options};
+use atlas_core::shards::{
+    ShardedBackend, TierCeiling, open_content_stores_from_spec, open_keyword_stores_from_spec,
+    open_from_spec_with_options,
+};
 use atlas_core::turso::{TURSO_HOST, resolve_turso_token};
 use atlas_core::{
     AtlasEmbedder, CachingEmbedder, DisclosureContext, Error as CoreError, FeedbackInput,
@@ -474,7 +477,7 @@ struct SearchArgs {
     /// human-readable output instead of JSON
     #[arg(long)]
     text: bool,
-    /// EXPERIMENTAL, off by default: serve the vector branch from the atlas core shard fan-out (dir:<path> or turso[:<org>]); FTS, details and --expand stay on the backend (issue #5755). Skips --via-service.
+    /// EXPERIMENTAL, off by default: serve search from the atlas core shard fan-out (dir:<path> or turso[:<org>]): the vector branch from the scan shards, the keyword branch from the tier keyword stores, and details from the tier content stores (#34290); anything the stores cannot serve stays on the backend. Skips --via-service.
     #[arg(long, env = "ATLAS_SHARDS")]
     shards: Option<String>,
     /// path to the catalog/source-registry database for occurrence attribution (#3125 slice 7): with --shards, occurrence rows resolve their source locators to registered roots (root_id). Requires --shards.
@@ -1255,6 +1258,22 @@ fn cmd_search(args: SearchArgs) -> Result<(), CliError> {
         let mut sharded = ShardedBackend::new(backend, set).with_model_embedder(
             std::sync::Arc::new(MandatedModelEmbedder::new(embedder.clone())),
         );
+        // #34290: attach the tier content stores from the same
+        // spec, successor switch on — hydration is served from
+        // them, not the wrapped monolith — and the tier keyword
+        // stores, which serve the keyword branch.
+        let stores = open_content_stores_from_spec(
+            spec,
+            TierCeiling::from_sensitivity(filters.max_sensitivity),
+        )
+        .map_err(map_err)?;
+        sharded = sharded.with_content_stores(stores, true);
+        let keyword = open_keyword_stores_from_spec(
+            spec,
+            TierCeiling::from_sensitivity(filters.max_sensitivity),
+        )
+        .map_err(map_err)?;
+        sharded = sharded.with_keyword_stores(keyword);
         if let Some(path) = args.source_registry.as_deref() {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             sharded = sharded.with_source_registry(conn);
@@ -1426,6 +1445,14 @@ fn cmd_serve(args: ServeArgs) -> Result<(), CliError> {
                 shared.clone(),
             )))
             .with_refresh_options(spec.clone(), ceiling, settings.shard_refresh, true);
+        // #34290: attach the tier content stores from the same
+        // spec, successor switch on — hydration is served from
+        // them, not the wrapped monolith — and the tier keyword
+        // stores, which serve the keyword branch.
+        let stores = open_content_stores_from_spec(spec, ceiling).map_err(map_err)?;
+        backend = backend.with_content_stores(stores, true);
+        let keyword = open_keyword_stores_from_spec(spec, ceiling).map_err(map_err)?;
+        backend = backend.with_keyword_stores(keyword);
         if let Some(path) = &settings.source_registry {
             let conn = atlas_core::source_registry::open_source_registry(path).map_err(map_err)?;
             backend = backend.with_source_registry(conn);
