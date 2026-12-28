@@ -145,7 +145,7 @@
       "protected_environments": ["atlas-search-production"],
       "health_url": "https://atlas-search.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "d07ab6bd084cf507c12219efcd3473911a403461",
+      "last_deployed_commit": "7b344b881b6bca719e01d33efcb82d72ccba81e8",
       "baseline_missing": false,
       "secrets_referenced": [
         "ACCESS_CLIENT_ID",
