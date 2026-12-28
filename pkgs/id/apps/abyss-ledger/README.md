@@ -28,24 +28,24 @@ A pure, deterministic, persistent Roc roguelike inspired by _NetHack_, _Brogue_,
 
 ## Controls
 
-| Command                                                        | Action                                                                 |
-| -------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `w`/`a`/`s`/`d`, `up`/`down`/`left`/`right`, `y`/`u`/`b`/`n` | Move (incl. diagonals), bump enemy/boss to strike, bump `M` to talk, step on `$`/`+`/`>` |
-| `descend` / `stairs` / `>`                                     | Step onto adjacent stairs, or report their direction + ward progress  |
-| `hint`                                                         | Contextual next step (ward kills, boss, low HP, stairs); no turn, but +15 pts hint debt (cap 150) deducted from score |
-| `x` / `wait`                                                   | Wait one turn (ticks status effects, enemies, boss telegraph)          |
-| `f` / `skill`                                                  | Use class signature skill                                              |
-| `z` / `heal` / `potion`, `use tonic\|ether\|ward`               | Use a consumable (kept, no turn spent, if already full)               |
-| `class <warden\|arcanist\|scout\|artificer>`                   | Select class (turn 0 or between runs)                                  |
-| `heat <0-20>`                                                  | Set ascension heat level (turn 0 or between runs)                      |
-| `unlock <perk>`                                                | Purchase meta-progression perk/relic with shards                       |
-| `inv` / `i` / `bag`, `equip <idx>`, `unequip <slot>`, `drop <idx>` | Manage inventory & equipment                                         |
-| `talk`, `shop`, `buy <item_id>`                                | Interact and trade with Vespera                                        |
-| `quests` / `q`, `ghosts`, `ledger` / `stats` / `perks`, `help` / `menu`, `map` / `look` | Inspect panels                              |
-| `abandon`                                                      | Abandon current run and log it to `RunHistory` (no shards)             |
-| `next` / `again` / `continue`                                  | After a win/loss/abandon, start the next run, same class; a clear escalates heat +1 (cap 20), a fall/abandon retries at the same heat |
-| `reset` / `restart` / `new`                                    | Start a new run preserving class, heat, ledger, ghosts, and shards; mid-run it asks twice (any other command cancels) |
-| `records`                                                      | Emit JSON record bundle (including `overlay` JSON) in stdio mode       |
+| Command                                                                                 | Action                                                                                                                                |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `w`/`a`/`s`/`d`, `up`/`down`/`left`/`right`, `y`/`u`/`b`/`n`                            | Move (incl. diagonals), bump enemy/boss to strike, bump `M` to talk, step on `$`/`+`/`>`                                              |
+| `descend` / `stairs` / `>`                                                              | Step onto adjacent stairs, or report their direction + ward progress                                                                  |
+| `hint`                                                                                  | Contextual next step (ward kills, boss, low HP, stairs); no turn, but +15 pts hint debt (cap 150) deducted from score                 |
+| `x` / `wait`                                                                            | Wait one turn (ticks status effects, enemies, boss telegraph)                                                                         |
+| `f` / `skill`                                                                           | Use class signature skill                                                                                                             |
+| `z` / `heal` / `potion`, `use tonic\|ether\|ward`                                       | Use a consumable (kept, no turn spent, if already full)                                                                               |
+| `class <warden\|arcanist\|scout\|artificer>`                                            | Select class (turn 0 or between runs)                                                                                                 |
+| `heat <0-20>`                                                                           | Set ascension heat level (turn 0 or between runs)                                                                                     |
+| `unlock <perk>`                                                                         | Purchase meta-progression perk/relic with shards                                                                                      |
+| `inv` / `i` / `bag`, `equip <idx>`, `unequip <slot>`, `drop <idx>`                      | Manage inventory & equipment                                                                                                          |
+| `talk`, `shop`, `buy <item_id>`                                                         | Interact and trade with Vespera                                                                                                       |
+| `quests` / `q`, `ghosts`, `ledger` / `stats` / `perks`, `help` / `menu`, `map` / `look` | Inspect panels                                                                                                                        |
+| `abandon`                                                                               | Abandon current run and log it to `RunHistory` (no shards)                                                                            |
+| `next` / `again` / `continue`                                                           | After a win/loss/abandon, start the next run, same class; a clear escalates heat +1 (cap 20), a fall/abandon retries at the same heat |
+| `reset` / `restart` / `new`                                                             | Start a new run preserving class, heat, ledger, ghosts, and shards; mid-run it asks twice (any other command cancels)                 |
+| `records`                                                                               | Emit JSON record bundle (including `overlay` JSON) in stdio mode                                                                      |
 
 The view always shows a `GOAL:` line (clear floor 10; each floor's ward needs 2 kills, then `>`, with any boss defeated first), a `DANGER:` line (adjacent/closing foes, poison, boss telegraph/enrage), and verbatim state-aware `Buttons:` rows — only commands valid right now (movement/skill/wait always in a run; `[z]` only with a tonic and HP missing, `[descend]` beside the stairs, `[talk] [shop]` beside Vespera, class/heat setup buttons on turn 0, `[next]` only once the run has ended); the text box and Quake terminal accept the same commands. Finished runs grade S–F (clear by score, deep fall D, mid fall E, early fall/shallow abandon F) in the notice, view, and `records` JSON. Commands are case-insensitive, take at most one argument (a stray argument to a no-argument verb, e.g. `w junk`, is a loud `ERROR:` with zero state change), and rejected actions (walls, warded stairs, missing mana/items, full-HP tonic, empty/overlong input) explain themselves without giving enemies a free turn. A no-progress floor-1 death (no kills) earns no shards, so entrance suicides cannot farm meta-progression.
 

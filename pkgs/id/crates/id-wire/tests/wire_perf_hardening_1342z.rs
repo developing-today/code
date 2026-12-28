@@ -7,7 +7,12 @@ use id_wire::{
     decode_thin_frame, encode_thin_frame, push_varint,
 };
 
-fn wrap_frame(seq: u64, qos: ThinQos, sync_state: ThinSyncState, message: ThinMessage) -> ThinFrame {
+fn wrap_frame(
+    seq: u64,
+    qos: ThinQos,
+    sync_state: ThinSyncState,
+    message: ThinMessage,
+) -> ThinFrame {
     ThinFrame {
         sender: [0x22u8; 32],
         recipient: Some([0x33u8; 32]),
@@ -104,10 +109,10 @@ fn all_seven_thin_message_variants_roundtrip_deterministically() -> Result<(), S
         msg.validate()
             .map_err(|err| format!("case {idx} validation failed: {err}"))?;
         let frame = wrap_frame((idx as u64) + 1, qos, sync_state, msg);
-        let wire = encode_thin_frame(&frame)
-            .map_err(|err| format!("case {idx} encode failed: {err}"))?;
-        let decoded = decode_thin_frame(&wire)
-            .map_err(|err| format!("case {idx} decode failed: {err}"))?;
+        let wire =
+            encode_thin_frame(&frame).map_err(|err| format!("case {idx} encode failed: {err}"))?;
+        let decoded =
+            decode_thin_frame(&wire).map_err(|err| format!("case {idx} decode failed: {err}"))?;
         if decoded != frame {
             return Err(format!("case {idx} round-trip mismatch"));
         }
@@ -118,9 +123,7 @@ fn all_seven_thin_message_variants_roundtrip_deterministically() -> Result<(), S
         match decode_thin_frame(&with_trailing) {
             Err(ThinWireError::Trailing(1)) => {}
             other => {
-                return Err(format!(
-                    "case {idx} expected Trailing(1), got {other:?}"
-                ));
+                return Err(format!("case {idx} expected Trailing(1), got {other:?}"));
             }
         }
 
@@ -135,7 +138,15 @@ fn all_seven_thin_message_variants_roundtrip_deterministically() -> Result<(), S
 
 #[test]
 fn cursor_varint_boundaries_and_non_canonical_rejection() -> Result<(), String> {
-    for &val in &[0u64, 1, 127, 128, u16::MAX as u64, u32::MAX as u64, u64::MAX] {
+    for &val in &[
+        0u64,
+        1,
+        127,
+        128,
+        u16::MAX as u64,
+        u32::MAX as u64,
+        u64::MAX,
+    ] {
         let mut buf = Vec::new();
         push_varint(val, &mut buf);
         let mut cur = Cursor::new(&buf);
@@ -143,7 +154,9 @@ fn cursor_varint_boundaries_and_non_canonical_rejection() -> Result<(), String> 
             .take_varint(64)
             .map_err(|err| format!("take_varint({val}) failed: {err}"))?;
         if decoded != val || cur.remaining() != 0 {
-            return Err(format!("varint round-trip mismatch for {val}: got {decoded}"));
+            return Err(format!(
+                "varint round-trip mismatch for {val}: got {decoded}"
+            ));
         }
     }
 
@@ -152,7 +165,11 @@ fn cursor_varint_boundaries_and_non_canonical_rejection() -> Result<(), String> 
     let mut cur = Cursor::new(&non_canon);
     match cur.take_varint(64) {
         Err(ThinWireError::NonCanonical) => {}
-        other => return Err(format!("expected NonCanonical for [0x80, 0x00], got {other:?}")),
+        other => {
+            return Err(format!(
+                "expected NonCanonical for [0x80, 0x00], got {other:?}"
+            ));
+        }
     }
     Ok(())
 }

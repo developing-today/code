@@ -298,8 +298,7 @@ fn spec_table_id_shape_profile_separation_and_refusals() {
         );
     }
     assert_eq!(
-        parse_id_text("derived/name/v2.61", ParsePolicy::ALL)
-            .expect_err("unknown_derived_version"),
+        parse_id_text("derived/name/v2.61", ParsePolicy::ALL).expect_err("unknown_derived_version"),
         IdShapeError::UnsupportedVersion {
             shape: IdShape::Derived,
             version: 2,

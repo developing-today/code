@@ -16,9 +16,9 @@ function document(value = text, raw = false) {
 
 function branch(head: number, source: Transform, split = false) {
   let baseVersion = 11;
-  const groups = split ? source.steps.map(s => [s]) : [source.steps];
+  const groups = split ? source.steps.map((s) => [s]) : [source.steps];
   const batches = groups.map((steps, i) => {
-    const frame = new Uint8Array(pack.pack([1, baseVersion, steps.map(step => step.toJSON()), head]));
+    const frame = new Uint8Array(pack.pack([1, baseVersion, steps.map((step) => step.toJSON()), head]));
     const record = { operation: id(100 * head + i), baseVersion, frame };
     baseVersion += steps.length;
     return record;
@@ -27,9 +27,13 @@ function branch(head: number, source: Transform, split = false) {
 }
 
 function input(left: Transform, right: Transform, raw = false): GraphDivergence {
-  return { doc: "content/raw-blake3-256." + id(4), mode: raw ? "raw" : "rich",
+  return {
+    doc: "content/raw-blake3-256." + id(4),
+    mode: raw ? "raw" : "rich",
     base: { head: id(1), pm: left.before.toJSON() },
-    left: branch(2, left), right: branch(3, right, true) };
+    left: branch(2, left),
+    right: branch(3, right, true),
+  };
 }
 
 function expectFold(result: ReturnType<typeof mergeGraphDocument>, oracle: Node, start = document()) {
@@ -50,15 +54,18 @@ function overlap() {
   return input(left, right);
 }
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("graph document branch transforms (#32509)", () => {
   it("matches string splicing for every pair of disjoint one-character edits, in either order", () => {
     for (let i = 0; i < text.length; i++) {
       for (let j = 0; j < text.length; j++) {
         if (i === j) continue;
-        const left = replace(i + 1, i + 2, "🌍"), right = tr().delete(j + 1, j + 2);
-        const expected = [...text].map((ch, k) => k === i ? "🌍" : k === j ? "" : ch).join("");
+        const left = replace(i + 1, i + 2, "🌍"),
+          right = tr().delete(j + 1, j + 2);
+        const expected = [...text].map((ch, k) => (k === i ? "🌍" : k === j ? "" : ch)).join("");
         expectFold(mergeGraphDocument(input(left, right)), document(expected));
       }
     }
@@ -69,22 +76,29 @@ describe("graph document branch transforms (#32509)", () => {
     const right = tr().insert(7, schema.text("AB")).insert(8, schema.text("!"));
     const outcome = mergeGraphDocument(input(left, right));
     expectFold(outcome, document("a🦀bcdefA!Bgh"));
-    expect(outcome.output!.steps.map(item => item.source.operation)).toEqual([id(200), id(300), id(301)]);
+    expect(outcome.output!.steps.map((item) => item.source.operation)).toEqual([id(200), id(300), id(301)]);
   });
 
   it("folds the raw schema without introducing a rich text node", () => {
-    const base = document(text, true), raw = base.type.schema;
+    const base = document(text, true),
+      raw = base.type.schema;
     const a = new Transform(base).insert(1, raw.text("\n"));
     const b = new Transform(base).insert(9, raw.text("\t"));
     expectFold(mergeGraphDocument(input(a, b, true)), document("\nabcdefgh\t", true), base);
   });
 
   it("reports exact base ranges, preserves the two independent edits under either choice", () => {
-    const request = overlap(), result = mergeGraphDocument(request);
+    const request = overlap(),
+      result = mergeGraphDocument(request);
     expect(result.output).toBeNull();
-    expect(result.conflicts).toEqual([{ id: expect.any(String), reason: "overlap",
-      left: [{ operation: id(200), offset: 0, from: 2, to: 5 }],
-      right: [{ operation: id(300), offset: 0, from: 3, to: 6 }] }]);
+    expect(result.conflicts).toEqual([
+      {
+        id: expect.any(String),
+        reason: "overlap",
+        left: [{ operation: id(200), offset: 0, from: 2, to: 5 }],
+        right: [{ operation: id(300), offset: 0, from: 3, to: 6 }],
+      },
+    ]);
     const conflict = result.conflicts[0].id;
     expectFold(mergeGraphDocument(request, [{ conflict, side: "left" }]), document("?aLefgh!"));
     expectFold(mergeGraphDocument(request, [{ conflict, side: "right" }]), document("?abRfgh!"));
@@ -93,8 +107,9 @@ describe("graph document branch transforms (#32509)", () => {
   it("requires a separate decision for each collision and groups edits to inserted content", () => {
     const left = tr().insert(2, schema.text("AB")).insert(3, schema.text("+")).insert(11, schema.text("L"));
     const right = tr().insert(2, schema.text("Q")).insert(9, schema.text("R"));
-    const request = input(left, right), initial = mergeGraphDocument(request);
-    expect(initial.conflicts.map(c => c.left.map(r => r.from))).toEqual([[2, 2], [8]]);
+    const request = input(left, right),
+      initial = mergeGraphDocument(request);
+    expect(initial.conflicts.map((c) => c.left.map((r) => r.from))).toEqual([[2, 2], [8]]);
     const [a, b] = initial.conflicts;
     const choice = { conflict: a.id, side: "right" } as const;
     expect(mergeGraphDocument(request, [choice])).toMatchObject({ conflicts: [b], output: null });
@@ -118,12 +133,16 @@ describe("graph document branch transforms (#32509)", () => {
     vi.spyOn(ReplaceStep.prototype, "map").mockImplementationOnce(original).mockReturnValueOnce(null);
     const result = mergeGraphDocument(request);
     expect(result.output).toBeNull();
-    expect(result.conflicts[0]).toMatchObject({ reason: "transform", left: [],
-      right: [{ operation: id(300), offset: 0, from: 6, to: 7 }] });
+    expect(result.conflicts[0]).toMatchObject({
+      reason: "transform",
+      left: [],
+      right: [{ operation: id(300), offset: 0, from: 6, to: 7 }],
+    });
   });
 
   it("rejects duplicate, stale, extraneous and invalid choices", () => {
-    const request = overlap(), conflict = mergeGraphDocument(request).conflicts[0].id;
+    const request = overlap(),
+      conflict = mergeGraphDocument(request).conflicts[0].id;
     const pick = { conflict, side: "left" } as const;
     expect(() => mergeGraphDocument(request, [pick, pick])).toThrow(/decision/);
     expect(() => mergeGraphDocument(request, [{ conflict, side: "bogus" as "left" }])).toThrow(/decision/);

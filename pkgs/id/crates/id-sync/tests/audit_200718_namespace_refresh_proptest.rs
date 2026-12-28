@@ -18,7 +18,11 @@ use id_sync::namespace_refresh::{
 use proptest::prelude::*;
 
 fn bindings_strategy() -> impl Strategy<Value = BTreeMap<String, Vec<u8>>> {
-    prop::collection::btree_map("[a-z][a-z0-9_-]{0,12}", prop::collection::vec(any::<u8>(), 0..24), 0..8)
+    prop::collection::btree_map(
+        "[a-z][a-z0-9_-]{0,12}",
+        prop::collection::vec(any::<u8>(), 0..24),
+        0..8,
+    )
 }
 
 proptest! {

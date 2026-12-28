@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use id_caps::fuel_budget::{
     BudgetGrant, BudgetRefusal, ExecutionOutcome, FuelLedger, FuelQuote, Measurement,
 };
-use id_caps::mcp_attach::{AttachOrigin, McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy};
+use id_caps::mcp_attach::{
+    AttachOrigin, McpAttachRegistry, McpPublicationResolver, McpResolution, RemovabilityPolicy,
+};
 use id_caps::mcp_gateway::{
     ATTACH_TOOL, DETACH_TOOL, McpEndpointClient, McpGateway, McpUpstreamError, PROTOCOL_VERSIONS,
     STATUS_TOOL, alias_for,

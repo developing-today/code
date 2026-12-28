@@ -102,6 +102,7 @@ cd pkgs/id && nix develop . --command bash -c '
 ```
 
 The build scripts emit `program/bookmarks.wasm`, `web/bookmarks-web.wasm`, and `stdio/bookmarks-stdio`.
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

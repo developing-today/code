@@ -9,9 +9,7 @@
 
 use std::collections::BTreeSet;
 
-use id_caps::abuse_terms::{
-    AbuseTerms, MAX_BURST, MAX_WINDOW_SECS, RateTerms,
-};
+use id_caps::abuse_terms::{AbuseTerms, MAX_BURST, MAX_WINDOW_SECS, RateTerms};
 use id_caps::fuel_budget::{
     BudgetGrant, BudgetRefusal, ExecutionOutcome, FuelLedger, FuelQuote, GrantBalance, Measurement,
 };

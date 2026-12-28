@@ -31,6 +31,7 @@ bash program/build.sh         # builds program/tyre-size-compare.wasm
 bash web/build.sh             # builds web/tyre-size-compare-web.wasm
 bash stdio/build.sh           # builds stdio/tyre-size-compare-stdio
 ```
+
 ## Host ABI & Platform Contracts
 
 `tyre-size-compare` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/tyre-size-compare"`, `wasm_bundle = "web/tyre-size-compare-web.wasm"`):

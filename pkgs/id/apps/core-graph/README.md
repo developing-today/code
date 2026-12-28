@@ -89,8 +89,8 @@ take no strike and change nothing.
   - idle: `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [challenge] [reset] [clear] [help] [usage] [quit]`
   - playing: `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [challenge] [answer] [hint] [restart] [help] [usage] [quit]`
   - won/lost: `Buttons: [object] [parent] [collect] [transclude] [graph-plan] [list] [next] [restart] [help] [usage] [quit]`
-  `records` includes the total `score` (banked + current) and a
-  `challenge` summary object (including `hints` and `debt`).
+    `records` includes the total `score` (banked + current) and a
+    `challenge` summary object (including `hints` and `debt`).
 - Challenge state is stored additively in the `CG1` snapshot; legacy
   snapshots without the game fields restore to an idle, zeroed game, and
   a default seed/attempt/hints/debt encodes without the new fields

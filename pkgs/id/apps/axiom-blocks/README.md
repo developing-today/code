@@ -178,6 +178,7 @@ snapshot replay and score agree); the board declares a button row
 `[Up] [Down] [Left] [Right] [Hint] [Undo] [Retry] [Next]` for the
 default-controls deck, auto text box and Quake terminal, states the goal
 with par danger warnings, and grades a full clear S/A/B/C/D.
+
 ## Host ABI & Platform Contracts
 
 - **World (`program/main.roc`)**: binds

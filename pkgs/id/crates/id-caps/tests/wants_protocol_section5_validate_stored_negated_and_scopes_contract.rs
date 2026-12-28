@@ -156,7 +156,10 @@ fn scope_by_name_all_seven_scopes_and_verb_scope_roundtrip() {
     assert_eq!(scope_by_name("JOIN"), None);
     assert_eq!(scope_by_name("admin"), None);
     let scope_err = validate_lock(&LockExpr::Scope(String::from("JOIN")));
-    assert_eq!(scope_err, Err(LockError::UnknownScope(String::from("JOIN"))));
+    assert_eq!(
+        scope_err,
+        Err(LockError::UnknownScope(String::from("JOIN")))
+    );
     if let Err(err) = scope_err {
         assert_eq!(err.code(), "lock.unknown_scope");
     }

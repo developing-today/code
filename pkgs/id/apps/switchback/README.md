@@ -24,6 +24,7 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
 ## Host ABI & Platform Contract
 
 `switchback` targets the 3 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `[interfaces.web]` `mode = "adapter"` on route `/switchback` (`wasm_bundle = "web/switchback-web.wasm"`).

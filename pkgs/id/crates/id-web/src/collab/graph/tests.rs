@@ -22,7 +22,12 @@ fn key(seed: u8) -> SigningKey {
 }
 
 fn author(seed: u8) -> String {
-    key(seed).verifying_key().as_bytes().iter().map(|n| format!("{n:02x}")).collect()
+    key(seed)
+        .verifying_key()
+        .as_bytes()
+        .iter()
+        .map(|n| format!("{n:02x}"))
+        .collect()
 }
 
 const VIEWER: [u8; 32] = [1; 32];
@@ -41,7 +46,12 @@ fn insert(version: u64, at: u64, text: &str) -> Result<Vec<u8>> {
         "stepType":"replace","from":at,"to":at,
         "slice":{"content":[{"type":"text","text":text}]}
     });
-    Ok(rmp_serde::to_vec_named(&(1_u8, version, vec![step], 7_u64))?)
+    Ok(rmp_serde::to_vec_named(&(
+        1_u8,
+        version,
+        vec![step],
+        7_u64,
+    ))?)
 }
 
 struct Policy {
@@ -84,7 +94,11 @@ impl Policy {
                 .stdout(Stdio::piped())
                 .spawn()?;
             let request = json!({"mode":descriptor.mode,"pm":pm,"version":version,"frame":frame});
-            child.stdin.take().context("stdin")?.write_all(&serde_json::to_vec(&request)?)?;
+            child
+                .stdin
+                .take()
+                .context("stdin")?
+                .write_all(&serde_json::to_vec(&request)?)?;
             let output = child.wait_with_output()?;
             ensure!(output.status.success(), "editor refused graph input");
             let response: Value = serde_json::from_slice(&output.stdout)?;
@@ -99,7 +113,9 @@ impl Policy {
             for step in steps {
                 ensure!(step["stepType"] == "replace" && step["from"] == step["to"]);
                 let at = usize::try_from(step["from"].as_u64().context("from")?)?;
-                let insert = step["slice"]["content"][0]["text"].as_str().context("text")?;
+                let insert = step["slice"]["content"][0]["text"]
+                    .as_str()
+                    .context("text")?;
                 let text = &mut draft["content"][0]["content"][0]["text"];
                 let mut units: Vec<_> = text.as_str().context("text")?.encode_utf16().collect();
                 ensure!(at > 0 && at <= units.len() + 1);
@@ -117,10 +133,10 @@ impl GraphHost for Policy {
             return false;
         }
         match access {
-            Access::Create(pm) => self.creation.as_ref().map_or_else(
-                || *pm == initial(&d.mode),
-                |expected| expected == pm,
-            ),
+            Access::Create(pm) => self
+                .creation
+                .as_ref()
+                .map_or_else(|| *pm == initial(&d.mode), |expected| expected == pm),
             Access::Open(session, first, _) => session.host == hex(4) && first.head == d.origin,
             Access::Read(_, viewer) => *viewer == VIEWER,
             Access::Write(_, b) => {
@@ -168,17 +184,26 @@ impl Fixture {
             initial_head: d.origin.clone(),
             initial_version: 0,
         };
-        let origin = GraphDocument::create(
-            Arc::clone(&log), policy.clone(), d.clone(), &initial(mode),
-        )?;
+        let origin =
+            GraphDocument::create(Arc::clone(&log), policy.clone(), d.clone(), &initial(mode))?;
         assert_eq!(origin.head, session.initial_head);
         assert_eq!(origin.doc, session.doc);
         assert_eq!(log.descriptor(&session.doc, "private")?, d);
         assert!(log.descriptor(&session.doc, "public").is_err());
         let document = GraphDocument::open(
-            Arc::clone(&log), policy.clone(), session.clone(), &origin.head, "private",
+            Arc::clone(&log),
+            policy.clone(),
+            session.clone(),
+            &origin.head,
+            "private",
         )?;
-        Ok(Self { document, log, policy, session, dir })
+        Ok(Self {
+            document,
+            log,
+            policy,
+            session,
+            dir,
+        })
     }
 
     fn sign(&self, signer: u8, bytes: &[u8]) -> Result<SignedBatch> {
@@ -192,7 +217,8 @@ impl Fixture {
 
 fn vectors(cli: Option<&PathBuf>) -> Result<()> {
     let corpus: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"), "/../../web/src/test-fixtures/collab-graph-v1.json"
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../web/src/test-fixtures/collab-graph-v1.json"
     )))?;
     let cases = corpus["cases"].as_array().context("cases")?;
     assert_eq!(cases.len(), 3);
@@ -200,7 +226,8 @@ fn vectors(cli: Option<&PathBuf>) -> Result<()> {
         let mode = case["mode"].as_str().context("mode")?;
         let f = Fixture::create(mode, cli.cloned())?;
         let frame = case["frameHex"].as_str().context("frame")?;
-        let bytes = (0..frame.len()).step_by(2)
+        let bytes = (0..frame.len())
+            .step_by(2)
             .map(|at| u8::from_str_radix(&frame[at..at + 2], 16))
             .collect::<Result<Vec<_>, _>>()?;
         let signed = f.sign(10, &bytes)?;
@@ -211,10 +238,17 @@ fn vectors(cli: Option<&PathBuf>) -> Result<()> {
         assert_eq!(json!(history.len()), expected["operations"]);
         assert_eq!(json!(view.version), expected["version"]);
         let saved_bytes = snapshot_bytes(&view.pm)?;
-        assert_eq!(saved_bytes, expected["pmJson"].as_str().context("pm")?.as_bytes());
+        assert_eq!(
+            saved_bytes,
+            expected["pmJson"].as_str().context("pm")?.as_bytes()
+        );
         if let Some(index) = expected["refusedAt"].as_u64() {
             let refusal = result.err().context("must reject invalid step")?;
-            assert!(refusal.to_string().contains(&format!("Invalid step {index}")));
+            assert!(
+                refusal
+                    .to_string()
+                    .contains(&format!("Invalid step {index}"))
+            );
             assert_eq!(f.policy.folds.load(SeqCst), 0);
             continue;
         }
@@ -224,7 +258,10 @@ fn vectors(cli: Option<&PathBuf>) -> Result<()> {
         assert_eq!(accepted.author, author(10));
         assert_eq!(accepted.sequence, 0);
         assert_eq!(accepted.steps, 2);
-        let expected_hash = format!("content/raw-blake3-256.{}", Hash::digest(&saved_bytes).to_hex());
+        let expected_hash = format!(
+            "content/raw-blake3-256.{}",
+            Hash::digest(&saved_bytes).to_hex()
+        );
         assert!(f.document.checkpoint(&hex(1), &hex(6), &graph(0)).is_err());
         assert!(f.log.snapshot(&f.session.doc, &hex(6), "private").is_err());
         let save = || f.document.checkpoint(&hex(1), &hex(6), &expected_hash);
@@ -232,7 +269,10 @@ fn vectors(cli: Option<&PathBuf>) -> Result<()> {
         assert_eq!(save()?, snapshot);
         assert_eq!(snapshot.snapshot, expected_hash);
         assert_eq!(snapshot.through, Some(accepted.through()));
-        assert_eq!(f.log.snapshot(&f.session.doc, &hex(6), "private")?.1, saved_bytes);
+        assert_eq!(
+            f.log.snapshot(&f.session.doc, &hex(6), "private")?.1,
+            saved_bytes
+        );
         let second = f.sign(11, &insert(2, 8, "💡")?)?;
         let next = f.document.accept(&second)?;
         assert_eq!(next.author, author(11));
@@ -240,16 +280,32 @@ fn vectors(cli: Option<&PathBuf>) -> Result<()> {
         let view = f.view()?;
         assert_eq!(view.version, 3);
         assert_eq!(view.pm["content"][0]["content"][0]["text"], "hello!?💡");
-        assert!(f.document.checkpoint(&hex(1), &hex(7), &snapshot_id(&view.pm)?).is_err());
+        assert!(
+            f.document
+                .checkpoint(&hex(1), &hex(7), &snapshot_id(&view.pm)?)
+                .is_err()
+        );
 
         // Reopen the database itself with an unsaved operation after the save.
-        let Fixture { document, log, policy, session, dir } = f;
+        let Fixture {
+            document,
+            log,
+            policy,
+            session,
+            dir,
+        } = f;
         drop(document);
         drop(log);
         let log = Arc::new(DocumentLog::open(dir.path().join("graph.redb"))?);
-        let restore = || GraphDocument::open(
-            Arc::clone(&log), policy.clone(), session.clone(), &hex(6), "private",
-        );
+        let restore = || {
+            GraphDocument::open(
+                Arc::clone(&log),
+                policy.clone(),
+                session.clone(),
+                &hex(6),
+                "private",
+            )
+        };
         policy.historical.store(false, SeqCst);
         assert!(restore().is_err());
         policy.historical.store(true, SeqCst);
@@ -329,7 +385,10 @@ async fn concurrent_writers_one_update_retry_and_revoked_reader() -> Result<()> 
     assert_eq!(f.document.accept(winner)?, update.batch);
     assert_eq!(f.policy.folds.load(SeqCst), 1);
     assert_eq!(f.view()?.version, 1);
-    assert!(matches!(reader.updates.try_recv(), Err(broadcast::error::TryRecvError::Empty)));
+    assert!(matches!(
+        reader.updates.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty)
+    ));
     let later = f.sign(10, &insert(1, 7, "!")?)?;
     f.document.accept(&later)?;
     assert_eq!(f.document.accept(winner)?, update.batch);
@@ -348,11 +407,21 @@ fn mismatched_stored_checkpoint_or_session_is_not_served() -> Result<()> {
     let batch = f.document.accept(&signed)?;
     // Simulate an external writer referencing a real batch but wrong PM bytes.
     f.log.checkpoint(
-        &f.session.doc, &hex(6), &[hex(1)], Some(batch.through()), &initial("rich"),
+        &f.session.doc,
+        &hex(6),
+        &[hex(1)],
+        Some(batch.through()),
+        &initial("rich"),
     )?;
-    let restore = |session| GraphDocument::open(
-        Arc::clone(&f.log), f.policy.clone(), session, &hex(6), "private",
-    );
+    let restore = |session| {
+        GraphDocument::open(
+            Arc::clone(&f.log),
+            f.policy.clone(),
+            session,
+            &hex(6),
+            "private",
+        )
+    };
     assert!(restore(f.session.clone()).is_err());
     let mut swapped = f.session.clone();
     swapped.host = hex(11);
@@ -383,7 +452,17 @@ async fn editor_roundtrip() -> Result<()> {
         "editor": seed["editor"],
         "classification": seed["classification"]
     }))?;
-    assert_eq!(template, Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?);
+    assert_eq!(
+        template,
+        Descriptor::new(
+            &hex(1),
+            "namespace",
+            &graph(2),
+            "rich",
+            &graph(3),
+            "private"
+        )?
+    );
     let signer = key(10);
     let owner = *signer.verifying_key().as_bytes();
     let mut nonce = [0_u8; 32];
@@ -415,22 +494,30 @@ async fn editor_roundtrip() -> Result<()> {
         dir.path().to_owned()
     } else {
         let dir = paths("ID_GRAPH_COLLECTION")?;
-        ensure!(dir.canonicalize()? == dir && fs::read_dir(&dir)?.next().is_none(),
-            "expected a fresh empty collection");
+        ensure!(
+            dir.canonicalize()? == dir && fs::read_dir(&dir)?.next().is_none(),
+            "expected a fresh empty collection"
+        );
         let scratch = dir.parent().context("collection needs a scratch parent")?;
-        ensure!(receipt.parent() == Some(scratch) && !receipt.try_exists()?,
-            "expected a new scratch receipt");
+        ensure!(
+            receipt.parent() == Some(scratch) && !receipt.try_exists()?,
+            "expected a new scratch receipt"
+        );
         dir
     };
     let staging = tempfile::tempdir_in(&root)?;
     let path = staging.path().join("collab.redb");
     let log = Arc::new(DocumentLog::open(&path)?);
-    let origin = GraphDocument::create_witnessed(
-        &log, host.as_ref(), &d, &seed["pm"], owner, &create,
-    )?;
+    let origin =
+        GraphDocument::create_witnessed(&log, host.as_ref(), &d, &seed["pm"], owner, &create)?;
     assert_eq!(origin.head, create.head());
     let doc = GraphDocument::open_witnessed(
-        Arc::clone(&log), Arc::clone(&host), opening.clone(), &origin.head, "private", owner,
+        Arc::clone(&log),
+        Arc::clone(&host),
+        opening.clone(),
+        &origin.head,
+        "private",
+        owner,
     )?;
     let (start, mut reader) = doc.subscribe(owner)?;
     assert_eq!(start.pm, seed["pm"]);
@@ -443,7 +530,11 @@ async fn editor_roundtrip() -> Result<()> {
     let (view, _) = doc.subscribe(owner)?;
     assert_ne!(view.pm, start.pm);
     let revision = NoteWitness::revise(
-        &signer, &d, vec![origin.head.clone()], view.through.clone(), &view.pm,
+        &signer,
+        &d,
+        vec![origin.head.clone()],
+        view.through.clone(),
+        &view.pm,
     )?;
     let saved = doc.checkpoint_witnessed(&origin.head, &snapshot_id(&view.pm)?, &revision)?;
     assert_eq!(saved.head, revision.head());
@@ -454,7 +545,12 @@ async fn editor_roundtrip() -> Result<()> {
     // Export only after a fresh durable signature, authorization and hash read.
     let log = Arc::new(DocumentLog::open_existing(&path)?);
     let doc = GraphDocument::open_witnessed(
-        Arc::clone(&log), host, opening.clone(), &saved.head, "private", owner,
+        Arc::clone(&log),
+        host,
+        opening.clone(),
+        &saved.head,
+        "private",
+        owner,
     )?;
     let (replayed, _) = doc.subscribe(owner)?;
     assert_eq!(replayed.pm, view.pm);
@@ -505,16 +601,18 @@ impl GraphHost for NoteHost {
             return false;
         }
         match access {
-            Access::Create(pm) => self.editor.creation.as_ref().map_or_else(
-                || *pm == initial("rich"),
-                |expected| expected == pm,
-            ),
+            Access::Create(pm) => self
+                .editor
+                .creation
+                .as_ref()
+                .map_or_else(|| *pm == initial("rich"), |expected| expected == pm),
             Access::Read(_, _) => true,
             Access::Open(session, first, _) => session.host == hex(4) && first.head == d.origin,
             Access::Write(_, b) | Access::Replay(_, b) => b.authority == graph(5),
-            Access::Checkpoint { .. } => self.save_checks.fetch_update(
-                SeqCst, SeqCst, |n| n.checked_sub(1),
-            ).is_ok(),
+            Access::Checkpoint { .. } => self
+                .save_checks
+                .fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1))
+                .is_ok(),
         }
     }
 
@@ -540,25 +638,48 @@ fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
         save_checks: AtomicUsize::new(100),
     });
     let before = initial("rich");
-    let template = Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?;
+    let template = Descriptor::new(
+        &hex(1),
+        "namespace",
+        &graph(2),
+        "rich",
+        &graph(3),
+        "private",
+    )?;
     let (d, create) = NoteWitness::create(&owner_key, &template, &before, [8; 32])?;
     let doc = d.id()?;
-    assert!(GraphDocument::create_witnessed(&log, host.as_ref(), &d, &before, other, &create).is_err());
+    assert!(
+        GraphDocument::create_witnessed(&log, host.as_ref(), &d, &before, other, &create).is_err()
+    );
     assert!(log.descriptor(&doc, "private").is_err());
     let origin = GraphDocument::create_witnessed(&log, host.as_ref(), &d, &before, owner, &create)?;
     assert_eq!(origin.head, d.origin);
     let session = Session {
-        doc: doc.clone(), session: "signed-note".into(), host: hex(4),
-        initial_head: d.origin.clone(), initial_version: 0,
+        doc: doc.clone(),
+        session: "signed-note".into(),
+        host: hex(4),
+        initial_head: d.origin.clone(),
+        initial_version: 0,
     };
-    let open = |owner| GraphDocument::open_witnessed(
-        Arc::clone(&log), host.clone(), session.clone(), &origin.head, "private", owner,
-    );
+    let open = |owner| {
+        GraphDocument::open_witnessed(
+            Arc::clone(&log),
+            host.clone(),
+            session.clone(),
+            &origin.head,
+            "private",
+            owner,
+        )
+    };
     assert!(open(other).is_err());
     let editor = open(owner)?;
     assert!(editor.subscribe(other).is_err());
     let frame = insert(0, 6, "🌿")?;
-    assert!(editor.accept(&log.sign(&session, &key(11), &graph(5), &frame)?).is_err());
+    assert!(
+        editor
+            .accept(&log.sign(&session, &key(11), &graph(5), &frame)?)
+            .is_err()
+    );
     assert!(log.batches(&session, "private")?.is_empty());
     let accepted = editor.accept(&log.sign(&session, &owner_key, &graph(5), &frame)?)?;
     let view = editor.subscribe(owner)?.0;
@@ -566,13 +687,18 @@ fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
     let pin = snapshot_id(&view.pm)?;
     let parents = vec![origin.head.clone()];
     let frontier = Some(accepted.through());
-    let revise = |pm: &Value, through| NoteWitness::revise(&owner_key, &d, parents.clone(), through, pm);
+    let revise =
+        |pm: &Value, through| NoteWitness::revise(&owner_key, &d, parents.clone(), through, pm);
     // A legitimate owner signature on the wrong PM document or a different
     // watermark must not attest the draft and must not displace the origin.
     let wrong_body = revise(&before, frontier.clone())?;
     let save = |witness: &NoteWitness| editor.checkpoint_witnessed(&origin.head, &pin, witness);
     assert!(save(&wrong_body).is_err());
-    assert!(editor.checkpoint_witnessed(&origin.head, &snapshot_id(&before)?, &wrong_body).is_err());
+    assert!(
+        editor
+            .checkpoint_witnessed(&origin.head, &snapshot_id(&before)?, &wrong_body)
+            .is_err()
+    );
     let no_frontier = revise(&view.pm, None)?;
     assert!(save(&no_frontier).is_err());
     assert!(editor.checkpoint(&origin.head, &hex(9), &pin).is_err());
@@ -583,7 +709,10 @@ fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
     assert!(save(&revision).is_err());
     assert_eq!(host.save_checks.load(SeqCst), 0);
     assert!(log.snapshot(&doc, &revision.head(), "private").is_err());
-    assert_eq!(log.verified_snapshot(&doc, None, owner, "private")?.0, origin);
+    assert_eq!(
+        log.verified_snapshot(&doc, None, owner, "private")?.0,
+        origin
+    );
     host.save_checks.store(100, SeqCst);
     let saved = save(&revision)?;
     assert_eq!(save(&revision)?, saved);
@@ -598,9 +727,16 @@ fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
     assert_eq!(verified, saved);
     assert_eq!(bytes, snapshot_bytes(&view.pm)?);
     assert!(log.verified_snapshot(&doc, None, other, "private").is_err());
-    let open = |head: &str| GraphDocument::open_witnessed(
-        Arc::clone(&log), host.clone(), session.clone(), head, "private", owner,
-    );
+    let open = |head: &str| {
+        GraphDocument::open_witnessed(
+            Arc::clone(&log),
+            host.clone(),
+            session.clone(),
+            head,
+            "private",
+            owner,
+        )
+    };
     let restored = open(&saved.head)?;
     assert_eq!(restored.subscribe(owner)?.0.pm, view.pm);
     host.editor.live.store(false, SeqCst);
@@ -611,9 +747,16 @@ fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
     // the right through operation but no matching editor witness (#32950).
     log.checkpoint(&doc, &wrong_body.head(), &parents, frontier, &before)?;
     assert!(log.snapshot(&doc, &wrong_body.head(), "private").is_ok());
-    assert!(log.verified_snapshot(&doc, Some(&wrong_body.head()), owner, "private").is_err());
+    assert!(
+        log.verified_snapshot(&doc, Some(&wrong_body.head()), owner, "private")
+            .is_err()
+    );
     assert!(open(&wrong_body.head()).is_err());
-    assert_eq!(log.verified_snapshot(&doc, Some(&saved.head), owner, "private")?.0, saved);
+    assert_eq!(
+        log.verified_snapshot(&doc, Some(&saved.head), owner, "private")?
+            .0,
+        saved
+    );
     Ok(())
 }
 

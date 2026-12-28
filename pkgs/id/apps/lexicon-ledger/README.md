@@ -37,23 +37,23 @@ Every chapter provides tablet marks, multi-glyph inscriptions, and witness obser
 
 ## Controls
 
-| Command                                       | Effect                                                                                             |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `guess <g> <word>` / `g` / `assign` / `draft` | Draft a glyph meaning (glyph by index `0..N-1`, `g<idx>`, or 3-letter code; word by text or index) |
-| `clear <g>` / `c`                             | Clear an unconfirmed glyph draft, freeing its word                                                 |
-| `note <g> <text>`                             | Save a sanitized hypothesis journal note for glyph `<g>`                                           |
-| `wave` / `submit` / `confirm` / `verify`      | Verify the current batch of hypotheses                                                             |
-| `undo` / `u`                                  | Revert the last draft, clear, or note edit (never reverts confirmed glyphs)                        |
+| Command                                       | Effect                                                                                                                                                                          |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guess <g> <word>` / `g` / `assign` / `draft` | Draft a glyph meaning (glyph by index `0..N-1`, `g<idx>`, or 3-letter code; word by text or index)                                                                              |
+| `clear <g>` / `c`                             | Clear an unconfirmed glyph draft, freeing its word                                                                                                                              |
+| `note <g> <text>`                             | Save a sanitized hypothesis journal note for glyph `<g>`                                                                                                                        |
+| `wave` / `submit` / `confirm` / `verify`      | Verify the current batch of hypotheses                                                                                                                                          |
+| `undo` / `u`                                  | Revert the last draft, clear, or note edit (never reverts confirmed glyphs)                                                                                                     |
 | `hint` / `h`                                  | Reveal one unconfirmed glyph (`-40 pts`, capped by rank incl. hint debt, reveal-only — you draft it; target rotates by hints spent, so there is no free "already right" oracle) |
-| `clues` / `tablets` / `witness`               | View all observations for the active chapter                                                       |
-| `notes` / `journal`                           | Toggle the hypothesis journal view                                                                 |
-| `chapter <1\|2\|3>` / `ch` / `next`           | Switch chapters; `next` from a finished chapter jumps to the next unsolved one                                                                            |
-| `seed <n>`                                    | Restart at seed `n` (mod `1_000_000`); shuffles variant, keeps rank + hint debt, banks a terminal result |
-| `again` / `retry` / `restart` / `reset`       | Restart the same seed (also the post-win/loss button); same banking/shuffle/debt rules             |
-| `new`                                         | Fresh ledger at the next seed (flips Garden/Observatory edition); same banking/shuffle/debt rules  |
-| `graph`                                       | Toggle `id.lexicon-ledger/v1:...` graph triples view                                               |
-| `records`                                     | Toggle raw JSON export (`view` and `stdio_program`)                                                |
-| `help` / `?` / `look`                         | Show help, or return to the glyph board from a panel                                               |
+| `clues` / `tablets` / `witness`               | View all observations for the active chapter                                                                                                                                    |
+| `notes` / `journal`                           | Toggle the hypothesis journal view                                                                                                                                              |
+| `chapter <1\|2\|3>` / `ch` / `next`           | Switch chapters; `next` from a finished chapter jumps to the next unsolved one                                                                                                  |
+| `seed <n>`                                    | Restart at seed `n` (mod `1_000_000`); shuffles variant, keeps rank + hint debt, banks a terminal result                                                                        |
+| `again` / `retry` / `restart` / `reset`       | Restart the same seed (also the post-win/loss button); same banking/shuffle/debt rules                                                                                          |
+| `new`                                         | Fresh ledger at the next seed (flips Garden/Observatory edition); same banking/shuffle/debt rules                                                                               |
+| `graph`                                       | Toggle `id.lexicon-ledger/v1:...` graph triples view                                                                                                                            |
+| `records`                                     | Toggle raw JSON export (`view` and `stdio_program`)                                                                                                                             |
+| `help` / `?` / `look`                         | Show help, or return to the glyph board from a panel                                                                                                                            |
 
 Junk or invalid input (unknown verb, wrong arguments — `wave junk` does not become `wave` — unknown glyph/word, a wave that is not ready, a hint with none left, switching to the current chapter, …) is a loud `ERROR: …` notice with **zero state change**: no command-log step, no panel change, no counters. Only `tick` is a silent no-op (host heartbeat).
 
