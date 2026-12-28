@@ -14,8 +14,8 @@
 use ed25519_dalek::SigningKey;
 use id_sync::federation::slices::b05_signer_binding::BindingRegistry;
 use id_sync::federation::slices::b19_signed_receipt::{
-    Assertion, Holding, InventoryObservation, Issuer, RECEIPT_DOMAIN, ReceiptContext,
-    ReceiptError, ReceiptLedger, SignedReceipt, check_presence, presence_response, verify,
+    Assertion, Holding, InventoryObservation, Issuer, RECEIPT_DOMAIN, ReceiptContext, ReceiptError,
+    ReceiptLedger, SignedReceipt, check_presence, presence_response, verify,
 };
 use proptest::prelude::*;
 

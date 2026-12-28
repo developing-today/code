@@ -7,9 +7,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use id_caps::account_quota::{
-    AccountQuotas, FUEL_RATE_WINDOW, FuelRateBudget, FuelRateRefusal,
-};
+use id_caps::account_quota::{AccountQuotas, FUEL_RATE_WINDOW, FuelRateBudget, FuelRateRefusal};
 use id_caps::agent_majority::starter_visitor_role;
 use id_caps::cap_expr::{CAP_EXPR_SCHEMA_VERSION, CapExpr, CapRequirementsDoc, OptionalClause};
 use id_caps::cap_profile::{CapName, CapProfileError, TypedCapProfile};

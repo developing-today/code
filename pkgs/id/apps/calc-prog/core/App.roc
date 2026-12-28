@@ -1246,3 +1246,20 @@ expect {
     and restore(snapshot(indebted)).game == indebted.game
     and run(["challenge"]).game == "1:0:3:0:0:0:0:0"
 }
+
+## This calculator is a word machine, not a fractional Dec calculator.
+## Decimal input remains exact past binary64 precision, then wraps only
+## at the explicitly chosen register width.
+expect parse_number("9007199254740993") == Ok(9007199254740993)
+expect parse_number("18446744073709551615") == Ok(18446744073709551615)
+expect parse_number("18446744073709551616") == Err(Invalid)
+expect parse_number("1.005") == Err(Invalid)
+expect run(["width 64", "set 18446744073709551615", "add 1"]).value == 0
+expect run(["width 64", "signed", "set 9223372036854775808"]).last_msg == "SET -9223372036854775808"
+expect run(["width 8", "set 257"]).value == 1
+expect {
+    good = run(["set 9007199254740993"])
+    rejected = update(good, 1, "set 18446744073709551616")
+    restored = restore(snapshot(good))
+    rejected.value == good.value and restored.value == good.value
+}

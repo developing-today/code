@@ -180,6 +180,13 @@ later divergence through a previous merge.
 | `follow <PARENT> <RANKING>`   | Record the nominated child selected by a private captured ranking JSON file, with required `--expect <CID>`, `--policy <ID>`, and `--reason <TEXT>`.                                                                                                                      |
 | `replay <CHOICE>`             | Read a signed choice property ID without consulting live ranking.                                                                                                                                                                                                         |
 
+For compatible verified text or JSON, `compare` returns `similarity` with
+the line edits. Each shared line counts once on each side. For example,
+two four-line files with three lines in common in the same order score
+`0.75`. Endings count, and two empty files score `1`. Unknown revisions,
+binary files and unavailable line comparisons report `null`. This score
+is for review only and cannot establish ancestry or change any binding.
+
 ## Journal maintenance subcommands (`id graph journal`)
 
 `id graph journal <ACTION>` (`crates/id-cli/src/commands/graph_journal.rs`, `IDEA-0655`, `IDEA-0656`) operates on a persistent `redb` `GraphJournalStore` named by each action's own `--store-path <PATH>` (never the parent `--store`). Every action emits `plain_field`-sanitized TSV by default or machine-readable JSON with `--json`, and all mutating actions take canonical CBOR record files and explicit caller-supplied monotonic clock ticks (zero wall-clock reads):

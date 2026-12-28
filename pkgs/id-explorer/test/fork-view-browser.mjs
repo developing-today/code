@@ -179,7 +179,11 @@ try {
     const decode = json => JSON.parse(json, (key, data) => key === "bytes" ? Uint8Array.from(data) : data);
     window.session = new AbortController();
     window.ui = mountForkView(document.querySelector("main"), {
-      signal: session.signal, query, view: async id => decode(await catalog("view", id)),
+      signal: session.signal, query, view: async id => {
+        const view = decode(await catalog("view", id));
+        if (window.hold === id) await new Promise(resolve => { window.resume = resolve; });
+        return view;
+      },
       preview: async input => decode(await catalog("preview", input)),
       commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
       resolve: (parent, options) => catalog("resolve", { parent, options }),
@@ -356,6 +360,90 @@ try {
   assert.deepEqual(ancestor.object.bytes, base.bytes);
   assert.equal(f.bindings.length, 4);
   console.log("PASS reverts and convergent edits keep their own signed parents and leave the ancestor untouched");
+
+  // An update on each fork should be selectable without turning
+  // the sibling, earlier merge or a related post into a new base.
+  async function advance(parent, text) {
+    const child = revision(text);
+    await f.host("commit", { operation: "update", data: {
+      target: child.id, base: parent, parents: [parent], classification: "public", nominated: false,
+    }, output: { file: child.file, bytes: [...child.bytes] } });
+    return child.id;
+  }
+  const original = new TextDecoder().decode(base.bytes);
+  const a = await advance(left.id, original.replace("Before", "Edited left"));
+  const b = await advance(right.id, original.replace("Original", "Edited right"));
+  const choose = async (side, target) => {
+    await click("Advance " + side.toLowerCase());
+    await page.getByLabel(side + " revision").selectOption(target);
+  };
+  const review = async () => {
+    await choose("Left", a);
+    await choose("Right", b);
+    assert.equal(await button("Pin " + short(a)).count(), 0);
+    await click("Review merge");
+    await heading("Resolved preview").waitFor();
+    for (const expected of ["Base · " + short(base.id), "Left · " + short(a), "Right · " + short(b)])
+      await wait(expected);
+  };
+  await open(base.id);
+  await review();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click("Undo left");
+  await button("Undo left").waitFor({ state: "detached" });
+  assert.equal(await button("Publish merge").count(), 0);
+  assert.equal(await page.getByLabel("Left revision").inputValue(), left.id);
+  assert.equal(await page.getByLabel("Right revision").inputValue(), b);
+  await click("Undo right");
+  await button("Undo right").waitFor({ state: "detached" });
+  assert.equal(await page.getByLabel("Right revision").inputValue(), right.id);
+  await review();
+  const count = f.commits.length;
+  f.state.hidden = left.id;
+  await click("Publish merge");
+  await button("Reload branches").waitFor();
+  assert.equal(f.commits.length, count);
+  assert.equal(await page.locator("pre, select").count(), 0);
+  assert.equal(await button("Publish merge").count(), 0);
+  f.state.hidden = null;
+  await click("Reload branches");
+  await review();
+  await click("Publish merge");
+  await wait("text · public · Personal edit");
+  const joined = f.commits.at(-1).signed.event.data;
+  assert.equal(joined.base, base.id);
+  assert.deepEqual(joined.parents, [a, b]);
+  assert.equal(new TextDecoder().decode((await f.forks.view(joined.target, alice)).object.bytes),
+    original.replace("Before", "Edited left").replace("Original", "Edited right"));
+
+  const chain = [a];
+  for (let depth = 3; depth <= 8; depth++)
+    chain.push(await advance(chain.at(-1), "Depth " + depth + "\n"));
+  await open(base.id);
+  for (const tip of chain) await choose("Left", tip);
+  await wait("Depth limit reached");
+  assert.equal(await button("Advance left").count(), 0);
+  assert.equal(await button("Undo left").count(), 1);
+  await click("Undo left");
+  await button("Advance left").waitFor();
+  assert.equal(await page.getByLabel("Left revision").inputValue(), chain.at(-2));
+
+  // A delayed selection must not repaint the newer revision or clear
+  // its controls after a navigation.
+  await open(base.id);
+  await page.evaluate(id => { window.hold = id; }, left.id);
+  await click("Advance left");
+  await page.waitForFunction(() => typeof window.resume === "function");
+  assert.ok(await open(similar.id));
+  await page.evaluate(() => {
+    delete window.hold;
+    window.resume();
+    return new Promise(requestAnimationFrame);
+  });
+  await wait(similar.id);
+  assert.equal(await button("Undo left").count(), 0);
+  assert.equal(await button("Reload branches").count(), 0);
+  console.log("PASS scoped descendant merge, independent undo, depth bound, stale navigation and access withdrawal");
 
   await open(binary.id);
   assert.equal(await button("Create update").count(), 0);

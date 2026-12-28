@@ -25,7 +25,9 @@ use id_caps::library_gate::{
     GateFailure, GateInputs, GateOutcome, GateSubreason, IMPORT_REQUIREMENT_UNMET, check_import,
 };
 use id_caps::library_manifest::PlatformRequirement;
-use id_caps::library_resolution::{CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord};
+use id_caps::library_resolution::{
+    CheckedSurface, ImportSource, ResolutionOutcome, ResolutionRecord,
+};
 use id_caps::quota_cap::{ExactShare, QuotaCapError, ResourceDimension, ResourceVector};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
@@ -52,10 +54,7 @@ fn arb_valid_kind_str() -> impl Strategy<Value = String> {
 
 fn arb_source_event() -> impl Strategy<Value = SourceEvent> {
     prop_oneof![
-        (
-            "[a-z0-9:/._-]{1,24}",
-            prop::array::uniform32(any::<u8>()),
-        )
+        ("[a-z0-9:/._-]{1,24}", prop::array::uniform32(any::<u8>()),)
             .prop_map(|(url, capture)| SourceEvent::Fetch { url, capture }),
         ("[a-z0-9._-]{1,16}", "[a-z0-9._-]{1,16}").prop_map(|(network, message_id)| {
             SourceEvent::Bridge {

@@ -45,6 +45,13 @@ import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
 import { checkAssetsAfterReconnect, loadedAssetManifest, swapStylesheet } from "./asset-reload";
 import { cycleTheme, getTheme, initTheme, setTheme, syncThemeButtons, type Theme } from "./theme";
+import {
+  initMarkColor,
+  isValidMarkColor,
+  setMarkColor,
+  syncMarkColorButtons,
+  syncMarkImages,
+} from "./mark-color";
 import { fetchWorldGet, fetchWorldRequest } from "./world-http";
 
 /**
@@ -364,6 +371,8 @@ function onMainSwapped(): void {
   const app = (window as unknown as Record<string, IdApp>).idApp;
   if (!app) return;
   syncThemeButtons();
+  syncMarkImages();
+  syncMarkColorButtons();
   enableReadyFileCreate();
 
   // Refresh identity token if it's been more than 24 hours since last refresh.
@@ -596,6 +605,7 @@ async function init(): Promise<void> {
   const graph = document.querySelector<HTMLElement>("body > main[data-id-graph-editor]");
   if (graph) {
     initTheme();
+    initMarkColor();
     installGraphEditor(graph);
     return;
   }
@@ -605,6 +615,9 @@ async function init(): Promise<void> {
 
   // Initialize theme system
   initTheme();
+
+  // Initialize mark color (the ID mark colorway preference)
+  initMarkColor();
 
   // Offline app shell (#13918): the service worker keeps this build's
   // assets and visited pages readable with no network. Best-effort and
@@ -1659,6 +1672,15 @@ async function init(): Promise<void> {
       const theme = themeBtn.getAttribute("data-theme");
       if (theme === "sneak" || theme === "arch" || theme === "mech") {
         setTheme(theme);
+      }
+    }
+
+    // Handle mark color buttons on the settings page
+    const markBtn = target.closest("[data-mark-color]");
+    if (markBtn?.classList.contains("mark-btn")) {
+      const color = markBtn.getAttribute("data-mark-color");
+      if (color && isValidMarkColor(color)) {
+        setMarkColor(color);
       }
     }
 

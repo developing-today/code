@@ -138,3 +138,37 @@ Use live mode for personalized scoring. The session, permission, owner
 and relationship values are checked again before delivery. Retry the
 entire lookup after a stale result. A pinned or historical ranking must
 use independently captured observations through the regular resolver.
+
+## Optional Atlas trust for live sessions
+
+A private host can set `trust.atlas = atlasRanking({ env, permitted, publication })`
+from `src/namespace-atlas.mjs` for `resolveForSession`. The default is off.
+This adds no public route and does not enable the production Atlas gates.
+The existing deployment and owner approvals in #30923 and #31062 still apply.
+
+The host's synchronous `permitted(scope)` must explicitly authorize sending
+this reader's query name to the bound service. Scope contains the session
+reader, name, policy, classification ceiling and origin. The grant and
+session are checked again after I/O and before delivery. Use the private
+`PM_SEARCH_DOOR_SVC` binding and `ATLAS_DOOR_TOKEN`. The door receives only
+the name, reader and count. It must echo both reader and query and return
+one successful Atlas group. Up to ten exact session identifiers from
+the PM worker's title field can serve as hints. Neither hit scores nor
+snippets determine trust. There is no external URL fallback.
+
+Supply a synchronous, read-only `publication(session, scope)` returning
+null for unknown or unverified hints. The host must independently verify
+the Atlas ID graph stamp, its active mapping from one principal to the
+current person and the publication proof. Never derive the graph key
+from an account or accept evidence from a client or hit payload.
+Return the session, reader, name, policy, source (`graph`), sensitivity,
+excluded flag, owners array, principal, owner, trusted flag, proof ID,
+expiry (`expires`, epoch milliseconds), home, namespace, era, binding,
+target, path, kind and signature. The mapping must stay current on reread.
+
+Only an admitted, matching publication in the current ownership era can
+receive trust. Its sensitivity must be public or internal and within the
+reader's ceiling. Verified trust also requires the registry's verified
+class. Friend trust requires an accepted relationship. Explicit and
+canonical candidates and mirrors receive no Atlas weight. A stale scope
+or changed observation aborts the lookup. Retry with fresh evidence.
