@@ -236,3 +236,71 @@ permissions, late withdrawal, interrupted account lifetimes, overlapping
 notifications and ordering. The Chromium restart test uses a real online
 event and a controlled authority response while the original content
 server remains stopped.
+
+## Signed-in private installation
+
+A separately provisioned secure origin can use
+[`privateOfflineService`](../src/offline-private-service.mjs) with
+`buildOfflineShell({ privateHost, decoder, decoderPin })`. The built-in
+profile covers one exact reviewed or first-party public release and one
+active account per origin. It requires a closed list of boot and late
+packs, no added capabilities and no library pins. Use an isolated trusted
+origin. Do not host untrusted scripts there or reuse the same scope for
+another release. Account separation assumes the browser protects its
+profile and trusted origin.
+
+The service takes the existing storage, PublisherAccounts instance, home
+key, admission authority and a distinct Ed25519 permit signing key. Give
+it an `entry` made by `offlinePlan` plus a title. Supply these trusted
+host callbacks.
+
+- `policy.eligible(reader, namespace, name)` checks current access.
+  `policy.access(reader, planId)` returns a stable decision with a fixed
+  absolute `expires` in milliseconds and an explicit cache `policy`
+  preference object, or refuses the request. A changing decision ends the
+  old permission. This profile accepts preferences without extra ceilings.
+  Permission to pin and permission to use stale data both default off.
+- `archive.read(reader, target, signal)` provides the signed name's
+  manifest. The service also checks `archive.admission(reader, artifact,
+signal)` and `archive.status(reader, app, sha, signal, record)` against
+  the exact approved build and current catalog revision.
+- `pack(reader, key, signal, transfer)` supplies a verified public plan
+  and row authorization. Only a transfer needs the bundle and signing
+  inputs to `serveBootPack`. Status requests check every dependency
+  without sending any file bodies.
+
+On that private host only, mount the service under `/private-install/`.
+It accepts same-origin JSON POSTs with the existing signed-in cookie.
+The service rechecks the effective ID, root, session and current approval
+before replying. The signed decision binds the exact origin, local login
+generation, account, session fingerprint, publication revision, plan,
+admission and policy. Its lifetime cannot outlast the session, admission
+or host decision. A fingerprint cannot authenticate a request.
+
+Provide `privateHost` with the namespace `home`, three public Ed25519 byte
+arrays (`permit`, `admission` and `issuer`), a `deviceBytes` limit and a
+foreground `checkMs` interval. The issuer verifies publisher bundles
+signed by the release actor. Serve the returned `files` and headers at
+`/private-offline/`. Serve `client` separately as an online-only module
+and include it on the private Store and Super pages marked with
+`data-private-offline` on the body. An optional `data-offline-status`
+region shows a link or a setup error. The client prepares the static
+shell before offering installation. Users still choose **Keep offline**
+to acquire a copy.
+
+The existing account dialog confirms the cookie and changes the local
+login generation. The private client stores one encrypted decision with
+a nonextractable, per-account AES key in a separate IndexedDB vault.
+A signed-out marker, changed generation, refused session or expired
+decision stops access. A disconnected cold open must verify the saved
+decision and the signed release again. Reconnecting or returning to the
+foreground checks the host. A withdrawal ends active play and stays
+blocked on the next disconnected unlock. The flow neither publishes
+scores nor replaces private progress.
+
+The [integration tests](../test/offline-private.test.mjs) exercise a real
+passkey ceremony in a temporary Chromium profile, the Store and Super
+entry modules, a signed Checklist build, process shutdown, cold play with
+the origin stopped, SQL publication withdrawal and cross-tab sign-out.
+No production endpoint, service worker registration or deployment policy
+is changed by building this profile.
