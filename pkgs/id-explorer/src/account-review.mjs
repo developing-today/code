@@ -4,6 +4,7 @@
 import { signedNotificationStore } from "../player/isolation/signed-notification-store.mjs";
 import { transactionNotifications } from "../player/isolation/notification-policy.mjs";
 import { showTransactionNotifications } from "../player/isolation/notification-view.mjs";
+import { mountReceiptInbox } from "./payments/receipt-inbox.mjs";
 import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
 import { showAccountReport, showReportForm } from "./account-report-view.mjs";
 import { caseReview } from "./account-case-review.mjs";
@@ -92,7 +93,12 @@ export function mountAccountReview(root, { app, host, signal }) {
     return value;
   }
 
-  let moreTransactions, walletOffline;
+  let moreTransactions, walletOffline, receiptPanel;
+  function clearDetail() {
+    receiptPanel?.close();
+    receiptPanel = undefined;
+    detail.replaceChildren();
+  }
   async function notify(data) {
     const input = { owner: actor, ...data };
     if (preferences && ["inbox", "resolve", "mark"].includes(data.op)) {
@@ -142,7 +148,7 @@ export function mountAccountReview(root, { app, host, signal }) {
       live();
       status.textContent = message || "";
     } catch {
-      detail.replaceChildren();
+      clearDetail();
       list.replaceChildren();
       status.textContent = "Could not confirm this action. Refresh to check your account and access.";
     } finally { shell.inert = false; }
@@ -173,8 +179,13 @@ export function mountAccountReview(root, { app, host, signal }) {
     }
   }
 
-  async function review(item) {
-    detail.replaceChildren();
+  function receiptHost(item) {
+    const receipts = host.transactions?.receipts;
+    if (wallet && item.destination === "transaction" && item.outcome === "settled" &&
+        receipts?.unit === item.unit) return receipts;
+  }
+  async function review(item, receipts) {
+    clearDetail();
     const held = item.destination === "screening";
     if (!held && !item.caseId) {
       // Recheck a stale card before handing an opaque link to the host.
@@ -185,6 +196,20 @@ export function mountAccountReview(root, { app, host, signal }) {
       if (active.destination === "transaction" &&
           (active.tx_id !== item.tx_id || active.unit !== item.unit || active.outcome !== item.outcome))
         throw Error("Transaction changed");
+      if (receipts) {
+        if (receiptHost(active) !== receipts) throw Error("Receipt unavailable");
+        const { unit, tx_id } = active;
+        receiptPanel = mountReceiptInbox(detail, {
+          ...receipts, account: wallet, unit, tx_id, signal,
+          current(account, currency) {
+            live();
+            return view === "inbox" && receiptHost(active) === receipts &&
+              receipts.current(account, currency, tx_id) === true;
+          },
+        });
+        await receiptPanel.ready;
+        return;
+      }
       if (active.destination === "account-review") {
         await showAccountReport({ detail, element, labelled, select, button, call, commit, actor }, active.ref);
         return "Showing the verified private report.";
@@ -354,7 +379,7 @@ export function mountAccountReview(root, { app, host, signal }) {
   let cursor = null;
   async function refresh(before = null) {
     list.replaceChildren();
-    detail.replaceChildren();
+    clearDetail();
     const priority = view === "priority";
     const page = await notify({ op: priority ? "priority" : "inbox", before, limit: 17 });
     const rows = page.slice(0, 16);
@@ -401,6 +426,8 @@ export function mountAccountReview(root, { app, host, signal }) {
         item.destination === "activity" ? "Open activity" : "Review report";
       if (item.destination === "reviewed") choices.append(element("p", "Screening complete"));
       else choices.append(button(title, () => review(item)));
+      const receipts = receiptHost(item);
+      if (receipts) choices.append(button("Review receipt", () => review(item, receipts)));
       choices.append(button(item.read ? "Mark unread" : "Mark read", async () => {
         await notify({ op: "mark", id: item.id, read: !item.read });
         await refresh(cursor);
@@ -686,6 +713,7 @@ export function mountAccountReview(root, { app, host, signal }) {
   const navigation = new Map();
   let view = "inbox";
   async function display(name, decision = null) {
+    clearDetail();
     settingsPanel?.close();
     settingsPanel = undefined;
     view = name;

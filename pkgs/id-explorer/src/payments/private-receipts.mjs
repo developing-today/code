@@ -18,16 +18,8 @@ export function privateReceipts({ ledger, operator, authority, allowed, audience
   async function fetch(request) {
     try {
       const { buyer, current, action, input } = await authenticate(request);
-      const fields = ["account", "unit", "after"];
-      if (action !== "queue") fields.push("tx_id", "digest");
-      if (action === "escalate") fields.push("proof");
-      check(["queue", "verify", "escalate"].includes(action) && exact(input, fields) &&
-        input.account === buyer && input.unit === unit && Number.isSafeInteger(input.after) && input.after >= 0);
+      check(input.account === buyer && input.unit === unit);
       const permitted = id => graphId(id) && current() && allowed(buyer, unit, id) === true;
-      // Reopen the exact authenticated page for a selection. A transaction
-      // ID, even one found in a public recording, is never authorization.
-      const { items, next } = await ledger.queue(buyer, input.after, 16);
-      check(current());
       function project(row) {
         const { tx_id, digest, at, class: type, state, deadline, recording, escalations } = row;
         const sent = escalations.map(item => item.target);
@@ -37,6 +29,26 @@ export function privateReceipts({ ledger, operator, authority, allowed, audience
         const choices = targets.filter(t => routes.includes(t) && !sent.some(s => s === t || t === "both" || s === "both"));
         return { tx_id, digest, at, class: type, state, deadline, recording, sent, choices };
       }
+      if (action === "locate") {
+        const { tx_id } = input;
+        check(exact(input, ["account", "unit", "tx_id"]) && permitted(tx_id));
+        const { item, after } = await ledger.pendingReceipt(buyer, tx_id);
+        check(permitted(tx_id));
+        if (item === null) return walletReply({ item: null });
+        check(item.tx_id === tx_id && Number.isSafeInteger(after) && after >= 0);
+        const row = project(item);
+        check(permitted(tx_id));
+        return walletReply({ item: row, after });
+      }
+      const fields = ["account", "unit", "after"];
+      if (action !== "queue") fields.push("tx_id", "digest");
+      if (action === "escalate") fields.push("proof");
+      check(["queue", "verify", "escalate"].includes(action) && exact(input, fields) &&
+        Number.isSafeInteger(input.after) && input.after >= 0);
+      // Reopen the exact authenticated page for a selection. A transaction
+      // ID, even one found in a public recording, is never authorization.
+      const { items, next } = await ledger.queue(buyer, input.after, 16);
+      check(current());
       if (action === "queue") {
         const rows = items.filter(row => permitted(row.tx_id)).map(project);
         check(rows.every(row => permitted(row.tx_id)) && current());
