@@ -27,3 +27,10 @@ step 2 of `COLD-RESTORE-RUNBOOK.md`:
 
 **Sandbox scheduler re-creation** is a platform provisioning step, not a
 backup restore. Do it by the platform procedure, not from the backups.
+## Schedule-registry cross-reference
+
+For the authoritative inventory of sandbox, laptop, and CI schedules to re-provision or verify after bootstrapping these roots of trust, see [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 1 (Muse cron):** `op-bws-reconcile-seat-init` (secrets reconciliation second-source seat init + cadence, `#17142`).
+- **Surface 4 (GitHub Actions schedules):** `bws-freshness.yml` (`23 6 * * *` daily UTC + `workflow_dispatch`).
+- **Surface 2 (laptop & sandbox systemd timers):** full inventory of `nixos/home/laptop-backups.nix` timers and sandbox units (`fleet-fetch.timer`, `sandbox-drift-census.timer`).
