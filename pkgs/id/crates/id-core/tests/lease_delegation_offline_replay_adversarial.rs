@@ -33,7 +33,7 @@ fn setup_table() -> LeaseTable {
     let mut table = LeaseTable::new();
     table.set_policy(LeaseDomain::WorldSession, policy(10_000, 8_000, true));
     table.set_policy(LeaseDomain::Capability, policy(5_000, 5_000, true));
-    table.set_policy(LeaseDomain::Lock, policy(10_000, 0, false));
+    table.set_policy(LeaseDomain::GrantHold, policy(10_000, 0, false));
     table
 }
 
@@ -55,7 +55,7 @@ fn grant_rejects_invalid_principals_self_delegation_empty_wrong_holder_and_nonre
     let session = grant_session(&mut table, HOLDER, 1, 0);
     let other_holder_session = grant_session(&mut table, "other-holder", 2, 0);
     let non_renewable = table
-        .grant(LeaseDomain::Lock, HOLDER, [3; 32], 10_000, 0)
+        .grant(LeaseDomain::GrantHold, HOLDER, [3; 32], 10_000, 0)
         .unwrap();
 
     // Blank / whitespace holder or delegate
@@ -127,7 +127,7 @@ fn grant_rejects_invalid_principals_self_delegation_empty_wrong_holder_and_nonre
     );
 
     // Unknown lease ID is rejected with Unknown
-    let unknown_id = LeaseId([0xEE; 16]);
+    let unknown_id = LeaseId(0xEEEE);
     assert_eq!(
         RenewalDelegation::grant(
             &mut table,
@@ -229,7 +229,7 @@ fn delegation_lapse_at_exact_expiry_boundary_and_cancellation_halt_renewals() {
         1_000,
     )
     .unwrap();
-    let _ = table.cancel(cap2.id, RELAY, 1_500);
+    let _ = table.cancel(cap2.id, RELAY);
     assert_eq!(
         delegation2.renew(&mut table, RELAY, session.id, 4_000, 2_000),
         Err(DelegationError::DelegationLapsed(cap2.id))
