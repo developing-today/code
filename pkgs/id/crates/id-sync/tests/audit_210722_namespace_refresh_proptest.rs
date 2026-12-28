@@ -61,30 +61,33 @@ proptest! {
         let mut flights = Singleflight::<String>::new();
         prop_assert!(flights.is_empty());
 
-        let mut expected_waiters: BTreeMap<String, usize> = BTreeMap::new();
+        // `Singleflight` hands out waiter tickets from one global
+        // counter (`next_waiter`), not a per-key one, so the model
+        // tracks the tickets it expects in arrival order.
+        let mut next_waiter: u64 = 0;
+        let mut expected_waiters: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         for (idx, key) in keys.iter().enumerate() {
             let count = extra_waiters[idx % extra_waiters.len()];
-            let entry = expected_waiters.entry(key.clone()).or_insert(0);
-            if *entry == 0 && !flights.in_flight(key) {
+            let entry = expected_waiters.entry(key.clone()).or_insert(Vec::new());
+            if entry.is_empty() && !flights.in_flight(key) {
                 prop_assert_eq!(flights.join(key), Flight::Lead);
             } else {
-                let id = u64::try_from(*entry).unwrap();
-                prop_assert_eq!(flights.join(key), Flight::Wait(id));
-                *entry += 1;
+                prop_assert_eq!(flights.join(key), Flight::Wait(next_waiter));
+                entry.push(next_waiter);
+                next_waiter += 1;
             }
             for _ in 0..count {
-                let id = u64::try_from(*entry).unwrap();
-                prop_assert_eq!(flights.join(key), Flight::Wait(id));
-                *entry += 1;
+                prop_assert_eq!(flights.join(key), Flight::Wait(next_waiter));
+                entry.push(next_waiter);
+                next_waiter += 1;
             }
             prop_assert!(flights.in_flight(key));
         }
 
         prop_assert_eq!(flights.len(), expected_waiters.len());
 
-        for (key, total_waiters) in expected_waiters {
+        for (key, expected_ids) in expected_waiters {
             let landed = flights.land(&key);
-            let expected_ids: Vec<u64> = (0..u64::try_from(total_waiters).unwrap()).collect();
             prop_assert_eq!(landed, expected_ids);
             prop_assert!(!flights.in_flight(&key));
             prop_assert!(flights.land(&key).is_empty());
