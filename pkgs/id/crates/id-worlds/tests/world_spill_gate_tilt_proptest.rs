@@ -40,11 +40,16 @@ fn mk_evidence(resource: &str, plane: Plane, jurisdiction: &str, expires_at: u64
 }
 
 fn eu_scope() -> Scope {
-    let policy = Policy::new(["operator-ca".to_owned()])
+    let mut policy = Policy::new(["operator-ca".to_owned()])
         .allow(Plane::Processing, &["eu"], &["spill-eu"])
         .allow(Plane::Storage, &["eu"], &["journal-eu"])
         .trust_evidence_source(Plane::Processing, "provider-control-plane")
         .trust_evidence_source(Plane::Storage, "provider-control-plane");
+    // The spill path presents Processing + Storage hops only; the
+    // fail-closed default policy requires all four planes, so scope the
+    // required set to the planes under test (production's own residency
+    // tests set `required` the same way).
+    policy.required = [Plane::Processing, Plane::Storage].into_iter().collect();
     Scope::Scoped(policy)
 }
 
