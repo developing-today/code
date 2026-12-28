@@ -68,7 +68,7 @@ proptest! {
             issued_at,
         };
         let err = guard.admit(event, now).unwrap_err();
-        prop_assert_eq!(err, ReplayError::MalformedEnvelope { event_id: [0u8; 32] });
+        prop_assert_eq!(err.clone(), ReplayError::MalformedEnvelope { event_id: [0u8; 32] });
         prop_assert_eq!(err.as_str(), "malformed_envelope");
         prop_assert!(!err.is_capacity_or_clock_fault());
         prop_assert_eq!(guard.highest_now(), None);
