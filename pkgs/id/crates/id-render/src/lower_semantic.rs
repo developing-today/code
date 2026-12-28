@@ -982,7 +982,11 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let alt = if decorative {
                     ""
                 } else {
-                    attrs.get("alt").map(String::as_str).unwrap_or("")
+                    attrs
+                        .get("alt")
+                        .map(String::as_str)
+                        .filter(|text| has_visible_text(text))
+                        .unwrap_or("")
                 };
                 if let Some(src) = attrs.get("src").and_then(|u| sanitize_url(u)) {
                     let hidden = if decorative {
@@ -2302,6 +2306,10 @@ mod tests {
                         "src".into(),
                         "https://example.com/c.png".into(),
                     )])),
+                    image(BTreeMap::from([
+                        ("src".into(), "https://example.com/d.png".into()),
+                        ("alt".into(), " \t ".into()),
+                    ])),
                     image(BTreeMap::from([("alt".into(), "  ".into())])),
                     image(BTreeMap::from([("alt".into(), "A dog".into())])),
                 ],
@@ -2319,6 +2327,10 @@ mod tests {
         );
         assert!(
             html.contains("<img src=\"https://example.com/c.png\" alt=\"\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<img src=\"https://example.com/d.png\" alt=\"\">"),
             "{html}"
         );
         assert!(!html.contains("alt=\"image\""), "{html}");
