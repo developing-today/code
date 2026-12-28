@@ -39,3 +39,32 @@ priority destination. The isolated fixture provides synthetic references
 only. The #32560 coexistence proposal remains under review. This integration
 does not consume mail, send notifications outside the catalog or mount a
 public route. The shared admin interface is tracked in #32553.
+
+## Private web harness
+
+Run `CHROME_BIN=/path/to/chrome node --experimental-transform-types test/account-review-browser.mjs`
+in `pkgs/id-explorer` with the package dependencies installed. Playwright
+intercepts the ID and PM `.test` origins in memory. Chromium uses the isolated
+workerd account fixture and fresh identities. No mailbox, deployment, public
+route or production credentials are needed.
+
+- The ID harness mounts `mountTakedownForm` at `/dmca` and `/takedown`.
+  Both paths confirm the resolved target before asking the device to sign.
+- `mountAccountReview(root, { app, host, signal })` renders the same inbox,
+  screening and review controls in `pm` and `id`. Set `data-account-ui` on
+  the root and load `src/account-review.css` in the authenticated top-level
+  host. The app changes styling only. Every action uses catalog authority.
+- The host supplies the current principal, a private signer, permitted
+  follow topics, and adapters for authorized catalog and filing requests.
+  Abort the mount when the account, authorization or view changes. Keep
+  documents private and uncached and prevent embedding. Opening an
+  activity, account review or retained delivery requires a host that
+  independently checks current access to the referenced record.
+- A reviewer must explicitly reveal restricted contact, choose a decision
+  and supply a reason. Sending a private owner notice is a separate
+  signed action. No transport outside the local fixture is exercised.
+
+This covers the notifications and takedown slice of #32553. The harness
+uses synthetic account review and retained-delivery references. Real host
+mounts, production activity adapters, live mail and wider PM administration
+remain separate work.
