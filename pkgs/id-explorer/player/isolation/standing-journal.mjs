@@ -1,5 +1,6 @@
 // Private host only. The authenticated account service owns the SQLite
 // handle and controls the current head. Local copies are never authority.
+import { narrower } from "./currency-scope.mjs";
 import { signDecision, verifyDecision } from "./launch.mjs";
 
 const listeners = new WeakMap();
@@ -41,17 +42,23 @@ async function grantFrom(head, publicKey) {
   const { user, publisher, app, id, proof, lastUsed, uses } = head;
   const event = await unpack(publicKey, proof);
   const { buildSha256, admission, declared, selected, once, expires, decision, at, previous } = event;
+  const { limited } = event;
+  const narrowed = limited !== undefined;
+  if (narrowed) requireValid(limited && Object.getPrototypeOf(limited) === Object.prototype &&
+    Object.keys(limited).length > 0 && Object.entries(limited).every(([key, value]) =>
+      Array.isArray(selected) && selected.includes(key) && (narrower(declared?.bounds?.[key], value) ||
+        (positive(value) && positive(declared?.bounds?.[key]?.maxUses) && value < declared.bounds[key].maxUses))));
   requireValid(same(event, { schema: "id.roc.launch-decision/v1", user, publisher, app, buildSha256,
-    admission, declared, selected, once, expires, decision, at, previous }) &&
+    admission, declared, selected, once, expires, ...(narrowed && { limited }), decision, at, previous }) &&
     hash(buildSha256) && hash(admission) && (previous === null || hash(previous)) &&
     once === false && positive(at) && positive(expires) && positive(lastUsed) && positive(uses) &&
     at <= lastUsed && lastUsed < expires && Array.isArray(declared?.eligible) &&
     Array.isArray(declared.asked) && Array.isArray(selected) && selected.length > 0 &&
     selected.every((key, index) => typeof key === "string" && declared.eligible.includes(key) &&
       declared.asked.includes(key) && (index === 0 || selected[index - 1] < key)) &&
-    decision === (selected.length === declared.asked.length ? "grant" : "narrow") &&
+    decision === (!narrowed && selected.length === declared.asked.length ? "grant" : "narrow") &&
     await digest(proof.record) === id);
-  return { publisher, app, buildSha256, admission, declared, selected, once, expires,
+  return { publisher, app, buildSha256, admission, declared, selected, once, expires, limited,
     lastUsed, uses, id, proof };
 }
 
@@ -158,7 +165,74 @@ export function standingJournal({ storage, provider, active, user, keys, signal 
       },
     };
   }
-  const journal = Object.freeze({ watch, open });
+  // Inventory never repopulates the launch cache or updates last-used.
+  const select = "SELECT publisher,app,revision,proof FROM wallet_launch_heads WHERE user=?";
+  async function review(row, now) {
+    if (!row?.proof) return null;
+    const { publisher, app, revision, proof } = row;
+    requireValid(valid(null) && token(publisher) && token(app) && positive(revision) &&
+      typeof proof === "string" && proof.length <= 524288);
+    const head = await unpack(keys.publicKey, JSON.parse(proof));
+    requireValid(head.schema === schema && head.user === user && head.publisher === publisher &&
+      head.app === app && head.revision === revision && hash(head.id) &&
+      Array.isArray(head.provider) && head.provider.length === 4);
+    if (head.status !== "approved" || head.provider[0] !== provider) return null;
+    const grant = await grantFrom(head, keys.publicKey);
+    if (grant.expires <= now() || !valid(head.id)) return null;
+    return { grant, revision, provider: head.provider };
+  }
+
+  function unchanged(row) {
+    return valid(null) && rows("SELECT revision FROM wallet_launch_heads WHERE user=? AND publisher=? AND app=?",
+      user, row.publisher, row.app)[0]?.revision === row.revision;
+  }
+
+  const cursors = new WeakMap();
+  async function saved(cursor, now) {
+    const after = cursors.get(cursor);
+    requireValid(valid(null) && (!cursor || after));
+    // Bound scanned rows including tombstones, foreign providers and expired
+    // grants. Keep the continuation inside this authenticated wallet.
+    const batch = rows(select + " AND (publisher,app) > (?,?) ORDER BY publisher,app LIMIT 9",
+      user, after?.publisher ?? "", after?.app ?? "");
+    const more = batch.length > 8;
+    if (more) batch.pop();
+    const grants = [];
+    for (const row of batch) {
+      const view = await review(row, now);
+      if (view) grants.push(view.grant);
+    }
+    requireValid(valid(null) && batch.every(unchanged));
+    const last = batch.at(-1);
+    const next = more ? Object.freeze({}) : null;
+    if (more) cursors.set(next, { publisher: last.publisher, app: last.app });
+    return { grants: grants.filter(grant => valid(grant.id) && grant.expires > now()), next };
+  }
+
+  async function withdrawSaved(publisher, app, id, now) {
+    requireValid(valid(null) && token(publisher) && token(app) && hash(id));
+    const row = rows(select + " AND publisher=? AND app=?", user, publisher, app)[0];
+    const view = await review(row, now);
+    if (!view || view.grant.id !== id || !unchanged(row)) return null;
+    // Withdraw first. If signing fails, the empty tombstone still supersedes
+    // the old approval. Never overwrite a fresh decision during signing.
+    const scope = [user, publisher, app], revision = row.revision + 2;
+    requireValid(positive(revision));
+    const replace = (previous, value) => storage.transactionSync(() => {
+      requireValid(unchanged({ publisher, app, revision: previous }));
+      rows("UPDATE wallet_launch_heads SET revision=?,proof=? WHERE user=? AND publisher=? AND app=?",
+        previous + 1, value, ...scope);
+    });
+    replace(row.revision, "");
+    for (const notify of peers) notify(...scope);
+    const receipt = await signDecision(keys, { schema, user, publisher, app, provider: view.provider,
+      revision, id, status: "withdrawn" });
+    if (unchanged({ publisher, app, revision: revision - 1 }))
+      replace(revision - 1, JSON.stringify(envelope(receipt)));
+    return view.grant;
+  }
+
+  const journal = Object.freeze({ watch, open, saved, withdrawSaved });
   journals.set(journal, { user, key: keys.publicKey });
   return journal;
 }

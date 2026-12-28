@@ -114,12 +114,13 @@ async function initD1(db) {
 }
 
 /**
- * Compute an index-only run-row rank and count from D1 `runs_public` without a
- * temporary B-tree sort. Uses `runs_public_board_rank` for a specific settings
+ * Compute run-row rank and count from D1 `runs_public` without a temporary
+ * B-tree sort. Signed Bricks runs also check stored receipt fields. The
+ * index-only path uses `runs_public_board_rank` for a specific settings
  * cohort and `runs_public_board_all_rank` otherwise. (For deduplicated
  * distinct-player standings, `league.mjs` computes `viewerRank`/`totalPlayers`.)
  */
-export async function queryRunsPublicRank(db, { appId, settingsHash = null, score = null } = {}) {
+export async function queryRunsPublicRank(db, { appId, settingsHash = null, score = null, receipt } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof appId !== "string" || !appId || isPoolApp(appId)) {
     return { rank: null, totalPlayers: 0 };
   }
@@ -135,10 +136,20 @@ export async function queryRunsPublicRank(db, { appId, settingsHash = null, scor
     settingsHash.length > 0 &&
     settingsHash !== "all" &&
     settingsHash !== "default";
-  const baseWhere = specificCohort
+  let baseWhere = specificCohort
     ? "app_id=? AND settings_hash=? AND status='ended' AND score IS NOT NULL"
     : "app_id=? AND status='ended' AND score IS NOT NULL";
   const baseArgs = specificCohort ? [appId, settingsHash] : [appId];
+  // The public verification response must use the same Bricks board as
+  // the signed receipt, including the distinction from unversioned rows.
+  if (appId === "bricks" && receipt) {
+    baseWhere += " AND build_sha256=?";
+    baseArgs.push(receipt.buildSha256);
+    for (const field of ["issuer", "revision", "abi", "validatorSha256", "gameMode", "scoringPolicy"]) {
+      baseWhere += " AND json_extract(header_json, '$.scoreProof.receipt." + field + "') IS ?";
+      baseArgs.push(receipt[field] ?? null);
+    }
+  }
   const totalPlayers = await readCount(`SELECT COUNT(*) AS n FROM runs_public WHERE ${baseWhere}`, baseArgs);
   if (totalPlayers === 0 || typeof score !== "number" || !Number.isFinite(score)) {
     return { rank: null, totalPlayers };
@@ -1664,6 +1675,7 @@ async function safeQueryRunsRank(env, row) {
       appId: row.app_id,
       settingsHash: row.settings_hash,
       score: row.score,
+      receipt: scoreProof(row).receipt,
     });
   } catch {
     return { rank: null, totalPlayers: null };

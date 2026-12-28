@@ -210,7 +210,7 @@ async function fixture(t, federationConfig = null) {
               return Response.json([3, 3, 4].map(i => this.claims.recordActivity(primary.genesis.id,
                 digest(new Uint8Array([i])))));
             }
-            const result = op === "claim" ? await this.claims.claim(user.id, key) :
+            const result = op === "claim" ? await this.claims.claimForSession(this.accounts, request, key) :
               await this.claims.resolve(key, op === "internal" ? "internal" : "public");
             const { genesis, proof, claim } = result;
             if (op === "publish" && user.id === claim.event.actor) {
@@ -251,7 +251,7 @@ async function fixture(t, federationConfig = null) {
   };
   const send = async ({ cookie }, key, op = "claim") => {
     const response = await runtime.dispatchFetch(origin + "/fixture", {
-      method: "POST", headers: { cookie }, body: JSON.stringify({ op, key }),
+      method: "POST", headers: { cookie, origin }, body: JSON.stringify({ op, key }),
     });
     if (!response.ok) assert.fail(response.status + " " + await response.text());
     return response.json();

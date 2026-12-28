@@ -19,7 +19,12 @@ const clear = showRunDashboard(region, {
   windowMs: 600_000,
   signal: access.signal,
   variants: [
-    { variantHash, cold: coldMeter.report, warm: warmMeter.report },
+    {
+      variantHash,
+      cold: coldMeter.report,
+      warm: warmMeter.report,
+      views: { cold: (ms) => coldMeter.views(ms, sites) },
+    },
     { variantHash: otherHash, unknown: otherMeter.report },
   ],
 });
@@ -53,6 +58,19 @@ window, so individual passes omit frame metrics. Transfer counters need
 explicit host observations. Resource units and clocks follow the
 [run-meter contract](roc-build-evidence.md#measuring-isolated-runs).
 
+The optional `views` handles read aggregate stage reports from a private
+[SQLite meter](run-meter-store.md). The authorized host supplies a stable
+list of active sites. Each site contains a deployment and instance digest.
+Site numbers refer to positions in this list. Deployment numbers follow
+first appearance. These numbers have meaning only within this comparison.
+
+Choose **All runs** to inspect the linked stages. **All sites** covers
+the app, build, variant, cache class and budget source in this principal's
+partition. Select a deployment, instance or query class to narrow the
+table. The stage snapshot has its own displayed time bounds and loss
+counters. A failed stage contributes to elapsed time and the failure
+count. Bytes and requests only include explicit observations.
+
 ## Fleet verification
 
 From `pkgs/id-explorer`, run with the staged Checklist player and Chromium.
@@ -73,7 +91,10 @@ Without `ID_OWNED_PLAYER` it exercises the import-free ABI fixture instead.
 
 The same browser check links a cold launch to the private server's
 verified graph batch. A single sampled trace connects the browser,
-app host, server and graph to three worker receipts. The browser checks
+app host, server, graph and a second Chromium tab to three worker receipts.
+The second tab pulls the captured demo over a private BroadcastChannel.
+The test compares the sender's three frame lengths with the receiver's
+verified manifest, group and payload. The browser checks
 a new [SQLite meter](run-meter-store.md) handle's aggregate report.
 The test keeps transfer layers separate. Graph protocol bytes include
 framing. The browser receives only the verified module payload.

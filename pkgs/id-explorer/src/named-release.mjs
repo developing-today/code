@@ -4,6 +4,7 @@
 import { descriptor, digest } from "../graph/pack.mjs";
 import { demoMeterScope } from "../player/isolation/release-demo.mjs";
 import { admit, defaultBudget } from "../player/isolation/sandbox.mjs";
+import { reportReleaseSession } from "./release-session.mjs";
 import { connectedRelease } from "./connected-release.mjs";
 import { splitName, versionRank } from "./graph-names.mjs";
 import { actionId, chainId, recordId, verifyActor } from "./namespace-delegates.mjs";
@@ -18,6 +19,13 @@ const text = bytes => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const graph = id => typeof id === "string" && stableId.test(id);
 const hex = id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
 const verified = new WeakSet();
+const admitted = new WeakMap();
+const brokers = new WeakSet();
+export const isAdmissionBroker = value => brokers.has(value);
+export function brokerAdmission(broker) {
+  requireRelease(isAdmissionBroker(broker) && hasAppAdmission(broker.release));
+  return admitted.get(broker.release).record;
+}
 const unavailable = () => Error("release-unavailable");
 function requireRelease(ok) {
   if (!ok) throw unavailable();
@@ -80,7 +88,22 @@ async function authorizedName(input, host) {
   const current = () => host.home === home && canReadNamespace(stamp.classification, host.ceiling()) &&
     host.current(projection) === true;
   requireRelease(current());
-  return { projection, event, current };
+  return { projection, event, current, timestamp: stamp.timestamp };
+}
+
+// The audit reader is a separate host permission. Knowing a public name
+// or being able to launch it does not disclose actor IDs or grant edges.
+export async function releaseBindingEvidence(input, host) {
+  const hidden = { status: "withheld" };
+  try {
+    const query = releaseQuery(input);
+    if (host.auditAllowed?.(query) !== true) return hidden;
+    const { projection, current, event, timestamp } = await authorizedName(query, host);
+    if (!current() || host.auditAllowed(projection) !== true) return hidden;
+    return Object.freeze({ status: "verified", binding: projection.binding, object: projection.target,
+      actor: event.actor, owner: event.owner, operation: event.operation, at: timestamp,
+      grant: event.grant, namespace: event.namespace, version: event.version });
+  } catch { return { status: "unavailable" }; }
 }
 
 // Construct content only. A manifest is neither a namespace authorization
@@ -137,6 +160,7 @@ async function provenance(host, manifest, claim) {
     recipe.source === manifest.source && recipe.compiler === claim.compiler &&
     recipe.app === claim.app && recipe.publisher === claim.publisher && recipe.abi === claim.abi &&
     recipe.options[3] === path &&
+    JSON.stringify(recipe.priv ?? { askedFor: [], canAskFor: [], noAdditional: true }) === JSON.stringify(claim.priv) &&
     recipe.inputs.some(input => input.id === recipe.source && input.path === path && input.sha256 === claim.source) &&
     result.id === manifest.artifact && result.sha256 === claim.buildSha256);
   return path;
@@ -176,6 +200,14 @@ async function sourceAccess(host, manifest, claim, sourcePath, active) {
 }
 
 export const isNamedRelease = release => verified.has(release);
+
+// Only the trusted publication path can mint an app-bound lease. An
+// ordinary release with identical public fields cannot stand in for it.
+export function hasAppAdmission(release, record, revision) {
+  const pin = admitted.get(release);
+  return !!pin && release.current() && (record === undefined ||
+    (pin.record === record && pin.revision === revision));
+}
 
 export async function resolveRelease(input, host) {
   try { return await open(input, host); }
@@ -335,6 +367,11 @@ async function open(input, host, trusted) {
         const raw = demo(await media(id), id, manifest.variantHash);
         const checked = await connection.checkDemo(await fresh(), id, raw);
         requireRelease(current());
+        if (packed) {
+          // Keep measurements best-effort and independent of admission.
+          reportReleaseSession({ host, current, packed, checked, boot: manifest.boot,
+            record: first.record, bytes: result.bytes }).catch(() => {});
+        }
         return checked;
       } catch { throw Error("demo-unavailable"); }
     },
@@ -346,5 +383,9 @@ async function open(input, host, trusted) {
     },
   });
   verified.add(release);
-  return broker ? Object.freeze({ ...broker, release }) : release;
+  if (broker) admitted.set(release, { record: first.record, revision });
+  if (!broker) return release;
+  const admissionBroker = Object.freeze({ ...broker, release });
+  brokers.add(admissionBroker);
+  return admissionBroker;
 }

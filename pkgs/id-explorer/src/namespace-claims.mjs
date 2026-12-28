@@ -114,18 +114,23 @@ export class NamedClaims {
     return { existing, decision, now, ceiling: stamp.ceiling };
   }
 
-  async #enroll(actor, name) {
+  async #enroll(actor, name, currentSession) {
     const { sql, atomic } = this.authority;
     // Do not let a string claim implicitly create a new account.
     check(sql("SELECT 1 FROM primary_namespaces WHERE actor=?", actor).length, "forbidden");
+    check(currentSession(), "session");
     const primary = await this.authority.primary(actor);
     const home = primary.claim.event.home;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const before = atomic(() => this.#review(actor, name, home));
+      const before = atomic(() => {
+        check(currentSession(), "session");
+        return this.#review(actor, name, home);
+      });
       if (before.existing) return this.#verified(before.existing, before.ceiling);
       const proposal = await this.authority.namedReceipt(actor, name, before.decision, before.now);
       const { genesis, proof, claim } = proposal;
       const result = atomic(() => {
+        check(currentSession(), "session");
         const current = this.#review(actor, name, home);
         if (current.existing) return current;
         if (current.now < before.now || JSON.stringify(before.decision) !== JSON.stringify(current.decision))
@@ -146,14 +151,40 @@ export class NamedClaims {
     check(false, "retry");
   }
 
+  // Trusted non-session users (e.g. signed catalog operations) still
+  // supply their independently verified actor. Browser clients use the
+  // issuer's actual session and cannot nominate a claimant or policy.
   async claim(actor, raw) {
+    return this.#queued(actor, raw, () => true);
+  }
+
+  async claimForSession(accounts, request, raw) {
+    check(accounts?.namespaces === this.authority && request.method === "POST" &&
+      request.headers.get("origin") === new URL(request.url).origin, "session");
+    const session = await accounts.sessionInfo(request);
+    check(session, "session");
+    const { id, root, sessionHash, expires } = session;
+    const current = () => {
+      if (Date.now() >= expires) return false;
+      const active = accounts.links.identity(sessionHash);
+      return active?.id === id && active.root === root;
+    };
+    return this.#queued(id, raw, current);
+  }
+
+  async #queued(actor, raw, currentSession) {
     check(validPersonID(actor), "forbidden");
     const name = this.#name(raw), queue = pending.get(this.authority);
     // Preserve arrival order across signing awaits on the same catalog.
     // Other normalized keys do not wait. SQLite is the durable arbiter.
-    const job = Promise.resolve(queue.get(name.normalized)).catch(() => {}).then(() => this.#enroll(actor, name));
+    const job = Promise.resolve(queue.get(name.normalized)).catch(() => {}).then(() => this.#enroll(actor, name, currentSession));
     queue.set(name.normalized, job);
-    try { return await job; }
-    finally { if (queue.get(name.normalized) === job) queue.delete(name.normalized); }
+    try {
+      const result = await job;
+      // An idempotent retry verifies an existing receipt asynchronously.
+      // Do not disclose it to a session withdrawn during that verification.
+      check(currentSession(), "session");
+      return result;
+    } finally { if (queue.get(name.normalized) === job) queue.delete(name.normalized); }
   }
 }
