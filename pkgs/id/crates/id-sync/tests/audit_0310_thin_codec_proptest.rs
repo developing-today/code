@@ -116,10 +116,9 @@ proptest! {
         sequence in any::<u64>(),
         timestamp_ms in any::<u64>(),
         qos in arb_thin_qos(),
-        sync_state in arb_sync_state(),
-        (room_id, msg) in arb_room_id().prop_flat_map(|r| {
+        (sync_state, room_id, msg) in (arb_sync_state(), arb_room_id()).prop_flat_map(|(ss, r)| {
             let r_clone = r.clone();
-            (Just(r), arb_message(r_clone, SyncState::Live))
+            (Just(ss), Just(r), arb_message(r_clone, ss))
         }),
     ) {
         let b1 = encode_thin_frame(sender, stream_id, sequence, timestamp_ms, qos, sync_state, &msg)
