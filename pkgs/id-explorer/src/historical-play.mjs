@@ -131,6 +131,7 @@ function guard(local, context, reads) {
     if (evidence?.answer) delete evidence.answer.data;
     const verdict = local(clone({ ...context, read: evidence }));
     check(verdict !== "quarantined", "quarantined");
+    check(verdict !== "retracted", "retracted");
     check(verdict === "active" || verdict === "local-retracted", "withheld");
     retracted ||= verdict === "local-retracted";
   }
@@ -146,7 +147,7 @@ const replay = (bundle, module) => verifyRunTranscript(bundle, {
 // local is a synchronous, fail-closed check of held evidence, including
 // eligibility, local safety and the original name-to-content association.
 // Only the new session can reach an adapter or a current graph reader.
-export function historicalPlayer({ archive, local, allow, adapter, current, descriptors = [] }) {
+export function historicalPlayer({ archive, local, allow, adapter, current, descriptors = [], beforeRead, maxBytes }) {
   const files = new Map();
   for (const file of descriptors) {
     check(file.kind === "file", "invalid-descriptor");
@@ -175,6 +176,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current, desc
       return (await inspect(text)).status;
     } catch (error) {
       const reason = error?.reason ?? "invalid-transcript";
+      if (reason === "retracted") return { status: "inspection-only", reason, retracted: true, publishable: false };
       return { status: reason === "quarantined" ? "inspection-only" : "incomplete", reason, publishable: false };
     }
   }
@@ -185,7 +187,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current, desc
     const { appId, appVersion, buildSha256, settings } = header;
     check(typeof seed === "bigint" && seed === BigInt.asUintN(64, seed), "invalid-seed");
     const guest = await WebWasmApp.fromModule(module, seed, header);
-    const run = new RunSession({ appId, appVersion, buildSha256, settings, seed, guest,
+    const run = new RunSession({ appId, appVersion, buildSha256, settings, seed, guest, maxBytes,
       modeRoot: "historical", consent: { privateArchive: false, publicGraph: false, replicate: false } });
     check(run.runId !== header.runId, "duplicate-run");
     const remaining = reads.slice(), used = [], decisions = [];
@@ -218,6 +220,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current, desc
         if (!reader) continue;
         const id = reader.id;
         check(token(id), "unversioned-reader");
+        if (beforeRead) await beforeRead();
         authorize(request, source, id);
         const result = await reader.read(clone(request.args), clone(context.release));
         authorize(request, source, id);
@@ -274,7 +277,7 @@ export function historicalPlayer({ archive, local, allow, adapter, current, desc
       schema: "id.historical-play/v1", ...context, retracted,
     } } }));
     return Object.freeze({
-      initial,
+      initial, runId: run.runId, recheck: eligible,
       input: text => step(() => {
         check(typeof text === "string" && text.length <= 65536, "invalid-input");
         run.input(text);
