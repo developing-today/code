@@ -117,7 +117,10 @@ proptest! {
             match mode {
                 JournalAckMode::Sync => prop_assert_eq!(journal.unsynced_appends(), 0),
                 JournalAckMode::Async => {
-                    prop_assert_eq!(journal.unsynced_appends(), 1 + expected_count)
+                    // The first membership append bumps the header version;
+                    // that rewrite is a sync point, so it absorbs the header's
+                    // own unsynced count and each entry then counts once.
+                    prop_assert_eq!(journal.unsynced_appends(), expected_count)
                 }
                 JournalAckMode::Batched => {
                     prop_assert!(journal.unsynced_appends() < JOURNAL_ACK_BATCH_SIZE);
