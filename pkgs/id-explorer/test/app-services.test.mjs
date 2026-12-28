@@ -147,6 +147,10 @@ test("Bricks property: one rally follows the capped hit schedule and a partial r
     assert.equal(soloPoints("bricks",loss),null,prop);
   }
   assert.equal(soloPoints("bricks",campaign),65);
+  const session={header:{appId:"bricks"},offline:false,nextTickAssisted:false,settingsChanged:false,truncated:false};
+  const eligible=text=>eligibleRun({...session,frames:[{kind:"input",payload:{text}}]},false);
+  assert.equal(eligible("d"),true);
+  for (const text of ["hint","h","quit","next","reset"]) assert.equal(eligible(text),false);
   for (const patch of [{forfeited:true},{hint_debt:1},{mode:"eased"},{mode:"escalated"},{paused:true},
       {lives:1},{level:0},{ticks:0},{best_combo:6},{grade:"S"},{score:70},{won:true}])
     assert.equal(soloPoints("bricks",{...campaign,...patch}),null,JSON.stringify(patch));

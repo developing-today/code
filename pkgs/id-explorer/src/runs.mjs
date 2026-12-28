@@ -114,8 +114,9 @@ async function initD1(db) {
 }
 
 /**
- * Compute an index-only run-row rank and count from D1 `runs_public` without a
- * temporary B-tree sort. Uses `runs_public_board_rank` for a specific settings
+ * Compute run-row rank and count from D1 `runs_public` without a temporary
+ * B-tree sort. Signed Bricks runs also check stored receipt fields. The
+ * index-only path uses `runs_public_board_rank` for a specific settings
  * cohort and `runs_public_board_all_rank` otherwise. (For deduplicated
  * distinct-player standings, `league.mjs` computes `viewerRank`/`totalPlayers`.)
  */

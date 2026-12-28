@@ -145,8 +145,14 @@ export function terminalPoints(id, record, settings = {}) {
 export const scoreSimulation = createScoreAdapter(terminalPoints);
 
 export function eligibleRun(session, restored) {
-  return Boolean(session && !restored && session.offline === false && session.nextTickAssisted === false &&
-    session.settingsChanged === false && session.truncated === false);
+  if (!session || restored || session.offline !== false || session.nextTickAssisted !== false ||
+      session.settingsChanged !== false || session.truncated !== false) return false;
+  // Hint debt can already be repaid at the finish. A personal best must
+  // still stay in practice if the input log contains a hint or restart.
+  if (session.header?.appId !== "bricks") return true;
+  const frames = session.frames;
+  return Array.isArray(frames) && frames.every(frame => frame.kind !== "restart" &&
+    (frame.kind !== "input" || ["a","d"].includes(frame.payload?.text)));
 }
 
 // Project each action onto the public wire format. Never forward a record,
