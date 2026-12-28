@@ -1,6 +1,7 @@
 // Optional trusted host for #32437. The signed namespace binding pins
 // the plan. The transport never selects a key, policy or trust anchor.
 import { loadBootPack, publishBootPack } from "../graph/boot.mjs";
+import { assertBootCacheAccess } from "../graph/boot-cache.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { releaseManifest } from "./named-release.mjs";
 
@@ -28,17 +29,22 @@ export function bootReader(resolve, observe) {
     const media = new Set([artifact, ...demos]);
     requireBoot([...media].every(key => rows.has(key)) && !rows.has(source) &&
       Number.isSafeInteger(plan.wireBytes) && plan.wireBytes > 0 && plan.wireBytes <= 40 << 20);
-    const { scope, store } = options;
+    const { scope, store, cache } = options;
+    const checkHost = () => {
+      requireBoot(approved());
+      if (cache !== undefined) assertBootCacheAccess(cache);
+    };
     const authorize = async row => {
-      requireBoot(approved());
+      checkHost();
       const decision = await options.authorize(row, scope);
-      requireBoot(approved());
+      checkHost();
       return decision;
     };
     const { transfer, startup } = await loadBootPack({ ...options, id, variant, plan, signal, authorize });
-    requireBoot(approved());
+    checkHost();
+    requireBoot(transfer && startup);
     try { await observe?.({ ...transfer, startup }); } catch {}
-    requireBoot(approved());
+    checkHost();
     return {
       wireBytes: plan.wireBytes,
       async read(object) {
