@@ -112,7 +112,7 @@ proptest! {
             active_module_provenance: None,
             current_sequence,
         };
-        prop_assert_eq!(info.clone(), info);
+        prop_assert_eq!(info.clone(), info.clone());
         prop_assert_eq!(info.world_id, world_id);
         prop_assert_eq!(info.active_module_hash, active_module_hash);
         prop_assert_eq!(info.current_sequence, current_sequence);

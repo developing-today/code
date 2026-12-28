@@ -54,7 +54,7 @@ proptest! {
             lock: expr.clone(),
             version,
         };
-        prop_assert_eq!(info.clone(), info);
+        prop_assert_eq!(info.clone(), info.clone());
         prop_assert_eq!(info.version, version);
         let info_dbg = format!("{info:?}");
         prop_assert!(!info_dbg.is_empty(), "empty lock info debug");
@@ -64,7 +64,7 @@ proptest! {
             admitted,
             deciding: locked.then_some(expr),
         };
-        prop_assert_eq!(test_res.clone(), test_res);
+        prop_assert_eq!(test_res.clone(), test_res.clone());
         prop_assert_eq!(test_res.locked, locked);
         prop_assert_eq!(test_res.admitted, admitted);
         let test_res_dbg = format!("{test_res:?}");
