@@ -13,7 +13,12 @@ use std::io::Write;
 use ed25519_dalek::SigningKey;
 use id_sync::artifact::SignedArtifact;
 use id_sync::envelope_outbox::{Finish, MAX_ATTEMPTS, Outcome, Outbox, Payload};
+use iroh::SecretKey;
 use proptest::prelude::*;
+
+fn target(seed: [u8; 32]) -> String {
+    SecretKey::from_bytes(&seed).public().to_string()
+}
 
 fn make_artifact(seed: [u8; 32], seq: u64, title: &str) -> Result<SignedArtifact, TestCaseError> {
     let key = SigningKey::from_bytes(&seed);
@@ -30,13 +35,13 @@ fn make_artifact(seed: [u8; 32], seq: u64, title: &str) -> Result<SignedArtifact
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
-    /// Enqueueing the same artifact to the same target is idempotent, reports
-    /// exact counts, and survives `Outbox::open` replay.
+    /// A duplicate artifact enqueue is refused without adding a second entry,
+    /// and the original entry survives `Outbox::open` replay.
     #[test]
     fn prop_outbox_enqueue_artifact_idempotent_and_persists_across_reopen(
         seed in any::<[u8; 32]>(),
         seq in 1u64..=1_000,
-        target in "[a-z0-9]{8,24}",
+        target_seed in any::<[u8; 32]>(),
         title in "[a-z0-9_-]{1,20}",
     ) {
         let Ok(dir) = tempfile::tempdir() else {
@@ -45,6 +50,7 @@ proptest! {
         };
         let path = dir.path().join("outbox.jsonl");
         let artifact = make_artifact(seed, seq, &title)?;
+        let target = target(target_seed);
         let expected_key = Payload::Artifact(artifact.clone()).key(&target);
 
         let Ok(mut outbox) = Outbox::open(&path) else {
@@ -54,7 +60,14 @@ proptest! {
         prop_assert!(outbox.is_empty());
 
         prop_assert!(outbox.enqueue_artifact(&target, artifact.clone()).is_ok());
-        prop_assert!(outbox.enqueue_artifact(&target, artifact).is_ok());
+        let duplicate_result = outbox.enqueue_artifact(&target, artifact);
+        match duplicate_result {
+            Ok(()) => prop_assert!(false, "duplicate artifact enqueue must be refused"),
+            Err(error) => {
+                let error_text = format!("{error:#}");
+                prop_assert!(error_text.contains("already queued"));
+            }
+        }
         prop_assert_eq!(outbox.len(), 1);
         prop_assert_eq!(outbox.pending_count(), 1);
         prop_assert_eq!(outbox.finished_count(), 0);
@@ -83,15 +96,15 @@ proptest! {
         let path = dir.path().join("outbox_withdraw.jsonl");
         let art1 = make_artifact(seed, 1, "before-attempt")?;
         let art2 = make_artifact(seed, 2, "after-attempt")?;
-        let key1 = Payload::Artifact(art1.clone()).key("peer-a");
-        let key2 = Payload::Artifact(art2.clone()).key("peer-a");
+        let key1 = Payload::Artifact(art1.clone()).key(&target(seed));
+        let key2 = Payload::Artifact(art2.clone()).key(&target(seed));
 
         let Ok(mut outbox) = Outbox::open(&path) else {
             prop_assert!(false, "Outbox::open failed");
             return Ok(());
         };
-        prop_assert!(outbox.enqueue_artifact("peer-a", art1).is_ok());
-        prop_assert!(outbox.enqueue_artifact("peer-a", art2).is_ok());
+        prop_assert!(outbox.enqueue_artifact(&target(seed), art1).is_ok());
+        prop_assert!(outbox.enqueue_artifact(&target(seed), art2).is_ok());
 
         // Unattempted entry can be withdrawn.
         prop_assert!(outbox.withdraw(&key1).is_ok());
@@ -123,13 +136,13 @@ proptest! {
         };
         let path = dir.path().join("outbox_retry.jsonl");
         let art = make_artifact(seed, 1, "retry-test")?;
-        let key = Payload::Artifact(art.clone()).key("peer-r");
+        let key = Payload::Artifact(art.clone()).key(&target(seed));
 
         let Ok(mut outbox) = Outbox::open(&path) else {
             prop_assert!(false, "Outbox::open failed");
             return Ok(());
         };
-        prop_assert!(outbox.enqueue_artifact("peer-r", art).is_ok());
+        prop_assert!(outbox.enqueue_artifact(&target(seed), art).is_ok());
 
         let mut now = t0;
         for attempt in 1..MAX_ATTEMPTS {
@@ -175,13 +188,13 @@ proptest! {
         };
         let path = dir.path().join("outbox_crash.jsonl");
         let art = make_artifact(seed, 9, "crash-tail")?;
-        let key = Payload::Artifact(art.clone()).key("peer-c");
+        let key = Payload::Artifact(art.clone()).key(&target(seed));
 
         let Ok(mut outbox) = Outbox::open(&path) else {
             prop_assert!(false, "Outbox::open failed");
             return Ok(());
         };
-        prop_assert!(outbox.enqueue_artifact("peer-c", art).is_ok());
+        prop_assert!(outbox.enqueue_artifact(&target(seed), art).is_ok());
         let outcome = if delivered {
             Outcome::Delivered
         } else {
