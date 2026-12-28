@@ -145,7 +145,7 @@ proptest! {
             prop_assert_eq!(report.level.is_refusing_new_work(), controller.is_refusing_new_work());
             prop_assert_eq!(report.signal_count(), report.signals.len());
             prop_assert_eq!(controller.report_ref(), &report);
-            prop_assert_eq!(controller.report(), report);
+            prop_assert_eq!(controller.report(), report.clone());
 
             // JSON round-trip fidelity for OverloadReport and OverloadActions.
             let Ok(encoded) = serde_json::to_string(&report) else {
