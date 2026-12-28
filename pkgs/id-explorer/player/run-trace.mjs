@@ -3,7 +3,7 @@
 import { copyTrace, distribution } from "./run-metering.mjs";
 
 const components = ["browser", "host", "server", "graph", "peer"];
-const stages = ["startup", "fetch", "demo", "boot-pack", "dependency", "query", "sync", "cache"];
+const stages = ["startup", "fetch", "demo", "boot-pack", "dependency", "query", "sync", "cache", "turn"];
 const queries = ["get", "range", "batch", "list", "search", "pull", "push"];
 const counters = ["requests", "transferredBytes", "cacheHits", "cacheBytes"];
 const digest = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);

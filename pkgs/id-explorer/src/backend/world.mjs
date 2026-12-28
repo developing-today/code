@@ -3,6 +3,8 @@
 // comes from a player. Checkpoints are opaque to the scheduler.
 import { digest } from "../../graph/pack.mjs";
 import { acceptsCommand, commandProfile } from "./commands.mjs";
+import { runScope } from "../../player/run-metering.mjs";
+import { newRunSpan, stageSource } from "../../player/run-trace.mjs";
 
 const key = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const name = value => typeof value === "string" && /^[a-z][a-z0-9_-]{0,47}$/.test(value);
@@ -18,7 +20,7 @@ function checkpoint(value, bound) {
 }
 
 export function hostedWorld({ storage, pool, instance, now = Date.now, authority, executor,
-  retryLeaseMs = 30000, clientLeaseMs = 300000 }) {
+  retryLeaseMs = 30000, clientLeaseMs = 300000, metering }) {
   check(positive(clientLeaseMs) && clientLeaseMs >= 1000 && clientLeaseMs <= 3600000);
   check(positive(retryLeaseMs) && retryLeaseMs <= 300000);
   const { backend, shard, region } = pool.reservation(instance);
@@ -43,8 +45,9 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       check(authority.region?.(instance) === region);
     check(authority.allowed({ action, backend, shard, instance, ...placement, version, actor }) === true);
   }
+  const revoked = version => sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?", backend, version).length;
   function resolve(version) {
-    check(key(version) && !sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?", backend, version).length);
+    check(key(version) && !revoked(version));
     const m = structuredClone(authority.admitted(backend, version));
     check(m?.backend === backend && m.version === version && key(m.artifact) &&
       m.abi === "id.backend/v1" && name(m.codec) && key(m.publisher) &&
@@ -207,6 +210,29 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     return identity;
   }
 
+  // Private roster lookup for the host's activeSites callback. Never
+  // project a checkpoint, caller, route or world name to the collector.
+  function activeSite(scope, release, through) {
+    const { state, at } = load();
+    permit("meter", state.version);
+    check(key(scope) && scope === metering.scope && natural(through) && state.updated <= through && through <= at);
+    check(JSON.stringify(runScope(release)) === JSON.stringify(runScope(metering.tags)));
+    if (state.status !== "ready" || state.version !== metering.version || revoked(state.version)) return null;
+    const m = resolve(state.version);
+    const tags = pool.meter(instance, through);
+    if (!tags) return null;
+    check(instance === metering.slot && m.artifact === metering.artifact &&
+      JSON.stringify(tags) === JSON.stringify(runScope(metering.tags)) &&
+      key(metering.instance) && positive(state.generation));
+    // A new installation or resume cannot inherit samples, even at the
+    // same collector timestamp as the preceding generation.
+    const identity = JSON.stringify(["world/v1", metering.instance, instance, state.version, state.generation]);
+    const site = stageSource({ component: "server", deployment: metering.deployment,
+      instance: digest(new TextEncoder().encode(identity)).slice(-64) });
+    permit("meter", state.version);
+    return site;
+  }
+
   // A turn can run asynchronously. Every result is conditional on the
   // same exact actor, version, authority and unchanged durable predecessor.
   async function turn(action, input = {}) {
@@ -271,12 +297,20 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const catching = backlog > steps;
     const event = catching || action === "join" ? null : action === "wake" ?
       { op: "interval", due: state.due } : action === "view" ? { op: "view" } : { op: "input", payload: input.payload };
+    let scope, site, trace, observation;
     if (steps || event) {
       const fence = pool.reservation(instance);
       if (fence.pending) return { status: "backpressure" };
       const sequence = fence.sequence + 1;
       const reserved = pool.reserve(instance, sequence, m.budget);
       if (!reserved.ok) return { status: "capacity", reason: reserved.reason, metric: reserved.metric };
+      if (metering) {
+        try {
+          scope = metering.scope;
+          site = activeSite(scope, metering.tags, clock());
+          if (site) trace = newRunSpan(metering.parent);
+        } catch { /* unavailable or unauthorized */ }
+      }
       let settled = false;
       try {
         const result = await executor.run(m, { checkpoint: state.checkpoint, steps, through, event },
@@ -290,6 +324,12 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
         state.checkpoint = checkpoint(result.checkpoint, m.maxStateBytes);
         pool.settle(instance, sequence, result.receipt);
         settled = true;
+        if (trace) {
+          try {
+            observation = { stage: "turn", outcome: "complete", trace, elapsedMs: result.receipt.elapsedMs, requests: 1 };
+            if (natural(result.wireBytes)) observation.transferredBytes = result.wireBytes;
+          } catch { observation = undefined; }
+        }
       } finally {
         // A lost operator reply is not evidence that work has stopped.
         if (!settled && !executor.held?.(instance, sequence)) pool.settle(instance, sequence);
@@ -334,6 +374,15 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       // A failed telemetry write must not cause a committed input to replay.
       try { pool.pulse(instance, actor.id); } catch { /* no activity credit */ }
     }
+    // Publish only after the durable checkpoint commits. Losing telemetry
+    // must never reject a completed input or cause execution to retry.
+    if (observation) {
+      try {
+        const current = activeSite(scope, metering.tags, clock());
+        if (current?.deployment === site.deployment && current.instance === site.instance)
+          Promise.resolve(metering.send(site, observation)).catch(() => {});
+      } catch { /* withdrawal or failed delivery */ }
+    }
     return result;
   }
 
@@ -343,5 +392,5 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const { clients, waiting, ...snapshot } = state;
     return { ...snapshot, online: clients.length, timer: timer(state), waiting: !!waiting && waiting.expires > at };
   }
-  return Object.freeze({ install, control, turn, inspect });
+  return Object.freeze({ install, control, turn, inspect, ...(metering && { activeSite }) });
 }
