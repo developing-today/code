@@ -107,3 +107,22 @@ test("independent native processes serialize updates and an interrupted writer l
     assert.equal(next.objects.get(item), undefined);
   });
 });
+
+test("a host opening under another process's schema lock waits without blocking the event loop", async t => {
+  const { path, open } = await setup(t);
+  const { DatabaseSync } = await import("node:sqlite");
+  const holder = new DatabaseSync(path);
+  try {
+    holder.exec("BEGIN EXCLUSIVE");
+    const next = open();
+    const immediate = open({ waitMs:0 });
+    await assert.rejects(immediate.exclusive(prefix, () => {}), /busy/);
+    const write = next.exclusive(prefix, () => next.objects.set(key, sealed(7)));
+    await new Promise(resolve => setTimeout(resolve, 35));
+    holder.exec("ROLLBACK");
+    await write;
+    await immediate.exclusive(prefix, () => assert.deepEqual(immediate.objects.get(key), sealed(7)));
+  } finally {
+    holder.close();
+  }
+});
