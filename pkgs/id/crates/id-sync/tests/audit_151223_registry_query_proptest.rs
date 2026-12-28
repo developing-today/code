@@ -108,8 +108,8 @@ proptest! {
         prop_assert_eq!(row.attribution[0].0, key_a);
         prop_assert_eq!(row.attribution[1].0, key_b);
         prop_assert_eq!(row.attribution[2].0, key_c);
-        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a));
-        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b));
+        prop_assert!(matches!(row.attribution[0].1, Standing::Listed { seq, .. } if seq == seq_a), "expected Standing::Listed with seq_a");
+        prop_assert!(matches!(row.attribution[1].1, Standing::Listed { seq, .. } if seq == seq_b), "expected Standing::Listed with seq_b");
         prop_assert_eq!(&row.attribution[2].1, &Standing::Silent);
         prop_assert_eq!(row.listed_by(), vec![key_a, key_b]);
     }
@@ -144,10 +144,13 @@ proptest! {
         let rows = attributed_search(&lists, "cove", None, BASE_NOW);
         prop_assert_eq!(rows.len(), 1);
         prop_assert!(matches!(rows[0].attribution[0].1, Standing::Listed { .. }), "expected Standing::Listed");
-        prop_assert!(matches!(
-            &rows[0].attribution[1].1,
-            Standing::Delisted { reason: r, .. } if r == &reason
-        ));
+        prop_assert!(
+            matches!(
+                &rows[0].attribution[1].1,
+                Standing::Delisted { reason: r, .. } if r == &reason
+            ),
+            "expected Standing::Delisted with the given reason"
+        );
     }
 
     #[test]

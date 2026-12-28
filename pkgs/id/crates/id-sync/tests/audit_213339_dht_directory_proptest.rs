@@ -48,7 +48,7 @@ proptest! {
         prop_assert!(validate(&valid).is_ok());
 
         // Empty name and missing colon must fail.
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "empty name must fail");
         prop_assert!(validate(&name).is_err());
 
         // Names longer than 64 bytes must fail.
@@ -56,12 +56,12 @@ proptest! {
         while overlong.len() <= 64 {
             overlong.push_str(&overlong_tail);
         }
-        prop_assert!(validate(&format!("{kind}:{overlong}")).is_err());
+        prop_assert!(validate(&format!("{kind}:{overlong}")).is_err(), "overlong name must fail");
 
         // Uppercase characters and unknown kinds must fail.
         let upper = format!("{kind}:A{name}");
         prop_assert!(validate(&upper).is_err());
-        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
+        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err(), "unknown kind must fail");
     }
 
     #[test]
@@ -77,7 +77,7 @@ proptest! {
         let dir = Directory::new(services.clone());
         prop_assert!(dir.is_ok());
         if let Ok(d) = dir {
-            prop_assert!(!format!("{d:?}").is_empty());
+            prop_assert!(!format!("{d:?}").is_empty(), "Debug output must be non-empty");
         }
 
         // More than 32 entries is always rejected, even when duplicating valid selectors.

@@ -26,9 +26,17 @@ use id_sync::admission::{BRIDGE_ADMISSION_DOMAIN, BridgeBatchAdmission, SYNC_DOM
 use id_sync::federation::slices::b02_key_revocation::{
     RevocationReason, RevocationRecord, RevocationRegistry, RevocationSubject,
 };
-use id_sync::hex::hex_encode;
+use std::fmt::Write as _;
 use p2panda_core::SigningKey;
 use proptest::prelude::*;
+
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
 
 struct TestAllowReauthorizer;
 
@@ -125,13 +133,16 @@ proptest! {
         let op_id = OperationId::new("op-domain-check").unwrap();
 
         let err = admission.admit(&mut store, op_id, &env, &ctx, now_ms).unwrap_err();
-        prop_assert!(matches!(
-            err,
-            LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
-                field: "domain",
-                ..
-            }))
-        ));
+        prop_assert!(
+            matches!(
+                err,
+                LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+                    field: "domain",
+                    ..
+                }))
+            ),
+            "expected Malformed Field error for domain"
+        );
     }
 
     /// Arbitrary non-chain-event payloads under `SYNC_DOMAIN` are refused at
@@ -152,13 +163,16 @@ proptest! {
         let op_id = OperationId::new("op-payload-check").unwrap();
 
         let err = admission.admit(&mut store, op_id, &env, &ctx, now_ms).unwrap_err();
-        prop_assert!(matches!(
-            err,
-            LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
-                field: "payload",
-                ..
-            }))
-        ));
+        prop_assert!(
+            matches!(
+                err,
+                LifecycleRejection::Gate(AdmissionRejection::Malformed(EnvelopeError::Field {
+                    field: "payload",
+                    ..
+                }))
+            ),
+            "expected Malformed Field error for payload"
+        );
     }
 
     /// Relay authority dies with the author's key: revoking either the

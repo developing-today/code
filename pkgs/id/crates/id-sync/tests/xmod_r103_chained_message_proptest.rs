@@ -101,7 +101,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 0,
             )
-            .is_err()
+            .is_err(),
+            "expected rejection for empty group"
         );
         prop_assert!(
             ChainedEnvelope::signed(
@@ -113,7 +114,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 0,
             )
-            .is_err()
+            .is_err(),
+            "expected rejection for empty class"
         );
 
         // Duplicate predecessor rejected.
@@ -127,7 +129,8 @@ proptest! {
                 ChainedContent::Inline { bytes: Vec::new() },
                 0,
             )
-            .is_err()
+            .is_err(),
+            "expected rejection for duplicate predecessor"
         );
 
         // Oversized inline content rejected.
@@ -142,7 +145,8 @@ proptest! {
                 ChainedContent::Inline { bytes: oversized },
                 0,
             )
-            .is_err()
+            .is_err(),
+            "expected rejection for oversized inline content"
         );
     }
 

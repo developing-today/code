@@ -78,12 +78,12 @@ proptest! {
         host in "[a-z0-9]{1,12}",
         bad_scheme in prop_oneof![Just("ftp"), Just("ws"), Just("wss"), Just("file")],
     ) {
-        prop_assert!(RelaySinks::new([format!("{bad_scheme}://{host}.example.test")]).is_err());
+        prop_assert!(RelaySinks::new([format!("{bad_scheme}://{host}.example.test")]).is_err(), "bad scheme must be rejected");
         prop_assert!(RelaySinks::new(["https://"]).is_err());
         prop_assert!(RelaySinks::new(["http:///path"]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example.test?x=1")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example.test#frag")]).is_err());
-        prop_assert!(RelaySinks::new([format!("https://{host}.example.test/a b")]).is_err());
+        prop_assert!(RelaySinks::new([format!("https://{host}.example.test?x=1")]).is_err(), "query must be rejected");
+        prop_assert!(RelaySinks::new([format!("https://{host}.example.test#frag")]).is_err(), "fragment must be rejected");
+        prop_assert!(RelaySinks::new([format!("https://{host}.example.test/a b")]).is_err(), "whitespace must be rejected");
     }
 
     /// `PublishReport::succeeded()` holds iff at least one outcome is `Accepted`,
