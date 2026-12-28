@@ -21,10 +21,9 @@
 #   ride the same archive. Script: ./pm-dashboard-backup.sh (vendored
 #   here; credentials from Bitwarden by name at runtime, never in the
 #   store).
-# - repo-archive-backup (daily ~05:15): the pre-existing restic job
-#   (~/repo-archive -> local + R2 + Drive). The unit + timer are declared
-#   here so the schedule lives in the flake; the script itself stays at
-#   ~/tools/repo-archive-backup.sh, the path its author maintains.
+# - repo-archive-backup (daily ~05:15): opt in the verified existing
+#   local + dedicated Drive Restic repositories with repoArchive.driveRepo.
+#   Until configured the existing operator script remains the entry point.
 # - laptop-state-backup (daily ~05:40): the small irreplaceable laptop
 #   state no other routine covers (code#1849) — ~/.local/state/opencode,
 #   ~/secrets/*.sops.yaml, ~/.ssh — as restic snapshots to a dedicated
@@ -119,6 +118,10 @@ let
   dashboardPkg = pkgs.writeShellScriptBin "pm-dashboard-backup" (
     builtins.readFile ./pm-dashboard-backup.sh
   );
+  repoArchivePkg = pkgs.writeShellScriptBin "repo-archive-backup" (
+    builtins.readFile ./repo-archive-backup.sh
+  );
+  repoArchiveManaged = cfg.repoArchive.driveRepo != null;
   openclawPkg = pkgs.writeShellScriptBin "openclaw-backup" (builtins.readFile ./openclaw-backup.sh);
   # The atlas job runs the fleet binary's `fleet search backup` verb
   # (code#14129); atlas-backup.sh stays in the tree as the rollback script
@@ -204,7 +207,17 @@ in
       script = lib.mkOption {
         type = lib.types.str;
         default = "${home}/tools/repo-archive-backup.sh";
-        description = "Path of the repo-archive backup script to run.";
+        description = "Legacy script path used until an existing dedicated Drive repo is configured.";
+      };
+      driveRepo = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Existing Restic repository on the dedicated rclone backupdrive remote. Setting this opts into the managed writer; no automatic init.";
+      };
+      applyRetention = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Opt in to the previous tagged 7 last, 7 daily, 4 weekly policy only after restoring and verifying history.";
       };
     };
 
@@ -405,10 +418,27 @@ in
       })
       (lib.mkIf cfg.repoArchive.enable {
         repo-archive-backup = {
-          Unit.Description = "Daily repo-archive backup (restic: local + R2 + Google Drive)";
+          Unit.Description =
+            if repoArchiveManaged then
+              "Daily repo-archive backup (Restic: local + dedicated backup Drive)"
+            else
+              "Daily repo-archive backup (legacy operator script)";
           Service = {
             Type = "oneshot";
-            ExecStart = cfg.repoArchive.script;
+            ExecStart =
+              if repoArchiveManaged then "${repoArchivePkg}/bin/repo-archive-backup" else cfg.repoArchive.script;
+          }
+          // lib.optionalAttrs repoArchiveManaged {
+            Environment = [
+              "PATH=${
+                lib.makeBinPath [
+                  fleetPackage
+                  pkgs.restic
+                ]
+              }:${servicePath}:/run/current-system/sw/bin"
+              "REPO_ARCHIVE_DRIVE_REPO=${cfg.repoArchive.driveRepo}"
+              "REPO_ARCHIVE_APPLY_RETENTION=${if cfg.repoArchive.applyRetention then "1" else "0"}"
+            ];
           };
         };
       })
