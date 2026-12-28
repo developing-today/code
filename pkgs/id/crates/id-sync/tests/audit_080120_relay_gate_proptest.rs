@@ -106,7 +106,8 @@ proptest! {
             }
         };
         prop_assert_eq!(forwarded.hops.len(), 1);
-        prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
+        let relay_id = gate.relay_id();
+        prop_assert_eq!(forwarded.hops[0].relay.as_str(), relay_id.as_str());
         prop_assert_eq!(forwarded.message_id().unwrap(), msg.message_id().unwrap());
         prop_assert!(forwarded.check_hops().is_ok());
         prop_assert_eq!(gate.forwarded(), 1);
