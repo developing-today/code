@@ -189,14 +189,24 @@ export class NamespaceSearch {
       const result = await candidate(sql, trust, entry, reader, query, before, pin);
       if (result) verified.push(result);
     }
-    return atomic(() => {
+    // Resolve durable evidence outside the catalog transaction.
+    // A configured provider owns the whole lookup with no fallback.
+    const prepare = trust.prepareEvidence;
+    const prepared = prepare ? await prepare(verified.map(item => item.base), reader) : null;
+    function active() {
+      if (prepare) check(prepared?.current() === true, "stale");
+    }
+    // A live release can read its own catalog transaction. Check
+    // immediately around this synchronous one, with no intervening await.
+    active();
+    const answer = atomic(() => {
       check(same(before, context(trust, query, reader, pin)), "stale");
       const { policy, weights, snapshot, ceiling } = before;
       const now = Date.now(), candidates = [], admitted = new Map(), canonical = new Set();
       for (const item of verified) {
         if (!current(sql, trust, item, reader, pin, now)) continue;
         const { base, record, facts } = item;
-        const proof = closure(trust, base, reader, ceiling, now);
+        const proof = closure(prepared ?? trust, base, reader, ceiling, now);
         if (!proof) continue;
         const { metadata, expires } = proof;
         if ((query.kind != null && query.kind !== metadata.kind) ||
@@ -220,5 +230,7 @@ export class NamespaceSearch {
         check(release < expires && current(sql, trust, item, reader, pin, release), "stale");
       return Object.freeze({ ...result, trace: Object.freeze({ ...result.trace, policy, pin: pin !== null }) });
     });
+    active();
+    return answer;
   }
 }
