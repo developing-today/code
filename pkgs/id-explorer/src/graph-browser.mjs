@@ -48,8 +48,9 @@ export function mountGraphBrowser(root, { signal } = {}) {
   section.append(el("h2", "Browse signed revisions"), form, status, info, result);
   root.replaceChildren(section);
 
-  let closed = false, active;
+  let closed = false, active, timer;
   function clear() {
+    clearTimeout(timer);
     active?.abort();
     active = null;
     info.replaceChildren();
@@ -74,8 +75,12 @@ export function mountGraphBrowser(root, { signal } = {}) {
       status.textContent = "Revision unavailable. Check the name and your access, then reopen it.";
     }
     try {
+      const start = performance.now();
       const selected = await post({ method: "open", reference, query, pin }, controller.signal);
       if (controller !== active) return false;
+      const remaining = selected.lifetime - (performance.now() - start);
+      if (!(remaining > 0 && remaining <= 300000)) throw Error("Expired");
+      timer = setTimeout(unavailable, remaining);
       const browser = mountForkView(result, {
         signal: controller.signal,
         async view(id) {

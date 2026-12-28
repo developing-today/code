@@ -130,10 +130,10 @@ async function fixture(t, federationConfig = null) {
                   },
                   exists: (id, tier) => tier === "public" && quotes.some(q => q.id === id),
                   policy: () => digest(Uint8Array.of(20)),
-                  index(query) {
+                  index(query, reader, pin) {
                     const { namespace, name } = query;
-                    const row = authority.sql("SELECT id FROM namespace_actions WHERE namespace=? AND path=? ORDER BY rank DESC,seq DESC LIMIT 1",
-                      namespace, name)[0];
+                    const row = authority.sql("SELECT id FROM namespace_actions WHERE namespace=? AND path=? AND (? IS NULL OR id=?) ORDER BY rank DESC,seq DESC LIMIT 1",
+                      namespace, name, pin?.binding ?? null, pin?.binding ?? null)[0];
                     if (row) return [{ namespace, path: name, binding: row.id }];
                     const { signed, receipt, chain, id } = config.publication;
                     const head = authority.sql("SELECT registration FROM namespace_mirrors WHERE namespace=? ORDER BY sequence DESC LIMIT 1", namespace)[0];
@@ -573,15 +573,24 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   assert.equal(removed.entry.current.previous, admitted.id);
   await refused(sendRead(owner, read(mirror.target, mirror.view)));
   assert.equal((await sendRead(owner, read(handle.target))).status, 200);
+  const historical = { ...open("Delta"), pin: { target: handle.target, binding: handle.binding } };
+  const pin = await (await sendRead(owner, historical)).json();
+  const moved = await local.send(owner, await write(actor, owner, native, quotes[0]), "fed-publish");
+  assert.notEqual(moved.id, localWrite.id);
+  await refused(sendRead(owner, read(edits[0].id)));
+  assert.equal((await sendRead(owner, read(pin.target, pin.view))).status, 200);
+  const changed = await (await sendRead(owner, open("Delta"))).json();
+  assert.equal(changed.target, quotes[0].id);
+  assert.equal(changed.binding, moved.id);
   const cold = await local.restart();
   await refused(cold.dispatchFetch(origin + "/private/graph-browser", {
     method: "POST", headers: { cookie: owner.cookie, origin, "content-type": "application/json" },
-    body: JSON.stringify(read(handle.target)),
+    body: JSON.stringify(read(pin.target, pin.view)),
   }));
   for (const key of [match, foreign.id]) assert.equal(await local.send(owner, key, "fed-resolve"), null);
   assert.equal(await local.send(owner, foreign.id, "fed-facts"), null);
   assert.equal(await lookup(match), null);
-  assert.equal((await lookup("Delta")).winner.target, quotes[1].id);
+  assert.equal((await lookup("Delta")).winner.binding, moved.id);
   assert.deepEqual(await local.send(owner, "delta", "fed-discover"), []);
   assert.deepEqual((await local.send(owner, "delta", "fed-global")).map(row => row.namespace), [native.id]);
   await forge();

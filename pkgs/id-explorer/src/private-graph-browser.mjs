@@ -13,6 +13,7 @@ const check = ok => { if (!ok) throw Error("revision-unavailable"); };
 const graph = id => typeof id === "string" && stableId.test(id);
 const exact = (input, ...keys) => check(input && Object.getPrototypeOf(input) === Object.prototype &&
   Object.keys(input).length === keys.length && keys.every(key => Object.hasOwn(input, key)));
+const limits = Object.freeze({ edges: 32, bytes: 8 << 20 });
 const headers = {
   "content-type": "application/json", "cache-control": "private, no-store", "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin",
@@ -88,15 +89,16 @@ export function privateGraphBrowser({ accounts, origin, trust }) {
     const chosen = selection(result);
     current(request, session);
     const { target, namespace, binding } = result.winner;
-    const read = await forks.prepareView(target, session.id, 32);
+    const read = await forks.prepareView(target, session.id, limits);
     const view = { ...input, token: crypto.randomUUID(), hash: session.sessionHash, actor: session.id,
-      root: target, namespace, binding, chosen, expires: Date.now() + 300000, ids: new Set([target]) };
+      root: target, namespace, binding, chosen, expires: Math.min(session.expires, Date.now() + 300000), ids: new Set([target]) };
     check(selection(await resolve(input, session.id)) === chosen);
     anchor(view, read());
     current(request, session);
     if (views.size >= 64) views.delete(views.keys().next().value);
     views.set(view.token, view);
-    return Response.json({ view: view.token, target, binding, namespace, home: result.winner.home }, { headers });
+    return Response.json({ view: view.token, target, binding, namespace, home: result.winner.home,
+      lifetime: view.expires - Date.now() }, { headers });
   }
 
   async function read(request, session, input) {
@@ -104,8 +106,8 @@ export function privateGraphBrowser({ accounts, origin, trust }) {
     const view = views.get(input.view);
     check(view && graph(input.id) && view.ids.has(input.id));
     current(request, session, view);
-    const base = await forks.prepareView(view.root, session.id, 32);
-    const selected = input.id === view.root ? base : await forks.prepareView(input.id, session.id, 32);
+    const base = await forks.prepareView(view.root, session.id, limits);
+    const selected = input.id === view.root ? base : await forks.prepareView(input.id, session.id, limits);
     check(selection(await resolve(view, session.id)) === view.chosen);
     const source = base();
     anchor(view, source);
