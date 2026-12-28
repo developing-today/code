@@ -3,6 +3,7 @@
 import { loadBootPack, publishBootPack } from "../graph/boot.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { releaseManifest } from "./named-release.mjs";
+import { recordDelivery } from "./release-session.mjs";
 
 function requireBoot(ok) {
   if (!ok) throw Error("boot-unavailable");
@@ -37,9 +38,7 @@ export function bootReader(resolve, observe) {
     };
     const { transfer, startup } = await loadBootPack({ ...options, id, variant, plan, signal, authorize });
     requireBoot(approved());
-    try { await observe?.({ ...transfer, startup }); } catch {}
-    requireBoot(approved());
-    return {
+    const delivery = recordDelivery({
       wireBytes: plan.wireBytes,
       async read(object) {
         requireBoot(media.has(object));
@@ -56,6 +55,9 @@ export function bootReader(resolve, observe) {
         await check();
         return { file, bytes };
       },
-    };
+    }, id, variant, transfer, startup);
+    try { await observe?.({ ...transfer, startup }); } catch {}
+    requireBoot(approved());
+    return delivery;
   };
 }
