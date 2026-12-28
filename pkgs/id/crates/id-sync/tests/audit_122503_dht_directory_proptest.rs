@@ -66,7 +66,7 @@ proptest! {
         // Missing colon
         prop_assert!(validate(kind).is_err());
         // Empty name
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "expected trailing-colon kind to be rejected");
         // Overlong name (> 64 bytes)
         let overlong = format!("{kind}:{}", "a".repeat(extra_len));
         prop_assert!(validate(&overlong).is_err());
@@ -100,7 +100,7 @@ proptest! {
 
         // Default Announcements guard is constructible and Debug-formattable.
         let ann = Announcements::default();
-        prop_assert!(!format!("{ann:?}").is_empty());
+        prop_assert!(!format!("{ann:?}").is_empty(), "expected announcement debug output to be non-empty");
     }
 
     #[test]
