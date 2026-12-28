@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { backendReleasePolicy } from "../scripts/roc-review-ledger.mjs";
+import { releaseManifest } from "../src/named-release.mjs";
+import { tag } from "./backend/fixture.mjs";
+import { publisher } from "./backend/publisher-fixture.mjs";
+import { graph, reviewFixture } from "./roc-review-fixture.mjs";
+
+const unavailable = /review-unavailable/;
+async function linked(t, { group = false, roc = false, large = false } = {}) {
+  const review = await reviewFixture(t, { group, large });
+  const backend = await publisher(t, { roc });
+  const actor = review.actor.id.slice(2);
+  const { buildSha256 } = JSON.parse(review.packet.record);
+  const { server, form, identity } = backend;
+  identity.actor = actor;
+  const owns = backend.host.owns;
+  backend.host.owns = (who, ...rest) => who === actor && owns(tag(1), ...rest);
+  form.clients = [buildSha256];
+  const service = await server.submit(form);
+  const policy = backendReleasePolicy(review.host, server);
+  Object.assign(review.host, policy);
+  review.host.review.services = [service.reference];
+  const draft = await review.stage();
+  const submit = await draft.submit(review.post(), draft.id);
+  assert.equal(submit.state, "review-required");
+  const approve = () => review.decide(draft.id, "approved", "Checked server and release");
+  const publish = () => draft.publish(review.post(), draft.id);
+  const { app, publisher: name } = JSON.parse(review.packet.record);
+  const current = (pins = [service.reference]) =>
+    policy.servicesCurrent(draft.manifest, { app, publisher: name, buildSha256 }, pins);
+  return { review, backend, buildSha256, actor, service, draft, approve, publish, current };
+}
+
+test("exact prepared server and client required for independent release review and live service pins", async t => {
+  const { review, backend, buildSha256, actor, service, draft, approve, publish, current } = await linked(t);
+  const { server, operator, identity, world } = backend;
+  const { previous, host, packet, source } = review;
+  const { reference, version } = service;
+  assert.equal(reference, "content/raw-blake3-256." + version);
+  const input = { ...packet, source, demos: host.review.demos };
+  assert.equal(draft.manifest, releaseManifest({ ...input, services: [reference] }).id);
+  assert.notEqual(draft.manifest, releaseManifest(input).id);
+  assert.equal(current(), false);
+  await assert.rejects(approve(), unavailable);
+  operator();
+  server.review(version, "accepted", "Server ABI and provenance checked");
+  await assert.rejects(approve(), unavailable);
+  assert.equal(identity.started, 0);
+  await server.prepare(version, "a1");
+  assert.equal(identity.started, 2);
+  assert.equal(server.permitsRelease(reference, actor, buildSha256), true);
+  assert.throws(() => server.permitsRelease(reference, actor, tag(91)));
+  assert.throws(() => server.permitsRelease(reference, tag(1), buildSha256));
+  assert.equal(host.servicesAdmitted(draft.id, draft.manifest, [graph("another server")]), false);
+  assert.equal(host.servicesAdmitted(draft.id, graph("another release"), [reference]), false);
+  await approve();
+  assert.equal(current(), false);
+  identity.active = false;
+  await assert.rejects(publish(), unavailable);
+  assert.ok(previous());
+  identity.active = true;
+  const result = await publish();
+  assert.equal(result.manifest, draft.manifest);
+  assert.ok(current());
+  assert.equal(current([]), false);
+  assert.equal(current([graph("another server")]), false);
+  assert.equal(identity.started, 2);
+  assert.throws(() => world.inspect());
+  const sourceCheck = backend.host.source;
+  backend.host.source = () => false;
+  assert.equal(current(), false);
+  backend.host.source = sourceCheck;
+  assert.ok(current());
+  const { generation } = world.install(version, null);
+  world.control("revoke", generation);
+  assert.equal(current(), false);
+  assert.throws(() => server.permitsRelease(reference, actor, buildSha256));
+});
+
+test("a group publishing grant cannot replace current server authority during object transfer", async t => {
+  const { review, backend, service, approve, publish } = await linked(t, { roc: true, group: true, large: true });
+  const { server, operator, identity } = backend;
+  const { host, previous, rows } = review;
+  assert.equal(service.status, "accepted");
+  operator();
+  await server.prepare(service.version, "a1");
+  await approve();
+  let transferred = 0;
+  host.bucket = { async put(_path, stream) {
+    transferred = (await new Response(stream).arrayBuffer()).byteLength;
+    identity.active = false;
+    return { size: transferred };
+  } };
+  await assert.rejects(publish(), unavailable);
+  assert.ok(transferred > 1 << 20);
+  assert.ok(previous());
+  assert.equal((await rows())[0].state, "approved");
+  assert.equal(identity.started, 2);
+});

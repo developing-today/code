@@ -39,6 +39,9 @@ export function backendAdmissions({ storage, pool, host }) {
     submission TEXT, status TEXT, reviewer TEXT, reason TEXT, initial TEXT)`);
   sql(`CREATE TABLE IF NOT EXISTS backend_restore_trials(version TEXT, checkpoint TEXT,
     PRIMARY KEY(version,checkpoint))`);
+  // The world host and admission host share this private revocation fence.
+  sql(`CREATE TABLE IF NOT EXISTS backend_revoked(
+    backend TEXT, version TEXT, PRIMARY KEY(backend,version))`);
   const principal = (action, backend) => {
     const actor = host.principal();
     check(key(actor) && host.allowed(actor, action, backend) === true);
@@ -152,7 +155,8 @@ export function backendAdmissions({ storage, pool, host }) {
         check(sql("SELECT 1 FROM backend_evidence WHERE publisher=? AND id=?", publisher, id).length);
       sql(`INSERT OR IGNORE INTO backend_candidates(version,publisher,manifest,submission,status)
         VALUES(?,?,?,?,?)`, version, publisher, JSON.stringify(manifest), JSON.stringify(submission), status);
-      return { version, status: candidate(version).status, effects: manifest.effects };
+      return { version, reference: "content/raw-blake3-256." + version,
+        status: candidate(version).status, effects: manifest.effects };
     });
   }
 
@@ -192,6 +196,25 @@ export function backendAdmissions({ storage, pool, host }) {
     const { manifest } = candidate(version);
     check(manifest.backend === backend && active(manifest).initial !== null);
     return manifest;
+  }
+
+  // Private publisher-side lookup. The pin is the existing content ID of
+  // the immutable server request. This never prepares or installs a world.
+  function permitsRelease(reference, publisher, client) {
+    check(ref(reference) && key(publisher) && key(client));
+    const version = reference.slice(-64);
+    const { manifest, submission } = candidate(version);
+    const { version: pin, schedule, ...plan } = manifest;
+    const interval = schedule?.intervalMs ?? null;
+    check(pin === version && (schedule === null || schedule.review === version) &&
+      code({ schema: "id.server.request/v1", plan, interval, submission }) === version &&
+      plan.publisher === publisher && plan.clients.includes(client));
+    const { backend, artifact, origin } = plan;
+    check(!sql("SELECT 1 FROM backend_revoked WHERE backend=? AND version=?", backend, version).length &&
+      host.owns(publisher, backend, origin.publisher, origin.app) === true &&
+      host.source(publisher, submission.source, artifact, origin) === true &&
+      origin.libraries.every(pin => host.sandbox(backend).pins?.get(pin.id) === pin.sha256));
+    return admitted(backend, version).version === version;
   }
 
   // id.backend/v1 is a narrow server protocol over the isolated Wasm ABI.
@@ -283,5 +306,5 @@ export function backendAdmissions({ storage, pool, host }) {
       return execute(m, checkpoint, events);
     },
   });
-  return Object.freeze({ upload, describe, submit, review, evidence, admitted, prepare, executor });
+  return Object.freeze({ upload, describe, submit, review, evidence, admitted, permitsRelease, prepare, executor });
 }
