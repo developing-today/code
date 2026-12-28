@@ -17,7 +17,7 @@ Pure multi-platform Roc vector canvas (`roc-world`, `roc-web-wasm`, `roc-stdio`,
 - **Program & web interface:** `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/sketch"`, `wasm_bundle = "web/sketch-web.wasm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & I/O:** `default_surface = "semantic"`, `line_mode = true`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 11 inline `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:662` declares `wants = |_model| "{}"`, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with 20 inline `expect` tests in `core/App.roc`)
 
 ## Commands & Events
 
@@ -26,13 +26,13 @@ Pure multi-platform Roc vector canvas (`roc-world`, `roc-web-wasm`, `roc-stdio`,
 
 ## Hosts and Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner from this app's directory:
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/sketch/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/sketch/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sketch/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/sketch/stdio/build.sh
 ```
 
 ## Host ABI & Platform Contracts
