@@ -157,20 +157,20 @@ proptest! {
             })
             .collect();
 
-        let spend = SurfaceSpend::from_audit(&events, &[]);
+        let spend = SurfaceSpend::from_audit(&events, &[], SURFACE_ACT_CHARGE);
         let mut expected_agent_calls = [0u64; 4];
         let mut expected_visitor_calls = 0u64;
         for &(idx, exec, is_agent) in &raw {
             if exec && is_agent {
-                expected_agent_calls[usize::from(idx)] += SURFACE_ACT_CHARGE.calls;
-                expected_visitor_calls += SURFACE_ACT_CHARGE.calls;
+                expected_agent_calls[usize::from(idx)] += SURFACE_ACT_CHARGE.tool_calls;
+                expected_visitor_calls += SURFACE_ACT_CHARGE.tool_calls;
             }
         }
         for (i, &calls) in expected_agent_calls.iter().enumerate() {
             let label = format!("a{:02}", i);
-            prop_assert_eq!(spend.agent(&label).calls, calls);
+            prop_assert_eq!(spend.agent(&label).tool_calls, calls);
         }
-        prop_assert_eq!(spend.role("visitor").calls, expected_visitor_calls);
+        prop_assert_eq!(spend.role("visitor").tool_calls, expected_visitor_calls);
 
         let resolutions: Vec<SharedEditResolution> = res_agents
             .iter()
