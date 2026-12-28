@@ -59,7 +59,7 @@ proptest! {
         let mut expected_byte_pauses = 0u64;
 
         for (objs, bytes) in chunks {
-            match budget.accept_recorded(&mut metrics, objs, bytes) {
+            match budget.accept_recorded(objs, bytes, &mut metrics) {
                 Ok(()) => {}
                 Err(ReceivePause::ObjectLimit) => expected_obj_pauses += 1,
                 Err(ReceivePause::ByteLimit) => expected_byte_pauses += 1,
