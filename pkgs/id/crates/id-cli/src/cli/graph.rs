@@ -22,6 +22,24 @@ pub struct GraphArgs {
 pub enum GraphCommand {
     /// Manage signed branches of one exact owner binding in this collection.
     Fork(ForkArgs),
+    /// Read two locally authorized signed document branches for private editor review.
+    DocumentFork {
+        /// Exact graph document descriptor ID.
+        doc: String,
+        /// Signed head on the left.
+        left: String,
+        /// Signed head on the right.
+        right: String,
+        /// Expected note owner's public key in lowercase hex.
+        #[arg(long)]
+        note_owner: String,
+        /// Independently trusted editor build graph ID.
+        #[arg(long)]
+        editor_build: String,
+        /// Expected historical grant ID for every included step batch.
+        #[arg(long)]
+        authority: String,
+    },
     /// Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.
     Eval,
     /// Apply an app proposal from stdin as a single transaction.
