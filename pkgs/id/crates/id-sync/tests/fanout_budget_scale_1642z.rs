@@ -30,15 +30,30 @@ fn scoped_ledger_lazy_evicts_expired_reservations_under_burst_pressure() -> Resu
     let scopes = vec![tenant.clone(), Scope::Node];
 
     // Fill tenant cap completely (60 / 60).
-    ledger.reserve(rid(1), vec_of(&[(Dimension::Work, 60)]), scopes.clone(), 50, 10)?;
+    ledger.reserve(
+        rid(1),
+        vec_of(&[(Dimension::Work, 60)]),
+        scopes.clone(),
+        50,
+        10,
+    )?;
     ledger.record_use(&rid(1), &vec_of(&[(Dimension::Work, 20)]), 20)?;
     assert_eq!(ledger.held(&tenant, Dimension::Work), 40);
     assert_eq!(ledger.spent(&tenant, Dimension::Work), 20);
     assert_eq!(ledger.available(&tenant, Dimension::Work), Some(0));
 
     // Before expiry, a new burst reservation is refused without mutating state.
-    let err = ledger.reserve(rid(2), vec_of(&[(Dimension::Work, 30)]), scopes.clone(), 90, 49);
-    assert_eq!(err, Err(BudgetError::OverCap(tenant.clone(), Dimension::Work)));
+    let err = ledger.reserve(
+        rid(2),
+        vec_of(&[(Dimension::Work, 30)]),
+        scopes.clone(),
+        90,
+        49,
+    );
+    assert_eq!(
+        err,
+        Err(BudgetError::OverCap(tenant.clone(), Dimension::Work))
+    );
     assert_eq!(ledger.open_reservation_count(), 1);
     assert_eq!(ledger.tombstone_count(), 0);
 
@@ -104,13 +119,7 @@ fn scoped_ledger_refusals_preserve_invariants_atomically() -> Result<(), BudgetE
         Err(BudgetError::MissingNodeScope)
     );
     assert_eq!(
-        ledger.reserve(
-            rid(20),
-            want.clone(),
-            vec![Scope::Node, Scope::Node],
-            50,
-            0
-        ),
+        ledger.reserve(rid(20), want.clone(), vec![Scope::Node, Scope::Node], 50, 0),
         Err(BudgetError::DuplicateScope(Scope::Node))
     );
     assert_eq!(
@@ -127,8 +136,14 @@ fn scoped_ledger_refusals_preserve_invariants_atomically() -> Result<(), BudgetE
 
     // Valid reservation + idempotent retry + binding conflict check.
     let scopes = vec![query, Scope::Node];
-    assert_eq!(ledger.reserve(rid(20), want.clone(), scopes.clone(), 50, 5)?, want);
-    assert_eq!(ledger.reserve(rid(20), want, scopes.clone(), 50, 6)?, vec_of(&[(Dimension::PeerSlots, 4)]));
+    assert_eq!(
+        ledger.reserve(rid(20), want.clone(), scopes.clone(), 50, 5)?,
+        want
+    );
+    assert_eq!(
+        ledger.reserve(rid(20), want, scopes.clone(), 50, 6)?,
+        vec_of(&[(Dimension::PeerSlots, 4)])
+    );
     assert_eq!(
         ledger.reserve(rid(20), vec_of(&[(Dimension::PeerSlots, 3)]), scopes, 50, 6),
         Err(BudgetError::BindingConflict)
@@ -175,7 +190,10 @@ fn child_allocator_enforces_breadth_depth_conservation_and_retry() -> Result<(),
     );
 
     // Local work consumes from shared budget.
-    alloc.consume(&vec_of(&[(Dimension::Work, 25), (Dimension::Bytes, 200)]), 100)?;
+    alloc.consume(
+        &vec_of(&[(Dimension::Work, 25), (Dimension::Bytes, 200)]),
+        100,
+    )?;
 
     // Forward to child-1 with 2 hops, 2 peer slots (+1 slot for the forward itself = 3).
     let c1_vec = vec_of(&[
@@ -203,7 +221,11 @@ fn child_allocator_enforces_breadth_depth_conservation_and_retry() -> Result<(),
 
     // Second child requesting 2 peer slots needs 3 total (2 + 1 forward) -> Exhausted.
     assert_eq!(
-        alloc.allocate("peer-2", vec_of(&[(Dimension::Hops, 1), (Dimension::PeerSlots, 2)]), 130),
+        alloc.allocate(
+            "peer-2",
+            vec_of(&[(Dimension::Hops, 1), (Dimension::PeerSlots, 2)]),
+            130
+        ),
         Err(AllocError::Exhausted(Dimension::PeerSlots))
     );
 

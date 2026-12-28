@@ -89,7 +89,11 @@ fn from_id_lookup_table_roundtrips_and_rejects_unknown() {
         " external-bridge",
     ];
     for id in invalid {
-        assert_eq!(GraphAppKind::from_id(id), None, "unexpected match for {id:?}");
+        assert_eq!(
+            GraphAppKind::from_id(id),
+            None,
+            "unexpected match for {id:?}"
+        );
     }
 }
 

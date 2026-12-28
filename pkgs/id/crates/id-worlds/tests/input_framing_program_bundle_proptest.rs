@@ -9,9 +9,7 @@ use ed25519_dalek::SigningKey;
 use id_worlds::input_framing::{
     AssemblyError, IncompleteReason, InputAssembler, Limits, ReplyDisposition, ReplyFilter,
 };
-use id_worlds::program_bundle::{
-    ProgramBundle, ProgramSpec, Viewer, export, is_portable_category,
-};
+use id_worlds::program_bundle::{ProgramBundle, ProgramSpec, Viewer, export, is_portable_category};
 use proptest::prelude::*;
 
 struct ConsumeCsi;

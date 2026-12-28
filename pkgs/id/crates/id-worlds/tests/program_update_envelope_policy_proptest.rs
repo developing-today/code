@@ -15,11 +15,7 @@ use proptest::prelude::*;
 
 const PAYLOAD: &[u8] = b"\0asm\x01\0\0\0 proptest payload";
 
-fn make_bundle(
-    name: &str,
-    version: u64,
-    key_byte: u8,
-) -> Result<ProgramBundle, TestCaseError> {
+fn make_bundle(name: &str, version: u64, key_byte: u8) -> Result<ProgramBundle, TestCaseError> {
     let key = SigningKey::from_bytes(&[key_byte; 32]);
     let mut payload = PAYLOAD.to_vec();
     payload.extend_from_slice(&version.to_le_bytes());

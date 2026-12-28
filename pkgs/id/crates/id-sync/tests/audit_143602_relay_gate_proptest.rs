@@ -35,12 +35,7 @@ fn key_id(seed: u8) -> String {
     hex_encode(&key(seed).verifying_key().to_bytes())
 }
 
-fn make_envelope(
-    origin_seed: u8,
-    group: &str,
-    sequence: u64,
-    payload: Vec<u8>,
-) -> ChainedEnvelope {
+fn make_envelope(origin_seed: u8, group: &str, sequence: u64, payload: Vec<u8>) -> ChainedEnvelope {
     ChainedEnvelope::signed(
         &key(origin_seed),
         group,

@@ -36,10 +36,9 @@ fn identity_strategy() -> impl Strategy<Value = ProgramIdentity> {
 }
 
 fn non_publish_key_strategy() -> impl Strategy<Value = String> {
-    "[a-z0-9_.-]{1,24}"
-        .prop_filter("must not start with publish prefix", |k| {
-            !k.starts_with(RECORD_KEY_PREFIX)
-        })
+    "[a-z0-9_.-]{1,24}".prop_filter("must not start with publish prefix", |k| {
+        !k.starts_with(RECORD_KEY_PREFIX)
+    })
 }
 
 proptest! {

@@ -6,8 +6,8 @@
 //! safe-header allowlisting, body-disallowed method checks, and request validation.
 
 use id_caps::http_fetch_url::{
-    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits,
-    normalize_http_fetch_host, validate_http_fetch_entry, validate_http_fetch_url,
+    HttpFetchSource, http_fetch_entry_admits, http_fetch_source_admits, normalize_http_fetch_host,
+    validate_http_fetch_entry, validate_http_fetch_url,
 };
 use id_caps::http_request::{
     HttpMethod, MAX_HTTP_REQUEST_BODY_BYTES, SAFE_REQUEST_HEADERS, validate_http_request,

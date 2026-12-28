@@ -21,7 +21,12 @@ fn logical(name: &[u8]) -> Term {
     }
 }
 
-fn mk_social(id: u8, kind: SocialObjectKind, parent: Option<ObjectRef>, author: &str) -> SocialObject {
+fn mk_social(
+    id: u8,
+    kind: SocialObjectKind,
+    parent: Option<ObjectRef>,
+    author: &str,
+) -> SocialObject {
     SocialObject {
         object_id: cref(id),
         kind,
@@ -180,6 +185,9 @@ fn filters_authorization_kind_parent_and_dedup_table() {
     let filters = CommentFilters { hidden, deleted };
 
     let projected = carried_comments(&dag, &comments, &v2, &filters, |c| c.author == "allowed");
-    let ids: Vec<(ObjectRef, usize)> = projected.iter().map(|c| (c.comment_id, c.distance)).collect();
+    let ids: Vec<(ObjectRef, usize)> = projected
+        .iter()
+        .map(|c| (c.comment_id, c.distance))
+        .collect();
     assert_eq!(ids, vec![(cref(20), 0), (cref(10), 1)]);
 }

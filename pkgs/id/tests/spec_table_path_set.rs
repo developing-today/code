@@ -75,7 +75,10 @@ fn path_set_request_validation_bounds_table() {
 #[test]
 fn resolve_multi_hop_caching_isolation_fanout_and_consistency() {
     let mut edges = HashMap::new();
-    edges.insert((term("a"), term("p1")), Ok(vec![term("b"), term("b"), term("c")]));
+    edges.insert(
+        (term("a"), term("p1")),
+        Ok(vec![term("b"), term("b"), term("c")]),
+    );
     edges.insert((term("b"), term("p2")), Ok(vec![term("d")]));
     edges.insert((term("c"), term("p2")), Ok(vec![term("d"), term("e")]));
     edges.insert((term("bad"), term("p1")), Err("io error".to_owned()));

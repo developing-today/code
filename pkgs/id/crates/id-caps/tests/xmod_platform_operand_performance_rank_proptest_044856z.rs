@@ -10,9 +10,7 @@ use id_caps::performance_rank::{
     shield_decision,
 };
 use id_caps::platform_declaration::{PLATFORM_FORMAT_VERSION, PlatformDeclaration};
-use id_caps::platform_operand::{
-    Absence, Fallback, OptionalSpecialization, evaluate_on_platform,
-};
+use id_caps::platform_operand::{Absence, Fallback, OptionalSpecialization, evaluate_on_platform};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 

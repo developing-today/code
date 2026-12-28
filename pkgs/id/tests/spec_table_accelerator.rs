@@ -156,7 +156,10 @@ fn reachable_and_pagerank_bounds_table() {
     let ranks = accel.page_rank(&matrix, &snapshot, &policy, 20).unwrap();
     assert_eq!(ranks.len(), 4);
     let total: f64 = ranks.iter().map(|(_, score)| *score).sum();
-    assert!((total - 1.0).abs() < 1e-6, "ranks must sum to 1.0, got {total}");
+    assert!(
+        (total - 1.0).abs() < 1e-6,
+        "ranks must sum to 1.0, got {total}"
+    );
 }
 
 #[test]

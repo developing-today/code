@@ -67,7 +67,11 @@ fn group_op(
     (event, body)
 }
 
-fn open_frontier() -> (tempfile::TempDir, SharedEventStore<EventStore>, GraphFrontier) {
+fn open_frontier() -> (
+    tempfile::TempDir,
+    SharedEventStore<EventStore>,
+    GraphFrontier,
+) {
     let dir = tempfile::tempdir().unwrap();
     let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
     let shared = SharedEventStore::new(store);

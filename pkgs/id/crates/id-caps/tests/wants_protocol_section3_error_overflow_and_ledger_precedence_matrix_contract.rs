@@ -23,7 +23,10 @@ fn error_side_max_event_bytes_overflow_asymmetry_between_result_and_subscription
     let base_err = result_event("r1", Err(CapError::failed_with("")));
     let exact_reason_len = MAX_EVENT_BYTES - base_err.len();
 
-    let exact = result_event("r1", Err(CapError::failed_with("r".repeat(exact_reason_len))));
+    let exact = result_event(
+        "r1",
+        Err(CapError::failed_with("r".repeat(exact_reason_len))),
+    );
     assert_eq!(exact.len(), MAX_EVENT_BYTES);
     assert!(exact.contains(r#""error":"failed""#));
     assert!(exact.contains(r#""reason":"#));
@@ -95,7 +98,11 @@ fn decide_for_pairwise_precedence_matrix_matches_section3_order() {
         "speech.capture".to_owned(),
         "layout.inspect.background".to_owned(),
     ]));
-    for sensor in ["loc.position", "speech.capture", "layout.inspect.background"] {
+    for sensor in [
+        "loc.position",
+        "speech.capture",
+        "layout.inspect.background",
+    ] {
         assert_eq!(
             ledger.decide_for(sensor, true),
             Decision::Deny(CapError::consent_required())

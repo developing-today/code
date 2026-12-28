@@ -166,7 +166,11 @@ fn split_narrowing_revocation_cascade_and_guard_refusals_leave_balances_intact()
 
     // Reserve valid quote then attempt OverReserve settlement.
     let ok_quote = sample_quote("q-ok", 80, 20, 10);
-    assert!(ledger.reserve("inv-ok", "g-child", &ok_quote, 1_000).is_ok());
+    assert!(
+        ledger
+            .reserve("inv-ok", "g-child", &ok_quote, 1_000)
+            .is_ok()
+    );
     let over = Measurement {
         outcome: ExecutionOutcome::Succeeded,
         guest_units: 81,

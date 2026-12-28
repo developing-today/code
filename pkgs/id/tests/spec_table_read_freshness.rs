@@ -50,7 +50,10 @@ fn position_token_covers_truth_table() {
 #[test]
 fn check_read_serve_and_name_and_token_refusals() {
     let v = view("ns/core", 4, 20, None);
-    assert_eq!(FreshnessContract::default(), FreshnessContract::ServeAndName);
+    assert_eq!(
+        FreshnessContract::default(),
+        FreshnessContract::ServeAndName
+    );
 
     // No token presented serves immediately even without confirmation timestamp.
     assert_eq!(
@@ -138,7 +141,10 @@ fn check_read_require_fresh_proof_boundary_table() {
 #[test]
 fn contract_table_defaults_overrides_and_dispatch() {
     let mut table = ContractTable::new();
-    assert_eq!(table.contract("ns/unregistered"), FreshnessContract::ServeAndName);
+    assert_eq!(
+        table.contract("ns/unregistered"),
+        FreshnessContract::ServeAndName
+    );
 
     let unconfirmed = view("ns/unregistered", 1, 1, None);
     assert_eq!(
