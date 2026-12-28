@@ -271,3 +271,66 @@ during the comparison invalidates the result.
 A match covers the listed binaries and registry metadata. The operator
 still needs the separate signed review and graph custody evidence for
 each publication.
+
+### Capture the examples from a tool's forms
+
+For a first-party tool with authored forms in `player/touch/tools.mjs`,
+use `captureFormDemo(entry, release, host)` from
+`scripts/builtin-form-demos.mjs` in the private publisher. Supply the
+independently selected browser slot, the matching signed first-party
+admission with source and bytes, and the trusted execution host. Check the
+catalog ID against the Store app in the independent review. They use
+different naming systems.
+
+The script uses only the repository's example field values. Timers first
+selects a fixed manual clock. Jira and Sticky Didit use the local startup
+preset to avoid subscribing to live channels. The normal launch keeps
+its host behavior. Demo replay grants no extra effects. It runs the
+commands, reloads a save and replays offline inside the existing sandbox.
+For the private preview boot trace, pass `BigInt(formDemo(id).seed)` as
+`release.seed` to `prepareBootRelease`. Record the evidence seed along
+with that trace. A local preview does not verify the live startup path.
+
+Retain the resulting `object` with the demo role and pass its exact ID to
+`prepareBootRelease` in `demos` before signing the binding. Review the
+result along with its build. Keep the old demo bytes when the examples
+change. Apps without forms still need their own authored inputs.
+
+For private Fleet evidence, compile the owned browser tools from the
+checkout, including Notes Wall via its tutorial web build script. Run
+`ID_FORM_DEMOS=all node --test test/builtin-form-demos.test.mjs`.
+A comma-separated list of catalog IDs selects a subset. The test exercises
+the original form jobs and checks the demo against a signed test release,
+then reads the retained object with its source disconnected. It uses
+temporary test authorities and does not publish anything publicly.
+
+Each selected build also opens its signed boot pack twice against the
+same private fixture store, first empty and then populated. The test
+reports nearest ranks across the selected builds for each cache state,
+including fetch, verification, first guest view and the three offline
+passes. An unobserved phase has zero samples. Insufficient ranks stay
+null. These are local test-host timings in milliseconds. They exclude
+screen paint, human interaction and network latency on a deployed site.
+
+### Capture a portable game preview
+
+For an ID in `gameDemoIds` use `captureGameDemo(entry, release, host)`
+from `scripts/builtin-game-demos.mjs`. The same private admission, slot
+review, graph retention and boot steps apply. Pass the preview seed from
+`BigInt(gameDemo(id).seed)` when tracing that preview. Input comes from
+the existing authored portable playthroughs. Single keys, whole commands
+and participant-issued ticks keep their original meaning. Practice matches
+include the actual computer turns. Chess and Checkers use two local
+participants. The Reef Rush listing demonstrates the first kelp bed.
+The complete four-bed run exceeds the preview fuel budget.
+
+For a recipe marked `clock: "recorded"`, use the explicitly authorized
+[recorded clock](roc-build-evidence.md) profile. No wall clock or
+presence events are available. Never replace a refused subscription
+with an implicit grant.
+
+In Fleet, build the listed games from the same trusted checkout. Run
+`ID_GAME_DEMOS=all node --test test/builtin-game-demos.test.mjs` or set
+the variable to a comma-separated subset. The private exercise checks
+actual visible changes and Midway outcomes, promotes a signed test release
+and reopens the retained demo without its source. No score is submitted.

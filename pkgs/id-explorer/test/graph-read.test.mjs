@@ -301,3 +301,60 @@ test("descriptor and alias metadata have bounded streamed bodies", async () => {
   await assert.rejects(huge.describe(objectId), refused("result_too_large"));
   await assert.rejects(huge.name(name), refused("result_too_large"));
 });
+
+test("oracle: a stalled HTTP body releases the joined read and the next peer supplies verified bytes",
+  { timeout: 5000 }, async () => {
+    const objects = memory(), home = upstream();
+    let calls = 0, cancelled = 0;
+    const slow = httpUpstream("https://slow.test/api", async (_, { signal }) => {
+      calls++;
+      return new Response(new ReadableStream({ start(controller) {
+        controller.enqueue(bytes.subarray(0, 1));
+        signal.addEventListener("abort", () => { cancelled++; controller.error(signal.reason); });
+      } }));
+    });
+    const read = createGraphReader({ digest, descriptor, objects, upstreams: [slow, home], hopMs: 40 });
+    const answers = await Promise.all([read({ ref }), read({ ref })]);
+    assert.deepEqual(answers.map(a => a.data), ["a small red hat", "a small red hat"]);
+    assert.deepEqual([calls, cancelled, home.calls], [1, 1, ["object"]]);
+    assert.deepEqual(objects.map.get(ref), bytes);
+  });
+
+test("oracle: timeout is unavailable, never a negative or a late binding change", { timeout: 5000 }, async () => {
+  const objects = memory();
+  await reader([upstream()], objects)({ name });
+  let finish, lease;
+  const slow = upstream({ name: (_, __, signal) => {
+    lease = signal;
+    return new Promise(resolve => { finish = resolve; });
+  } });
+  const read = createGraphReader({ digest, descriptor, objects, upstreams: [slow], hopMs: 40 });
+  assert.equal((await read({ name })).via, "kept");
+  assert.equal(lease.aborted, true);
+  finish({ target: ref, version: "9.9" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await reader([], objects)({ name })).version, "1.0");
+  await assert.rejects(read({ name, version: "2" }), refused("unavailable"));
+});
+
+test("oracle: a timed out lookup cannot start a late descriptor read or extend its peer budget",
+  { timeout: 5000 }, async () => {
+    const objects = memory(), next = upstream();
+    let finish;
+    const slow = upstream({ object: () => new Promise(resolve => { finish = resolve; }) });
+    const read = createGraphReader({ digest, descriptor, objects, upstreams: [slow, next],
+      hopMs: 1200, timeoutMs: 40 });
+    await assert.rejects(read({ ref: objectId }), refused("unavailable"));
+    finish(bytes);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual([slow.calls, next.calls, objects.map.size], [[], [], 0]);
+  });
+
+test("oracle: only a bounded snapshot of the host's peers may be queried", async () => {
+  const peers = [], later = upstream(), read = reader(peers);
+  peers.push(later);
+  await assert.rejects(read({ ref }), refused("not_found"));
+  assert.deepEqual(later.calls, []);
+  for (const options of [{ upstreams: Array(17).fill(later) }, { hopMs: -1 }, { timeoutMs: 30001 }])
+    assert.throws(() => createGraphReader({ digest, descriptor, upstreams: [], ...options }), RangeError);
+});
