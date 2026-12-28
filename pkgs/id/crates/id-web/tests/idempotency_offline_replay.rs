@@ -4,7 +4,6 @@
 //! fingerprint mismatch detection, cross-scope isolation, abort reclamation,
 //! zero-capacity clamping, and FIFO eviction behavior under capacity pressure.
 
-use axum::http::StatusCode;
 use id_web::idempotency::{
     BeginOutcome, IdempotencyKey, IdempotencyStore, KeyError, MAX_KEY_LENGTH, RecordedResponse,
 };
@@ -24,7 +23,7 @@ fn idempotency_key_parse_enforces_visible_ascii_and_max_length_bounds()
     let too_long = "k".repeat(MAX_KEY_LENGTH + 1);
     assert_eq!(
         IdempotencyKey::parse(&too_long),
-        Err(KeyError::TooLong(MAX_KEY_LENGTH + 1))
+        Err(KeyError::TooLong)
     );
 
     assert_eq!(
@@ -62,16 +61,16 @@ fn idempotency_store_replay_and_fingerprint_mismatch_are_deterministic()
         BeginOutcome::FingerprintMismatch
     );
 
-    let completed = store.complete(scope, &key, StatusCode::CREATED, b"{\"id\":\"abc\"}".to_vec());
+    let completed = store.complete(scope, &key, 201, b"{\"id\":\"abc\"}".to_vec());
     assert!(completed);
     assert_eq!(store.in_progress_count(), 0);
     assert_eq!(store.completed_count(), 1);
 
     // Repeating complete on an already-completed key is a no-op and returns false.
-    assert!(!store.complete(scope, &key, StatusCode::OK, b"overwrite".to_vec()));
+    assert!(!store.complete(scope, &key, 200, b"overwrite".to_vec()));
 
     let expected = RecordedResponse {
-        status: StatusCode::CREATED,
+        status: 201,
         body: b"{\"id\":\"abc\"}".to_vec(),
     };
     assert_eq!(expected.body_len(), 12);
@@ -85,9 +84,10 @@ fn idempotency_store_replay_and_fingerprint_mismatch_are_deterministic()
     );
 
     let stats = store.stats();
-    assert_eq!(stats.started, 1);
+    assert_eq!(stats.entries, 1);
+    assert_eq!(stats.completed, 1);
+    assert_eq!(stats.in_progress, 0);
     assert_eq!(stats.replays, 1);
-    assert_eq!(stats.in_progress_rejections, 1);
     assert_eq!(stats.fingerprint_mismatches, 2);
     Ok(())
 }
@@ -119,12 +119,12 @@ fn idempotency_store_isolates_scopes_and_reclaims_aborted_keys()
     );
 
     // Completing scope B locks it against abort.
-    assert!(store.complete("POST /api/v1/b", &key, StatusCode::NO_CONTENT, Vec::new()));
+    assert!(store.complete("POST /api/v1/b", &key, 204, Vec::new()));
     assert!(!store.abort("POST /api/v1/b", &key));
     assert_eq!(
         store.begin("POST /api/v1/b", &key, body),
         BeginOutcome::Replay(RecordedResponse {
-            status: StatusCode::NO_CONTENT,
+            status: 204,
             body: Vec::new(),
         })
     );
@@ -141,7 +141,7 @@ fn idempotency_store_clamps_zero_capacity_and_evicts_oldest_deterministically()
     let k1 = IdempotencyKey::parse("k-1")?;
     let k2 = IdempotencyKey::parse("k-2")?;
     assert_eq!(store.begin("POST /x", &k1, b"1"), BeginOutcome::Started);
-    assert!(store.complete("POST /x", &k1, StatusCode::OK, b"r1".to_vec()));
+    assert!(store.complete("POST /x", &k1, 200, b"r1".to_vec()));
     assert_eq!(store.begin("POST /x", &k2, b"2"), BeginOutcome::Started);
 
     assert_eq!(store.len(), 1);
@@ -174,7 +174,7 @@ fn idempotency_store_fifo_eviction_can_displace_in_progress_entry_under_pressure
 
     // Current FIFO eviction displaces the oldest key even while InProgress.
     assert!(!store.contains("POST /mutate", &inflight));
-    assert!(!store.complete("POST /mutate", &inflight, StatusCode::OK, b"done".to_vec()));
+    assert!(!store.complete("POST /mutate", &inflight, 200, b"done".to_vec()));
     assert_eq!(store.stats().evictions, 1);
     Ok(())
 }
