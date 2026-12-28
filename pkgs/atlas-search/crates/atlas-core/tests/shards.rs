@@ -1556,7 +1556,9 @@ fn sharded_backend_mixed_model_embeds_per_model_and_records_provenance() {
 
 use atlas_core::backend::BranchStreamEvent;
 use atlas_core::embed::QueryEmbedder;
-use atlas_core::embed_cache::{CachingEmbedder, QueryEmbeddingCache, RawQueryEmbedder};
+use atlas_core::embed_cache::{
+    CachingEmbedder, QueryEmbeddingCache, RawQueryEmbedder, SharedEmbeddingStore, cache_key,
+};
 use atlas_core::shards::{
     MergeProof, ShardEmbeddingStore, fanout_scan_streaming,
 };
@@ -1854,6 +1856,24 @@ fn in_shard_embedding_cache_skips_the_embedder_on_repeat() {
     let first = mk(&set);
     let v1 = first.embed_query("hello   atlas", 0).unwrap();
     assert_eq!(embedder.calls.load(Ordering::SeqCst), 1);
+    // The shared-tier write is asynchronous by design (§3.1:
+    // puts queue to a background writer and never block the
+    // caller), so wait — bounded — until the entry is visible in
+    // the shard tier before testing the cold second instance.
+    // (The same bounded wait `embed_cache`'s own shared-tier
+    // test performs against its fake store.)
+    let probe = ShardEmbeddingStore::new(Arc::clone(&set));
+    let key = cache_key("snowflake-arctic-embed-m-v2.0", "test-rev", "hello atlas");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while SharedEmbeddingStore::get(&probe, &key).is_none()
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        SharedEmbeddingStore::get(&probe, &key).is_some(),
+        "the asynchronous shard-tier write landed"
+    );
     // A brand-new cache (cold memory) over the same shards: the
     // repeat query (same normalized text) is answered from the
     // shard tier, not the embedder.
