@@ -377,3 +377,42 @@ compiler, then repeats authorization before signing. Admission rechecks
 the proof against the live graph and the first stored result. The private
 archive reader and the connected player have no path to this launcher.
 Keep the single-build disposable runner rule for every cold job.
+
+### Signed-in publisher entry updates
+
+The private host can call
+[`submitRocEntry(request, host, runner)`](../scripts/roc-submission.mjs)
+to build a candidate for an existing personal or group listing. Supply
+the exact HTTPS origin, PublisherAccounts, catalog and its transactional
+storage in `host`. Enable the private catalog allowance policy first.
+The developer sends one same-origin POST with an exact Content-Length
+and the UTF-8 entry as `text/plain`. The 6 MiB input limit includes all
+dependencies. A switched peer session cannot submit on the owner's behalf.
+
+The trusted `host.profile` supplies the normal build service configuration,
+including the existing app ID, publisher, policy scope and source root.
+Its `authorizeEntry` callback checks the exact entry ID and descriptor and
+returns the normal authorization decision, evidence, expiry and approved
+edges with an explicit null library slot. The adapter supplies the bytes.
+All other files come from `authorizedFile`. Both callbacks and `status`
+receive the host's original scope, the authenticated actor ID and a
+`submission` digest binding the policy, app, publisher, actor and entry.
+That digest scopes the signed recipe and cache lookup. Keep the policy
+current for every callback, including read-only archive opens.
+
+Each authorized attempt consumes an upload before body processing, even
+on a cache hit. The source must fit the listing's replacement allowance.
+Private archive retention and its storage accounting belong to the
+trusted archive provider. The adapter never installs a candidate or
+writes the source into catalog history. Publishing the admitted Wasm
+still requires normal package quotas, a signed name and release checks.
+Keep the result on the trusted host. After publication, `openArchive`
+rechecks the exact published package, verifies the cached build and
+requires independent reader policy. The player receives no publisher
+session or compiler. A publication change invalidates the reader.
+
+On a fresh disposable worker with the verified prerequisites above, use
+`node --experimental-transform-types test/roc-supervisor-smoke.mjs "$ROC" --submit`
+to exercise the owned Checklist entry from signed-in upload through cold
+compilation, warm reuse, SQL publication, connected replay and withdrawal.
+This integration adds no public endpoint or automatic release.
