@@ -114,6 +114,13 @@ to the ordered bindings, offsets and frame hashes. Never trust a reference
 from an imported recording. The worker checks this commitment and the
 payload digests under the current local authority without calling `pull`.
 
+For the page session adapter, supply both the retained `replay` and
+`replayRef` or omit both for live use. It snapshots bounded events before
+authorization. A missing journal cannot trigger a fresh query. An isolated
+worker checking a supplied replay still checks the host's journal reference
+when no effects remain. Removing both a range or page request and its
+response from a run cannot turn it into a verified empty replay.
+
 ## Native Roc host
 
 The [Rust adapter](../../id/crates/id-worlds/src/world_native/graph_reads.rs)

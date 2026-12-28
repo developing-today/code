@@ -2,7 +2,7 @@
 // worker, the admission key, the grants, the budget or the status provider.
 import { paymentOp } from "./currency-scope.mjs";
 import { descriptor } from "../../graph/pack.mjs";
-import { pageArgs, pageReaders } from "../graph-pages.mjs";
+import { pageReaders, retainedPageBinding } from "../graph-pages.mjs";
 import { workerPolicy } from "./reads.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
@@ -131,11 +131,8 @@ function boundedInput(input, budget) {
         entry.error = error;
       }
       if (binding?.schema === "id.graph.page/v1") {
-        const { schema, query, limit, snapshot, policy, position } = binding;
-        check(Object.keys(binding).length === 6 && token(policy) && offset === 0 && data.length <= MAX_ANSWER &&
-          pageArgs({ query, limit, ref: snapshot, cursor: position === null ? null :
-            { context: snapshot, position } }), "replay");
-        entry.binding = { schema, query, limit, snapshot, policy, position };
+        entry.binding = retainedPageBinding(binding);
+        check(entry.binding && offset === 0 && data.length <= MAX_ANSWER, "replay");
         entry.offset = 0;
       } else if (binding !== undefined) {
         const { schema, object, content, start, end, policy } = binding ?? {};
@@ -160,6 +157,7 @@ function workerForRun() {
 // transport configuration and all policy callbacks outside the worker.
 function publicReads(host, admission, signal, replay, permissions, budget) {
   const { policy, resolve, pull, replayRef } = host.publicGraph;
+  if (replay && replayRef !== undefined) check(ref(replayRef), "replay");
   check(token(policy) && typeof resolve === "function", "capability");
   const { app, publisher, buildSha256, expires, allowed } = admission;
   const pages = host.publicGraph.pages;
@@ -248,7 +246,7 @@ function publicReads(host, admission, signal, replay, permissions, budget) {
         error?.code === "interrupted" ? "interrupted" : "unavailable" });
     }
   };
-  return { port1, port2, policy, replayRef: replay && ref(replayRef) ? replayRef : null };
+  return { port1, port2, policy, replayRef: replay ? replayRef : null };
 }
 
 /** One bounded run. No guest callback or synchronous guest work on the UI thread. */
