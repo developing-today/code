@@ -170,8 +170,14 @@ proptest! {
         let outcome = audit_offer(&mut ledger, &key_hex, &truth, &mixed_offer)
             .ok_or_else(|| TestCaseError::fail("valid key must audit"))?;
 
-        prop_assert!(outcome.quarantined.contains(&liar_vk));
-        prop_assert!(!outcome.quarantined.contains(&honest_vk));
+        prop_assert!(outcome
+            .quarantined
+            .iter()
+            .any(|proof| proof.receipt.builder == liar_vk));
+        prop_assert!(!outcome
+            .quarantined
+            .iter()
+            .any(|proof| proof.receipt.builder == honest_vk));
 
         let posture = VerificationPosture::TrustedBuilder {
             builders: BTreeSet::from([honest_vk, liar_vk]),

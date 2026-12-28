@@ -100,7 +100,7 @@ proptest! {
             let early = log.evaluate(due_at.saturating_sub(1), &worlds, &mut delivery, None);
             prop_assert!(early.is_ok());
             if let Some(entry) = log.get(&id) {
-                prop_assert_eq!(entry.state, AnnouncementState::Scheduled);
+                prop_assert_eq!(entry.state.clone(), AnnouncementState::Scheduled);
             }
 
             if release_before_due {
@@ -116,7 +116,7 @@ proptest! {
                     prop_assert!(matches!(entry.state, AnnouncementState::Skipped { .. }), "expected AnnouncementState::Skipped");
                 } else {
                     prop_assert_eq!(
-                        entry.state,
+                        entry.state.clone(),
                         AnnouncementState::Fired {
                             fired_at_ms: eval_at,
                             late_by_ms: lag_ms,
@@ -155,7 +155,7 @@ proptest! {
             let cancel_at = now_ms.saturating_add(1);
             prop_assert_eq!(log.cancel(&id, cancel_at, None), Ok(()));
             if let Some(entry) = log.get(&id) {
-                prop_assert_eq!(entry.state, AnnouncementState::Cancelled { at_ms: cancel_at });
+                prop_assert_eq!(entry.state.clone(), AnnouncementState::Cancelled { at_ms: cancel_at });
             }
 
             // Second cancel must fail with NotScheduled.
