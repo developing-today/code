@@ -42,6 +42,7 @@ import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
+import { checkWeightRequest, readPublishedWeights, weightsPath, weightVersion } from "./namespace-weights.mjs";
 import { starterResponse } from "./starter";
 import { atlasSearchResponse, authenticateStoreToken, semanticSearchResponse, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
@@ -555,6 +556,7 @@ export class PublicLaunchpad {
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
     if (path === internalPrimary) return operatorClaim(request, this.env, this.accounts.namespaces);
+    if (path.startsWith(weightsPath)) return readPublishedWeights(request, this.accounts.namespaces);
     if (path === roomPath)
       return roomResponse(
         request,
@@ -778,7 +780,7 @@ function applyResponseHeaders(
 }
 
 export function isEdgeCacheableRequest(request: Request, url: URL): boolean {
-  if (!EDGE_CACHEABLE_PUBLIC_PATHS.has(url.pathname)) return false;
+  if (!EDGE_CACHEABLE_PUBLIC_PATHS.has(url.pathname) && !weightVersion(url)) return false;
   if (request.method !== "GET") return false;
   if (url.search !== "") return false;
   if (request.headers.has("cookie")) return false;
@@ -871,6 +873,18 @@ export default {
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
       applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });
+
+    if (url.pathname.startsWith(weightsPath)) {
+      const error = checkWeightRequest(request);
+      if (error) return finish(error);
+      const { response, status } = await withPublicEdgeCache(
+        request,
+        url,
+        () => env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(url.href, { method: request.method })),
+        ctx,
+      );
+      return finish(response, status);
+    }
 
     if (["GET", "HEAD"].includes(request.method) && EDGE_CACHEABLE_FAVICON_PATHS.has(url.pathname)) {
       const { response, status } = await withPublicEdgeCache(
@@ -999,6 +1013,7 @@ export default {
             version: 1,
             visibility: "public",
             endpoint: new URL("/try/graph/api", url).href,
+            rankingWeights: new URL(weightsPath, url).href,
             gameRooms: new URL(roomPath, url).href,
             replays: replayRoutes(url.origin, env.RUN_ISSUER_ORIGIN),
             rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
