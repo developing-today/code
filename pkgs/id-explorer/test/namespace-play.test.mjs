@@ -116,6 +116,34 @@ test("cross-account, modified evidence, stale admission, absent authority and sa
   assert.equal(state.signatures, 1);
 });
 
+test("a policy switch cannot put a same-target user override on the default board", async t => {
+  const { play, score, open, configure, select, same, state, sql } = await resolutionFixture(t);
+  const original = await play();
+  select(same);
+  const ladder = await play();
+  const version = await configure({ strategies: ["ranking-led"] });
+  const weighted = await play();
+  const { event } = JSON.parse(sql("SELECT record FROM namespace_resolution_ledgers WHERE id=?", weighted.ledger)[0].record);
+  assert.equal(event.trace.policy, version);
+  assert.equal(event.rule, "app");
+  assert.equal(event.altered, true);
+  assert.equal(event.trace.proposals[0].weighted.scores[0].contributions[0].issuer, "user");
+  assert.notEqual(weighted.ledger, ladder.ledger);
+  await configure({ strategies: ["specificity"] });
+  state.rank = false;
+  for (const run of [ladder, weighted]) {
+    assert.equal(run.target, original.target);
+    assert.equal(run.altered, true);
+    assert.equal((await score(run)).verified, false);
+    const exact = await open().replay(run.bundle);
+    assert.equal(exact.ledger, run.ledger);
+    assert.equal(exact.altered, true);
+    assert.equal(exact.finalStateHash, run.bundle.frames.at(-1).stateHash);
+  }
+  assert.equal((await score(original)).verified, true);
+  assert.equal(state.signatures, 1);
+});
+
 test("the prompt cannot approve changed records, withdrawn data, revoked access or a competing resolution", async t => {
   const { b, play, select, counts, state, withdraw, same } = await resolutionFixture(t);
   state.permission = false;

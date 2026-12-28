@@ -325,6 +325,25 @@ function candidates(req, trust, now) {
     via: "ranked" } : facts, pool, fallback, marks: [...marks.values()] };
 }
 
+// A hard app pin can be the displayed rule even when the winning score
+// includes a device or server preference. Read the signed proposals
+// so policy changes leave earlier ledgers immutable and replayable.
+export function alteredResolution({ altered, inputs, trace }) {
+  if (altered === true) return true;
+  const applied = new Set();
+  for (const [index, proposal] of trace.proposals.entries()) {
+    // Hard filters constrain every composition, even a later strategy in "first".
+    for (const id of proposal.weighted?.filters ?? []) applied.add(id);
+    if (proposal.target !== trace.target || (trace.combine === "first" && index !== 0)) continue;
+    if (proposal.rule) applied.add(proposal.rule);
+    // Weighted scores are recorded winner first. A zero weight has no effect.
+    for (const item of proposal.weighted?.scores[0].contributions ?? [])
+      if (item.points > 0) applied.add(item.rule);
+  }
+  return inputs.some(({ id, signed: { event } }) => applied.has(id) &&
+    (event.issuer === "user" || event.issuer === "server" || event.mode === "replace"));
+}
+
 function plan(req, trust, prior, keys, now) {
   const policy = config(trust.policy(req.context));
   const { pool, fallback, facts, marks } = candidates(req, trust, now);
@@ -353,25 +372,26 @@ function plan(req, trust, prior, keys, now) {
   const change = ask && previous !== null && previous !== target ?
     { name: req.query.name, context: req.context, previous, target, rule: issuer, reason } : null;
   // Store scoped commitments and signatures, never a full social graph.
+  const inputs = records.map(({ id, key, signed }) => ({ id, key, signed }));
+  const trace = {
+    policy: policy.version, context: req.context, strategy, combine: policy.combine,
+    via: binding === facts.winner && facts.via === "server-canonical" ? "server-canonical" : issuer,
+    mode, reason, rule: issuer, target, binding, ranking: facts,
+    ...(marks.length ? { takedowns: marks } : {}),
+    proposals: proposals.map(p => ({ strategy: p.strategy, rule: p.rule?.id ?? null,
+      binding: p.choice.binding, target: p.choice.target, ...(p.weighted ? { weighted: p.weighted } : {}) })),
+  };
   return frozen({
-    key: trust.key("server", exact), scope: exact, policy, privileged,
-    inputs: records.map(({ id, key, signed }) => ({ id, key, signed })),
+    key: trust.key("server", exact), scope: exact, policy, privileged, inputs,
     candidates: commit("id.namespace.candidates/v1", pool),
     ranking: facts, fallback, change, target, binding, rule: issuer, reason,
-    altered: issuer === "user" || issuer === "server" || mode === "replace",
-    trace: {
-      policy: policy.version, context: req.context, strategy, combine: policy.combine,
-      via: binding === facts.winner && facts.via === "server-canonical" ? "server-canonical" : issuer,
-      mode, reason, rule: issuer, target, binding, ranking: facts,
-      ...(marks.length ? { takedowns: marks } : {}),
-      proposals: proposals.map(p => ({ strategy: p.strategy, rule: p.rule?.id ?? null,
-        binding: p.choice.binding, target: p.choice.target, ...(p.weighted ? { weighted: p.weighted } : {}) })),
-    },
+    altered: alteredResolution({ inputs, trace }), trace,
   });
 }
 
 function result(id, receipt) {
-  const { target, binding, rule, reason, altered, previous, trace } = receipt.event;
+  const { target, binding, rule, reason, previous, trace } = receipt.event;
+  const altered = alteredResolution(receipt.event);
   return frozen({ id, ledger: id, target, binding, rule, reason, altered, previous, trace, receipt });
 }
 
