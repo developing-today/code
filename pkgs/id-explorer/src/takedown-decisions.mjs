@@ -15,7 +15,7 @@ function check(ok) {
 }
 
 export function indexFiling(sql, filing, event, review) {
-  event.data.targets.forEach(({ scope, id, namespace }, item => {
+  event.data.targets.forEach(({ scope, id, namespace }, item) => {
     sql(`INSERT INTO takedown_items(filing,item,scope,subject,namespace,initial,rationale)
       VALUES(?,?,?,?,?,?,?)`, filing, item, scope, id, scope === "object" ? "" : namespace,
     review.credible ? "annotated" : "clear", allegations[event.data.type]);
