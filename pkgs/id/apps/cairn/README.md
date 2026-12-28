@@ -35,6 +35,7 @@ Adapter bindings and build scripts:
 
 - `program/main.roc` and `web/main.roc` expose `Game.program` against the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md); `stdio/main.roc` exposes `Inspect.stdio(Game.program)` via `id-midway-kit` binding `roc-stdio`.
 - `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each reject unexpected arguments (`exit 2`) and delegate to `../../scripts/build-midway.sh`.
+
 ## Host ABI & Platform Contracts
 
 - **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
