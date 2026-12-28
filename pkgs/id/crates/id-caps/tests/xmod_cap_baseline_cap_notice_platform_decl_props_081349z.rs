@@ -394,7 +394,10 @@ proptest! {
         for (line, src) in lines.iter().zip(&fetch_sources) {
             prop_assert!(line.starts_with(&src.entry));
             match src.capture_lifetime_ms {
-                Some(ms) => prop_assert!(line.contains(&format!("{ms} ms"))),
+                Some(ms) => prop_assert!(
+                    line.contains(&format!("{ms} ms")),
+                    "expected lifetime in fetch source line"
+                ),
                 None => prop_assert_eq!(line, &src.entry),
             }
         }

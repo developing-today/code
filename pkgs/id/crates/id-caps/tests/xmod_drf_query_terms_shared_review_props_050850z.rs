@@ -12,7 +12,7 @@ use id_caps::query_cap_terms::{
 use id_caps::quota_cap::{
     DrfScheduler, QuotaCapError, QuotaCapToken, ReclaimReason, ResourceVector,
 };
-use id_caps::role_registry::RoleRegistry;
+use id_caps::role_config::RoleRegistry;
 use id_caps::shared_review::{
     DecideError, OfferRefusal, SharedDecision, SharedEditQueue, SharedOp,
 };
@@ -396,7 +396,7 @@ proptest! {
             now_secs,
             now_ms: 10_000,
         };
-        let res = serve_terms(&terms, &query, &snap, &Profile::default(), ctx);
+        let res = serve_terms(&terms, &query, &snap, &Profile::INITIAL, ctx);
         if now_secs >= exp {
             prop_assert_eq!(res.err(), Some(TermsServeError::Cap(ServeError::Expired)));
         } else if !granted_mode.covers(requested_mode) {
@@ -425,7 +425,7 @@ proptest! {
             title,
             ..ItemDraft::default()
         };
-        let op = SharedOp::CreateItem {
+        let op = SharedOp::Create {
             board: BOARD.to_owned(),
             draft: draft.clone(),
         };
@@ -480,7 +480,7 @@ proptest! {
             title,
             ..ItemDraft::default()
         };
-        let op = SharedOp::CreateItem {
+        let op = SharedOp::Create {
             board: BOARD.to_owned(),
             draft: draft.clone(),
         };
@@ -533,7 +533,7 @@ proptest! {
             title: "ttl-item".to_owned(),
             ..ItemDraft::default()
         };
-        let op = SharedOp::CreateItem {
+        let op = SharedOp::Create {
             board: BOARD.to_owned(),
             draft: draft.clone(),
         };
