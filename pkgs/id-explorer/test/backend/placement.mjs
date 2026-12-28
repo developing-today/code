@@ -77,7 +77,7 @@ export async function placement(t, { config, manifest, initial, executor, admitt
     send: (method, ...params) => driver.send(method, params, at),
     install: options => call("install", [manifest.version, null], options),
     inspect: options => call("inspect", [], options), drain: options => call("drain", [], options),
-    change: (action, generation) => call("control", [action, generation]),
+    change: (action, generation, options) => call("control", [action, generation], options),
     turn: (action, input = {}, options) => call("turn", [action, input], options),
   };
 }

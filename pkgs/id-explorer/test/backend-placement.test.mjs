@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { counterService } from "../src/backend/counter.mjs";
-import { cost, tag } from "./backend/fixture.mjs";
+import { cost, fixture, tag } from "./backend/fixture.mjs";
 import { placement } from "./backend/placement.mjs";
 import { request, version, worldPolicy } from "./backend/world-fixture.mjs";
 
@@ -124,7 +124,7 @@ test("regional slots bind the edge, remote receiver, return path and recovery to
   const [edge, remote] = config.slots;
   edge.region = "north-zone";
   remote.region = "south-zone";
-  const { control, send, inspect, install, turn, drain, restart } = await setup(t, "freeze", config);
+  const { control, send, inspect, install, turn, drain, restart, change } = await setup(t, "freeze", config);
   const local = { target: edge.instance };
   await install(local);
   await turn("join", {}, local);
@@ -167,8 +167,20 @@ test("regional slots bind the edge, remote receiver, return path and recovery to
   // A caller cannot rewrite placement in a durable policy or supply an address.
   remote.region = "moved-zone";
   assert.equal(await inspect(), "refused");
-  remote.region = "192.0.2.3";
-  assert.equal(await inspect(), "refused");
   remote.region = "south-zone";
   assert.equal((await inspect()).turns, 1);
+  const stale = { fault: "roster" };
+  assert.equal((await change("pause", 1, stale)).generation, 2);
+  assert.equal(await change("resume", 2, stale), "refused");
+  assert.equal((await change("revoke", 2, stale)).timer, null);
+  assert.equal((await inspect()).status, "revoked");
+});
+
+test("a deployment region is an operator token, never a network address", async t => {
+  const config = worldPolicy();
+  config.slots[0].region = "192.0.2.3";
+  const { send } = await fixture(t, config);
+  assert.equal(await send("report"), "refused");
+  config.slots[0].region = "west-zone";
+  assert.equal((await send("reservation", ["a1"])).region, "west-zone");
 });
