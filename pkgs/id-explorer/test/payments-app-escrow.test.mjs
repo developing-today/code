@@ -5,13 +5,14 @@ import { AppBindings } from "../src/payments/app-bindings.mjs";
 import { AppCustody } from "../src/payments/app-custody.mjs";
 import { appEscrow } from "../src/payments/app-escrow.mjs";
 import { boundApp } from "../src/payments/app-policy.mjs";
+import { paymentTokenHash } from "../src/payments/authority.mjs";
 import { createCurrencyLibrary } from "../src/payments/currency-library.mjs";
 import { EscrowDelivery } from "../src/payments/escrow-delivery.mjs";
 import { escrowTermsObject } from "../src/payments/escrow-terms.mjs";
 import { marketEscrow } from "../src/payments/market-escrow.mjs";
 import { marketHost } from "../src/payments/market-host.mjs";
 import { MarketListings } from "../src/payments/market-listings.mjs";
-import { commitment, sign } from "../src/payments/signing.mjs";
+import { commitment, hex, sign } from "../src/payments/signing.mjs";
 import { proposal, signer } from "./payments/conformance.mjs";
 import { purchaseFixture } from "./payments/purchase-fixture.mjs";
 
@@ -27,7 +28,14 @@ async function fixture(t, { external = false, split = false } = {}) {
   const { currency, owner, buyer, catalog, env, actors, object, resolve, names, registry } = f;
   const seller = await signer(), unit = currency.unit, amount = "20";
   const fees = { bps: 1000, flat: "1" };
-  env.LEDGER_UNITS[unit] = { ...env.LEDGER_UNITS[unit], fees };
+  const library = (await signer()).id;
+  env.LEDGER_UNITS[unit] = { ...env.LEDGER_UNITS[unit], fees, library };
+  const grant = { unit, issuer: buyer.id, delegate: library, parent: null, depth: 0,
+    path: ["payments"], id: "escrow-submit", kinds: ["submit"], valid_until: at + 180_000 };
+  const caller = { unit, account: buyer.id, role: "library", scopes: ["submit"], revoked: false,
+    expires: grant.valid_until, chain: [{ grant, signature: await sign(buyer.key, "grant", grant) }] };
+  const token = "idp_" + hex(crypto.getRandomValues(new Uint8Array(32)));
+  env.PAYMENT_CALLERS = { [await paymentTokenHash(token)]: caller };
   const issue = { kind: "issuance", from: "issuance", to: buyer.id, amount: "30",
     actor: { mode: "direct", principal: owner.id, signer: owner.id } };
   assert.equal((await currency.submit(await proposal(unit, "fixture", [issue], [owner]))).status, "settled");
@@ -90,7 +98,7 @@ async function fixture(t, { external = false, split = false } = {}) {
       return signature;
     } });
   const host = { env, escrow: adapter, user: () => state.actor.id, app: () => boundApp(bindings, app),
-    policy: name => env.LEDGER_UNITS[name], signApp: custody.signApp };
+    policy: name => env.LEDGER_UNITS[name], signApp: custody.signApp, token: () => token };
   const { app: api } = createCurrencyLibrary(host);
   const call = (action, extra = {}) => api.escrow[action]({
     unit, order_id: id, idempotency_key: action, valid_until: at + 120_000, ...extra });
@@ -104,7 +112,7 @@ async function fixture(t, { external = false, split = false } = {}) {
       agreement: agreement.id, order: id, actor: seller.id, action: "deliver", proof: receipt,
       milestone: "first", previous: null, nonce: "delivered", at }));
   }
-  return { ...f, clock, call, deliver, market, escrow, adapter, authorization, host, state, seller, id, restart };
+  return { ...f, caller, clock, call, deliver, market, escrow, adapter, authorization, host, state, seller, id, restart };
 }
 
 test("#32554 buyer separately approves the hold and the exact delivery, only a request ID reaches the app", async t => {
@@ -154,7 +162,7 @@ test("#32554 app signature, exact selected order, live wallet and direct party a
   const { call, buyer, currency, state, adapter, host } = await fixture(t);
   await assert.rejects(call("open", { order_id: commitment("order", "other") }), denied);
   await assert.rejects(call("open", { unit: "credits-p" }), denied);
-  host.escrow = { open: signed => adapter.open({ ...signed, signature: "0".repeat(128) }) };
+  host.escrow = { open: (signed, submit) => adapter.open({ ...signed, signature: "0".repeat(128) }, submit) };
   await assert.rejects(call("open"), denied);
   host.escrow = adapter;
   assert.equal(state.prompts.length, 0);
@@ -222,4 +230,17 @@ test("#32554 authorization crossing the confirmation deadline leaves settlement 
   assert.deepEqual(escrow.evidence.snapshot(id).confirmation, []);
   const { proof } = await escrow.settle(id);
   assert.equal(proof.entries.at(-1).reason, "timeout");
+});
+
+test("#32554 a wallet signature cannot replace the library's live authenticated submit chain", async t => {
+  const { call, buyer, state, currency, caller, id, market } = await fixture(t);
+  state.afterApproval = () => { caller.revoked = true; };
+  await assert.rejects(call("open"), denied);
+  caller.revoked = false;
+  state.afterApproval = () => { caller.chain[0].signature = "0".repeat(128); };
+  await assert.rejects(call("open", { idempotency_key: "retry" }), denied);
+  assert.equal(state.prompts.length, 2);
+  assert.equal(market.orders.head(id).state, "open");
+  assert.equal((await currency.account(buyer.id)).available, "30");
+  assert.equal((await currency.account("escrow")).held, "0");
 });

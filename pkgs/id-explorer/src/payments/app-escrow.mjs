@@ -8,6 +8,7 @@ import { identifier, requireLedger } from "./stage.mjs";
 
 const check = ok => requireLedger(ok, "app-escrow-unavailable");
 const pending = new WeakMap();
+export const appEscrowNonce = request => "appesc-" + commitment("currency-call", request).split(".").at(-1);
 const digest = body => commitment("app-escrow-approval", body);
 
 // Checked by the reference ledger and evidence journal at admission and
@@ -27,7 +28,7 @@ export function appEscrow({ env, market, escrow, agreement, milestone, current, 
   check(isEscrowTerms(agreement) && typeof current === "function" && typeof approve === "function");
   const { orders } = market;
   const id = agreement.order;
-  const act = action => async signed => {
+  const act = action => async (signed, submit) => {
     const { request, signer, signature } = structuredClone(signed);
     const { app, world, key, account, unit, kind, order_id, valid_until, idempotency_key } = request;
     check(Object.keys(request).length === 9 && signer === key && kind === "escrow." + action &&
@@ -58,11 +59,12 @@ export function appEscrow({ env, market, escrow, agreement, milestone, current, 
       await orders.verify(id) && await escrow.evidence.verify(id) && live());
 
     const request_id = commitment("currency-call", request);
-    const nonce = "appesc-" + request_id.split(".").at(-1);
+    const nonce = appEscrowNonce(request);
     const host = opening ? escrow : escrow.evidence;
     const domain = opening ? "intent" : "escrow-evidence";
     let body;
     if (opening) {
+      check(typeof submit === "function");
       body = escrow.funding(id, nonce);
     } else {
       check(["funded", "delivered"].includes(order.state) &&
@@ -85,7 +87,10 @@ export function appEscrow({ env, market, escrow, agreement, milestone, current, 
       check(await verifies(account, proof, domain, body) && live());
       lane.set(nonce, { digest: digest(body), current: live });
       if (opening) {
-        const result = await escrow.settle(id, { nonce, signature: proof });
+        // Only the authenticated library submits a buyer's debit. The
+        // host then reconciles the durable hold without resubmitting it.
+        check(await submit(proof) === "success");
+        const result = await escrow.settle(id);
         check(result.order.funding === commitment("transaction", {
           unit, caller: account, nonce, intentHash: commitment("intent", body) }));
       } else {
