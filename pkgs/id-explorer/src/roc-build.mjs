@@ -164,7 +164,7 @@ async function readArchive(plan, object) {
   const verified = await verify(plan, { record: proof.record, signature: proof.signature, bytes: blobs.get(output.hash) });
   requireBuild(objects.has(verified.evidence.id) && objects.has(verified.wasm.id), "build-archive");
   const file = objects.get(plan.recipe.source);
-  return { ...verified, entry: { id: plan.recipe.source, file, bytes: new Uint8Array(blobs.get(file.hash)) } };
+  return { ...verified, entry: { id: plan.recipe.source, file, bytes: blobs.get(file.hash) } };
 }
 
 // The bucket must be private. Every hit repeats the entire authorization

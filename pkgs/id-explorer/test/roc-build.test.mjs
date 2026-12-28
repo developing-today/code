@@ -102,7 +102,7 @@ test("a connected build projection reauthorizes the cache and separates source, 
   assert.equal(descriptor(archive.buildEvidence(reader, hit.build, signal).file), hit.build);
   assert.deepEqual(await archive.read(reader, source, signal), { status: "denied" });
   text = true;
-  assert.deepEqual((await archive.read(reader, source, signal)).bytes, files.get(source).bytes);
+  assert.deepEqual((await archive.read(reader, source, signal)).bytes, new Uint8Array(files.get(source).bytes));
   const status = () => archive.status(reader, service.app, sha(wasm), signal, packet.record);
   assert.equal(await status(), "active");
   publication.status = async () => { allow = false; return "active"; };
