@@ -72,7 +72,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
-    const change = { "set-run-controls": "runtime", "set-login-access": "admission",
+    const change = { "review-recording": "recording", "set-run-controls": "runtime", "set-login-access": "admission",
       "curate-release": "curate", "set-profile-visibility": "profile" }[operation];
     const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
@@ -290,12 +290,12 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (before) list.append(button("Newest notifications", () => refresh()));
   }
 
-  let releaseId, context, subjectId, runtimeId;
+  let releaseId, context, subjectId, runtimeId, recordingId;
   async function administration() {
     list.replaceChildren();
     detail.replaceChildren();
     const send = data => call("administration", { owner: actor, ...data });
-    const { releases, policies, subjects = [], runs = [] } = await send({ op: "overview" });
+    const { releases, policies, subjects = [], runs = [], recordings = [] } = await send({ op: "overview" });
     const reason = () => {
       const input = element("input");
       input.maxLength = 512;
@@ -435,6 +435,40 @@ export function mountAccountReview(root, { app, host, signal }) {
         element("p", "Changes end current connected runs. They leave catalog visibility and local copies unchanged."),
         labelled("Managed release", choices), area);
       editRun();
+    }
+    if (recordings.length) {
+      const choices = select(recordings.map((row, index) => [row.id, row.unit + " · " + (index + 1)]));
+      if (recordings.some(row => row.id === recordingId)) choices.value = recordingId;
+      const area = element("div");
+      function editRecording() {
+        const row = recordings.find(entry => entry.id === choices.value);
+        recordingId = row.id;
+        area.replaceChildren(element("p", "Transaction"), element("p", row.tx_id, "hash"),
+          element("p", "Unit operator"), element("p", row.operator, "hash"),
+          element("p", "Output digest"), element("p", row.digest, "hash"));
+        if (row.decision !== null) {
+          area.append(element("p", row.decision === "approve" ? "Request approved. Amount remains public." :
+            "Request rejected. Amount remains public."));
+          return;
+        }
+        const action = select([["", "Choose a decision"], ["reject", "Reject"], ["approve", "Approve"]]);
+        const why = reason();
+        area.append(labelled("Withholding decision", action), labelled("Withholding reason", why),
+          button("Sign recording review", async () => {
+            if (!action.value || !why.value.trim()) return "Choose a decision and give a reason.";
+            const { id, unit, operator, tx_id, digest, visibility } = row;
+            await commit("administration", "review-recording", {
+              id, unit, operator, tx_id, digest, visibility, decision: action.value, reason: why.value.trim(),
+            });
+            await administration();
+            return "Recording review saved. Amounts remain public.";
+          }, true));
+      }
+      choices.addEventListener("change", editRecording);
+      list.append(element("h2", "Amount visibility"),
+        element("p", "Review a request to withhold the amount on one transfer. This decision cannot change the published amount."),
+        labelled("Transfer to review", choices), area);
+      editRecording();
     }
     if (!policies.length) return;
     const contexts = select(policies.map(row => [row.context, row.context]));

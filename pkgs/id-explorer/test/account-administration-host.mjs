@@ -13,6 +13,7 @@ export class AdministrationFixture {
     const { sql } = this.authority;
     sql("CREATE TABLE IF NOT EXISTS fixture_releases(id TEXT PRIMARY KEY,kind TEXT,classification TEXT)");
     sql("CREATE TABLE IF NOT EXISTS fixture_people(id TEXT PRIMARY KEY)");
+    sql("CREATE TABLE IF NOT EXISTS fixture_recordings(payload TEXT NOT NULL)");
     this.catalog = new Catalog(storage.sql, [], { localPackageDecision: () => this.decision });
     this.admin = new AccountAdministration(accounts, this.catalog, {
       policies: [{ context: "play", pin: operator.slice(2), classification: "internal" }],
@@ -26,6 +27,8 @@ export class AdministrationFixture {
       ceiling: () => this.ceiling ?? "private",
       authorize: (actor, area) => actor === operator && (!this.role || this.role === area),
       runBudget: () => ({ source: "fixture-base" }),
+      recordingRequests: () => sql("SELECT payload FROM fixture_recordings ORDER BY rowid")
+        .map(row => JSON.parse(row.payload)),
       loginSubjects: () => [
         { kind: "ip", id: proof(201), label: "Example connection" },
         ...sql("SELECT id FROM fixture_people").map(({ id }) => ({ kind: "user", id, label: "Example account" })),
@@ -46,6 +49,11 @@ export class AdministrationFixture {
         throw error;
       }
     }
+    if (op === "admin:recordings") return atomic(() => {
+      sql("DELETE FROM fixture_recordings");
+      for (const projection of value) sql("INSERT INTO fixture_recordings VALUES(?)", JSON.stringify(projection));
+      return {};
+    });
     if (op === "admin:person") {
       sql("INSERT OR IGNORE INTO fixture_people VALUES(?)", actor.id);
       return {};

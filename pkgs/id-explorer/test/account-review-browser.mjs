@@ -526,6 +526,48 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await assertFits(id);
     await Promise.all([pm.close(), id.close()]);
   });
+  await t.test("a private recording review is final for one transfer and leaves amounts public", async () => {
+    await send(operator, "admin:access", { role: "recordings" });
+    await send(operator, "admin:recordings", [131, 132].map(tx => ({
+      unit: "fixture", kind: "transfer", operator: "a".repeat(64), tx_id: proof(tx), digest: proof(tx + 2),
+      visibility: "withheld",
+    })));
+    const pm = await surface(operator, "pm", "/account");
+    const id = await surface(operator, "id", "/account", true);
+    const transfer = page => page.getByRole("combobox", { name: "Transfer to review", exact: true });
+    const decision = page => page.getByRole("combobox", { name: "Withholding decision", exact: true });
+    await button(pm, "Administration").click();
+    await button(id, "Administration").tap();
+    await transfer(pm).selectOption({ label: "fixture · 2" });
+    await pm.getByText(proof(132), { exact: true }).waitFor();
+    await button(pm, "Sign recording review").click();
+    await status(pm, "Choose a decision");
+    await decision(pm).selectOption("approve");
+    await pm.getByLabel("Withholding reason").fill("Private reason for the second request");
+    await button(pm, "Sign recording review").click();
+    await status(pm, "Amounts remain public");
+    await button(id, "Refresh").tap();
+    await transfer(id).selectOption({ label: "fixture · 2" });
+    await id.getByText("Request approved. Amount remains public.").waitFor();
+    assert.equal(await button(id, "Sign recording review").count(), 0);
+    assert.equal((await id.locator("main").innerText()).includes("Private reason"), false);
+    await assertFits(id);
+    await transfer(id).selectOption({ label: "fixture · 1" });
+    await id.getByText(proof(131), { exact: true }).waitFor();
+    await decision(id).selectOption("reject");
+    await id.getByLabel("Withholding reason").fill("This transfer remains public");
+    await button(id, "Sign recording review").tap();
+    await status(id, "Amounts remain public");
+    await button(pm, "Refresh").click();
+    await transfer(pm).selectOption({ label: "fixture · 1" });
+    await pm.getByText("Request rejected. Amount remains public.").waitFor();
+    await send(operator, "admin:access", { role: "catalog" });
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.equal(await transfer(pm).count(), 0);
+    await Promise.all([pm.close(), id.close()]);
+  });
+
   await t.test("priority review shares receipt state, pages independently and rechecks access", async () => {
     const add = async n => {
       const event = { ref: proof(n), source: "retained-delivery", kind: "dmca-email",
