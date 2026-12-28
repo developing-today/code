@@ -125,10 +125,10 @@ journal = "pg_main"
         prop_assert!(matches!(
             cap.attenuate(None, Some(expires_at + 1)),
             Err(CeilingAttenuateError::WidenedExpiry { .. })
-        ));
+        ), "expected Err(CeilingAttenuateError::WidenedExpiry)");
         prop_assert!(matches!(
             cap.attenuate(Some(frontier_at(ceiling_seq + 1)), None),
             Err(CeilingAttenuateError::WidenedFrontier)
-        ));
+        ), "expected Err(CeilingAttenuateError::WidenedFrontier)");
     }
 }

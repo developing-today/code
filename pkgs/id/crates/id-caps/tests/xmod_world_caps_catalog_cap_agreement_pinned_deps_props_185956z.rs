@@ -171,11 +171,11 @@ proptest! {
         prop_assert!(matches!(
             tampered.verify_integrity(),
             Err(AgreementVerificationError::DigestMismatch { .. })
-        ));
+        ), "expected Err(AgreementVerificationError::DigestMismatch)");
         prop_assert!(matches!(
             agreement.matches_peer(&tampered),
             Err(AgreementVerificationError::DigestMismatch { .. })
-        ));
+        ), "expected Err(AgreementVerificationError::DigestMismatch)");
     }
 
     /// Suite 4 (`cap_agreement.rs`): `from_outcome` rejects empty/whitespace
@@ -291,7 +291,7 @@ proptest! {
 
         // Equivalence auto-approves.
         let eq_decision = evaluate_approval_policy(&base, &base, None, None, None, &policy);
-        prop_assert!(matches!(eq_decision, ApprovalDecision::AutoApproveEquivalent { .. }));
+        prop_assert!(matches!(eq_decision, ApprovalDecision::AutoApproveEquivalent { .. }), "expected ApprovalDecision::AutoApproveEquivalent");
         prop_assert!(eq_decision.is_auto_approved());
 
         // Strict narrowing auto-approves with must_rebaseline = true.
@@ -302,7 +302,7 @@ proptest! {
                 must_rebaseline: true,
                 ..
             }
-        ));
+        ), "expected ApprovalDecision::AutoApproveSilentNarrowing");
         prop_assert!(narrow_decision.is_auto_approved());
 
         // Widening (adding http.fetch) requires explicit consent.

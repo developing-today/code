@@ -55,7 +55,7 @@ proptest! {
         prop_assert_eq!(c1, c2);
         let d = decl.digest();
         prop_assert_eq!(d.len(), 64);
-        prop_assert!(d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        prop_assert!(d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "matches assertion failed");
 
         // Expiry boundary: not expired before expires_at, expired at/after expires_at.
         let exp = decl.expires_at.unwrap();

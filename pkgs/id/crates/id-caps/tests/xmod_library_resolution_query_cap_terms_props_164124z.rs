@@ -196,13 +196,13 @@ proptest! {
                 ..Narrowing::default()
             }),
             Err(TermsAttenuateError::WiderMode { .. })
-        ));
+        ), "expected Err(TermsAttenuateError::WiderMode)");
         prop_assert!(matches!(
             narrowed.attenuate(Narrowing {
                 freshness: Some(FreshnessContract::BestEffort),
                 ..Narrowing::default()
             }),
             Err(TermsAttenuateError::LooserFreshness { .. })
-        ));
+        ), "expected Err(TermsAttenuateError::LooserFreshness)");
     }
 }

@@ -208,7 +208,7 @@ proptest! {
         prop_assert!(matches!(
             ledger.authorize(&cap, &req, 500),
             Err(CreationDenial::Expired { .. })
-        ));
+        ), "expected Err(CreationDenial::Expired)");
 
         for seq in 1..=quota {
             let prov = ledger.authorize(&cap, &req, 499).unwrap();
@@ -218,7 +218,7 @@ proptest! {
         }
 
         let denied = ledger.authorize(&cap, &req, 499);
-        prop_assert!(matches!(denied, Err(CreationDenial::QuotaExhausted(_))));
+        prop_assert!(matches!(denied, Err(CreationDenial::QuotaExhausted(_))), "expected Err(CreationDenial::QuotaExhausted)");
         prop_assert_eq!(ledger.exhaustion_events().len(), 1);
     }
 

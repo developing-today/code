@@ -77,7 +77,7 @@ proptest! {
             ceiling: "shadow".to_owned(),
         });
         let err = session.verify_definitions(&tampered);
-        prop_assert!(matches!(err, Err(BridgeError::DefinitionChanged { .. })));
+        prop_assert!(matches!(err, Err(BridgeError::DefinitionChanged { .. })), "expected Err(BridgeError::DefinitionChanged)");
         prop_assert!(session.is_terminated());
 
         let after = session.tool_action("world.join", &json!({ "capability": "cap-1" }));
@@ -123,7 +123,7 @@ proptest! {
         let join = session
             .tool_action("world.join", &json!({ "capability": cap_id }))
             .unwrap();
-        prop_assert!(matches!(join, ToolAction::SendFrame(_)));
+        prop_assert!(matches!(join, ToolAction::SendFrame(_)), "expected ToolAction::SendFrame");
         prop_assert!(session.is_joined());
         prop_assert_eq!(
             session.tool_action("world.join", &json!({ "capability": "dup" })),
@@ -136,7 +136,7 @@ proptest! {
             "text": screen_line,
         }));
         let read_out = session.tool_action("screen.read", &json!({})).unwrap();
-        prop_assert!(matches!(read_out, ToolAction::Local(_)));
+        prop_assert!(matches!(read_out, ToolAction::Local(_)), "expected ToolAction::Local");
 
         let leave = session.tool_action("world.leave", &json!({})).unwrap();
         prop_assert_eq!(leave, ToolAction::Close);

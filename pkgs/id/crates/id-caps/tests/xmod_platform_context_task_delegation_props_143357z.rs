@@ -74,7 +74,7 @@ proptest! {
             prop_assert!(check.is_ok());
         } else {
             let errs = check.unwrap_err();
-            prop_assert!(errs.iter().any(|e| matches!(e, CeilingViolation::AboveCeiling { .. })));
+            prop_assert!(errs.iter().any(|e| matches!(e, CeilingViolation::AboveCeiling { .. })), "expected CeilingViolation::AboveCeiling");
         }
 
         // Granting within ceiling succeeds; narrowing works; widening fails closed.
@@ -88,7 +88,7 @@ proptest! {
         prop_assert!(matches!(
             ctx.require("fs.write"),
             Err(ContextError::NotGranted { .. })
-        ));
+        ), "expected Err(ContextError::NotGranted)");
 
         let narrowed = ctx
             .narrow(BTreeSet::from(["clock.read".to_owned()]))
@@ -97,14 +97,14 @@ proptest! {
         prop_assert!(matches!(
             narrowed.require("log.write"),
             Err(ContextError::NotGranted { .. })
-        ));
+        ), "expected Err(ContextError::NotGranted)");
         prop_assert!(matches!(
             narrowed.narrow(BTreeSet::from([
                 "clock.read".to_owned(),
                 "log.write".to_owned(),
             ])),
             Err(ContextError::Widening { .. })
-        ));
+        ), "expected Err(ContextError::Widening)");
     }
 
     #[test]

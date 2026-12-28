@@ -170,7 +170,7 @@ proptest! {
 
         let mut session = make_session(make_grant(&world, tools), key_byte);
         let join_out = session.act("world.join", &json!({ "capability": "cap-1" }), TEST_NOW);
-        prop_assert!(matches!(join_out, PolicyOutcome::Executed(ToolAction::SendFrame(_))));
+        prop_assert!(matches!(join_out, PolicyOutcome::Executed(ToolAction::SendFrame(_))), "expected PolicyOutcome::Executed");
 
         let spend_before = session.spend(TEST_NOW);
         let refused = session.act("chat.post", &json!({ "text": "probe" }), TEST_NOW + 1);
@@ -180,10 +180,10 @@ proptest! {
                 kind: RefusalKind::Ceiling,
                 ..
             })
-        ));
+        ), "expected PolicyOutcome::Refused");
         prop_assert_eq!(session.spend(TEST_NOW + 1), spend_before);
         let last = session.audit_events().last().unwrap();
-        prop_assert!(matches!(last.outcome, AuditOutcome::RefusedCeiling { .. }));
+        prop_assert!(matches!(last.outcome, AuditOutcome::RefusedCeiling { .. }), "expected AuditOutcome::RefusedCeiling");
         prop_assert_eq!(last.quota_charged, Quota::zero());
         prop_assert!(session.verify_audit().is_ok());
     }
@@ -205,7 +205,7 @@ proptest! {
         let mut session = make_session(make_grant("isolated-world", tools), key_byte);
         let _ = session.act("world.join", &json!({ "capability": "cap-iso" }), TEST_NOW);
         let leave = session.act("world.leave", &json!({}), TEST_NOW + 2);
-        prop_assert!(!matches!(leave, PolicyOutcome::Refused(_)));
+        prop_assert!(!matches!(leave, PolicyOutcome::Refused(_)), "expected PolicyOutcome::Refused");
         prop_assert!(session.verify_audit().is_ok());
     }
 }

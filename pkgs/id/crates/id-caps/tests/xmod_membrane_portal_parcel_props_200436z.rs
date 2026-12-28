@@ -121,16 +121,16 @@ proptest! {
         let result = check_portal_message(&sender_grants, &receiver_grants, &from, &to, msg_bytes);
         match (sender_state, receiver_state) {
             (Some(PortalGrantState::Revoked), _) => {
-                prop_assert!(matches!(result, Err(PortalRefusal::SenderRevoked { .. })));
+                prop_assert!(matches!(result, Err(PortalRefusal::SenderRevoked { .. })), "expected Err(PortalRefusal::SenderRevoked)");
             }
             (None, _) => {
-                prop_assert!(matches!(result, Err(PortalRefusal::SenderNotGranted { .. })));
+                prop_assert!(matches!(result, Err(PortalRefusal::SenderNotGranted { .. })), "expected Err(PortalRefusal::SenderNotGranted)");
             }
             (Some(PortalGrantState::Granted), Some(PortalGrantState::Revoked)) => {
-                prop_assert!(matches!(result, Err(PortalRefusal::PeerRevoked { .. })));
+                prop_assert!(matches!(result, Err(PortalRefusal::PeerRevoked { .. })), "expected Err(PortalRefusal::PeerRevoked)");
             }
             (Some(PortalGrantState::Granted), None) => {
-                prop_assert!(matches!(result, Err(PortalRefusal::PeerNotGranted { .. })));
+                prop_assert!(matches!(result, Err(PortalRefusal::PeerNotGranted { .. })), "expected Err(PortalRefusal::PeerNotGranted)");
             }
             (Some(PortalGrantState::Granted), Some(PortalGrantState::Granted)) => {
                 if msg_bytes > MAX_PORTAL_MESSAGE_BYTES {
@@ -288,7 +288,7 @@ proptest! {
                 policy: ParcelPolicy::default(),
             },
         ]);
-        prop_assert!(matches!(outside, Err(ParcelError::OutsideParent { .. })));
+        prop_assert!(matches!(outside, Err(ParcelError::OutsideParent { .. })), "expected Err(ParcelError::OutsideParent)");
 
         // ParentCycle rejection
         let cycle = ParcelMap::new(vec![
@@ -305,7 +305,7 @@ proptest! {
                 policy: ParcelPolicy::default(),
             },
         ]);
-        prop_assert!(matches!(cycle, Err(ParcelError::ParentCycle(_))));
+        prop_assert!(matches!(cycle, Err(ParcelError::ParentCycle(_))), "expected Err(ParcelError::ParentCycle)");
 
         // BadExtentSize rejection (empty room set)
         let empty_extent = ParcelMap::new(vec![ParcelRecord {
@@ -314,6 +314,6 @@ proptest! {
             rooms: BTreeSet::new(),
             policy: ParcelPolicy::default(),
         }]);
-        prop_assert!(matches!(empty_extent, Err(ParcelError::BadExtentSize(_))));
+        prop_assert!(matches!(empty_extent, Err(ParcelError::BadExtentSize(_))), "expected Err(ParcelError::BadExtentSize)");
     }
 }

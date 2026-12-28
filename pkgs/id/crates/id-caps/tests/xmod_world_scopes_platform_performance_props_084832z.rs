@@ -151,7 +151,7 @@ proptest! {
         prop_assert!(matches!(
             classify_performance_evidence(&decl, Some(&signed)),
             Ok(PerformanceEvidenceStatus::Verified(_))
-        ));
+        ), "expected Ok(PerformanceEvidenceStatus::Verified)");
 
         // Update budget threshold check.
         let status = assess_fixture_update_budget(&decl, Some(&signed), host, &digest, required);
@@ -175,12 +175,12 @@ proptest! {
         prop_assert!(matches!(
             assess_update_budget(&decl, Some(&signed), "other-host-profile", required),
             PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::HostProfileMismatch { .. })
-        ));
+        ), "expected PerformanceBudgetStatus::Refused");
         let other_digest = "c".repeat(64);
         prop_assert!(matches!(
             assess_fixture_update_budget(&decl, Some(&signed), host, &other_digest, required),
             PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::FixtureDigestMismatch { .. })
-        ));
+        ), "expected PerformanceBudgetStatus::Refused");
 
         // Sampling floor enforcement.
         let floor = PerformanceSamplingFloor {

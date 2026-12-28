@@ -114,9 +114,9 @@ proptest! {
         });
 
         if req_exp > parent_exp {
-            prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))));
+            prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))), "expected Err(TermsAttenuateError::Expiry)");
         } else if !freshness_narrows(req_fresh, parent_fresh) {
-            prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })));
+            prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })), "expected Err(TermsAttenuateError::LooserFreshness)");
         } else if !parent_mode.covers(req_mode) {
             prop_assert_eq!(res, Err(TermsAttenuateError::WiderMode));
         } else {

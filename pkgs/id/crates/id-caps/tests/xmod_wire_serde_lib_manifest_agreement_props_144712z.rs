@@ -121,7 +121,7 @@ proptest! {
             op: Some("all_of".to_owned()),
             items: Some(Vec::new()),
         };
-        prop_assert!(matches!(both.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))));
+        prop_assert!(matches!(both.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))), "expected Err(CapExprParseError::MalformedNode)");
 
         // Neither cap nor op -> MalformedNode.
         let neither = CapExprToml {
@@ -130,7 +130,7 @@ proptest! {
             op: None,
             items: None,
         };
-        prop_assert!(matches!(neither.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))));
+        prop_assert!(matches!(neither.to_cap_expr(), Err(CapExprParseError::MalformedNode(_))), "expected Err(CapExprParseError::MalformedNode)");
 
         // Atom with items -> MalformedNode.
         let atom_with_items = CapExprToml {
@@ -142,7 +142,7 @@ proptest! {
         prop_assert!(matches!(
             atom_with_items.to_cap_expr(),
             Err(CapExprParseError::MalformedNode(_))
-        ));
+        ), "expected Err(CapExprParseError::MalformedNode)");
 
         // Unknown combinator operator -> UnknownOperator.
         let unknown_op = CapExprToml {
@@ -192,7 +192,7 @@ proptest! {
         prop_assert!(matches!(
             over_limit.to_cap_expr(),
             Err(CapExprParseError::DepthLimitExceeded { max, .. }) if max == MAX_EXPR_DEPTH
-        ));
+        ), "expected Err(CapExprParseError::DepthLimitExceeded)");
     }
 
     /// 3. `CapRequirementsToml::empty_v1` validates cleanly and arbitrary v1
@@ -514,7 +514,7 @@ proptest! {
         prop_assert!(matches!(
             empty_world,
             Err(SessionAgreementError::EmptyField { field: "world_id" })
-        ));
+        ), "expected Err(SessionAgreementError::EmptyField)");
 
         let Ok(mut agreement) = SessionCapabilityAgreement::from_outcome(
             world_id,
