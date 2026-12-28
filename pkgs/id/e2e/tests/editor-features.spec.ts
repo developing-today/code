@@ -1686,27 +1686,171 @@ test.describe("Image Alt-Text", () => {
     });
     expect(saveResp.ok()).toBeTruthy();
 
-    // Load the page
-    await page.goto(`/edit/${encodeURIComponent(mdName)}`);
-    await expect(page.locator("#editor-container")).toBeVisible({
-      timeout: 10_000,
-    });
-    await waitForEditorReady(page);
+    // Record console/page errors for failure-only diagnostics
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    const onPageError = (err: Error) => {
+      pageErrors.push(err.message);
+    };
+    const onConsole = (msg: { type: () => string; text: () => string }) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    };
+    page.on("pageerror", onPageError);
+    page.on("console", onConsole);
 
-    // Verify image renders inside the custom nodeView figure wrapper
-    const figure = page.locator("#editor .ProseMirror figure.pm-image-view");
-    await expect(figure).toBeVisible({ timeout: 10_000 });
+    try {
+      // Load the page
+      await page.goto(`/edit/${encodeURIComponent(mdName)}`);
+      await expect(page.locator("#editor-container")).toBeVisible({
+        timeout: 10_000,
+      });
+      await waitForEditorReady(page);
 
-    // Click the image to show the alt-text popover
-    await figure.click();
+      // Verify image renders inside the custom nodeView figure wrapper
+      const figure = page.locator("#editor .ProseMirror figure.pm-image-view");
+      await expect(figure).toBeVisible({ timeout: 10_000 });
 
-    // Verify the popover appears
-    const popover = page.locator(".pm-image-popover");
-    await expect(popover).toBeVisible({ timeout: 5_000 });
+      // Install failure-only diagnostics before clicking figure
+      const figureBox = await figure.boundingBox();
+      const preClick = await page.evaluate((box) => {
+        const fig = document.querySelector("#editor .ProseMirror figure.pm-image-view");
+        const img = fig?.querySelector("img") ?? null;
+        const describeEl = (el: Element | null) =>
+          el
+            ? `${el.tagName.toLowerCase()}${el.className ? `.${String(el.className).trim().replace(/\s+/g, ".")}` : ""}`
+            : null;
+        const stackSnippet = () => (new Error().stack ?? "").split("\n").slice(1, 7).join(" | ");
+        const diagKey = "__imageAltTextDiag";
+        const state: {
+          events: Array<{ type: string; target: string | null; active: string | null; stack: string }>;
+          mutations: Array<{ action: "added" | "removed"; node: string | null; active: string | null; stack: string }>;
+          cleanup: () => void;
+        } = {
+          events: [],
+          mutations: [],
+          cleanup: () => {},
+        };
+        const eventTypes = ["mousedown", "mouseup", "click", "focusin", "focusout", "blur"];
+        const onEvent = (ev: Event) => {
+          state.events.push({
+            type: ev.type,
+            target: describeEl(ev.target instanceof Element ? ev.target : null),
+            active: describeEl(document.activeElement),
+            stack: stackSnippet(),
+          });
+        };
+        for (const type of eventTypes) {
+          document.addEventListener(type, onEvent, true);
+        }
+        const matchesPopover = (node: Node): boolean =>
+          node instanceof Element &&
+          (node.matches(".pm-image-popover") || Boolean(node.querySelector(".pm-image-popover")));
+        const observer = new MutationObserver((records) => {
+          for (const rec of records) {
+            for (const node of rec.addedNodes) {
+              if (matchesPopover(node)) {
+                state.mutations.push({
+                  action: "added",
+                  node: describeEl(node instanceof Element ? node : null),
+                  active: describeEl(document.activeElement),
+                  stack: stackSnippet(),
+                });
+              }
+            }
+            for (const node of rec.removedNodes) {
+              if (matchesPopover(node)) {
+                state.mutations.push({
+                  action: "removed",
+                  node: describeEl(node instanceof Element ? node : null),
+                  active: describeEl(document.activeElement),
+                  stack: stackSnippet(),
+                });
+              }
+            }
+          }
+        });
+        if (fig) {
+          observer.observe(fig, { childList: true, subtree: true });
+        }
+        state.cleanup = () => {
+          for (const type of eventTypes) {
+            document.removeEventListener(type, onEvent, true);
+          }
+          observer.disconnect();
+        };
+        (window as unknown as Record<string, unknown>)[diagKey] = state;
 
-    // Verify the alt-text input has the correct value
-    const input = popover.locator(".pm-image-popover-input");
-    await expect(input).toHaveValue("original alt");
+        const cx = box ? box.x + box.width / 2 : 0;
+        const cy = box ? box.y + box.height / 2 : 0;
+        const hit = box ? document.elementFromPoint(cx, cy) : null;
+        return {
+          userAgent: navigator.userAgent,
+          img: img
+            ? {
+                complete: img.complete,
+                naturalWidth: img.naturalWidth,
+                naturalHeight: img.naturalHeight,
+                src: img.getAttribute("src"),
+              }
+            : null,
+          elementFromPoint: hit ? { desc: describeEl(hit), cx, cy } : null,
+        };
+      }, figureBox);
+
+      // Click the image to show the alt-text popover
+      await figure.click();
+
+      // Verify the popover appears
+      const popover = page.locator(".pm-image-popover");
+      try {
+        await expect(popover).toBeVisible({ timeout: 5_000 });
+      } catch (err) {
+        const postFail = await page
+          .evaluate(() => {
+            const diagKey = "__imageAltTextDiag";
+            const state = (window as unknown as Record<string, unknown>)[diagKey] as
+              | { events: unknown[]; mutations: unknown[] }
+              | undefined;
+            return {
+              popoverCount: document.querySelectorAll(".pm-image-popover").length,
+              events: state?.events ?? [],
+              mutations: state?.mutations ?? [],
+            };
+          })
+          .catch(() => null);
+        console.error(
+          "[image-alt-text-diag]",
+          JSON.stringify({
+            userAgent: preClick.userAgent,
+            figureBox,
+            img: preClick.img,
+            elementFromPoint: preClick.elementFromPoint,
+            pageErrors,
+            consoleErrors,
+            postFail,
+          }),
+        );
+        throw err;
+      }
+
+      // Verify the alt-text input has the correct value
+      const input = popover.locator(".pm-image-popover-input");
+      await expect(input).toHaveValue("original alt");
+    } finally {
+      page.off("pageerror", onPageError);
+      page.off("console", onConsole);
+      await page
+        .evaluate(() => {
+          const diagKey = "__imageAltTextDiag";
+          const win = window as unknown as Record<string, unknown>;
+          const state = win[diagKey] as { cleanup?: () => void } | undefined;
+          state?.cleanup?.();
+          delete win[diagKey];
+        })
+        .catch(() => {});
+    }
   });
 });
 
