@@ -267,7 +267,7 @@ proptest! {
         lease_secs in 1u64..86_400,
     ) {
         let mut surfaces = WorkSurfaces::new("world-prop");
-        let registry = RoleRegistry::default();
+        let registry = RoleRegistry::new("world-prop");
         let owner_a = SurfaceActor::owner("owner-a");
         let owner_b = SurfaceActor::owner("owner-b");
 
@@ -302,7 +302,7 @@ proptest! {
             2,
             now.saturating_add(lease_secs - 1),
         );
-        prop_assert!(matches!(contended, Err(SurfaceError::Contended { .. })));
+        prop_assert!(matches!(contended, Err(SurfaceError::Contended { .. })), "expected Contended");
 
         // Just before expiry: nothing expires.
         let before = surfaces.expire_claims(now.saturating_add(lease_secs - 1));
@@ -322,7 +322,7 @@ proptest! {
         now in 1u64..1_000_000,
     ) {
         let mut surfaces = WorkSurfaces::new("world-stale");
-        let registry = RoleRegistry::default();
+        let registry = RoleRegistry::new("world-stale");
         let owner = SurfaceActor::owner("owner");
 
         let Ok(_) = surfaces.define_board(&owner, BoardDefinition::starter(&board_name), now)
@@ -356,7 +356,7 @@ proptest! {
                 current: 2,
                 ..
             })
-        ));
+        ), "expected Stale seen=1 current=2");
         let last_event = surfaces.events().last();
         prop_assert!(matches!(
             last_event,
@@ -373,7 +373,7 @@ proptest! {
         now in 1u64..1_000_000,
     ) {
         let mut surfaces = WorkSurfaces::new("world-doc");
-        let registry = RoleRegistry::default();
+        let registry = RoleRegistry::new("world-doc");
         let owner = SurfaceActor::owner("owner");
 
         let def = DocumentDefinition {
@@ -438,7 +438,7 @@ proptest! {
         now in 1u64..1_000_000,
     ) {
         let mut surfaces = WorkSurfaces::new("world-lww");
-        let registry = RoleRegistry::default();
+        let registry = RoleRegistry::new("world-lww");
         let owner = SurfaceActor::owner("owner");
 
         let def = DocumentDefinition {
@@ -520,7 +520,7 @@ proptest! {
         now in 1u64..1_000_000,
     ) {
         let mut surfaces = WorkSurfaces::with_retention("world-catchup", retained);
-        let registry = RoleRegistry::default();
+        let registry = RoleRegistry::new("world-catchup");
         let owner = SurfaceActor::owner("owner");
 
         let def = DocumentDefinition {
@@ -556,7 +556,7 @@ proptest! {
         prop_assert!(matches!(
             caught_up,
             CatchUp::Diffs { through, ref changes } if through == current_rev && changes.is_empty()
-        ));
+        ), "expected empty Diffs through current_rev");
 
         let Ok(pruned) = surfaces.catch_up(&registry, &owner, &sid, 0, now) else {
             return Err(TestCaseError::fail("catch_up from rev 0 must fall back to snapshot"));
