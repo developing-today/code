@@ -90,6 +90,8 @@ function connect(port, input, runtime) {
         watchPublication() { attached = true; return disconnect; },
       },
       admission: () => admission,
+      acceptListing: runtime.acceptListing &&
+        (release => runtime.acceptListing(release, admission.record)),
       status: async (app, hash, abort, record) =>
         app === claim.app && hash === claim.buildSha256 && record === admission.record &&
         !abort.aborted && await current() && !abort.aborted && live() ? "active" : "revoked",
