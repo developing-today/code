@@ -85,7 +85,7 @@ mod unix_props {
             let mut custody = FileKeyCustody::new(&path);
 
             prop_assert_eq!(custody.path(), path.as_path());
-            prop_assert_eq!(custody.clone(), custody);
+            prop_assert_eq!(custody.clone(), custody.clone());
             prop_assert!(format!("{custody:?}").contains("FileKeyCustody"), "expected the asserted condition to hold");
             prop_assert!(custody.load().unwrap().is_none());
             prop_assert!(!path.exists());
@@ -94,7 +94,8 @@ mod unix_props {
             custody.create(&key).unwrap();
 
             prop_assert_eq!(file_mode(custody.path()), 0o600);
-            prop_assert_eq!(std::fs::read(custody.path()).unwrap().as_slice(), seed.as_slice());
+            let stored_bytes = std::fs::read(custody.path()).unwrap();
+            prop_assert_eq!(stored_bytes.as_slice(), seed.as_slice());
             prop_assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 
             let loaded = custody.load().unwrap().unwrap();
@@ -223,7 +224,7 @@ mod unix_props {
             let canonical = shown.codes.code(shown.challenge).canonical().to_owned();
             resumed.prove_transcription(&canonical).unwrap();
             let timestamp = 1_796_601_600i64 + day_offset * 86_400;
-            let identity = resumed.publish(AdvisoryDay::containing(timestamp)).unwrap();
+            let identity = resumed.publish(AdvisoryDay::containing(timestamp as u64)).unwrap();
             prop_assert_eq!(
                 identity,
                 SigningKey::from_bytes(&key_seed).verifying_key().to_bytes()
