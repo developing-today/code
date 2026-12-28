@@ -44,6 +44,7 @@ Build and verification commands (from `pkgs/id/`):
 - `apps/shikaku/web/build.sh` — builds `web/shikaku-web.wasm` (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
 - `node apps/shikaku/test-web.mjs` — verifies `web/shikaku-web.wasm` (winning route, replay, checkpoint resume, tampered-snapshot rejection, and completion records).
 - `apps/shikaku/stdio/build.sh` — builds the `roc-stdio` binary (delegates to `scripts/build-midway.sh`; rejects arguments with exit 2).
+
 ## Host ABI & Platform Contracts
 
 - **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).

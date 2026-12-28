@@ -220,6 +220,7 @@ reaction/feedstock points removed, reachable-state snapshot validation
 (legacy 8/9-field SF1 preserved), always-on GOAL/DANGER/GRADE lines, seed
 shapes the layout and advances on New Game+, reset/next/mode preserve
 blueprints, tool, brush and cursor.
+
 ## Host ABI & Platform Contracts
 
 - **Canonical specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), [`roc-stdio/README.md`](../../examples/roc-stdio/README.md), and [`id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
