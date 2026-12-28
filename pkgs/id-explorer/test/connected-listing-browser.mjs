@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { fixture } from "./connected-listing-fixture.mjs";
+import { sqliteMeter } from "./run-meter-fixture.mjs";
+import { demoMeterScope } from "../player/isolation/release-demo.mjs";
 import { sha } from "./release-fixture.mjs";
 
 const root = process.env.ID_OWNED_PLAYER;
@@ -48,9 +50,24 @@ try {
   });
   await page.goto("https://connected.test/");
   const chunks = [];
+  let admitted;
+  const hosted = [];
+  let collector;
+  const mode = { at: null, durable: true, options: { retentionMs: 900_000, capacity: 16, frameCapacity: 64 } };
+  await page.exposeBinding("sendMeasurement", async ({ frame }, tags, row) => {
+    assert.equal(frame, page.mainFrame());
+    assert.ok(admitted);
+    collector ??= sqliteMeter({ after: close => clean.push(close) }, admitted);
+    const send = await collector;
+    const promise = send("listing", [tags, row], { ...mode, roles: ["listing", "write"] });
+    hosted.push(promise);
+    return promise;
+  });
   const encodePacket = packet => JSON.stringify(packet, (_, value) => value instanceof Uint8Array
       ? { octets: Buffer.from(value).toString("base64") } : value instanceof Map ? { entriesOfMap: [...value] } : value);
   client.on("message", packet => {
+    if (packet.seq === 1) admitted = { ...demoMeterScope(packet.value.admission.record),
+      source: f.runtime.budget.source, cache: "warm" };
     const encoded = encodePacket(packet);
     assert.doesNotMatch(encoded, /archive-only|__Host-launchpad|sessionHash|privateKey/);
     chunks.push(Buffer.byteLength(encoded));
@@ -69,6 +86,7 @@ try {
     let meter, record;
     const lease = new AbortController();
     window.published = [];
+    window.deliveries = [];
     channel.port2.onmessage = event => window.sendPacket(event.data);
     window.decodePacket = text => JSON.parse(text, (_, value) =>
         value?.octets ? Uint8Array.from(atob(value.octets), c => c.charCodeAt(0)) :
@@ -96,6 +114,7 @@ try {
       allowed: () => listing.isConnected && !lease.signal.aborted,
       publish(tags, row) {
         window.published.push({ tags, row });
+        window.deliveries.push(window.sendMeasurement(tags, row));
         throw Error("collector offline");
       } };
     meter = listingMeter(controls);
@@ -158,6 +177,16 @@ try {
   const report = await page.evaluate(() => window.report());
   const published = await page.evaluate(() => window.published);
   assert.equal(published.length, 5);
+  assert.deepEqual(await page.evaluate(() => Promise.all(window.deliveries)), Array(5).fill(true));
+  assert.equal(hosted.length, 5);
+  const send = await collector;
+  const summary = await send("report", [], { ...mode, roles: ["aggregate"] });
+  assert.deepEqual(summary.outcomes, report.outcomes);
+  assert.deepEqual(summary.tags, report.tags);
+  assert.deepEqual(summary.metrics.fuel, report.metrics.fuel);
+  assert.deepEqual(summary.metrics.firstInteractiveMs, report.metrics.firstInteractiveMs);
+  assert.equal(await send("report", [], { ...mode, roles: ["listing"] }), "refused");
+  assert.doesNotMatch(JSON.stringify(summary), /Milk|private|sessionHash|https:/);
   assert.equal(published[0].tags.buildSha256, sha(bytes));
   assert.equal(published[0].row.outcome, "complete");
   const warm = dashboard.getByRole("row", { name: /V1 · Warm/ });

@@ -13,6 +13,7 @@ export async function sqliteMeter(t, tags) {
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { runMeterStore } from "./src/run-meter-store.mjs";
       import { durableRunMeter, runMeterAlarm } from "./src/durable-run-meter.mjs";
+      import { collectListingRun } from "./src/listing-collector.mjs";
       export class Collector {
         constructor(ctx) { this.ctx = ctx; this.storage = ctx.storage; }
         async alarm() { await runMeterAlarm(this.ctx); }
@@ -40,6 +41,7 @@ export async function sqliteMeter(t, tags) {
               storage: { sql: this.storage.sql, transactionSync: f => this.storage.transactionSync(f),
                 getAlarm: () => this.storage.getAlarm(), setAlarm: () => Promise.reject(Error("outage")) },
             };
+            if (action === "listing") return Response.json(await collectListingRun(ctx, config, ...args));
             const meter = durable ? durableRunMeter(ctx, config) : runMeterStore(config);
             if (action === "timed") {
               const accepted = await meter.observe(...args);
