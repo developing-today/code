@@ -23,7 +23,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
   retryLeaseMs = 30000, clientLeaseMs = 300000, metering }) {
   check(positive(clientLeaseMs) && clientLeaseMs >= 1000 && clientLeaseMs <= 3600000);
   check(positive(retryLeaseMs) && retryLeaseMs <= 300000);
-  const { backend, shard, region } = pool.reservation(instance);
+  const { backend, shard, region } = metering ? pool.placement(instance) : pool.reservation(instance);
   const placement = region === undefined ? {} : { region };
   const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
   sql(`CREATE TABLE IF NOT EXISTS backend_worlds(

@@ -251,6 +251,18 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
     });
   }
 
+  // Reopening a metered world for a remote snapshot must not advance
+  // the pool's clock beyond the collector's cutoff or change a budget.
+  function placement(instance) {
+    const slot = lookup(instance);
+    permit("reconcile", slot);
+    const [{ policy: pinned, state: text }] = sql("SELECT * FROM backend_pool WHERE id=1");
+    const at = now();
+    check(pinned === policyText && natural(at) && at >= JSON.parse(text).at && at <= Number.MAX_SAFE_INTEGER - 86400000);
+    permit("reconcile", slot);
+    return { backend: slot.backend, shard: slot.shard, region: slot.region };
+  }
+
   // Recovery is a separate host privilege. Expose only the selected
   // binding, its current generation and the in-flight sequence fence.
   function reservation(instance) {
@@ -279,5 +291,5 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
       at: state.at, window: state.window, backends: summarize(state), history: state.history,
     }));
   }
-  return Object.freeze({ pulse, demand, reserve, settle, recover, reservation, meter, report });
+  return Object.freeze({ pulse, demand, reserve, settle, recover, reservation, placement, meter, report });
 }

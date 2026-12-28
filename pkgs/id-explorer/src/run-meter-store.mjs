@@ -139,16 +139,19 @@ export function runMeterStore({ storage, scope, tags: input, allowed, allowContr
     },
     views(windowMs, sites) {
       const { spans, ...window } = snapshot("aggregate", windowMs, true);
-      // A host with a roster authority never accepts a reader-selected
-      // list. Resolve it once at the same cutoff as the stored samples.
-      if (activeSites !== undefined) {
-        check(sites === undefined && typeof activeSites === "function");
-        sites = activeSites(scope, tags, window.through);
-        check(Array.isArray(sites));
-      }
-      const views = stageViews(spans, sites, window.through);
-      check(permitted("aggregate"));
-      return { ...window, views };
+      const finish = roster => {
+        check(activeSites === undefined || Array.isArray(roster));
+        const views = stageViews(spans, roster, window.through);
+        check(permitted("aggregate"));
+        return { ...window, views };
+      };
+      // Take the complete local snapshot before contacting private actors.
+      // No SQLite transaction crosses an await. Only the host can choose a
+      // roster, and even an asynchronous reply requires a current grant.
+      if (activeSites === undefined) return finish(sites);
+      check(sites === undefined && typeof activeSites === "function");
+      const roster = activeSites(scope, tags, window.through);
+      return roster instanceof Promise ? roster.then(finish) : finish(roster);
     },
     read: windowMs => snapshot("receipts", windowMs),
     report: windowMs => runReport(snapshot("aggregate", windowMs)),
