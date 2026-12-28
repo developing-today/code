@@ -507,9 +507,8 @@ fixed : U64, U64 -> Str
 fixed = |value, divisor| {
     whole = value / divisor
     tail = divisor + value % divisor
-    text = number_text([whole, tail])
-    digits = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(text_at(text, 1)), 1))
-    "${text_at(text, 0)}.${digits}"
+    digits = Str.from_utf8_lossy(List.drop_first(Str.to_utf8(tail.to_str()), 1))
+    "${whole.to_str()}.${digits}"
 }
 
 energy : U64 -> Str
@@ -1048,7 +1047,7 @@ game_text = |m| {
         prev_flag, m.game_set, m.game_banked,
     ]
     with_seed = if m.game_seed == 0 { fields } else { List.append(fields, m.game_seed) }
-    Str.concat("game ", Str.join_with(number_text(with_seed), " "))
+    Str.concat("game ", Str.join_with(List.map(with_seed, |field| field.to_str()), " "))
 }
 
 word_is : List(Str), U64, U64 -> Bool
