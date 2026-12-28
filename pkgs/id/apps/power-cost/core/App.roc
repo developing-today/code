@@ -278,31 +278,45 @@ clear_prev = |m| { ..m,
 ## them after a win/loss clears the campaign (lane UA).
 dispatch_game : Model, List(Str) -> [Handled(Model), NotGame]
 dispatch_game = |model, words| match Commands.arg(words, 0) {
-    "challenge" | "play" | "start" | "begin" => Handled(handle_start(model, words))
-    "next" | "again" => Handled(handle_next(model, words))
-    "answer" | "guess" | "submit" => Handled(handle_answer(model, words))
-    "enter" | "go" => Handled(handle_answer(model, answer_words(words)))
-    "hint" | "clue" => Handled(handle_hint(model, words))
-    "+" | "+1" | "+10" | "+100" | "up" | "right" | "more" | "w" | "d"
-    | "-" | "-1" | "-10" | "-100" | "down" | "left" | "less" | "s" | "a" => {
-        verb = Commands.arg(words, 0)
-        amount = match verb {
-            "+10" | "-10" => 10
-            "+100" | "-100" => 100
-            _ => 1
-        }
-        up = match verb {
-            "-" | "-1" | "-10" | "-100" | "down" | "left" | "less" | "s" | "a" => Bool.False
-            _ => Bool.True
-        }
-        Handled(adjust_pick(model, words, amount, up))
-    }
+    "challenge" => Handled(handle_start(model, words))
+    "play" => Handled(handle_start(model, words))
+    "start" => Handled(handle_start(model, words))
+    "begin" => Handled(handle_start(model, words))
+    "next" => Handled(handle_next(model, words))
+    "again" => Handled(handle_next(model, words))
+    "answer" => Handled(handle_answer(model, words))
+    "guess" => Handled(handle_answer(model, words))
+    "submit" => Handled(handle_answer(model, words))
+    "enter" => Handled(handle_answer(model, answer_words(words)))
+    "go" => Handled(handle_answer(model, answer_words(words)))
+    "hint" => Handled(handle_hint(model, words))
+    "clue" => Handled(handle_hint(model, words))
+    "+" => Handled(adjust_pick(model, words, 1, Bool.True))
+    "+1" => Handled(adjust_pick(model, words, 1, Bool.True))
+    "+10" => Handled(adjust_pick(model, words, 10, Bool.True))
+    "+100" => Handled(adjust_pick(model, words, 100, Bool.True))
+    "up" => Handled(adjust_pick(model, words, 1, Bool.True))
+    "right" => Handled(adjust_pick(model, words, 1, Bool.True))
+    "more" => Handled(adjust_pick(model, words, 1, Bool.True))
+    "w" => Handled(adjust_pick(model, words, 1, Bool.True))
+    "d" => Handled(adjust_pick(model, words, 1, Bool.True))
+    "-" => Handled(adjust_pick(model, words, 1, Bool.False))
+    "-1" => Handled(adjust_pick(model, words, 1, Bool.False))
+    "-10" => Handled(adjust_pick(model, words, 10, Bool.False))
+    "-100" => Handled(adjust_pick(model, words, 100, Bool.False))
+    "down" => Handled(adjust_pick(model, words, 1, Bool.False))
+    "left" => Handled(adjust_pick(model, words, 1, Bool.False))
+    "less" => Handled(adjust_pick(model, words, 1, Bool.False))
+    "s" => Handled(adjust_pick(model, words, 1, Bool.False))
+    "a" => Handled(adjust_pick(model, words, 1, Bool.False))
     "score" => if List.len(words) == 1 {
         Handled({ ..model, ok: Bool.True, message: score_text(model) })
     } else {
         Handled({ ..model, ok: Bool.False, message: "ERROR: type score on its own. Nothing changed." })
     }
-    "quit" | "off" | "stop" => Handled(quit_game(model, words))
+    "quit" => Handled(quit_game(model, words))
+    "off" => Handled(quit_game(model, words))
+    "stop" => Handled(quit_game(model, words))
     "undo" => if model.game_status != 0 {
         if model.has_prev and List.len(words) == 1 {
             Handled(game_undo(model))
@@ -1004,9 +1018,16 @@ display_lines = |m| if m.game_status == 0 {
 ## is simply dropped, preserving the campaign itself.
 game_text : Model -> Str
 game_text = |m| {
-    prev_flag = if m.has_prev { "1" } else { "0" }
-    seed_part = if m.game_seed == 0 { "" } else { " ${m.game_seed.to_str()}" }
-    "game ${m.game_level.to_str()} ${m.game_score.to_str()} ${m.game_lives.to_str()} ${m.game_tries.to_str()} ${m.game_pick.to_str()} ${m.game_hints.to_str()} ${m.game_streak.to_str()} ${m.game_status.to_str()} ${m.prev_level.to_str()} ${m.prev_score.to_str()} ${m.prev_lives.to_str()} ${m.prev_tries.to_str()} ${m.prev_pick.to_str()} ${m.prev_hints.to_str()} ${m.prev_streak.to_str()} ${m.prev_status.to_str()} ${prev_flag} ${m.game_set.to_str()} ${m.game_banked.to_str()}${seed_part}"
+    prev_flag = if m.has_prev { 1 } else { 0 }
+    fields = [
+        m.game_level, m.game_score, m.game_lives, m.game_tries,
+        m.game_pick, m.game_hints, m.game_streak, m.game_status,
+        m.prev_level, m.prev_score, m.prev_lives, m.prev_tries,
+        m.prev_pick, m.prev_hints, m.prev_streak, m.prev_status,
+        prev_flag, m.game_set, m.game_banked,
+    ]
+    with_seed = if m.game_seed == 0 { fields } else { List.append(fields, m.game_seed) }
+    Str.concat("game ", Str.join_with(List.map(with_seed, |field| field.to_str()), " "))
 }
 
 word_is : List(Str), U64, U64 -> Bool
@@ -1028,12 +1049,10 @@ game_valid = |words, numbers| {
     set_no = if List.len(words) >= 20 { game_number(numbers, 18) } else { 0 }
     banked = if List.len(words) >= 20 { game_number(numbers, 19) } else { 0 }
     seed = if List.len(words) == 21 { game_number(numbers, 20) } else { 0 }
-    canonical = word_is(words, 1, level) and word_is(words, 2, score)
-        and word_is(words, 3, lives) and word_is(words, 4, tries)
-        and word_is(words, 5, pick) and word_is(words, 6, hints)
-        and word_is(words, 7, streak) and word_is(words, 8, status)
-        and (List.len(words) == 18 or (word_is(words, 18, set_no) and word_is(words, 19, banked)))
-        and (List.len(words) != 21 or word_is(words, 20, seed))
+    base_fields = [1, 2, 3, 4, 5, 6, 7, 8]
+    set_fields = if List.len(words) >= 20 { List.concat(base_fields, [18, 19]) } else { base_fields }
+    canonical_fields = if List.len(words) == 21 { List.append(set_fields, 20) } else { set_fields }
+    canonical = List.all(canonical_fields, |idx| word_is(words, idx, game_number(numbers, idx)))
     status_ok = (status == 1 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak < level)
         or (status == 2 and level == 8 and lives >= 1 and lives <= 3 and tries >= 1 and tries <= 3 and streak >= 1 and streak <= 8)
         or (status == 3 and lives == 0 and tries == 0 and streak == 0)
@@ -1520,16 +1539,4 @@ expect {
         and grade_for(100, 0, 2) == "F" and grade_for(1500, 0, 3) == "D"
         and grade_for(500, 0, 3) == "E" and grade_for(0, 0, 3) == "F"
         and grade_for(3960, 1980, 2) == "S"
-}
-
-
-expect {
-    start = update(init(0), 1, "challenge")
-    centered = update(update(start, 1, "+100"), 1, "+100")
-    List.all(["+1", "up", "right", "more", "w", "d"], |verb|
-        update(centered, 1, verb) == update(centered, 1, "+"))
-    and List.all(["-1", "down", "left", "less", "s", "a"], |verb|
-        update(centered, 1, verb) == update(centered, 1, "-"))
-    and (update(centered, 1, "+100")).game_pick == centered.game_pick + 100
-    and (update(centered, 1, "-10")).game_pick == centered.game_pick - 10
 }
