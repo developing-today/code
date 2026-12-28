@@ -7,6 +7,7 @@ import { actionId, chainId, decode, recordId, verifyActor } from "./namespace-de
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { rankNamespaces } from "./namespace-ranking.mjs";
 import { stableId, verifyActionReceipt } from "./namespace-registry.mjs";
+import { matchesSignalOwner } from "./namespace-signals.mjs";
 import { socialReader } from "./namespace-social.mjs";
 import { catalogRoot } from "./namespace-state.mjs";
 
@@ -217,6 +218,7 @@ export class NamespaceSearch {
     const { sql, atomic } = this.#authority, trust = this.#trust;
     session?.current();
     const before = context(trust, query, reader, pin);
+    const provider = session && query.namespace == null ? trust.atlas : undefined;
     const verified = [];
     for (const entry of before.entries) {
       const result = await candidate(sql, trust, entry, reader, query, before, pin);
@@ -234,7 +236,24 @@ export class NamespaceSearch {
     session?.current();
     const prepare = trust.prepareEvidence;
     const prepared = prepare ? await prepare(verified.map(item => item.base), reader) : null;
+    // Only a direct, live session may opt into the bound Atlas door.
+    // The query grant covers the name alone. No candidates or personal
+    // signals are disclosed to the door, and a hit never admits a binding.
+    let atlas;
+    if (provider !== undefined && verified.some(({ facts }) => !facts.mirror && !facts.canonical)) {
+      session.current();
+      check(before.snapshot.mode === "live" && typeof provider === "function" && trust.atlas === provider &&
+        same(before, context(trust, query, reader, pin)), "stale");
+      atlas = await provider(Object.freeze({ reader, name: query.name, policy: before.policy,
+        ceiling: before.ceiling, origin: trust.socialOrigin }), session.current);
+      check(typeof atlas?.trusted === "function" && typeof atlas.current === "function", "stale");
+    }
     function active() {
+      if (session && query.namespace == null) check(trust.atlas === provider, "stale");
+      if (atlas) {
+        session.current();
+        check(atlas.current() === true, "stale");
+      }
       if (prepare) check(prepared?.current() === true, "stale");
       if (scope) check(scope.current(), "stale");
       session?.current();
@@ -264,6 +283,12 @@ export class NamespaceSearch {
         if (query.namespace == null && !facts.canonical) {
           social = session ? session.read(facts, snapshot.mode) :
             trust.social?.(Object.freeze({ ...base, ...metadata, id: target }), reader);
+        }
+        if (atlas && social && !facts.mirror && !facts.canonical && bindingEra === era) {
+          const trusted = atlas.trusted(Object.freeze({ ...base, ...metadata }),
+            owner => matchesSignalOwner(this.#authority, facts, reader, owner));
+          check(typeof trusted === "boolean", "stale");
+          social = Object.freeze({ ...social, trusted, trustedFriend: trusted && social.friend === true });
         }
         admitted.set(binding, { item, expires });
         if (facts.canonical && !facts.mirror) canonical.add(binding);

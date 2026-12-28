@@ -13,6 +13,7 @@ import { NamespaceFederation } from "../src/namespace-federation.mjs";
 import { GlobalRegistry, approveHome, registerLocal } from "../src/namespace-global.mjs";
 import { MirrorSignals } from "../src/namespace-mirror-signals.mjs";
 import { RANK_SIGNALS } from "../src/namespace-ranking.mjs";
+import { atlasRanking } from "../src/namespace-atlas.mjs";
 import { NamespaceSearch } from "../src/namespace-search.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
@@ -471,4 +472,122 @@ test("delegation never lends ownership weight, and an in-flight transfer require
   delete trust.prepareEvidence;
   assert.equal((await lookup(alice)).winner.score, 0);
   assert.equal((await lookup(bob)).winner.score, 8000);
+});
+
+async function scopedAtlas(t) {
+  const f = await directory(t);
+  const { trust, weights, put, authority, keys, delegates, index, names } = f;
+  const claims = new NamedClaims(authority, { normalize, evidence(actor, normalized, skeleton) {
+    const stamp = { actor, normalized, skeleton, issued: Date.now(), expires: Date.now() + 30000 };
+    return { ...stamp, owner: actor, standing: "good", classification: "public", ceiling: "public", minActivity: 1,
+      minAgeMs: 0, gate: "verified", verification: { ...stamp, kind: "project", reference: id(121) } };
+  } });
+  const claim = await claims.claim(bob, "Studio");
+  const namespace = claim.genesis.id, era = claim.proof.id, target = put("a verified publication");
+  const { id: binding } = await delegates.commit(await signNamespaceAction(keys.get(bob), {
+    schema: "id.namespace.action/v1", namespace, era, owner: bob, actor: bob, grant: null,
+    nonce: crypto.randomUUID(), at: Date.now(), operation: "publish", path: "text", version: "", target,
+  }));
+  index.push({ namespace, path: "text", binding });
+  names.set(binding, query.name);
+  const home = authority.sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home;
+  const session = "project:catalog/17", principal = "d".repeat(64);
+  const record = { reader: alice, session, name: query.name, policy: trust.policy(alice), source: "graph",
+    excluded: false, sensitivity: "public", owners: [principal], owner: bob, principal, trusted: true,
+    proof: id(122), expires: Date.now() + 30000, home, namespace, era, binding, target, path: "text",
+    kind: "text", signature: null };
+  const state = { allowed: true, projection: record, echo: alice, query: query.name, requests: [], reads: [],
+    rows: [{ title: session, score: -100, snippet: "private body" }, { title: session }] };
+  const env = { ATLAS_DOOR_TOKEN: "fixture-only", ATLAS_DOOR_URL: "https://forbidden.invalid/",
+    PM_SEARCH_DOOR_SVC: { async fetch(url, init) {
+      state.requests.push({ url, body: JSON.parse(init.body), headers: init.headers });
+      state.during?.();
+      return Response.json({ query: state.query, launchpadUser: state.echo,
+        groups: [{ source: "atlas-live", status: "ok", results: state.rows }] });
+    } } };
+  weights.values.trustedFriend = 2;
+  weights.values.verifiedTrusted = 11;
+  trust.atlas = atlasRanking({ env, permitted: scope => state.allowed && scope.reader === alice,
+    publication(key) {
+      state.reads.push(key);
+      return key === session ? state.projection : null;
+    } });
+  return { ...f, state, record, env };
+}
+
+test("Atlas hints score only admitted reader-bound publications with independently verified ownership", async t => {
+  const { lookup, act, publish, put, state, record, objects } = await scopedAtlas(t);
+  await publish(alice, put("my default"));
+  const ranked = await lookup(alice);
+  assert.equal(ranked.winner.target, record.target);
+  assert.equal(ranked.winner.score, 11000, "one verified contribution regardless of repeated hits and raw scores");
+  assert.equal(ranked.trace.mode, "live");
+  assert.deepEqual(state.requests, [{ url: "https://pm-search-door.internal/search",
+    body: { query: "qotd", launchpad_user: alice, perSource: 10 },
+    headers: { authorization: "Bearer fixture-only", "content-type": "application/json", accept: "application/json" } }]);
+  for (const hidden of [alice, bob, record.session, record.principal, record.proof, "private body"])
+    assert.ok(!JSON.stringify(ranked).includes(hidden));
+  const { ticket } = (await act(alice, bob, "invite")).pair;
+  await act(bob, alice, "accept", { ticket });
+  assert.equal((await lookup(alice)).winner.score, 18000, "trust can overlap verified, contact and friend evidence");
+  objects.get(record.target).retained = false;
+  assert.equal((await lookup(alice)).ranked.length, 1);
+  assert.equal((await lookup(alice)).winner.score, 8000);
+});
+
+test("Atlas trust is lost when any identity, classification or binding dimension changes", async t => {
+  const { lookup, state, record, trust } = await scopedAtlas(t);
+  for (const change of [
+    { session: "different" }, { reader: bob }, { name: "other" }, { policy: id(1) }, { source: "other" },
+    { excluded: true }, { trusted: false }, { sensitivity: "private" }, { sensitivity: "internal" },
+    { owner: alice }, { owners: [] }, { owners: [record.principal, record.principal] },
+    { principal: "e".repeat(64) }, { expires: Date.now() }, { proof: "" }, { home: "a".repeat(64) },
+    { namespace: id(1) }, { era: id(2) }, { binding: id(3) }, { target: id(4) }, { path: "other" },
+    { kind: "data" }, { signature: "other" },
+  ]) {
+    state.projection = { ...record, ...change };
+    assert.equal((await lookup(alice)).winner.score, 0, JSON.stringify(change));
+  }
+  state.projection = { ...record, sensitivity: "internal" };
+  trust.ceiling = () => "internal";
+  assert.equal((await lookup(alice)).winner.score, 11000);
+  state.rows = [{ title: record.session + " " }, { title: record.session + "x".repeat(200) },
+    { title: "chunk 55", score: 99999, trusted: true, snippet: record.session }];
+  state.reads.length = 0;
+  assert.equal((await lookup(alice)).winner.score, 0);
+  assert.deepEqual(state.reads, []);
+});
+
+test("Atlas is live and opt-in, rechecks the grant and refuses unavailable or mismatched scoped answers", async t => {
+  const { lookup, state, trust, record, env, authority, weights } = await scopedAtlas(t);
+  assert.equal((await lookup(alice, { ...query, namespace: record.namespace })).trace.via, "explicit");
+  state.allowed = false;
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  state.allowed = true;
+  trust.snapshot = () => ({ mode: "deterministic", asOf: Date.now(), state: id(7) });
+  await assert.rejects(lookup(alice), { code: "stale" });
+  delete trust.snapshot;
+  assert.equal(state.requests.length, 0);
+  state.echo = bob;
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  state.echo = alice;
+  state.query = "other";
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  state.query = query.name;
+  state.during = () => { state.allowed = false; };
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  assert.deepEqual(state.reads, []);
+  state.allowed = true;
+  delete state.during;
+  weights.values.probe = 0;
+  trust.extensions = { probe() { state.projection = null; return 0; } };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  const service = env.PM_SEARCH_DOOR_SVC;
+  delete env.PM_SEARCH_DOOR_SVC;
+  await assert.rejects(lookup(alice), { code: "atlas" });
+  env.PM_SEARCH_DOOR_SVC = service;
+  state.reads.length = 0;
+  state.during = () => { authority.sql("DELETE FROM web_sessions WHERE publisher=?", alice); };
+  await assert.rejects(lookup(alice), { code: "stale" });
+  assert.deepEqual(state.reads, []);
 });
