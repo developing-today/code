@@ -105,7 +105,7 @@ proptest! {
             prop_assert!(matches!(
                 verify_err,
                 Err(BridgeError::DefinitionChanged { .. })
-            ));
+            ), "expected DefinitionChanged");
             prop_assert!(session.is_terminated());
             prop_assert_eq!(
                 session.tool_action("world.join", &join_args),
@@ -184,8 +184,8 @@ proptest! {
             } else {
                 prop_assert!(matches!(
                     detach_res,
-                    Err(McpDetachRefusal::OriginNotRemovable { .. })
-                ));
+                    Err(McpDetachRefusal::NotRemovable { .. })
+                ), "expected NotRemovable");
             }
         }
     }
