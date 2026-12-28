@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import test from "node:test";
 
 test("Launchpad catalog read budgets hold with 100,000 visits and 2,048 viewers", async (t) => {
