@@ -71,8 +71,9 @@ test("offline, a name keeps its last known meaning and says so", async () => {
     assert.deepEqual([value.ref, value.version, value.via], [ref, "1.0", "kept"]);
   }
   await assert.rejects(reader([down], objects)({ name, version: "2" }), refused("unavailable"));
-  // A server that answers "no such name" is believed over the old copy.
-  await assert.rejects(reader([upstream({ name: async () => null })], objects)({ name }), refused("not_found"));
+  // An online peer miss neither confirms absence nor retires the offline copy.
+  await assert.rejects(reader([upstream({ name: async () => null })], objects)({ name }), refused("unavailable"));
+  assert.equal((await reader([], objects)({ name })).via, "kept");
 });
 
 test("a damaged local copy is replaced", async () => {
@@ -142,6 +143,29 @@ test("a recorded run replays the graph answer without asking the graph", async t
   const checked = await verifyRunTranscript(bundle, { createGuest: guest, requireEffects: true, yieldAsync: false, yieldStride: 1 });
   assert.equal(checked.ok, true, JSON.stringify(checked));
   assert.equal(online.calls.length, asked);
+});
+
+test("old and new name refusals replay exactly without a live lookup", async t => {
+  t.mock.method(globalThis, "fetch", () => assert.fail("network on replay"));
+  for (const code of ["not_found", "unavailable"]) {
+    const app = guest();
+    let now = 100;
+    const run = new RunSession({ appId: "hats", guest: app, clock: () => now++, consent: { replicate: true } });
+    run.start();
+    const [call] = run.issueEffects(r => r.cap === "graph.get");
+    if (code === "not_found") call.reject({ error: code }); // pre-existing recorded refusal
+    else await reader([], memory())(call.request.args).then(() => assert.fail("cold offline hit"),
+      error => call.reject({ error: error.code }));
+    run.end();
+    const { bundle } = reimportRunBundle(exportRunJson(run.exportBundle()));
+    const event = bundle.frames.find(f => f.payload.event?.cap === "result").payload.event;
+    assert.deepEqual(event, { cap: "result", id: "hat", ok: false, value: { error: code } });
+    const replay = guest();
+    const checked = await verifyRunTranscript(bundle, { createGuest: () => replay, requireEffects: true, yieldAsync: false });
+    assert.equal(checked.ok, true, JSON.stringify(checked));
+    assert.equal(replay.records().data, code);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test("a restart retires an unanswered call", () => {
@@ -241,8 +265,34 @@ test("a non-authoritative peer cannot erase the last known name or block the hom
   const read = reader([peer, home], objects);
   assert.equal((await read({ name })).ref, ref);
   assert.equal((await reader([], objects)({ name })).via, "kept");
-  await assert.rejects(reader([peer], objects)({ name }), refused("not_found"));
+  await assert.rejects(reader([peer], objects)({ name }), refused("unavailable"));
   assert.equal((await reader([], objects)({ name })).ref, ref);
+});
+
+test("an ordinary peer's not_found cannot end the search, even for a pinned version", async () => {
+  const peer = upstream({ name: async () => { throw Object.assign(Error("missing"), { code: "not_found" }); } });
+  const args = { name, version: "2" };
+  await assert.rejects(reader([peer])(args), refused("unavailable"));
+  assert.equal((await reader([peer, upstream()])(args)).version, "2");
+});
+
+test("missing target bytes are unavailable by name even when joined to an exact request", async () => {
+  const objects = memory();
+  let downloads = 0;
+  const peer = upstream({ object: async () => {
+    downloads++;
+    await new Promise(resolve => setImmediate(resolve));
+    return null;
+  } });
+  const read = reader([peer], objects);
+  await Promise.all([
+    assert.rejects(read({ ref: objectId }), refused("not_found")),
+    assert.rejects(read({ name }), refused("unavailable")),
+  ]);
+  assert.equal(downloads, 1);
+  await assert.rejects(reader([], objects)({ name }), refused("unavailable"));
+  await reader([upstream()], objects)({ ref: objectId });
+  assert.equal((await reader([], objects)({ name })).via, "kept");
 });
 
 test("descriptor and alias metadata have bounded streamed bodies", async () => {

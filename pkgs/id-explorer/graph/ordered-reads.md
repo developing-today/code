@@ -83,6 +83,13 @@ allowance belong to the host. The offline Android player uses the existing
 pack limit as its default allocation for anonymous scalar reads. The
 adapter has no authority over private packs, installation or execution.
 
+For a named `graph.get`, the anonymous browser player reports `not_found`
+only when its HTTPS same-origin resolver confirms absence. This removes
+the old binding without caching a negative. An offline lookup with no
+usable copy, exhausted peer misses or missing target bytes yields
+`unavailable`. An exact hash request keeps its own `not_found` result for
+missing bytes. Replay delivers the original recorded answer in either case.
+
 The public cache shares the native key and value limits, FIFO eviction,
 explicit keep and exact remove. The byte allowance counts UTF-8 keys and
 tagged payloads. It excludes the index and database overhead. Browser
