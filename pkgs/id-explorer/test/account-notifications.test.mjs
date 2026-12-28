@@ -72,6 +72,8 @@ test("workerd: account binding, current ceiling and withdrawn access gate reads 
   assert.equal((await self.list()).length, 1);
   await send(operator, "restrict", true);
   assert.deepEqual(await self.list(), []);
+  assert.deepEqual(await self.list({ before: id }), denied);
+  assert.deepEqual(await self.list({ before: proof(250) }), denied);
   assert.deepEqual(await self.mark(id), denied);
   await send(operator, "restrict", false);
   await send(operator, "revoke", privateEvent.ref);
@@ -159,4 +161,33 @@ test("workerd: a held report alerts review once and keeps its read state when ap
   assert.equal(rows[0].read, true);
   assert.equal(rows[0].destination, "review");
   assert.ok(rows[0].caseId);
+});
+
+test("workerd: generated follow changes agree with a per-topic delivery model", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const self = inbox(send, a), active = new Set(), events = [];
+  const topics = [["user", b.actor], ["thread", proof(90)], ["chatroom", proof(91)]];
+  let seed = 32561;
+  const draw = n => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) >>> (32 - n);
+  for (let i = 0; i < 48; i++) {
+    const n = draw(2);
+    if (n < 3 && draw(1)) {
+      const enabled = !active.has(n);
+      await self.follow(...topics[n], enabled);
+      if (enabled) active.add(n);
+      else {
+        active.delete(n);
+        for (const event of events) event.topics.delete(n);
+      }
+    } else {
+      const match = [draw(1), draw(1), draw(1)];
+      const row = activity(match[0] ? b : operator, 100 + i, {
+        thread: match[1] ? topics[1][1] : null, chatroom: match[2] ? topics[2][1] : null,
+      });
+      await send(operator, "source", row);
+      events.unshift({ ref: row.ref, topics: new Set([...active].filter(index => match[index])) });
+    }
+    const expected = events.filter(event => event.topics.size > 0).map(event => event.ref);
+    assert.deepEqual((await self.list({ limit: 64 })).map(row => row.ref), expected);
+  }
 });

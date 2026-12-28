@@ -141,6 +141,10 @@ export class AccountNotifications {
     const { sql } = this.#authority;
     const { before = null, limit = 32 } = command;
     check((before === null || graph(before)) && Number.isInteger(limit) && limit > 0 && limit <= 64);
+    if (before !== null) {
+      const boundary = sql("SELECT *,NULL AS seen FROM notification_events WHERE id=?", before)[0];
+      check(boundary && this.#visible(actor, boundary));
+    }
     const result = [];
     let cursor = before;
     while (result.length < limit) {
@@ -164,7 +168,7 @@ export class AccountNotifications {
   }
 
   // The same authenticated account reads this inbox in PM and ID. The
-  // request cannot choose a recipient, clearance, admin role or event.
+  // request cannot choose a recipient, clearance, role or event source.
   async handle(request, input) {
     check(request.method === "POST" && request.headers.get("origin") === new URL(request.url).origin);
     const command = structuredClone(input);
