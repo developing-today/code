@@ -70,6 +70,8 @@ try {
       assert.equal(res.status, 200);
       return route.fulfill({ contentType: "application/json", body: await res.text() });
     }
+    // No game previews are staged for the two-app browser exercise.
+    if (url.pathname === "/try/player/club/openings.mjs") return js("export const scenes = {}; export default {};");
     if (url.pathname === "/try/store/launchpad.wasm")
       return route.fulfill({ contentType: "application/wasm", body: launchpad });
     if (url.pathname === "/try/store/private.mjs") return js(host);
@@ -108,8 +110,11 @@ try {
 
   async function enter() {
     await page.goto(home + "?id=" + f.app + "&privateChecklist=1");
+    await page.locator("#detail #download").waitFor().catch(async error => {
+      console.error("Store failed to load", errors, (await page.locator("#notice").textContent()).slice(0, 140));
+      throw error;
+    });
     if (errors.length) throw Error(errors.join(", "));
-    await page.locator("#detail #download").waitFor();
     await page.evaluate(async ({ pub, ...config }) => {
       const { installChecklist, verifyDecision } = await import("./private.mjs");
       const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
@@ -262,6 +267,6 @@ try {
   console.log("PASS private Store Checklist", JSON.stringify({ build: sha(bytes), bytes: bytes.length,
     workers, signedChoices: 2, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
 } finally {
-  for (const close of clean.reverse()) close();
   await browser.close();
+  for (const close of clean.reverse()) close();
 }
