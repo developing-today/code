@@ -117,11 +117,11 @@ proptest! {
 
         prop_assert_eq!(decoded.object_id, header.object_id);
         prop_assert_eq!(decoded.resolves, header.resolves);
-        prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, header.body);
+        prop_assert_eq!(&decoded.parents, &expected_parents);
+        prop_assert_eq!(&decoded.body, &header.body);
 
         // Canonical re-encoding is idempotent.
-        prop_assert_eq!(decoded.encode(), encoded);
+        prop_assert_eq!(decoded.encode(), encoded.clone());
     }
 
     #[test]
