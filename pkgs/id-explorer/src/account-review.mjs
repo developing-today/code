@@ -1,6 +1,7 @@
 // #32561, #32553. Mount only inside the authenticated top-level host.
 // Both surfaces use one inbox and the same server-authorized actions.
 // No cookies, private keys, inbox rows or contacts are cached locally.
+import { signedNotificationStore } from "../player/isolation/signed-notification-store.mjs";
 import { transactionNotifications } from "../player/isolation/notification-policy.mjs";
 import { showTransactionNotifications } from "../player/isolation/notification-view.mjs";
 import { mountPrivateStorage } from "../player/isolation/private-storage.mjs";
@@ -52,7 +53,10 @@ export function mountAccountReview(root, { app, host, signal }) {
   if (window.top !== window || !["pm", "id"].includes(app)) throw Error("Unknown account surface");
   const { actor, namespace, era } = host.principal();
   const wallet = host.transactions?.user;
-  const preferences = wallet && transactionNotifications({ user: wallet, store: host.transactions.store, signal });
+  const store = host.transactions?.store ?? (wallet && typeof host.sign === "function" ?
+    signedNotificationStore({ actor, namespace, era, wallet, call,
+      sign: (event, abort) => { live(); return host.sign(event, abort); } }) : undefined);
+  const preferences = wallet && transactionNotifications({ user: wallet, store, signal });
   const shell = element("div", undefined, "account-review");
   shell.dataset.app = app;
   const bar = element("header"), brand = element("p", app === "pm" ? "PM · Review" : "ID Launchpad", "brand");
@@ -77,9 +81,11 @@ export function mountAccountReview(root, { app, host, signal }) {
     }
   }
 
-  async function call(op, input) {
+  async function call(op, input, abort = signal) {
     live();
-    const value = await host.call(op, input, signal);
+    abort.throwIfAborted();
+    const value = await host.call(op, input, abort);
+    abort.throwIfAborted();
     live();
     if (!value || value.refused) throw Error("Denied");
     return value;
@@ -684,7 +690,7 @@ export function mountAccountReview(root, { app, host, signal }) {
     if (name === "transactions") {
       list.replaceChildren();
       detail.replaceChildren();
-      settingsPanel = showTransactionNotifications(list, { ...host.transactions, user: wallet, signal });
+      settingsPanel = showTransactionNotifications(list, { ...host.transactions, user: wallet, store, signal });
     } else if (name === "storage") {
       list.replaceChildren();
       detail.replaceChildren();

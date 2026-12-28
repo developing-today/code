@@ -2,6 +2,8 @@
 // Follows restrict account reads. They do not grant access, enroll an
 // existing publisher follow, send mail or notify an external service.
 import { checkTransactionChoice, syncTransactions, transactionCard } from "./transaction-notices.mjs";
+import { initializeTransactionPreferences, savedFilter, saveTransactionPreference,
+  transactionPreference } from "./transaction-preferences.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { stableId } from "./namespace-registry.mjs";
@@ -44,6 +46,7 @@ export class AccountNotifications {
     const { sql } = this.#authority;
     initializeControl(sql);
     initializeEvents(sql);
+    initializeTransactionPreferences(sql);
     sql(`CREATE TABLE IF NOT EXISTS notification_follows(
       owner TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
       start_seq INTEGER NOT NULL, started INTEGER NOT NULL, PRIMARY KEY(owner,kind,subject))`);
@@ -198,6 +201,16 @@ export class AccountNotifications {
       const identity = this.#accounts.links.identity(session.sessionHash);
       check(identity?.id === actor && identity.root === session.root && activeAccount(sql, actor));
     };
+    if (command?.op === "transaction-preference" || command?.op === "set-transaction-preference") {
+      live();
+      check(actor === session.root);
+      if (command.op === "transaction-preference") {
+        exact(command, ["op", "owner", "wallet"]);
+        return transactionPreference(sql, this.#trust, actor, command.wallet);
+      }
+      exact(command, ["op", "owner", "signed"]);
+      return saveTransactionPreference(this.#authority, this.#trust, actor, command.signed, live);
+    }
     if (command?.op === "sync-transactions") {
       live();
       exact(command, ["op", "owner", "wallet"]);
@@ -205,7 +218,7 @@ export class AccountNotifications {
       return syncTransactions(this.#authority, this.#trust, actor, command.wallet, live);
     }
     check(command && typeof command === "object");
-    const { transactions } = command;
+    let { transactions } = command;
     if (Object.hasOwn(command, "transactions")) {
       check(session && actor === session.root && ["inbox", "resolve", "mark"].includes(command.op));
       exact(transactions, ["wallet", "enabled", "mode"]);
@@ -214,6 +227,7 @@ export class AccountNotifications {
     }
     return atomic(() => {
       live();
+      if (transactions?.enabled) transactions = savedFilter(sql, actor, transactions);
       if (command.op === "follow") return this.#follow(actor, command);
       if (command.op === "resolve") {
         exact(command, ["op", "owner", "id"]);

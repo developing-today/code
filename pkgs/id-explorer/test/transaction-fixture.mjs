@@ -33,7 +33,7 @@ export async function transactionFixture(t) {
           return tx;
         };
         this.notifications = new AccountNotifications(this.accounts, {
-          operator: () => false, ceiling: () => this.state.restricted ? "public" : "private",
+          key: actor => actor.slice(2), operator: () => false, ceiling: () => this.state.restricted ? "public" : "private",
           transactions: {
             ledger: { unit: ledger.unit, statement: ledger.statement.bind(ledger), transaction: read },
             authority: env.LEDGER_UNITS.credits.authority,
@@ -49,7 +49,8 @@ export async function transactionFixture(t) {
         const { op, data } = await request.json();
         const session = await this.accounts.sessionInfo(request);
         if (!session) return Response.json({ refused: true });
-        await this.accounts.namespaces.primary(session.id);
+        const { genesis, proof } = await this.accounts.namespaces.primary(session.id);
+        if (op === "principal") return Response.json({ namespace: genesis.id, era: proof.id });
         if (op === "notify") {
           try { return Response.json(await this.notifications.handle(request, data)); }
           catch (error) {
