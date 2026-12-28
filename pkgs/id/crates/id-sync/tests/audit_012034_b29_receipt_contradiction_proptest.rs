@@ -39,8 +39,8 @@ use b27_claim_log::ClaimLog;
 use b29::{
     AuthorizationDigest, CommitmentBody, CommitmentError, ContradictionCase, ContradictionCounter,
     FINDING_STATEMENT_DOMAIN, InsufficientReason, MismatchDimension, RecipientSet, TransferId,
-    Verdict, evaluate_admission, evaluate_commitments, finding_statement, publish_finding,
-    sign_commitment, verify_commitment,
+    Verdict, evaluate_admission, evaluate_commitments, evaluate_receipts, finding_statement,
+    publish_finding, sign_commitment, verify_commitment,
 };
 use ed25519_dalek::{Signer, SigningKey};
 use proptest::prelude::*;
@@ -268,9 +268,14 @@ proptest! {
         );
         let verdict = evaluate_admission(&verified_c, &non_member_r);
         prop_assert!(verdict.is_contradiction());
-        if let Verdict::Contradiction(finding) = &verdict {
+        if let Verdict::Contradiction(case) = verdict {
+            prop_assert_eq!(case, ContradictionCase::NonMemberAdmission);
+            // The finding itself is carried by evaluate_receipts.
+            let (receipts_verdict, finding) = evaluate_receipts(&verified_c, &[non_member_r]);
+            prop_assert_eq!(receipts_verdict, verdict);
+            let finding = finding.unwrap();
             prop_assert_eq!(finding.case, ContradictionCase::NonMemberAdmission);
-            let stmt = finding_statement(finding).unwrap();
+            let stmt = finding_statement(&finding).unwrap();
             prop_assert!(stmt.starts_with(FINDING_STATEMENT_DOMAIN));
         }
 
@@ -358,13 +363,18 @@ proptest! {
         // Identical commitments are Consistent; divergent recipient sets are DivergentCommitments.
         prop_assert_eq!(
             evaluate_commitments(&c1, &c1),
-            Verdict::InsufficientEvidence(InsufficientReason::Consistent)
+            (
+                Verdict::InsufficientEvidence(InsufficientReason::Consistent),
+                None
+            )
         );
-        let div_verdict = evaluate_commitments(&c1, &c2);
+        let (div_verdict, div_finding) = evaluate_commitments(&c1, &c2);
         prop_assert!(div_verdict.is_contradiction());
-        let Verdict::Contradiction(finding_a) = div_verdict else {
+        let Verdict::Contradiction(div_case) = div_verdict else {
             panic!("expected divergent commitment contradiction");
         };
+        prop_assert_eq!(div_case, ContradictionCase::DivergentCommitments);
+        let finding_a = div_finding.expect("contradiction finding");
         prop_assert_eq!(finding_a.case, ContradictionCase::DivergentCommitments);
 
         // Counter deduplicates repeat reports of the same object and expires cleanly.

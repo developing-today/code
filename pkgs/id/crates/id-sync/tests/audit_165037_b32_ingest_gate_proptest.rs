@@ -164,13 +164,13 @@ proptest! {
         // 8. FutureSkew
         let future = sign_envelope(&key, &signer, &scope, &payload, event_id, now + 6);
         let future_err = gate.admit(path, &future, now).unwrap_err();
-        prop_assert_eq!(future_err, RejectReason::FutureSkew);
+        prop_assert_eq!(future_err.clone(), RejectReason::FutureSkew);
         prop_assert!(future_err.is_freshness_error());
 
         // 9. Stale
         let stale = sign_envelope(&key, &signer, &scope, &payload, event_id, now - 61);
         let stale_err = gate.admit(path, &stale, now).unwrap_err();
-        prop_assert_eq!(stale_err, RejectReason::Stale);
+        prop_assert_eq!(stale_err.clone(), RejectReason::Stale);
         prop_assert!(stale_err.is_freshness_error());
 
         // All refusals must leave gate state completely untouched.
