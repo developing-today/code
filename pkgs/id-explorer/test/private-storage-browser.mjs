@@ -134,7 +134,22 @@ export async function privateStorageBrowser(browser) {
     await user.review("id");
     await user.see("Your storage");
     await user.fits();
-    await user.button("Back to inbox").tap();
+    // Intercept an actual usage read while leaving storage. The panel
+    // must cancel the request even though the account remains signed in.
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    await user.page.route(endpoint, async route => {
+      assert.equal(route.request().postDataJSON().method, "account");
+      started.resolve();
+      await release.promise;
+      await route.abort().catch(() => {});
+    }, { times: 1 });
+    const cancelled = user.page.waitForEvent("requestfailed", req => req.url() === endpoint);
+    try {
+      await user.button("Refresh usage").tap();
+      await started.promise;
+      await user.button("Back to inbox").tap();
+      await cancelled;
+    } finally { release.resolve(); }
     await user.see("No notifications to show.");
     assert.equal(await user.page.locator('[aria-label="Storage usage"]').count(), 0);
     await user.button("Storage").tap();
