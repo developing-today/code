@@ -1,8 +1,8 @@
 // The trusted caller supplies policy. An uploaded manifest never chooses the
 // worker, the admission key, the grants, the budget or the status provider.
-import { activeScope, ceiling, keyOf, privileges } from "./scopes.mjs";
 import { MAX_ANSWER } from "../graph-read.mjs";
 import { check, Refusal } from "./instrument.mjs";
+import { activeScope, ceiling, keyOf, privileges } from "./scopes.mjs";
 
 const hash = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const ref = value => typeof value === "string" && /^content\/raw-blake3-256\.[a-f0-9]{64}$/.test(value);
