@@ -195,7 +195,7 @@ async function check(work) {
     } finally { await context.close(); }
   }
   for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
-      "graph/blake3.mjs", "player/graph-stream.mjs", "player/apps/" + id + "-web.wasm"])
+      "graph/blake3.mjs", "graph/cache-summary.mjs", "player/graph-stream.mjs", "player/apps/" + id + "-web.wasm"])
       assert.ok(served.has(origin + "/try/" + file), file);
   assert.deepEqual(errors, []);
   console.log("PASS", mode, served.size, "Android local asset URLs including app-private module");

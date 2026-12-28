@@ -24,7 +24,7 @@ final class OfflineAssets {
             "try/platforms/first-load-notice.mjs", "try/platforms/system-registry.mjs",
             "try/graph/android-ordered.mjs", "try/graph/ordered-reads.mjs", "try/graph/pack.mjs",
             "try/graph/blake3.mjs", "try/graph/batch.mjs", "try/graph/bundle-manifest.mjs",
-            "try/graph/chunks.mjs", "try/graph/read-pull.mjs")));
+            "try/graph/cache-summary.mjs", "try/graph/chunks.mjs", "try/graph/read-pull.mjs")));
     private static final Set<String> STATIC_FILES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
             "catalog.json", "player.css", "styles.css",
             "boards.css", "checklist.css", "vault.css",
