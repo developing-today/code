@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Spec-derived table tests for `id_core::history_read`.
 //!
 //! Covers `RetainedRange::holds`, `HistoryGate::open`, `HistoryGate::page`,

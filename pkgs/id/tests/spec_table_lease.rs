@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Spec-derived table tests for `id_core::lease`.
 //!
 //! Covers `LeasePolicy`, `LeaseTable` grant/renew/cancel/reap/check_fence,

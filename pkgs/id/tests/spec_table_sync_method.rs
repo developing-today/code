@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Spec-derived test table for `id::sync_method` (Refs #20793, #20785).
 
 use id::sync_method::{

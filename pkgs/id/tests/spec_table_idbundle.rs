@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Spec-derived table tests for `id_core::idbundle`.
 //!
 //! Covers `IDBUNDLE_MAGIC`, `IdBundleV1::pack` / `to_bytes` / `from_bytes_verified`

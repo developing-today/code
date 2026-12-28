@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 //! Spec-derived table tests for `id_core::opaque_login`.
 //!
 //! Covers `OFFLINE_GUESSING_DISCLOSURE`, `OpaqueServer` key roundtrip,
