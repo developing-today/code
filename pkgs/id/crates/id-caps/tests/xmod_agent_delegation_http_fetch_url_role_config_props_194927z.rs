@@ -294,12 +294,12 @@ proptest! {
         bad_port in 65_536u32..=99_999,
     ) {
         let lower = host.to_ascii_lowercase();
-        prop_assert!(validate_http_fetch_entry(&format!("https://{lower}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{lower}/path")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("user@{lower}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("*.{lower}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{lower} extra")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{lower}:{bad_port}")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("https://{lower}")).is_err(), "expected rejection");
+        prop_assert!(validate_http_fetch_entry(&format!("{lower}/path")).is_err(), "expected rejection");
+        prop_assert!(validate_http_fetch_entry(&format!("user@{lower}")).is_err(), "expected rejection");
+        prop_assert!(validate_http_fetch_entry(&format!("*.{lower}")).is_err(), "expected rejection");
+        prop_assert!(validate_http_fetch_entry(&format!("{lower} extra")).is_err(), "expected rejection");
+        prop_assert!(validate_http_fetch_entry(&format!("{lower}:{bad_port}")).is_err(), "expected rejection");
 
         let ftp_url = format!("ftp://{lower}/file");
         let cred_url = format!("https://alice:secret@{lower}/api");
@@ -307,7 +307,7 @@ proptest! {
         prop_assert!(validate_http_fetch_url(&cred_url).is_err());
         prop_assert!(!http_fetch_entry_admits(&lower, &ftp_url));
         prop_assert!(!http_fetch_entry_admits(&lower, &cred_url));
-        prop_assert!(!http_fetch_entry_admits(&format!("{lower}:{bad_port}"), &format!("https://{lower}/")));
+        prop_assert!(!http_fetch_entry_admits(&format!("{lower}:{bad_port}"), &format!("https://{lower}/")), "expected non-admission");
     }
 
     /// 7. `http_fetch_url` port isolation, subdomain non-inheritance, and `HttpFetchSource` serde parity.
@@ -319,21 +319,21 @@ proptest! {
         lifetime_ms in prop::option::of(1u64..=3_600_000),
     ) {
         let lower = host.to_ascii_lowercase();
-        prop_assert!(http_fetch_entry_admits(&host, &format!("http://{lower}/a")));
-        prop_assert!(http_fetch_entry_admits(&host, &format!("http://{lower}:80/a")));
-        prop_assert!(http_fetch_entry_admits(&host, &format!("https://{lower}/a")));
-        prop_assert!(http_fetch_entry_admits(&host, &format!("https://{lower}:443/a")));
-        prop_assert!(http_fetch_entry_admits(&host, &format!("https://{lower}./a")));
+        prop_assert!(http_fetch_entry_admits(&host, &format!("http://{lower}/a")), "expected admission");
+        prop_assert!(http_fetch_entry_admits(&host, &format!("http://{lower}:80/a")), "expected admission");
+        prop_assert!(http_fetch_entry_admits(&host, &format!("https://{lower}/a")), "expected admission");
+        prop_assert!(http_fetch_entry_admits(&host, &format!("https://{lower}:443/a")), "expected admission");
+        prop_assert!(http_fetch_entry_admits(&host, &format!("https://{lower}./a")), "expected admission");
 
-        prop_assert!(!http_fetch_entry_admits(&host, &format!("http://{lower}:{non_default_port}/a")));
-        prop_assert!(!http_fetch_entry_admits(&host, &format!("https://{lower}:{non_default_port}/a")));
-        prop_assert!(!http_fetch_entry_admits(&host, &format!("https://{sub}.{lower}/a")));
+        prop_assert!(!http_fetch_entry_admits(&host, &format!("http://{lower}:{non_default_port}/a")), "expected non-admission");
+        prop_assert!(!http_fetch_entry_admits(&host, &format!("https://{lower}:{non_default_port}/a")), "expected non-admission");
+        prop_assert!(!http_fetch_entry_admits(&host, &format!("https://{sub}.{lower}/a")), "expected non-admission");
 
         let pinned_entry = format!("{lower}:{non_default_port}");
-        prop_assert!(http_fetch_entry_admits(&pinned_entry, &format!("http://{lower}:{non_default_port}/x")));
-        prop_assert!(http_fetch_entry_admits(&pinned_entry, &format!("https://{lower}:{non_default_port}/x")));
-        prop_assert!(!http_fetch_entry_admits(&pinned_entry, &format!("https://{lower}/x")));
-        prop_assert!(!http_fetch_entry_admits(&pinned_entry, &format!("https://{lower}:443/x")));
+        prop_assert!(http_fetch_entry_admits(&pinned_entry, &format!("http://{lower}:{non_default_port}/x")), "expected admission");
+        prop_assert!(http_fetch_entry_admits(&pinned_entry, &format!("https://{lower}:{non_default_port}/x")), "expected admission");
+        prop_assert!(!http_fetch_entry_admits(&pinned_entry, &format!("https://{lower}/x")), "expected non-admission");
+        prop_assert!(!http_fetch_entry_admits(&pinned_entry, &format!("https://{lower}:443/x")), "expected non-admission");
 
         let source = HttpFetchSource {
             entry: pinned_entry.clone(),
@@ -548,7 +548,7 @@ proptest! {
             entry: canon_entry.clone(),
             capture_lifetime_ms: Some(rec.definition.lifetime_min_secs.saturating_mul(1_000)),
         };
-        prop_assert!(http_fetch_source_admits(&source, &format!("https://{canon_entry}/data")));
-        prop_assert!(!http_fetch_source_admits(&source, &format!("https://{canon_entry}:8443/data")));
+        prop_assert!(http_fetch_source_admits(&source, &format!("https://{canon_entry}/data")), "expected admission");
+        prop_assert!(!http_fetch_source_admits(&source, &format!("https://{canon_entry}:8443/data")), "expected non-admission");
     }
 }
