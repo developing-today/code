@@ -194,7 +194,11 @@ fn test_signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<
     wrong.origin = "a1".repeat(32);
     assert!(OpaqueRelay::open(&retained, &wrong, 16 << 20).is_err());
     let mut store = OpaqueRelay::open(&retained, &d, 16 << 20)?;
-    assert!(leader.retain_packet(start, &mut store, &wire, cleared).is_err());
+    assert_eq!(leader.retain_packet(start, &mut store, &wire, cleared)?, committed);
+    let mut other_devices = devices(&audience, &[1, 2, 3, 6])?;
+    let rival = leader.send(owner_live, &admin, &frame(0)?, Some(&mut other_devices[0]), cleared)?;
+    let conflict = leader.retain_packet(owner_live, &mut store, &rival.encode()?, cleared).unwrap_err();
+    assert!(conflict.is::<id_store::collab_graph::DocumentConflict>());
     assert!(peer.relay_packet(Live { leaf: None, ..delegated }, &store, cleared).is_err());
     assert!(peer.relay_packet(Live { now_ms: 90_000, ..delegated }, &store, cleared).is_err());
     assert!(peer.relay_packet(read, &store, |_, _| false).is_err());

@@ -8,9 +8,9 @@ use std::path::Path;
 
 use anyhow::{Context as _, Result, ensure};
 use id_events::groups::Key;
-use id_store::collab_graph::{Batch, Descriptor, Session};
+use id_store::collab_graph::{Batch, Descriptor, DocumentConflict, Session};
 use p2panda_core::Hash;
-use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
+use redb::{Database, ReadableDatabase as _, ReadableTable as _, ReadableTableMetadata as _, TableDefinition};
 
 use super::super::signed::{Live, SignedGroup};
 use super::audit::{Admission, Evidence};
@@ -64,11 +64,40 @@ impl OpaqueRelay {
         Ok(Self { db, doc, limit })
     }
 
-    fn retain(&mut self, opening: &Session, position: Position<'_>, batch: &Batch, wire: &[u8]) -> Result<()> {
+    fn retain(&mut self, opening: &Session, position: Position<'_>, packet: &Packet, wire: &[u8]) -> Result<()> {
         ensure!(opening.doc == self.doc, "wrong document");
+        let batch = &packet.batch;
         let tx = self.db.begin_write()?;
         {
             let mut rows = tx.open_table(RECORDS)?;
+            let key = slot(opening, batch.sequence);
+            let author_key = format!("operation/{}/{}", batch.author, batch.author_sequence);
+            let used = u64::from_le_bytes(rows.get("used")?.context("missing relay charge")?.value().try_into()?);
+            let charge = |size: usize| -> Result<u64> {
+                let total = used.checked_add(u64::try_from(size)?).context("relay capacity")?;
+                ensure!(total <= self.limit, "relay capacity");
+                Ok(total)
+            };
+            let occupied = rows.get(key.as_str())?.map(|item| item.value().to_vec());
+            if occupied.as_deref() == Some(wire) {
+                // An exact retry must retain the same author position.
+                let recorded = rows.get(author_key.as_str())?.context("missing author position")?;
+                ensure!(recorded.value() == batch.operation.as_bytes(), "wrong author position");
+                return Ok(());
+            }
+            if occupied.is_some() || rows.get(author_key.as_str())?.is_some() {
+                // Preserve the conflicting signed commitment, never a
+                // replacement body. This does not advance either frontier.
+                let conflict = format!("conflict/{}", batch.operation);
+                if rows.get(conflict.as_str())?.is_none() {
+                    let total = charge(packet.header.len())?;
+                    rows.insert(conflict.as_str(), packet.header.as_slice())?;
+                    rows.insert("used", total.to_le_bytes().as_slice())?;
+                }
+                drop(rows);
+                tx.commit()?;
+                return Err(DocumentConflict { rebase_at: None }.into());
+            }
             // Compare both persisted frontiers. A restarted session may
             // reset the session tip but never the per-document author tip.
             for (key, prior) in [
@@ -87,11 +116,9 @@ impl OpaqueRelay {
                 let packet = Packet::decode(stored.value(), true)?;
                 ensure!(packet.opening == *opening && packet.batch == *last, "opening changed");
             }
-            let used = u64::from_le_bytes(rows.get("used")?.context("missing relay charge")?.value().try_into()?);
-            let total = used.checked_add(u64::try_from(wire.len())?).context("relay capacity")?;
-            ensure!(total <= self.limit, "relay capacity");
-            let key = slot(opening, batch.sequence);
-            ensure!(rows.insert(key.as_str(), wire)?.is_none(), "occupied relay position");
+            let total = charge(wire.len())?;
+            rows.insert(key.as_str(), wire)?;
+            rows.insert(author_key.as_str(), batch.operation.as_bytes())?;
             rows.insert("used", total.to_le_bytes().as_slice())?;
         }
         tx.commit()?;
@@ -136,7 +163,7 @@ impl SignedGroup<'_> {
             let packet = Packet::decode(wire, true)?;
             let (batch, author) = checked(&delivery, live, &packet)?;
             ensure!(author == live.actor, "wrong writer");
-            relay.retain(live.opening, live.position, batch, wire)?;
+            relay.retain(live.opening, live.position, &packet, wire)?;
             Ok(batch.clone())
         })
     }
