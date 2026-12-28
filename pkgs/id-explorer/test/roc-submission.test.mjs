@@ -1,87 +1,13 @@
+import { previewRocEntry } from "../scripts/roc-submission.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { digest } from "../graph/pack.mjs";
-import { submitRocEntry } from "../scripts/roc-submission.mjs";
 import { Catalog } from "../src/catalog.mjs";
-import { PublisherAccounts } from "../src/identity.mjs";
-import { admitRocBuild } from "../src/roc-build.mjs";
-import { catalogDb } from "./catalog-db.mjs";
-import { fixture } from "./roc-build-fixture.mjs";
+import { setup } from "./roc-submission-fixture.mjs";
 import { signIn } from "./roc-supervisor-connected.mjs";
 
 const encode = text => new TextEncoder().encode(text);
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
-
-async function setup(t, { group = false, allowances = true, first = false, extra = {} } = {}) {
-  const f = await fixture();
-  const { source, service, files, attest, visits, lookups } = f;
-  const storage = catalogDb();
-  t.after(storage.close);
-  const accounts = new PublisherAccounts(storage);
-  const { reader, request } = await signIn(accounts);
-  const origin = new URL(request.url).origin;
-  const cookie = request.headers.get("cookie");
-  const catalog = new Catalog(storage.sql, []);
-  if (allowances) catalog.enablePrivateAllowances();
-  const publisher = group ? "g-publishers" : reader;
-  const actor = { id: reader };
-  const admin = { ...actor, admin: true };
-  const write = command => storage.transactionSync(() => catalog.write(admin, command));
-  if (group) write({ op: "grant", namespace: publisher, member: reader });
-  const listing = { namespace: publisher, name: "checklist", shards: 1 };
-  const publish = bytes => storage.transactionSync(() => catalog.write(actor, {
-    op: "publish", listing, filename: "package", bytes: new Uint8Array(bytes).buffer, sha256: sha(bytes),
-  }));
-  const before = encode("documentation");
-  const draft = first ? catalog.planPublication(actor, { ...listing, kind: "app",
-    description: "Make a list", version: "1", platforms: ["Web"], topology: "local",
-    primaryGenre: "productivity", ...extra }) : undefined;
-  const { id: app } = draft ?? publish(before);
-  const previous = () => catalog.published(app, publisher, sha(before));
-  const hide = hidden => write({ op: "hide", id: app, hidden });
-  const usage = () => catalog.publicationAllowance(actor, { op: "allowance", namespace: publisher }).usage;
-  const limits = overrides => storage.transactionSync(() => catalog.publicationAllowance(admin,
-    { op: "set_allowance", namespace: publisher,
-      limits: { apps: 1, storageBytes: 1 << 20, uploadsPerMinute: 60, ...overrides } }));
-  Object.assign(service, { publisher, app, sourceRoot: "checklist" });
-  const { bytes, file, ...decision } = files.get(source);
-  const policy = service.scope;
-  const scope = member => digest(encode(JSON.stringify(["id.roc.upload/v1", policy, app, publisher, member, source])));
-  const profile = { ...service,
-    authorizeEntry(grant) {
-      if (grant.id !== source) return null;
-      assert.equal(grant.scope, policy);
-      assert.equal(grant.submission, scope(grant.actor));
-      assert.deepEqual(grant.file, file);
-      return decision;
-    },
-    authorizedFile(grant) {
-      assert.notEqual(grant.id, source);
-      assert.equal(grant.scope, policy);
-      assert.equal(grant.submission, scope(grant.actor));
-      return service.authorizedFile(grant);
-    },
-  };
-  async function warm(bytes) {
-    service.scope = scope(reader);
-    const packet = await admitRocBuild(source, service, await attest(bytes));
-    visits.length = lookups.length = 0;
-    return packet;
-  }
-  const host = { origin, storage, catalog, accounts, profile, draft };
-  const upload = (headers, body = bytes, signal) => new Request(origin + "/owned", {
-    method: "POST", headers: { origin, cookie, "content-type": "text/plain",
-      "content-length": String(body.length), ...headers }, body, signal,
-  });
-  const submit = (req = upload()) => submitRocEntry(req, host);
-  const logout = () => accounts.handle(new Request(origin + "/try/store/auth", {
-    method: "POST", headers: { origin, cookie, "content-type": "application/json" },
-    body: JSON.stringify({ op: "logout" }),
-  }));
-  return { ...f, host, catalog, draft, profile, upload, submit, actor, publisher, write, publish, previous,
-    hide, limits, usage, accounts, warm, logout, decision };
-}
 
 test("a signed-in publisher may reuse only the exact private entry and readers need a live publication", async t => {
   const { profile, submit, visits, source, logout, previous, warm, publish, hide, cache } = await setup(t);
@@ -316,4 +242,79 @@ test("first release uses real R2 reservation and cleanup, reauthorizing after th
     assert.equal(usage().reservedApps, 0);
     assert.equal(usage().uploadsPerMinute, 3);
   }
+});
+
+test("private preview oracle: the exact actor and device can open one signed draft without publication", async t => {
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const { host, accounts, catalog, draft, upload, warm, decision, actor, usage, logout } =
+    await setup(t, { first: true, keys });
+  const built = await warm();
+  const post = (request = upload(), origin = host.origin) => new Request(host.origin, {
+    method: "POST", headers: { origin, cookie: request.headers.get("cookie") },
+  });
+  const preview = await previewRocEntry(upload(), host);
+  assert.deepEqual(Object.keys(preview).sort(), ["app", "author", "build", "current", "expires", "read"]);
+  assert.ok(Object.isFrozen(preview));
+  assert.equal(preview.app, draft.id);
+  assert.equal(preview.author, actor.id);
+  assert.equal(preview.build, built.build);
+  const first = await preview.read(post());
+  assert.deepEqual(Object.keys(first).sort(), ["bytes", "record", "signature"]);
+  assert.deepEqual(first.bytes, built.bytes);
+  assert.equal(JSON.parse(first.record).expires, preview.expires);
+  assert.ok(preview.expires <= Date.now() + 60_000);
+  first.bytes.fill(0);
+  first.signature.fill(0);
+  const next = await preview.read(post());
+  assert.deepEqual(next.bytes, built.bytes);
+  assert.equal(next.record, first.record);
+  assert.equal(await preview.current(post()), true);
+  const { request } = await signIn(accounts);
+  const otherSession = await signIn(accounts, keys);
+  assert.equal(otherSession.reader, actor.id);
+  for (const denied of [post(request), post(otherSession.request), post(upload(), "https://elsewhere.invalid"),
+    new Request(host.origin), upload()]) {
+    await assert.rejects(preview.read(denied), /submission-denied/);
+    assert.equal(await preview.current(denied), false);
+  }
+  decision.allowed = false;
+  await assert.rejects(preview.read(post()), /entry-denied/);
+  assert.equal(await preview.current(post()), false);
+  decision.allowed = true;
+  assert.equal((await logout()).status, 200);
+  assert.equal(await preview.current(post()), false);
+  await assert.rejects(preview.read(post()), /submission-denied/);
+  assert.deepEqual(catalog.rows("SELECT * FROM releases"), []);
+  assert.deepEqual(catalog.rows("SELECT * FROM release_history"), []);
+  assert.equal(usage().apps, 0);
+  assert.equal(usage().uploadsPerMinute, 1);
+});
+
+test("private preview oracle: no existing listing or group fallback, stale and replaced drafts fail closed", async t => {
+  for (const options of [{ first: false }, { first: true, group: true }]) {
+    const { host, upload, warm, usage, lookups } = await setup(t, options);
+    await warm();
+    const before = usage();
+    await assert.rejects(previewRocEntry(upload(), host), /submission-denied/);
+    assert.deepEqual(lookups, []);
+    assert.deepEqual(before, usage());
+  }
+  const { host, upload, warm, ledger, submit, catalog, publisher } = await setup(t, { first: true });
+  await warm();
+  const post = () => new Request(host.origin, { method: "POST",
+    headers: { origin: host.origin, cookie: upload().headers.get("cookie") } });
+  const preview = await previewRocEntry(upload(), host);
+  ledger.state.allowed = false;
+  assert.equal(await preview.current(post()), false);
+  await assert.rejects(preview.read(post()));
+  ledger.state.allowed = true;
+  assert.equal(await preview.current(post()), true);
+  // Publication requires a distinct submission. The preview cannot
+  // become a named run, even if the released Wasm bytes are identical.
+  const separate = await submit();
+  assert.equal(separate.packet.build, preview.build);
+  const { id } = await separate.publishFirst();
+  assert.ok(catalog.published(id, publisher, sha(separate.packet.bytes)));
+  assert.equal(await preview.current(post()), false);
+  await assert.rejects(preview.read(post()), /submission-denied/);
 });
