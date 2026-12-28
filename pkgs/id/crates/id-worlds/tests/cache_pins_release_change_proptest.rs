@@ -262,7 +262,7 @@ proptest! {
         let outcome = plan_downgrade(&rec, &prior, current_seq, reverse_migration);
         if current_seq < activated_at_seq {
             prop_assert_eq!(
-                outcome,
+                outcome.clone(),
                 Err(DowngradeRefusal::JournalBehindActivation {
                     current: current_seq,
                     activated: activated_at_seq,
@@ -272,21 +272,21 @@ proptest! {
             let since = current_seq - activated_at_seq;
             if since == 0 && prior_checkpoint_retained {
                 prop_assert_eq!(
-                    outcome,
+                    outcome.clone(),
                     Ok(DowngradePlan::RestoreCheckpoint {
                         checkpoint_seq: activated_at_seq,
                     })
                 );
             } else if reverse_migration {
                 prop_assert_eq!(
-                    outcome,
+                    outcome.clone(),
                     Ok(DowngradePlan::ReverseMigrate {
                         carried_entries: since,
                     })
                 );
             } else if prior_checkpoint_retained {
                 prop_assert_eq!(
-                    outcome,
+                    outcome.clone(),
                     Ok(DowngradePlan::RestoreCheckpointAndBranch {
                         checkpoint_seq: activated_at_seq,
                         branch_first_seq: activated_at_seq + 1,
@@ -295,7 +295,7 @@ proptest! {
                 );
             } else {
                 prop_assert_eq!(
-                    outcome,
+                    outcome.clone(),
                     Err(DowngradeRefusal::NoSafePath { stranded: since })
                 );
             }
