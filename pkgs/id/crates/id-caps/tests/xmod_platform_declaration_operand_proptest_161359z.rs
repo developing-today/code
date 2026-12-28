@@ -83,7 +83,7 @@ proptest! {
             if let Err(err) = res {
                 prop_assert_eq!(err.missing.len(), 1);
                 prop_assert_eq!(&err.missing[0].component, &missing_comp);
-                prop_assert_eq!(err.missing[0].why, Absence::MissingComponent);
+                prop_assert_eq!(&err.missing[0].why, &Absence::MissingComponent);
             }
         } else {
             prop_assert!(res.is_ok());
@@ -91,7 +91,7 @@ proptest! {
                 prop_assert!(comp.integrated.is_empty());
                 prop_assert_eq!(comp.degraded.len(), 1);
                 prop_assert_eq!(&comp.degraded[0].component, &missing_comp);
-                prop_assert_eq!(comp.degraded[0].why, Absence::MissingComponent);
+                prop_assert_eq!(&comp.degraded[0].why, &Absence::MissingComponent);
             }
         }
     }
