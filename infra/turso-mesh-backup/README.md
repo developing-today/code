@@ -7,8 +7,10 @@ the export seam (the `export-turso.sh` proven path with its repair
 filter), builds the slice-1 export manifest, streams the dump through
 zstd, and takes one restic snapshot — compressed dump + manifest
 together — tagged `class-a`, `mesh=turso-mesh`, `db=<name>` against
-the dedicated repository `restic-turso-mesh` (live: the R2
-`supabase-backups` bucket). Retention after each run: keep-daily 7 /
+the dedicated repository `restic-turso-mesh` (active offsite target:
+the private dedicated Drive Restic repo `rclone:backupdrive:`, whose
+folder may retain the historic name `supabase-backups`; migrated off
+legacy R2). Retention after each run: keep-daily 7 /
 keep-weekly 8 / keep-monthly 12 with `--prune` (design §5).
 
 `systemd/` holds the templated service `turso-mesh-restic@.service`
@@ -28,8 +30,11 @@ The class-B daily composition is
 backup timers were installed/enabled 2026-12-03 under #14247/#14250,
 and `turso-mesh-restic-class-b.timer` was installed/enabled/active
 2026-12-05). Its strict entrypoint is
-`pkgs/cold-store-reaper/scripts/turso-mesh-restic-class-b-daily.sh`:
-the timer calls it with `--today`; a supervised/manual replay may pass
+`pkgs/cold-store-reaper/scripts/turso-mesh-restic-class-b-daily.sh`
+(`(--date YYYY-MM-DD | --today) [--no-retention] [--drive-only]`):
+the timer unit invokes it with `--today --no-retention --drive-only`
+(deferring retention and requiring `TURSO_MESH_RESTIC_REPOSITORY` to
+match `rclone:backupdrive:?*`); a supervised/manual replay may pass
 `--date YYYY-MM-DD`. It captures the complete one-name-per-line output of
 `turso db list`, then passes that inventory and date through the class-B
 cohort planner, class-B `turso-mesh-export-one.sh` adapter, and Restic
@@ -94,7 +99,9 @@ selected store (`r2`, `laptop`, or `drive`) into temporary scratch,
 rebuilds SQLite from the compressed dump, and compares the restored dump
 SHA-256 plus every table's row count and content hash with the adjacent
 export manifest. It writes the watchdog receipt
-`<record-dir>/class-a.<store>.json` only after all three databases pass;
+`<record-dir>/class-a.<store>.json` only after all three `CLASS_A_DATABASES`
+entries in `turso-mesh-class-a.py` (`atlas`, `fleet-platform`, and preserved
+historical `fleet-queue` snapshots) pass;
 a failed restore or mismatch writes a failed receipt naming the database
 and the mismatch.
 
