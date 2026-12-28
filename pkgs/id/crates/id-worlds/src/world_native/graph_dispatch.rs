@@ -12,9 +12,10 @@ use id_caps::query_policy::QuerySensitivity;
 use id_core::portable_graph::{cid, validate};
 
 use super::graph_reads::scalar;
-use super::{NativeLimits, NativeProgram, OP_VIEW, graph_pages, graph_reads, is_native_module};
+use super::{NativeLimits, NativeProgram, OP_GRAPH_RESULT, OP_VIEW};
+use super::{graph_pages, graph_reads, is_native_module};
 use crate::program_bundle::{ProgramBundle, release_manifest_identity};
-use crate::world::WorldProgram;
+use crate::world::{WorldEvent, WorldEventKind, WorldProgram};
 use crate::world_caps::{MAX_EVENT_BYTES, parse_wants};
 
 /// Host-only input for one turn. The bundle signature identifies the
@@ -63,7 +64,8 @@ impl Launch<'_> {
                 && manifest.capability_release.as_ref().is_some_and(|release| {
                     release.requested.iter().any(|name| name == "graph.get")
                 })
-                && release_manifest_identity(&self.bundle.record().manifest) == self.manifest_sha256,
+                && release_manifest_identity(&self.bundle.record().manifest)
+                    == self.manifest_sha256,
             "native graph admission denied"
         );
         Ok(())
@@ -104,12 +106,16 @@ impl Launch<'_> {
     fn finish(
         &self,
         mut worker: NativeProgram,
+        preview: Option<String>,
         answers: &str,
         active: &dyn Fn() -> bool,
     ) -> Result<Output> {
         ensure!(active() && idle(&mut worker)?, "unsettled graph read");
         let output = Output {
-            view: worker.text_call(OP_VIEW)?,
+            view: match preview {
+                Some(view) => view,
+                None => worker.text_call(OP_VIEW)?,
+            },
             snapshot: worker.snapshot()?,
             records: worker.records()?,
             receipt: self.receipt(answers)?,
@@ -121,7 +127,7 @@ impl Launch<'_> {
     fn file_turn<T>(
         &self,
         grant: &graph_reads::Grant<'_>,
-        dispatch: impl FnOnce(&mut NativeProgram, &graph_reads::Grant<'_>) -> Result<(String, T)>,
+        dispatch: impl FnOnce(&mut FileWorker, &graph_reads::Grant<'_>) -> Result<(String, T)>,
     ) -> Result<(Output, T)> {
         self.check(grant.publisher, grant.app, grant.build_sha256)?;
         ensure!(
@@ -135,18 +141,48 @@ impl Launch<'_> {
             "unbound graph file"
         );
         let active = || {
-            (grant.active)()
-                && self.public(&descriptor)
-                && self.public(content)
-                && (grant.active)()
+            (grant.active)() && self.public(&descriptor) && self.public(content) && (grant.active)()
         };
         let scoped = graph_reads::Grant {
             active: &active,
             ..*grant
         };
-        let mut worker = self.start(&active)?;
+        let mut worker = FileWorker {
+            program: self.start(&active)?,
+            preview: None,
+        };
         let (answers, journal) = dispatch(&mut worker, &scoped)?;
-        Ok((self.finish(worker, &answers, &active)?, journal))
+        ensure!(worker.preview.is_some(), "missing graph preview");
+        let output = self.finish(worker.program, worker.preview, &answers, &active)?;
+        Ok((output, journal))
+    }
+}
+
+// The ordinary worker restores its last snapshot before OP_VIEW. A file
+// preview intentionally omitted from saves must be projected at delivery.
+struct FileWorker {
+    program: NativeProgram,
+    preview: Option<String>,
+}
+
+impl WorldProgram for FileWorker {
+    fn wants(&mut self) -> Result<Option<String>> {
+        self.program.wants()
+    }
+
+    fn update(&mut self, input: &WorldEvent) -> Result<()> {
+        let WorldEventKind::System { event } = &input.kind else {
+            anyhow::bail!("expected graph host event");
+        };
+        ensure!(
+            input.participant_id == 0 && self.preview.is_none() && event.len() <= MAX_EVENT_BYTES,
+            "invalid graph host event"
+        );
+        let bytes = self
+            .program
+            .call(OP_GRAPH_RESULT, event.as_bytes().to_vec())?;
+        self.preview = Some(String::from_utf8(bytes)?);
+        Ok(())
     }
 }
 
@@ -246,7 +282,7 @@ impl NativeProgram {
                 && seen.borrow().iter().all(|id| eligible(id))
                 && eligible(grant.object)
         };
-        let output = launch.finish(worker, &journal.reference()?, &active)?;
+        let output = launch.finish(worker, None, &journal.reference()?, &active)?;
         Ok((output, journal))
     }
 }
@@ -335,7 +371,10 @@ mod tests {
             );
             assert!(host.check("publisher", "core-graph", build).is_err());
             assert!(host.check(publisher, "other", build).is_err());
-            assert!(host.check(publisher, "core-graph", &"a".repeat(64)).is_err());
+            assert!(
+                host.check(publisher, "core-graph", &"a".repeat(64))
+                    .is_err()
+            );
             host.manifest_sha256 = build;
             assert!(host.check(publisher, "core-graph", build).is_err());
         }
@@ -393,10 +432,19 @@ mod tests {
 
     #[cfg(all(feature = "sandbox-exec", target_os = "linux", target_arch = "x86_64"))]
     #[test]
-    #[ignore = "requires the native Core Graph worker and Linux Landlock"]
+    #[ignore = "requires the Core Graph worker, Linux Landlock, WebAssembly and Node"]
     fn native_launch_dispatches_declared_reads_and_replays_offline() -> Result<()> {
         use std::cell::Cell;
 
+        let oracle = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../id-explorer/test/core-graph-read.mjs");
+        let response = std::process::Command::new("node").arg(oracle).output()?;
+        ensure!(
+            response.status.success(),
+            "{}",
+            String::from_utf8_lossy(&response.stderr)
+        );
+        let web: Value = serde_json::from_slice(&response.stdout)?;
         let path = std::env::var_os("ID_GRAPH_CORE_NATIVE").context("missing Core Graph")?;
         let bundle = bundle(std::fs::read(path)?, "core-graph", "graph.get")?;
         let pin = release_manifest_identity(&bundle.record().manifest);
@@ -413,8 +461,16 @@ mod tests {
                 assert_eq!(count, bytes.len());
                 Ok(Some(bytes.to_vec()))
             })?;
+            let expected = &web[id.as_str()];
+            assert_eq!(expected["view"], live.view);
             assert!(live.view.contains("café"));
-            assert!(!live.records.as_deref().context("records")?.contains("café"));
+            let save = live.snapshot.as_deref().context("snapshot")?;
+            assert_eq!(expected["snapshot"], save);
+            assert!(!save.contains("café"));
+            let records = live.records.as_deref().context("records")?;
+            assert_eq!(expected["records"], records);
+            assert_eq!(serde_json::from_str::<Value>(records)?["events"], 2);
+            assert!(!records.contains("café"));
             grant.limits.bandwidth = 0;
             let offline = NativeProgram::replay_graph(&host, &grant, &journal, &live.receipt)?;
             assert_eq!(live.view, offline.view);
@@ -433,7 +489,7 @@ mod tests {
         let mut grant = grant(&bundle, &content, &file)?;
         for answer in [None, Some(b"wrong".to_vec())] {
             let (failed, log) = NativeProgram::dispatch_graph(&host, &grant, |_, _| Ok(answer))?;
-            assert!(!failed.view.contains("café"));
+            assert!(failed.view.contains("Graph object unavailable"));
             let offline = NativeProgram::replay_graph(&host, &grant, &log, &failed.receipt)?;
             assert_eq!(failed.snapshot, offline.snapshot);
         }
@@ -445,7 +501,7 @@ mod tests {
             ..grant
         };
         let (failed, _) = NativeProgram::dispatch_graph(&host, &small, |_, _| unreachable!())?;
-        assert!(!failed.view.contains("café"));
+        assert!(failed.view.contains("Graph object unavailable"));
         let allowed = Cell::new(true);
         let active = || allowed.get();
         grant.active = &active;
