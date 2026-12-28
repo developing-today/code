@@ -133,8 +133,9 @@ proptest! {
                 prop_assert!(c2.is_ok());
                 if let (Ok(v1), Ok(v2)) = (c1, c2) {
                     prop_assert_eq!(v1.closure_key(), v2.closure_key());
-                    prop_assert_eq!(v1.dep_read().by_name(&dep_name), Some(dep_bytes.as_slice()));
-                    prop_assert_eq!(v1.dep_read().by_digest(&dep_id), Some(dep_bytes.as_slice()));
+                    let reader = v1.dep_read();
+                    prop_assert_eq!(reader.by_name(&dep_name), Some(dep_bytes.as_slice()));
+                    prop_assert_eq!(reader.by_digest(&dep_id), Some(dep_bytes.as_slice()));
                 }
 
                 // Missing dependency bytes -> PinnedDepError::Missing.
