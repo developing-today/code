@@ -188,7 +188,7 @@ proptest! {
     }
 
     #[test]
-    fn prop_reply_for_id_env_ingress_revoked_issuer_refuses_without_routing(
+    fn prop_reply_for_id_env_ingress_revoked_capability_refuses_without_routing(
         carrier_name in carrier_strategy(),
         id_byte in any::<u8>(),
         nonce in 1_u64..10_000_u64,
@@ -197,11 +197,16 @@ proptest! {
         let env = build_action_envelope([id_byte; 16], nonce, payload);
         let unit = wrap_for_carrier(&env, carrier_name);
         let tier = carrier::security_tier_of(carrier_name).unwrap();
-        let issuer = pubkey(3);
+        let revoked_capability = env.fields.capability_proof.cap_ids().unwrap()[0];
         let mut transport =
             TransportIngress::new(carrier_name, tier, 4, RecordingConsumer::default());
 
-        let reply = reply_for_id_env_ingress(&mut transport, &unit, VALID_NOW_MS, |k| *k == issuer);
+        let reply = reply_for_id_env_ingress(
+            &mut transport,
+            &unit,
+            VALID_NOW_MS,
+            |cap_id| *cap_id == revoked_capability,
+        );
         match reply {
             Reply::Refused { message } => {
                 prop_assert!(!message.is_empty(), "refusal message should explain reason");
