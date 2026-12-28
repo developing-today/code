@@ -3175,6 +3175,7 @@ function capture() {
 function lockSession() {
   if (locked) return;
   locked = true;
+  replayPanel?.clearHistory?.();
   trail?.clear();
   document.body.dataset.state = "locked";
   arena?.close();
@@ -4005,6 +4006,7 @@ async function start() {
     deps: { ...runtimeApi, ...rendererApi, ...liveSessionApi },
     runStore,
     syncClient: runSync,
+    historyOwner: verifiedRunSyncOwner,
     consentPrefix: manualPrefix,
     defaultPrivate: automaticGameArchive(),
     hosted: isRunHosted(),
@@ -4406,6 +4408,7 @@ document.addEventListener("visibilitychange",()=>{
   if (!locked && app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{
+  replayPanel?.clearHistory?.();
   activity?.flush();
   if (runSession && runSession.lifecycle !== "ended") void persistLocalRun(false);
   void flushRunToServer({ keepalive: true });
