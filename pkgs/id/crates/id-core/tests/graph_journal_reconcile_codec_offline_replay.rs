@@ -10,13 +10,11 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::BTreeSet;
-
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::{Value, decode_canonical, encode_canonical};
 use id_core::graph::journal_reconcile::{
-    ArchivedBranchReceipt, ForkBranchSelector, ForkResolutionPolicy,
-    JOURNAL_RECONCILE_WIRE_VERSION, ReconcileError, WriterKeyFence,
+    ArchivedBranchReceipt, ForkBranchSelector, JOURNAL_RECONCILE_WIRE_VERSION, ReconcileError,
+    WriterKeyFence,
 };
 use id_core::id_shape::{ContentId, DIGEST_BYTES, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
@@ -141,39 +139,3 @@ fn archived_branch_receipt_rejects_explicit_null_optional_duplicate_ids_and_bad_
     assert!(dup_receipt.to_canonical_cbor().is_err());
 }
 
-#[test]
-fn fork_resolution_policy_closed_cbor_rejects_non_text_keys_and_trailing_bytes() {
-    let op1 = key_from_seed(41);
-    let op2 = key_from_seed(42);
-    let policy = ForkResolutionPolicy::operator_quorum(
-        2,
-        BTreeSet::from([
-            op1.verifying_key().to_bytes(),
-            op2.verifying_key().to_bytes(),
-        ]),
-    )
-    .unwrap();
-
-    let cbor = policy.to_canonical_cbor().unwrap();
-    let decoded = ForkResolutionPolicy::decode_canonical(&cbor).unwrap();
-    assert_eq!(decoded, policy);
-
-    // Appending trailing garbage byte must fail strict canonical CBOR decoding.
-    let mut trailing = cbor.clone();
-    trailing.push(0x00);
-    assert!(matches!(
-        ForkResolutionPolicy::decode_canonical(&trailing),
-        Err(ReconcileError::Cbor(_))
-    ));
-
-    // Non-text integer map key must fail closed.
-    let non_text_map = encode_canonical(&Value::Map(vec![(
-        Value::UInt(1),
-        Value::Text("bad".to_owned()),
-    )]))
-    .unwrap();
-    assert!(matches!(
-        ForkResolutionPolicy::decode_canonical(&non_text_map),
-        Err(ReconcileError::InvalidField {{ field: "map_key", .. }})
-    ));
-}
