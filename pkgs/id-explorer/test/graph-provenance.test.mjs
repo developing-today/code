@@ -229,7 +229,13 @@ test("an altered, oversized or unrelated receipt never becomes part of a pull", 
   const extra = await write(uploader, "upload", [id("outside")]);
   const unrelated = new TextDecoder().decode(await store.load(extra));
   for (const change of [
-    rows => { rows[0] = rows[0].replace("author", "other"); },
+    // Parent IDs are digest-sorted. Any of the three ancestors can
+    // occupy the first wire slot. Alter every position independently.
+    ...[0, 1, 2, 3].map(i => rows => {
+      const envelope = JSON.parse(rows[i]);
+      envelope.record.actor = "other";
+      rows[i] = JSON.stringify(envelope);
+    }),
     rows => rows.unshift(rows[0]),
     rows => rows.unshift(unrelated),
     rows => rows.push("x".repeat(4097)),
