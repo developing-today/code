@@ -149,7 +149,39 @@ async function candidateFor(ctx, misses, candidate) {
   covered.sort((a, b) => a - b);
   const inputs = { bundleBytes: file.size, wasteBytes, covered, edgeHot };
   if (edgeBandwidth !== undefined) inputs.edgeBandwidth = edgeBandwidth;
-  return { bundle, inputs, load: () => candidate.load ? candidate.load(hash, ctx.signal) : candidate.bytes };
+  return { bundle, inputs, get edge() { return candidate.edge; },
+    load: () => candidate.load ? candidate.load(hash, ctx.signal) : candidate.bytes };
+}
+
+// Consult only a host-supplied public edge cache. A miss can fall back
+// to the pinned origin. A corrupt entry cannot fall back or be counted.
+async function readEdge(ctx, { cache, key }, size, rows) {
+  const response = await cache.match(key);
+  const reader = response?.body?.getReader();
+  const cancel = () => reader?.cancel().catch(() => {});
+  ctx.signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    for (const row of rows) check(await ctx.permit(row) === "public", "forbidden");
+    if (response === undefined) return;
+    check(response?.status === 200 && reader && !response.redirected &&
+      !response.headers.has("content-encoding"), "unavailable");
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (;;) {
+      ctx.signal?.throwIfAborted();
+      const { done, value } = await reader.read();
+      ctx.signal?.throwIfAborted();
+      if (done) break;
+      check(value instanceof Uint8Array && value.length > 0 && value.length <= bytes.length - at, "content");
+      bytes.set(value, at);
+      at += value.length;
+    }
+    check(at === bytes.length, "content");
+    return bytes;
+  } finally {
+    ctx.signal?.removeEventListener("abort", cancel);
+    await cancel();
+  }
 }
 
 function verifyIndex(bundle, size) {
@@ -227,7 +259,16 @@ async function bundled(ctx, host, misses, candidate, decision) {
   if (reusable) {
     check(candidate.inputs.bundleBytes <= budget.wireBytes, "budget");
     for (const row of rows) check(await ctx.permit(row) === "public", "forbidden");
-    bundle = { ...candidate.bundle, bytes: await candidate.load() };
+    // A cost prediction cannot establish an actual cache hit. The private
+    // edge adapter looks up the pinned container only on the selected path.
+    let bytes;
+    const { edge } = candidate;
+    if (edge) {
+      bytes = await readEdge(ctx, edge, candidate.inputs.bundleBytes, rows);
+      ctx.edgeHit = bytes !== undefined;
+    }
+    if (bytes === undefined) bytes = await candidate.load();
+    bundle = { ...candidate.bundle, bytes };
     verifyIndex(bundle, candidate.inputs.bundleBytes);
   } else {
     const { signer, trust, target, scope: session } = host.bundle ?? {};
@@ -292,7 +333,16 @@ export async function deliverTransfer(host) {
     else if (choice.strategy === "partial") await partial(ctx, host, misses[0]);
     else if (choice.strategy !== "none") await bundled(ctx, host, misses, candidate, choice);
     if (measure) bloom = await measure(trials);
-    for (const row of ctx.rows.values()) await ctx.permit(row);
+    const publicRows = ctx.edgeHit === undefined ? null : new Set();
+    for (const row of ctx.rows.values()) if (await ctx.permit(row) === "public") publicRows?.add(row.object);
+    if (publicRows && candidate.bundle.manifest.items.every(({ object }) => publicRows.has(object))) {
+      // Only the explicit public allowlist may identify a bundle. The
+      // meter independently rechecks its own allowlist on write and read.
+      const bundle = candidate.bundle.hash.slice("content/raw-blake3-256.".length);
+      try {
+        if (host.publicBundle?.(bundle) === true) Object.assign(ctx.evidence, { bundle, edgeHit: ctx.edgeHit });
+      } catch { /* Retain the decision without an edge series. */ }
+    }
     completed = true;
   } finally {
     decision = { ...choice, actualBytes: ctx.actualBytes, completed };

@@ -36,7 +36,8 @@ The seven series retain the following units.
 - Assembly pairs load fraction and custom input bytes with measured milliseconds.
 - Edge entries give hit counts, observations and rates per public bundle per page.
 - Compression reports packed over original bytes per codec and media class.
-- Network pairs bytes per millisecond with round-trip milliseconds.
+- Network pairs framed bytes per millisecond of body read wait with
+  elapsed milliseconds from request dispatch to response headers.
 - Waste reports unused bytes over actual reusable payload bytes.
 - Bloom reports confirmed false hits over known absent probes. Evictions
   and corrupt local entries alone do not establish a false hit.
@@ -52,7 +53,8 @@ Run the SQLite and access fixtures on Fleet from pkgs/id-explorer with
 `node --test test/transfer-meter.test.mjs`. They run the code on workerd
 with a test-only adapter. The bundle encoder supplies a measured assembly
 and compression sample. The delivery fixture verifies a real Bloom hit
-and miss against SQLite. Other series also have controlled observations.
+and miss against SQLite. Additional checks use a local workerd cache
+and a loopback HTTP client with a signed bundle and a framed batch.
 
 For strategy replay, keep the separately authorized policy record pinned by
 its version. The decision includes the indices covered by a reusable bundle,
@@ -87,3 +89,39 @@ withdrawn grant, an inconsistent response or a sample with no eligible
 probes produces no rate. The transfer path stores the two counts beside
 the existing redacted decision. Standalone batch delivery emits only
 the two counts. A missing collector cannot change verified delivery.
+
+## Measuring public edge hits
+
+A trusted host can pass a read-only Cache API handle and a pinned key
+as `candidate.edge = { cache, key }` to `deliverTransfer`. Cache population
+and admission stay with the existing host. No fetch, cache write, new
+lifetime or public route is implied. A miss is an actual `undefined`
+result, followed by verified delivery from the pinned origin. Hits must
+pass the same size, index, signature, membership and classification
+checks. An invalid entry fails closed. The planner's `edgeHot` prediction
+stays independent of the result.
+
+Give the host and the scoped meter the same synchronous `publicBundle`
+allowlist. Its argument is the 64 lowercase hex digits of a public
+bundle digest. Delivery records only completed transfers whose members
+remain public. The meter checks the digest on write and again on read.
+An absent allowlist on the delivery host omits the hit series. Keys,
+receipts and the contents of the cache never enter telemetry.
+
+## Measuring the client transport
+
+Pass the authorized transfer writer as `networkMeter` to `loadBatch`
+or the reconnect host for a remote descriptor batch. Each verified
+request, including any exact repair, has its own timing. A replay,
+cancelled stream or refused batch produces no network observation.
+The scoped writer still controls authorization and retention.
+
+Latency runs from invoking the transport through response headers.
+It includes processing while awaiting the response. The rate uses
+framed bytes divided by elapsed time awaiting reads that returned
+data, excluding local verification, callbacks and cache installs.
+These are client measurements of the selected transport. They are
+unsuitable as raw link capacity or pure propagation delay. A timer
+with no measurable body wait leaves the rate missing. Keep local
+in-process simulation separate from network cohorts. Neither rate nor
+latency is copied from planning inputs.

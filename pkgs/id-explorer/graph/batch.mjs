@@ -223,7 +223,37 @@ export async function serveBatch(body, options) {
   } });
 }
 
-function binary(response, budget, metering, signal) {
+// Time only the outbound request and the awaited body reads. Pauses
+// for verification, installs, callbacks and a concurrent exact repair
+// are not transport wait. Never turn a zero duration into a rate.
+function networkTrial(writer) {
+  if (!writer) return;
+  function now() {
+    try { return performance.now(); } catch { return NaN; }
+  }
+  const start = now();
+  let latencyMs, bytes = 0, waiting = 0, before;
+  return {
+    headers() { latencyMs = now() - start; },
+    begin() { before = now(); },
+    received(length) {
+      const elapsed = now() - before;
+      waiting += elapsed < 0 ? NaN : elapsed;
+      bytes += length;
+    },
+    async report() {
+      try {
+        if (!(latencyMs >= 0 && latencyMs <= Number.MAX_SAFE_INTEGER) || !bytes) return;
+        const row = { latencyMs };
+        const rate = bytes / waiting;
+        if (rate > 0 && rate <= Number.MAX_SAFE_INTEGER) row.bandwidth = rate;
+        await writer.observe(row);
+      } catch { /* Keep observation independent of delivery. */ }
+    },
+  };
+}
+
+function binary(response, budget, metering, signal, trial) {
   check(response?.status === 200 && response.body && !response.redirected &&
     !response.headers.has("content-encoding"), "unavailable");
   const reader = response.body.getReader();
@@ -235,9 +265,11 @@ function binary(response, budget, metering, signal) {
     for (let at = 0; at < size;) {
       if (!pending.length) {
         signal?.throwIfAborted();
+        trial?.begin();
         const { value, done } = await reader.read();
         signal?.throwIfAborted();
         check(!done && value instanceof Uint8Array && value.length > 0, "incomplete");
+        trial?.received(value.length);
         metering.bandwidthBytes += value.length;
         check(metering.bandwidthBytes <= budget.bandwidthBytes, "bandwidthBytes");
         pending = value;
@@ -386,7 +418,10 @@ export async function loadBatch(options) {
   const { summary, policy, signal, replay } = options;
   check(summary === undefined || summary instanceof Uint8Array && summary.length <= MAX_HEADER, "summary");
   const measure = replay === undefined && takeBloomObservation(summary);
-  let transferMeter;
+  let networkMeter, transferMeter;
+  if (replay === undefined) {
+    try { networkMeter = options.networkMeter; } catch { /* no observation */ }
+  }
   if (measure) {
     try { transferMeter = options.transferMeter; } catch { /* no observation */ }
   }
@@ -394,6 +429,7 @@ export async function loadBatch(options) {
     cacheHits: 0, cacheBytes: 0, deltaItems: 0 };
   const readers = [], payloads = new Map(), missing = new Map(), results = new Map();
   const verifiedObjects = new Map(), installed = new Set();
+  const networkTrials = [];
   async function start(items, delta) {
     signal?.throwIfAborted();
     metering.requests++;
@@ -402,7 +438,11 @@ export async function loadBatch(options) {
       body.summary = new Uint8Array(summary);
       metering.summaryBytes = summary.length;
     }
-    const stream = binary(await options.send(body, signal), budget, metering, signal);
+    const trial = networkTrial(networkMeter);
+    const response = await options.send(body, signal);
+    trial?.headers();
+    if (trial) networkTrials.push(trial);
+    const stream = binary(response, budget, metering, signal, trial);
     readers.push(stream);
     const rows = inspect(await stream.header(), options, items, budget, body.summary !== undefined);
     return { stream, rows };
@@ -498,6 +538,8 @@ export async function loadBatch(options) {
     }
     for (const reader of readers) await reader.finish();
     const items = requests.map(request => results.get(request.id));
+    if (networkTrials.length && items.every(row => row.status === "ok"))
+      for (const trial of networkTrials) if (!signal?.aborted) await trial.report();
     if (measure && transferMeter) {
       try {
         const trials = new Map();

@@ -16,7 +16,7 @@ function resource(label) {
   return { file, object: descriptor(file), bytes };
 }
 
-async function negotiate(resources, store, summary, auth, transferMeter) {
+async function negotiate(resources, store, summary, auth, transferMeter, networkMeter) {
   const requests = [], uploads = [];
   const items = resources.map(({ object }, i) => ({ id: "item" + i, args: { ref: object }, priority: "boot" }));
   async function send(body, signal) {
@@ -45,7 +45,7 @@ async function negotiate(resources, store, summary, auth, transferMeter) {
       assert.equal(digest(row.bytes), expected.file.hash);
     }
   }
-  const result = await loadBatch({ items, summary, send, store, authorize, policy, transferMeter,
+  const result = await loadBatch({ items, summary, send, store, authorize, policy, transferMeter, networkMeter,
     onBoot(rows) { ++boots; check(rows); },
   });
   assert.equal(boots, 1);
@@ -75,9 +75,11 @@ test("oracle: actual Bloom misses, an eviction and a corrupt cache entry share e
   store.set(corrupt.file.hash, new Uint8Array(corrupt.bytes.length));
   const delta = [...positives, evicted, corrupt];
   const resources = [retained, ...delta, cold, positives[0]];
-  const samples = [];
+  const samples = [], requestsMeasured = [];
   const { result, uploads, requests } = await negotiate(resources, store, summary, authority,
-    { observe: row => samples.push(row) });
+    { observe: row => samples.push(row) }, { observe: row => requestsMeasured.push(row) });
+  assert.equal(requestsMeasured.length, 2);
+  assert.ok(requestsMeasured.every(row => row.latencyMs >= 0));
   assert.deepEqual(samples, [{ probes: 3, falseHits: 2 }]);
   assert.equal(requests.length, 2);
   assert.equal(requests[0].delta, false);
