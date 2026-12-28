@@ -1,5 +1,6 @@
 // #32570. Create both ends inside the authenticated private host. Keep
 // the app delegate, wallet, policy controls and message ports off the guest.
+import { readerPrompt } from "../../player/isolation/reader-prompt.mjs";
 import { readerControls } from "../../player/isolation/condition-wallet.mjs";
 import { openConnectedRelease } from "../../player/isolation/release-client.mjs";
 import { isAdmissionBroker } from "../named-release.mjs";
@@ -43,6 +44,13 @@ export async function openReaderHarness(query, {
       ...runtime.escalation, appKey: binding.key,
       currency: currency?.permissions ? releaseCurrencyEffects(service, broker, currency) : undefined,
     };
+    if (escalation?.display !== undefined) {
+      check(!escalation.prompt);
+      const lifetime = AbortSignal.any([service.signal, wallet.signal, release.signal,
+        ...[runtime.signal, runtime.releaseSignal].filter(Boolean)]);
+      escalation.prompt = readerPrompt(escalation.display, identity, query.name, lifetime, live);
+      delete escalation.display;
+    }
     const controls = readerControls(wallet, reader, identity, {
       ...runtime, reader, home: readers.home, authority: readers.authority, pins: readers.pins,
       releaseSignal: AbortSignal.any([service.signal, ...[runtime.releaseSignal].filter(Boolean)]),
