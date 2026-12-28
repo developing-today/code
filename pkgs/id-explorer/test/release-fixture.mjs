@@ -96,8 +96,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
   const claim = {
     schema: "id.roc.admission/v1", app, publisher: owner, buildSha256: sha(wasm.bytes),
     abi: "id.roc-web-wasm/v1", route, approval: sha("review"), expires: Date.now() + 60_000,
-    libraries: [], priv: { askedFor: (owned?.refs ?? []).map(ref => ({ op: "graph.get", ref })),
-      canAskFor: [], noAdditional: true },
+    libraries: [], priv: { askedFor: [], canAskFor: [], noAdditional: true },
     ...owned?.privileges?.({ app, namespace, name }),
     ...(backing && { sourceId: source.id, source: sha(source.bytes) }),
   };

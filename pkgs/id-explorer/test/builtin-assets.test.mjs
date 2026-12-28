@@ -57,7 +57,9 @@ if (process.env.ID_OWNED_CORE) test("Core Graph reads Store artwork through a pr
   const objects = [art, late];
   const refs = objects.map(x => x.file.hash);
   const f = await builtIn(t, { bytes, source, art, late,
-    actions: [{ op: "input", participant: 1, text: "list" }], refs });
+    actions: [{ op: "input", participant: 1, text: "list" }],
+    privileges: () => ({ priv: { askedFor: refs.map(ref => ({ op: "graph.get", ref })),
+      canAskFor: [], noAdditional: true } }) });
   await f.index.promote(f.first, f.host, null);
   const logs = [], journal = [], grants = new Set(refs);
   const launchPolicy = createLaunchPolicy({ user: owner, keys: await key(),
