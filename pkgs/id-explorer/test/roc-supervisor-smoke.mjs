@@ -9,8 +9,7 @@ import { descriptor, digest } from "../graph/pack.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { fixtureArchive, installRebuild, loadReceipt, receipt, saveReceipt } from "./roc-supervisor-reproduction.mjs";
 import { checklistPublication, replayRebuild } from "./roc-supervisor-release.mjs";
-import { compileAuthorized } from "../scripts/roc-builder.mjs";
-import { admitRocBuild } from "../src/roc-build.mjs";
+import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
 
 const [compiler, mode, file, pin] = process.argv.slice(2);
 const absolute = path => typeof path === "string" && isAbsolute(path);
@@ -86,10 +85,15 @@ async function compileAndReplay() {
     builder: Buffer.from(await crypto.subtle.exportKey("raw", builder.publicKey)).toString("hex") }, cache);
   const runner = { compiler, signingKey: builder.privateKey };
   console.log("Owned build inputs", inputs.size, service.compiler, service.isolate);
-  const proof = await compileAuthorized(source, service, runner);
+  const { packet: built, candidate: proof, cacheHit } = await buildOrReuseAuthorized(source, service, runner);
+  assert.equal(cacheHit, false);
   console.log("Isolated compiler", JSON.parse(proof.record).used, "sha256", sha(proof.bytes));
-  const built = await admitRocBuild(source, service, proof);
-  const hit = await admitRocBuild(source, service);
+  // A valid authorized reuse needs no Linux compiler or signing key.
+  const reused = await buildOrReuseAuthorized(source, service);
+  assert.equal(reused.cacheHit, true);
+  assert.equal("candidate" in reused, false);
+  const hit = reused.packet;
+  console.log("Private builder cold miss and authorized warm hit", hit.build);
   assert.equal(hit.build, built.build);
   assert.deepEqual(JSON.parse(proof.record).recipe.priv, service.priv);
   assert.deepEqual(JSON.parse(built.record).priv, service.priv);
