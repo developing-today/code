@@ -21,7 +21,8 @@ trap 'rm -rf -- "$cache"' EXIT
 export XDG_CACHE_HOME="$cache"
 "$ROC" check main.roc
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=rain-harvest-calc-web.wasm
-$WASM_OPT -Os --all-features rain-harvest-calc-web.wasm -o rain-harvest-calc-web.wasm.opt
+# Favor download size for this calculator; retain the existing strict cap.
+$WASM_OPT -Oz --all-features rain-harvest-calc-web.wasm -o rain-harvest-calc-web.wasm.opt
 mv rain-harvest-calc-web.wasm.opt rain-harvest-calc-web.wasm
 $WASM_TOOLS strip rain-harvest-calc-web.wasm -o rain-harvest-calc-web.wasm.stripped
 mv rain-harvest-calc-web.wasm.stripped rain-harvest-calc-web.wasm
