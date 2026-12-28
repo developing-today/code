@@ -67,7 +67,9 @@ proptest! {
 
         let json = directory_json(&infos, &default_name);
         prop_assert_eq!(json["default"].as_str(), Some(default_name.as_str()));
-        let arr = json["worlds"].as_array().expect("worlds array");
+        let arr = json["worlds"]
+            .as_array()
+            .ok_or_else(|| TestCaseError::fail("worlds must be a JSON array"))?;
         prop_assert_eq!(arr.len(), infos.len());
 
         for (item, info) in arr.iter().zip(&infos) {
