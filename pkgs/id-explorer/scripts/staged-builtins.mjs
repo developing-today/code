@@ -5,19 +5,21 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { isNamedRelease } from "../src/named-release.mjs";
 
-async function read(path, length) {
+async function read(path, length, scan) {
   const handle = await open(path, "r");
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.size !== length) throw Error("builtin-artifact");
-    const bytes = new Uint8Array(length);
+    const bytes = scan?.buffer ?? new Uint8Array(length);
     for (let offset = 0; offset < length;) {
-      const { bytesRead } = await handle.read(bytes, offset, length - offset, offset);
+      scan?.signal?.throwIfAborted();
+      const { bytesRead } = await handle.read(bytes, scan ? 0 : offset, Math.min(bytes.length, length - offset), offset);
       if (!bytesRead) throw Error("builtin-artifact");
+      if (scan) scan.hash.update(bytes.subarray(0, bytesRead));
       offset += bytesRead;
     }
     if ((await handle.stat()).size !== length) throw Error("builtin-artifact");
-    return bytes;
+    if (!scan) return bytes;
   } finally {
     await handle.close();
   }
@@ -86,11 +88,26 @@ export async function readStagedCatalog(directory, { revision, catalogSha256, au
     check(entries.includes(entry));
     return read(join(directory, "apps", entry.id + "-web.wasm"), length);
   };
-  return { scope, active, load, entries: Object.freeze(entries), services: ids.size - entries.length, readModule };
+  // Later slots and proof reads can take time. Reopen the selected
+  // files after those checks, with one bounded buffer for the catalog.
+  // This samples the stage again. The operator still owns immutability.
+  async function finish(releases) {
+    check(releases.length === entries.length);
+    const buffer = new Uint8Array(64 << 10);
+    for (const [i, entry] of entries.entries()) {
+      active();
+      const hash = createHash("sha256");
+      await read(join(directory, "apps", entry.id + "-web.wasm"), releases[i].compiledBytes, { buffer, hash, signal });
+      active();
+      if (hash.digest("hex") !== entry.wasmSha256) throw Error("builtin-artifact");
+    }
+    await load();
+  }
+  return { scope, active, load, finish, entries: Object.freeze(entries), services: ids.size - entries.length, readModule };
 }
 
-export async function stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal, expectedIds }) {
-  const { scope, active, load, entries, services, readModule } = await readStagedCatalog(directory,
+export async function stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal, expectedIds, checkHead }) {
+  const { scope, active, finish, entries, services, readModule } = await readStagedCatalog(directory,
     { revision, catalogSha256, authorized, signal, expectedIds });
   const promote = stagedPlayer(directory, entries);
   const targets = new Set(), plans = [];
@@ -124,7 +141,14 @@ export async function stageCatalog(directory, { revision, catalogSha256, authori
     receipts.push(Object.freeze({ ...selection, evidence: receipt.evidence }));
     proofs.push(proof);
   }
-  await load();
+  if (checkHead) {
+    for (const row of receipts) {
+      active();
+      await checkHead(row, scope);
+      active();
+    }
+  }
+  await finish(plans.map(plan => plan.release));
   // Per-app promotions are durable. A late interruption cannot return
   // a complete catalog receipt. Retrying reopens the unchanged bindings.
   const current = () => {
