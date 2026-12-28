@@ -965,6 +965,7 @@
       "paths": [
         "pkgs/id/src/**",
         "pkgs/id/crates/id-core/src/**",
+        "pkgs/id/crates/id-events/src/event_store/resolve/feed.rs",
         "pkgs/id/crates/id-events/src/event_store/validity.rs",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
@@ -976,6 +977,7 @@
         "pkgs/id/crates/id-caps/src/platform_performance.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/history.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/delivery/tests/signed.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/tests.rs",
         "pkgs/id/crates/id-web/src/collab/graph/group/tests/access_history.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
