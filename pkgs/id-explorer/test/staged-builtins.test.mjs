@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { publishReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
 import { stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
 import { builtInPublications } from "../src/builtin-publications.mjs";
 import { builtIn } from "./builtin-fixture.mjs";
-import { sha } from "./release-fixture.mjs";
+import { file, sha } from "./release-fixture.mjs";
 
 const revision = "1".repeat(40);
 function approved(f, release, previous = null, id = "arcade", version = release.version) {
@@ -101,23 +101,63 @@ test("a withdrawal during independent readback prevents the append", async t => 
   assert.equal(new Set(f.transfers).size, f.transfers.length);
 });
 
+// Same source roots as the isolated Checklist build. The platform has
+// a separate edge to the compiled wasm32 host.
+async function checklistInputs(f) {
+  const inputs = [];
+  async function add(path, dependencies = []) {
+    const item = file(path, new Uint8Array(await readFile("../id/" + path)),
+      path.endsWith(".roc") ? "text" : "bytes");
+    await f.add(item, ["dependency"], dependencies);
+    inputs.push({ id: item.id, dependencies: dependencies.map(row => row.id) });
+    return item;
+  }
+  async function modules(dir, entry, dependencies = []) {
+    const names = (await readdir("../id/" + dir)).filter(name => /^[A-Z][a-zA-Z0-9_]*\.roc$/.test(name)).sort();
+    const items = [];
+    for (const name of names) items.push(await add(dir + "/" + name));
+    return add(dir + "/" + entry, [...dependencies, ...items]);
+  }
+  const host = await add("examples/roc-web-wasm/targets/wasm32/host.wasm");
+  const core = await modules("apps/checklist/core", "main.roc", [
+    await modules("examples/roc-world", "package.roc"),
+    await modules("packages/id-calendar-recurrence", "package.roc"),
+    await modules("packages/id-sync", "package.roc"),
+  ]);
+  for (const [item, deps] of [[f.platform, [host]], [f.source, [core, f.platform]]]) {
+    const dependencies = deps.map(row => row.id);
+    f.rows.get(item.id).dependencies = [...dependencies];
+    inputs.push({ id: item.id, dependencies });
+  }
+  return inputs;
+}
+
 if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its verified graph closure", async t => {
   const directory = process.env.ID_OWNED_PLAYER;
   const catalog = JSON.parse(await readFile(join(directory, "catalog.json"), "utf8"));
   const row = catalog.find(x => x.id === "checklist");
   const bytes = new Uint8Array(await readFile(join(directory, "apps/checklist-web.wasm")));
   const source = new Uint8Array(await readFile("../id/apps/checklist/web/main.roc"));
-  const f = await builtIn(t, { bytes, source, checklist: true, actions: [
+  const f = await builtIn(t, { bytes, source, checklist: true,
+    maxBytes: process.env.ID_BUILTIN_SOURCES === "1" ? 2 << 20 : 1 << 20, actions: [
     { op: "input", participant: 1, text: "add sample" },
     { op: "touch", participant: 1, text: "check sample" },
   ] });
   const release = await f.issue(row.version);
+  const approvedSlot = review(f, row.id, release, row.version);
+  if (process.env.ID_BUILTIN_SOURCES === "1") approvedSlot.inputs = await checklistInputs(f);
   const host = { ...f.host, approveStage: approved(f, release, null, row.id, row.version) };
   const promote = stagedPlayer(directory, catalog);
   const selection = { revision, previous: null };
+  const catalogSha256 = sha(await readFile(join(directory, "catalog.json")));
+  const publish = () => publishReviewedCatalog(directory, { revision, catalogSha256,
+    authorized: scope => scope.revision === revision && scope.catalogSha256 === catalogSha256,
+    reviews: [approvedSlot] });
+  const initial = await publish();
+  t.after(initial.disconnect);
+  assert.ok(initial.current());
   const receipt = await promote(row.id, release, f.index, host, selection);
   const reopened = builtInPublications(f.db);
-  const catalogSha256 = sha(await readFile(join(directory, "catalog.json")));
   const full = await stageCatalog(directory, { revision, catalogSha256,
     authorized: scope => scope.revision === revision && scope.catalogSha256 === catalogSha256,
     resolve: entry => {
@@ -127,9 +167,7 @@ if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its v
   assert.equal(full.entries.length, 1);
   assert.equal(full.entries[0].evidence, receipt.evidence);
   assert.ok(full.current());
-  const handoff = await publishReviewedCatalog(directory, { revision, catalogSha256,
-    authorized: scope => scope.revision === revision && scope.catalogSha256 === catalogSha256,
-    reviews: [review(f, row.id, release, row.version)] });
+  const handoff = await publish();
   assert.ok(handoff.current());
   assert.deepEqual(handoff.entries, full.entries);
   handoff.disconnect();
@@ -140,12 +178,16 @@ if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its v
   assert.equal(live.buildSha256, row.wasmSha256);
   assert.equal(live.version, row.version);
   assert.equal(live.binding, receipt.binding);
+  for (const { id } of approvedSlot.inputs) {
+    assert.deepEqual((await proof.read(id)).bytes, f.graph.get(id).bytes);
+  }
+  assert.equal(new Set(f.transfers).size, f.transfers.length);
   assert.deepEqual((await proof.read(live.source)).bytes, source);
   assert.deepEqual((await proof.read(live.artifact)).bytes, bytes);
   assert.deepEqual((await proof.read(live.builtIn.platform)).bytes, f.platform.bytes);
   assert.ok((await live.checkDemo(live.demos[0])).summary.replayed);
   t.diagnostic(JSON.stringify({ build: live.buildSha256, size: bytes.length,
-    version: live.version, retained: f.transfers.length, demo: "replayed" }));
+    version: live.version, inputs: approvedSlot.inputs.length, retained: f.transfers.length, demo: "replayed" }));
 });
 
 async function catalogFixture(t) {
@@ -243,7 +285,9 @@ test("interrupted catalogs resume committed slots and reject changes during fina
 });
 
 function review(f, id, release = f.first, version = release.version) {
-  return { storage: f.db, host: f.host, current: selection => Object.isFrozen(selection),
+  return { storage: f.db, host: f.host, current: (selection, inputs) => Object.isFrozen(selection) &&
+    Object.isFrozen(inputs) && inputs.every(item => Object.isFrozen(item) && Object.isFrozen(item.dependencies)),
+    inputs: [f.source, f.platform].map(({ id }) => ({ id, dependencies: [] })),
     selection: { revision, previous: null, id, version, wasmSha256: sha(f.wasm.bytes), scope: f.host.store.scope,
       namespace: f.query.namespace, name: f.query.name, binding: release.binding, manifest: release.manifest,
       artifact: f.wasm.id, app: f.app, publisher: release.publisher, source: f.source.id, platform: f.platform.id } };
@@ -257,8 +301,11 @@ test("the operator requires complete independent approvals before the first appe
   await assert.rejects(publish([a, b, review(second, "extra")]), /builtin-catalog/);
   await assert.rejects(publish([a, a]), /builtin-inventory/);
   await assert.rejects(publish([a, { ...b, current: async () => true }]), /builtin-gate/);
-  for (const key of ["source", "platform", "app", "artifact", "scope", "publisher", "wasmSha256"]) {
+  for (const key of ["app", "artifact", "scope", "publisher", "wasmSha256"]) {
     await assert.rejects(publish([a, { ...b, selection: { ...b.selection, [key]: "incorrect" } }]), /builtin-gate/);
+  }
+  for (const key of ["source", "platform"]) {
+    await assert.rejects(publish([a, { ...b, selection: { ...b.selection, [key]: "incorrect" } }]), /builtin-inputs/);
   }
   assert.equal(first.transfers.length + second.transfers.length, 0);
   await assert.rejects(first.index.latest(first.query, first.host), /builtin-unknown/);
@@ -284,4 +331,26 @@ test("the operator reopens every head, honors withdrawal and releases the catalo
   active = false;
   assert.equal(firstReceipt.current(), false);
   await assert.rejects(publish(), /builtin-gate/);
+});
+
+test("a thin entry point cannot substitute for the reviewed source tree", async t => {
+  const { first, second, directory, options } = await catalogFixture(t);
+  const a = review(first, "first"), b = review(second, "second");
+  const publish = inputs => publishReviewedCatalog(directory, { ...options, reviews: [a, { ...b, inputs }] });
+  const [source, platform] = b.inputs;
+  const lib = { id: second.child.id, dependencies: [] };
+  second.rows.get(lib.id).dependencies = [];
+  const inputs = [{ ...source, dependencies: [lib.id] }, platform, lib];
+  for (const bad of [undefined, [source], [source, source, platform], [source, platform, lib],
+    inputs.slice(0, 2), inputs]) await assert.rejects(publish(bad), /builtin-inputs/);
+  const row = second.rows.get(source.id);
+  row.dependencies = [lib.id];
+  await assert.rejects(publish(b.inputs), /builtin-inputs/);
+  assert.equal(first.transfers.length + second.transfers.length, 0);
+  const receipt = await publish(inputs);
+  t.after(receipt.disconnect);
+  assert.ok(receipt.current());
+  assert.equal(second.transfers.filter(id => id === lib.id).length, 1);
+  row.dependencies = [];
+  await assert.rejects(publish(inputs), /builtin-inputs/);
 });

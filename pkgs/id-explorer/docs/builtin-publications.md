@@ -108,11 +108,33 @@ The private operator entry point is `publishReviewedCatalog` in
 and an object containing `revision`, `catalogSha256`, `authorized`, `reviews`
 and an optional abort signal. Each review supplies its trusted `storage`,
 publication `host`, exact `selection` described above and a synchronous
-`current(selection)` that checks the review is still valid. Obtain these
+`current(selection, inputs)` that checks the review is still valid. Obtain these
 from the release authority independently of the staged files. The operator
 opens the reviewed version and binding against the host's signed names,
 checks the entire non-service inventory before any append, and reopens
 the promoted heads from storage before returning the receipt.
+
+### Retain the reviewed source tree
+
+Each operator review also supplies `inputs`, the independent build inventory
+of exact `{ id, dependencies }` records rooted at the entry source and
+platform. Include the compiled host under the platform and every required
+module and package under its importing source. The synchronous approval
+callback receives the frozen selection and inventory. Match both against
+the release authority. Neither a path nor the entry file alone proves that
+the complete reviewed program is available.
+
+Before any append, every declared edge must agree with the publication
+host. The same check applies during transfer, retry and independent readback.
+The ordinary publication policy still controls visibility, signed upload
+evidence and retention. A missing reviewed dependency requires repairing
+the host inventory or obtaining a new review.
+
+On Fleet, set `ID_BUILTIN_SOURCES=1` and `ID_OWNED_PLAYER` to the private
+Checklist stage after building the wasm32 host, then run
+`node --test test/staged-builtins.test.mjs` to exercise full source readback.
+
+### Release the handles
 
 Keep the receipt private. At handoff require `receipt.current()` to be true.
 Call `receipt.disconnect()` in a finally block to release the connections.
