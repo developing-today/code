@@ -349,8 +349,9 @@ proptest! {
         let window = LocalLeaseWindow::new(1_000, lease_ttl)
             .map_err(|err| TestCaseError::fail(format!("window: {err:?}")))?;
         let fence = LeaseFence::new(1);
+        let chain = [root];
         let revoked = verify_chain(
-            &[root],
+            &chain,
             &root_pk,
             &lease,
             &grantor_pk,
@@ -515,7 +516,8 @@ proptest! {
 
         let draft = ItemDraft {
             title: format!("task-{title_suffix}"),
-            body: String::from("audit work"),
+            description: String::from("audit work"),
+            ..ItemDraft::default()
         };
         let item_id = delegation
             .create(
@@ -601,7 +603,8 @@ proptest! {
                 TEST_BOARD,
                 ItemDraft {
                     title: String::from("release-target"),
-                    body: String::from("body"),
+                    description: String::from("body"),
+                    ..ItemDraft::default()
                 },
                 Assignee::role("participant"),
                 BASE_TS + 1,
@@ -725,7 +728,8 @@ proptest! {
                 TEST_BOARD,
                 ItemDraft {
                     title: String::from("bridge-item"),
-                    body: String::from("composed check"),
+                    description: String::from("composed check"),
+                    ..ItemDraft::default()
                 },
                 Assignee::role("participant"),
                 BASE_TS + 1,
