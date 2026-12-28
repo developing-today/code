@@ -1,0 +1,432 @@
+import { describe, expect, it, beforeAll } from "vitest";
+import { configureTursoGateway, type D1Gateway, type TursoArg } from "../src/turso";
+import {
+  CHECK_ORCHESTRATOR_WORKFLOW_FILE,
+  DEFAULT_BLACKSMITH_FALLBACK_MS,
+  orchestrateCheckDispatch,
+  reconcileCheckOnWorkflowRun,
+  reportManualCheckRun,
+  runCheckReconcilerSweep,
+  selectRunner,
+  type CheckOrchestratorEnv,
+  type CheckRunRecord,
+} from "../src/checks_orchestrator";
+
+const NOW = new Date("2026-12-28T08:00:00.000Z");
+
+const t = (v: string | null): TursoArg => (v === null ? { type: "null" } : { type: "text", value: v });
+const i = (v: number | null): TursoArg => (v === null ? { type: "null" } : { type: "integer", value: String(v) });
+
+class FakeCheckDb {
+  rows = new Map<string, CheckRunRecord>();
+
+  async pipeline(_db: string, body: unknown): Promise<{ results: unknown[] }> {
+    const requests = (body as { requests: { type: string; stmt?: { sql: string; args?: TursoArg[] } }[] }).requests;
+    const results: unknown[] = [];
+    for (const req of requests) {
+      if (req.type === "close" || !req.stmt) {
+        results.push({ type: "success" });
+        continue;
+      }
+      const sql = req.stmt.sql.trim();
+      const args = req.stmt.args ?? [];
+      const val = (idx: number): string | null => {
+        const a = args[idx];
+        return !a || a.type === "null" ? null : "value" in a ? String(a.value) : null;
+      };
+      const num = (idx: number): number | null => {
+        const v = val(idx);
+        return v === null ? null : Number(v);
+      };
+
+      if (sql.startsWith("CREATE TABLE")) {
+        results.push({ type: "ok", response: { type: "execute", result: { rows: [] } } });
+      } else if (sql.startsWith("INSERT INTO github_app_check_runs")) {
+        const rec: CheckRunRecord = {
+          dispatch_id: val(0)!,
+          repo: val(1)!,
+          head_sha: val(2)!,
+          head_branch: val(3),
+          pr_number: num(4),
+          profile: val(5)!,
+          trigger_source: val(6)!,
+          runner: val(7) === "blacksmith" ? "blacksmith" : "github",
+          fallback_used: num(8) ?? 0,
+          check_run_id: num(9),
+          workflow_run_id: num(10),
+          status: val(11)!,
+          conclusion: val(12),
+          dispatched_at: val(13)!,
+          updated_at: val(14)!,
+        };
+        this.rows.set(rec.dispatch_id, rec);
+        results.push({ type: "ok", response: { type: "execute", result: { rows: [] } } });
+      } else if (sql.startsWith("SELECT") && sql.includes("WHERE dispatch_id = ?")) {
+        const found = this.rows.get(val(0) ?? "");
+        results.push({
+          type: "ok",
+          response: { type: "execute", result: { rows: found ? [toRow(found)] : [] } },
+        });
+      } else if (sql.startsWith("SELECT") && sql.includes("WHERE workflow_run_id = ?")) {
+        const target = num(0);
+        const found = [...this.rows.values()].find((r) => r.workflow_run_id === target);
+        results.push({
+          type: "ok",
+          response: { type: "execute", result: { rows: found ? [toRow(found)] : [] } },
+        });
+      } else if (sql.startsWith("SELECT") && sql.includes("WHERE status IN")) {
+        const found = [...this.rows.values()].filter((r) => r.status === "queued" || r.status === "in_progress");
+        results.push({
+          type: "ok",
+          response: { type: "execute", result: { rows: found.map(toRow) } },
+        });
+      } else {
+        results.push({ type: "ok", response: { type: "execute", result: { rows: [] } } });
+      }
+    }
+    return { results };
+  }
+}
+
+function toRow(r: CheckRunRecord): TursoArg[] {
+  return [
+    t(r.dispatch_id),
+    t(r.repo),
+    t(r.head_sha),
+    t(r.head_branch),
+    i(r.pr_number),
+    t(r.profile),
+    t(r.trigger_source),
+    t(r.runner),
+    i(r.fallback_used),
+    i(r.check_run_id),
+    i(r.workflow_run_id),
+    t(r.status),
+    t(r.conclusion),
+    t(r.dispatched_at),
+    t(r.updated_at),
+  ];
+}
+
+let testKeyB64 = "";
+beforeAll(async () => {
+  const pair = await crypto.subtle.generateKey(
+    { name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
+  let bin = "";
+  for (const b of pkcs8) bin += String.fromCharCode(b);
+  testKeyB64 = btoa(bin);
+});
+
+function makeEnv(db: FakeCheckDb, extra: Partial<CheckOrchestratorEnv> = {}): CheckOrchestratorEnv {
+  configureTursoGateway({ pipeline: (d, b) => db.pipeline(d, b) } as D1Gateway);
+  return {
+    TURSO_QUEUE_URL: "d1gw://fleet-queue",
+    TURSO_QUEUE_TOKEN: "tok",
+    GITHUB_APP_ID: "5612056",
+    GITHUB_APP_PRIVATE_KEY_PKCS8: testKeyB64,
+    GITHUB_APP_INSTALLATION_IDS: "101,102,103",
+    ...extra,
+  };
+}
+
+function jsonResp(body: unknown, status = 200): Response {
+  return new Response(body === null ? null : JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function baseGitHubMock(
+  handler: (url: string, init?: RequestInit) => Response | Promise<Response> | null,
+): (url: string, init?: RequestInit) => Promise<Response> {
+  const owners: Record<string, string> = {
+    "101": "developing-today",
+    "102": "developing-today-forks",
+    "103": "dezren39",
+  };
+  return async (url, init) => {
+    const custom = await handler(url, init);
+    if (custom) return custom;
+    const instMatch = /\/app\/installations\/(\d+)$/.exec(url);
+    if (instMatch && owners[instMatch[1]]) {
+      return jsonResp({ account: { login: owners[instMatch[1]] } });
+    }
+    if (/\/app\/installations\/\d+\/access_tokens$/.test(url)) {
+      return jsonResp({ token: "ghs_test", expires_at: "2099-01-01T00:00:00Z" }, 201);
+    }
+    return jsonResp({}, 404);
+  };
+}
+
+describe("selectRunner", () => {
+  it("routes org and fork repos to blacksmith, personal repos to github, and honors overrides", () => {
+    expect(selectRunner("developing-today/code")).toBe("blacksmith");
+    expect(selectRunner("developing-today-forks/opencode")).toBe("blacksmith");
+    expect(selectRunner("dezren39/darwin-nix")).toBe("github");
+    expect(selectRunner("developing-today/code", "github")).toBe("github");
+    expect(selectRunner("dezren39/darwin-nix", "blacksmith")).toBe("blacksmith");
+  });
+});
+
+describe("orchestrateCheckDispatch", () => {
+  it("creates a Check Run, dispatches fleet-check-orchestrator.yml, and persists state", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    let dispatchedBody: Record<string, unknown> | null = null;
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
+        return jsonResp({ id: 777 }, 201);
+      }
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        dispatchedBody = JSON.parse(String(init?.body));
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    const res = await orchestrateCheckDispatch(
+      env,
+      { repo: "developing-today/code", headSha: "abcdef1234567", headBranch: "feat/x", triggerSource: "webhook:push" },
+      { now: NOW, fetchFn },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.runner).toBe("blacksmith");
+    expect(res.checkRunId).toBe(777);
+    expect(res.dispatched).toBe(true);
+    expect(dispatchedBody).not.toBeNull();
+    expect((dispatchedBody as { inputs: Record<string, string> }).inputs.runner).toBe("blacksmith");
+    expect(db.rows.size).toBe(1);
+  });
+
+  it("handles 403 checks_write_missing gracefully and still dispatches", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.endsWith("/repos/developing-today/code/check-runs") && init?.method === "POST") {
+        return jsonResp({ message: "Resource not accessible by integration" }, 403);
+      }
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        return new Response(null, { status: 204 });
+      }
+      return null;
+    });
+
+    const res = await orchestrateCheckDispatch(
+      env,
+      { repo: "developing-today/code", headSha: "1234567890", triggerSource: "admin:dispatch" },
+      { now: NOW, fetchFn },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.checkRunId).toBeNull();
+    expect(res.permissionWarning).toBe("checks_write_missing");
+  });
+});
+
+describe("reconcileCheckOnWorkflowRun", () => {
+  it("marks Check Run success and failure with job details", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const dispatchId = "chk-abcdef1-1000-aa";
+    db.rows.set(dispatchId, {
+      dispatch_id: dispatchId,
+      repo: "developing-today/code",
+      head_sha: "abcdef1234567",
+      head_branch: "main",
+      pr_number: null,
+      profile: "auto",
+      trigger_source: "webhook:push",
+      runner: "blacksmith",
+      fallback_used: 0,
+      check_run_id: 555,
+      workflow_run_id: 9001,
+      status: "in_progress",
+      conclusion: null,
+      dispatched_at: NOW.toISOString(),
+      updated_at: NOW.toISOString(),
+    });
+
+    let patched: Record<string, unknown> | null = null;
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.endsWith("/actions/runs/9001/jobs")) {
+        return jsonResp({
+          jobs: [
+            {
+              name: "run auto",
+              conclusion: "failure",
+              steps: [{ name: "Run check profile", conclusion: "failure" }],
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/repos/developing-today/code/check-runs/555") && init?.method === "PATCH") {
+        patched = JSON.parse(String(init.body));
+        return jsonResp({ id: 555 });
+      }
+      return null;
+    });
+
+    const out = await reconcileCheckOnWorkflowRun(
+      env,
+      {
+        action: "completed",
+        workflow_run: {
+          id: 9001,
+          name: `fleet-check-orchestrator ${dispatchId}`,
+          display_title: `fleet-check-orchestrator ${dispatchId}`,
+          conclusion: "failure",
+          html_url: "https://github.com/developing-today/code/actions/runs/9001",
+        },
+      },
+      { now: NOW, fetchFn },
+    );
+    expect(out.handled).toBe(true);
+    expect(out.action).toBe("completed");
+    expect((patched as { conclusion: string }).conclusion).toBe("failure");
+    expect((patched as { output: { summary: string } }).output.summary).toContain("Run check profile");
+    expect(db.rows.get(dispatchId)?.status).toBe("completed");
+  });
+
+  it("falls back once from blacksmith to github on startup_failure", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const dispatchId = "chk-abcdef1-2000-bb";
+    db.rows.set(dispatchId, {
+      dispatch_id: dispatchId,
+      repo: "developing-today/code",
+      head_sha: "abcdef1234567",
+      head_branch: "main",
+      pr_number: null,
+      profile: "auto",
+      trigger_source: "webhook:push",
+      runner: "blacksmith",
+      fallback_used: 0,
+      check_run_id: 556,
+      workflow_run_id: 9002,
+      status: "in_progress",
+      conclusion: null,
+      dispatched_at: NOW.toISOString(),
+      updated_at: NOW.toISOString(),
+    });
+
+    let fallbackRunner = "";
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.endsWith("/actions/runs/9002/cancel")) return jsonResp({}, 202);
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        const body = JSON.parse(String(init?.body)) as { inputs: { runner: string } };
+        fallbackRunner = body.inputs.runner;
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/repos/developing-today/code/check-runs/556") && init?.method === "PATCH") {
+        return jsonResp({ id: 556 });
+      }
+      return null;
+    });
+
+    const out = await reconcileCheckOnWorkflowRun(
+      env,
+      {
+        action: "completed",
+        workflow_run: {
+          id: 9002,
+          name: `fleet-check-orchestrator ${dispatchId}`,
+          conclusion: "startup_failure",
+        },
+      },
+      { now: NOW, fetchFn },
+    );
+    expect(out.action).toBe("fallback");
+    expect(fallbackRunner).toBe("github");
+    expect(db.rows.get(dispatchId)?.runner).toBe("github");
+    expect(db.rows.get(dispatchId)?.fallback_used).toBe(1);
+  });
+});
+
+describe("runCheckReconcilerSweep", () => {
+  it("cancels stuck queued blacksmith run after threshold and falls back to github once", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    const dispatchId = "chk-abcdef1-3000-cc";
+    const oldTime = new Date(NOW.getTime() - DEFAULT_BLACKSMITH_FALLBACK_MS - 60_000).toISOString();
+    db.rows.set(dispatchId, {
+      dispatch_id: dispatchId,
+      repo: "developing-today/code",
+      head_sha: "abcdef1234567",
+      head_branch: "main",
+      pr_number: null,
+      profile: "auto",
+      trigger_source: "webhook:push",
+      runner: "blacksmith",
+      fallback_used: 0,
+      check_run_id: 557,
+      workflow_run_id: null,
+      status: "queued",
+      conclusion: null,
+      dispatched_at: oldTime,
+      updated_at: oldTime,
+    });
+
+    let cancelled = false;
+    let redispatchedRunner = "";
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/runs`)) {
+        return jsonResp({
+          workflow_runs: [{ id: 9003, display_title: `fleet-check-orchestrator ${dispatchId}`, status: "queued" }],
+        });
+      }
+      if (url.endsWith("/actions/runs/9003/cancel")) {
+        cancelled = true;
+        return jsonResp({}, 202);
+      }
+      if (url.includes(`/actions/workflows/${CHECK_ORCHESTRATOR_WORKFLOW_FILE}/dispatches`)) {
+        const body = JSON.parse(String(init?.body)) as { inputs: { runner: string } };
+        redispatchedRunner = body.inputs.runner;
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/repos/developing-today/code/check-runs/557") && init?.method === "PATCH") {
+        return jsonResp({ id: 557 });
+      }
+      return null;
+    });
+
+    const summary = await runCheckReconcilerSweep(env, { now: NOW, fetchFn });
+    expect(summary.linked).toBe(1);
+    expect(summary.fallbacks).toBe(1);
+    expect(cancelled).toBe(true);
+    expect(redispatchedRunner).toBe("github");
+    expect(db.rows.get(dispatchId)?.fallback_used).toBe(1);
+  });
+});
+
+describe("reportManualCheckRun", () => {
+  it("creates a completed Check Run via GitHub App for manual dispatches", async () => {
+    const db = new FakeCheckDb();
+    const env = makeEnv(db);
+    let posted: Record<string, unknown> | null = null;
+    const fetchFn = baseGitHubMock((url, init) => {
+      if (url.endsWith("/repos/dezren39/darwin-nix/check-runs") && init?.method === "POST") {
+        posted = JSON.parse(String(init.body));
+        return jsonResp({ id: 888 }, 201);
+      }
+      return null;
+    });
+
+    const res = await reportManualCheckRun(
+      env,
+      {
+        repo: "dezren39/darwin-nix",
+        sha: "deadbeef12345",
+        profile: "auto",
+        status: "completed",
+        conclusion: "success",
+      },
+      { now: NOW, fetchFn },
+    );
+    expect(res.ok).toBe(true);
+    expect(res.checkRunId).toBe(888);
+    expect((posted as { conclusion: string }).conclusion).toBe("success");
+  });
+});
