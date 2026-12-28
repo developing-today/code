@@ -89,7 +89,7 @@ proptest! {
         }
 
         let snap = gate.snapshot();
-        prop_assert_eq!(snap.total_events, items.len());
+        prop_assert_eq!(snap.total_rejections, items.len());
         let path_sum: u64 = gate.log().counts_by_path().values().copied().sum();
         let scope_sum: u64 = gate.log().counts_by_scope().values().copied().sum();
         prop_assert_eq!(usize::try_from(path_sum), Ok(items.len()));
