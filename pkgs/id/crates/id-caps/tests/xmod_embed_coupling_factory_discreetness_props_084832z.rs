@@ -104,10 +104,10 @@ proptest! {
         // Coupling mode and disclosure shape stay consistent.
         if include_channel {
             prop_assert_eq!(eval.kind, EmbedKind::DataCoupled);
-            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected Union disclosure");
         } else {
             prop_assert_eq!(eval.kind, EmbedKind::ViewportOnly);
-            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }));
+            prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate disclosure");
         }
 
         // Exfiltration warnings fire iff host data reaches a child with >= L5FetchImpure.

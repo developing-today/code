@@ -117,7 +117,7 @@ proptest! {
                 prop_assert_eq!(pb.total() + cb.total(), u128::from(total_amount));
             }
         } else {
-            prop_assert!(matches!(res, Err(BudgetRefusal::Insufficient { .. })));
+            prop_assert!(matches!(res, Err(BudgetRefusal::Insufficient { .. })), "expected Insufficient");
         }
     }
 

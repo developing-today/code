@@ -49,7 +49,7 @@ proptest! {
         prop_assert!(matches!(
             policy.admit("POST", &start_url),
             Err(FetchRefusal::NotAllowed { .. })
-        ));
+        ), "expected NotAllowed");
 
         // Redirect chain enforces downgrade refusal and MAX_REDIRECT_HOPS.
         let Ok(mut chain) = RedirectChain::start(&policy, "GET", &start_url) else {
@@ -95,7 +95,7 @@ proptest! {
                 prop_assert!(replayed.is_none());
             }
         } else {
-            prop_assert!(matches!(rec_res, Err(FetchRefusal::TooLarge { .. })));
+            prop_assert!(matches!(rec_res, Err(FetchRefusal::TooLarge { .. })), "expected TooLarge");
         }
     }
 

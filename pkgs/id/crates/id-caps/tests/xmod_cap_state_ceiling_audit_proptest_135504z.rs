@@ -109,13 +109,13 @@ proptest! {
         wrong_kind.kind = bad_kind;
         if let Ok(json) = wrong_kind.to_json() {
             let err = CapStateEvent::from_json(&json);
-            prop_assert!(matches!(err, Err(CapStateError::WrongKind { .. })));
+            prop_assert!(matches!(err, Err(CapStateError::WrongKind { .. })), "expected WrongKind");
         }
 
         event.version = bad_version;
         if let Ok(json) = event.to_json() {
             let err = CapStateEvent::from_json(&json);
-            prop_assert!(matches!(err, Err(CapStateError::UnsupportedVersion { .. })));
+            prop_assert!(matches!(err, Err(CapStateError::UnsupportedVersion { .. })), "expected UnsupportedVersion");
         }
     }
 

@@ -75,21 +75,21 @@ proptest! {
 
         match eval.kind {
             EmbedKind::ViewportOnly => {
-                prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }));
+                prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate");
             }
             EmbedKind::DataCoupled => {
-                prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }));
+                prop_assert!(matches!(eval.disclosure, EmbedDisclosure::Union { .. }), "expected Union");
             }
         }
 
         if include_unannotated {
             prop_assert!(eval.unannotated.contains("custom.unannotated.cap"));
             prop_assert!(!eval.admitted());
-            prop_assert!(eval.refusals.iter().any(|r| matches!(r, EmbedRefusal::UnannotatedProviders { .. })));
+            prop_assert!(eval.refusals.iter().any(|r| matches!(r, EmbedRefusal::UnannotatedProviders { .. })), "expected UnannotatedProviders");
 
             let waived = eval.unannotated.clone();
             let eval_waived = evaluate_embed(&host, &child, &channels, &waived, &PROVIDER_REGISTRY);
-            prop_assert!(!eval_waived.refusals.iter().any(|r| matches!(r, EmbedRefusal::UnannotatedProviders { .. })));
+            prop_assert!(!eval_waived.refusals.iter().any(|r| matches!(r, EmbedRefusal::UnannotatedProviders { .. })), "expected UnannotatedProviders");
             if host.certified && child.certified {
                 prop_assert!(eval_waived.admitted());
             }
@@ -239,7 +239,7 @@ proptest! {
                 prop_assert_eq!(ledger.exhaustion_events().len(), 1);
 
                 let expired = ledger.authorize(&cap, &req, expires_at);
-                prop_assert!(matches!(expired, Err(CreationDenial::Expired { .. })));
+                prop_assert!(matches!(expired, Err(CreationDenial::Expired { .. })), "expected Expired");
             }
         }
     }

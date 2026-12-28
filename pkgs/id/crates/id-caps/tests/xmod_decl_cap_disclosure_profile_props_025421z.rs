@@ -333,11 +333,11 @@ proptest! {
         prop_assert!(matches!(
             CapName::parse("*"),
             Err(CapProfileError::UnknownCapability { .. })
-        ));
+        ), "expected UnknownCapability");
         prop_assert!(matches!(
             CapName::parse("<unknown>"),
             Err(CapProfileError::UnknownCapability { .. })
-        ));
+        ), "expected UnknownCapability");
         let bogus = format!("bogus.cap.{bad_suffix}");
         prop_assert_eq!(
             CapName::parse(&bogus),

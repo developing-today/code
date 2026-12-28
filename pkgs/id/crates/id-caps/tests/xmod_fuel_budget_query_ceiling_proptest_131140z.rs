@@ -212,7 +212,7 @@ proptest! {
         // Attenuation check on expiry and ceiling order.
         let att = cap.attenuate(att_exp, cand_frontier);
         if att_exp > expires_at {
-            prop_assert!(matches!(att, Err(CeilingAttenuateError::LaterExpiry { .. })));
+            prop_assert!(matches!(att, Err(CeilingAttenuateError::LaterExpiry { .. })), "expected LaterExpiry");
             if let Err(err) = att {
                 prop_assert_eq!(err.code(), "cap_later_expiry");
             }

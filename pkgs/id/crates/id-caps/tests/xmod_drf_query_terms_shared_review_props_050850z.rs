@@ -193,7 +193,7 @@ proptest! {
         prop_assert!(matches!(
             DrfScheduler::new(bad_cap),
             Err(QuotaCapError::ZeroPoolDimension { .. })
-        ));
+        ), "expected ZeroPoolDimension");
     }
 
     #[test]
@@ -356,7 +356,7 @@ proptest! {
         if child_exp > parent_exp {
             prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))));
         } else if !freshness_narrows(child_fresh, parent_fresh) {
-            prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })));
+            prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })), "expected LooserFreshness");
         } else if !parent_mode.covers(child_mode) {
             prop_assert_eq!(res, Err(TermsAttenuateError::WiderMode));
         } else {
@@ -402,7 +402,7 @@ proptest! {
         } else if !granted_mode.covers(requested_mode) {
             prop_assert_eq!(res.err(), Some(TermsServeError::LiveNotGranted));
         } else if !ns_match {
-            prop_assert!(matches!(res, Err(TermsServeError::ViewNamespace { .. })));
+            prop_assert!(matches!(res, Err(TermsServeError::ViewNamespace { .. })), "expected ViewNamespace");
         } else {
             prop_assert!(res.is_ok());
             if let Ok(served) = res {
@@ -494,7 +494,7 @@ proptest! {
         prop_assert!(matches!(
             queue.deny(req_id, "intruder", T0 + 1),
             Err(DecideError::NotOwner { .. })
-        ));
+        ), "expected NotOwner");
         prop_assert_eq!(DecideError::NotPending.code(), "not_pending");
 
         if do_approve {
@@ -508,7 +508,7 @@ proptest! {
             prop_assert!(matches!(
                 queue.resolutions()[0].decision,
                 SharedDecision::Approved { executed: true, .. }
-            ));
+            ), "expected Approved");
         } else {
             prop_assert_eq!(queue.deny(req_id, "owner", T0 + 1), Ok(()));
             prop_assert_eq!(queue.deny(req_id, "owner", T0 + 2), Err(DecideError::NotPending));

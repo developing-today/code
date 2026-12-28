@@ -409,14 +409,14 @@ proptest! {
             vp.host_reducer_level,
             profile_purity_level(&host, &PROVIDER_REGISTRY)
         );
-        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate");
         prop_assert!(vp.exfiltration_warnings.is_empty());
         prop_assert!(vp.admitted());
 
         let channels = [EmbedChannel::new(&channel_name, direction)];
         let dc = evaluate_embed(&host, &child, &channels, &empty_waived, &PROVIDER_REGISTRY);
         prop_assert_eq!(dc.kind, EmbedKind::DataCoupled);
-        prop_assert!(matches!(dc.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(dc.disclosure, EmbedDisclosure::Union { .. }), "expected Union");
         prop_assert!(dc.admitted());
         let expect_warn = child_has_egress && direction.carries_host_data();
         prop_assert_eq!(!dc.exfiltration_warnings.is_empty(), expect_warn);

@@ -203,7 +203,7 @@ proptest! {
         prop_assert!(!report.is_launch_ready(&needs));
         match report.outcomes.get("journal") {
             Some(BindingOutcome::Shortfall(reasons)) => {
-                prop_assert!(reasons.iter().any(|r| matches!(r, Shortfall::DurabilityBelowNeed { .. })));
+                prop_assert!(reasons.iter().any(|r| matches!(r, Shortfall::DurabilityBelowNeed { .. })), "expected DurabilityBelowNeed");
             }
             _ => prop_assert!(false),
         }
@@ -211,7 +211,7 @@ proptest! {
             Some(BindingOutcome::Bound { .. }) => prop_assert!(wipe_supported),
             Some(BindingOutcome::Shortfall(reasons)) => {
                 prop_assert!(!wipe_supported);
-                prop_assert!(reasons.iter().any(|r| matches!(r, Shortfall::ScratchNotWipable { .. })));
+                prop_assert!(reasons.iter().any(|r| matches!(r, Shortfall::ScratchNotWipable { .. })), "expected ScratchNotWipable");
             }
             None => prop_assert!(false),
         }

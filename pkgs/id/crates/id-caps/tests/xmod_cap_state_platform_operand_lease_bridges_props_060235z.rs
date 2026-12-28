@@ -482,7 +482,7 @@ proptest! {
             prop_assert!(matches!(
                 res,
                 Err(LeasePolicyError::LeaseExceedsDelegationLifetime { .. })
-            ));
+            ), "expected LeaseExceedsDelegationLifetime");
         } else {
             prop_assert!(res.is_ok());
         }

@@ -119,7 +119,7 @@ proptest! {
                     prop_assert_eq!(appeal.filed_at_ms(), decided_at_ms);
                     prop_assert_eq!(appeal.status(), AppealStatus::Open { level: 1 });
                 }
-                prop_assert!(matches!(ratified, Ok(Outcome::Effective { .. })));
+                prop_assert!(matches!(ratified, Ok(Outcome::Effective { .. })), "expected Effective");
             }
             Authority::HostOperator => {
                 prop_assert_eq!(filed, Err(AppealError::HostDecision));
@@ -190,7 +190,7 @@ proptest! {
         let rev_level = (reverse_at_step % charter.appeal_levels) + 1;
         for _ in 1..rev_level {
             let escalated = appeal_rev.decide(&charter, false);
-            prop_assert!(matches!(escalated, Ok(AppealStatus::Open { .. })));
+            prop_assert!(matches!(escalated, Ok(AppealStatus::Open { .. })), "expected Open");
         }
         prop_assert_eq!(appeal_rev.decide(&charter, true), Ok(AppealStatus::Reversed));
         prop_assert_eq!(

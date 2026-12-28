@@ -66,7 +66,7 @@ proptest! {
             prop_assert!(matches!(
                 f,
                 CeilingAuditFinding::PurityLevelExceedsDeclaration { .. }
-            ));
+            ), "expected PurityLevelExceedsDeclaration");
         }
     }
 
