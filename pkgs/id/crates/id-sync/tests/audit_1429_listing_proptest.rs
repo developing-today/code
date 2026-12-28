@@ -93,7 +93,7 @@ proptest! {
                 .map_err(|err| TestCaseError::fail(format!("verify_listing failed: {err}")))?;
             prop_assert_eq!(listing.world_id(), world_key.verifying_key().to_bytes());
             prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
-            prop_assert_eq!(listing.facts, ListingFacts::Verified(facts.clone()));
+            prop_assert_eq!(listing.facts.clone(), ListingFacts::Verified(facts.clone()));
             prop_assert_eq!(listing.operator(), Some(&facts.facts.operator));
             let packet = signed
                 .to_bytes()
@@ -103,7 +103,7 @@ proptest! {
 
         // Missing bound facts refused.
         let missing = verify_listing(&signed, None, ListingSource::Direct, now);
-        prop_assert_eq!(missing, Err(ListingRefusal::FactsMissing));
+        prop_assert_eq!(missing.clone(), Err(ListingRefusal::FactsMissing));
         if let Err(err) = missing {
             prop_assert_eq!(err.code(), "listing.facts_missing");
         }
@@ -111,7 +111,7 @@ proptest! {
         // Mismatched facts digest refused.
         let other_facts = make_signed_facts(operator_key_bytes, &name, epoch + 1, now);
         let mismatch = verify_listing(&signed, Some(&other_facts), ListingSource::Direct, now);
-        prop_assert_eq!(mismatch, Err(ListingRefusal::FactsMismatch));
+        prop_assert_eq!(mismatch.clone(), Err(ListingRefusal::FactsMismatch));
         if let Err(err) = mismatch {
             prop_assert_eq!(err.code(), "listing.facts_mismatch");
         }
@@ -120,7 +120,7 @@ proptest! {
         let mut forged = facts;
         forged.signature[0] ^= 0x01;
         let bad_sig = verify_listing(&signed, Some(&forged), ListingSource::Direct, now);
-        prop_assert_eq!(bad_sig, Err(ListingRefusal::FactsSignature));
+        prop_assert_eq!(bad_sig.clone(), Err(ListingRefusal::FactsSignature));
         if let Err(err) = bad_sig {
             prop_assert_eq!(err.code(), "listing.facts_signature");
         }
@@ -154,11 +154,11 @@ proptest! {
 
         let direct = verify_listing(&signed, None, ListingSource::Direct, now)
             .map_err(|err| TestCaseError::fail(format!("direct unlisted failed: {err}")))?;
-        prop_assert_eq!(direct.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(direct.operator(), None);
 
         let reg = verify_listing(&signed, None, ListingSource::Registry, now);
-        prop_assert_eq!(reg, Err(ListingRefusal::UnlistedInRegistry));
+        prop_assert_eq!(reg.clone(), Err(ListingRefusal::UnlistedInRegistry));
         if let Err(err) = reg {
             prop_assert_eq!(err.code(), "listing.unlisted_in_registry");
         }
@@ -203,7 +203,7 @@ proptest! {
             2,
         )?;
         let err = verify_listing(&bad_app, None, ListingSource::Direct, now);
-        prop_assert_eq!(err, Err(ListingRefusal::FactsOnApp));
+        prop_assert_eq!(err.clone(), Err(ListingRefusal::FactsOnApp));
         if let Err(refusal) = err {
             prop_assert_eq!(refusal.code(), "listing.facts_on_app");
         }
