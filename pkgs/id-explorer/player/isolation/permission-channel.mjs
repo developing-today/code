@@ -10,9 +10,10 @@ export function permissionChannel(input, host, starting, signal) {
   const grants = new Map();
   const session = crypto.randomUUID();
   let gate, active, planned, busy = false, closed = false;
-  const policy = { ...host, signal, session, allowStanding: false };
+  const policy = { ...host, signal, session, allowStanding: !!host.kept };
   const current = key => !closed && !signal.aborted && host.grants?.has(key) === true;
-  const live = item => item && current(item.key) && item.expires > host.now();
+  const live = item => item && current(item.key) && item.expires > host.now() &&
+    (!item.kept || host.kept.valid(item.key, item.kept));
   const allows = key => active?.key === key && live(active);
 
   const overlaps = effect => {
@@ -27,8 +28,10 @@ export function permissionChannel(input, host, starting, signal) {
     // capability echoed in a later request can populate this table.
     const grant = result.capability;
     const key = grant.scope.op === "graph.get" ? grant.scope.ref : grant.scope.op;
-    if (!current(key) || grant.session !== session || grant.expires <= host.now()) return denied;
-    grants.set(key, { key, expires: grant.expires, remaining: grant.maxUses });
+    const kept = grant.lifetime === "standing" ? grant.id : null;
+    if (!current(key) || grant.expires <= host.now() ||
+        (kept ? grant.session !== null || !host.kept?.valid(key, kept) : grant.session !== session)) return denied;
+    grants.set(key, { key, expires: grant.expires, remaining: grant.maxUses, kept });
     return result;
   }
 
@@ -81,6 +84,11 @@ export function permissionChannel(input, host, starting, signal) {
     } else {
       check(active === item, "capability");
       active = null;
+    }
+    if (item.kept) {
+      await host.kept.use(key, item.kept, op === "begin");
+      await policy.verifiedLaunch(input, policy);
+      check(live(item), "capability");
     }
     return { expires: item.expires };
   }

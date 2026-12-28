@@ -305,6 +305,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
       const extra = host.escalation;
       run.openPermissions = extra ? (starting, abort) => permissionChannel(snapshot, {
         actor: user, keys, now, rideAlong, appKey: extra.appKey, state: extra.state,
+        kept: journal && extra.kept?.(abort),
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
         timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
         windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
