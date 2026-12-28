@@ -128,7 +128,7 @@ proptest! {
         let staged = rx
             .accept_frame(&snap_wire)
             .map_err(|err| TestCaseError::fail(format!("accept snapshot frame: {err}")))?;
-        prop_assert!(matches!(staged, ReceiverProgress::Staged { .. }));
+        prop_assert!(matches!(staged, ReceiverProgress::Staged { .. }), "expected snapshot frame to stage");
 
         let term_env = ReplicationEnvelope::terminal(
             &world_id,
