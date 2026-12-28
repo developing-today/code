@@ -178,20 +178,54 @@ test("mirror recognition, signed binding and independent content eligibility mus
     sequence: 1, previous: null, active: true, expires: clock.now + 9000 });
   const approvals = await Promise.all([alice, bob].map(who => approveHome(keys.get(who), pins.get(who), packet)));
   const proof = await global.submit(packet, approvals);
-  const federation = new NamespaceFederation(authority, { registry: global, normalize, pin: home => home === packet.home });
+  let trusted = true;
+  const federation = new NamespaceFederation(authority, {
+    registry: global, normalize, pin: home => trusted && home === packet.home,
+  });
+  trust.federation = federation;
   await federation.recognize(packet, proof);
   trust.mirrors = new MirrorSignals(federation, global, trust);
   trust.current = registration => global.current(registration);
   const { signed, receipt, chain } = result;
   const row = { ...entry, registration: proof.id, record: { signed, receipt, chain } };
   index.push(row);
-  await publish(alice, put("local object"));
+  const local = await publish(alice, put("local object"));
   const ranked = await search.resolve(query, alice);
   assert.equal(ranked.ranked.length, 2);
   assert.ok(ranked.ranked.some(item => item.binding === entry.binding && item.home === packet.home));
   const explicit = { ...query, namespace: entry.namespace };
   assert.equal((await search.resolve(explicit, alice)).winner.target, target);
+  trust.weights = trust.social = () => assert.fail("an exact home cannot vote");
+  const qualified = alice + "@" + packet.home;
+  const scope = { raw: alice, home: packet.home };
+  const scoped = await search.resolveIn(qualified, query, alice);
+  assert.equal(scoped.winner.target, target);
+  assert.equal(scoped.trace.via, "explicit");
+  assert.deepEqual(scoped.trace.scope, {
+    namespace: entry.namespace, home: packet.home, proof: packet.current.proof, registration: proof.id,
+  });
+  assert.equal((await search.resolveIn(alice, query, alice)).winner.binding, local.entry.binding);
+  assert.equal((await search.resolveIn(scope, query, alice)).winner.target, target);
+  assert.equal((await search.resolveIn(entry.namespace, query, alice)).winner.target, target);
+  assert.equal(await search.resolveIn(alice + "@" + "0".repeat(64), query, alice), null);
+  await assert.rejects(search.resolveIn(alice + "@invalid", query, alice));
+  await assert.rejects(search.resolveIn(scope, explicit, alice));
+  const foreignMiss = await search.resolveIn(qualified, { ...query, kind: "image" }, alice);
+  assert.equal(foreignMiss.winner, null);
+  assert.equal(foreignMiss.trace.scope, undefined);
+  const pin = { target, binding: entry.binding };
+  assert.equal((await search.resolveIn(alice, query, alice, { pin })).winner, null);
+  assert.equal((await search.resolveIn(qualified, query, alice, { pin })).winner.target, target);
+  trust.prepareEvidence = async () => {
+    trusted = false;
+    return { current: () => true, evidence: trust.evidence };
+  };
+  await assert.rejects(search.resolveIn(qualified, query, alice), { code: "stale" });
+  delete trust.prepareEvidence;
+  assert.equal(await search.resolveIn(qualified, query, alice), null);
+  trusted = true;
   row.record = { signed, receipt: { ...receipt, event: { ...receipt.event, key: pins.get(bob) } }, chain };
+  assert.equal((await search.resolveIn(qualified, query, alice)).winner, null);
   assert.equal((await search.resolve(explicit, alice)).winner, null);
   row.record = { signed, receipt, chain };
   objects.get(target).status = "withdrawn";
@@ -199,4 +233,38 @@ test("mirror recognition, signed binding and independent content eligibility mus
   objects.get(target).status = "verified";
   trust.current = () => false;
   assert.equal((await search.resolve(explicit, alice)).winner, null);
+});
+
+test("a local spelling keeps its typed historical pin and current reader through evidence release", async t => {
+  const { authority, search, publish, put, objects, pins, denied, primary, trust } = await fixture(t);
+  const global = new GlobalRegistry(catalog(t), { registry: id(52), normalize,
+    operators: [pins.get(alice), pins.get(bob)] });
+  const old = put("before"), fresh = put("after");
+  const original = await publish(alice, old);
+  await publish(alice, fresh);
+  const pin = { binding: original.entry.binding, target: old };
+  await assert.rejects(search.resolveIn(alice, query, alice), { code: "search" });
+  const federation = new NamespaceFederation(authority, { registry: global, normalize, pin: () => false });
+  trust.federation = federation;
+  const root = await federation.resolve(alice, "public");
+  const reference = { raw: alice, home: root.home };
+  const pending = search.resolveIn(reference, query, alice, { pin: { ...pin } });
+  reference.raw = bob;
+  const historical = await pending;
+  assert.equal(historical.winner.target, old);
+  assert.equal(historical.trace.pin, true);
+  assert.equal(historical.trace.scope.registration, null);
+  assert.equal(historical.trace.scope.proof, root.proof);
+  assert.equal((await search.resolveIn(alice, query, alice)).winner.target, fresh);
+  objects.get(old).status = "withdrawn";
+  assert.equal((await search.resolveIn(alice, query, alice, { pin })).winner, null);
+  trust.prepareEvidence = async () => ({
+    current: () => true,
+    evidence(scope) {
+      denied.add(primary);
+      return trust.evidence(scope);
+    },
+  });
+  await assert.rejects(search.resolveIn(alice, query, alice), { code: "stale" });
+  assert.equal(await search.resolveIn(alice, query, alice), null);
 });

@@ -160,17 +160,33 @@ export class NamespaceFederation {
     const genesis = snapshot(JSON.parse(bytes)), claim = snapshot(JSON.parse(row.claim));
     check(JSON.stringify(genesis) === bytes && JSON.stringify(claim) === row.claim);
     const home = this.#home(), origin = await verifyOrigin(home, genesis, claim, this.normalize);
+    const current = () => find() === namespace && this.#home() === home &&
+      JSON.stringify(root) === JSON.stringify(catalogRoot(sql, namespace));
     check(origin.namespace === namespace && origin.proof === row.claim_id && origin.classification === root.classification &&
-      find() === namespace && this.#home() === home && JSON.stringify(root) === JSON.stringify(catalogRoot(sql, namespace)));
-    return candidate(root, home, genesis, claim);
+      current());
+    return Object.freeze({ root: candidate(root, home, genesis, claim), current });
+  }
+
+  #mirror(column, key, ceiling, home) {
+    const root = this.#foreign(column, key, ceiling, home)[0];
+    if (!root) return null;
+    const current = () => this.#foreign(column, key, ceiling, home)[0]?.registration === root.registration;
+    return Object.freeze({ root, current });
   }
 
   // Bare strings are local. A qualified reference or exact graph ID
   // bypasses the ranker and cannot fall back to another home on a miss.
   async resolve(reference, ceiling) {
+    const scope = await this.prepare(reference, ceiling);
+    return scope?.current() ? scope.root : null;
+  }
+
+  // Hold the exact name lookup through an asynchronous publication check.
+  // The synchronous guard belongs to this process and cannot be serialized.
+  async prepare(reference, ceiling) {
     if (graphId(reference)) {
       const local = await this.#local(reference, ceiling);
-      return local ?? this.#foreign("namespace", reference, ceiling)[0] ?? null;
+      return local ?? this.#mirror("namespace", reference, ceiling, null);
     }
     let raw = reference, home = this.#home();
     if (typeof reference === "string") {
@@ -188,12 +204,12 @@ export class NamespaceFederation {
     }
     const { normalized } = nameKey(this.normalize, raw);
     if (home === this.#home()) return this.#local(normalized, ceiling);
-    return this.#foreign("normalized", normalized, ceiling, home)[0] ?? null;
+    return this.#mirror("normalized", normalized, ceiling, home);
   }
 
   async global(raw, ceiling) {
     const { normalized } = nameKey(this.normalize, raw);
-    const local = await this.#local(normalized, ceiling);
+    const local = (await this.#local(normalized, ceiling))?.root;
     const mirrors = this.#foreign("normalized", normalized, ceiling);
     const candidates = Object.freeze(local ? [local, ...mirrors] : mirrors);
     // Ranking has no authority over recognition or provenance. It can
