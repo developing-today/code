@@ -108,6 +108,23 @@ public class PermissionSheetTest {
             assertEquals(1, ask.answer(action, "", "", NOW, "bad", "bad").length());
     }
 
+    @Test public void ratesNeedBothFieldsAndApplyOnlyToCharges() throws Exception {
+        JSONObject row = currency("currency.charge", "coins");
+        terms(row).put("purpose", "tools").put("rateLimit", 2);
+        assertThrows(JSONException.class, () -> read(row));
+        terms(row).put("rateWindowMs", 60000);
+        PermissionSheet sheet = read(row);
+        assertTrue(sheet.asks.get(0).currency.terms.contains("Charge limit 2 per fixed 60000 ms window"));
+        assertTrue(sheet.later.get(0).contains("Charge limit 2 per fixed 60000 ms window"));
+        for (Object value : new Object[]{0, -1, "2", 2.5, 9007199254740992L, JSONObject.NULL}) {
+            terms(row).put("rateLimit", value);
+            assertThrows(JSONException.class, () -> read(row));
+        }
+        JSONObject balance = currency("currency.balance.read", "coins");
+        terms(balance).put("rateLimit", 2).put("rateWindowMs", 60000);
+        assertThrows(JSONException.class, () -> read(balance));
+    }
+
     @Test public void exactPurposeComesOnlyFromTheChargeBinding() throws Exception {
         JSONObject row = currency("currency.charge", "coins");
         terms(row).put("purpose", "tool:pickaxe");
