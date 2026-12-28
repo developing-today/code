@@ -1,5 +1,6 @@
 // Internal, per-account binding for publisher packages that are themselves
 // the exact admitted artifact. No user-upload or public serving entry point.
+import { recordDemonstration } from "./release-session.mjs";
 import { verifyDemo } from "../player/isolation/release-demo.mjs";
 import { isLaunchPolicy } from "../player/isolation/launch.mjs";
 import { Refusal } from "../player/isolation/instrument.mjs";
@@ -104,13 +105,14 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
   async function checkDemo({ bytes = cached, record, signature }, id, raw) {
     const permitted = () => !lease.signal.aborted && host.demoIds?.has(id) === true && refresh();
     if (!permitted()) throw Error("demo-unavailable");
-    const { summary } = await verifyDemo({ bytes, record, signature }, {
+    const { summary, metering } = await verifyDemo({ bytes, record, signature }, {
       ...host, status: active, releaseSignal: lease.signal, openPermissions: undefined, escalation: undefined,
     }, id, raw);
     const { expires } = JSON.parse(record);
     if (!permitted() || host.signal?.aborted || summary.buildSha256 !== buildSha256 ||
         Date.now() >= expires) throw Error("demo-unavailable");
-    return { summary, expires, signal: host.signal ? AbortSignal.any([host.signal, lease.signal]) : lease.signal };
+    const signal = host.signal ? AbortSignal.any([host.signal, lease.signal]) : lease.signal;
+    return recordDemonstration({ summary, expires, signal }, metering);
   }
   return Object.freeze({
     run, checkDemo,
