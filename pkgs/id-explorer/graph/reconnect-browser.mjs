@@ -65,8 +65,10 @@ export async function browserReconnect({ owner, policy, account, signal, key }, 
   async function unseal(name,{ iv,data },limit) {
     active();
     check(iv instanceof Uint8Array && iv.length===12 && data instanceof ArrayBuffer &&
-      data.byteLength>=16 && data.byteLength<=limit+16,"size");
-    const bytes = await crypto.subtle.decrypt({ name:"AES-GCM",iv,additionalData:encode(name) },key,data);
+      data.byteLength>=16 && data.byteLength<=limit+16,"checkpoint");
+    let bytes;
+    try { bytes = await crypto.subtle.decrypt({ name:"AES-GCM",iv,additionalData:encode(name) },key,data); }
+    catch { check(false,"checkpoint"); }
     active();
     return new Uint8Array(bytes);
   }

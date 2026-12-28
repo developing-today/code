@@ -94,8 +94,11 @@ accounts.
   Background Sync. The next available client still discovers the work.
 - An observer sees only state, completed count and blocked count.
   Withdrawn or quarantined jobs cannot hold unrelated eligible jobs
-  behind them. Temporary failure leaves work queued. No wake or transfer
-  grants permission to publish a private record.
+  behind them. A conflicting remote head surfaces as `unresolved`.
+  Its original local payload and base remain pending. A damaged
+  checkpoint or unavailable account key blocks recovery and does not
+  trigger a tight network retry. No wake or transfer grants permission
+  to publish a private record.
 
 The SQLite adapter discovers pending jobs with a partial index over the
 same checkpoint rows, including older queued work. Discovery is scoped to

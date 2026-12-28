@@ -138,7 +138,12 @@ export async function receiveUpload(host, request, pull) {
   await allow(object);
   const receipt = await host.commit({ ...command, id, bytes: result.bytes }, ctx.signal);
   await allow(object);
-  // A compare-and-swap conflict can also contain the current head and history.
+  // Never overwrite progress on a conflicting current head. Preserve
+  // the existing refusal code and let the scheduler surface that this
+  // job needs resolution, without exposing the other device's head.
+  if (receipt?.ok === false && graphId(receipt.head) && receipt.head !== base &&
+      receipt.history?.[0]?.id === receipt.head)
+    throw Object.assign(Error("Unresolved reconnect progress"), { code: "acknowledgement", unresolved: true });
   check(receipt?.ok === true && graphId(receipt.head) &&
     receipt.history?.[0]?.id === receipt.head, "acknowledgement");
   return { ok: true, id, head: receipt.head };

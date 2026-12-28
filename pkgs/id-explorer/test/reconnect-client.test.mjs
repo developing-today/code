@@ -176,3 +176,23 @@ test("a browser refusing Background Sync cannot erase work before the next foreg
   assert.deepEqual(pending(),[]);
   assert.equal(ledger.size,1);
 });
+
+test("a changed remote head leaves local progress pending while unrelated eligible work completes", async t=>{
+  const { host,intent,ledger,pending } = await scenario(t);
+  const first = await intent("old progress"), second = await intent("different save");
+  await queueReconnect({ ...host,job:"stale" },first);
+  await queueReconnect({ ...host,job:"unrelated" },second);
+  const head = second.outgoing[0].object;
+  const client = startReconnect({ ...host,upload(request,pull,signal) {
+    if (request.job!=="stale") return host.upload(request,pull,signal);
+    return receiveUpload({ ...host,signal,job:request.job,store:new Map(),commit:()=>
+      ({ ok:false,head,history:[{id:head}] }) },request,pull);
+  } });
+  t.after(client.close);
+  assert.deepEqual(await client.started,{ state:"unresolved",completed:1,blocked:1 });
+  assert.deepEqual(pending().map(row=>row.job),["stale"]);
+  assert.equal(ledger.size,1);
+  const row = host.checkpoints.read(JSON.stringify([host.owner,host.policy,"stale"]));
+  assert.deepEqual(row.heads,[]);
+  assert.equal(row.outgoing[0].object,first.outgoing[0].object);
+});

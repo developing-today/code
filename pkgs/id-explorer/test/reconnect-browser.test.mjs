@@ -67,7 +67,9 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
         throw error;
       });
       const other = await device(different,"observer");
-      const wrongKey = await other.pending().then(()=>false,()=>true);
+      const wrongKey = await other.pending().then(()=>false,error=>error.code==="checkpoint");
+      const blocked = (await other.start()).state==="blocked";
+      other.state.client.close();
       other.close();
       client.state.account = "switched";
       const switched = await client.pending().then(()=>false,error=>error.code==="forbidden");
@@ -82,7 +84,7 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
       });
       const rows = [...await envelope("jobs"),...await envelope("parts")];
       db.close();
-      return { count:pending.length, wrongKey, switched, encrypted:rows.length>=3 &&
+      return { count:pending.length, wrongKey, blocked, switched, encrypted:rows.length>=3 &&
         rows.every(row=>row.data instanceof ArrayBuffer && row.iv.length===12) &&
         !/private-progress|browser-private-user|edit-1/.test(JSON.stringify(rows)),
         tag:client.state.client.tag, registrationResult };
@@ -90,7 +92,7 @@ test("Chromium reloads encrypted checkpoints and retries a lost foreground respo
     const { tag,registrationResult,...checks } = staged;
     assert.ok(["registered","disabled"].includes(registrationResult));
     t.diagnostic("Chromium Background Sync registration "+registrationResult);
-    assert.deepEqual(checks,{ count:1,wrongKey:true,switched:true,encrypted:true });
+    assert.deepEqual(checks,{ count:1,wrongKey:true,blocked:true,switched:true,encrypted:true });
     assert.deepEqual(attempts,[]);
     await context.setOffline(false);
     await page.waitForFunction(()=>client.state.events.some(row=>row.state==="retry"));

@@ -36,7 +36,7 @@ function session(host) {
     return status;
   }
   async function drain(signal) {
-    let completed = 0, blocked = 0;
+    let completed = 0, blocked = 0, unresolved = false;
     const finish = state=>report(state,completed,blocked);
     const paused = ()=>signal.aborted || !allowed();
     const run = async () => {
@@ -46,7 +46,7 @@ function session(host) {
         const rows = await checkpoints.pending(owner,policy,after);
         if (paused()) return finish("paused");
         check(Array.isArray(rows) && rows.length<=16,"checkpoint");
-        if (!rows.length) return finish(blocked ? "blocked" : "idle");
+        if (!rows.length) return finish(unresolved ? "unresolved" : blocked ? "blocked" : "idle");
         for (const { job,sequence } of rows) {
           check(natural(sequence) && sequence>after && token(job),"checkpoint");
           after = sequence;
@@ -59,6 +59,11 @@ function session(host) {
             if (paused()) return finish("paused");
             // A permanently quarantined or newly ineligible object
             // cannot hold unrelated eligible work behind it.
+            if (error?.code==="acknowledgement" && error.unresolved===true) {
+              unresolved = true;
+              blocked++;
+              continue;
+            }
             if (["discrepancy","forbidden"].includes(error?.code)) { blocked++; continue; }
             throw error;
           }
@@ -69,7 +74,14 @@ function session(host) {
       const locks = globalThis.navigator?.locks;
       if (locks) return await locks.request(tag,{ signal },run);
       return await run();
-    } catch { return finish(paused() ? "paused" : "retry"); }
+    } catch (error) {
+      if (paused()) return finish("paused");
+      if (error?.code==="checkpoint") {
+        blocked++;
+        return finish("blocked");
+      }
+      return finish("retry");
+    }
   }
   return { tag, context, drain, allowed };
 }
