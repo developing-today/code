@@ -4,7 +4,7 @@
 import { descriptor, digest, MAX_PACK, pack, unpack } from "../graph/pack.mjs";
 import { graphId, natural } from "../graph/read-pull.mjs";
 import { checkedGraphFile, observeGraphFile, reviewObservations } from "./graph-provenance.mjs";
-import { isNamedRelease, releaseBindingEvidence } from "./named-release.mjs";
+import { isNamedRelease, publicationGuard, releaseBindingEvidence } from "./named-release.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
 import { privateChunks, retainTree, verifyTree } from "./closure-tree.mjs";
 
@@ -92,7 +92,8 @@ async function walk(release, host, restore, retained) {
   requireProof(graphId(scope) && archive.scope === scope && signer.scope === scope && host.verifier.scope === scope, "closure-scope");
   const plan = structuredClone(host.plan(release));
   const start = roots(release, plan);
-  const current = () => release.current() && host.current(plan.policy) === true;
+  let permitted = () => true;
+  const current = () => release.current() && host.current(plan.policy) === true && permitted();
   const fresh = () => requireProof(current(), "closure-stale");
   fresh();
   const pin = { binding: release.binding, target: release.manifest };
@@ -138,6 +139,12 @@ async function walk(release, host, restore, retained) {
       ...release.builtIn.shared.map(item => item.object)].every(root => dependencies.includes(root)),
     "closure-built-in");
   }
+  // All roles and transitive edges are now authorized. Apply the local
+  // catalog veto before demo execution, transfers or retained object reads.
+  permitted = publicationGuard(release, Array.from(rows, ([target, row]) => ({
+    target, file: row.decision.file,
+  })));
+  fresh();
   if (release.builtIn && !restore) {
     // A listed demo is only a proposal until the actual admitted app
     // restores and replays it. This route requires first-party admission.

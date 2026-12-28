@@ -30,6 +30,26 @@ an exact historical release with current authority. Withdrawal and
 admission expiry still apply. SQL stores only pointers. This integration
 adds no public endpoint or deployment configuration.
 
+## Local takedown decisions
+
+Open the release through the local `releaseNames` adapter. The publication
+and rank verifier uses that adapter's account catalog, including when
+takedown intake is installed after a release opens. A custom resolver can
+still support ordinary play but cannot mint publication or rank evidence.
+
+With intake installed, `host.describe(id, policy)` must also return the
+authorized graph file descriptor as `file`. Preflight verifies its ID and
+checks both descriptor and byte hash for every transitive member before
+demo replay or transfer. The manifest also carries the exact signed binding,
+name and namespace scope. No field on a manifest, client request or upload
+selects the catalog or supplies the takedown result.
+
+An annotation alone permits otherwise eligible publication. A suspension
+blocks verification, promotion, rank and further use of the retained proof,
+including pinned and in-flight reads. An observed suspension ends that proof.
+After restoration, reopen the evidence to recheck the full closure and any
+independent decisions. No retained bytes or publication rows are deleted.
+
 ## Check a staged release directory
 
 The private Node release host can supply the already parsed entries from
