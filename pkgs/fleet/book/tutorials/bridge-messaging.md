@@ -256,3 +256,7 @@ What can go wrong, and the fix:
 - You can state which token class each verb you ran used — owner token
   for `send`/`agents`/`log`, fleet token for `hello`/`inbox`/`post`/
   `ack` — and neither value was ever printed.
+
+## Related: scheduled fleet automations
+
+Automated bridge check-ins, health monitors, and recurring fleet jobs across all scheduling surfaces are tracked in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md). Consult or update that registry in the same pass whenever scheduling or retiring recurring bridge-driven automations.

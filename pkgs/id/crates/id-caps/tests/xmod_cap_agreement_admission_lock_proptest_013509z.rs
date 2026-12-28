@@ -10,8 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use id_caps::admission_lock::{
-    AdmissionFacts, LockError, LockExpr, LockRef, MAX_INDIRECT_HOPS, NoLocks, Verb,
-    decode_key_hex, evaluate, scope_by_name, validate_lock, validate_references,
+    AdmissionFacts, LockError, LockExpr, LockRef, MAX_INDIRECT_HOPS, NoLocks, Verb, decode_key_hex,
+    evaluate, scope_by_name, validate_lock, validate_references,
 };
 use id_caps::cap_agreement::{
     SessionAgreementError, SessionCapabilityAgreement, SilentNarrowingPolicy, diff_agreements,

@@ -1,7 +1,7 @@
 ---
 created: 2026-11-23
-last-modified: 2026-12-24
-revision: 9
+last-modified: 2026-12-28
+revision: 10
 ---
 
 # Living documents
@@ -68,6 +68,28 @@ Data files that are appended mechanically (e.g. dataset tables) may live beside 
 - [`turso-cloudflare-idea-engine.md`](turso-cloudflare-idea-engine.md) — Turso + Cloudflare idea engine.
 - [`turso-cloudflare-integration.md`](turso-cloudflare-integration.md) — Turso + Cloudflare integration (P6).
 
+- [`id-abi-evidence/`](id-abi-evidence/README.md) — Host ABI tests: refusal, metering and recovery.
+- [`id-api-catalog-boundaries/`](id-api-catalog-boundaries/README.md) — Publisher API catalogue and world preflight are separate.
+- [`id-archive-discovery/`](id-archive-discovery/README.md) — Archive discovery is not replay or access.
+- [`id-caps-conformance/`](id-caps-conformance/) — Capability conformance focus ledger.
+- [`id-cold-cleaning/`](id-cold-cleaning/README.md) — Cold history: seal first, measure rewrites separately.
+- [`id-compression-boundary/`](id-compression-boundary/README.md) — Keep archive framing and session compression separate.
+- [`id-conflict-evidence/`](id-conflict-evidence/README.md) — Choose the right recovery for an ID conflict.
+- [`id-docs-drift-audit/`](id-docs-drift-audit/) — Slice-by-slice `pkgs/id/` docs-to-code drift audit notes.
+- [`id-file-uri-boundary/`](id-file-uri-boundary/README.md) — File locators are not ID addresses.
+- [`id-ingress-census/`](id-ingress-census/) — `pkgs/id/` ingress inventory census across importers, bridges, sync, and federation.
+- [`id-lan-discovery/`](id-lan-discovery/README.md) — ID LAN discovery: endpoint lookup first.
+- [`id-local-envelope/`](id-local-envelope/README.md) — Local identity envelope: keep randomized exports.
+- [`id-media-evidence/`](id-media-evidence/README.md) — HTTP media boundaries in ID Web.
+- [`id-offline-preparation/`](id-offline-preparation/README.md) — ID offline preparation and bounded reconnect.
+- [`id-pass4-conformance/`](id-pass4-conformance/) — Pass 4 conformance focus ledger.
+- [`id-placement-evidence/`](id-placement-evidence/README.md) — Evaluate migration placement before automating it.
+- [`id-presentation-goldens/`](id-presentation-goldens/README.md) — When ID presentation goldens are enough.
+- [`id-replica-simulation/`](id-replica-simulation/README.md) — Use seeded scenarios before relying on replica timing.
+- [`id-research-triage/`](id-research-triage/) — Living research triage ledgers for Roc apps, upstream RFCs, and platform tracks.
+- [`id-signed-codec/`](id-signed-codec/README.md) — Keep the signed-record profile separate from streaming codecs.
+- [`spec-gen/`](spec-gen/) — Generated per-batch specification verification artifacts.
+
 ## Change log
 
 - r1 (2026-11-23): Folder created under the DOCS-MIGRATION programme (#5983) with the header contract and the first living documents (flag-observations; iroh and roc catalogues follow in their own PRs).
@@ -79,3 +101,4 @@ Data files that are appended mechanically (e.g. dataset tables) may live beside 
 - r7 (2026-12-03): Added the Atlas corpus recount runbook (#9097).
 - r8 (2026-12-20): Added `program-status-tracker/` and `research-catalog/` living hubs (Wave 1, PR #28462 census verification).
 - r9 (2026-12-24): Indexed 25 existing living documents in `doc/living/` so the README index matches the folder contents.
+- r10 (2026-12-28): Indexed 21 existing living directories in `doc/living/` (`id-abi-evidence/` through `spec-gen/`) so the README index matches the folder contents.

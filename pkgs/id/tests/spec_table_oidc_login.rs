@@ -54,9 +54,9 @@ fn constants_pkce_and_authorization_request_table() {
 }
 
 #[test]
-fn jwks_parse_and_validate_id_token_fail_closed_table() {
+fn jwks_parse_and_validate_id_token_fail_closed_table() -> Result<(), String> {
     // Empty keys array parses cleanly to an empty JWKS.
-    let empty_jwks = Jwks::parse(r#"{"keys":[]}"#).expect("empty keys array");
+    let empty_jwks = Jwks::parse(r#"{"keys":[]}"#).map_err(|e| format!("empty keys array: {e}"))?;
     assert!(empty_jwks.is_empty());
     assert_eq!(empty_jwks.len(), 0);
 
@@ -89,4 +89,6 @@ fn jwks_parse_and_validate_id_token_fail_closed_table() {
             Err(OidcError::Malformed("not three segments"))
         );
     }
+
+    Ok(())
 }

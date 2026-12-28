@@ -22,7 +22,11 @@ fn arb_bytes32() -> impl Strategy<Value = [u8; 32]> {
 
 /// Builds a small [`NamespaceSnapshot`] for a fixed registry and generation.
 fn arb_bindings() -> impl Strategy<Value = BTreeMap<String, Vec<u8>>> {
-    prop::collection::btree_map("[a-z0-9._-]{1,12}", prop::collection::vec(any::<u8>(), 0..32), 0..6)
+    prop::collection::btree_map(
+        "[a-z0-9._-]{1,12}",
+        prop::collection::vec(any::<u8>(), 0..32),
+        0..6,
+    )
 }
 
 proptest! {

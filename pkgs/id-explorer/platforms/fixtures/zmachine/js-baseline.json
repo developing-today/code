@@ -8,13 +8,7 @@
   "fixture": "beacon.z3",
   "fixtureSha256": "db8c6c64b30be7fc3c9b0882cba6827a7c12710816e8df29e7ba8e9e3ffb6e65",
   "golden": {
-    "commands": [
-      "go",
-      "take",
-      "look",
-      "go",
-      "quit"
-    ],
+    "commands": ["go", "take", "look", "go", "quit"],
     "textOutput": "Beacon Station (v3)\nYou stand in the Beacon Room. A brass lantern glows nearby.\n> go\nIt is too dark to leave without the lantern.\n> take\nTaken: brass lantern.\n> look\nBeacon Room: A quiet stone tower overlooking the sea.\nYou are holding the brass lantern.\n> go\nYou light the beacon and step onto the harbor bridge.\n> quit\nGoodbye.\n",
     "textOutputSha256": "42c159ea86317d28ad2b85e5225b081193bb5fb559ae591b29c5082be21a18ef",
     "frameWidth": 320,
@@ -93,11 +87,7 @@
       },
       "memorySize": 1116,
       "vramSize": null,
-      "memoryRegions": [
-        "header",
-        "dynamic_mem",
-        "static_high_mem"
-      ]
+      "memoryRegions": ["header", "dynamic_mem", "static_high_mem"]
     }
   },
   "timing": {

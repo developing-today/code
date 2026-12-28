@@ -35,15 +35,15 @@ AccessKit cleanly separates **tree producers** (UI toolkits and app engines), **
 
 As of the December 6, 2026 release wave ([AccessKit Releases](https://github.com/AccessKit/accesskit/releases); [`accesskit_consumer` on Lib.rs](https://lib.rs/crates/accesskit_consumer)), the workspace ships synchronized adapters atop `accesskit 0.25.2` and `accesskit_consumer 0.39.3`:
 
-| Adapter Crate | Release (Dec 2026) | Underlying Platform API | Key Threading / Runtime Detail |
-| --- | --- | --- | --- |
-| `accesskit_winit` | `0.34.3` | Cross-platform `winit` bridge | Coordinates lazy activation + window focus events across desktop/mobile |
-| `accesskit_windows` | `0.35.3` | Windows UI Automation (UIA) | Must handle off-thread/COM UIA property queries cleanly |
-| `accesskit_macos` | `0.27.3` | macOS NSAccessibility | Main-thread AppKit protocol bridge |
-| `accesskit_unix` | `0.24.2` | Linux AT-SPI (`accesskit_atspi_common 0.21.2`) | D-Bus IPC to Orca/AT-SPI registry |
-| `accesskit_android` | `0.10.0` | Android `AccessibilityNodeProvider` via `jni 0.22` | Breaking bump to `jni 0.22`; virtual view hierarchy over `SurfaceView` |
-| `accesskit_ios` | `0.3.0` | iOS UIAccessibility / VoiceOver | Dec 2026 fixes: expose focusable container children (`#873`) & public `accessibilityHitTest:withEvent:` (`#888`) |
-| Web / ARIA Bridge | e.g., `egui_web_accesskit` (`0.37`) | HTML/ARIA DOM overlay on `wasm32` | Mirrors `TreeUpdate` diffs to DOM ops (`DomNodeSpec`, `DomOp`, `TreeBridge`) |
+| Adapter Crate       | Release (Dec 2026)                  | Underlying Platform API                            | Key Threading / Runtime Detail                                                                                   |
+| ------------------- | ----------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `accesskit_winit`   | `0.34.3`                            | Cross-platform `winit` bridge                      | Coordinates lazy activation + window focus events across desktop/mobile                                          |
+| `accesskit_windows` | `0.35.3`                            | Windows UI Automation (UIA)                        | Must handle off-thread/COM UIA property queries cleanly                                                          |
+| `accesskit_macos`   | `0.27.3`                            | macOS NSAccessibility                              | Main-thread AppKit protocol bridge                                                                               |
+| `accesskit_unix`    | `0.24.2`                            | Linux AT-SPI (`accesskit_atspi_common 0.21.2`)     | D-Bus IPC to Orca/AT-SPI registry                                                                                |
+| `accesskit_android` | `0.10.0`                            | Android `AccessibilityNodeProvider` via `jni 0.22` | Breaking bump to `jni 0.22`; virtual view hierarchy over `SurfaceView`                                           |
+| `accesskit_ios`     | `0.3.0`                             | iOS UIAccessibility / VoiceOver                    | Dec 2026 fixes: expose focusable container children (`#873`) & public `accessibilityHitTest:withEvent:` (`#888`) |
+| Web / ARIA Bridge   | e.g., `egui_web_accesskit` (`0.37`) | HTML/ARIA DOM overlay on `wasm32`                  | Mirrors `TreeUpdate` diffs to DOM ops (`DomNodeSpec`, `DomOp`, `TreeBridge`)                                     |
 
 ### 2.3 Web Canvas ARIA Projection & Shadow DOM Mechanics
 
@@ -94,12 +94,12 @@ On the web, canvas UIs choose between three DOM projection strategies, each with
 
 ## 7. Concrete Relevance to `developing-today/code`
 
-| Surface | Concrete Engineering Action |
-| --- | --- |
-| **`id`** | Maps directly to `#27725` (`id-render` portable kind mappings & AccessKit preview), `#28272`, `#28659`, and `#28667`. Standardize `id-render`'s semantic output on an AccessKit-compatible `TreeUpdate` schema so native `winit`/Android/iOS shells use AccessKit adapters directly while the web shell projects the identical diff stream into a single-root ARIA DOM overlay with lazy activation and debounced live regions. |
-| **`Roc`** | Keep Roc app logic pure and declarative: expose a compact semantic accessibility view alongside `doc/roc-arcade-program/games/TEMPLATE.md` UX/accessibility guidelines so the **367/382** apps with `platforms.line_mode = true` can progressively adopt `[accessibility]` blocks in `app.toml` (expanding beyond `canopy-courier`, `chip8`, `copper-current`, `echo-bats`, `loom-loop`, and `sundial-sprint`). |
-| **`Launchpad`** | Wire `pkgs/id/accessibility/` (`gate.py`, `fixtures.json`) into Launchpad CI to enforce zero `aria-hidden` focus traps, valid role/label mappings, live-region throttle budgets, and cross-shell semantic snapshot parity across desktop, web, and line-mode builds. |
-| **`Super` & `Fleet`** | Reuse the same AccessKit/ARIA semantic fixture schema in `Super` web/desktop operator dashboards and `Fleet` telemetry/control views so keyboard navigation, focus recovery, and screen-reader announcements stay uniform across arcade apps and platform tools. |
+| Surface               | Concrete Engineering Action                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`id`**              | Maps directly to `#27725` (`id-render` portable kind mappings & AccessKit preview), `#28272`, `#28659`, and `#28667`. Standardize `id-render`'s semantic output on an AccessKit-compatible `TreeUpdate` schema so native `winit`/Android/iOS shells use AccessKit adapters directly while the web shell projects the identical diff stream into a single-root ARIA DOM overlay with lazy activation and debounced live regions. |
+| **`Roc`**             | Keep Roc app logic pure and declarative: expose a compact semantic accessibility view alongside `doc/roc-arcade-program/games/TEMPLATE.md` UX/accessibility guidelines so the **367/382** apps with `platforms.line_mode = true` can progressively adopt `[accessibility]` blocks in `app.toml` (expanding beyond `canopy-courier`, `chip8`, `copper-current`, `echo-bats`, `loom-loop`, and `sundial-sprint`).                 |
+| **`Launchpad`**       | Wire `pkgs/id/accessibility/` (`gate.py`, `fixtures.json`) into Launchpad CI to enforce zero `aria-hidden` focus traps, valid role/label mappings, live-region throttle budgets, and cross-shell semantic snapshot parity across desktop, web, and line-mode builds.                                                                                                                                                            |
+| **`Super` & `Fleet`** | Reuse the same AccessKit/ARIA semantic fixture schema in `Super` web/desktop operator dashboards and `Fleet` telemetry/control views so keyboard navigation, focus recovery, and screen-reader announcements stay uniform across arcade apps and platform tools.                                                                                                                                                                |
 
 ## 8. Primary Citations
 

@@ -60,13 +60,7 @@
         "halted": false,
         "paused": false
       },
-      "registersKeys": [
-        "fuelUsed",
-        "globalCount",
-        "height",
-        "rngState",
-        "width"
-      ],
+      "registersKeys": ["fuelUsed", "globalCount", "height", "rngState", "width"],
       "registers": {
         "width": 160,
         "height": 120,
@@ -76,10 +70,7 @@
       },
       "memorySize": 23296,
       "vramSize": 19200,
-      "memoryRegions": [
-        "framebuffer",
-        "storage"
-      ]
+      "memoryRegions": ["framebuffer", "storage"]
     },
     "audioEvents": [
       {
@@ -118,16 +109,7 @@
         "muted": true
       }
     ],
-    "storageHead": [
-      5,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0
-    ]
+    "storageHead": [5, 0, 0, 0, 0, 0, 0, 0]
   },
   "timing": {
     "workload": "beacon.pyxapp (20 warmup + 200 measured frames)",

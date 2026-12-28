@@ -572,7 +572,7 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   const pin = await (await sendRead(owner, historical)).json();
   const advance = async () => local.send(owner, await write(actor, owner, native, quotes[0]), "fed-publish");
   const moved = process.env.ID_GRAPH_BROWSER === "1" ?
-    await browserProof(runtime, owner, remote, advance, handle) : await advance();
+    await browserProof(runtime, owner, remote, advance, handle, visitor) : await advance();
   assert.notEqual(moved.id, localWrite.id);
   await refused(sendRead(owner, read(edits[0].id)));
   assert.equal((await sendRead(owner, read(pin.target, pin.view))).status, 200);
@@ -600,7 +600,7 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
     typedBindings: 2, signedChildren: 2, refusedGroupWrites: 2, afterWithdrawal: 1 }));
 });
 
-async function browserProof(runtime, owner, remote, advance, handle) {
+async function browserProof(runtime, owner, remote, advance, handle, visitor) {
   const { chromium } = await import("playwright-core");
   const { outputFiles } = await build({ entryPoints: ["src/graph-browser.mjs"],
     format: "iife", globalName: "GraphBrowser", bundle: true, write: false });
@@ -611,6 +611,8 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     const split = owner.cookie.indexOf("=");
     await page.context().addCookies([{ name: owner.cookie.slice(0, split),
       value: owner.cookie.slice(split + 1), url: origin, secure: true, httpOnly: true }]);
+    const calls = [];
+    let switchReader = false, deniedStatus;
     await page.route("**/*", async route => {
       const request = route.request();
       if (request.url() === origin + "/")
@@ -621,11 +623,16 @@ async function browserProof(runtime, owner, remote, advance, handle) {
         return route.fulfill({ contentType: "text/javascript", body: outputFiles[0].text });
       if (request.url() !== origin + "/private/graph-browser") return route.abort();
       const headers = await request.allHeaders();
+      const input = request.postDataJSON();
+      calls.push(input);
+      // A new session cannot read a view opened by the previous reader.
+      const switched = switchReader && input.method === "read" && input.id === handle.target;
       const response = await runtime.dispatchFetch(request.url(), {
         method: request.method(), body: request.postData(), headers: {
-          cookie: headers.cookie, origin: headers.origin, "content-type": headers["content-type"],
+          cookie: switched ? visitor.cookie : headers.cookie, origin: headers.origin, "content-type": headers["content-type"],
         },
       });
+      if (switched) deniedStatus = response.status;
       return route.fulfill({ status: response.status, body: await response.text(),
         headers: { "content-type": "application/json", "cache-control": "private, no-store" } });
     });
@@ -650,6 +657,7 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     await button("Pin this binding").click();
     await button("Open current binding").click();
     await text("The current binding matches your pin.");
+    assert.equal(await button("Compare pin with current").count(), 0);
     await button("Reopen pinned binding").click();
     await button("Open current binding").waitFor();
     const moved = await advance();
@@ -663,10 +671,35 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     await text("Binding · " + moved.id);
     await text("Pinned binding · " + handle.binding);
     await text("Pinned target · " + handle.target);
+    // Oracle: the two signed local quotes in pinned → current order.
+    // The edited form points at a different home and must not redirect either open.
+    calls.length = 0;
+    await button("Compare pin with current").click();
+    await text("Revision comparison");
+    assert.equal(await page.locator(".gf-remove").textContent(), "− 1  Today 2 · EOF");
+    assert.equal(await page.locator(".gf-add").textContent(), "+ 1  Today 1 · EOF");
+    const lookup = { method: "open", reference: "delta", query: { name: "today", kind: "text" } };
+    assert.deepEqual(calls.slice(0, 2), [{ ...lookup, pin: null },
+      { ...lookup, pin: { binding: handle.binding, target: handle.target } }]);
+    const pair = calls.slice(2);
+    assert.deepEqual(pair.map(call => call.id).sort(), [handle.target, quotes[0].id].sort());
+    assert.ok(pair.every(call => call.method === "read" && call.view));
+    assert.notEqual(pair[0].view, pair[1].view);
+    assert.equal(await button("Publish merge").count(), 0);
     await button("Reopen pinned binding").click();
     await text("Today 2");
     await page.getByText("Pinned binding", { exact: true }).click();
     await text("Binding · " + handle.binding);
+    assert.equal(await page.locator(".gf-add, .gf-remove").count(), 0);
+    await button("Open current binding").click();
+    await button("Compare pin with current").waitFor();
+    switchReader = true;
+    await button("Compare pin with current").click();
+    await text("Revision unavailable. Check the name and your access, then reopen it.");
+    assert.equal(deniedStatus, 403);
+    assert.equal(await page.locator(".gf, details").count(), 0);
+    assert.equal(await button("Reopen pinned binding").count(), 0);
+    switchReader = false;
     await button("Open revision").click();
     await text("Today 1");
     await button("Pin this binding").click();
@@ -677,7 +710,7 @@ async function browserProof(runtime, owner, remote, advance, handle) {
     assert.equal(await page.getByText("Today 1", { exact: true }).count(), 0);
     assert.equal(await button("Open current binding").count(), 0);
     assert.equal(await page.getByText("Pinned binding", { exact: true }).count(), 0);
-    console.log("PASS Chromium revision lookup, siblings, pin, live rebind, qualified home and logout");
+    console.log("PASS Chromium revision lookup, siblings, pin comparison, changed reader, live rebind, qualified home and logout");
     return moved;
   } finally { await browser.close(); }
 }

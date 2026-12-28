@@ -9,13 +9,7 @@
   "fixtureSha256": "def791c8ee2603265935c9e1234d6b57d13ba970ae300906fd491f695ae7ecea",
   "golden": {
     "framesRun": 6,
-    "moves": [
-      "east",
-      "east",
-      "east",
-      "east",
-      "south"
-    ],
+    "moves": ["east", "east", "east", "east", "south"],
     "textOutput": "############################################################ - - - - - - - - -  \n#                                                          #   ZZT-OOP CLASSIC  \n#                                                          # - - - - - - - - -  \n#                                                          #                    \n#                                                          # World: Beacon Hall \n#                                                          # Board: Entry Hall  \n#                                                          #                    \n#                                                          # Health: 101        \n#                                                          #   Ammo: 10         \n#                                                          #Torches: 2          \n#            *                                             #   Gems: 1          \n#            G     P                                          Score: 35         \n#           @                                              #   Keys: .......    \n#                                                          #                    \n#                                                          # Arrows: Move       \n#                                                          # Turn: 6            \n#                                                          #                    \n#                                                          #                    \n#                                                          #                    \n#                                                          #                    \n#                                                          #Safe travels, explor\n#                                                          #                    \n#                                                          #                    \n#                                                          #                    \n############################################################                    ",
     "textOutputSha256": "8ae68ba3fb01db68978c167d28132955bb0965f207af360e040bc4caffa2e5b7",
     "frameWidth": 640,
@@ -99,10 +93,7 @@
       },
       "memorySize": 6000,
       "vramSize": null,
-      "memoryRegions": [
-        "current_board_elems",
-        "current_board_colors"
-      ]
+      "memoryRegions": ["current_board_elems", "current_board_colors"]
     },
     "audioEvents": [
       {
