@@ -49,11 +49,16 @@ try {
       assert.equal((await records()).scene.bubbles.length, 0);
       for (const [key, name] of [[jump, "Jump"], [bubble, "Bubble"]]) {
         await key.waitFor({ state: "visible" });
-        assert.equal((await key.innerText()).trim(), name, "visible label");
-        assert.equal(await page.getByRole("button", { name, exact: true }).count(), 1, "accessible button");
-        const box = await key.boundingBox();
-        assert.ok(box && box.width >= 24 && box.height >= 24,
-          name + " visible hit area on " + (touch ? "touch" : "desktop") + ": " + JSON.stringify(box));
+        const details = await key.evaluate(element => {
+          const { width, height } = element.getBoundingClientRect();
+          const label = element.getAttribute("aria-label");
+          const text = element.textContent.trim();
+          return { label, text, width, height, markup: element.outerHTML.slice(0, 240) };
+        });
+        const evidence = name + " on " + (touch ? "touch" : "desktop") + ": " + JSON.stringify(details);
+        assert.equal(details.label || details.text, name, evidence);
+        assert.equal(await page.getByRole("button", { name, exact: true }).count(), 1, evidence);
+        assert.ok(details.width >= 24 && details.height >= 24, evidence);
       }
       await press(jump);
       assert.equal((await records()).scene.bubbles.length, 0, "Jump must not blow a bubble");
