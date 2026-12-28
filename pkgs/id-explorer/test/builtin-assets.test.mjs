@@ -81,7 +81,10 @@ if (process.env.ID_OWNED_CORE) test("Core Graph reads Store artwork through a pr
     const run = await r.run({ seed: 13n, actions: inspect(item) });
     assert.ok(run.ok, run.reason);
     assert.deepEqual(run.events[0].bytes, item.bytes);
-    const expected = "Graph text " + item.file.hash + "\n" + new TextDecoder().decode(item.bytes);
+    // Ui.text applies Line.sanitize to a single displayed line. Only
+    // display drops the line breaks. The raw event above keeps every byte.
+    const svg = new TextDecoder("utf-8", { fatal: true }).decode(item.bytes);
+    const expected = "Graph text " + item.file.hash + svg.replaceAll("\n", "");
     const values = [];
     JSON.parse(run.results[0], (_, value) => {
       if (typeof value === "string") values.push(value);
