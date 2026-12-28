@@ -175,7 +175,7 @@ proptest! {
     #[test]
     fn asset_descriptor_https_and_size_bounds(
         asset_id in valid_id_strategy(),
-        host in "[a-z][a-z0-9-]{1,12}\.[a-z]{2,6}",
+        host in "[a-z][a-z0-9-]{1,12}\\.[a-z]{2,6}",
         path in "[a-z0-9/_-]{1,24}",
         byte_len in 1u64..=MAX_ASSET_BYTES,
         blake3_digest in any::<[u8; 32]>(),
