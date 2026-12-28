@@ -32,7 +32,15 @@ reader. No such result proves global absence. No publishing, execution or
 custody signature follows from a local read. Supply explicit destination
 policy and label missing sender receipts when making a separate public copy.
 
-On Fleet, from `pkgs/id-explorer`, run
-`node test/native-launchpad-file.mjs "$ID_BINARY" "$ID_OWNED_PLAYER/apps/checklist-web.wasm"`
-with the approved Checklist fixture. The two temporary identities use
-direct sockets on one machine. The test needs no cloud account.
+On Fleet, from `pkgs/id-explorer`, set `ID_OWNED_PLAYER` to the approved
+Checklist player and run `node test/native-launchpad-file.mjs "$ID_BINARY"`.
+The two temporary identities use direct sockets on one machine. No cloud
+account is needed. Add `--hosted` to repeat the exercise with the separately
+pinned public Checklist module and catalog instead. Only public GETs are
+made. Review the module and update the hosted pin if it has changed.
+
+Each run uses a fresh test issuer and a real isolated worker. The host
+replays the original startup, restore, typing and touch steps against the
+received file in fresh workers while the sender is gone and after a signed
+name change. The test proves byte and replay compatibility for each build.
+It does not establish deployed graph admission or production key custody.

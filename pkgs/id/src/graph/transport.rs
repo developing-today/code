@@ -78,7 +78,10 @@ pub(super) async fn accept(
 fn check_selection(pin: &str, selected: Option<&str>) -> Result<()> {
     digest(pin)?;
     if let Some(expected) = selected {
-        ensure!(pin == expected, "graph ticket differs from selected inventory");
+        ensure!(
+            pin == expected,
+            "graph ticket differs from selected inventory"
+        );
     }
     Ok(())
 }
