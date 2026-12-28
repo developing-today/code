@@ -98,7 +98,7 @@ with both games idle.
 - **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
   - `purity = "impure"`, `permissions = ["players", "time.tick:5000", "chat.say", "time.now"]`.
-  - For ordinary launches, `wants` (`core/App.roc:1265-1283`) emits `{"v":1,"subscribe":["players","time.tick:5000"],"requests":RocCap.requests(model.cap)}` (issuing `chat.say` on `players` join events and `time.now` on `time.tick` events), matching `app.toml` with zero runtime ABI drift.
+  - For ordinary launches, `wants` (`core/App.roc:1256-1274`) emits `{"v":1,"subscribe":["players","time.tick:5000"],"requests":RocCap.requests(model.cap)}` (issuing `chat.say` on `players` join events and `time.now` on `time.tick` events), matching `app.toml` with zero runtime ABI drift.
 
 ## Offline preview
 

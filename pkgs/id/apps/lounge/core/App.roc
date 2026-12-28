@@ -356,7 +356,7 @@ game_prompt = |m| {
 start_game : Model, U64, U64, Bool -> Model
 start_game = |model, total, seed, assisted| {
     ready = { ..model, game_round: 1, game_total: total, game_score: 0, game_streak: 0, game_best: 0, game_served: 0, game_patience: 3, game_seed: seed % 100000, game_hint: Bool.False, game_debt: 0, game_assisted: assisted, last_game: 1, ok: Bool.True }
-    { ..ready, workspace_view: Lines([game_prompt(ready)]), message: "Shift started: ${total.to_str()} guests, score ${game_target(total).to_str()}+ to win. Read each guest and pick what they want." }
+    show_lines(ready, [game_prompt(ready)], Bool.True, "Shift started: ${total.to_str()} guests, score ${game_target(total).to_str()}+ to win. Read each guest and pick what they want.")
 }
 
 game_seed_next : Model, U64 -> U64
@@ -420,8 +420,11 @@ serve_guest = |model, action| {
         } else {
             "${guest_name(model)} wanted ${List.get(want_names, want) ?? ""}; patience drops to ${patience.to_str()}."
         }
+        finished = patience == 0 or model.game_round >= model.game_total
         advanced = {
             ..model,
+            game_round: if finished { model.game_total + 1 } else { model.game_round + 1 },
+            last_game: if finished { 1 } else { model.last_game },
             game_score: model.game_score + points - repay,
             game_debt: model.game_debt - repay,
             game_streak: streak,
@@ -431,13 +434,12 @@ serve_guest = |model, action| {
             game_hint: Bool.False,
             ok: Bool.True,
         }
-        if patience == 0 or model.game_round >= model.game_total {
-            done = { ..advanced, game_round: model.game_total + 1, last_game: 1 }
-            { ..done, workspace_view: Lines([verdict, game_final_line(done), buttons_line(done)]), message: "" }
+        lines = if finished {
+            [verdict, game_final_line(advanced), buttons_line(advanced)]
         } else {
-            ready = { ..advanced, game_round: model.game_round + 1 }
-            { ..ready, workspace_view: Lines([verdict, game_prompt(ready)]), message: "" }
+            [verdict, game_prompt(advanced)]
         }
+        show_lines(advanced, lines, Bool.True, "")
     }
 }
 
@@ -621,7 +623,7 @@ start_challenge = |model, seed, level, assisted| {
         ok: Bool.True,
     }
     max_note = if level > chal_max_level { " Max level reached: same size, new seed." } else { "" }
-    { ..ready, workspace_view: Lines([chal_prompt(ready)]), message: "Challenge started (seed ${ready.chal_seed.to_str()}, level ${capped_level.to_str()}): finish ${chal_total.to_str()} rounds before your 3 lives run out.${max_note}" }
+    show_lines(ready, [chal_prompt(ready)], Bool.True, "Challenge started (seed ${ready.chal_seed.to_str()}, level ${capped_level.to_str()}): finish ${chal_total.to_str()} rounds before your 3 lives run out.${max_note}")
 }
 
 challenge_guard : Model -> [Clear, Blocked(Model)]
@@ -720,8 +722,12 @@ chal_answer_cmd = |model, value_str| {
                 } else {
                     "Wrong: you answered ${value.to_str()}; correct answer was ${correct.to_str()}. Lives left: ${lives.to_str()}."
                 }
+                finished = lives == 0 or model.chal_round >= chal_total
                 advanced = {
                     ..model,
+                    chal_status: if lives == 0 { 3 } else if finished { 2 } else { 1 },
+                    chal_round: if finished { model.chal_round } else { model.chal_round + 1 },
+                    last_game: if finished { 2 } else { model.last_game },
                     chal_score: model.chal_score + points - repay,
                     chal_debt: model.chal_debt - repay,
                     chal_lives: lives,
@@ -730,16 +736,12 @@ chal_answer_cmd = |model, value_str| {
                     chal_hints: 0,
                     ok: Bool.True,
                 }
-                if lives == 0 {
-                    done = { ..advanced, chal_status: 3, last_game: 2 }
-                    { ..done, workspace_view: Lines([verdict, chal_final_line(done), buttons_line(done)]), message: "" }
-                } else if model.chal_round >= chal_total {
-                    done = { ..advanced, chal_status: 2, last_game: 2 }
-                    { ..done, workspace_view: Lines([verdict, chal_final_line(done), buttons_line(done)]), message: "" }
+                lines = if finished {
+                    [verdict, chal_final_line(advanced), buttons_line(advanced)]
                 } else {
-                    ready = { ..advanced, chal_round: model.chal_round + 1 }
-                    { ..ready, workspace_view: Lines([verdict, chal_prompt(ready)]), message: "" }
+                    [verdict, chal_prompt(advanced)]
                 }
+                show_lines(advanced, lines, Bool.True, "")
             }
         }
     }
@@ -830,19 +832,8 @@ reset_cmd = |model| {
 }
 
 status_cmd : Model -> Model
-status_cmd = |model| {
-    if model.chal_status == 1 {
-        show_lines(model, [chal_prompt(model)], Bool.True, "")
-    } else if game_active(model) {
-        show_lines(model, [game_prompt(model)], Bool.True, "")
-    } else if chal_finished(model) and (model.last_game == 2 or !game_finished(model)) {
-        show_lines(model, [chal_final_line(model), buttons_line(model)], Bool.True, "")
-    } else if game_finished(model) {
-        show_lines(model, [game_final_line(model), buttons_line(model)], Bool.True, "")
-    } else {
-        { ..model, workspace_view: Status, ok: Bool.True, message: "" }
-    }
-}
+status_cmd = |model|
+    { ..model, workspace_view: status_view(model), ok: Bool.True, message: "" }
 
 help_cmd : Model -> Model
 help_cmd = |model| {
@@ -1465,11 +1456,11 @@ sanitize_restored = |m| {
     }
 }
 
-## A restored game shows its prompt/final line immediately instead of
+## Both status and restore show the prompt/final line immediately instead of
 ## a bare header; a legacy snapshot with no game keeps the exact
 ## legacy status view.
-restored_view : Model -> ViewMode
-restored_view = |m| {
+status_view : Model -> ViewMode
+status_view = |m| {
     if m.chal_status == 1 {
         Lines([chal_prompt(m)])
     } else if game_active(m) {
@@ -1556,7 +1547,7 @@ restore = |text| match RocJson.decode(text) {
                 last_game: num_of(number_field(doc, "last_game")),
             }
             clean = sanitize_restored(raw)
-            { ..clean, workspace_view: restored_view(clean) }
+            { ..clean, workspace_view: status_view(clean) }
         }
         _ => init(0)
     }
