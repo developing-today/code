@@ -48,8 +48,8 @@ proptest! {
         };
         let err = guard.admit(malformed, now);
         prop_assert_eq!(
-            err,
-            Err(ReplayError::MalformedEnvelope {
+            &err,
+            &Err(ReplayError::MalformedEnvelope {
                 event_id: [0u8; 32],
             })
         );
@@ -85,8 +85,8 @@ proptest! {
                 now,
             );
             prop_assert_eq!(
-                res,
-                Err(ReplayError::NotYetValid {
+                &res,
+                &Err(ReplayError::NotYetValid {
                     issued_at: too_future,
                     now,
                     max_future_skew,
@@ -124,8 +124,8 @@ proptest! {
                 now,
             );
             prop_assert_eq!(
-                res,
-                Err(ReplayError::Expired {
+                &res,
+                &Err(ReplayError::Expired {
                     issued_at: expired_issued_at,
                     now,
                     max_age,
@@ -172,8 +172,8 @@ proptest! {
         // Identical re-presentation within freshness window -> Replay
         let replay = guard.admit(evt1, now_within);
         prop_assert_eq!(
-            replay,
-            Err(ReplayError::Replay {
+            &replay,
+            &Err(ReplayError::Replay {
                 event_id: id1,
                 first_seen_at: base_time,
             })
@@ -192,8 +192,8 @@ proptest! {
             now_within,
         );
         prop_assert_eq!(
-            conflict,
-            Err(ReplayError::BindingConflict {
+            &conflict,
+            &Err(ReplayError::BindingConflict {
                 event_id: id1,
                 first_seen_at: base_time,
             })
@@ -267,7 +267,7 @@ proptest! {
             },
             base_time,
         );
-        prop_assert_eq!(sat, Err(ReplayError::LedgerSaturated { capacity }));
+        prop_assert_eq!(&sat, &Err(ReplayError::LedgerSaturated { capacity }));
         if let Err(e) = sat {
             prop_assert_eq!(e.as_str(), "ledger_saturated");
             prop_assert!(e.is_capacity_or_clock_fault());
@@ -285,8 +285,8 @@ proptest! {
             regressed_now,
         );
         prop_assert_eq!(
-            reg,
-            Err(ReplayError::ClockRegressed {
+            &reg,
+            &Err(ReplayError::ClockRegressed {
                 highest_now: base_time,
                 now: regressed_now,
             })
