@@ -29,7 +29,20 @@ async function bounded(parent, ms, job) {
   }
 }
 
-// cache is the existing account's object adapter. The scope includes its
+// Use the same adapter when extracting eligible pack entries. Opaque string
+// keys also work with IndexedDB, KV and durable object storage. A global
+// content hash must not become a lookup into another account's private cache.
+export function orderedCache(cache, scope, policy) {
+  check(token(scope) && token(policy) && typeof cache?.get === "function" &&
+    typeof cache.set === "function", "configuration");
+  const partition = id => JSON.stringify(["id.ordered/v1", scope, policy, id]);
+  return {
+    get: id => cache.get(partition(id)),
+    set: (id, value) => cache.set(partition(id), value),
+  };
+}
+
+// cache is the backing store. The scope includes its
 // server and eligibility epoch. Only the host can change the current epoch.
 // verify independently checks named bindings, continued offline eligibility
 // and negative evidence. An ordinary peer or HTTP 404 cannot attest absence.
@@ -38,8 +51,8 @@ export function orderedReads({
   upstreams = [], maxHops = 4, timeoutMs = 4000, hopMs = 1200, allowStale = false,
 }) {
   check([node, scope, policy].every(token) && [current, verify, authorize, authority, canForward]
-    .every(fn => typeof fn === "function") && typeof cache?.get === "function" &&
-    typeof cache.set === "function" && typeof allowStale === "boolean", "configuration");
+    .every(fn => typeof fn === "function") && typeof allowStale === "boolean", "configuration");
+  const store = orderedCache(cache, scope, policy);
   check(natural(maxHops) && maxHops <= 16 && natural(timeoutMs) && timeoutMs > 0 && timeoutMs <= 30000 &&
     natural(hopMs) && hopMs > 0 && Array.isArray(upstreams) && upstreams.length <= 16, "budget");
   const peers = upstreams.map(({ id, send, forward = false }) => {
@@ -47,7 +60,7 @@ export function orderedReads({
     return { id, send, forward };
   });
   const open = new Map(), memory = new Map();
-  const key = args => JSON.stringify(["id.ordered/v1", scope, policy, args.ref, args.name, args.version]);
+  const key = args => JSON.stringify([args.ref, args.name, args.version]);
   const eligible = (row, signal) => !signal?.aborted && current(scope) === true &&
     authorize(structuredClone(row)) === true;
   const inspect = async (row, peer, signal, cached) => {
@@ -73,13 +86,13 @@ export function orderedReads({
     async function local() {
       if (!permitted(item)) return stop(denied);
       try {
-        const entry = structuredClone(args.ref ? memory.get(index) ?? await cache.get(index) : await cache.get(index));
+        const entry = structuredClone(args.ref ? memory.get(index) ?? await store.get(index) : await store.get(index));
         if (!entry && args.ref) {
           // Pack extraction already stores the hash and optional descriptor.
           // No name or authority can be inferred from these bytes.
           const objects = { get: async id => {
             if (!permitted({ ...item, args: { ref: id } })) return undefined;
-            return structuredClone(await cache.get(id));
+            return structuredClone(await store.get(id));
           }, delete() {} };
           const value = await createGraphReader({ digest, descriptor, objects, upstreams: [] })(args);
           if (!permitted(item) || !permitted({ ...item, args: { ref: value.ref } })) return stop(denied);
@@ -90,7 +103,7 @@ export function orderedReads({
             !await inspect(entry.journal, entry.from, signal, true)) return null;
         // The same verifier and pinned descriptor used during receipt
         // recheck content after reopening a local store or an extracted pack.
-        const result = await loadBatch({ ...common, signal, replay: [entry.journal], store: cache });
+        const result = await loadBatch({ ...common, signal, replay: [entry.journal], store });
         const [row] = result.items;
         if (row.status !== "ok") return null;
         return deliver(row, "local", entry.journal, Boolean(args.name));
@@ -128,24 +141,29 @@ export function orderedReads({
           hop.throwIfAborted();
           return { row, journal, stage, status: row.status };
         });
-        if (result.status === denied) return result;
+        if (result.status === denied) {
+          // An authoritative denial must not leave a last-known alias behind.
+          memory.delete(index);
+          try { await store.set(index, null); } catch { /* eligibility is rechecked on read */ }
+          return stop(denied);
+        }
         if (result.status === "not-held") continue;
         const { row, journal, stage } = result;
         if (!permitted(row)) return stop(denied);
         if (terminal.has(row.status)) {
           // Invalidate even if a lower-priority peer still has old bytes.
           memory.delete(index);
-          try { await cache.set(index, null); } catch { /* verify rechecks cached authority */ }
+          try { await store.set(index, null); } catch { /* verify rechecks cached authority */ }
           return permitted(row) ? stop(row.status) : stop(denied);
         }
         const entry = { from: id, scope, policy, journal };
         try {
           for (const [ref, value] of stage) {
             if (!permitted(row)) return stop(denied);
-            await cache.set(ref, value);
+            await store.set(ref, value);
           }
           if (!permitted(row)) return stop(denied);
-          await cache.set(index, entry);
+          await store.set(index, entry);
           if (args.ref) memory.set(index, entry);
         } catch { signal.throwIfAborted(); }
         if (!permitted(row)) return stop(denied);

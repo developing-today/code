@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { serveBatch } from "../graph/batch.mjs";
-import { orderedReads } from "../graph/ordered-reads.mjs";
+import { orderedCache, orderedReads } from "../graph/ordered-reads.mjs";
 
 const bytes = new TextEncoder().encode("shared drawing");
 const file = { kind: "file", format: "text", label: "kept", sources: [], hash: digest(bytes), size: bytes.length };
@@ -67,17 +67,20 @@ test("offline bindings are labelled and live negative evidence displaces them", 
 });
 
 test("a scoped pack and a repaired peer response share verified bytes without trusting a transport", async () => {
-  const cache = new Map([[object, { file }], [file.hash, bytes.slice()]]);
+  const cache = new Map();
+  const objects = orderedCache(cache, "profile-1", policy);
+  objects.set(object, { file });
+  objects.set(file.hash, bytes.slice());
   const bad = endpoint("bad", "ok", { source: () => new Uint8Array(file.size) });
   const good = endpoint("direct", "ok");
   const read = reader([bad, good], { cache });
   assert.equal((await read(ref)).from, "local");
   assert.equal(good.calls(), 0);
-  cache.get(file.hash)[0] ^= 1;
+  objects.get(file.hash)[0] ^= 1;
   const [a, b] = await Promise.all([read(ref), read(ref)]);
   assert.deepEqual([a.from, b.from], ["direct", "direct"]);
   assert.deepEqual([bad.calls(), good.calls()], [1, 1]);
-  assert.deepEqual(cache.get(file.hash), bytes);
+  assert.deepEqual(objects.get(file.hash), bytes);
   assert.equal((await read(ref)).from, "local");
   assert.equal((await reader([], { cache })({ ref: file.hash })).value.data, "shared drawing");
 });
@@ -114,4 +117,33 @@ test("slow peers cannot block fallback and late classification withdrawal preven
   assert.equal((await cut(request)).status, "denied-by-classification");
   assert.equal((await cut(ref)).status, "denied-by-classification");
   assert.equal((await reader([home], { authorize: () => false })(request)).status, "denied-by-classification");
+});
+
+test("immutable hits stay within the account, eligibility epoch and classification", async () => {
+  const cache = new Map(), home = endpoint("home", "ok");
+  const run = reader([home], { cache });
+  assert.equal((await run(request)).status, "ok");
+  assert.equal(cache.has(file.hash), false);
+  assert.equal(cache.has(object), false);
+  for (const other of [{ scope: "another" }, { scope: "profile-1-next" }, { policy: "restricted" }]) {
+    const get = reader([], { cache, ...other, allowStale: true });
+    for (const args of [request, ref, { ref: file.hash }]) assert.equal((await get(args)).status, "not-held");
+  }
+  const reopen = reader([], { cache, allowStale: true });
+  assert.equal((await reopen(ref)).status, "ok");
+  const rejected = reader([endpoint("home", "denied-by-classification")], { cache, allowStale: true });
+  assert.equal((await rejected(request)).status, "denied-by-classification");
+  assert.equal((await reopen(request)).status, "not-held");
+});
+
+test("storage quota cannot corrupt a verified answer or silently install half a name", async () => {
+  const cache = new Map();
+  const limited = { get: k => cache.get(k), set(k, v) {
+    if (cache.size) throw Error("quota");
+    cache.set(k, v);
+  } };
+  const run = reader([endpoint("home", "ok")], { cache: limited });
+  assert.equal((await run(request)).value.data, "shared drawing");
+  assert.equal(cache.size, 1);
+  assert.equal((await reader([], { cache: limited, allowStale: true })(request)).status, "not-held");
 });
