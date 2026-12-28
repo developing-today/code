@@ -103,25 +103,25 @@ fn port_negotiation_grants_advertised_capabilities_and_rejects_mismatches() -> R
 
 #[test]
 fn json_unique_refuses_top_level_and_nested_duplicate_keys() -> Result<(), String> {
-    let clean = br#"{"a":1,"nested":{"x":true,"y":[1,2]}}"#;
+    let clean = r#"{"a":1,"nested":{"x":true,"y":[1,2]}}"#;
     let parsed = parse_json_without_duplicate_keys(clean)
         .map_err(|e| format!("valid JSON rejected: {e}"))?;
     if parsed.get("a").and_then(|v| v.as_u64()) != Some(1) {
         return Err("parsed value mismatch for clean JSON".to_owned());
     }
 
-    let top_dup = br#"{"a":1,"a":2}"#;
+    let top_dup = r#"{"a":1,"a":2}"#;
     if parse_json_without_duplicate_keys(top_dup).is_ok() {
         return Err("top-level duplicate key was accepted".to_owned());
     }
 
-    let nested_dup = br#"{"outer":{"k":"first","k":"second"}}"#;
+    let nested_dup = r#"{"outer":{"k":"first","k":"second"}}"#;
     if parse_json_without_duplicate_keys(nested_dup).is_ok() {
         return Err("nested duplicate key was accepted".to_owned());
     }
 
     let typed_dup: Result<serde_json::Map<String, serde_json::Value>, _> =
-        from_slice_without_duplicate_keys(nested_dup);
+        from_slice_without_duplicate_keys(nested_dup.as_bytes());
     if typed_dup.is_ok() {
         return Err("from_slice_without_duplicate_keys accepted nested duplicate".to_owned());
     }
