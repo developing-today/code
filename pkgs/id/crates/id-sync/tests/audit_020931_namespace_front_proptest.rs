@@ -47,7 +47,7 @@ proptest! {
 
         let done = front.complete(&key, Fetched::Found { value, ttl_ms }, now);
         prop_assert_eq!(done.waiters, seen_waiters);
-        prop_assert_eq!(done.answer, Answer::Found(value));
+        prop_assert_eq!(&done.answer, &Answer::Found(value));
         prop_assert!(is_current(&done.answer));
         prop_assert_eq!(front.in_flight(), 0);
         prop_assert_eq!(front.bindings(), 1);

@@ -151,7 +151,7 @@ proptest! {
 
         let answer = collector.finish();
         prop_assert_eq!(answer.results, expected_results);
-        prop_assert_eq!(answer.unanswered_peers, expected_unanswered);
+        prop_assert_eq!(&answer.unanswered_peers, &expected_unanswered);
         prop_assert_eq!(answer.provenance.len(), expected_statuses.len() + 1);
         prop_assert_eq!(answer.provenance[0].hop_index, 0);
 

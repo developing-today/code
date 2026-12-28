@@ -142,7 +142,7 @@ proptest! {
 
         let dyn_topo = state.topology(now);
         prop_assert!(dyn_topo.links.is_empty());
-        prop_assert_eq!(dyn_topo.unobserved, configured);
+        prop_assert_eq!(&dyn_topo.unobserved, &configured);
         prop_assert_eq!(dyn_topo.has_gaps(), !dyn_topo.unobserved.is_empty());
         prop_assert_eq!(state.validation_due(now), dyn_topo.unobserved);
         prop_assert_eq!(state.prune(now), 0);

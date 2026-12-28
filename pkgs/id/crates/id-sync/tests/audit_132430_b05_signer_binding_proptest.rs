@@ -88,7 +88,7 @@ proptest! {
         reg.bind(&id_a, vk).unwrap();
 
         let verified = verify_bound_signature(&reg, &id_a, &vk, &payload, &sig).unwrap();
-        prop_assert_eq!(verified.identity, id_a);
+        prop_assert_eq!(&verified.identity, &id_a);
         prop_assert_eq!(verified.key_fingerprint, key_fingerprint(&vk));
 
         let mut bad_sig = sig;
