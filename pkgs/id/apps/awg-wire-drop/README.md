@@ -99,16 +99,19 @@ the tier, live streak shorter than the round, a win only on round 8, a loss
 with no lives/tries/streak, and no stored message claiming an ending the
 state did not reach), so forged wins, scores and debt are rejected.
 
-## Platforms and build
+## Host ABI & Platform Contracts
 
-`app.toml` declares `[app]` (`id = "awg-wire-drop"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/awg-wire-drop"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, and `permissions = []`). `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) with `wants = |_model| "{}"` and 50 inline `expect` checks, while `stdio/main.roc` binds `App.stdio_program`.
+`app.toml` declares `id = "awg-wire-drop"`, `name = "Wire Gauge Ampacity & Voltage-Drop Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/awg-wire-drop"`, and `[platforms]` supporting `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/awg-wire-drop-web.wasm"`, `purity = "pure"`, `permissions = []`).
 
-Run these commands in the pinned ID build environment, starting in this app's directory:
+- **Host ABI & WANTS Protocol**: `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), with `core/App.roc:100` declaring `wants = |_model| "{}"` (matching `purity = "pure"`, `permissions = []`) and 50 inline `expect` checks.
+- **Adapter Bindings**: `program/main.roc` and `web/main.roc` both export `program = App.program` (building `program/awg-wire-drop.wasm` and `web/awg-wire-drop-web.wasm`), while `stdio/main.roc` exports `program = App.stdio_program` (building `stdio/awg-wire-drop-stdio`).
+
+Run from the repository root inside the pinned `pkgs/id` Nix shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/awg-wire-drop/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/awg-wire-drop/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/awg-wire-drop/test-web.mjs
 ```

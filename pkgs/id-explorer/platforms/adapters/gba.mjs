@@ -2066,6 +2066,112 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         return new Uint8Array(GBA_SRAM_BYTES);
       }
     },
+
+    getDebugState() {
+      if (!loaded || !core) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: GBA_FB_BYTES,
+          regions: [],
+        };
+      }
+      try {
+        const ex = core.exports;
+        const pc = ex.gba_get_pc() >>> 0;
+        const cpsr = ex.gba_get_cpsr() >>> 0;
+        const registers = {};
+        let sp;
+        if (typeof ex.gba_get_reg === "function") {
+          for (let i = 0; i < 16; i++) {
+            registers[`R${i}`] = ex.gba_get_reg(i) >>> 0;
+          }
+          sp = registers.R13;
+        }
+        registers.CPSR = cpsr;
+        registers.VCOUNT = typeof ex.gba_get_vcount === "function" ? ex.gba_get_vcount() >>> 0 : 0;
+        const cyclesLo = ex.gba_get_cycles() >>> 0;
+        const cyclesHi =
+          typeof ex.gba_get_cycles_hi === "function" ? ex.gba_get_cycles_hi() >>> 0 : 0;
+        const memSize =
+          core.memory && core.memory.buffer && !core.memory.buffer.detached
+            ? core.memory.buffer.byteLength
+            : 0;
+        return {
+          pc,
+          sp,
+          registers,
+          flags: {
+            N: (cpsr >>> 31) & 1,
+            Z: (cpsr >>> 30) & 1,
+            C: (cpsr >>> 29) & 1,
+            V: (cpsr >>> 28) & 1,
+            I: (cpsr >>> 7) & 1,
+            F: (cpsr >>> 6) & 1,
+            T: (cpsr >>> 5) & 1,
+            mode: cpsr & 0x1f,
+            halted: ex.gba_get_halted() !== 0,
+            paused,
+          },
+          cycleCount: cyclesHi * 0x100000000 + cyclesLo,
+          frameCount: ex.gba_get_frame_count() >>> 0,
+          memorySize: memSize,
+          vramSize: GBA_FB_BYTES,
+          regions: [
+            { name: "rom", offset: ex.gba_get_rom_ptr() >>> 0, size: ex.gba_get_rom_cap() >>> 0 },
+            { name: "sram", offset: ex.gba_get_sram_ptr() >>> 0, size: ex.gba_get_sram_len() >>> 0 },
+            { name: "framebuffer", offset: ex.gba_get_fb_ptr() >>> 0, size: ex.gba_get_fb_len() >>> 0 },
+            { name: "state_buf", offset: ex.gba_get_state_ptr() >>> 0, size: ex.gba_get_state_len() >>> 0 },
+          ],
+        };
+      } catch {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: { halted: true },
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: GBA_FB_BYTES,
+          regions: [],
+        };
+      }
+    },
+
+    readMemory(offset, length) {
+      if (!loaded || !core || !core.memory || !core.memory.buffer || core.memory.buffer.detached) {
+        return new Uint8Array(0);
+      }
+      const totalSize = core.memory.buffer.byteLength;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      try {
+        return new Uint8Array(core.memory.buffer).slice(start, end);
+      } catch {
+        return new Uint8Array(0);
+      }
+    },
+
+    getVramSnapshot() {
+      return {
+        width: GBA_WIDTH,
+        height: GBA_HEIGHT,
+        pixels: loaded ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
   });
 }
 

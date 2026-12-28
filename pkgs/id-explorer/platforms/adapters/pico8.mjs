@@ -3480,6 +3480,62 @@ export function createPico8Adapter(systemDescriptor = PICO8_SYSTEM_DESCRIPTOR) {
     getCartdata: () => (state ? new Int32Array(state.cartdata) : new Int32Array(CARTDATA_SLOTS)),
     getAudioEvents: () => Object.freeze(state ? state.audioEvents.map((e) => Object.freeze({ ...e })) : []),
     getTraceEntries: () => Object.freeze(state ? [...state.traceEntries] : []),
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          vramSize: FB_PIXELS,
+          regions: [],
+        };
+      }
+      const [camX, camY] = state.getCam();
+      return {
+        pc: 0,
+        registers: {
+          drawColor: state.getDrawColor(),
+          camX,
+          camY,
+          targetHz: state.getTargetHz(),
+          buttons: state.buttons[0] >>> 0,
+          fuelUsed,
+        },
+        flags: {
+          halted: state.isHalted(),
+          paused,
+        },
+        cycleCount: 0,
+        frameCount: state.getFrameCount(),
+        memorySize: state.ram.length,
+        vramSize: FB_PIXELS,
+        regions: [{ name: "ram", offset: 0, size: state.ram.length }],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const totalSize = state.ram.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return state.ram.slice(start, end);
+    },
+    getVramSnapshot() {
+      return {
+        width: WIDTH,
+        height: HEIGHT,
+        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
   });
 }
 

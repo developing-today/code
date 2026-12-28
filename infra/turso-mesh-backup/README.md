@@ -73,18 +73,33 @@ retention groups snapshots by the database's source path. It removes
 the stage after each Restic run, including on failure, so later cycles
 neither upload stale artifacts nor accumulate prior dump files.
 
-The service `EnvironmentFile` is local-only and must be mode 0600. It
-contains the R2 URL, `RESTIC_PASSWORD`, R2 access-key variables and
-`TURSO_PLATFORM_API_TOKEN`, each materialized through `fleet secrets`
-by name; it is never committed or copied into the Nix store.
+The service EnvironmentFile is local-only and must be mode 0600.
+The active offsite repository setting is `TURSO_MESH_RESTIC_REPOSITORY`
+and must resolve to the existing private dedicated Drive Restic repo
+(`rclone:backupdrive:`; a folder may retain the historic name
+`supabase-backups`, which is not an S3 target). It also supplies
+`TURSO_PLATFORM_API_TOKEN` and the variable named by
+`TURSO_MESH_RESTIC_PASSWORD_ENV`. Never copy it into a checkout or Nix
+store, and never print it. Do not initialize over migration history.
 
-Secrets are by name only: the repository URL and the NAME of the
-restic password variable arrive through the unit's EnvironmentFile,
-materialized from Bitwarden at install time; the same local-only file
-contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B unit
-coverage uses fake Turso, exporter, compressor, and Restic executables
-without performing live exports or R2 writes during tests; live timer
-activation status is tracked in `doc/fleet-schedule-registry.md` above.
+### Repairing a stale class-B launcher
+
+From an authorized maintenance session, first choose an exact Fleet-tested
+commit and run `infra/turso-mesh-backup/prepare-class-b-unit.sh CHECKOUT SHA`.
+It stages tracked scripts and renders a candidate service in the private
+XDG data directory. It does not edit systemd, credentials, or timers.
+Validate the candidate with `systemd-analyze --user verify UNIT_PATH`.
+Keep a copy of the current unit and make sure no class-B export is active.
+Install the rendered unit as `~/.config/systemd/user/turso-mesh-restic-class-b.service`
+and issue `systemctl --user daemon-reload`. Do not start the service or replace
+the timer; let the already-enabled timer fire on schedule. Verify its
+effective ExecStart resolves to the staged launcher and the environment
+still identifies the existing dedicated Drive repository.
+
+The staged unit defers retention. Confirm a fresh per-database receipt,
+metadata coverage for the entire current inventory over the rotation,
+and private Drive restore proof before changing retention or deleting any
+legacy R2 history. Never use a disposable worktree as ExecStart.
 
 Restic re-encrypts snapshot metadata when copying between repositories, so a
 copied snapshot receives a new storage ID. Its `original` field retains the

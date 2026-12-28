@@ -34,8 +34,9 @@ suggestion (the `hint` command is a no-op). Commands accepted by `update`
 
 ## Records, Wants & Snapshots
 
-`wants` returns `"{}"` (no host capabilities requested, matching `purity = "pure"`
-and `permissions = []` in `app.toml`).
+`wants` (`game/Game.roc:214-215`) returns `"{}"` (no host capabilities requested,
+matching `purity = "pure"` and `permissions = []` in `app.toml`; see
+[WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md)).
 
 Records are published as JSON with keys `choices` (array of legal cell indices
 for touch hosts), `board`, `turn`, `plays`, `winner`, `cpu`, `round`, `score`
@@ -63,7 +64,13 @@ invalid suffix) restores a new game (`init(0)`).
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "text"`, `line_mode = true`,
 `wasm_bundle = "web/reversi-web.wasm"`, `purity = "pure"`, `permissions = []`;
-`game/Game.roc:215` emits `wants = |_model| "{}"`). `game/Game.roc` contains 47 `expect` tests and
+`game/Game.roc:214-215` emits `wants = |_model| "{}"`). See
+[ABI.md](../../examples/roc-world/ABI.md) and
+[WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) for the host ABI and
+capability-request contracts. `stdio/main.roc` wraps `Game.program` via
+`Inspect.stdio_turns(Game.program, "reversi", summary, seat)` (`READY`/`OK`/`ERR:`/`RESET`/`BYE`
+line protocol with `records`/`state`, `reset`, and `quit`), and `web/build.sh` enforces
+a zero-argument guard (`exit 2`) and `wasm_size_budget`. `game/Game.roc` contains 47 `expect` tests and
 `stdio/main.roc` contains 6 `expect` tests (53 total). Run from
 `pkgs/id/apps/reversi/` inside `nix develop ./pkgs/id`:
 
