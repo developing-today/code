@@ -35,6 +35,43 @@ export function showReportForm({ list, detail, candidates, element, labelled, se
     }, true));
 }
 
+// Enter the ordinary graph review with a verified filing and its exact
+// case. A case ID alone confers no rights to the report or its actions.
+function relatedGraphReports(host, id, caseId) {
+  const { element, button, call, review } = host;
+  const section = element("section");
+  section.setAttribute("aria-label", "Related graph reports");
+  async function current() {
+    const { related } = await call("accountReport", { id });
+    if (related?.caseId !== caseId || !related.graphCase) throw Error("Case unavailable");
+  }
+  async function open(after) {
+    const page = await call("reports", { id: caseId, page: { after, limit: 9 } });
+    if (page.caseId !== caseId) throw Error("Wrong graph case");
+    await current();
+    section.replaceChildren(element("h3", "Graph reports in this case"));
+    for (const row of page.reports.slice(0, 8)) {
+      const { copyright, targets } = row.signed.event.data;
+      const kind = copyright ? (copyright.kind === "official" ? "dmca-form" : "copyright") :
+        targets.every(target => target.scope === "object") ? "content" : "namespace";
+      const entry = element("div");
+      entry.append(element("p", "Filed by", "byline"), element("p", row.accuser, "hash"),
+        element("p", row.id, "hash"));
+      for (const target of targets) entry.append(element("p", target.scope + " · " + target.id, "hash"));
+      entry.append(button("Open graph report", async () => {
+        await current();
+        return review({ kind, ref: row.id, caseId, destination: "review" });
+      }));
+      section.append(entry);
+    }
+    if (page.reports.length > 8)
+      section.append(button("Next graph reports", () => open(page.reports[7].seq)));
+    if (after) section.append(button("First graph reports", () => open(0)));
+  }
+  section.append(button("View graph reports in this case", () => open(0)));
+  return section;
+}
+
 export async function showAccountReport(host, id, after = null) {
   const { detail, element, labelled, select, button, call, commit, actor } = host;
   const { report, ruling, related } = await call("accountReport", { id, ...(after && { after }) });
@@ -51,6 +88,7 @@ export async function showAccountReport(host, id, after = null) {
   if (related) {
     if (related.caseId !== report.review.caseId) throw Error("Wrong case");
     detail.append(element("h3", "Private case"), element("p", related.caseId, "hash"));
+    if (related.graphCase) detail.append(relatedGraphReports(host, id, related.caseId));
     if (related.reports.length) {
       const group = element("section");
       group.setAttribute("aria-label", "Related account reports");

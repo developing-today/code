@@ -1289,6 +1289,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     }
     const first = await file(a, b, "Earlier statement");
     const second = await file(b, a, "Related private statement");
+    await send(a, "file", await submit(a, note(a, "T4")));
     const id = await surface(operator, "id", "/account", true, undefined, null, kit);
     await button(card(id, "Account report").last(), "Review report").tap();
     await status(id, "verified private report");
@@ -1311,6 +1312,14 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await status(id, "Could not confirm");
     assert.equal(await related.count(), 0);
     assert.equal((await send(operator, "accountReport", first)).ruling, null);
+    await button(id, "Refresh").tap();
+    await ready(id);
+    await button(card(id, "Account report"), "Review report").tap();
+    await button(id, "View graph reports in this case").tap();
+    await button(id, "Open graph report").tap();
+    await id.getByRole("heading", { name: "Content report" }).waitFor();
+    await id.getByRole("list", { name: "Evidence checklist" }).waitFor();
+    await assertFits(id);
     await id.close();
   });
   assert.deepEqual(errors, []);

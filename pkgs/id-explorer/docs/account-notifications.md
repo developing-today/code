@@ -118,10 +118,21 @@ chooses which accounts and evidence the reporter may reference.
   active target, a reason and up to 32 distinct graph references. Its
   immutable home receipt and private notice commit together. The inbox
   shows only an opaque reference until the operator opens it.
-- Bind `accountReport` to `intake.accountReport(request, input.id)`.
+- A trusted `accountReportMatter(event)` may identify the same normalized
+  matter used by graph intake. This binds the common case ID into the
+  home attestation. Returning no matter keeps the report independent.
+  Reporters cannot choose the matter. A shared target alone is insufficient.
+- Bind `accountReport` to `intake.accountReport(request, input.id, input.after)`.
   A direct operator session needs private clearance and the current
   `canReadReview(actor, id)` grant. The catalog verifies both signatures
-  before showing the reporter, target, statement and evidence.
+  before showing the reporter, target, statement and evidence. It verifies
+  every related report and its individual ruling before returning a summary.
+  The next cursor is an authorized filing ID. Hidden reports supply neither
+  cursor nor count. Each page contains up to eight related reports.
+- When graph filings share this case, the private operator may open them
+  through the existing `reports` route. That route independently rechecks
+  the operator and the current case classification. No account details
+  or account counts enter a graph receipt or its public projection.
 - An independent operator can sign a referral or dismissal with a
   reason. A second decision cannot replace it. Reading a notice leaves
   the report pending. Any change to sign-in, response access or profile

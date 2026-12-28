@@ -174,6 +174,10 @@ export class TakedownIntake {
       this.#session(session);
       const rows = accountReportRows(sql, this.#trust, session, id);
       const related = relatedAccountReports(sql, this.#trust, session, rows[0], after);
+      if (related) {
+        const graphCase = sql("SELECT classification FROM takedown_cases WHERE id=?", related.caseId)[0];
+        related.graphCase = !!graphCase && canReadNamespace(graphCase.classification, this.#operator(session));
+      }
       return { rows, related, home: sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home };
     });
     const state = read();
@@ -206,7 +210,7 @@ export class TakedownIntake {
         reports.push({ id: filing.id, reporter: actor, target: data.target,
           decision: outcome?.signed.event.data.decision ?? null });
       }
-      result.related = { caseId, reports, next };
+      result.related = { caseId, reports, next, graphCase: state.related.graphCase };
     }
     check(same(read(), state));
     return result;

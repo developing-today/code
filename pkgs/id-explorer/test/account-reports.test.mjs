@@ -109,6 +109,7 @@ test("workerd: same-matter reports merge across reporters and targets with indep
   const read = (ref, after) => send(operator, "accountReport", { id: ref.id, after });
   const group = (await read(first)).related;
   assert.ok(group.caseId);
+  assert.equal(group.graphCase, false);
   assert.deepEqual(group.reports, [
     { id: other.id, reporter: c.actor, target: b.actor, decision: null },
     { id: reverse.id, reporter: b.actor, target: a.actor, decision: null },
@@ -130,6 +131,7 @@ test("workerd: same-matter reports merge across reporters and targets with indep
   const result = await read(first);
   assert.equal(result.ruling, null);
   assert.equal(result.related.caseId, group.caseId);
+  assert.equal(result.related.graphCase, true);
   assert.deepEqual(result.related.reports.map(row => row.decision), ["refer", "dismiss"]);
   assert.equal((await read(reverse)).related.caseId, group.caseId);
   await send(operator, "revoke", other.id);
