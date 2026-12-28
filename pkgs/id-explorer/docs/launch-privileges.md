@@ -317,3 +317,44 @@ and the request. App explanation text has no effect on the condition.
 
 The check binds the declared identifier to the recorded operation.
 Fulfilment of a purchase remains a separate marketplace responsibility.
+
+## Limiting how often a charge can settle
+
+A signed charge scope may pair `rateLimit` with `rateWindowMs`. Both are
+positive safe integers. Each settled charge operation uses one slot in
+the current fixed window, including each leg of a multi-charge intent.
+For example, a limit of 2 and a window of 60000 ms allow two charges in
+each UTC minute. The windows start at the Unix epoch. Charges can occur
+on both sides of a boundary.
+
+The ledger uses its own clock and stores one counter per signed grant
+condition, replacing the previous window only when a later window settles.
+The issuer and each ancestor keep independent counters. Failed proposals
+and retries consume no additional slots. Reconnecting a wallet preserves
+the same grant and its counters. The per-charge and cumulative amount
+limits, purpose and confirmation rules remain in force across windows.
+This condition governs charges separately from the wallet's limits on
+the frequency of permission prompts.
+
+## Using a launch choice in a private Worker
+
+The private admitted player can service `currency.charge` and
+`currency.balance.read` in an effects round when the authenticated
+wallet selected that operation at launch. The host must opt into the
+private permission channel with its pinned library, account resolver,
+signer and durable receipt store. The Worker gets only the operation
+result. Each request consumes the ordinary effect budget. A launch
+decision never gives a Worker a signer, spending token or general graph
+permission.
+
+For an operation already selected at launch, the host checks the same
+admission, live wallet and current scope surrounding the effect. It
+makes a private handle for that individual call and drops it on return
+or failure. A one-run choice cannot be used through the separate
+standing-grant API. Later requests for other operations still require
+their own permission decision. Replay cannot trigger a currency effect.
+
+The reader ID can differ from the public key of the account selected
+by the host for that reader. Both launch and mid-run decisions must
+verify with the selected account's key. The published app identity,
+world, path and exact admission remain bound to the decision.

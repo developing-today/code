@@ -44,25 +44,30 @@ function attributes(binding, actor, op, grant, policy) {
 }
 
 function limits(condition, kind) {
-  const keys = ["when", "require", "per_tx", "total", "approval"];
+  const keys = ["when", "require", "per_tx", "total", "approval", "rateLimit", "rateWindowMs"];
   requireLedger(condition && Object.getPrototypeOf(condition) === Object.prototype &&
     Object.keys(condition).every(key => keys.includes(key)) &&
     Object.keys(condition).some(key => key !== "when"), "bad-condition");
-  const { per_tx, total, approval } = condition;
+  const { per_tx, total, approval, rateLimit, rateWindowMs } = condition;
+  if (Object.hasOwn(condition, "rateLimit") || Object.hasOwn(condition, "rateWindowMs")) {
+    requireLedger(kind === "charge" && Number.isSafeInteger(rateLimit) && rateLimit > 0 &&
+      Number.isSafeInteger(rateWindowMs) && rateWindowMs > 0, "bad-condition");
+  }
   if (kind === "balance.read") requireLedger(per_tx === undefined && total === undefined, "bad-read-grant");
   if (approval !== undefined) {
     requireLedger(["charge", "purchase"].includes(kind) && (approval === "always" ||
       (approval && Object.keys(approval).length === 1 && Object.hasOwn(approval, "above"))), "bad-approval");
   }
   return {
+    rateLimit, rateWindowMs,
     per: per_tx === undefined ? null : amountOf(per_tx, true),
     cumulative: total === undefined ? null : amountOf(total, true),
     above: approval === undefined ? null : approval === "always" ? 0n : amountOf(approval.above, true),
   };
 }
 
-// 'totals' accumulates matching legs for this proposal. Only cumulative
-// caps consume durable counters, in the existing atomic grant write set.
+// Matching legs share proposal totals. Count charges separately from
+// their value, even when the same condition limits both.
 export function applyConditions({ grant, binding, actor, op, policy, use, totals, counter }) {
   if (grant.conditions === undefined) return false;
   requireLedger(Array.isArray(grant.conditions) && grant.conditions.length <= 16, "bad-condition");
@@ -73,7 +78,7 @@ export function applyConditions({ grant, binding, actor, op, policy, use, totals
   });
   let approval = false;
   for (const [index, condition] of grant.conditions.entries()) {
-    const { per, cumulative, above } = limits(condition, op.kind);
+    const { per, cumulative, above, rateLimit, rateWindowMs } = limits(condition, op.kind);
     let matches, permitted;
     try {
       matches = condition.when === undefined || compile(condition.when)(data);
@@ -83,6 +88,14 @@ export function applyConditions({ grant, binding, actor, op, policy, use, totals
     }
     if (matches === false) continue;
     requireLedger(matches === true && permitted === true, "capability-condition");
+    if (rateLimit !== undefined) {
+      // String indices keep these distinct from numeric amount counters.
+      const id = counter("rate:" + index);
+      const amount = (use.get(id)?.amount ?? 0n) + 1n;
+      const cap = BigInt(rateLimit);
+      requireLedger(amount <= cap, "charge-rate-limit");
+      use.set(id, { amount, cap, rateWindowMs });
+    }
     if (per === null && cumulative === null && above === null) continue;
     const id = counter(index);
     const amount = (totals.get(id) ?? 0n) + data.amount;

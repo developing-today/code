@@ -26,7 +26,7 @@ function file(label, bytes, format = "bytes") {
 
 // A protocol fixture, not a compiler. Sign the existing ABI vector with a
 // temporary builder and pass it through the actual private archive verifier.
-async function build({ app, source, wasm, admission }) {
+async function build({ app, source, wasm, admission, priv }) {
   const builder = await key(), graph = new Map();
   let stored;
   function put(object) {
@@ -36,10 +36,10 @@ async function build({ app, source, wasm, admission }) {
   }
   put(source);
   const service = {
-    app, publisher: owner, scope: digest(encode("private")), compiler: sha("compiler"),
+    app, publisher: owner, ...(priv && { priv }), scope: digest(encode("private")), compiler: sha("compiler"),
     isolate: sha("image"), admissionKey: admission.privateKey,
     builder: hex(await crypto.subtle.exportKey("raw", builder.publicKey)),
-    budget: { timeMs: 100, work: 100, memoryBytes: 1 << 20, outputBytes: 256 << 10 },
+    budget: { timeMs: 100, work: 100, memoryBytes: 1 << 20, outputBytes: priv ? 1 << 20 : 256 << 10 },
     host: put(file("examples/roc-web-wasm/targets/wasm32/host.wasm", Uint8Array.of(1))),
     platform: put(file("examples/roc-web-wasm/platform.roc", encode("platform"), "text")),
     authorizedFile: ({ id }) => graph.get(id), status: () => "active",
@@ -70,12 +70,12 @@ async function setup(t, route = "reviewed", backing = false, owned) {
   const authority = new NamespaceAuthority(db);
   const primary = await authority.primary(owner);
   const namespace = primary.genesis.id;
-  const name = owned?.checklist ? "apps/checklist" : "apps/arcade";
+  const name = owned?.storeName ? "apps/" + owned.storeName : owned?.checklist ? "apps/checklist" : "apps/arcade";
   const catalog = new Catalog(db.sql, []);
   const wasm = file("id.roc.result/v1", owned?.bytes ?? buildSyntheticRocWasmBytes({}, { wants: "{}" }));
   const { id: app } = db.transactionSync(() => catalog.write({ id: owner }, {
     op: "publish", listing: { namespace: owner, shards: 1, name: "test",
-      ...(owned?.checklist && { name: "checklist", title: "Checklist", version: "1", kind: "app" }) },
+      ...((owned?.checklist || owned?.storeName) && { name: owned.storeName ?? "checklist", title: "Checklist", version: "1", kind: "app" }) },
     filename: "app.wasm", bytes: wasm.bytes.buffer, sha256: sha(wasm.bytes),
   }));
   const source = file("apps/" + app + "/web/main.roc", owned?.source ?? encode(
@@ -105,7 +105,7 @@ async function setup(t, route = "reviewed", backing = false, owned) {
     const record = JSON.stringify({ ...claim, ...overrides });
     return { record, signature: new Uint8Array(await sign(admission, record)) };
   }
-  const service = route === "service-roc" ? await build({ app, source, wasm, admission }) : null;
+  const service = route === "service-roc" ? await build({ app, source, wasm, admission, priv: owned?.privileges && claim.priv }) : null;
   const status = { packet: service?.accepted ?? await reissue({}), allowed: true, eligible: true, workers: 0 };
   const notices = [], reads = [];
   const channel = new AbortController();
