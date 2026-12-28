@@ -9,7 +9,12 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
-const base = "https://id.test/try/player/";
+const args = process.argv.slice(2);
+const published = args[1];
+if (args.length && (args.length !== 2 || args[0] !== "--published" || !/^[a-f0-9]{40}$/.test(published)))
+  throw Error("Usage: node test/tool-restore-browser.mjs [--published FULL_RELEASE_SHA]");
+const origin = published ? "https://id-launchpad.developing-today.workers.dev" : "https://id.test";
+const base = origin + "/try/player/";
 const ids = ["subnet-cidr", "resistor-code", "ohms-led-divider"];
 async function stagePlayer() {
   await mkdir("built", { recursive: true });
@@ -46,7 +51,29 @@ async function stagePlayer() {
   await writeFile(join(player, "catalog.json"), JSON.stringify(catalog));
   return stage;
 }
-const root = await stagePlayer();
+// Explicit public mode makes anonymous static GETs only. No retained
+// sessions, service workers, graph writes or score submissions.
+async function checkedRevision() {
+  const response = await fetch(origin + "/version", { credentials: "omit", cache: "no-store",
+    redirect: "error", signal: AbortSignal.timeout(20000) });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).version, published, "Published revision changed");
+}
+const seen = new Set(), pins = new Map();
+if (published) {
+  await checkedRevision();
+  const response = await fetch(base + "catalog.json", { credentials: "omit", cache: "no-store",
+    redirect: "error", signal: AbortSignal.timeout(20000) });
+  assert.equal(response.status, 200);
+  const entries = await response.json();
+  for (const id of ids) {
+    const matches = entries.filter(row => row.id === id && row.service === false);
+    assert.equal(matches.length, 1);
+    assert.match(matches[0].wasmSha256, /^[0-9a-f]{64}$/);
+    pins.set("/try/player/apps/" + id + "-web.wasm", matches[0].wasmSha256);
+  }
+}
+const root = published ? null : await stagePlayer();
 const mime = { html: "text/html", mjs: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json" };
 const assets = {
   async fetch(req) {
@@ -63,16 +90,33 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN |
 async function exercise() {
   // A separate context has a clean local activity store and no starter-list
   // cleanup script, so reload exercises the actual committed recovery path.
-  const page = await browser.newPage({ viewport: { width: 1363, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1363, height: 900 },
+    ...(published && { serviceWorkers: "block" }) });
+  if (published) await page.routeWebSocket("**/*", socket => socket.close());
   page.setDefaultTimeout(15000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => {
     if (message.type() === "error") errors.push("console · " + message.text());
   });
-  await page.route("**/*", async route => {
+  await page.context().route("**/*", async route => {
     const url = route.request().url();
     try {
+      if (published) {
+        const path = url.pathname;
+        // Fail closed on anything but the selected page and static assets.
+        if (url.origin !== origin || route.request().method() !== "GET" ||
+            !(path === "/try/player/" || (path.startsWith("/try/") &&
+              /[.](?:mjs|js|css|json|svg|webmanifest|webp|jpg|png|woff2|ico|ftl|wasm)$/.test(path))) ||
+            (path.endsWith(".wasm") && !pins.has(path))) return route.abort();
+        const response = await route.fetch({ maxRedirects: 0, timeout: 20000 });
+        assert.equal(response.status(), 200, path);
+        if (pins.has(path)) {
+          assert.equal(createHash("sha256").update(await response.body()).digest("hex"), pins.get(path), path);
+          seen.add(path);
+        }
+        return route.fulfill({ response });
+      }
       const response = await starterResponse(new Request(url), assets);
       await route.fulfill({
         status: response.status,
@@ -224,6 +268,11 @@ async function exercise() {
     assert.equal(await activeJob(), "Value to colours");
     assert.equal(await page.getByLabel("Ohms").inputValue(), "2200");
     assert.deepEqual((await records()).lines, resistorResult);
+    if (published) {
+      assert.deepEqual(seen, new Set(pins.keys()));
+      await checkedRevision();
+      console.log("Verified player, forms and all three published modules on", published);
+    }
     assert.deepEqual(errors, []);
     console.log("TOOL_RESTORE_OK subnet-cidr/resistor-code/ohms-led-divider · inputs, modes, results, reset and invalid input");
   } finally {
@@ -235,5 +284,5 @@ try {
   await exercise();
 } finally {
   await browser.close();
-  await rm(root, { recursive: true, force: true });
+  if (root) await rm(root, { recursive: true, force: true });
 }
