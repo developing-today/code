@@ -419,3 +419,15 @@ export async function forgetBootInstall(cache, slot, installation) {
     return { removed:rows.length-next.length, cleanupPending };
   });
 }
+
+// Discover only opaque offline attachment IDs. The host separately
+// authorizes each catalog record before showing its title or controls.
+export async function installedBootIds(cache) {
+  const ctx = contexts.get(cache);
+  check(ctx,"cache-host");
+  return ctx.run(async () => {
+    const rows = await ctx.inventory();
+    ctx.active();
+    return [...new Set(rows.flatMap(attachments).filter(graphId))];
+  });
+}
