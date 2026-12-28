@@ -143,7 +143,27 @@ function eligible(registry, profile, claims, env) {
   }));
 }
 
-export async function prepareCompetition(board, input, header, frames, release, owner) {
+// A signed historical result still needs the approved immutable descriptor.
+// Deduplicate lookups within one read only, never across retractions.
+async function historyAvailable(env, evidence, cache) {
+  if (!evidence) return true;
+  try {
+    if (!hex(evidence.releaseSha256) || !/^[a-f0-9]{40}$/.test(evidence.revision) ||
+        env.allowHistoricalScore?.(copy(evidence)) !== true) return false;
+    if (!cache.has(evidence.revision)) {
+      if (cache.size >= 32) return false;
+      cache.set(evidence.revision, null);
+      const item = await env.PACKAGES.get("validators-v1-release-" + evidence.revision + ".json");
+      if (!Number.isSafeInteger(item?.size) || item.size <= 0 || item.size > 1 << 20) return false;
+      const bytes = await item.arrayBuffer();
+      if (bytes.byteLength !== item.size) return false;
+      cache.set(evidence.revision, sha256HexSync(bytes));
+    }
+    return cache.get(evidence.revision) === evidence.releaseSha256;
+  } catch { return false; }
+}
+
+export async function prepareCompetition(board, input, header, frames, release, owner, env) {
   try {
     const registry = registries.get(board);
     const profile = registry.profiles.get(releaseKey({ ...release, appId: header.appId, appVersion: header.appVersion }));
@@ -154,6 +174,14 @@ export async function prepareCompetition(board, input, header, frames, release, 
     const evidence = text({ header, frames });
     check(new TextEncoder().encode(evidence).length <= 2 << 20);
     const effects = await dependencies(registry, profile, header, frames, owner, input);
+    if (release.schema === "id.score.history/v1") {
+      const { module, ...archived } = release;
+      check(await historyAvailable(env, archived, new Map()) && env.allowHistoricalScore?.(archived) === true);
+    }
+    const scope = { input, owner, runId: header.runId };
+    check(allowed(registry, profile, scope) && effects.every(effect => allowed(registry, profile, {
+      ...scope, role: effect.role, args: profile.graph.find(slot => slot.role === effect.role).args, effect,
+    })));
     check(text({ header, frames }) === evidence);
     const ticket = Object.freeze({});
     pending.set(ticket, { registry, profile, effects, input, owner, evidenceSha256: sha256HexSync(evidence) });
@@ -234,19 +262,26 @@ export function scoreBoards({ profiles, current, read, strengthen }) {
     }
   }
   const board = Object.freeze({
-    async standings(env, receipts, appId, id = defaults.get(appId)) {
+    acceptsArchive(release, input, owner, runId) {
+      const profile = registry.profiles.get(releaseKey(release));
+      return Boolean(profile?.graph.length && release.schema === "id.score.history/v1" && token(input) &&
+        allowed(registry, profile, { input, owner, runId }));
+    },
+    async standings(env, receipts, appId, id = defaults.get(appId), target) {
       check(hex(id) && Array.isArray(receipts) && receipts.length <= 512);
-      const accepted = [];
+      const accepted = [], history = new Map();
       for (const receipt of receipts) {
         const row = await candidate(registry, env, receipt, appId, id);
-        if (row) accepted.push(row);
+        if (row && await historyAvailable(env, row.claims.validatorRelease, history)) accepted.push(row);
       }
       // Recheck eligibility after the last asynchronous signature check.
       // A withdrawn score must not survive in a cached rank or as a loser
       // that suppresses a lower, still eligible score from the same player.
       const best = new Map();
+      let included = false;
       for (const { claims, profile, resultId } of accepted) {
         if (!eligible(registry, profile, claims, env)) continue;
+        if (resultId === target) included = true;
         const { playerId, score } = claims;
         const prior = best.get(playerId);
         if (!prior || score > prior.score || score === prior.score && resultId < prior.resultId)
@@ -255,9 +290,16 @@ export function scoreBoards({ profiles, current, read, strengthen }) {
       const rows = [...best.values()].sort((a, b) => b.score - a.score ||
         (a.resultId < b.resultId ? -1 : 1));
       rows.forEach((row, i) => { row.rank = i && rows[i - 1].score === row.score ? rows[i - 1].rank : i + 1; });
-      return { id, rows };
+      return { id, rows, ...(target ? { eligible: included } : {}) };
     },
   });
-  registries.set(board, registry);
+  registries.set(board, { ...registry, defaults });
   return board;
+}
+
+// Return a snapshot, never the registry or a mutable policy reference.
+export function primaryBoards(board) {
+  const registry = registries.get(board);
+  check(registry && [...registry.profiles.values()].every(row => registry.defaults.has(row.release.appId)));
+  return new Map(registry.defaults);
 }

@@ -1,6 +1,6 @@
 # Private score competitions
 
-The host can call the existing score verifier on a stored run with an operator-selected competition and input setup. This is a private API. There is no public route or automatic registration. It never sends evidence to a graph, writes a public score or confers permission to publish.
+The host can call the existing score verifier on a stored run with an operator-selected competition and input setup. An operator may also register it on a private catalog. It never sends evidence to a graph, writes a public score or confers permission to publish.
 
 ```js
 const competition = scoreBoards({ profiles, current, read, strengthen });
@@ -33,6 +33,20 @@ The synchronous `current` policy must explicitly authorize the release, input se
 
 Set the four `protection` booleans explicitly. Operator designation (`designated`) and an approved publisher request (`publisherRequested` with `approved`) cover the game. A `featured` official board covers all eligible versions in its class. Each trigger requires both a valid live witness and a further server check. The host's `strengthen` must verify game-specific evidence, such as a server-dealt seed, and return its 64-character lowercase SHA-256 receipt ID. Absent evidence fails closed. Live timing alone cannot establish human play.
 
-Competition runs require existing private-archive and public-graph consent with permanent replication off. The signed `id.score.board/v1` result is separate from legacy receipt rows. An ordinary score request cannot use unverified graph replies. This lane leaves public rollout and storage integration to the host.
+Competition runs require existing private-archive and public-graph consent with permanent replication off. The signed `id.score.board/v1` result is separate from legacy receipt rows. An ordinary score request cannot use unverified graph replies. No live deployment or automatic registration is included.
 
-Run `node --test test/score-boards.test.mjs` under Node 24.
+## Private catalog integration
+
+The catalog operator can opt a private issuer into the public standings API of that host. No bindings are enabled by default. Construct one binding per catalog actor with that actor's SQLite storage and the same issuer as its signing service. Keep it across requests so deletion and verification share an epoch.
+
+```js
+env.PRIVATE_SCORE_HOST = privateScoreHost({ competition, issuer, storage, inputSetup });
+```
+
+Every registered app needs one primary board. The synchronous `inputSetup({ owner, runId, appId, buildSha256 })` callback looks up the server-observed configuration. A missing or unrecognized token cannot authorize replay. All submissions still pass through the stored owner bundle, generation check and normal replay engine. The verifier does not accept a board, graph response authority, input configuration or result from the request. With archived validators, both approval and continued availability of the pinned descriptor are required. The board only admits graph effects independently checked against the recorded server objects.
+
+Read `/try/league/api?scope=trio-drop` for the primary competition. Supply `&board=<64 lowercase hex digits>` to select a different one. Even `cohort=all` selects only the chosen board. Verified and audited filters, release and time windows, viewer rank, pagination, follows, moderation and withdrawals use that same selection. A public row contains no transcript, graph bindings, settings or receipt. Private results do not enter D1, graph actions, permanent replication or legacy aggregate caches. If a signature or dependency is withdrawn, the next read re-evaluates it. The owner may still inspect the original historical run.
+
+The catalog holds a private SQL projection keyed by issuer, owner and run. Verification retries are idempotent. Deletion and quota eviction retire the projection. A read checks at most 512 receipts, with a 64 KiB per-receipt limit. Exceeding the read bound fails the query. Any change to the selected rows or visibility during verification requires a new read.
+
+Run `node --experimental-transform-types --test test/score-host.test.mjs test/score-boards.test.mjs` under Node 24. Set `ID_ARCHIVED_BOARD=1` to require the historical registry integration test explicitly.

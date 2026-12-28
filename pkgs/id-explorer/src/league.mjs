@@ -1,3 +1,4 @@
+import { boardTrust, isBoardReceipt, scoreHost } from "./score-host.mjs";
 import { competitionKey } from "../player/club/competition.mjs";
 // Public leaderboards (`id.leaderboard/v1`) and legacy Midway / Pacifism / Wake Rush boards.
 // Strict trust provenance: client score claims are ALWAYS `self_reported` (or `offline`).
@@ -1019,6 +1020,78 @@ function enrichIdentity(query, buckets) {
   }
 }
 
+// The operator-selected board replaces all other sources for this scope.
+// Reapply withdrawals and moderation after the asynchronous signature pass.
+function boardSnapshot(query, host, viewer, opts, id) {
+  const { scope, filter, trustFilter, build, revision, since, until } = opts;
+  const optout = loadOptout(query), cutoffs = loadOptoutWatermarks(query);
+  const moderation = loadModeration(query, scope);
+  const visible = filter === "friends" ? resolveFriendsSet(query, viewer) : filter === "mine" ? new Set([viewer]) : null;
+  const candidates = [];
+  for (const row of host.list(scope, id)) {
+    const { owner, run_id, result_id, updated_at } = row;
+    if (!publisher(owner) || optout.has(owner) || moderation.isBlocked(owner, run_id) ||
+        visible && !visible.has(owner)) continue;
+    let r;
+    try { r = JSON.parse(row.proof); } catch { continue; }
+    if (!isBoardReceipt(r) || r.playerId !== owner || r.runId !== run_id || r.resultId !== result_id ||
+        r.issuer !== host.issuer || r.appId !== scope || r.board?.id !== id ||
+        ![r.startedAt, r.receivedAt, r.elapsedMs, updated_at].every(validRunTimestamp) ||
+        trustFilter !== "verified_tier" && boardTrust(r) !== trustFilter ||
+        build && build !== r.buildSha256 || revision && revision !== r.revision ||
+        since !== null && r.receivedAt < since || until !== null && r.receivedAt > until) continue;
+    const cutoff = cutoffs.get(owner);
+    if (cutoff !== undefined && !(r.startedAt > cutoff && r.receivedAt > cutoff &&
+        r.startedAt + r.elapsedMs > cutoff && updated_at > cutoff)) continue;
+    candidates.push(row);
+  }
+  return candidates;
+}
+
+async function privateStandings(query, host, env, viewer, opts, id, target) {
+  const { scope, cohort, filter, includeOffline, trustFilter, mode, offset, limit, aroundViewer } = opts;
+  const snapshot = boardSnapshot(query, host, viewer, opts, id);
+  const proofs = snapshot.map(row => JSON.parse(row.proof));
+  const ranked = await host.competition.standings(env, proofs, scope, id, target);
+  check(scoreHost(env, scope) === host &&
+    JSON.stringify(snapshot) === JSON.stringify(boardSnapshot(query, host, viewer, opts, id)),
+    "Standings changed. Please retry.", 503);
+  const results = new Map(proofs.map(r => [r.resultId, r]));
+  const full = ranked.rows.map(row => {
+    const r = results.get(row.resultId);
+    // The board is public to readers of this private host. The owner's
+    // evidence, settings, bindings, inputs and full receipt stay private.
+    return { ...row, runId: r.runId, trust: boardTrust(r), metric: r.metric, cohort: id,
+      source: "competition", buildSha256: r.buildSha256, revision: r.revision, receivedAt: r.receivedAt,
+      nextTickAssisted: false, adjusted: false, replayed: true };
+  });
+  const totalPlayers = full.length;
+  const rows = full.slice(offset, offset + limit);
+  const hasMore = offset + rows.length < totalPlayers;
+  const index = viewer ? full.findIndex(r => r.playerId === viewer) : -1;
+  const mine = full[index];
+  const viewerWindow = aroundViewer && mine ?
+    full.slice(Math.max(0, index - VIEWER_WINDOW_RADIUS), index + VIEWER_WINDOW_RADIUS + 1) : [];
+  enrichIdentity(query, [rows, viewerWindow, mine ? [mine] : []]);
+  return {
+    format: "id.leaderboard/v1", board: id, scope, cohort, filter, includeOffline, trustFilter, mode, viewer,
+    disabled: false, sources: { competition: true, runsPublic: false, entries: false, legacy: false },
+    totalPlayers, offset, hasMore, nextCursor: hasMore ? String(offset + rows.length) : null,
+    viewerRank: mine ? { rank: mine.rank, totalPlayers, score: mine.score, runId: mine.runId,
+      trust: mine.trust, row: mine } : null,
+    ...(aroundViewer ? { viewerWindow } : {}), rows, selfReportedRows: [], stepAssistedRows: [], offlineRows: [],
+    ...(target ? { eligible: ranked.eligible } : {}),
+  };
+}
+
+export async function privateBoardRank(env, host, viewer, receipt) {
+  const opts = parseGeneralizedParams(new URLSearchParams({ scope: receipt.appId }));
+  const query = database(host.storage);
+  checkPageAccess(query, opts.scope, viewer, false);
+  const result = await privateStandings(query, host, env, viewer, opts, receipt.board.id, receipt.resultId);
+  return { rank: result.viewerRank?.rank ?? null, totalPlayers: result.totalPlayers, eligible: result.eligible };
+}
+
 async function generalizedStandings(query, env, viewer, opts) {
   const { scope, cohort, filter, includeOffline, trustFilter, mode, modeParam } = opts;
   const limit = filter === "global" ? GLOBAL_LIMIT : PRIVATE_LIMIT;
@@ -1625,12 +1698,23 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
     check(!(hasScope && hasGame), "Choose either game or scope, not both.");
 
     if (hasScope) {
+      const host = scoreHost(env, params.get("scope"));
+      let boardId;
+      if (host) {
+        check(host.storage === storage && host.issuer === origin, "Board host mismatch.", 403);
+        boardId = params.get("board") ?? host.defaults.get(params.get("scope"));
+        check(params.getAll("board").length <= 1 && /^[a-f0-9]{64}$/.test(boardId), "Invalid board.");
+        params.delete("board");
+      }
       const opts = parseGeneralizedParams(params);
+      if (host) check(["all", "default"].includes(opts.cohort) && opts.mode === "continuous" &&
+        ["verified_tier", "verified", "audited"].includes(opts.trustFilter) && !opts.includeOffline,
+        "Select one verified board.");
       check(!write || !opts.windowed, "Release filters apply only to standings.");
       if (opts.filter === "friends" || opts.filter === "mine") {
         check(viewer, "Sign in to see this leaderboard.", 401);
       }
-      const canUseBoardCache = !write && opts.filter === "global" && viewer === null && !opts.aroundViewer && !PAGE_SCOPE_RE.test(opts.scope);
+      const canUseBoardCache = !host && !write && opts.filter === "global" && viewer === null && !opts.aroundViewer && !PAGE_SCOPE_RE.test(opts.scope);
       const db = env?.GRAPH ?? null;
       const cacheKey = canUseBoardCache ? boardCacheKey(opts, env, env?.RUN_VALIDATORS?.[opts.scope]) : null;
       if (canUseBoardCache) {
@@ -1645,11 +1729,17 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         check(admit(viewer), "Too many updates. Try again in a minute.", 429);
         checkPageAccess(query, opts.scope, viewer, true);
         const message = await command(request, GENERALIZED_BODY_LIMIT);
+        check(!host || ["profile", "follow", "withdraw"].includes(message.action),
+          "Only verified runs can enter this board.");
         await applyGeneralizedPost(storage, query, env, viewer, opts, message);
         invalidateLeagueCache(storage);
         committed = true;
       } else {
         checkPageAccess(query, opts.scope, viewer, false);
+      }
+      if (host) {
+        const board = await privateStandings(query, host, env, viewer, opts, boardId);
+        return Response.json(board, { headers });
       }
       if (committed) {
         try {
