@@ -1,6 +1,7 @@
 // Internal launch boundary (#32438, #32570). One instance per authenticated
 // wallet and trusted origin. A decision narrows the existing host ceiling.
 // These signed receipts are evidence, never bearer credentials.
+import { narrower, paymentOp } from "./currency-scope.mjs";
 import { check } from "./instrument.mjs";
 import { checkRideAlong } from "./conditions.mjs";
 import { admit, defaultBudget, runIsolated } from "./sandbox.mjs";
@@ -9,6 +10,12 @@ import { activeScope, ceiling, keyOf, privileges, scopeText } from "./scopes.mjs
 import { checkJournal } from "./standing-journal.mjs";
 
 const policies = new WeakSet();
+const approvals = new WeakMap();
+// Private library query. No caller can promote a cached list entry, one-off
+// run, expired receipt or stale displayed decision to an active approval.
+export function livePaymentApproval(policy, publisher, app, key) {
+  return approvals.get(policy)?.(publisher, app, key);
+}
 export const isLaunchPolicy = value => policies.has(value);
 
 const utf8 = new TextEncoder();
@@ -93,7 +100,8 @@ function declaration(claim, host, blocked) {
 
 function labels(declared, limited) {
   return Object.freeze(Object.fromEntries(Object.entries(declared?.bounds ?? {})
-    .map(([key, scope]) => [key, scopeText(limited?.[key] ? { ...scope, maxUses: limited[key] } : scope)])));
+    .map(([key, scope]) => [key, scopeText(!limited?.[key] ? scope :
+      paymentOp(scope.op) ? { ...scope, ...limited[key] } : { ...scope, maxUses: limited[key] })])));
 }
 
 function model(claim, declared, prior, reason, windowMs, explanation) {
@@ -105,6 +113,9 @@ function model(claim, declared, prior, reason, windowMs, explanation) {
     uses: Object.freeze(Object.fromEntries(eligible.filter(key => declared.bounds?.[key]?.maxUses)
       .map(key => [key, Object.freeze({ max: declared.bounds[key].maxUses,
         value: (!differs(key) && prior?.limited?.[key]) || declared.bounds[key].maxUses })]))),
+    charges: Object.freeze(Object.fromEntries(eligible.filter(key => declared.bounds?.[key]?.op === "currency.charge")
+      .map(key => [key, Object.freeze({ ...declared.bounds[key],
+        ...(!differs(key) && prior?.limited?.[key]) })]))),
     app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256, reason, windowMs,
     added: Object.freeze(eligible.filter(key => !previous.includes(key) || differs(key))),
     removed: Object.freeze(previous.filter(key => !eligible.includes(key) || differs(key))),
@@ -124,7 +135,14 @@ function selection(answer, declared, at, windowMs) {
   const uses = answer?.uses;
   check(uses === undefined || (uses && Object.getPrototypeOf(uses) === Object.prototype), "outside-request");
   for (const [key, value] of Object.entries(uses ?? {})) {
-    const maximum = declared.bounds?.[key]?.maxUses;
+    const scope = declared.bounds?.[key];
+    if (scope?.op === "currency.charge") {
+      check(selected.includes(key) && narrower(scope, value), "outside-request");
+      if (value.per_tx !== scope.per_tx || value.total !== scope.total)
+        limited[key] = Object.freeze({ per_tx: value.per_tx, total: value.total });
+      continue;
+    }
+    const maximum = scope?.maxUses;
     check(selected.includes(key) && validTime(value) && validTime(maximum) && value <= maximum, "outside-request");
     if (value < maximum) limited[key] = value;
   }
@@ -371,6 +389,14 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, laun
 
   const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user,
     ...(journal && { saved, revokeSaved }) });
+  if (journal) approvals.set(policy, (publisher, app, key) => {
+    const item = standing.get(identity(publisher, app));
+    const scope = item?.declared.bounds?.[key];
+    if (!paymentOp(scope?.op) || item.once || !item.expires || !item.uses || !item.selected.includes(key) ||
+        !item.source?.authorized(item.id) || !recent(item, now()) || now() >= scope.expires) return null;
+    return structuredClone({ decision: item.id, proof: item.proof, admission: item.admission, expires: item.expires,
+      scope: { ...scope, ...item.limited?.[key] } });
+  });
   policies.add(policy);
   return policy;
 }
