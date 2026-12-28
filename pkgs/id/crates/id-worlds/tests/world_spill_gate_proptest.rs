@@ -5,8 +5,8 @@ use std::cell::Cell;
 use id_core::residency::{
     Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId, Scope,
 };
-use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use id_worlds::world::spill_gate::{SpillDecision, SpillDeny, dispatch_spill, evaluate_spill};
+use id_worlds::world::{DO_WRITE_LEASE_HOLDER, WriteLease};
 use proptest::prelude::*;
 
 struct StubVerifier {

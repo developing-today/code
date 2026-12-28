@@ -23,7 +23,10 @@ fn escape_iac_bytes(bytes: &[u8]) -> Vec<u8> {
 }
 
 fn arb_non_iac_bytes() -> impl Strategy<Value = Vec<u8>> {
-    prop::collection::vec(prop::num::u8::ANY.prop_filter("non-IAC", |&b| b != IAC), 0..=64)
+    prop::collection::vec(
+        prop::num::u8::ANY.prop_filter("non-IAC", |&b| b != IAC),
+        0..=64,
+    )
 }
 
 fn arb_option_cmd() -> impl Strategy<Value = u8> {

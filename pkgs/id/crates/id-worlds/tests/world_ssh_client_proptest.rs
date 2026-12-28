@@ -117,7 +117,18 @@ proptest! {
 
 #[test]
 fn rejects_empty_user_or_host_components() {
-    for invalid in ["", "@example.com", "alice@", "alice@:22", ":22", "[]", "[]:22"] {
-        assert!(invalid.parse::<SshTarget>().is_err(), "expected {invalid:?} to fail");
+    for invalid in [
+        "",
+        "@example.com",
+        "alice@",
+        "alice@:22",
+        ":22",
+        "[]",
+        "[]:22",
+    ] {
+        assert!(
+            invalid.parse::<SshTarget>().is_err(),
+            "expected {invalid:?} to fail"
+        );
     }
 }
