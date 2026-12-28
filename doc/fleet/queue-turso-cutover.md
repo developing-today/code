@@ -467,6 +467,7 @@ the fake timer":
   by one auditable migration (event kind
   `handoff_status_migration`); rows carrying a genuine wait
   stayed `parked`.
+
 ## Schedule-registry cross-reference
 
 Current schedules and retirement states for the queue backup, sweeper, and legacy export jobs referenced in this historical cutover record are maintained in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):

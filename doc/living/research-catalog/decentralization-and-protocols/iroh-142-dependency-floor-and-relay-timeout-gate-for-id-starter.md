@@ -22,7 +22,7 @@ As detailed in the companion advisory analysis ([`iroh` 1.4.2 Security Advisory]
 1. **Untrusted Peer Dial**: An `id` node (desktop, Android, or browser `iroh-web`) dials a peer ticket or DNS/Pkarr record containing an attacker-specified non-home relay URL.
 2. **Idle Teardown Without Timeout**: When the non-home relay connection becomes idle and `iroh < 1.4.2` initiates WebSocket shutdown, the internal relay actor awaits the peer's WebSocket close frame **unboundedly** while suspending service of other relay-actor requests.
 3. **Global Relay Blackout**: Any subsequent send to a relay without an already-warm connection blocks indefinitely:
-   - Outbound dials to *unrelated* healthy peers via relays stall permanently.
+   - Outbound dials to _unrelated_ healthy peers via relays stall permanently.
    - Inbound connections arriving on the node's own **home relay** go unanswered.
    - Browser Wasm clients (`iroh-web`), which are **strictly relay-only** over WebSocket ([Iroh 1.0 Self-Hosted Relays](./iroh-1-0-self-hosted-relays-and-always-on-mesh-peer-for-id.md)), suffer total network isolation until the `Endpoint` is torn down and recreated.
 
@@ -57,23 +57,23 @@ Run `cargo audit --deny warnings` in `Fleet` CI so RustSec / GHSA advisories (`G
 
 ## 4. Adversarial Mock-Relay Regression Test Design
 
-Answering Open Question 2: dependency floors prevent accidental downgrades, but an integration test verifies the *behavioral* invariant directly against future regressions or custom `iroh-relay` patches:
+Answering Open Question 2: dependency floors prevent accidental downgrades, but an integration test verifies the _behavioral_ invariant directly against future regressions or custom `iroh-relay` patches:
 
-| Test Phase | Action | Assertion / Bound |
-| :--- | :--- | :--- |
-| **1. Setup** | Spawn a local healthy home `iroh-relay` (Relay A) and a local adversarial TCP/WebSocket mock relay (Relay B) on loopback | Both endpoints connect cleanly to Relay A; direct UDP disabled to force relay path |
-| **2. Trigger** | Client dials a dummy peer address advertising Relay B, then drops the dial/connection to trigger idle non-home relay close | Relay B accepts TCP + WS upgrade, receives WS `Close` frame, **drops the reply**, and keeps the TCP socket open |
+| Test Phase      | Action                                                                                                                                                                           | Assertion / Bound                                                                                                     |
+| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| **1. Setup**    | Spawn a local healthy home `iroh-relay` (Relay A) and a local adversarial TCP/WebSocket mock relay (Relay B) on loopback                                                         | Both endpoints connect cleanly to Relay A; direct UDP disabled to force relay path                                    |
+| **2. Trigger**  | Client dials a dummy peer address advertising Relay B, then drops the dial/connection to trigger idle non-home relay close                                                       | Relay B accepts TCP + WS upgrade, receives WS `Close` frame, **drops the reply**, and keeps the TCP socket open       |
 | **3. Recovery** | Immediately after close initiation (and within a strict timeout, e.g., `<= 10 s`), Client dials a healthy Peer C via Relay A and answers an inbound dial from Peer D via Relay A | Both relay dials succeed with bounded latency; `Connection::path_events()` reports healthy home-relay `Selected` path |
-| **4. Cleanup** | Assert zero hung tasks and clean `Endpoint::close()` within `<= 5 s` | Test passes deterministically without flaky external network access |
+| **4. Cleanup**  | Assert zero hung tasks and clean `Endpoint::close()` within `<= 5 s`                                                                                                             | Test passes deterministically without flaky external network access                                                   |
 
 ## 5. Defense-in-Depth & Trade-Offs
 
-| Control | What It Stops | Trade-Off / Limit |
-| :--- | :--- | :--- |
-| **`iroh >= 1.4.2` floor + `deny.toml`** | Eliminates `GHSA-9cgq-f6jg-g7w6` root cause across all peers | Requires lockstep upgrades of `iroh-blobs` / `p2panda-net` if they pin older major/minor `iroh` |
-| **Self-hosted relay allowlist (`RelayMode::Custom`)** | Prevents `id` endpoints from dialing arbitrary untrusted non-home relays at all | Breaks open federation with third-party public `n0` relays unless explicitly opted in |
-| **Endpoint health watchdog (`Connection::path_events()`)** | Detects wedged relay paths and triggers `Endpoint` recycling if a future transport deadlock occurs | Reactive recovery (drops active streams) rather than root-cause prevention |
-| **`EndpointHooks` admission control** | Blocks unauthenticated or revoked `EndpointId`s on always-on `id` mesh peers | Operates post-relay connection; does not protect against malicious non-home relay servers during outbound dial |
+| Control                                                    | What It Stops                                                                                      | Trade-Off / Limit                                                                                              |
+| :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| **`iroh >= 1.4.2` floor + `deny.toml`**                    | Eliminates `GHSA-9cgq-f6jg-g7w6` root cause across all peers                                       | Requires lockstep upgrades of `iroh-blobs` / `p2panda-net` if they pin older major/minor `iroh`                |
+| **Self-hosted relay allowlist (`RelayMode::Custom`)**      | Prevents `id` endpoints from dialing arbitrary untrusted non-home relays at all                    | Breaks open federation with third-party public `n0` relays unless explicitly opted in                          |
+| **Endpoint health watchdog (`Connection::path_events()`)** | Detects wedged relay paths and triggers `Endpoint` recycling if a future transport deadlock occurs | Reactive recovery (drops active streams) rather than root-cause prevention                                     |
+| **`EndpointHooks` admission control**                      | Blocks unauthenticated or revoked `EndpointId`s on always-on `id` mesh peers                       | Operates post-relay connection; does not protect against malicious non-home relay servers during outbound dial |
 
 ## 6. Cross-Platform, Wasm & Android Implications
 
@@ -82,11 +82,11 @@ Answering Open Question 2: dependency floors prevent accidental downgrades, but 
 
 ## 7. Epistemic Status
 
-| Category | Claims |
-| :--- | :--- |
-| **Verified Facts** | `GHSA-9cgq-f6jg-g7w6` (published Nov 18, 2026; Moderate severity, High Availability impact; `ANT-2026-VLPHAYRL`) affects `iroh < 1.4.2`; an attacker-controlled non-home relay that ignores WebSocket close frames while holding TCP open silently wedges the endpoint's relay actor with zero logs above `debug`; `iroh 1.4.2` fixes the issue with no config workaround; `Iroh 1.0+` exposes `Connection::path_events()` and `EndpointHooks` for path observability and admission control. |
-| **Vendor / Author Claims** | `n0-computer` confirms upgrading to `iroh >= 1.4.2` is the sole complete remediation when dialing untrusted peer addresses. |
-| **Speculation / Open Questions** | Current exact `iroh` version pinned inside `developing-today/code`'s root `Cargo.lock` must be verified directly in a full checkout (`cargo tree -i iroh`) since sparse doc-only checkouts do not inspect the `Cargo.lock` blob; exact idle-close timeout constant chosen in `iroh 1.4.2` should be checked when setting the mock-relay integration test's upper bound. |
+| Category                         | Claims                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Verified Facts**               | `GHSA-9cgq-f6jg-g7w6` (published Nov 18, 2026; Moderate severity, High Availability impact; `ANT-2026-VLPHAYRL`) affects `iroh < 1.4.2`; an attacker-controlled non-home relay that ignores WebSocket close frames while holding TCP open silently wedges the endpoint's relay actor with zero logs above `debug`; `iroh 1.4.2` fixes the issue with no config workaround; `Iroh 1.0+` exposes `Connection::path_events()` and `EndpointHooks` for path observability and admission control. |
+| **Vendor / Author Claims**       | `n0-computer` confirms upgrading to `iroh >= 1.4.2` is the sole complete remediation when dialing untrusted peer addresses.                                                                                                                                                                                                                                                                                                                                                                  |
+| **Speculation / Open Questions** | Current exact `iroh` version pinned inside `developing-today/code`'s root `Cargo.lock` must be verified directly in a full checkout (`cargo tree -i iroh`) since sparse doc-only checkouts do not inspect the `Cargo.lock` blob; exact idle-close timeout constant chosen in `iroh 1.4.2` should be checked when setting the mock-relay integration test's upper bound.                                                                                                                      |
 
 ## 8. Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
 

@@ -52,6 +52,7 @@ The fleet's storage grew store by store: a cold-store on Google Drive, R2 bucket
 2. X17: provision the fleet-backups D1/R2 + mirror org + Turso org access now, or keep parked?
 3. Is the 3 TiB Drive project budget still the cold-store cap, and who/what may spend it?
 4. Backblaze for the laptop: proceed as the offsite tier, or is B2 + Drive coverage sufficient?
+
 ## Schedule-registry cross-reference
 
 Operational cadences for the backup, eviction, and retention jobs governed by this program are maintained in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md) (update that registry in the same pass whenever any cadence, destination, or enablement state changes):

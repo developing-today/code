@@ -39,11 +39,11 @@ BLAKE3 divides an input blob into `<= 1024`-byte chunks, hashes each chunk into 
 
 Truncating the stored outboard tree at `2^k` BLAKE3 chunks (a **chunk group**) trades slightly larger minimum verification units for dramatically smaller sidecar files and fewer random I/O seeks:
 
-| Chunk-Group Size | Chunks per Group | Outboard Overhead (% of Blob) | Outboard Size for 4 GiB Blob | Max Unverified Bytes Before Failure |
-| :--- | :--- | :--- | :--- | :--- |
-| `1 KiB` (raw `bao`) | `1` (`2^0`) | `~6.25%` (`64 B / 1024 B`) | `~256 MiB` (parent tree; `128 MiB` leaves) | `1 KiB` |
-| `16 KiB` (`iroh-blobs` default) | `16` (`2^4`) | `~0.39%` (`64 B / 16384 B`) | `~16 MiB` | `16 KiB` |
-| `64 KiB` (large-pack profile) | `64` (`2^6`) | `~0.10%` (`64 B / 65536 B`) | `~4 MiB` | `64 KiB` |
+| Chunk-Group Size                | Chunks per Group | Outboard Overhead (% of Blob) | Outboard Size for 4 GiB Blob               | Max Unverified Bytes Before Failure |
+| :------------------------------ | :--------------- | :---------------------------- | :----------------------------------------- | :---------------------------------- |
+| `1 KiB` (raw `bao`)             | `1` (`2^0`)      | `~6.25%` (`64 B / 1024 B`)    | `~256 MiB` (parent tree; `128 MiB` leaves) | `1 KiB`                             |
+| `16 KiB` (`iroh-blobs` default) | `16` (`2^4`)     | `~0.39%` (`64 B / 16384 B`)   | `~16 MiB`                                  | `16 KiB`                            |
+| `64 KiB` (large-pack profile)   | `64` (`2^6`)     | `~0.10%` (`64 B / 65536 B`)   | `~4 MiB`                                   | `64 KiB`                            |
 
 At `16 KiB` chunk groups, a `1 GiB` blob needs only `~4 MiB` of outboard metadata—small enough to cache in memory or fetch in 1–2 R2 HTTP `Range` calls while keeping worst-case bad-peer waste capped at `16 KiB`.
 
@@ -56,27 +56,27 @@ As documented in `iroh.computer`'s blob-store engineering post ([Iroh Blob Store
 
 ## 4. Comparison With Prior Art
 
-| System | Hash Algorithm | Streaming / Range Proofs | Overhead (4 GiB) | Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **BLAKE3 + `bao-tree` (16 KiB)** | BLAKE3 (SIMD tree) | Yes (`O(log N)` byte-range slices) | `~16 MiB` (`0.39%`) | Single hash root; zero-copy outboard; `iroh-blobs` native |
-| **SHA-256 Leaf List (flat manifest)** | SHA-256 | Yes (requires full leaf list upfront) | `~8 MiB` (at 16 KiB leaves) | Must fetch entire leaf list before verifying first range; O(N) manifest |
-| **BitTorrent v2 (BEP-52)** | SHA-256 Merkle | Yes (16 KiB blocks) | `~16 MiB` | Requires per-file piece alignment; slower without SHA-NI |
-| **Nix / NAR Flat Hash** | SHA-256 | No (must buffer full archive) | `32 B` | Cannot fail closed mid-stream or verify partial HTTP ranges |
+| System                                | Hash Algorithm     | Streaming / Range Proofs              | Overhead (4 GiB)            | Notes                                                                   |
+| :------------------------------------ | :----------------- | :------------------------------------ | :-------------------------- | :---------------------------------------------------------------------- |
+| **BLAKE3 + `bao-tree` (16 KiB)**      | BLAKE3 (SIMD tree) | Yes (`O(log N)` byte-range slices)    | `~16 MiB` (`0.39%`)         | Single hash root; zero-copy outboard; `iroh-blobs` native               |
+| **SHA-256 Leaf List (flat manifest)** | SHA-256            | Yes (requires full leaf list upfront) | `~8 MiB` (at 16 KiB leaves) | Must fetch entire leaf list before verifying first range; O(N) manifest |
+| **BitTorrent v2 (BEP-52)**            | SHA-256 Merkle     | Yes (16 KiB blocks)                   | `~16 MiB`                   | Requires per-file piece alignment; slower without SHA-NI                |
+| **Nix / NAR Flat Hash**               | SHA-256            | No (must buffer full archive)         | `32 B`                      | Cannot fail closed mid-stream or verify partial HTTP ranges             |
 
 ## 5. Failure Modes & Operational Gotchas
 
 1. **Outboard / Blob Desynchronization**: Because outboard files live beside raw blobs, a partial write, truncated upload to R2, or garbage-collection race that deletes or mutates one without the other breaks slice generation. Always write content-addressed pairs atomically (upload `.bao` before publishing the root hash pointer, and GC only unreachable roots).
 2. **Read Amplification on Tiny Graph Ranges (`#27692`)**: Fetching a 40-byte graph record from a 16 KiB chunk group requires downloading the full 16 KiB chunk group plus `O(log N)` parent hashes (~1–2 KiB for a 1 GiB pack) to recompute the group CV. Over Cloudflare R2, a single 16 KiB range read has almost identical latency to a 40-byte read, whereas multiple sequential round-trips for separate tree levels would destroy p95 latency—**coalesce or cache upper outboard tree levels** (the top 12–16 levels fit in `< 4 MiB` RAM) so every range fetch completes in **1 R2 round-trip**.
-3. **Integrity Is Not Confidentiality or Freshness**: Content addressing proves a byte range matches a 32-byte root hash, not that the root hash is the *latest* state or that bytes are encrypted. Mutable heads still require signed namespace leases (`id.ns.binding/v1` in [`id-graph-v1.md`](../protocols-standards/id-graph-v1.md)), and private blobs must be encrypted (e.g., AEAD per chunk group) *before* Bao hashing.
+3. **Integrity Is Not Confidentiality or Freshness**: Content addressing proves a byte range matches a 32-byte root hash, not that the root hash is the _latest_ state or that bytes are encrypted. Mutable heads still require signed namespace leases (`id.ns.binding/v1` in [`id-graph-v1.md`](../protocols-standards/id-graph-v1.md)), and private blobs must be encrypted (e.g., AEAD per chunk group) _before_ Bao hashing.
 4. **Wasm & Browser SIMD Variance**: Pure-Rust `blake3` compiles cleanly to `wasm32-unknown-unknown` (and benefits from Wasm SIMD128 when enabled), but runs slower than native AVX2/NEON; keeping chunk groups at `16 KiB` ensures browser/Android WebView verification stays sub-millisecond per range without stalling the UI thread.
 
 ## 6. Epistemic Status
 
-| Category | Claims |
-| :--- | :--- |
-| **Verified Facts** | BLAKE3 computes a binary Merkle tree over `<= 1024`-byte chunks with `is_root` domain separation; `bao` supports combined, outboard, and `O(log N)` byte-range slice proofs (~6.25% overhead at 1 KiB leaves); `iroh-blobs` / `bao-tree` stores outboards at 16 KiB chunk groups (noticing corruption within `<= 16 KiB`) and keeps large blobs on the filesystem while using `redb` for metadata; upstream `blake3` introduced the `hazmat` API in April 2025 enabling `iroh-blobs` to drop its BLAKE3 fork. |
-| **Vendor / Author Claims** | `n0-computer` reports that storing large blobs in a KV database (`redb`) is orders of magnitude slower for streaming playback than direct filesystem + outboard storage, and that 16 KiB chunk groups balance outboard size against corruption-detection granularity. |
-| **Speculation / Open Questions** | Exact p95 latency delta on Cloudflare R2 between caching the top 10–14 levels of a `bao-tree` outboard in a Cloudflare Worker/Durable Object vs. storing a flat SHA-256 leaf list for `id-graph/v1` `100M–1B` triple packs (`#27692`). |
+| Category                         | Claims                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| :------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Verified Facts**               | BLAKE3 computes a binary Merkle tree over `<= 1024`-byte chunks with `is_root` domain separation; `bao` supports combined, outboard, and `O(log N)` byte-range slice proofs (~6.25% overhead at 1 KiB leaves); `iroh-blobs` / `bao-tree` stores outboards at 16 KiB chunk groups (noticing corruption within `<= 16 KiB`) and keeps large blobs on the filesystem while using `redb` for metadata; upstream `blake3` introduced the `hazmat` API in April 2025 enabling `iroh-blobs` to drop its BLAKE3 fork. |
+| **Vendor / Author Claims**       | `n0-computer` reports that storing large blobs in a KV database (`redb`) is orders of magnitude slower for streaming playback than direct filesystem + outboard storage, and that 16 KiB chunk groups balance outboard size against corruption-detection granularity.                                                                                                                                                                                                                                         |
+| **Speculation / Open Questions** | Exact p95 latency delta on Cloudflare R2 between caching the top 10–14 levels of a `bao-tree` outboard in a Cloudflare Worker/Durable Object vs. storing a flat SHA-256 leaf list for `id-graph/v1` `100M–1B` triple packs (`#27692`).                                                                                                                                                                                                                                                                        |
 
 ## 7. Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
 

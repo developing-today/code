@@ -49,13 +49,13 @@ Rather than inventing a bespoke C API separate from Godot's extension ecosystem,
 
 ## 3. Comparative Matrix: LibGodot (`4.6–4.8`) vs. raylib `6.0` vs. Standard Godot Web Export
 
-| Dimension | LibGodot (`Godot 4.6–4.8`) | `raylib 6.0` (C99 Arcade Host) | Standard Godot `4.6–4.8` Wasm Export |
-| :--- | :--- | :--- | :--- |
-| **Process Ownership** | Host owns `main()` and steps `GodotInstance` | Host owns `main()` directly via flat C99 ABI | Browser JS loader owns page; Godot runs inside `<canvas>` |
-| **Multi-Instance Isolation** | **Single instance per process** (global engine singletons) | Single window context (lightweight restart) | One Wasm instance per iframe / Worker |
-| **Binary / Footprint Profile** | Full C++ engine library (tens of MB even when stripped to 2D-only; exact size depends on SCons module flags) | Minimal C99 library (sub-MB to few MB, zero external deps, includes `rlsw` software renderer) | Multi-MB `.wasm` + `.pck` payload; single-threaded mode works on iOS/macOS without COOP/COEP |
-| **Native Surface Embedding** | `Window::set_native_surface(RenderingNativeSurface)` (Apple/desktop/Qt; expanding to Android/Wayland) | Direct OpenGL / EGL / software framebuffer | HTML5 Canvas / WebGL2 |
-| **Best Fit in `developing-today/code`** | Rich 2D/3D viewports or Godot-authored scenes inside a native `Super` / desktop / mobile shell | **Primary `Roc` Arcade C-ABI host**, headless CI golden renders (`rlsw`), and fast Wasm cartridges | Browser deployment of standalone Godot-built games |
+| Dimension                               | LibGodot (`Godot 4.6–4.8`)                                                                                   | `raylib 6.0` (C99 Arcade Host)                                                                     | Standard Godot `4.6–4.8` Wasm Export                                                         |
+| :-------------------------------------- | :----------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------- |
+| **Process Ownership**                   | Host owns `main()` and steps `GodotInstance`                                                                 | Host owns `main()` directly via flat C99 ABI                                                       | Browser JS loader owns page; Godot runs inside `<canvas>`                                    |
+| **Multi-Instance Isolation**            | **Single instance per process** (global engine singletons)                                                   | Single window context (lightweight restart)                                                        | One Wasm instance per iframe / Worker                                                        |
+| **Binary / Footprint Profile**          | Full C++ engine library (tens of MB even when stripped to 2D-only; exact size depends on SCons module flags) | Minimal C99 library (sub-MB to few MB, zero external deps, includes `rlsw` software renderer)      | Multi-MB `.wasm` + `.pck` payload; single-threaded mode works on iOS/macOS without COOP/COEP |
+| **Native Surface Embedding**            | `Window::set_native_surface(RenderingNativeSurface)` (Apple/desktop/Qt; expanding to Android/Wayland)        | Direct OpenGL / EGL / software framebuffer                                                         | HTML5 Canvas / WebGL2                                                                        |
+| **Best Fit in `developing-today/code`** | Rich 2D/3D viewports or Godot-authored scenes inside a native `Super` / desktop / mobile shell               | **Primary `Roc` Arcade C-ABI host**, headless CI golden renders (`rlsw`), and fast Wasm cartridges | Browser deployment of standalone Godot-built games                                           |
 
 ## 4. Trade-Offs & Failure Modes
 

@@ -556,6 +556,7 @@ Package `pkgs/fleet/hosted-worker/` (`wrangler.toml`, `src/config.ts`,
 #9081; issues #9078, #12583–#12593; platform registry
 `pm-stack/platform/workers.json`. Survey: programme #13900, lane
 FLEET-GAPS-SURVEY, 2026-11-23 (disagreements D31 and D35).
+
 ## Schedule-registry cross-reference
 
 Authoritative cron trigger states and scheduled test workflows for `fleet-hosted` and `fleet-conductor-hosted` are maintained in `doc/fleet-schedule-registry.md` (update that registry in the same pass whenever a `wrangler.toml` `[triggers]` cron or workflow schedule changes):

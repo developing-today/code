@@ -54,12 +54,12 @@ The Peer Up Notification `Information` field is OPTIONAL (presence inferred from
 
 Created within the "BGP Monitoring Protocol (BMP) Parameters" registry group:
 
-| Range | Registration Procedure |
-| :--- | :--- |
-| `0`, `3-32767` | Standards Action |
-| `32768-65530` | First Come First Served |
-| `65531-65534` | Experimental |
-| `1-2`, `65535` | Reserved |
+| Range          | Registration Procedure  |
+| :------------- | :---------------------- |
+| `0`, `3-32767` | Standards Action        |
+| `32768-65530`  | First Come First Served |
+| `65531-65534`  | Experimental            |
+| `1-2`, `65535` | Reserved                |
 
 Initial assignments: `0` String, `1` Reserved, `2` Reserved, `3` VRF/Table Name, `4` Admin Label, `65535` Reserved (all referencing RFC 9736).
 

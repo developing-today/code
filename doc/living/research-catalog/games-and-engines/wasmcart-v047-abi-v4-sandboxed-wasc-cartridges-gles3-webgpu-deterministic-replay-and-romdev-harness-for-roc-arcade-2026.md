@@ -43,15 +43,15 @@ A `wasmcart` cartridge is a standalone WebAssembly module (packaged as a single 
 
 ## 3. Ecosystem Comparison: `wasmcart` vs. WASM-4, Firefly Zero, & Picotron
 
-| Dimension | `wasmcart` (`v0.47.3`, ABI v4) | WASM-4 | Firefly Zero | Picotron (`v0.3.0`) |
-| --- | --- | --- | --- | --- |
-| Primary Goal | Unconstrained portable Wasm game cartridge ABI | Minimal 8-bit fantasy console | Handheld-first Wasm fantasy console | 16-bit fantasy workstation OS |
-| Memory / Size Ceiling | None (scales from 2 KB Snake to 3D shooters) | 64 KB linear memory | Handheld RAM budget (`wasmi`) | 256 KB `.p64.png` / RAM-bound `.p64` |
-| Graphics Pipeline | Mandatory GLES3/WebGL2 + optional WebGPU + SW FB | 160x160 4-color MMIO framebuffer | 240x160 software 2D | 480x270 64-color software + `tline3d` |
-| Audio | Float PCM audio + `wc_pcm_mixer.h` | 4-channel chiptune synth | Embedded synth/PCM | `PFX6416` 64-node 16-ch synth |
-| Language / Engine Story | Any Wasm compiler (C/C++/Zig/Rust) + prebuilt Defold/Lua/Python/Ruby/GDScript/JS carts | Any Wasm compiler (no-std/tiny) | Rust/Go/Zig/C -> Wasm | Modified Lua 5.4 (8M inst/sec) |
-| Determinism & Debug CI | Seed-deterministic replay + opt-in debug ABI + `romdev` `looks[]` harness | 64 KB snapshot rollback (GGPO) | Built-in rollback netplay | POD saves + headless CLI |
-| Host Reach | Browser, Desktop (`wasmcart-native`/libnode), Android, RetroArch, handhelds, terminal (`retroemu`) | Browser, native, libretro | Custom ESP32/RP2040 handheld + emu | Win/Mac/Linux/Raspi/Web |
+| Dimension               | `wasmcart` (`v0.47.3`, ABI v4)                                                                     | WASM-4                           | Firefly Zero                        | Picotron (`v0.3.0`)                   |
+| ----------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------- | ----------------------------------- | ------------------------------------- |
+| Primary Goal            | Unconstrained portable Wasm game cartridge ABI                                                     | Minimal 8-bit fantasy console    | Handheld-first Wasm fantasy console | 16-bit fantasy workstation OS         |
+| Memory / Size Ceiling   | None (scales from 2 KB Snake to 3D shooters)                                                       | 64 KB linear memory              | Handheld RAM budget (`wasmi`)       | 256 KB `.p64.png` / RAM-bound `.p64`  |
+| Graphics Pipeline       | Mandatory GLES3/WebGL2 + optional WebGPU + SW FB                                                   | 160x160 4-color MMIO framebuffer | 240x160 software 2D                 | 480x270 64-color software + `tline3d` |
+| Audio                   | Float PCM audio + `wc_pcm_mixer.h`                                                                 | 4-channel chiptune synth         | Embedded synth/PCM                  | `PFX6416` 64-node 16-ch synth         |
+| Language / Engine Story | Any Wasm compiler (C/C++/Zig/Rust) + prebuilt Defold/Lua/Python/Ruby/GDScript/JS carts             | Any Wasm compiler (no-std/tiny)  | Rust/Go/Zig/C -> Wasm               | Modified Lua 5.4 (8M inst/sec)        |
+| Determinism & Debug CI  | Seed-deterministic replay + opt-in debug ABI + `romdev` `looks[]` harness                          | 64 KB snapshot rollback (GGPO)   | Built-in rollback netplay           | POD saves + headless CLI              |
+| Host Reach              | Browser, Desktop (`wasmcart-native`/libnode), Android, RetroArch, handhelds, terminal (`retroemu`) | Browser, native, libretro        | Custom ESP32/RP2040 handheld + emu  | Win/Mac/Linux/Raspi/Web               |
 
 ## 4. `romdev` (`0.176.0`) & `retroemu`: AI-Ready Deterministic Cartridge Verification
 

@@ -54,6 +54,7 @@ historical parity, backup retention, restore readiness, or completion of
 follow-up, not evidence silently imported into this repo. A later slice can
 replace a `not established` entry only with dated, sourceable runtime or
 recovery evidence; production actions remain separately authorized work.
+
 ## Schedule-registry cross-reference
 
 This crosswalk records repository-evidence boundaries only; dated schedule, retirement, and verification entries for the corresponding timers and Worker crons are tracked separately in [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
