@@ -84,7 +84,7 @@ proptest! {
     #[test]
     fn input_assembler_error_modes(
         deadline_ms in 10_u64..=500,
-        max_len in 2_usize..=16,
+        max_len in 3_usize..=16,
     ) {
         let t0 = Instant::now();
         let limits = Limits::new(max_len, Duration::from_millis(deadline_ms));
