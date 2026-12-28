@@ -3,7 +3,7 @@ import test from "node:test";
 import { verifyDecision } from "../player/isolation/launch.mjs";
 import { graphRecord } from "../src/namespace-registry.mjs";
 import { verifies } from "../src/payments/signing.mjs";
-import { harnessFixture, tick } from "./payments-reader-fixture.mjs";
+import { harnessFixture, step, tick } from "./payments-reader-fixture.mjs";
 import { owner } from "./release-fixture.mjs";
 
 test("#32570 private connected reader signs and restores a narrowed grant across app rotation", async t => {
@@ -12,7 +12,7 @@ test("#32570 private connected reader signs and restores a narrowed grant across
   const player = await open();
   for (const prop of ["launchDelegate", "wallet", "signApp", "record", "challenge", "launchPolicy"])
     assert.ok(!(prop in player));
-  const played = await player.run({ actions: [tick] });
+  const played = await player.run({ actions: [step, step, tick] });
   assert.ok(played.ok, played.reason);
   assert.equal(played.grant, "standing");
   assert.deepEqual(f.decisions, [owner]);
@@ -28,13 +28,13 @@ test("#32570 private connected reader signs and restores a narrowed grant across
   assert.equal(use.event.binding, app.binding);
   assert.equal(use.proof.body.subject, graphRecord(use.event).id);
   assert.ok(await verifies(use.event.actor.signer, use.proof.signature, "app-record", use.proof.body));
-  assert.equal((await player.run({ actions: [tick, tick] })).reason, "capability");
+  assert.equal((await player.run({ actions: [step, step, tick, tick] })).reason, "capability");
   assert.equal(f.objects().length, 2);
   const rotated = await app.rotate();
   first.close();
   const second = await f.wallet();
   const fresh = await (await f.publish(second)).open();
-  assert.ok((await fresh.run({ actions: [tick] })).ok);
+  assert.ok((await fresh.run({ actions: [step, step, tick] })).ok);
   assert.equal(f.prompts.length, 1);
   const restored = f.objects().at(-1);
   assert.equal(restored.event.actor.capability_id, grant.id);
@@ -69,7 +69,7 @@ test("#32570 removing the account during launch cannot mint a grant or release a
   } });
   const { open } = await f.publish(await f.wallet());
   const player = await open();
-  const result = await player.run({ actions: [tick] });
+  const result = await player.run({ actions: [step, step, tick] });
   assert.equal(result.ok, false);
   assert.equal(result.results, undefined);
   assert.deepEqual(f.signed, []);
@@ -84,7 +84,7 @@ test("#32570 refusal runs the connected app with no grant and leaves user effect
   const self = await player.run({ actions: [{ op: "view" }] });
   assert.ok(self.ok, self.reason);
   assert.equal(self.grant, "no-grant");
-  assert.equal((await player.run({ actions: [tick] })).reason, "capability");
+  assert.equal((await player.run({ actions: [step, step, tick] })).reason, "capability");
   assert.ok(f.signed.every(item => JSON.parse(item.record).decision === "deny"));
   assert.equal(f.custody.log(f.id).length, 0);
 });

@@ -5,11 +5,15 @@ import { identityFixture } from "./release-identity-fixture.mjs";
 import { publisherApp } from "./payments-private-app-fixture.mjs";
 import { owner } from "./release-fixture.mjs";
 
+export const step = { op: "touch", participant: 1, text: "start" };
 export const tick = { op: "tick", interval: 50, now: 400 };
 
 export async function harnessFixture(t, options = {}) {
   const wants = options.wants ?? { subscribe: ["time.tick:50"] };
-  const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify(wants) });
+  // The recorded one-step demo has no user authority. Only a subsequent
+  // real interaction can introduce the privileged operation.
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}", wantsAfterSteps: 2,
+    afterUpdateWants: JSON.stringify(wants) });
   const priv = options.priv ?? { askedFor: [{ op: "time.tick", maxUses: 2 }], canAskFor: [], noAdditional: true };
   const f = await identityFixture(t, await fixture(t, "reviewed", true, {
     bytes, privileges: () => ({ priv }),
