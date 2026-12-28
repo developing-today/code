@@ -835,3 +835,32 @@ test("isolated pages pin ordered public results and recheck every ID on offline 
     assert.equal((await run(offline, pin)).reason, "capability");
   }
 });
+
+test("recorded first-party ticks need current, explicit clock authority on every pass", async () => {
+  const release = await fixture(original, { route: "first-party", approval: hash });
+  const policy = host({}, { recordedDemoClock: true });
+  const beat = { op: "tick", interval: 50, now: 50 };
+  const tape = { seed: "0", clock: "recorded", actions: [beat] };
+  const { object, summary } = await captureDemo(release, policy, tape);
+  assert.ok(summary.replayed && summary.restored);
+  assert.equal(summary.touchCommands, 0);
+  const proof = await verifyDemo(release, policy, object.id, object.bytes);
+  assert.equal(proof.object.id, object.id);
+  assert.ok(proof.metering.every(r => r.bandwidthBytes === 0));
+  assert.throws(() => captureDemo(release, policy, { ...tape, clock: undefined }), /demo-input/);
+  for (const change of [{ interval: -1 }, { now: 51 }, { participant: 0 }, { op: "effects" }])
+    assert.throws(() => captureDemo(release, policy, { ...tape, actions: [{ ...beat, ...change }] }), /demo-input/);
+  await assert.rejects(captureDemo(release, policy, {
+    ...tape, actions: [{ op: "tick", interval: 10, now: 10 }],
+  }), /capability/);
+  await assert.rejects(captureDemo(release, { ...policy, budget: { effects: 0 } }, tape), /effects/);
+  await assert.rejects(captureDemo(await fixture(), policy, tape), /capability/);
+  const notAsked = await fixture(original, { route: "first-party", approval: hash,
+    priv: { askedFor: [], canAskFor: [tick], noAdditional: false } });
+  await assert.rejects(captureDemo(notAsked, policy, tape), /capability/);
+  for (const h of [host(), { ...policy, grants: new Set() }])
+    await assert.rejects(verifyDemo(release, h, object.id, object.bytes), /capability/);
+  const grants = new Set(["time.tick"]);
+  const withdrawn = { ...policy, grants, observe() { grants.clear(); } };
+  await assert.rejects(verifyDemo(release, withdrawn, object.id, object.bytes), /capability|revoked/);
+});
