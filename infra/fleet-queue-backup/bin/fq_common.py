@@ -54,6 +54,7 @@ DEFAULT_D1_NAME = "fleet-queue-backup"
 # be conflated (see tests/test_database_name_contract.py).
 LIVE_D1_NAME = "fleet-queue"
 META_TABLE = "_fleet_queue_backup_meta"
+RETIRED_ARCHIVE_META_TABLE = "_fleet_queue_retired_archive_meta"
 
 # Page size / bound for row reads (#6622): at 500 rows per page and a
 # 200,000-page bound this admits 100M rows per table — far above the
@@ -322,13 +323,20 @@ def _stmt(sql, args):
 
 
 # ------------------------------------------------------- schema reading
-def read_schema(client):
+def read_schema(client, *, retired_archive=False):
     """All user schema objects as (type, name, tbl_name, sql), in
     creation order. Internal sqlite_% objects, Cloudflare-internal
     _cf_* objects, Turso-internal __turso_internal_* bookkeeping, and
     this system's own meta table are excluded: none of them is queue
     user data, and none is ever part of a backup copy. The meta table
     is written by the export, not copied from the source."""
+    if retired_archive:
+        _cols, rows = client.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master "
+            "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+            "AND substr(name, 1, 4) <> '_cf_' ORDER BY rowid"
+        )
+        return rows
     _cols, rows = client.execute(
         "SELECT type, name, tbl_name, sql FROM sqlite_master "
         "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
@@ -765,7 +773,7 @@ def _is_unique_index(sql):
     return bool(re.match(r"\s*CREATE\s+UNIQUE\s+INDEX\b", sql or "", re.IGNORECASE))
 
 
-def build_dump(client, exported_at):
+def build_dump(client, exported_at, *, retired_archive=False):
     """A complete, re-importable SQL dump of the store as D1-safe text.
 
     Layout: DROP + CREATE for every table, then INSERTs (literals by
@@ -783,7 +791,14 @@ def build_dump(client, exported_at):
     rows read minutes later corrupts the dump when a column lands
     in between (#15081).
     """
-    schema = read_schema(client)
+    schema = (
+        read_schema(client, retired_archive=True)
+        if retired_archive
+        else read_schema(client)
+    )
+    meta_table = RETIRED_ARCHIVE_META_TABLE if retired_archive else META_TABLE
+    if retired_archive and any(name == meta_table for _, name, _, _ in schema):
+        raise RuntimeError("retired source collides with the archive metadata name")
     tables = [name for kind, name, _t, _sql in schema if kind == "table"]
     # Counts are taken from the rows actually emitted below, never from
     # a separate COUNT(*) pass: on the live store the two reads smear
@@ -856,13 +871,13 @@ def build_dump(client, exported_at):
     for kind, _name, _t, sql in schema:
         if kind in ("index", "view", "trigger") and sql not in unique_indexes:
             lines.append(sql.rstrip().rstrip(";") + ";")
-    lines.append(f'DROP TABLE IF EXISTS "{META_TABLE}";')
+    lines.append(f'DROP TABLE IF EXISTS "{meta_table}";')
     lines.append(
-        f'CREATE TABLE "{META_TABLE}" (key TEXT PRIMARY KEY, value TEXT NOT NULL);'
+        f'CREATE TABLE "{meta_table}" (key TEXT PRIMARY KEY, value TEXT NOT NULL);'
     )
     meta = {"exported_at": exported_at, "counts": counts}
     lines.append(
-        f'INSERT INTO "{META_TABLE}" VALUES ('
+        f'INSERT INTO "{meta_table}" VALUES ('
         + ", ".join(
             "'" + s.replace("'", "''") + "'"
             for s in ("export", json.dumps(meta, sort_keys=True))
