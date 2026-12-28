@@ -233,6 +233,37 @@ export class AccountAdministration {
     return rows;
   }
 
+  // Private binding for the unit operator. This is deliberately outside
+  // handle(). Never release signer data, the reason or the signed admin
+  // command to an app, to ordinary readers or to the published record.
+  async recordingApproval(input) {
+    const request = structuredClone(input);
+    const { kind, unit, operator, tx_id, digest, visibility } = request;
+    check(kind === "transfer" && visibility === "withheld" && identifier(unit) && publicKey(operator) &&
+      typeof tx_id === "string" && stableId.test(tx_id) && typeof digest === "string" && stableId.test(digest) &&
+      Object.keys(request).length === 6);
+    const scope = { unit, operator, tx_id, digest, visibility };
+    const id = graphRecord({ schema: "id.recording.request/v1", ...scope }).id;
+    const { sql } = this.#authority;
+    const row = sql("SELECT * FROM account_recording_reviews WHERE unit=? AND tx_id=?", unit, tx_id)[0];
+    check(row?.request === id && row.decision === "approve");
+    const signed = snapshotControl(JSON.parse(row.signed));
+    const { event } = signed, { actor, data } = event;
+    check(event.operation === "review-recording" && actor === row.actor && event.nonce === row.nonce &&
+      data.decision === row.decision && data.id === id && Object.keys(scope).every(k => data[k] === scope[k]) &&
+      graphRecord({ schema: "id.recording.review/v1", signed }).id === row.id);
+    const pin = this.#trust.key(actor);
+    check(await verifyControl(await key(pin), signed));
+    const primary = sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0];
+    check(primary?.id === event.namespace && catalogRoot(sql, primary.id).era === event.era &&
+      pin === this.#trust.key(actor) && activeAccount(sql, actor) && event.at <= Date.now() &&
+      this.#trust.authorize(actor, "recordings") === true && canReadNamespace("private", this.#trust.ceiling(actor)));
+    const active = this.#trust.recordingRequests(actor).filter(item => item.unit === unit && item.tx_id === tx_id);
+    check(active.length === 1 && Object.keys(active[0]).length === 6 &&
+      Object.keys(request).every(k => active[0][k] === request[k]));
+    return row.id;
+  }
+
   #applyRecording(session, signed, receipt) {
     const { actor, nonce, data } = signed.event;
     check(Object.keys(data).join() === "decision,digest,id,operator,reason,tx_id,unit,visibility");
