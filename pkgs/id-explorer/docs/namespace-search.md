@@ -102,3 +102,39 @@ as-of time and precision when applicable. The default mode is live.
 Only the host may provide pinned metric extensions. The final read
 rechecks policy, weights, binding authority and evidence expiry before
 releasing any result.
+
+## Private account relationships
+
+The private catalog can call
+`search.resolveForSession(accounts, request, query, options)` on a
+`NamespaceSearch`, including one created by `publishedAppSearch`.
+Use the same `PublisherAccounts` instance that owns the search authority.
+Set `trust.socialOrigin` to the host's exact HTTPS origin. The method
+requires a same-origin POST and derives the reader from the active
+direct session. A guest or switched identity cannot use it. Nothing
+mounts a route. Keep the answer and its score trace private to the
+requesting account.
+
+The host supplies a synchronous, read-only
+`trust.personalize(reader, namespace, owner)`. Return `true` only
+while the reader has permission to use their own relationships for
+this namespace and owner. Missing permission stops personal ranking.
+The ordinary discovery, classification and object checks still run first.
+A verified owner comes from the current signed ownership era. A delegate,
+an earlier owner and a foreign account with the same spelling cannot
+claim that relationship. Explicit lookups and canonical candidates skip
+scoring. Mirrors and group owners receive no local relationship facts.
+
+This method uses the live directory in place of the optional `social`
+callback. It awards `own` to the current individual owner, `friend` for
+an accepted pair, and `contact` for either that pair or the reader's
+outgoing follow. An invitation alone earns neither signal. Blocking
+removes the pair. A reader's block suppresses the reader's follow.
+The peer's own bookmarks and block list are never consulted. No
+relationship grants access or implies verified trust. Search reads no
+messages, nicknames or invitation tickets.
+
+Use live mode for personalized scoring. The session, permission, owner
+and relationship values are checked again before delivery. Retry the
+entire lookup after a stale result. A pinned or historical ranking must
+use independently captured observations through the regular resolver.
