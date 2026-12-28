@@ -3,7 +3,7 @@
 // No shared user directory, client-selected SQL, or public read endpoint.
 import { runFrame, runObservation, runReport, runScope } from "../player/run-metering.mjs";
 
-import { runStage, stageSource, stageReport } from "../player/run-trace.mjs";
+import { runStage, stageSource, stageReport, stageViews } from "../player/run-trace.mjs";
 
 const day = 86_400_000;
 function check(value) {
@@ -131,6 +131,12 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
       const result = stageReport(spans, filter);
       check(permitted("aggregate"));
       return { ...window, ...result };
+    },
+    views(windowMs, sites) {
+      const { spans, ...window } = snapshot("aggregate", windowMs, true);
+      const views = stageViews(spans, sites);
+      check(permitted("aggregate"));
+      return { ...window, views };
     },
     read: windowMs => snapshot("receipts", windowMs),
     report: windowMs => runReport(snapshot("aggregate", windowMs)),
