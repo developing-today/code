@@ -25,6 +25,21 @@ diff labels insertions and removals with revision-specific line numbers
 and distinguishes line endings from end of file. Unknown, binary,
 incompatible and oversized inputs report unavailable comparisons.
 
+For later edits, open the common ancestor and choose two different
+children. **Advance left** and **Advance right** replace that side's choices
+with the visible children of its selected revision. Select the desired
+child at each step. **Undo left** or **Undo right** returns one level
+without moving the other side. The original base stays fixed. Each side
+can follow eight signed edges, with up to 32 children per advance.
+A wider or deeper branch requires a narrower starting point. Related
+posts and similar matches never enter these lists.
+
+Changing either side clears the review. A review or publication reopens
+both paths under the current reader's permissions. If a path has changed
+or access is withdrawn, the panel clears the old content. **Reload
+branches** checks access again. Pin and follow still apply only to the
+base's direct children.
+
 Each conflict displays its immutable ID, zero-based half-open base range
 and all three source regions. Select a side, restore the base or enter
 custom text. **Preview resolved merge** remains disabled until every
