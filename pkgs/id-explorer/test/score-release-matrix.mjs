@@ -62,6 +62,9 @@ async function play(id) {
         const held = i < 36 ? ["d", "w", " "] : undefined;
         tick(33, held);
       }
+      // Seed 1 destroys one large (20) and one medium (50) asteroid.
+      assert.deepEqual([guest.records().ticks, guest.records().lives, guest.records().score], [556, 0, 70]);
+      assert.equal(guest.records().app_result.leaderboard_eligible, true);
       break;
     case "pacifism":
       input(JSON.stringify({ cap: "steer", dx: 30, dy: 12 }));
