@@ -95,7 +95,7 @@ proptest! {
         bad_sig[flip_idx] ^= flip_mask;
         let err = verify_bound_signature(&reg, &verified.identity, &vk, &payload, &bad_sig)
             .unwrap_err();
-        prop_assert_eq!(err, BindingError::BadSignature);
+        prop_assert_eq!(&err, &BindingError::BadSignature);
         prop_assert!(!err.is_identity_failure());
         prop_assert_eq!(err.label(), "bad_signature");
     }

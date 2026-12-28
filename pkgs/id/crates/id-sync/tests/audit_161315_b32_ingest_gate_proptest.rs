@@ -87,7 +87,7 @@ proptest! {
         for replay_path in IngressPath::ALL {
             labels.insert(replay_path.as_str());
             let err = gate.admit(replay_path, &env, now).unwrap_err();
-            prop_assert_eq!(err, RejectReason::Replay);
+            prop_assert_eq!(&err, &RejectReason::Replay);
             prop_assert!(err.is_replay());
             prop_assert!(!err.is_freshness_error());
         }
@@ -154,12 +154,12 @@ proptest! {
         // 7. FutureSkew & Stale
         let future_env = sign_envelope(&sk, "peer-a", "scope.allowed", &payload, event_id, now + 11);
         let future_err = gate.admit(path, &future_env, now).unwrap_err();
-        prop_assert_eq!(future_err, RejectReason::FutureSkew);
+        prop_assert_eq!(&future_err, &RejectReason::FutureSkew);
         prop_assert!(future_err.is_freshness_error());
 
         let stale_env = sign_envelope(&sk, "peer-a", "scope.allowed", &payload, event_id, now - 61);
         let stale_err = gate.admit(path, &stale_env, now).unwrap_err();
-        prop_assert_eq!(stale_err, RejectReason::Stale);
+        prop_assert_eq!(&stale_err, &RejectReason::Stale);
         prop_assert!(stale_err.is_freshness_error());
 
         prop_assert_eq!(gate.admitted_count(), 0);

@@ -53,7 +53,7 @@ proptest! {
 
         // First addressed arrival runs.
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(&first, &Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
@@ -109,7 +109,7 @@ proptest! {
 
         let mut informer = LoopInformer::new(local_key, 8, 60);
         let arrival = informer.arrive(&query, &[], false, issued_at);
-        prop_assert_eq!(arrival, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(&arrival, &Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(!arrival.should_run());
         prop_assert_eq!(arrival.as_str(), "refused");
         prop_assert_eq!(Refusal::NotAddressed.as_str(), "not_addressed");
@@ -224,7 +224,7 @@ proptest! {
 
         let mut informer = LoopInformer::new(relay_key, 8, 60);
         let arrival = informer.arrive(&query, &[self_grant], false, issued_at);
-        prop_assert_eq!(arrival, Arrival::Refused(Refusal::SelfGrant));
+        prop_assert_eq!(&arrival, &Arrival::Refused(Refusal::SelfGrant));
         prop_assert!(!arrival.should_run());
         prop_assert_eq!(Refusal::SelfGrant.as_str(), "self_grant");
     }

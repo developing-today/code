@@ -96,7 +96,7 @@ proptest! {
         match frame.endpoint_kind() {
             Ok(kind) => prop_assert_eq!(kind.wire(), frame.kind),
             Err(err) => {
-                prop_assert_eq!(err, FrameError::UnknownKind(frame.kind));
+                prop_assert_eq!(&err, &FrameError::UnknownKind(frame.kind));
                 prop_assert_eq!(err.code(), ErrorCode::UnknownType);
             }
         }
@@ -112,7 +112,7 @@ proptest! {
         let mut with_trailing = encoded.clone();
         with_trailing.extend_from_slice(&trailing);
         let err = FrameV1::decode(&with_trailing).unwrap_err();
-        prop_assert_eq!(err, FrameError::Trailing(trailing.len()));
+        prop_assert_eq!(&err, &FrameError::Trailing(trailing.len()));
         prop_assert_eq!(err.code(), ErrorCode::TruncatedFrame);
 
         let truncated = &encoded[..encoded.len() - 1];
@@ -129,13 +129,13 @@ proptest! {
         frame.major = bad_major;
         let encoded = frame.encode().expect("encode does not gate major");
         let err = FrameV1::decode(&encoded).unwrap_err();
-        prop_assert_eq!(err, FrameError::UnsupportedMajor(bad_major));
+        prop_assert_eq!(&err, &FrameError::UnsupportedMajor(bad_major));
         prop_assert_eq!(err.code(), ErrorCode::UnsupportedVersion);
 
         frame.major = SCHEMA_MAJOR;
         frame.extensions.push((0, ext_val));
         let res_err = frame.encode().unwrap_err();
-        prop_assert_eq!(res_err, FrameError::ReservedExtension);
+        prop_assert_eq!(&res_err, &FrameError::ReservedExtension);
         prop_assert_eq!(res_err.code(), ErrorCode::TruncatedFrame);
     }
 

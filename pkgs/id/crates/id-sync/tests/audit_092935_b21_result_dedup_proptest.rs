@@ -121,7 +121,7 @@ proptest! {
 
         // First observation starts work.
         let first = coord.observe(req, resv_orig, expires_at, now);
-        prop_assert_eq!(first, ShortCircuit::NewWork { reservation: resv_orig });
+        prop_assert_eq!(&first, &ShortCircuit::NewWork { reservation: resv_orig });
         prop_assert!(first.requires_execution());
         prop_assert!(!first.is_short_circuited());
         prop_assert_eq!(coord.in_flight_count(), 1);
