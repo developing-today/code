@@ -184,7 +184,7 @@ export function createOfflineLibrary(runtime) {
         actions.replaceChildren();
         members.replaceChildren();
         summary.textContent = review.scope+" · "+review.count+(review.count===1?" release":" releases")+
-          " · "+bytes(review.requiredBytes)+" total · "+bytes(review.missingBytes)+" missing · "+
+          " · Storage after decoding · "+bytes(review.requiredBytes)+" total · "+bytes(review.missingBytes)+" missing · "+
           bytes(review.sharedBytes)+" saved by sharing files · "+review.completed+" of "+
           review.required+" packs pinned";
         for (const row of review.members)
@@ -209,6 +209,8 @@ export function createOfflineLibrary(runtime) {
               if (!current()) return;
               if (!pause.signal.aborted) return failed(error);
               actions.replaceChildren();
+              summary.textContent = "";
+              members.replaceChildren();
               status.textContent = "Download paused. Review the set to resume from verified files.";
               retry();
             });

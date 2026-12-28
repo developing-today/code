@@ -64,6 +64,7 @@ test("a scoped review deduplicates verified files within a cache tier and preser
   assert.deepEqual(requests(),held);
   await removeInstallation(runtime.cache,a.record);
   assert.deepEqual(await installedBootIds(runtime.cache),[b.record.id]);
+  await assert.rejects(acquireOfflineSet(result,runtime),{ code:"offline-set-changed" });
   const other = await offlineInstallation(b.record.id,{ ...runtime,host:b.host });
   const ready = await other.open();
   ready.release.disconnect();
@@ -82,6 +83,7 @@ test("one pack survives pause, review shows remaining bytes and resume does not 
   const review = await previewOfflineSet("recommended",runtime);
   assert.equal(review.completed,1);
   assert.ok(review.missingBytes>0 && review.missingBytes<preview.missingBytes);
+  assert.equal(review.missingBytes,preview.requiredBytes-a.boot.plan.rows.reduce((n,row)=>n+row.file.size,0));
   assert.equal((await acquireOfflineSet(review,runtime)).completed,4);
   assert.equal(requests().filter(key=>key===a.boot.id).length,1);
 });
