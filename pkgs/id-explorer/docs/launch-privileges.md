@@ -308,3 +308,21 @@ and the request. App explanation text has no effect on the condition.
 
 The check binds the declared identifier to the recorded operation.
 Fulfilment of a purchase remains a separate marketplace responsibility.
+
+## Limiting how often a charge can settle
+
+A signed charge scope may pair `rateLimit` with `rateWindowMs`. Both are
+positive safe integers. Each settled charge operation uses one slot in
+the current fixed window, including each leg of a multi-charge intent.
+For example, a limit of 2 and a window of 60000 ms allow two charges in
+each UTC minute. The windows start at the Unix epoch. Charges can occur
+on both sides of a boundary.
+
+The ledger uses its own clock and stores one counter per signed grant
+condition, replacing the previous window only when a later window settles.
+The issuer and each ancestor keep independent counters. Failed proposals
+and retries consume no additional slots. Reconnecting a wallet preserves
+the same grant and its counters. The per-charge and cumulative amount
+limits, purpose and confirmation rules remain in force across windows.
+This condition governs charges separately from the wallet's limits on
+the frequency of permission prompts.

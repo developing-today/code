@@ -173,8 +173,7 @@ test("#32554 the app proposes a transferable currency, both principals consent",
   await assert.rejects(verifyParties(request, policy, now), /bad-proposal/);
 });
 
-test("#32554 matching cumulative caps commit with the payment and survive ledger restart", async t => {
-  const { app, appKey, controller, user, policy, issue, evaluate } = await fixture();
+async function fundedLedger(t, { controller, user, policy }) {
   const authority = await signer();
   const { ctx, db } = makeSuperWorldCtx();
   t.after(() => db.close());
@@ -185,22 +184,32 @@ test("#32554 matching cumulative caps commit with the payment and survive ledger
     LEDGER_UNITS: { [unit]: { ...policy, issuer: controller.id, operator: controller.id, authority: authority.id } },
     LEDGER: { idFromName: id => id },
   };
-  const chain = [await issue("charge", { valid_until: Date.now() + 300_000, conditions: [
-    { total: "9" }, { when: { field: "purpose", is: "gear" }, total: "5" },
-  ] })];
-  const { actor } = await evaluate(chain, { purpose: "gear" });
-  let ledger = new CurrencyLedger(ctx, env);
+  const ledger = new CurrencyLedger(ctx, env);
   await ledger.open(unit);
   const funds = await proposal(unit, "fund", [{ kind: "issuance", from: "issuance", to: user.id,
     amount: "20", actor: direct(controller) }], [controller]);
   assert.equal((await ledger.submit(funds)).status, "settled");
+  return { ledger, restart: async () => {
+    const next = new CurrencyLedger(ctx, env);
+    await next.open(unit);
+    return next;
+  } };
+}
+
+test("#32554 matching cumulative caps commit with the payment and survive ledger restart", async t => {
+  const f = await fixture();
+  const { app, appKey, user, issue, evaluate } = f;
+  let { ledger, restart } = await fundedLedger(t, f);
+  const chain = [await issue("charge", { valid_until: Date.now() + 300_000, conditions: [
+    { total: "9" }, { when: { field: "purpose", is: "gear" }, total: "5" },
+  ] })];
+  const { actor } = await evaluate(chain, { purpose: "gear" });
   const charge = (nonce, purpose, amount) => proposal(unit, nonce, [{ kind: "charge", from: user.id,
     to: app.key, amount, path: app.path, actor, purpose }], [appKey], { chains: [chain] });
   const first = await charge("one", "gear", "4");
   const original = await ledger.submit(first);
   assert.equal(original.status, "settled");
-  ledger = new CurrencyLedger(ctx, env);
-  await ledger.open(unit);
+  ledger = await restart();
   assert.deepEqual(await ledger.submit(first), original);
   assert.equal((await ledger.submit(await charge("two", "gear", "2"))).reason, "cumulative-cap");
   assert.equal((await ledger.submit(await charge("three", "gear", "1"))).status, "settled");
@@ -208,4 +217,63 @@ test("#32554 matching cumulative caps commit with the payment and survive ledger
   assert.equal((await ledger.submit(await charge("five", "ticket", "1"))).reason, "cumulative-cap");
   assert.equal(ledger.account(app.key).available, "9");
   assert.equal(ledger.account(user.id).available, "11");
+});
+
+test("#32570 signed charge rate is inherited and counts all matching intent legs", async () => {
+  const { app, policy, shop, issue, evaluate, intent } = await fixture();
+  const rate = { rateLimit: 2, rateWindowMs: 60000 };
+  const root = await issue("charge", { delegate: shop.id, conditions: [
+    { ...rate, total: "9", when: { field: "currency", is: unit } },
+    { ...rate, rateLimit: 1, when: { field: "currency", is: "other" } },
+  ] });
+  const leaf = await issue("charge", { id: "tools", depth: 0, path: app.path,
+    parent: commitment("grant", root.grant) }, shop);
+  const chain = [root, leaf];
+  const usage = await verifyParties(await intent(chain, ["4", "3"]), policy, now);
+  const grant = commitment("grant", root.grant);
+  assert.deepEqual(usage.get(commitment("condition", { grant, index: 0 })), { amount: 7n, cap: 9n });
+  assert.deepEqual(usage.get(commitment("condition", { grant, index: "rate:0" })),
+    { amount: 2n, cap: 2n, rateWindowMs: 60000 });
+  await assert.rejects(verifyParties(await intent(chain, ["1", "2", "3"]), policy, now), /charge-rate-limit/);
+  for (const bad of [{ rateLimit: 2 }, { rateWindowMs: 1 }, { ...rate, rateLimit: "2" },
+    { ...rate, rateLimit: 0 }, { ...rate, rateWindowMs: 1.5 }, { ...rate, rateLimit: 2 ** 53 }]) {
+    const invalid = await issue("charge", { conditions: [bad] });
+    await assert.rejects(evaluate([invalid]), /bad-condition/);
+  }
+  const invalid = await issue("balance.read", { conditions: [rate] });
+  await assert.rejects(evaluate([invalid], { kind: "balance.read", amount: undefined, to: undefined }), /bad-condition/);
+});
+
+test("#32570 charge windows commit only on settlement and survive restarts and retries", async t => {
+  const f = await fixture();
+  const { app, appKey, user, issue, evaluate } = f;
+  const boundary = Math.floor(Date.now() / 60000) * 60000 + 60000;
+  let at = boundary - 1;
+  t.mock.method(Date, "now", () => at);
+  let { ledger, restart } = await fundedLedger(t, f);
+  const chain = [await issue("charge", { valid_until: at + 300000, conditions: [
+    { rateLimit: 2, rateWindowMs: 60000 },
+  ] })];
+  const { actor } = await evaluate(chain, { now: at });
+  const charge = (nonce, amount) => proposal(unit, nonce, [{ kind: "charge", from: user.id,
+    to: app.key, amount, path: app.path, actor }], [appKey], { chains: [chain] });
+  assert.equal((await ledger.submit(await charge("empty", "21"))).reason, "insufficient-funds");
+  const first = await charge("first", "2");
+  const settled = await ledger.submit(first);
+  assert.equal(settled.status, "settled");
+  ledger = await restart();
+  assert.deepEqual(await ledger.submit(first), settled);
+  const calls = await Promise.all(["second", "third"].map(nonce => charge(nonce, "3")));
+  const results = await Promise.all(calls.map(call => ledger.serial(() => ledger.submit(call))));
+  assert.equal(results[0].status, "settled");
+  assert.equal(results[1].reason, "charge-rate-limit");
+  at = boundary;
+  assert.equal((await ledger.submit(await charge("reset", "5"))).status, "settled");
+  at--;
+  assert.equal((await ledger.submit(await charge("backwards", "1"))).reason, "charge-rate-limit");
+  at++;
+  assert.equal((await ledger.submit(await charge("second-slot", "1"))).status, "settled");
+  assert.equal((await ledger.submit(await charge("limit", "1"))).reason, "charge-rate-limit");
+  assert.equal(ledger.account(app.key).available, "11");
+  assert.equal(ledger.account(user.id).available, "9");
 });

@@ -68,6 +68,8 @@ export async function issueWalletGrants(permissions, binding, owner, record, cur
         conditions.push({ approval: scope.approval === "always" ? "always" : { above: scope.approval } });
       if (scope.purpose !== undefined)
         conditions.push({ require: { field: "purpose", is: scope.purpose } });
+      if (scope.rateLimit !== undefined)
+        conditions.push({ rateLimit: scope.rateLimit, rateWindowMs: scope.rateWindowMs });
       if (conditions.length) grant.conditions = conditions;
     }
     const recheck = async () => {
