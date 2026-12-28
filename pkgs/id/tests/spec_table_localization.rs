@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 
+use anyhow::{Context, Result, bail};
 use id_core::localization::{
     CommunityOverlay, FLUENT_FORMAT_VERSION, LocalizationError, MessageArgument, MessageArguments,
     MessageCatalog, ResolutionStatus,
 };
 
-fn base_catalog() -> Result<MessageCatalog, String> {
+fn base_catalog() -> Result<MessageCatalog> {
     let base_ftl = "greeting = Hello, { $name }!\nfarewell = Goodbye.\naction-delete = Delete\n";
     let translatable: BTreeSet<String> = ["greeting", "farewell"]
         .into_iter()
@@ -27,7 +28,7 @@ fn base_catalog() -> Result<MessageCatalog, String> {
         translatable,
         protected,
     )
-    .map_err(|error| format!("valid base catalog: {error:?}"))
+    .context("valid base catalog")
 }
 
 #[test]
@@ -45,7 +46,7 @@ fn resolution_status_helper_table() {
 }
 
 #[test]
-fn catalog_constructor_rejects_conflicting_and_bad_format_inputs() -> Result<(), String> {
+fn catalog_constructor_rejects_conflicting_and_bad_format_inputs() -> Result<()> {
     let catalog = base_catalog()?;
     assert_eq!(catalog.app_id(), "app.notes");
     assert_eq!(catalog.app_release(), "1.0.0");
@@ -65,7 +66,7 @@ fn catalog_constructor_rejects_conflicting_and_bad_format_inputs() -> Result<(),
     );
     let overlap_error = match overlap {
         Err(error) => error,
-        Ok(_) => return Err("overlapping message classes were accepted".to_owned()),
+        Ok(_) => bail!("overlapping message classes were accepted"),
     };
     assert_eq!(
         overlap_error,
@@ -87,7 +88,7 @@ fn catalog_constructor_rejects_conflicting_and_bad_format_inputs() -> Result<(),
 }
 
 #[test]
-fn overlay_validation_and_resolution_fallback_matrix() -> Result<(), String> {
+fn overlay_validation_and_resolution_fallback_matrix() -> Result<()> {
     let catalog = base_catalog()?;
 
     // Valid partial Spanish overlay (translates greeting, omits farewell).
@@ -101,7 +102,7 @@ fn overlay_validation_and_resolution_fallback_matrix() -> Result<(), String> {
     };
     let validated = catalog
         .validate_overlay(es_overlay)
-        .map_err(|error| format!("valid partial overlay: {error:?}"))?;
+        .context("valid partial overlay")?;
     assert_eq!(validated.message_count(), 1);
     assert!(validated.has_message("greeting"));
     assert!(!validated.has_message("farewell"));
@@ -112,7 +113,7 @@ fn overlay_validation_and_resolution_fallback_matrix() -> Result<(), String> {
     // Base locale resolves via PackagedBase.
     let base_msg = catalog
         .resolve("en-US", None, "greeting", &args)
-        .map_err(|error| format!("resolve base: {error:?}"))?;
+        .context("resolve base")?;
     assert_eq!(base_msg.status, ResolutionStatus::PackagedBase);
     assert!(!base_msg.is_fallback());
     assert!(!base_msg.used_overlay());
@@ -120,7 +121,7 @@ fn overlay_validation_and_resolution_fallback_matrix() -> Result<(), String> {
     // Spanish with matching overlay resolves via CommunityOverlay.
     let es_msg = catalog
         .resolve("es", Some(&validated), "greeting", &args)
-        .map_err(|error| format!("resolve es overlay: {error:?}"))?;
+        .context("resolve es overlay")?;
     assert_eq!(es_msg.status, ResolutionStatus::CommunityOverlay);
     assert!(es_msg.used_overlay());
     assert!(es_msg.provenance.is_community());
@@ -128,14 +129,14 @@ fn overlay_validation_and_resolution_fallback_matrix() -> Result<(), String> {
     // Missing key in overlay falls back with MissingMessageFallback.
     let missing_msg = catalog
         .resolve("es", Some(&validated), "farewell", &MessageArguments::new())
-        .map_err(|error| format!("resolve missing key fallback: {error:?}"))?;
+        .context("resolve missing key fallback")?;
     assert_eq!(missing_msg.status, ResolutionStatus::MissingMessageFallback);
     assert!(missing_msg.is_fallback());
 
     // Unsupported locale with no matching overlay uses UnsupportedLocaleFallback.
     let fr_msg = catalog
         .resolve("fr", Some(&validated), "farewell", &MessageArguments::new())
-        .map_err(|error| format!("resolve unsupported locale fallback: {error:?}"))?;
+        .context("resolve unsupported locale fallback")?;
     assert_eq!(fr_msg.status, ResolutionStatus::UnsupportedLocaleFallback);
 
     // Overlay attempting to translate a protected message fails closed.
@@ -149,7 +150,7 @@ fn overlay_validation_and_resolution_fallback_matrix() -> Result<(), String> {
     };
     let protected_error = match catalog.validate_overlay(protected_attempt) {
         Err(error) => error,
-        Ok(_) => return Err("protected message was accepted from an overlay".to_owned()),
+        Ok(_) => bail!("protected message was accepted from an overlay"),
     };
     assert_eq!(
         protected_error,
@@ -164,7 +165,7 @@ fn overlay_validation_and_resolution_fallback_matrix() -> Result<(), String> {
         &MessageArguments::new(),
     ) {
         Err(error) => error,
-        Ok(_) => return Err("unknown message ID was accepted".to_owned()),
+        Ok(_) => bail!("unknown message ID was accepted"),
     };
     assert_eq!(
         unknown_message_error,

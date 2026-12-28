@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use anyhow::{Context, Result};
 use id::holders::{
     HOLDER_ANNOUNCEMENT_CAP, HeldRanges, HolderAnnouncement, ProviderTable, announce,
     is_public_world,
@@ -41,7 +42,7 @@ fn holders_public_world_classification_table() {
 }
 
 #[test]
-fn holders_announcement_cap_and_serde_table() -> Result<(), String> {
+fn holders_announcement_cap_and_serde_table() -> Result<()> {
     assert_eq!(HOLDER_ANNOUNCEMENT_CAP, 256);
     let node = endpoint(7);
 
@@ -88,25 +89,24 @@ fn holders_announcement_cap_and_serde_table() -> Result<(), String> {
     assert!(!ann.truncated);
 
     // Verify JSON roundtrip, #[serde(default)] for ranges, and deny_unknown_fields.
-    let mut val = serde_json::to_value(&ann)
-        .map_err(|error| format!("serialize HolderAnnouncement: {error}"))?;
+    let mut val = serde_json::to_value(&ann).context("serialize HolderAnnouncement")?;
     assert_eq!(
         serde_json::from_value::<HolderAnnouncement>(val.clone())
-            .map_err(|error| format!("roundtrip HolderAnnouncement: {error}"))?,
+            .context("roundtrip HolderAnnouncement")?,
         ann
     );
     let mut without_ranges = val.clone();
     without_ranges
         .as_object_mut()
-        .ok_or_else(|| "serialized HolderAnnouncement was not a JSON object".to_owned())?
+        .context("serialized HolderAnnouncement was not a JSON object")?
         .remove("ranges");
     let decoded_default: HolderAnnouncement =
         serde_json::from_value(without_ranges)
-            .map_err(|error| format!("ranges defaults to empty: {error}"))?;
+            .context("ranges defaults to empty")?;
     assert!(decoded_default.ranges.is_empty());
 
     val.as_object_mut()
-        .ok_or_else(|| "serialized HolderAnnouncement was not a JSON object".to_owned())?
+        .context("serialized HolderAnnouncement was not a JSON object")?
         .insert("extra_field".to_owned(), serde_json::json!(true));
     assert!(serde_json::from_value::<HolderAnnouncement>(val).is_err());
     Ok(())
