@@ -103,6 +103,15 @@ async function resolveLocalAsset(pathname, esbuild, bundleCache) {
   }
 
   // 2. Virtualized / source-mapped routes when built/ is absent in a clean worktree.
+  // Super imports only these browser platform modules in a clean worktree.
+  if (
+    relFile === "platforms/first-load-notice.mjs" ||
+    relFile === "platforms/notices-panel.mjs" ||
+    relFile === "platforms/system-registry.mjs"
+  ) {
+    const p = resolve(ID_EXPLORER_ROOT, relFile);
+    if (isRegularFile(p)) return { body: await readFile(p), ext: ".mjs" };
+  }
   if (relFile === "runtime.mjs" || relFile === "store/runtime.mjs" || relFile === "player/runtime.mjs") {
     const p = resolve(REPO_ROOT, "pkgs/id/examples/roc-web-wasm/web/runtime.mjs");
     if (isRegularFile(p)) return { body: await readFile(p), ext: ".mjs" };

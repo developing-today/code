@@ -428,17 +428,23 @@ defineSuperCase(
     tier: 1,
     milestone: "m4",
     oracle: ["ORA-WAREHOUSE-TUBE"],
-    title: "Opening (0,0) Map pedestal renders exact header 'FREIGHT  /  0. 0.'",
+    title: "Opening the Warehouse map renders its coordinates and map controls",
   },
   async (ctx) => {
     const target = await getTarget();
     const actor = await ensureWalkedActor(target, "wh-ui", WAYPOINTS_WAREHOUSE_ORIGIN);
     await withActorContext(target, actor, async (page) => {
       await openMapAtOrigin(page);
-      const title = (await page.locator("#title").textContent()) ?? "";
-      ctx.assert.equal(title, "FREIGHT  /  0. 0.");
-      const irisMatch = /(\d+\. \d+\.)/.exec(title);
-      ctx.assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: irisMatch?.[1] ?? "" });
+      const freight = page.locator(".freight");
+      ctx.assertOracle("ORA-WAREHOUSE-TUBE", {
+        mapAtOrigin: {
+          heading: await page.locator("#title").textContent(),
+          x: await freight.getByRole("textbox", { name: "X", exact: true }).inputValue(),
+          y: await freight.getByRole("textbox", { name: "Y", exact: true }).inputValue(),
+          searchVisible: await freight.getByRole("searchbox", { name: "Find" }).isVisible(),
+          canvasVisible: await freight.getByLabel("Cabinet and visitor positions").isVisible(),
+        },
+      });
     });
   },
 );
