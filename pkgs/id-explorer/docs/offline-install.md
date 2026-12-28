@@ -205,3 +205,34 @@ The test device bridge provides the independent unlock and trust material.
 It supplies no app payloads or signed history after restart. The test
 covers a different account, a fresh-only denial, last-known permission,
 an isolated command and lock. A production account provider and live routing remain outside this test.
+
+## Recheck permissions on contact
+
+The private library checks installed releases at connected browser startup,
+on an online event and on return from the browser's back-forward cache.
+The trusted host can also call `library.revalidate()` after learning about
+an authority change. Alternatively, supply
+`watchAccess(revalidate, signal)` to subscribe on account unlock and
+return a function that removes the subscription. The event only prompts
+a fresh check. Only the trusted status adapter can report an authoritative
+absence or withdrawal.
+
+The [monitor](../src/offline-revalidation.mjs) checks visible releases
+first, then the remaining installation IDs for this owner. Concurrent
+requests share a scan. A notification during a scan schedules another
+pass. Each required plan bypasses the normal freshness interval for a
+status check without fetching or exposing its payload. A missing peer
+copy does not conceal an authoritative withdrawal of another dependency.
+An unauthorized player disconnects and clears its command view.
+A recorded withdrawal continues to block use when the authority later
+becomes unreachable. A temporary outage can use last-known permission
+only when current policy allows it. Other copies and independent saves
+stay intact.
+
+An isolated device cannot learn a new ruling until it makes contact.
+Rechecking does not erase an isolated copy or authorize a public result.
+The [native tests](../test/offline-revalidation.test.mjs) cover warm
+permissions, late withdrawal, interrupted account lifetimes, overlapping
+notifications and ordering. The Chromium restart test uses a real online
+event and a controlled authority response while the original content
+server remains stopped.

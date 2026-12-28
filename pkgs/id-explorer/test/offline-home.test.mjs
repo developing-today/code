@@ -144,6 +144,7 @@ test("cold private startup with Chromium restarted and the origin stopped",
         assert.ok([origin+"/prepare",home].includes(frame.url()));
         return bridge;
       });
+      await context.exposeBinding("testAuthorityStatus",()=>bridge.status);
       const page = context.pages()[0]??await context.newPage();
       page.on("pageerror",error=>errors.push(error.message));
       return page;
@@ -211,6 +212,20 @@ test("cold private startup with Chromium restarted and the origin stopped",
     await cold.getByLabel("App command").fill("add a Milk");
     await tap("Send command");
     await cold.getByLabel("App view").filter({ hasText:"Milk" }).waitFor();
+    const prior = await cold.getByLabel("App view").elementHandle();
+    await context.setOffline(true);
+    device.status = "revoked";
+    await context.setOffline(false);
+    await cold.getByText(/withdrawn. Opening is blocked/).waitFor();
+    assert.equal(await prior.textContent(),"");
+    assert.equal(await cold.getByLabel("App command").count(),0);
+    assert.equal(await cold.getByRole("button",{ name:"Open offline" }).count(),0);
+    await tap("Lock library");
+    device.status = "unavailable";
+    await tap("Unlock offline apps");
+    await tap("Checklist · 1 · Last used");
+    await cold.getByText(/Connect to recheck permission/).waitFor();
+    assert.equal(await cold.getByRole("button",{ name:"Open offline" }).count(),0);
     await tap("Lock library");
     assert.doesNotMatch(await cold.locator("body").innerText(),/Checklist|Milk/);
     assert.equal(await fetchStatus(cold,"./?account=other"),0);
@@ -221,5 +236,5 @@ test("cold private startup with Chromium restarted and the origin stopped",
     });
     assert.equal(await fetchStatus(cold,"./decoder.wasm"),0);
     assert.deepEqual(errors,[]);
-    t.diagnostic("Original Chromium process closed, origin stopped, exact last-used app ran under a fresh account unlock.");
+    t.diagnostic("Original Chromium process closed, origin stopped, exact app ran and an online event stopped it on withdrawal.");
   });

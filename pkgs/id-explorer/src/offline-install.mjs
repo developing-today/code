@@ -81,6 +81,26 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
       offline, installation:id, store:new Map(), signal:actionSignal };
   }
 
+  async function revalidate() {
+    let stale = false, failure;
+    const priority = ["not-held","unavailable","absent","revoked"];
+    for (const key of required) {
+      try {
+        const result = await loadBootPack(await options(key,"revalidate",true));
+        if (result.revalidation==="stale") stale = true;
+      } catch (error) {
+        // A temporary miss for one member cannot conceal the authority's
+        // negative for a different required member.
+        const rank = priority.indexOf(error?.code);
+        if (rank<0) throw error;
+        if (rank>priority.indexOf(failure?.code)) failure = error;
+      }
+      active();
+    }
+    if (failure) throw failure;
+    return Object.freeze({ stale });
+  }
+
   async function inspect() {
     const summaries = [];
     for (const key of required)
@@ -164,7 +184,7 @@ export async function offlineInstallation(id, { cache, lookup, authorized, pack,
     }
   }
 
-  return Object.freeze({ inspect, advance, open });
+  return Object.freeze({ inspect, advance, open, revalidate });
 }
 
 const reviews = new WeakMap();

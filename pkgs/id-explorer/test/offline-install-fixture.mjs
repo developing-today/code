@@ -33,10 +33,12 @@ export async function fixture(t,owned) {
   const requests = [], objects = new Map(), secret = await accountKey();
   const state = { hold:false, allowed:true, account:"user", status:"current" };
   const policy = resolveCachePolicy({ user:{ label:"choice", settings:{ pin:true,allowStale:true,retainMs:60_000 } } });
-  function cache(deviceBytes=1<<20,allowPin=()=>true) {
+  function cache(deviceBytes=1<<20,allowPin=()=>true,settings={}) {
+    const selected = Object.keys(settings).length ? resolveCachePolicy({ user:{ label:"choice",
+      settings:{ pin:true,allowStale:true,retainMs:60_000,...settings } } }) : policy;
     return createBootCache({ owner:"user", upstream:"catalog", key:secret, objects, deviceBytes,
-      account:()=>state.account, status:()=>state.status, exclusive:(_,run)=>run(),
-      policy, expectedVersion:()=>policy.version, allowPin });
+      account:()=>state.account, status:(id,signal)=>typeof state.status==="function" ? state.status(id,signal) : state.status, exclusive:(_,run)=>run(),
+      policy:selected, expectedVersion:()=>selected.version, allowPin });
   }
   const pack = id => {
     const item = packs.get(id);
