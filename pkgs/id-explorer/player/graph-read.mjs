@@ -31,6 +31,26 @@ export function validGraphRequest(args) {
     (args.version === undefined || (typeof args.version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(args.version)));
 }
 
+// The scalar reader and the batch host keep the same bounded projection.
+// Historical offline entries may lack a sequence or a registry claim.
+export function graphBinding(binding, requestedVersion) {
+  const { target, version = null, via, seq, created, namespaceId, claimId } = binding;
+  const id = x => typeof x === "string" && REF.test(x);
+  if (!id(target) || !["newest", "version", "kept"].includes(via) ||
+      !(version === null || typeof version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(version)) ||
+      ![seq, created].every(n => n === undefined || Number.isSafeInteger(n) && n >= 0) ||
+      ![namespaceId, claimId].every(x => x === undefined || id(x))) return null;
+  if (requestedVersion !== undefined) {
+    const rank = s => (s + ".0.0").split(".").slice(0, 3).map(Number).join(".");
+    if (via === "newest" || version === null || rank(version) !== rank(requestedVersion)) return null;
+  } else if (via === "version") return null;
+  const row = { target, version, via };
+  for (const [k, v] of Object.entries({ seq, created, namespaceId, claimId })) {
+    if (v !== undefined) row[k] = v;
+  }
+  return row;
+}
+
 /** Anonymous public objects only. Never use this shared store for account or private reads. */
 export function browserObjects(idb = globalThis.indexedDB) {
   let opening;
@@ -313,8 +333,8 @@ export function createGraphReader({ digest, descriptor, objects, upstreams, time
           return null;
         }
         if (!found) continue;
-        if (typeof found.target !== "string" || !REF.test(found.target)) throw refusal("bad_content", "Invalid graph name.");
-        const binding = { target: found.target, version: found.version ?? null, via: version === undefined ? "newest" : "version" };
+        const binding = graphBinding({ ...found, via: version === undefined ? "newest" : "version" }, version);
+        if (!binding) throw refusal("bad_content", "Invalid graph name.");
         await keep(key, { binding });
         return binding;
       } catch (error) {
@@ -327,12 +347,15 @@ export function createGraphReader({ digest, descriptor, objects, upstreams, time
     // Without a connection, keep using what this name last meant here. The
     // answer says so, because the name may have moved since.
     const last = away && staleAllowed ? (await kept(key))?.binding : null;
-    if (last && REF.test(last.target)) return { ...last, via: "kept" };
+    if (last) {
+      const binding = graphBinding({ ...last, via: "kept" }, version);
+      if (binding) return binding;
+    }
     throw problem ?? refusal("unavailable", "No upstream could resolve this name.");
   }
 
   /** Answer one validated request. Rejects with a stable `code`. */
-  return async function read(args) {
+  return async function read(args, onBinding) {
     if (!validGraphRequest(args)) throw refusal("bad_args", "Ask for one exact hash, or a name and version.");
     const { name, version, ref: requested } = args;
     const label = requested ? null : await join(JSON.stringify([name, version]), () => resolve(name, version));
@@ -344,10 +367,14 @@ export function createGraphReader({ digest, descriptor, objects, upstreams, time
       if (label && error.code === "not_found") throw refusal("unavailable", "The named object is unavailable.");
       throw error;
     });
-    return {
+    const answer = {
       ref, size: bytes.length, ...encode(bytes),
       ...(label ? { name, version: label.version, via: label.via } : {}),
     };
+    // Give each host call its own copy, even for joined downloads. No
+    // resolver metadata extends the guest ABI or the host event byte cap.
+    if (label && typeof onBinding === "function") onBinding({ ...label });
+    return answer;
   };
 }
 
