@@ -101,8 +101,8 @@ proptest! {
             let mut guard_rej = ReplayGuard::new(window, 4);
             let err = guard_rej.admit(presented(event_id, payload_digest, too_far), now);
             prop_assert_eq!(
-                err,
-                Err(ReplayError::NotYetValid {
+                err.as_ref(),
+                Err(&ReplayError::NotYetValid {
                     issued_at: too_far,
                     now,
                     max_future_skew,
@@ -196,8 +196,8 @@ proptest! {
         let t_low = t_high - back_step;
         let regressed = guard.admit(presented(event_id, payload_digest, t_low), t_low);
         prop_assert_eq!(
-            regressed,
-            Err(ReplayError::ClockRegressed {
+            regressed.as_ref(),
+            Err(&ReplayError::ClockRegressed {
                 highest_now: t_high,
                 now: t_low,
             })
