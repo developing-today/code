@@ -27,9 +27,16 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
   check(graph.length === 1 && name && !Object.hasOwn(args, "version") &&
     typeof owner === "string" && module instanceof WebAssembly.Module && !WebAssembly.Module.imports(module).length);
   const active = () => allowed() === true;
-  const local = (target, id, purpose) => {
-    check(active());
-    return takedowns.local(target, trust.local(target, id, purpose));
+  const nameId = digest(new TextEncoder().encode(name.path));
+  const inspect = ({ target, namespace, binding }) => takedowns.inspect({ target, namespace, binding, nameId });
+  const local = (target, id, purpose, event) => {
+    check(active() && event.target === target && event.scope.name === name.path &&
+      event.scope.context === "play" && stableId.test(event.scope.namespace) && stableId.test(event.binding));
+    const status = takedowns.local(target, trust.local(target, id, purpose));
+    // Replay uses the exact signed coordinates. Never resolve the name
+    // again to determine whether its recorded binding can earn rank.
+    return inspect({ target, namespace: event.scope.namespace, binding: event.binding }).eligible === true ?
+      status : { ...status, retracted: true, publishable: false };
   };
   const archive = new NamespaceOverrides(authority, { historical: trust.historical, local });
   // The private transcript remains in the host's archive. Keep only the
@@ -59,7 +66,7 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
   }
 
   function fresh(result) {
-    const status = local(result.target, result.id, "replay");
+    const status = local(result.target, result.id, "replay", result.receipt.event);
     check(status?.eligible === true && status.held === true && status.safe === true && status.retracted === false);
     return material(result);
   }
@@ -87,13 +94,13 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     const snapshot = structuredClone(records());
     const candidates = new Map();
     const live = new NamespaceOverrides(authority, {
-      ...trust, local,
+      ...trust, local, takedown: inspect,
       eligible(row, request) {
         // rankNamespaces projects the binding without repeating the path.
         // The host verifies its exact path against the scoped request.
         if (!authorized() || !same(snapshot, records()) || row.namespace !== namespace ||
           (row.name !== undefined && row.name !== query.name) ||
-          trust.eligible(row, request) !== true || takedowns.inspect({ target: row.target }).eligible !== true) return false;
+          trust.eligible(row, request) !== true) return false;
         candidates.set(row.binding, { target: row.target, version: row.version || null });
         return true;
       },
@@ -139,7 +146,7 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     const view = { ...summary(result), originalRule: result.trace.originalRule, runId: header.runId,
       retracted: result.retracted, replayed: false, missing: result.trace.missing };
     function permitted() {
-      const status = local(result.target, row.ledger, "replay");
+      const status = local(result.target, row.ledger, "replay", row.event);
       check(status?.eligible === true && status.retracted === result.retracted &&
         trust.historical(row.event.key, row.event.issued, row.ledger) === true);
       if (status.safe !== true || status.held !== true) return false;
@@ -166,7 +173,7 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     const permission = consent();
     check(permission?.privateArchive === true && permission.publicGraph === true && !permission.replicate);
     const row = link(facts.runId), { target, binding, altered } = row.event;
-    const status = local(target, row.ledger, "check");
+    const status = local(target, row.ledger, "check", row.event);
     check(status?.eligible === true && status.held === true && status.safe === true && status.retracted === false &&
       status.authoritative === true && status.publishable === true &&
       material(row.event).version === row.effect.version && row.effect.ref === target && row.effect.binding === binding &&
@@ -215,7 +222,7 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     async function score(runId) {
       const result = await verify(owner, runId, await recorded(runId));
       const row = link(runId), { event, ledger } = row;
-      const status = local(event.target, ledger, "check");
+      const status = local(event.target, ledger, "check", event);
       check(status?.eligible === true && typeof status.retracted === "boolean");
       const receipt = result.receipt;
       const verified = result.verified === true && !status.retracted && status.safe === true && status.held === true &&
