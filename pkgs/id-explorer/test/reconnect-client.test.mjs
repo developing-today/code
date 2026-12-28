@@ -13,7 +13,7 @@ async function scenario(t) {
   const checkpoints = reconnectCheckpoints(db.sql), store = new Map();
   const state = { owner, online:true, enabled:true, deny:null, lost:false };
   const attempts = [], ledger = new Map(), events = [], tags = [];
-  const access = { owner, policy, account:()=>state.owner, authorize:scope=>scope.job!==state.deny };
+  const access = { owner, policy, report:assert.fail, account:()=>state.owner, authorize:scope=>scope.job!==state.deny };
   const host = {
     ...access, store, checkpoints, online:()=>state.online, enabled:()=>state.enabled,
     background:{ register:tag=>tags.push(tag) }, observe:event=>events.push(event),
