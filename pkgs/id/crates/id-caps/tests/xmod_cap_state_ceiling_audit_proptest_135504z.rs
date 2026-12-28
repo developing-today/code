@@ -18,19 +18,24 @@ use id_caps::world_caps::{PROVIDER_REGISTRY, PurityLevel};
 use proptest::prelude::*;
 
 fn arb_purity_level() -> impl Strategy<Value = PurityLevel> {
+    // Old level names (Pure/ReadScoped/WriteScoped) map onto the
+    // current lattice, keeping a monotone spread.
     prop_oneof![
-        Just(PurityLevel::Pure),
-        Just(PurityLevel::ReadScoped),
-        Just(PurityLevel::WriteScoped),
+        Just(PurityLevel::L1Pure),
+        Just(PurityLevel::L2ReproducibleWithDeps),
+        Just(PurityLevel::L4GraphContained),
         Just(PurityLevel::UnscopedImpure),
     ]
 }
 
 fn arb_shortfall_reason() -> impl Strategy<Value = ShortfallReason> {
+    // Renamed variants: NotInCeiling -> NotOfferedByHost,
+    // ParamDisallowed -> UnknownParameter, MissingProvider ->
+    // UnknownCapability.
     prop_oneof![
-        Just(ShortfallReason::NotInCeiling),
-        Just(ShortfallReason::ParamDisallowed),
-        Just(ShortfallReason::MissingProvider),
+        Just(ShortfallReason::NotOfferedByHost),
+        Just(ShortfallReason::UnknownParameter),
+        Just(ShortfallReason::UnknownCapability),
     ]
 }
 
