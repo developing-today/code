@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { parseTickIntervals, WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { RunSession, canonicalRunJson, sha256HexSync } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { createAppServices, terminalPoints } from "../player/club/app-services.mjs";
 import { launchRelease, revision } from "./score-release-fixture.mjs";
@@ -53,7 +53,9 @@ async function play(id) {
     case "space-invaders":
       input("d");
       input(" ");
-      for (let i = 0; i < 500 && guest.records().phase !== "lost"; i++) tick(1000);
+      assert.deepEqual(parseTickIntervals(guest.wants()), [500]);
+      for (let i = 0; i < 500 && guest.records().phase !== "lost"; i++) tick(500);
+      assert.deepEqual([guest.records().ticks, guest.records().lives, guest.records().score], [107, 0, 10]);
       break;
     case "asteroids":
       for (let i = 0; i < 2500 && guest.records().phase !== "lost"; i++) {
@@ -87,6 +89,14 @@ test("Published games produce signed replay scores from terminal records", async
     await t.test(id, async () => {
       const { bundle, score, wasmSha256 } = await play(id);
       const client = createAppServices({ id, hosted: true, request, canonicalRunJson });
+      if (id === "space-invaders") {
+        // The old one-second clock cannot earn a receipt, even with the
+        // original state checkpoints and terminal score.
+        const wrong = structuredClone(bundle);
+        wrong.frames.find(frame => frame.kind === "tick").payload.interval = 1000;
+        const invalid = await client.review(wrong, account.actor);
+        await assert.rejects(invalid.publish(), /Replay diverged/);
+      }
       const review = await client.review(bundle, account.actor);
       assert.equal(JSON.parse(review.json).frames.at(-1).payload.app_result, undefined);
       const receipt = await review.publish();
@@ -96,7 +106,7 @@ test("Published games produce signed replay scores from terminal records", async
       assert.equal(receipt.buildSha256, wasmSha256);
       assert.equal(receipt.validatorSha256, wasmSha256);
       assert.equal(receipt.finalStateHash, bundle.frames.at(-1).stateHash);
-      const board = await client.verifiedStandings(false, { build: wasmSha256, revision });
+      const board = await client.verifiedStandings(false, { build: wasmSha256, revision, trust: "verified_tier" });
       assert.deepEqual(board.rows.map(row => row.receipt), [receipt]);
       console.log("Release", id, JSON.stringify({ score, frames: bundle.frames.length, wasmSha256 }));
     });
