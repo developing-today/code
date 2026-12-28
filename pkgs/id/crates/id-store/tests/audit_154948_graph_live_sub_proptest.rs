@@ -62,6 +62,10 @@ fn drain_view(
     sub_id: u64,
     state: &mut BTreeSet<TripleTerms>,
 ) {
+    // Current contract: `reset` is a snapshot-level flag carried on EVERY
+    // page of the snapshot (id-core live_sub `poll`), so the view is
+    // cleared once when a reset snapshot starts, not per page.
+    let mut in_snapshot = false;
     loop {
         match bridge.poll(sub_id).unwrap() {
             SubEvent::SnapshotPage {
@@ -70,9 +74,10 @@ fn drain_view(
                 reset,
                 ..
             } => {
-                if reset {
+                if reset && !in_snapshot {
                     state.clear();
                 }
+                in_snapshot = !complete;
                 for row in rows {
                     state.insert(decode_row_triple(&row).unwrap());
                 }
