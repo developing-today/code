@@ -24,19 +24,19 @@ const listings = new Map([
   ["bloodline-ascent", ["n"]],
   ["boids-flock", ["sep+", "cohere+", "step 5"]],
   ["brass-lantern-if", ["take lantern", "examine stair"]],
-  ["bubble-keep", ["d", "space"]],
+  ["bubble-keep", ["d", 240, "space", 240, 240]],
   ["bulls-and-cows", ["1234", "5678"]],
   ["cage-sudoku", ["hint", "hint", "check"]],
   ["cal-shared", ["add ev1 2026-12-01 09:00 60 Standup", "grant bob edit", "sync alice bob"]],
   ["canasta", ["draw", "discard 4C"]],
-  ["canopy-courier", ["d", "d"]],
+  ["canopy-courier", ["d", 410, "d", 410]],
   ["chain-blobs", ["rot", "drop", "drop"]],
   ["checklist", ["list groceries", "add m1 Milk", "add e1 Eggs", "check m1"]],
   ["chomper-maze", ["d", "d", "s"]],
   ["copper-current", ["switch", "step", "step"]],
   ["core-arena", ["step 5", "step 10"]],
   ["core-graph", ["object n1 hello", "collect c1 n1"]],
-  ["cribbage", ["solo", "hint"]],
+  ["cribbage", ["discard 8C 9S"]],
   ["cryptogram", ["hint", "hint"]],
   ["cube-drills", ["1", "2", "1"]],
   ["daily-lexicon", ["crane", "swift"]],
@@ -44,12 +44,12 @@ const listings = new Map([
   ["default-view", ["2", "3", "4"]],
   ["diplomacy-at-dawn", ["orders", "resolve"]],
   ["dragon-inn-door", ["inn", "forest"]],
-  ["echo-bats", ["d", "d"]],
+  ["echo-bats", ["d", 440, "x", 440]],
   ["echo-spire", ["right", "right"]],
   ["eight-queens", ["x", "d", "s", "s", "x"]],
   ["eights", ["play 4S", "cpu"]],
   ["ember-engine-idle", ["gather", "stoke", "advance 4"]],
-  ["ember-quest", ["d", "slash"]],
+  ["ember-quest", ["d", 300, "slash", 300]],
   ["falling-sand-lab", ["pick water", "rect 28 8 31 8", 100, 100]],
   ["fifteen-puzzle", ["hint", "hint"]],
   ["fillomino", ["hint", "hint"]],
@@ -64,7 +64,7 @@ const listings = new Map([
   ["gravity-slalom", ["aim 2", "power 6", "launch", 50, 50, 50, 50]],
   ["guildhall-frontier", ["register hero warrior", "talk herald", "travel market-exchange"]],
   ["hanabi", ["suggest", "auto", "auto", "auto"]],
-  ["harbor-hex", ["solo", "1 q", "hint"]],
+  ["harbor-hex", ["1 q"]],
   ["hashi-bridges", ["hint", "hint", "hint"]],
   ["heirloom-bazaar", ["deed r1 felled-hydra", "deed r1 crossed-abyss", "provenance r1"]],
   ["hex-minesweeper", ["reveal 4 4", "hint"]],
@@ -82,7 +82,7 @@ const listings = new Map([
   ["killer-sudoku", ["hint", "hint"]],
   ["knight-tour", ["12", "24", "05", "17", "36", "57", "65"]],
   ["koi-koi", ["cpu", "cpu", "cpu"]],
-  ["kuromasu", ["hint", "hint", "hint"]],
+  ["kuromasu", ["b3"]],
   ["launchpad", ["challenge", "answer id/photo-vault", "next"]],
   ["layout", ["preset:quarters", "assign top_left chess"]],
   ["lending", ["checkout DRILL-01 BORROWER-ALICE", "glance"]],
@@ -136,7 +136,7 @@ const listings = new Map([
   ["stix-slice", ["l 2", "r 5", "d", "d"]],
   ["street-brawler", ["d", "j", "j", "k"]],
   ["study", ["challenge", "answer Paris", "next", "answer au"]],
-  ["stunt-bike-trials", ["gas", 100, 100, "step 30"]],
+  ["stunt-bike-trials", ["gas", "step 30"]],
   ["sudoku", ["hint", "hint"]],
   ["sundial-sprint", ["d", 420, 420, 420]],
   ["tangram", ["L1 w 3", "L1 turn", "P flip"]],
@@ -153,6 +153,10 @@ const listings = new Map([
   ["word-search", ["select 0 5", "hint"]],
 ]);
 
+// The reserved local preset skips network subscriptions in these apps.
+const local = new Set([
+  "guildhall-frontier", "instagram", "irc", "lounge", "notion", "obsidian", "phpbb", "twitter",
+]);
 const games = new Set(gameDemoIds);
 function kind(id) {
   if (typeof id !== "string") throw Error("builtin-preview");
@@ -190,7 +194,8 @@ export function catalogDemo(id) {
     if (typeof step !== "string" || !step.length || step.startsWith('{"cap":')) throw Error("builtin-preview-step");
     return { op: "input", participant: 1, text: step };
   });
-  return { seed: "0", actions, ...(now ? { clock: "recorded" } : {}) };
+  const seed = local.has(id) ? "18446744073709551615" : id === "kuromasu" ? "1" : "0";
+  return { seed, actions, ...(now ? { clock: "recorded" } : {}) };
 }
 
 export async function captureCatalogDemo(entry, release, host) {

@@ -363,3 +363,27 @@ in the cross-host test suite.
 Territory, Glass Orchard, Loomdeep, Sonar Hunt and Tide Lines start in
 their local preset. Territory seats its first participant on the first
 claim. None of these examples needs a live roster or a clock grant.
+
+### Account for the whole catalog
+
+In the private publisher, use `previewCoverage(entries)` from
+`scripts/builtin-catalog-demos.mjs` before preparing a release. Inspect
+`missing` separately from `services`. The other three groups identify
+the portable games, form examples and individual app listings. This is
+an inventory of authored inputs only. A recipe cannot approve an app,
+predict a successful replay or stand in for the recorded graph object.
+
+Use `catalogDemo(id)` for the seed and any recorded clock requirement.
+Pass the independently approved slot and exact first-party admission to
+`captureCatalogDemo(entry, release, host)`. Retain the returned object
+with the release as above. If the host refuses it, keep the previous
+release. Do not fill a gap with arbitrary key presses or live grants.
+
+To verify the individual listings on Fleet, build the guests and run
+`ID_LISTING_DEMOS=all node --test test/builtin-catalog-demos.test.mjs`
+or supply a comma-separated subset. A trusted, already staged browser
+build may instead be selected with `ID_LISTING_STAGE` (the player
+directory) and `ID_LISTING_CATALOG_SHA256` (the independent catalog
+digest). Use the matching entry sources. The test checks the file hash
+of each selected module and exercises only the private fixture authority.
+A staged pass cannot prove an independent rebuild or public promotion.
