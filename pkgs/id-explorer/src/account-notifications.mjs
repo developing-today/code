@@ -1,6 +1,7 @@
 // #32561 private inbox. A trusted catalog event is indexed once.
 // Follows restrict account reads. They do not grant access, enroll an
 // existing publisher follow, send mail or notify an external service.
+import { initializeAccountReports } from "./account-reports.mjs";
 import { checkTransactionChoice, syncTransactions, transactionCard } from "./transaction-notices.mjs";
 import { initializeTransactionPreferences, savedFilter, saveTransactionPreference,
   transactionPreference } from "./transaction-preferences.mjs";
@@ -46,6 +47,7 @@ export class AccountNotifications {
     const { sql } = this.#authority;
     initializeControl(sql);
     initializeEvents(sql);
+    initializeAccountReports(sql);
     initializeTransactionPreferences(sql);
     sql(`CREATE TABLE IF NOT EXISTS notification_follows(
       owner TEXT NOT NULL, kind TEXT NOT NULL, subject TEXT NOT NULL,
@@ -124,6 +126,8 @@ export class AccountNotifications {
     if (trust.operator(actor) !== true || !canReadNamespace("internal", ceiling)) return null;
     if (row.kind === "user" || row.kind === "dmca-email") {
       if (trust.canReadReview?.(actor, row.ref) !== true) return null;
+      if (row.kind === "user" && sql("SELECT 1 FROM account_reports WHERE id=? AND report IS NULL", row.ref).length)
+        return { ...result, destination: "account-review" };
       return { ...result, destination: row.kind === "dmca-email" ? "priority" : "review" };
     }
     // Joining another report may have raised the entire case's ceiling.

@@ -74,6 +74,8 @@ export async function fixture(t, { circles = false } = {}) {
                   minAgeMs: 0, minActivity: 1, verification: null } };
             },
             ...(this.circles?.bindings() ?? { ...activity, notificationSource: activity.reviewSource }),
+            reportableAccount: (actor, id) => id !== this.unfollowable &&
+              { id, proof: proof(39), classification: this.sealed === id ? "private" : "public" },
             canReadReview: (actor, ref) => ref !== this.revoked,
             goodStanding: () => !this.badStanding,
             takedownPeer: home => home === this.peer,
@@ -193,6 +195,9 @@ export async function fixture(t, { circles = false } = {}) {
             else if (op === "demote") this.demoted = value;
             else if (op === "queue") return Response.json(await this.intake.queue(request, value));
             else if (op === "reports") return Response.json(await this.intake.reports(request, value.id, value.page));
+            else if (op === "reportUser") return Response.json(await this.intake.reportUser(request, value));
+            else if (op === "reviewUser") return Response.json(await this.intake.reviewUser(request, value));
+            else if (op === "accountReport") return Response.json(await this.intake.accountReport(request, value.id));
             else if (op === "file") return Response.json(await this.intake.file(request, value));
             else if (op === "decide") return Response.json(await this.intake.decide(request, value));
             else if (op === "clock") offset = value;
