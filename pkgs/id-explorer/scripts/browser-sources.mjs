@@ -96,7 +96,12 @@ export async function browserSources(root) {
         const siblings = (await readdir(await local(parent, true))).filter(x => /^[A-Z]\w*\.roc$/.test(x)).sort();
         if (name !== main) check(exposed.every(x => siblings.includes(x + ".roc")), name);
         for (const sibling of siblings) children.push(path.join(parent, sibling));
-        if (name === main) children.push(dir + "/app.toml", dir + "/web/build.sh");
+        if (name === main) {
+          children.push(dir + "/app.toml", dir + "/web/build.sh");
+          // The catalog driver selects a fresh compiler cache per attempt.
+          // Notes Wall is built separately by the player staging script.
+          if (slug !== "notes-wall") children.push(web + "/build-apps.sh");
+        }
       } else if (name === dir + "/app.toml") {
         // catalog.py also reads this app-local manifest for upstream
         // and vendor provenance. Do not follow links from the checkout.
