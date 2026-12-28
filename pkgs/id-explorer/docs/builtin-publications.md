@@ -271,3 +271,27 @@ during the comparison invalidates the result.
 A match covers the listed binaries and registry metadata. The operator
 still needs the separate signed review and graph custody evidence for
 each publication.
+
+### Capture the examples from a tool's forms
+
+For a first-party tool with authored forms in `player/touch/tools.mjs`,
+use `captureFormDemo(entry, release, host)` from
+`scripts/builtin-form-demos.mjs` in the private publisher. Supply the
+independently selected browser slot, the matching signed first-party
+admission with source and bytes, and the trusted execution host. Check the
+catalog ID against the Store app in the independent review. They use
+different naming systems.
+
+The script uses only the repository's example field values. It runs the
+commands, reloads a save and replays offline inside the existing sandbox.
+Retain the resulting `object` with the demo role and pass its exact ID to
+`prepareBootRelease` in `demos` before signing the binding. Review the
+result along with its build. Keep the old demo bytes when the examples
+change. Apps without forms still need their own authored inputs.
+
+For private Fleet evidence, compile the owned browser tools from the
+checkout and run `ID_FORM_DEMOS=all node --test test/builtin-form-demos.test.mjs`.
+A comma-separated list of catalog IDs selects a subset. The test exercises
+the original form jobs and checks the demo against a signed test release,
+then reads the retained object with its source disconnected. It uses
+temporary test authorities and does not publish anything publicly.
