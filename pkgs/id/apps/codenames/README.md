@@ -81,6 +81,7 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/codenames/stdio/build.sh
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 - **Capability wants contract:**
+  [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) and
   [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol) —
   `core/App.roc:219-220` returns `"{}"` (`wants = |_model| "{}"`), matching `purity = "pure"`
   and `permissions = []` in `app.toml`.
