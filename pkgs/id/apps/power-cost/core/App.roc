@@ -278,45 +278,31 @@ clear_prev = |m| { ..m,
 ## them after a win/loss clears the campaign (lane UA).
 dispatch_game : Model, List(Str) -> [Handled(Model), NotGame]
 dispatch_game = |model, words| match Commands.arg(words, 0) {
-    "challenge" => Handled(handle_start(model, words))
-    "play" => Handled(handle_start(model, words))
-    "start" => Handled(handle_start(model, words))
-    "begin" => Handled(handle_start(model, words))
-    "next" => Handled(handle_next(model, words))
-    "again" => Handled(handle_next(model, words))
-    "answer" => Handled(handle_answer(model, words))
-    "guess" => Handled(handle_answer(model, words))
-    "submit" => Handled(handle_answer(model, words))
-    "enter" => Handled(handle_answer(model, answer_words(words)))
-    "go" => Handled(handle_answer(model, answer_words(words)))
-    "hint" => Handled(handle_hint(model, words))
-    "clue" => Handled(handle_hint(model, words))
-    "+" => Handled(adjust_pick(model, words, 1, Bool.True))
-    "+1" => Handled(adjust_pick(model, words, 1, Bool.True))
-    "+10" => Handled(adjust_pick(model, words, 10, Bool.True))
-    "+100" => Handled(adjust_pick(model, words, 100, Bool.True))
-    "up" => Handled(adjust_pick(model, words, 1, Bool.True))
-    "right" => Handled(adjust_pick(model, words, 1, Bool.True))
-    "more" => Handled(adjust_pick(model, words, 1, Bool.True))
-    "w" => Handled(adjust_pick(model, words, 1, Bool.True))
-    "d" => Handled(adjust_pick(model, words, 1, Bool.True))
-    "-" => Handled(adjust_pick(model, words, 1, Bool.False))
-    "-1" => Handled(adjust_pick(model, words, 1, Bool.False))
-    "-10" => Handled(adjust_pick(model, words, 10, Bool.False))
-    "-100" => Handled(adjust_pick(model, words, 100, Bool.False))
-    "down" => Handled(adjust_pick(model, words, 1, Bool.False))
-    "left" => Handled(adjust_pick(model, words, 1, Bool.False))
-    "less" => Handled(adjust_pick(model, words, 1, Bool.False))
-    "s" => Handled(adjust_pick(model, words, 1, Bool.False))
-    "a" => Handled(adjust_pick(model, words, 1, Bool.False))
+    "challenge" | "play" | "start" | "begin" => Handled(handle_start(model, words))
+    "next" | "again" => Handled(handle_next(model, words))
+    "answer" | "guess" | "submit" => Handled(handle_answer(model, words))
+    "enter" | "go" => Handled(handle_answer(model, answer_words(words)))
+    "hint" | "clue" => Handled(handle_hint(model, words))
+    "+" | "+1" | "+10" | "+100" | "up" | "right" | "more" | "w" | "d"
+    | "-" | "-1" | "-10" | "-100" | "down" | "left" | "less" | "s" | "a" => {
+        verb = Commands.arg(words, 0)
+        amount = match verb {
+            "+10" | "-10" => 10
+            "+100" | "-100" => 100
+            _ => 1
+        }
+        up = match verb {
+            "-" | "-1" | "-10" | "-100" | "down" | "left" | "less" | "s" | "a" => Bool.False
+            _ => Bool.True
+        }
+        Handled(adjust_pick(model, words, amount, up))
+    }
     "score" => if List.len(words) == 1 {
         Handled({ ..model, ok: Bool.True, message: score_text(model) })
     } else {
         Handled({ ..model, ok: Bool.False, message: "ERROR: type score on its own. Nothing changed." })
     }
-    "quit" => Handled(quit_game(model, words))
-    "off" => Handled(quit_game(model, words))
-    "stop" => Handled(quit_game(model, words))
+    "quit" | "off" | "stop" => Handled(quit_game(model, words))
     "undo" => if model.game_status != 0 {
         if model.has_prev and List.len(words) == 1 {
             Handled(game_undo(model))
@@ -1534,4 +1520,16 @@ expect {
         and grade_for(100, 0, 2) == "F" and grade_for(1500, 0, 3) == "D"
         and grade_for(500, 0, 3) == "E" and grade_for(0, 0, 3) == "F"
         and grade_for(3960, 1980, 2) == "S"
+}
+
+
+expect {
+    start = update(init(0), 1, "challenge")
+    centered = update(update(start, 1, "+100"), 1, "+100")
+    List.all(["+1", "up", "right", "more", "w", "d"], |verb|
+        update(centered, 1, verb) == update(centered, 1, "+"))
+    and List.all(["-1", "down", "left", "less", "s", "a"], |verb|
+        update(centered, 1, verb) == update(centered, 1, "-"))
+    and (update(centered, 1, "+100")).game_pick == centered.game_pick + 100
+    and (update(centered, 1, "-10")).game_pick == centered.game_pick - 10
 }
