@@ -1,0 +1,159 @@
+// Fleet only. Run in a clean temporary checkout. Usage:
+//   node test/ordered-read-android.mjs --stage NEW_PLAYER_DIR
+//   node test/ordered-read-android.mjs --apk UNSIGNED_DEBUG_APK
+//   node test/ordered-read-android.mjs --assets EXTRACTED_ASSET_DIRECTORY
+// The APK must be a disposable test package. No module bytes go into the
+// package. No signer, emulator bridge, live API or download is involved.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+import { canonicalRunJson } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { digest } from "../graph/pack.mjs";
+import { expectations } from "./ordered-read-fixture.mjs";
+import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+
+const [mode, target] = process.argv.slice(2);
+if (process.argv.length !== 4 || !["--stage", "--apk", "--assets"].includes(mode) ||
+    !target || target.startsWith("-")) throw Error("Expected --stage DIR, --apk APK or --assets DIR");
+const id = "ordered-probe";
+const data = expectations.cold[3], content = new TextEncoder().encode(data), ref = digest(content);
+const guest = buildSyntheticRocWasmBytes({}, { afterUpdateWants: "{}",
+  wants: JSON.stringify({ requests: [{ cap: "graph.get", id: "draw", args: { ref } }] }) });
+const sha = createHash("sha256").update(guest).digest("hex");
+const entry = { id, title: "Private drawing", version: "1", permissions: ["graph.get"],
+  platforms: ["roc-web-wasm"], wasmSha256: sha };
+
+// Stage the actual player HTML and its local module closure. Gradle must
+// supply the separate graph, platform and community dependencies itself.
+async function stage(dir) {
+  await mkdir(dir);
+  const seen = new Set();
+  async function copy(relative) {
+    if (seen.has(relative)) return;
+    seen.add(relative);
+    const source = ["runtime.mjs", "renderer.mjs", "live-session.mjs", "run-replay.mjs",
+      "midway.mjs", "styles.css"].includes(relative)
+      ? "../id/examples/roc-web-wasm/web/" + relative : "player/" + relative;
+    const out = join(dir, relative);
+    await mkdir(dirname(out), { recursive: true });
+    await copyFile(source, out);
+    if (!/\.(html|mjs)$/.test(relative)) return;
+    const body = await readFile(source, "utf8");
+    const pattern = relative.endsWith(".html") ? /<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g :
+      /^\s*(?:import|export)\s+(?:(?:[^;"']*?)\bfrom\s*)?["']([^"']+)["']/gm;
+    for (const [, dep] of body.matchAll(pattern)) {
+      const url = new URL(dep, "https://test.invalid/try/player/" + relative);
+      if (url.pathname.startsWith("/try/player/")) await copy(url.pathname.slice("/try/player/".length));
+    }
+  }
+  for (const file of ["index.html", "replay.css", "graph-read.mjs"]) await copy(file);
+  await writeFile(join(dir, "catalog.json"), JSON.stringify([entry]));
+  console.log("Staged private player", seen.size, sha);
+}
+
+async function inventory(work) {
+  const assets = mode === "--apk" ? join(work, "assets") : resolve(target);
+  if (mode === "--apk") {
+    const files = execFileSync("unzip", ["-Z1", resolve(target)], { encoding: "utf8" }).split("\n");
+    assert.ok(files.includes("AndroidManifest.xml") && files.includes("classes.dex"));
+    assert.ok(!files.some(path => path.startsWith("assets/") && path.endsWith(".wasm")));
+    execFileSync("unzip", ["-q", resolve(target), "assets/*", "-d", work]);
+  }
+  assert.deepEqual(JSON.parse(await readFile(join(assets, "try/player/catalog.json"))), [entry]);
+  await writeFile(join(work, "probe.wasm"), guest);
+  const java = "../id/android/launchpad/src";
+  const pkg = "java/today/developing/id/launchpad";
+  const sources = ["OfflineAssets", "OfflineBundleDiff", "OfflineBundleStore", "Catalog", "CatalogRouting"];
+  execFileSync("javac", ["--release", "17", "-cp", process.env.ANDROID_JAR ||
+    "/usr/local/lib/android/sdk/platforms/android-35/android.jar", "-d", work,
+    ...sources.map(file => join(java, "main", pkg, file + ".java")),
+    join(java, "test", pkg, "OrderedReadAssets.java")]);
+  const output = execFileSync("java", ["-cp", work, "today.developing.id.launchpad.OrderedReadAssets",
+    assets, work, sha], { encoding: "utf8" });
+  return new Map(output.trim().split("\n").map(row => {
+    const [url, contentType, file] = row.split("\t");
+    return [url, { contentType, file }];
+  }));
+}
+
+async function check(work) {
+  const files = await inventory(work);
+  const origin = "https://appassets.androidplatform.net";
+  const home = origin + "/try/player/?app=" + id + "&offline=1";
+  const served = new Set(), errors = [];
+  // This is the same probe and oracle as ordered-read-matrix, supplied only
+  // by the test process. No fixture code is linked into an Android asset.
+  const harness = (await build({ entryPoints: ["test/ordered-read-fixture.mjs"], bundle: true,
+    platform: "browser", format: "iife", globalName: "exercise", write: false })).outputFiles[0].text;
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
+  try {
+    const context = await browser.newContext({ serviceWorkers: "block", hasTouch: true,
+      userAgent: "Mozilla/5.0 (Linux; Android 14) IDLaunchpadAndroid/1.0 IDOffline/1" });
+    await context.route("**/*", async route => {
+      const request = route.request(), url = request.url();
+      const asset = files.get(url);
+      if (!url.startsWith(origin + "/") || url.startsWith(origin + "/try/graph/api"))
+        errors.push("unexpected request " + url);
+      if (!asset || request.method() !== "GET" || request.isNavigationRequest() !== (url === home)) {
+        if (/\.mjs(?:\?|$)/.test(url)) errors.push("missing APK script " + url);
+        return route.fulfill({ status: 404, body: "" });
+      }
+      served.add(url);
+      return route.fulfill({ body: await readFile(asset.file), contentType: asset.contentType,
+        headers: { "cache-control": "no-store", "x-content-type-options": "nosniff",
+          "content-security-policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:; style-src 'self'; worker-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'" } });
+    });
+    let time = 1_768_000_000_000;
+    for (const [phase, expected] of Object.entries(expectations)) {
+      const page = await context.newPage();
+      page.on("pageerror", error => errors.push(String(error)));
+      await page.clock.setFixedTime(new Date(++time));
+      await page.goto(home);
+      assert.deepEqual(errors, []);
+      await page.waitForFunction(() => document.body.dataset.state === "ready" &&
+        document.querySelector("#records")?.textContent.includes('"steps":1'), null, { timeout: 12_000 })
+        .catch(async error => { console.error(phase, errors, await page.locator("#status").textContent()); throw error; });
+      // The unmodified player delivers a canonical result to the guest. Its
+      // deterministic accumulator must equal a direct ABI run of that event.
+      const oracle = await WebWasmApp.instantiate(guest, BigInt(time));
+      const ok = phase !== "cold";
+      const value = ok ? { ref, size: content.length, encoding: "utf8", data } : { error: "unavailable" };
+      oracle.sendHostEvent(JSON.parse(canonicalRunJson({ cap: "result", id: "draw", ok, value })));
+      assert.deepEqual(JSON.parse(await page.locator("#records").textContent()), oracle.records(), phase);
+      const answer = await page.evaluate(`(async () => {
+        ${harness}
+        const host = await import("../graph/android-ordered.mjs");
+        return exercise.probe(host.androidObjects(), ${JSON.stringify(phase)});
+      })()`);
+      assert.deepEqual(answer, expected, phase);
+      assert.equal(await page.evaluate(async () => {
+        const { androidGraphReader, androidObjects } = await import("../graph/android-ordered.mjs");
+        const cache = androidObjects();
+        const read = androidGraphReader();
+        const key = JSON.stringify(["id.ordered/v1", "private", "public", "not-readable"]);
+        try { await cache.set(key, new Uint8Array(1)); return false; } catch {}
+        try { await read({ name: "u-" + "d".repeat(64) + "/drawing", version: "3" }); return false; }
+        catch (err) { return err.code === "unavailable" && await cache.get(key) === undefined; }
+      }), true);
+      await page.close();
+      console.log("PASS", phase, "ordered probe and real player graph.get");
+    }
+    for (const file of ["player/player.mjs", "graph/android-ordered.mjs", "graph/ordered-reads.mjs",
+      "graph/blake3.mjs", "player/graph-stream.mjs", "player/apps/" + id + "-web.wasm"])
+      assert.ok(served.has(origin + "/try/" + file), file);
+    assert.deepEqual(errors, []);
+    console.log("PASS", mode, served.size, "Android local asset URLs and app-private module");
+  } finally { await browser.close(); }
+}
+
+if (mode === "--stage") await stage(resolve(target));
+else {
+  const work = await mkdtemp(join(tmpdir(), "ordered-android-"));
+  try { await check(work); } finally { await rm(work, { recursive: true, force: true }); }
+}
