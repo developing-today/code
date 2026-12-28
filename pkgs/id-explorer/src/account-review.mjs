@@ -186,7 +186,7 @@ export function mountAccountReview(root, { app, host, signal }) {
           (active.tx_id !== item.tx_id || active.unit !== item.unit || active.outcome !== item.outcome))
         throw Error("Transaction changed");
       if (active.destination === "account-review") {
-        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor }, active.ref);
+        await showAccountReport({ detail, element, labelled, select, button, call, commit, actor, review }, active.ref);
         return "Showing the verified private report.";
       }
       if (active.destination === "takedown-owner") {
