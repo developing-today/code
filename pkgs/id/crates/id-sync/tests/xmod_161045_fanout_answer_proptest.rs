@@ -229,8 +229,8 @@ proptest! {
         if at >= deadline {
             prop_assert_eq!(hop.status, HopStatus::Timeout);
             prop_assert_eq!(hop.generated_at, deadline);
-            prop_assert_eq!(hop.responder_signature, None);
-            prop_assert_eq!(hop.receipt_digest, None);
+            prop_assert_eq!(&hop.responder_signature, &None);
+            prop_assert_eq!(&hop.receipt_digest, &None);
             prop_assert!(answer.results.is_empty());
             prop_assert!(answer.is_partial());
             prop_assert_eq!(answer.unanswered_peers, vec!["remote".to_owned()]);
@@ -244,7 +244,7 @@ proptest! {
             prop_assert_eq!(hop.generated_at, at);
             prop_assert_eq!(hop.responder_signature.as_deref(), Some("sig-r"));
             prop_assert_eq!(hop.receipt_digest.as_deref(), Some("rcpt-r"));
-            prop_assert_eq!(answer.results, results);
+            prop_assert_eq!(&answer.results, &results);
             prop_assert!(answer.is_complete());
             prop_assert!(answer.unanswered_peers.is_empty());
         }
@@ -308,8 +308,8 @@ proptest! {
         for (idx, entry) in answer.provenance.iter().enumerate() {
             prop_assert_eq!(entry.hop_index as usize, idx);
         }
-        prop_assert_eq!(answer.results, expected_results);
-        prop_assert_eq!(answer.unanswered_peers, expected_unanswered);
+        prop_assert_eq!(&answer.results, &expected_results);
+        prop_assert_eq!(&answer.unanswered_peers, &expected_unanswered);
         let expected_completeness = if answer.unanswered_count() == 0 {
             Completeness::Complete
         } else {
@@ -371,7 +371,7 @@ proptest! {
         for (idx, entry) in answer.provenance.iter().enumerate() {
             prop_assert_eq!(entry.hop_index as usize, idx);
         }
-        prop_assert_eq!(answer.unanswered_peers, expected_unanswered);
+        prop_assert_eq!(&answer.unanswered_peers, &expected_unanswered);
         prop_assert_eq!(answer.is_complete(), answer.unanswered_count() == 0);
         prop_assert_eq!(answer.is_partial(), answer.unanswered_count() > 0);
     }
