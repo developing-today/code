@@ -135,7 +135,7 @@ proptest! {
                 validation,
                 Err(WorldFactsRefusal::EpochNotForward {
                     previous: prev_epoch,
-                    candidate: epoch,
+                    offered: epoch,
                 })
             );
         } else {

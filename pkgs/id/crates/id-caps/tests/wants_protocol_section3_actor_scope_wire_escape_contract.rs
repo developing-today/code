@@ -86,7 +86,7 @@ fn decide_for_actor_permits_false_respects_steps_one_and_two_and_never_mints_gra
 
 #[test]
 fn wildcard_plus_selective_sensor_grant_expands_only_explicit_sensor() {
-    let all_caps: BTreeSet<String> = catalog_names().into_iter().map(str::to_owned).collect();
+    let all_caps: BTreeSet<String> = catalog_names().into_iter().collect();
     let mut ledger = CapLedger::new(string_set(&["*", "loc.position"]), true);
     ledger.set_allowed(all_caps.clone());
 
@@ -200,7 +200,7 @@ fn validate_grant_and_ceiling_names_enforce_wildcard_and_unknown_contracts()
     validate_grant_names(&empty)?;
     validate_ceiling_names(&empty)?;
 
-    let all_known: Vec<String> = catalog_names().into_iter().map(str::to_owned).collect();
+    let all_known: Vec<String> = catalog_names().into_iter().collect();
     validate_grant_names(&all_known)?;
     validate_ceiling_names(&all_known)?;
 

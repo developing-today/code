@@ -3,7 +3,7 @@
 //! Refs #4403, #25105.
 
 use ed25519_dalek::SigningKey;
-use id_caps::account_quota::QuotaLedgerStore;
+use id_caps::agent_quota_ledger::QuotaLedgerStore;
 use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::gemini_platform_declaration;
 use id_caps::world_agents::{

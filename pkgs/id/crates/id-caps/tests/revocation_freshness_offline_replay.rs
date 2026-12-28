@@ -185,15 +185,15 @@ fn stricter_of_is_monotonic_and_rejects_incomparable_contract_conflicts() {
     let req = combined.required().expect("combined has required frontier");
     assert_eq!(
         req.get(&InputId::new("revocations")),
-        Some(&InputFrontier::relation(8))
+        Some(InputFrontier::relation(8))
     );
     assert_eq!(
         req.get(&InputId::new("roles")),
-        Some(&InputFrontier::list(4, 1))
+        Some(InputFrontier::list(4, 1))
     );
     assert_eq!(
         req.get(&InputId::new("audit")),
-        Some(&InputFrontier::relation(2))
+        Some(InputFrontier::relation(2))
     );
 
     // Incomparable required marks on the same input produce ContractConflict.

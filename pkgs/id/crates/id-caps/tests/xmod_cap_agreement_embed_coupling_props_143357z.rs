@@ -129,7 +129,7 @@ proptest! {
         prop_assert!(matches!(
             drift.verify(),
             Err(InspectionError::UngrantedCapabilityInvoked { .. })
-        ));
+        ), "expected Err(InspectionError::UngrantedCapabilityInvoked)");
     }
 
     #[test]
@@ -154,7 +154,7 @@ proptest! {
         // Viewport-only embed keeps separate disclosures.
         let vp = evaluate_embed(&host, &child, &[], &waived, &PROVIDER_REGISTRY);
         prop_assert_eq!(vp.kind, EmbedKind::ViewportOnly);
-        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }), "expected EmbedDisclosure::Separate");
         prop_assert!(vp.admitted());
         prop_assert!(vp.exfiltration_warnings.is_empty());
 
@@ -171,12 +171,12 @@ proptest! {
         let coupled = evaluate_embed(
             &host,
             &child,
-            &[EmbedChannel::new(chan_name, dir)],
+            &[EmbedChannel::new(&chan_name, dir)],
             &waived,
             &PROVIDER_REGISTRY,
         );
         prop_assert_eq!(coupled.kind, EmbedKind::DataCoupled);
-        prop_assert!(matches!(coupled.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(coupled.disclosure, EmbedDisclosure::Union { .. }), "expected EmbedDisclosure::Union");
         prop_assert!(coupled.envelope_level >= coupled.host_reducer_level);
         prop_assert!(coupled.envelope_level >= coupled.child_level);
     }
@@ -217,7 +217,7 @@ proptest! {
         let dc = evaluate_embed(
             &host_profile,
             &child_profile,
-            &[EmbedChannel::new(chan_name, CouplingDirection::HostToChild)],
+            &[EmbedChannel::new(&chan_name, CouplingDirection::HostToChild)],
             &waived,
             &PROVIDER_REGISTRY,
         );

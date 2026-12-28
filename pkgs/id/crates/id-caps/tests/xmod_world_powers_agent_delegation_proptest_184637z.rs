@@ -22,11 +22,11 @@ fn powers_strategy() -> impl Strategy<Value = WorldPowers> {
 fn scopes_strategy() -> impl Strategy<Value = WorldScopes> {
     prop_oneof![
         Just(WorldScopes::EMPTY),
-        Just(WorldScopes::OBSERVE),
-        Just(WorldScopes::SPEAK),
-        Just(WorldScopes::ACT),
-        Just(WorldScopes::BUILD),
-        Just(WorldScopes::ADMIN),
+        Just(WorldScopes::HISTORY),
+        Just(WorldScopes::CHAT),
+        Just(WorldScopes::INPUT),
+        Just(WorldScopes::BUILDER),
+        Just(WorldScopes::MODERATOR),
     ]
 }
 
@@ -128,11 +128,11 @@ proptest! {
         role in "[a-z][a-z0-9_-]{1,10}",
     ) {
         prop_assert_eq!(
-            Role::new("r", WorldScopes::OBSERVE, vec![world.clone()], too_short),
+            Role::new("r", WorldScopes::HISTORY, vec![world.clone()], too_short),
             Err(DelegationRefusal::LifetimeOutOfBounds)
         );
         prop_assert_eq!(
-            Role::new("r", WorldScopes::OBSERVE, vec![world.clone()], too_long),
+            Role::new("r", WorldScopes::HISTORY, vec![world.clone()], too_long),
             Err(DelegationRefusal::LifetimeOutOfBounds)
         );
 

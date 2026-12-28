@@ -49,7 +49,7 @@ proptest! {
 
         let role = Role::new(
             &role_name,
-            WorldScopes::JOIN | WorldScopes::CHAT,
+            WorldScopes::JOIN.union(WorldScopes::CHAT),
             vec![world_name.clone()],
             lifetime,
         )
@@ -83,7 +83,7 @@ proptest! {
         prop_assert_eq!(del.proof_ref().len(), 64);
 
         // Valid join before expiry succeeds and produces an audit event.
-        let (res, event) = verify_join_audited(&binding, Some(&del), &world_name, now, "join");
+        let (res, event) = verify_join_audited(&binding, Some(&del), &world_name, now);
         let grant = res.unwrap();
         prop_assert_eq!(grant.agent, agent);
         prop_assert_eq!(grant.world, world_name.clone());

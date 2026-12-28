@@ -110,8 +110,8 @@ proptest! {
         // Re-publishing same or lower version must fail closed.
         prop_assert!(matches!(
             history.publish(MeteringSchedule::new(v1)),
-            Err(MeteringError::NonIncreasingVersion { .. })
-        ));
+            Err(MeteringError::VersionNotNewer { .. })
+        ), "expected Err(MeteringError::VersionNotNewer)");
 
         let v2 = v1.saturating_add(v_delta);
         let s2 = MeteringSchedule::new(v2).with_rate("store", dim, rate.saturating_add(1));
@@ -140,12 +140,13 @@ proptest! {
         let mut meter = FunctionMeter::new();
         meter.set(
             "fn_a",
-            FunctionClass::App,
+            FunctionClass::Guest,
             MeterLimits {
                 burst,
                 refill_per_tick: 0,
                 tick_ceiling: burst,
             },
+            tick,
         );
 
         let mut records = Vec::new();
@@ -163,6 +164,6 @@ proptest! {
         prop_assert_eq!(meter.available("fn_a", tick), Some(remaining));
 
         let routed = route(records);
-        prop_assert_eq!(routed.get(&FunctionClass::App).map(Vec::len), Some(5));
+        prop_assert_eq!(routed.get(&FunctionClass::Guest).map(Vec::len), Some(5));
     }
 }

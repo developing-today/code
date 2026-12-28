@@ -176,7 +176,7 @@ proptest! {
                 queue_above_ceiling: true,
                 digest_every_refusals: 5,
             },
-            powers: WorldPowers::empty(),
+            powers: WorldPowers::EMPTY,
         };
 
         prop_assert_eq!(def.validate(), Ok(()));

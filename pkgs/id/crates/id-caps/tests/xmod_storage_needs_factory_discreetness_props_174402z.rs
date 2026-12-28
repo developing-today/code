@@ -46,7 +46,7 @@ proptest! {
         prop_assert_eq!(need.required, required);
         prop_assert_eq!(need.spec.kind(), NeedKind::EphemeralSessionScratch);
         prop_assert_eq!(
-            need.spec,
+            need.spec.clone(),
             NeedSpec::EphemeralSessionScratch { max_bytes }
         );
         let req_list: Vec<&str> = parsed.required().collect();
@@ -79,7 +79,7 @@ proptest! {
         prop_assert!(matches!(
             storage_needs_from_app_toml(&bad_obj_toml),
             Err(StorageNeedsError::InvalidValue { .. })
-        ));
+        ), "expected Err(StorageNeedsError::InvalidValue)");
 
         // Any location/backend field from LOCATION_FIELDS is rejected.
         let loc_field = LOCATION_FIELDS[loc_idx % LOCATION_FIELDS.len()];
