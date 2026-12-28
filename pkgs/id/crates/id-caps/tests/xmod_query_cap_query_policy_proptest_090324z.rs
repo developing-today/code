@@ -12,7 +12,9 @@ use id_caps::query_cap::{
     AttenuateError, PathAttenuateError, QueryCap, QueryPathCap, ServeError, serve_classified,
     serve_path_classified,
 };
-use id_caps::query_policy::{ClassifiedQueryContext, QueryOrigin, QuerySensitivity};
+use id_caps::query_policy::{
+    ClassifiedGraphPolicy, ClassifiedQueryContext, QueryOrigin, QuerySensitivity,
+};
 use id_core::graph::cursor::Frontier;
 use id_core::graph::query::{
     DisclosureProfile, GraphReadPolicy, Profile, Query, Snapshot, StoredAssertion, TermPattern,
@@ -228,10 +230,20 @@ proptest! {
             graph: graph_id(1),
             generation: base_gen,
         };
-        let ctx_a = ClassifiedQueryContext::new(&forward, clearance, origin);
-        let ctx_b = ClassifiedQueryContext::new(&reverse, clearance, origin);
-        let pol_a = ctx_a.policy(&auth);
-        let pol_b = ctx_b.policy(&auth);
+        // ClassifiedQueryContext::policy is pub(crate); compose the policy
+        // directly from its public fields (same values the context carries).
+        let pol_a = ClassifiedGraphPolicy {
+            authority: &auth,
+            classifications: &forward,
+            clearance,
+            origin,
+        };
+        let pol_b = ClassifiedGraphPolicy {
+            authority: &auth,
+            classifications: &reverse,
+            clearance,
+            origin,
+        };
 
         prop_assert_eq!(pol_a.authority_generation(), pol_b.authority_generation());
         prop_assert_eq!(pol_a.disclosure_profile(), DisclosureProfile::LowDisclosure);
