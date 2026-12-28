@@ -1,10 +1,15 @@
 # Signed-in Atlas search on Android
 
-Atlas is off by default. A private build can select the session reader with
-the Gradle property `-PlaunchpadAtlasSearchEnabled=true`. An explicit `false`
-disables it even for legacy builds. When the property is absent, builds
-that already supply both legacy door properties remain enabled. The APK
-receives only a boolean. A new build needs no search door URL or credential.
+Android releases default to Atlas disabled. The release workflow reads the
+non-secret repository variable `LAUNCHPAD_ATLAS_SEARCH_ENABLED`. Only the
+literal value `true` selects the reader. `build-release.sh` always passes an
+explicit boolean to Gradle, so legacy settings cannot enable a release.
+The APK contains no search door address or credential.
+
+For a direct Gradle build, use `-PlaunchpadAtlasSearchEnabled=true`.
+An explicit `false` disables the reader. For compatibility, direct callers
+that omit the flag and supply both legacy door properties still select
+the reader. The properties only determine whether the reader is enabled.
 
 The reader checks the Launchpad profile on resume and uses the same
 first-party session for a JSON POST to `/try/store/api/atlas` with
@@ -20,4 +25,6 @@ The reader verifies the profile again after a response and checks that
 the session is still current when the UI receives it. Pausing clears the
 query and results and drops pending callbacks. A failed profile check
 offers a retry. Enabling the reader does not provision the server or
-retire credentials in older builds.
+retire credentials in older builds. Before real-user rollout, retire any
+previous app-scoped door credential and keep its replacement on the
+Launchpad server. The old APK build-secret instructions no longer apply.
