@@ -43,11 +43,10 @@ async function provision(db, nodes) {
   }
 }
 
-export async function graphBinding(origin = "http://127.0.0.1:3000", fixtureCaller = random()) {
+export async function graphBinding(origin = "http://127.0.0.1:3000", callers = [random(), random()]) {
   const addresses = new URL(origin);
   assert.ok(addresses.protocol === "http:" && addresses.hostname === "127.0.0.1" && addresses.origin === origin);
-  const nodes = ["us", "eu"].map(jurisdiction => ({ bindingId: random(16), token: random(), jurisdiction }));
-  nodes[0].token = fixtureCaller;
+  const nodes = ["us", "eu"].map((jurisdiction, i) => ({ bindingId: random(16), token: callers[i], jurisdiction }));
   const key = random(), issuer = "https://id.invalid", audience = "graph-fixture";
   const identity = {
     FRONT_DOOR_CALLERS: JSON.stringify(nodes),
