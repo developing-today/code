@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
 use id_core::frames::write_frame_to;
@@ -16,10 +17,11 @@ use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 use id_sync::journal_gossip_exchange::{ExchangeError, GossipMessage};
 use id_sync::journal_gossip_net::{
-    ExchangeTally, GossipState, JOURNAL_GOSSIP_ALPN, JournalGossipProtocol,
-    MAX_MESSAGES_PER_TURN, MAX_TURNS, answer_exchange, open_exchange,
+    ExchangeTally, GossipState, JOURNAL_GOSSIP_ALPN, JournalGossipProtocol, MAX_MESSAGES_PER_TURN,
+    MAX_TURNS, answer_exchange, open_exchange,
 };
 use proptest::prelude::*;
+use tokio::io::AsyncWriteExt;
 
 const fn journal_id_from(digest: [u8; 32]) -> JournalId {
     EnvelopeId::from_content_id(ContentId::new(HashProfile::RawBlake3_256, digest))
@@ -288,19 +290,29 @@ proptest! {
             |_| true,
         ));
 
-        // 1. Truncated turn (frame written, then stream closed without empty terminator).
-        let truncated_err = rt.block_on(async {
+        // A split sender's Drop does not close the duplex stream while its
+        // receive half is still alive; explicitly shut down the writer so the
+        // responder can observe EOF after the truncated frame.
+        let truncated = rt.block_on(async {
             let (left, right) = tokio::io::duplex(1 << 16);
             let (_left_recv, mut left_send) = tokio::io::split(left);
             let (mut right_recv, mut right_send) = tokio::io::split(right);
             let _ = write_frame_to(&mut left_send, &payload).await;
-            drop(left_send);
-            answer_exchange(&state, &mut right_recv, &mut right_send).await
+            let _ = left_send.shutdown().await;
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                answer_exchange(&state, &mut right_recv, &mut right_send),
+            )
+            .await
         });
-        prop_assert!(truncated_err.is_err());
+        prop_assert!(
+            matches!(truncated, Ok(Err(_))),
+            "truncated turn should promptly return a protocol error, not time out"
+        );
 
-        // 2. Malformed message frame closed with empty terminator.
-        let malformed_err = rt.block_on(async {
+        // 2. A malformed message frame followed by an empty terminator is
+        // rejected, and the exchange must finish within the same bound.
+        let malformed = rt.block_on(async {
             let (left, right) = tokio::io::duplex(1 << 16);
             let (_left_recv, mut left_send) = tokio::io::split(left);
             let (mut right_recv, mut right_send) = tokio::io::split(right);
@@ -308,9 +320,16 @@ proptest! {
             bad.extend_from_slice(&payload);
             let _ = write_frame_to(&mut left_send, &bad).await;
             let _ = write_frame_to(&mut left_send, &[]).await;
-            answer_exchange(&state, &mut right_recv, &mut right_send).await
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                answer_exchange(&state, &mut right_recv, &mut right_send),
+            )
+            .await
         });
-        prop_assert!(malformed_err.is_err());
+        prop_assert!(
+            matches!(malformed, Ok(Err(_))),
+            "malformed frame should promptly return a protocol error, not time out"
+        );
     }
 }
 
