@@ -11,14 +11,24 @@ From [`app.toml`](./app.toml):
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lumber-boardfoot-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in [`core/App.roc`](./core/App.roc) lines 33–34, covered by 47 inline `expect` tests at lines 911–1134)
-- **Build & test:** `roc test apps/lumber-boardfoot/core/main.roc`, [`program/build.sh`](./program/build.sh) (`program/lumber-boardfoot.wasm`), [`web/build.sh`](./web/build.sh) (`web/lumber-boardfoot-web.wasm`), [`stdio/build.sh`](./stdio/build.sh) (`stdio/lumber-boardfoot-stdio`), and `node apps/lumber-boardfoot/test-web.mjs` ([`test-web.mjs`](./test-web.mjs))
+- **Build & test:** From the repository root (remote CI is the supported verification path):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/lumber-boardfoot/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/lumber-boardfoot/stdio/build.sh
+node pkgs/id/apps/lumber-boardfoot/test-web.mjs
+```
+
+  ([`program/build.sh`](./program/build.sh) emits `program/lumber-boardfoot.wasm`, [`web/build.sh`](./web/build.sh) emits `web/lumber-boardfoot-web.wasm`, [`stdio/build.sh`](./stdio/build.sh) emits `stdio/lumber-boardfoot-stdio`, and [`test-web.mjs`](./test-web.mjs) exercises the web bundle.)
 
 ## Host ABI & Platform Contracts
 
 - **Shared Roc core ([`core/App.roc`](./core/App.roc))**: Defines `State : Model` (line 7), exports `program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })` (lines 9–19) and `stdio_program = { init, update, view: stdio_view }` (lines 21–30), implements `wants = |_model| "{}"` (lines 33–34), and includes 47 inline `expect` tests (lines 911–1134).
 - **World host adapter ([`program/main.roc`](./program/main.roc))**: Binds `program = App.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) under [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). [`program/build.sh`](./program/build.sh) is a zero-argument standalone `wasm32` build (`--wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` and `validate`) emitting `program/lumber-boardfoot.wasm`.
 - **Web WASM adapter ([`web/main.roc`](./web/main.roc))**: Binds `program = App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) under [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). [`web/build.sh`](./web/build.sh) is a zero-argument standalone `wasm32` pipeline (`wasm-opt`, `wasm-tools`, plus `wasm_size_budget lumber-boardfoot lumber-boardfoot-web.wasm` via [`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh)) emitting `web/lumber-boardfoot-web.wasm`.
-- **Stdio adapter ([`stdio/main.roc`](./stdio/main.roc))**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc); [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl` native build emitting `stdio/lumber-boardfoot-stdio`.
+- **Stdio adapter ([`stdio/main.roc`](./stdio/main.roc))**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)); [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl` native build emitting `stdio/lumber-boardfoot-stdio`.
 - **Capabilities & wants ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `wants` returns `"{}"` with no capability requests, matching `purity = "pure"` and `permissions = []` in [`app.toml`](./app.toml).
 
 ## Commands & Input Limits

@@ -151,6 +151,13 @@ crates/id-web/src/
 
 e2e/
 ├── playwright.config.ts        # 3-mode config: local / nix sandbox / VM test
+├── checklist-locale.spec.ts           # Checklist locale E2E checks
+├── checklist-resize.spec.ts           # Checklist viewport resize E2E checks
+├── atlas-notes/                       # basic-html.spec.ts, browser.spec.ts
+├── meeting-planner/                   # handoffs.spec.ts, hosts.spec.ts
+├── signed-world/                      # release.spec.ts, window-reflow.spec.ts, world-surface.spec.ts
+├── signed-world-text/                 # plain-counter.spec.ts
+├── study/                             # hosts.spec.ts
 └── tests/
     ├── autosave.spec.ts               # 7 autosave tests
     ├── basic.spec.ts                  # 20 UI fundamental tests

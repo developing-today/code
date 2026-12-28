@@ -44,3 +44,9 @@ Size cold readiness gates from measured list time, fetch batches, installation, 
 For the deliberately deferred secrets-broker cutover, first read the active generation and build revision at the registry. Retain the known-working generation throughout an isolated cold rehearsal. Set the deployment window from that rehearsal and its measured retry allowance. Require an authorized synthetic read and complete inventory before promotion. Observe at least a second successful refresh across a heal tick after the flip, with a recorded operator and rollback target. Until those receipts exist, the proposed cutover remains open. [Health-gate tracker](https://github.com/developing-today/code/issues/13081)
 
 Qualify recovery on a disposable instance with independent control. Pause listing and then a second fetch across two heal ticks. Require a stable process, eventual completed refresh and readable synthetic entry. Restore a broken executable candidate with its executable bit set and a missing interpreter. Require the resolver to select the next candidate that actually passes its version probe, then recycle the full restored prelude. Bring up all five legs from cold and rerun the drill against the healthy stack. The second run should cause zero restarts. A warm health check leaves cold recovery open. [Resolver regression](https://github.com/developing-today/code/pull/13044) · [Restore acceptance](https://github.com/developing-today/code/issues/12498)
+## Related schedule registry
+
+Alongside the machine registry (`doc/fleet-machine-registry.yaml`), recurring
+watchdog timers, heal ticks, backup exports, and hosted Worker cron triggers
+across the fleet are tracked in the
+[fleet schedule registry](../../../../doc/fleet-schedule-registry.md).

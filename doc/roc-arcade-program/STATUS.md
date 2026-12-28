@@ -27,15 +27,15 @@
 
 | Metric                                                                 |  Baseline |                                                                                                                   Verified (`2026-12-28`) |
 | ---------------------------------------------------------------------- | --------: | ----------------------------------------------------------------------------------------------------------------------------------------: |
-| `pkgs/id/apps/` manifests (`app-roster.md`)                            |       285 |                                                          **382** (`379` on `origin/main` at `cf1e57b238` + `3` new `#23598` Midway games) |
+| `pkgs/id/apps/` manifests (`app-roster.md`)                            |       285 |     **382** (all `382` on `origin/main`, including the `#23598` Midway games `canopy-courier`, `echo-bats`, and `sundial-sprint`) |
 | Packaged Store entries (`packaged.json`, incl. `notes-wall`)           |       286 |                        **380** on `origin/main` (`378` Roc modules + `2` non-Roc services; **383** after final `catalog.py --write` sync) |
-| `pkgs/id/packages/` `id-*` Roc libraries                               |        37 |                                                                               **78** (`71` zero-dependency, `7` external, `0` violations) |
+| `pkgs/id/packages/` `id-*` Roc libraries                               |        37 |                          **78** (`65` empty-`{}` zero-dependency in `package.roc`, `13` with local `package.roc` imports, `0` violations) |
 | Full 8-platform apps (`world/web/stdio/html/gopher/gemini/telnet/ssh`) | ~12 games |                                                                                     **319** (`61` 3-platform, `2` services w/ empty list) |
 | Playable Roc apps `<260` raw lines (`<250` census `thin_apps`: **0**)  |        47 |                                                                               **0** (`0` `<260` raw lines; `0` `<250` census `thin_apps`) |
 | Apps declaring `graph` / `graph.read`                                  |         2 |                                                                                                                                    **32** |
 | Apps declaring `players`                                               |         8 |                                                                                                                                    **10** |
 | Pinned Super cabinets (`cabinet-registry.mjs`)                         |       296 |                                                                **413** on `origin/main` (`sync_cabinet_registry.py --check`, append-only) |
-| Bespoke mini arcade cabinet SVG icons                                  |         0 | **412** root SVGs (`pkgs/id-explorer/store/cabinet-icons/*.svg`) + **66** genre SVGs (`genres/*.svg`) = **478** cabinet SVG files on disk |
+| Bespoke mini arcade cabinet SVG icons                                  |         0 | **415** root SVGs (`pkgs/id-explorer/store/cabinet-icons/*.svg`) + **66** genre SVGs (`genres/*.svg`) = **481** cabinet SVG files on disk |
 | Enriched apps in `app-metadata.json` (`qualityTier: "featured"`: 48)   |         0 |                                                                **380** on `origin/main` (`enrich_app_metadata.py --check`, 380 manifests) |
 | Verified headless Chrome screenshots                                   |         0 |                                                                                       **5** (`doc/roc-arcade-program/media/screenshots/`) |
 
