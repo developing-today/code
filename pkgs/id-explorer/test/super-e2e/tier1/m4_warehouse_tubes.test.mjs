@@ -865,15 +865,13 @@ defineSuperCase(
     const actor = await ensureWalkedActor(target, "wh-t06-01-auto", WAYPOINTS_WAREHOUSE_ORIGIN);
     await withActorContext(target, actor, async (page) => {
       await openMapAtOrigin(page);
-      const titleText = (await page.locator("#title").textContent()) ?? "";
-      const originIris = /(\d+\. \d+\.)/.exec(titleText)?.[1] ?? "";
+      ctx.assertOracle("ORA-WAREHOUSE-TUBE", { mapAtOrigin: await observeMapAtOrigin(page) });
       await page.locator('.freight input[aria-label="X"]').fill("1");
       await page.locator('.freight input[aria-label="Y"]').fill("0");
       await page.locator('.freight form button:has-text("Go")').click();
       await page.locator("#panel").waitFor({ state: "hidden" });
       // The next drawn frame publishes the motion.
       await page.locator('#world[data-motion="riding"]').waitFor();
-      ctx.assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: originIris });
     });
   },
 );
