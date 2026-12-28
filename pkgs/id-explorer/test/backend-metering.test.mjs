@@ -91,3 +91,22 @@ test("failed or revoked backend measurements preserve checkpoint, retry and capa
   assert.equal((await turn("call", request(1))).status, "call");
   assert.equal((await spans()).spans.length, 2);
 });
+
+test("backend roster requires the exact collector assignment and excludes pooled pressure pauses", async t => {
+  const { send, turn, views, advance } = await start(t);
+  advance(42);
+  await turn("call", request(1), edge);
+  for (const fault of ["partition", "release", "stale", "slot", "artifact", "variant"])
+    assert.equal(await views({ fault }), "refused");
+  await send("demand", "a1", cost(28));
+  await send("demand", "a2", cost(30));
+  await send("demand", "b1", cost(35));
+  await send("demand", "c1", cost(10));
+  const before = await send("report");
+  assert.equal(before.backends[0].pause.metric, "fuel");
+  assert.deepEqual(counts(await views()), [["app", 1]]);
+  assert.deepEqual(await send("report"), before);
+  await send("demand", "b1", cost(0, 0, 0, 0));
+  assert.equal(await send("recover", "a1", before.backends[0].pause.generation), true);
+  assert.deepEqual(counts(await views()), [["app", 1], ["deployment", 1], ["instance", 1], ["instance", 0]]);
+});

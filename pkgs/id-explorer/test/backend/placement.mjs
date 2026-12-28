@@ -66,6 +66,7 @@ export async function placement(t, { config, manifest, initial, executor, admitt
       const tags = policy.slots[0].tags;
       let grants = 0;
       const metering = id => !${metered} ? undefined : ({
+        scope: "7".repeat(64),
         version: fault === "version" ? "0".repeat(64) : manifest.version,
         artifact: fault === "artifact" ? "0".repeat(64) : manifest.artifact,
         slot: fault === "slot" ? "other" : id,
@@ -91,7 +92,10 @@ export async function placement(t, { config, manifest, initial, executor, admitt
         allowed: (action, scope, release, site) => action !== deny && scope === "7".repeat(64) &&
           release.variantHash === tags.variantHash &&
           (action !== "span" || site.component === "server" && site.deployment === "c".repeat(64)),
-        activeSites: () => ["a1", "a2"].map(id => open(id).activeSite()).filter(Boolean) });
+        activeSites: (scope, release, through) => ["a1", "a2"].map(id => open(id).activeSite(
+          fault === "partition" ? "8".repeat(64) : scope,
+          fault === "release" ? { ...release, cache: "cold" } : release,
+          fault === "stale" ? through - 1 : through)).filter(Boolean) });
       if (method === "views" || method === "spans") {
         try { return Response.json(meter()[method]()); } catch { return Response.json("refused"); }
       }

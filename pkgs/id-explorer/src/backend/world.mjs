@@ -212,12 +212,14 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
 
   // Private roster lookup for the host's activeSites callback. Never
   // project a checkpoint, caller, route or world name to the collector.
-  function activeSite() {
-    const { state } = load();
+  function activeSite(scope, release, through) {
+    const { state, at } = load();
     permit("meter", state.version);
+    check(key(scope) && scope === metering.scope && natural(through) && state.updated <= through && through <= at);
+    check(JSON.stringify(runScope(release)) === JSON.stringify(runScope(metering.tags)));
     if (state.status !== "ready" || state.version !== metering.version || revoked(state.version)) return null;
     const m = resolve(state.version);
-    const tags = pool.meter(instance);
+    const tags = pool.meter(instance, through);
     if (!tags) return null;
     check(instance === metering.slot && m.artifact === metering.artifact &&
       JSON.stringify(tags) === JSON.stringify(runScope(metering.tags)) &&
@@ -295,7 +297,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     const catching = backlog > steps;
     const event = catching || action === "join" ? null : action === "wake" ?
       { op: "interval", due: state.due } : action === "view" ? { op: "view" } : { op: "input", payload: input.payload };
-    let site, observation;
+    let scope, site, observation;
     if (steps || event) {
       const fence = pool.reservation(instance);
       if (fence.pending) return { status: "backpressure" };
@@ -303,7 +305,10 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
       const reserved = pool.reserve(instance, sequence, m.budget);
       if (!reserved.ok) return { status: "capacity", reason: reserved.reason, metric: reserved.metric };
       if (metering) {
-        try { site = activeSite(); } catch { /* unavailable or unauthorized */ }
+        try {
+          scope = metering.scope;
+          site = activeSite(scope, metering.tags, clock());
+        } catch { /* unavailable or unauthorized */ }
       }
       let settled = false;
       try {
@@ -373,7 +378,7 @@ export function hostedWorld({ storage, pool, instance, now = Date.now, authority
     // must never reject a completed input or cause execution to retry.
     if (observation) {
       try {
-        const current = activeSite();
+        const current = activeSite(scope, metering.tags, clock());
         if (current?.deployment === site.deployment && current.instance === site.instance)
           Promise.resolve(metering.send(site, observation)).catch(() => {});
       } catch { /* withdrawal or failed delivery */ }

@@ -114,3 +114,46 @@ Each completed sync counts pull calls, actual metadata and payload bytes,
 and the number and size of verified chunks reused locally. This excludes
 transport framing. Failed syncs omit the counters because a reserved pull
 can exceed the bytes that actually arrived.
+
+## Active private backend instances
+
+For a host with private backend custody, opt in per installed slot with
+the `metering` option on `hostedWorld`. The host pins `scope`, `tags`,
+the slot name as `slot`, the manifest `version` and `artifact`, and two
+opaque 256-bit digests as `deployment` and `instance`. Assign a fresh
+instance digest when replacing a slot or its storage. Only an authorized
+host can supply the optional trace `parent`. Keep all of these options,
+the slot roster and the delivery callback outside the player protocol.
+
+Both the world authority and the capacity pool require the `meter` grant.
+The host's `send(site, sample)` schedules delivery to the matching private
+collector and handles any asynchronous work using its runtime's lifetime
+mechanism. Give the collector an independently authenticated source and
+recheck its write and span permissions. Never expose the callback or accept
+source fields from the guest. Do not share the backend scheduler's alarm
+with the durable collector.
+
+For a synchronous host snapshot, use the already admitted world handles
+for this principal and release. Supply the following callback on the
+meter. The clock must agree with the backend clock.
+
+```js
+activeSites: (scope, tags, through) => worlds.map((world) => world.activeSite(scope, tags, through)).filter(Boolean);
+```
+
+For separate actors, the host must obtain an authorized assignment
+snapshot at the requested cutoff. An unavailable or stale roster fails
+the read. Paused and revoked assignments disappear from both active
+levels. Resuming or installing a new world generation starts a new
+instance series, even if the clock has not advanced. A pool pressure
+pause hides the same generation until capacity recovery. Historical
+samples remain in the app summary until expiry.
+
+A `server` / `turn` span counts one committed executor invocation,
+including a catch-up chunk. Elapsed time is the executor's receipt
+time in milliseconds. For a remote placement, transferred bytes count
+the actual request and response bodies on the private service binding.
+Local invocations omit this counter. The authority check runs before
+execution and again after checkpoint commit. Failed, duplicated or
+uncommitted calls add no successful turn. The capacity ledger remains
+authoritative for all charges, including interrupted work.
