@@ -81,7 +81,7 @@ def check_manifest(record):
 
 def rclone(*args, missing=False):
     result = subprocess.run(
-        ["rclone", *args], capture_output=True, check=False, timeout=180
+        ["rclone", *args], capture_output=True, check=False, timeout=900
     )
     if missing and result.returncode == 3:
         return b""
@@ -123,15 +123,28 @@ def check_available(base, record):
 def assemble(base, record, archive):
     check_manifest(record)
     sql_sha = hashlib.sha256()
-    with archive.open("xb") as out:
+    with (
+        tempfile.TemporaryDirectory(dir=archive.parent) as scratch,
+        archive.open("xb") as out,
+    ):
         archive.chmod(0o600)
+        work = Path(scratch)
+        names = sorted({chunk_name(chunk) for chunk in record["chunks"]})
+        refs = work / "refs"
+        refs.write_text("".join(name + "\n" for name in names))
+        downloaded = work / "parts"
+        rclone(
+            "copy",
+            "--files-from-raw",
+            str(refs),
+            "--transfers",
+            "8",
+            f"{base}/{CHUNK_DIR}",
+            str(downloaded),
+        )
         for chunk in record["chunks"]:
-            data = rclone(
-                "cat",
-                "--count",
-                str(chunk["bytes"] + 1),
-                f"{base}/{CHUNK_DIR}/{chunk_name(chunk)}",
-            )
+            with (downloaded / chunk_name(chunk)).open("rb") as f:
+                data = f.read(chunk["bytes"] + 1)
             if (
                 len(data) != chunk["bytes"]
                 or hashlib.sha256(data).hexdigest() != chunk["sha256"]
@@ -181,20 +194,29 @@ def publish(local, base, snapshot_id):
         record["sql_sha256"] = sql_sha.hexdigest()
         check_manifest(record)
         found = listing(base)
-        uploaded = 0
-        uploaded_bytes = 0
+        new = {}
         for chunk in record["chunks"]:
             name = chunk_name(chunk)
             if name in found:
                 if found[name] != chunk["bytes"]:
                     raise RuntimeError("existing Drive chunk differs in size")
-                continue
+            else:
+                new[name] = chunk["bytes"]
+        if new:
+            refs = work / "upload-refs"
+            refs.write_text("".join(name + "\n" for name in sorted(new)))
             rclone(
-                "copyto", "--immutable", str(work / name), f"{base}/{CHUNK_DIR}/{name}"
+                "copy",
+                "--immutable",
+                "--files-from-raw",
+                str(refs),
+                "--transfers",
+                "8",
+                str(work),
+                f"{base}/{CHUNK_DIR}",
             )
-            found[name] = chunk["bytes"]
-            uploaded += 1
-            uploaded_bytes += chunk["bytes"]
+        uploaded = len(new)
+        uploaded_bytes = sum(new.values())
         archive = work / "readback.sql.gz"
         assemble(base, record, archive)
         verify(

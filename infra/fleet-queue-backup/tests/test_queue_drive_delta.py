@@ -43,6 +43,13 @@ class DeltaTests(unittest.TestCase):
                 if directory.exists()
                 else b""
             )
+        if verb == "copy":
+            src, dst = map(Path, args[-2:])
+            for name in (
+                Path(args[args.index("--files-from-raw") + 1]).read_text().splitlines()
+            ):
+                self.rclone("copyto", str(src / name), str(dst / name))
+            return b""
         if verb == "copyto":
             src, dst = map(Path, args[-2:])
             if dst.exists():
