@@ -103,7 +103,9 @@ proptest! {
                 return Err(TestCaseError::fail(format!("plan failed: {err}")));
             }
             if let Some(res) = maybe_answer {
-                let at = if *arrive_before_deadline { deadline } else { deadline + 1 };
+                // Production contract: an answer at or after the deadline
+                // is a timeout; "before the deadline" is strictly before.
+                let at = if *arrive_before_deadline { deadline - 1 } else { deadline + 1 };
                 if let Err(err) = collector.record_answer(
                     &peer_id,
                     res.clone(),

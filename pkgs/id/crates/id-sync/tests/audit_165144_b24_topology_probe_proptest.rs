@@ -251,6 +251,9 @@ proptest! {
         ttl in 20u64..100,
         stagger in 1u64..4,
     ) {
+        // The scenario asserts both peers are still fresh at peer-b's
+        // timeout instant, so peer-c's evidence must outlive it.
+        prop_assume!(timeout < stagger + ttl);
         let me_key = SigningKey::from_bytes(&me_seed);
         let b_key = SigningKey::from_bytes(&b_seed);
         let c_key = SigningKey::from_bytes(&c_seed);
