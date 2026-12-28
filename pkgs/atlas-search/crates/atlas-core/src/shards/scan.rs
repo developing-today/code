@@ -130,6 +130,34 @@ fn scan_one(
         .collect())
 }
 
+/// The session-filter gate for the fan-out (#34290): the scan
+/// statement's session-filter subquery joins messages / sessions /
+/// session_labels *inside each shard*, so every selected shard
+/// must carry the per-shard session metadata. A shard without it
+/// fails the query loudly, naming the shard — before #34290 no
+/// shard carried the tables and every filtered query was refused
+/// here, which is what kept the filtered path on the monolith
+/// (blocker B2 of the monolith-retirement preflight).
+fn require_session_metadata(shards: &[&ShardInfo], filters: &Filters) -> Result<()> {
+    let (session_clauses, _) = filters.session_clauses("s2", "l2");
+    if session_clauses.is_empty() {
+        return Ok(());
+    }
+    for s in shards {
+        if !s.session_metadata {
+            return Err(Error::fatal(format!(
+                "shard fan-out: shard {} carries no session metadata \
+                 (messages/sessions/session_labels), so it cannot evaluate \
+                 session-level filters ({}); the shard pipeline's metadata \
+                 step (#34290) has not reached it",
+                s.name,
+                filters.describe()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Fan the exact scan out to the caller's shards in parallel and
 /// merge. A failing shard fails the query: a partial answer that
 /// silently omits a shard is worse than an error.
@@ -137,18 +165,11 @@ pub fn fanout_scan(set: &ShardSet, q: &FanoutQuery<'_>) -> Result<FanoutResult> 
     if q.qvec.is_empty() {
         return Err(Error::fatal("shard fan-out: empty query vector"));
     }
-    let (session_clauses, _) = q.filters.session_clauses("s2", "l2");
-    if !session_clauses.is_empty() {
-        return Err(Error::fatal(
-            "shard fan-out does not support classification/date filters \
-             (--kind/--topic/--project/--client/--since/--until): scan shards carry no \
-             sessions or labels; those queries stay on the monolith",
-        ));
-    }
     // Corpus scope (#16880) rides `filters`, like the ceiling:
     // enforced at shard selection, before any branch query runs.
     let corpora = (!q.filters.corpora.is_empty()).then_some(q.filters.corpora.as_slice());
     let shards = set.select_scoped(q.ceiling, q.topics, corpora)?;
+    require_session_metadata(&shards, q.filters)?;
     // M1 (#7646): never merge across embedding models. Discovery
     // already refused shards that disagree with the consumer, but
     // the scanned set itself is checked here so a set assembled
@@ -279,16 +300,9 @@ pub fn fuse_model_branches(branches: &[Vec<ShardHit>], rrf_k: usize, k: usize) -
 /// model takes exactly the [`fanout_scan`] path, so single-model
 /// output is unchanged.
 pub fn fanout_scan_multi(set: &ShardSet, q: &MultiFanoutQuery<'_>) -> Result<FanoutResult> {
-    let (session_clauses, _) = q.filters.session_clauses("s2", "l2");
-    if !session_clauses.is_empty() {
-        return Err(Error::fatal(
-            "shard fan-out does not support classification/date filters \
-             (--kind/--topic/--project/--client/--since/--until): scan shards carry no \
-             sessions or labels; those queries stay on the monolith",
-        ));
-    }
     let corpora = (!q.filters.corpora.is_empty()).then_some(q.filters.corpora.as_slice());
     let shards = set.select_scoped(q.ceiling, q.topics, corpora)?;
+    require_session_metadata(&shards, q.filters)?;
     // Group by model, preserving selection order within and across
     // groups (first appearance).
     let mut groups: Vec<(String, Vec<&ShardInfo>)> = Vec::new();
@@ -407,19 +421,25 @@ pub struct ShardRefresh {
 }
 
 /// A [`SearchBackend`] that serves the **vector** branch from the
-/// shard core and delegates everything else (FTS, details,
-/// neighbors, messages, notes) to the wrapped backend — the libSQL
-/// monolith until cutover. Chunk ids are the monolith's (the shards
-/// were restored from it with ids preserved), so the monolith
-/// hydrates what the shards ranked.
+/// shard core and delegates the rest (details, neighbors,
+/// messages, notes) to the wrapped backend — the libSQL monolith
+/// until cutover — or to the tier content stores when they are
+/// attached and the successor switch is on (#6664). Chunk ids are
+/// the monolith's (the shards were restored from it with ids
+/// preserved), so either side hydrates what the shards ranked.
 ///
-/// Keyword search deliberately stays on the monolith: TursoDB MVCC
-/// shards have no `chunks_fts` (#5669 deviation, #5755 FTS gap).
-/// Queries carrying session-level filters
-/// (--kind/--topic/--project/--client/--since/--until) likewise stay
-/// on the monolith — both branches, with a diagnostic note — since
-/// scan shards carry no sessions or labels (#6665); `fanout_scan`
-/// itself still refuses such filters loudly for direct callers.
+/// The keyword branch is served by the tier keyword stores when
+/// they are attached (#34290): each store answers the monolith's
+/// own FTS statement over its own chunks and the rankings merge
+/// by rank interleave. Without keyword stores the branch stays on
+/// the wrapped monolith, exactly as before (the MVCC scan shards
+/// and content stores can hold no `chunks_fts` — #5669 deviation,
+/// #5755 FTS gap; see [`super::keyword`]). Session-level filters
+/// (--kind/--topic/--project/--client/--since/--until) are served
+/// by the fan-out itself: shards carry per-shard session metadata
+/// (messages link rows, sessions, session_labels) since #34290,
+/// and a filtered query that selects a shard without it fails
+/// loudly, naming the shard (see [`require_session_metadata`]).
 pub struct ShardedBackend<B> {
     inner: B,
     set: RwLock<Arc<ShardSet>>,
@@ -432,6 +452,9 @@ pub struct ShardedBackend<B> {
     fallback_notes: Mutex<Vec<String>>,
     /// Tier content stores for hydration (#6664), when attached.
     content: Option<Arc<ContentStores>>,
+    /// Tier keyword stores for the FTS branch (#34290), when
+    /// attached.
+    keyword: Option<Arc<super::keyword::KeywordStores>>,
     /// Per-model query embedder for mixed-model sets (#18634),
     /// when attached. Without it a mixed-model scanned set is
     /// refused, exactly as before this slice.
@@ -465,6 +488,7 @@ impl<B: SearchBackend> ShardedBackend<B> {
             fallback_notes: Mutex::new(Vec::new()),
             model_embedder: None,
             content: None,
+            keyword: None,
             source_registry: Mutex::new(None),
             stage_registry: Mutex::new(None),
             hydrate_from_content: false,
@@ -492,6 +516,18 @@ impl<B: SearchBackend> ShardedBackend<B> {
         } else {
             None
         }
+    }
+
+    /// Attach tier keyword stores (#34290): the FTS branch is
+    /// served from them whenever a store admitted by the query's
+    /// ceiling is connected. Without them the branch stays on the
+    /// wrapped monolith, exactly as before.
+    pub fn with_keyword_stores(
+        mut self,
+        stores: Arc<super::keyword::KeywordStores>,
+    ) -> ShardedBackend<B> {
+        self.keyword = Some(stores);
+        self
     }
 
     /// Scope vector scans to these manifest topics.
@@ -674,15 +710,6 @@ impl<B: SearchBackend> ShardedBackend<B> {
     }
 }
 
-/// Whether the filters carry any session-level classification or
-/// date clause — the clauses scan shards cannot evaluate, because
-/// shards hold no sessions or labels (the `fanout_scan` refusal).
-/// The sensitivity ceiling is NOT a session clause: it is enforced
-/// on the shards themselves via the tier ceiling.
-fn has_session_filters(filters: &Filters) -> bool {
-    !filters.session_clauses("s2", "l2").0.is_empty()
-}
-
 fn vector_pool(
     set: &ShardSet,
     topics: Option<&[String]>,
@@ -837,6 +864,21 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
         if let Ok(fallback) = self.fallback_notes.lock() {
             notes.extend(fallback.iter().cloned());
         }
+        if let Some(keyword) = &self.keyword {
+            let names = keyword.store_names(keyword.discovery_ceiling());
+            if !names.is_empty() {
+                notes.push(format!(
+                    "keyword branch served by tier keyword stores: {}",
+                    names.join(", ")
+                ));
+            }
+            for r in &keyword.rejections {
+                notes.push(format!(
+                    "keyword store {} not connected: {}",
+                    r.name, r.reason
+                ));
+            }
+        }
         if let Some(content) = &self.content {
             if self.hydrate_from_content {
                 let names: Vec<&str> = content.stores().iter().map(|s| s.name.as_str()).collect();
@@ -861,53 +903,26 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
 
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools> {
         // Corpus scope (#16880) is enforced at shard selection in
-        // the vector fan-out. Every other route this backend can
-        // take — the monolith fallback for session-filtered
-        // queries, and the FTS branch, which the monolith serves —
-        // cannot scope by corpus, so a scoped query that would take
-        // one fails closed here rather than serving unscoped hits.
-        if !filters.corpora.is_empty() {
-            if has_session_filters(filters) {
-                return Err(Error::fatal(
-                    "corpus scoping is unavailable with session-level filters: those \
-                     queries are served by the wrapped monolith, which carries no \
-                     per-corpus branch filter (#16880)",
-                ));
-            }
-            if q.match_expr.is_some() {
-                return Err(Error::fatal(
-                    "corpus scoping is unavailable for the FTS branch: keyword search \
-                     is served by the wrapped monolith, which carries no per-corpus \
-                     branch filter (#16880)",
-                ));
-            }
+        // the vector fan-out — session-filtered vector queries
+        // included, since #34290 gave the shards session metadata.
+        // The FTS branch cannot scope by corpus (the content stores
+        // carry no per-corpus branch filter), so a scoped query
+        // that asks for it fails closed here rather than serving
+        // unscoped hits.
+        if !filters.corpora.is_empty() && q.match_expr.is_some() {
+            return Err(Error::fatal(
+                "corpus scoping is unavailable for the FTS branch: keyword search \
+                 carries no per-corpus branch filter (#16880)",
+            ));
         }
-        // Session-level filters (#6665): scan shards carry no
-        // sessions or labels, so a filtered query routed to the
-        // fan-out can only fail. Route BOTH branches to the wrapped
-        // monolith instead — it evaluates the filters and the
-        // sensitivity ceiling in its own branch construction — and
-        // record the diagnostic the envelope surfaces. Unfiltered
-        // vector queries keep the shard fan-out below; FTS already
-        // stays on the monolith (shards have no chunks_fts).
-        if q.query_vector.is_some() && has_session_filters(filters) {
-            let mut pools = self.inner.branch_pools(q, filters)?;
-            pools.corpus_watermark = self.current_watermark();
-            if let Ok(mut fallback) = self.fallback_notes.lock() {
-                let note = format!(
-                    "session-level filters present ({}): vector and FTS branches \
-                     served by the wrapped monolith; shard fan-out skipped — \
-                     scan shards carry no sessions or labels (#6665)",
-                    filters.describe()
-                );
-                if !fallback.contains(&note) {
-                    fallback.push(note);
-                }
-            }
-            return Ok(pools);
-        }
-        // FTS (if asked) on the wrapped backend, vector on the
-        // shards, concurrently; fusion happens upstream over both.
+        // FTS (if asked) from the tier keyword stores when they
+        // are attached (#34290), else on the wrapped backend;
+        // vector on the shards, concurrently; fusion happens
+        // upstream over both. Session-level filters ride both
+        // branches natively now: the fan-out evaluates them per
+        // shard (gated by `require_session_metadata`) and the FTS
+        // statement evaluates them inside each keyword store,
+        // which carries sessions + session_labels.
         let fts_query = BranchQuery {
             query_text: None,
             match_expr: q.match_expr.clone(),
@@ -926,8 +941,16 @@ impl<B: SearchBackend> SearchBackend for ShardedBackend<B> {
                 .is_some()
                 .then(|| scope.spawn(move || vector_pool(set, topics, q, filters, model_embedder)));
             let mut pools = BranchPools::default();
-            if q.match_expr.is_some() {
-                pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;
+            if let Some(match_expr) = q.match_expr.as_deref() {
+                let fts_ceiling = TierCeiling::from_sensitivity(filters.max_sensitivity);
+                match self.keyword.as_deref().filter(|k| k.any(fts_ceiling)) {
+                    Some(keyword) => {
+                        pools.fts = keyword.fts_pool(filters, match_expr, q.pool, fts_ceiling)?;
+                    }
+                    None => {
+                        pools.fts = self.inner.branch_pools(&fts_query, filters)?.fts;
+                    }
+                }
             }
             if let Some(h) = vec_handle {
                 let (hits, models, corpora, branch_note) = h
@@ -1039,6 +1062,7 @@ mod tests {
             embedding_model: crate::shards::EMBEDDING_MODEL_ID.to_string(),
             source_unit: None,
             chunks: 0,
+            session_metadata: false,
             endpoint: ShardEndpoint {
                 name: "atlas-core-secret-main-01".into(),
                 location: ShardLocation::File("/nonexistent".into()),

@@ -724,6 +724,11 @@ fn scans_run_in_parallel() {
 
 #[test]
 fn unsupported_filters_fail_loudly_instead_of_dropping_them() {
+    // Oracle: the fixture shards carry no session metadata, so a
+    // session-filtered fan-out cannot evaluate the filter anywhere
+    // it would scan — it must fail loudly (naming a shard) instead
+    // of silently dropping the filter (#34290 gate; before it, all
+    // filtered queries were refused outright, #6665).
     let c = corpus("filters", 61);
     let set = c
         .discover(&LogConnector::new(vec![]), Tier::Internal)
@@ -752,7 +757,8 @@ fn unsupported_filters_fail_loudly_instead_of_dropping_them() {
     .err()
     .unwrap();
     assert!(
-        err.to_string().contains("does not support classification"),
+        err.to_string().contains("carries no session metadata")
+            && err.to_string().contains("atlas-core-"),
         "{err}"
     );
 }
@@ -1002,11 +1008,14 @@ fn sharded_backend_takes_vector_from_shards_and_fts_from_the_monolith() {
 }
 
 #[test]
-fn sharded_backend_routes_filtered_queries_to_the_monolith() {
-    // #6665: a query carrying session-level filters must not die in
-    // the fan-out (scan shards carry no sessions/labels): BOTH
-    // branches come from the wrapped monolith, and the fallback is
-    // reported as a diagnostic note.
+fn sharded_backend_filtered_queries_fail_loudly_without_shard_metadata() {
+    // #34290 supersedes the #6665 monolith detour: filtered queries
+    // are served by the fan-out itself when the shards carry
+    // session metadata, and — the case here, where the fixture
+    // shards predate the metadata step — fail loudly naming a
+    // shard. The wrapped monolith is never consulted for a
+    // filtered query again. (The served-from-shards case is proven
+    // in tests/content_stores.rs, whose fixtures carry metadata.)
     let c = corpus("backend-filtered", 97);
     let set = Arc::new(
         c.discover(&LogConnector::new(vec![Tier::Secret]), Tier::Internal)
@@ -1029,7 +1038,7 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
         None,
     )
     .unwrap();
-    // fanout_scan itself still refuses the same filters loudly.
+    // fanout_scan refuses the same filters loudly, naming a shard.
     assert!(
         fanout_scan(
             &be.shard_set(),
@@ -1044,9 +1053,11 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
         )
         .unwrap_err()
         .to_string()
-        .contains("does not support classification/date filters")
+        .contains("carries no session metadata")
     );
-    let pools = be
+    // branch_pools surfaces the same refusal; no branch is served
+    // by the monolith.
+    let err = be
         .branch_pools(
             &BranchQuery {
                 query_text: None,
@@ -1059,30 +1070,22 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
             },
             &f,
         )
-        .unwrap();
-    assert_eq!(pools.fts[0].chunk_id, 999);
-    assert_eq!(
-        pools.vector.iter().map(|h| h.chunk_id).collect::<Vec<_>>(),
-        vec![888],
-        "filtered vector pool comes from the monolith, not the shards"
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("carries no session metadata"),
+        "{err}"
     );
-    // The monolith saw exactly one call, carrying both branches.
+    // The monolith saw only the FTS-only fallback call (no content
+    // stores are attached here, so the keyword branch keeps its
+    // pre-#34290 home); it was never asked for the vector branch,
+    // and never for both branches at once as the #6665 detour did.
     assert_eq!(
         *be.inner().seen.lock().unwrap(),
-        vec![(Some("nix".to_string()), true)]
+        vec![(Some("nix".to_string()), false)]
     );
-    // The diagnostic names the filters and the reason.
-    let notes = be.notes();
-    assert!(
-        notes.iter().any(|n| {
-            n.contains("served by the wrapped monolith")
-                && n.contains("no sessions or labels")
-                && n.contains("\"kind\"")
-        }),
-        "{notes:?}"
-    );
-    // Vector-only filtered queries fall back the same way.
-    let pools = be
+    // Vector-only filtered queries fail the same way, without any
+    // further monolith call.
+    let err = be
         .branch_pools(
             &BranchQuery {
                 query_text: None,
@@ -1095,9 +1098,12 @@ fn sharded_backend_routes_filtered_queries_to_the_monolith() {
             },
             &f,
         )
-        .unwrap();
-    assert_eq!(pools.vector[0].chunk_id, 888);
-    assert!(pools.fts.is_empty());
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("carries no session metadata"),
+        "{err}"
+    );
+    assert_eq!(be.inner().seen.lock().unwrap().len(), 1);
 }
 
 fn be_inner_seen(

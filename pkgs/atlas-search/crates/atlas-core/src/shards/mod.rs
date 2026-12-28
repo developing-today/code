@@ -28,6 +28,7 @@
 
 pub mod catalog;
 pub mod content;
+pub mod keyword;
 pub mod local;
 pub mod scan;
 
@@ -51,6 +52,10 @@ pub use catalog::{CATALOG_FORMAT, CommittedCatalog, CommittedShard};
 pub use content::{
     ContentStore, ContentStores, content_store_name, discover_content_stores,
     parse_content_store_name,
+};
+pub use keyword::{
+    KeywordStore, KeywordStores, discover_keyword_stores, keyword_store_name,
+    parse_keyword_store_name,
 };
 pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
 pub use scan::{
@@ -510,6 +515,12 @@ pub struct ShardInfo {
     pub source_unit: Option<String>,
     /// `count(*)` of `chunks` at discovery time.
     pub chunks: u64,
+    /// Whether the shard carries the session-metadata tables
+    /// (messages link rows + sessions + session_labels) that the
+    /// fan-out's session-filtered statements join against (#34290).
+    /// Probed at discovery; a session-filtered query that selects
+    /// a shard without them fails loudly, naming the shard.
+    pub session_metadata: bool,
     pub endpoint: ShardEndpoint,
 }
 
@@ -776,15 +787,32 @@ fn probe(
             )));
         }
     }
-    let n = t
-        .pipeline(&[Stmt::new("SELECT COUNT(*) AS n FROM chunks", vec![])])?
-        .into_iter()
+    let mut result_sets = t.pipeline(&[
+        Stmt::new("SELECT COUNT(*) AS n FROM chunks", vec![]),
+        // #34290 session-metadata capability probe: the three
+        // tables the fan-out's session-filter subquery joins.
+        // sqlite_master always exists, so this never errors on a
+        // shard that predates the metadata step — it just counts 0.
+        Stmt::new(
+            "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' \
+             AND name IN ('messages', 'sessions', 'session_labels')",
+            vec![],
+        ),
+    ])?
+    .into_iter();
+    let n = result_sets
         .next()
         .and_then(|rows| rows.into_iter().next())
         .and_then(|r| r.get_i64("n"))
         .ok_or_else(|| {
             Error::backend(format!("shard {}: chunk count unreadable", c.endpoint.name))
         })?;
+    let session_metadata = result_sets
+        .next()
+        .and_then(|rows| rows.into_iter().next())
+        .and_then(|r| r.get_i64("n"))
+        .unwrap_or(0)
+        == 3;
     Ok((
         ShardInfo {
             name: c.endpoint.name.clone(),
@@ -795,6 +823,7 @@ fn probe(
             embedding_model: m.embedding_model.clone().unwrap_or_default(),
             source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
+            session_metadata,
             endpoint: c.endpoint.clone(),
         },
         t,
@@ -1037,6 +1066,95 @@ pub fn open_from_spec_with_options(
         )));
     };
     Ok(Arc::new(set))
+}
+
+/// Open the tier content stores named by the same spec a shard set
+/// was opened with (#34290): the spec grammar is
+/// [`open_from_spec`]'s — `dir:<path>` / `replica:<path>` list a
+/// directory's databases, `turso[:<org>]` lists the org's — and the
+/// content stores among the listed databases are discovered at
+/// `ceiling`. Serve wiring attaches the result wherever it attaches
+/// shards, so hydration and the keyword branch move off the wrapped
+/// monolith together with the vector branch.
+pub fn open_content_stores_from_spec(
+    spec: &str,
+    ceiling: TierCeiling,
+) -> Result<Arc<ContentStores>> {
+    let stores = if let Some(dir) = spec.strip_prefix("dir:") {
+        discover_content_stores(
+            &DirLister { dir: dir.into() },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if let Some(dir) = spec.strip_prefix("replica:") {
+        discover_content_stores(
+            &ReplicaHomeLister {
+                dir: dir.into(),
+                org: DEFAULT_TURSO_ORG.to_string(),
+            },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if spec == "turso" || spec.starts_with("turso:") {
+        let org = spec.strip_prefix("turso:").unwrap_or(DEFAULT_TURSO_ORG);
+        discover_content_stores(
+            &TursoApiLister::from_env(org)?,
+            &StdConnector {
+                creds: TierCredentials::from_env(),
+                local_files: false,
+            },
+            ceiling,
+        )?
+    } else {
+        return Err(Error::fatal(format!(
+            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
+        )));
+    };
+    Ok(Arc::new(stores))
+}
+
+/// Open the tier keyword stores named by the same spec a shard
+/// set was opened with (#34290): the spec grammar is
+/// [`open_from_spec`]'s, and the keyword stores among the listed
+/// databases are discovered at `ceiling`. Serve wiring attaches
+/// the result wherever it attaches shards and content stores, so
+/// the keyword branch moves off the wrapped monolith together
+/// with the vector branch and hydration.
+pub fn open_keyword_stores_from_spec(
+    spec: &str,
+    ceiling: TierCeiling,
+) -> Result<Arc<KeywordStores>> {
+    let stores = if let Some(dir) = spec.strip_prefix("dir:") {
+        discover_keyword_stores(
+            &DirLister { dir: dir.into() },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if let Some(dir) = spec.strip_prefix("replica:") {
+        discover_keyword_stores(
+            &ReplicaHomeLister {
+                dir: dir.into(),
+                org: DEFAULT_TURSO_ORG.to_string(),
+            },
+            &StdConnector::local_files(),
+            ceiling,
+        )?
+    } else if spec == "turso" || spec.starts_with("turso:") {
+        let org = spec.strip_prefix("turso:").unwrap_or(DEFAULT_TURSO_ORG);
+        discover_keyword_stores(
+            &TursoApiLister::from_env(org)?,
+            &StdConnector {
+                creds: TierCredentials::from_env(),
+                local_files: false,
+            },
+            ceiling,
+        )?
+    } else {
+        return Err(Error::fatal(format!(
+            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
+        )));
+    };
+    Ok(Arc::new(stores))
 }
 
 #[cfg(test)]

@@ -375,6 +375,18 @@ fn run_settings(settings: ServeSettings) -> i32 {
             ceiling,
             settings.shard_refresh,
         );
+        // #34290: attach the tier content stores from the same
+        // spec, successor switch on — hydration is served from
+        // them, not the wrapped monolith — and the tier keyword
+        // stores, which serve the keyword branch.
+        match atlas_core::shards::open_content_stores_from_spec(spec, ceiling) {
+            Ok(stores) => backend = backend.with_content_stores(stores, true),
+            Err(e) => return fail(EXIT_FAILURE, &e.to_string()),
+        }
+        match atlas_core::shards::open_keyword_stores_from_spec(spec, ceiling) {
+            Ok(keyword) => backend = backend.with_keyword_stores(keyword),
+            Err(e) => return fail(EXIT_FAILURE, &e.to_string()),
+        }
         // #3125 slice 7: attach the catalog/source-registry so served
         // get-chunk occurrence rows carry `root_id` for registered
         // locators; mirrors atlas-search `cmd_serve`.
