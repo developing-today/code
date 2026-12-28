@@ -94,9 +94,10 @@ export function mountResolutionPlay(region, { signal, allowed, play, replay, sco
     status.textContent = "Checking local permissions…";
     try {
       if (action === check) {
-        const verified = await score(runs.value);
+        const { verified, retracted } = await score(runs.value);
         if (!active()) return close();
-        status.textContent = verified === true ? "Private score verified." : "Score ineligible.";
+        status.textContent = retracted ? "Retracted. Score ineligible." :
+          verified === true ? "Private score verified." : "Score ineligible.";
         return;
       }
       const starting = action === fresh;

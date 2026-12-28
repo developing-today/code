@@ -9,7 +9,7 @@ import { scoreRoutes } from "./namespace-score-fixture.mjs";
 
 test("private Chromium player confirms an altered play, replays exact held data and rejects a withdrawn score", async t => {
   const fixture = await resolutionFixture(t);
-  const { a, b, open, select, play, counts, withdraw, state } = fixture;
+  const { a, b, open, select, drive, counts, withdraw, state } = fixture;
   const board = scoreRoutes(t, fixture);
   const runs = new Map(), submitted = new Map(), failures = [], external = [];
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
@@ -43,25 +43,23 @@ test("private Chromium player confirms an altered play, replays exact held data 
     external.push(url);
     return route.abort();
   });
-  await page.exposeFunction("freshFixture", async () => {
-    try {
-      const { bundle, ...summary } = await play(change => page.evaluate(proposal => window.reviewFixture(proposal), change));
-      runs.set(summary.runId, bundle);
-      return summary;
-    } catch (error) {
-      if (error.code === "declined") return null;
-      failures.push(error);
-      throw error;
-    }
-  });
-  await page.exposeFunction("exactFixture", id => open().replay(runs.get(id)));
-  await page.exposeFunction("scoreFixture", async id => {
-    try {
-      const result = submitted.has(id) ? await board.verify(id) : await board.submit(runs.get(id));
+  const host = open().controls({
+    drive,
+    save: (_owner, id, bundle) => runs.set(id, bundle),
+    load: (_owner, id) => runs.get(id),
+    async verify(_owner, id, bundle) {
+      const result = submitted.has(id) ? await board.verify(id) : await board.submit(bundle);
       submitted.set(id, result);
-      return result.verified === true;
-    } catch (error) { failures.push(error); throw error; }
+      return result;
+    },
   });
+  const expose = (name, call) => page.exposeFunction(name, async (...args) => {
+    try { return await call(...args); }
+    catch (error) { failures.push(error); throw error; }
+  });
+  await expose("freshFixture", () => host.play(change => page.evaluate(proposal => window.reviewFixture(proposal), change)));
+  await expose("exactFixture", host.replay);
+  await expose("scoreFixture", host.score);
 
   await page.goto(origin);
   const button = name => page.getByRole("button", { name, exact: true });
@@ -112,7 +110,7 @@ test("private Chromium player confirms an altered play, replays exact held data 
   await status(/Retracted.*Score ineligible.*Replayed exact/);
   assert.ok((await page.locator("dl").innerText()).includes(a.target));
   await score.click();
-  await status(/Score ineligible/);
+  await status(/Retracted.*Score ineligible/);
   assert.equal(submitted.get(original).status, "ineligible_or_withdrawn");
   state.held = false;
   await exact.click();

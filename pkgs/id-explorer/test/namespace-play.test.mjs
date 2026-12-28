@@ -107,7 +107,7 @@ test("cross-account, modified evidence, stale admission, absent authority and sa
   assert.equal(duplicate.target, original.target);
   assert.equal(duplicate.altered, true);
   assert.equal((await score(duplicate)).verified, false);
-  for (const key of ["active", "authoritative", "current", "pin", "safe", "held"]) {
+  for (const key of ["active", "authoritative", "current", "pin", "safe", "held", "permission"]) {
     state[key] = false;
     assert.equal((await score(original)).verified, false, key);
     assert.deepEqual((await standings(receipt)).rows, [], key);
@@ -124,6 +124,8 @@ test("the prompt cannot approve changed records, withdrawn data, revoked access 
   select();
   await assert.rejects(play(() => { state.active = false; return true; }));
   state.active = true;
+  await assert.rejects(play(() => { state.permission = false; return true; }));
+  state.permission = true;
   await assert.rejects(play(() => { select(same); return true; }));
   select();
   await assert.rejects(play(() => { withdraw(b); return true; }));

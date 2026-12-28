@@ -32,13 +32,7 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     check(active());
     return takedowns.local(target, trust.local(target, id, purpose));
   };
-  const open = (confirm, snapshot) => new NamespaceOverrides(authority, {
-    ...trust, local,
-    eligible: (row, request) => active() && row.name === query.name && same(snapshot, records()) &&
-      trust.eligible(row, request) === true && takedowns.inspect({ target: row.target }).eligible === true,
-    confirm: async change => active() && await confirm({ ...change, name: args.name }) === true && active(),
-  });
-  const archive = open();
+  const archive = new NamespaceOverrides(authority, { historical: trust.historical, local });
   // The private transcript remains in the host's archive. Keep only the
   // immutable association and its evidence commitment in the authority.
   sql(`CREATE TABLE IF NOT EXISTS namespace_run_resolutions(
@@ -62,7 +56,7 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     const { bytes, version } = held(target, binding);
     check(bytes instanceof Uint8Array && bytes.length <= MAX_ANSWER && digest(bytes) === target &&
       (version === null || typeof version === "string" && validGraphRequest({ name: args.name, version })));
-    return { bytes: new Uint8Array(bytes), binding, version, encoding: "utf8", via: "newest" };
+    return { bytes: new Uint8Array(bytes), binding, version, encoding: "utf8", via: "kept" };
   }
 
   function fresh(result) {
@@ -73,11 +67,12 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
 
   async function start(confirm) {
     check(active());
-    const permission = consent();
+    const permission = structuredClone(consent());
     check(permission?.privateArchive === true && typeof permission.publicGraph === "boolean" && !permission.replicate);
+    const authorized = () => active() && same(permission, consent());
     const seed = crypto.getRandomValues(new BigUint64Array(1))[0];
     const guest = await WebWasmApp.fromModule(module, seed, release);
-    check(active());
+    check(authorized());
     const runId = crypto.randomUUID();
     const run = new RunSession({ ...release, runId, clock, guest, seed, settings: profile.defaults,
       consent: { privateArchive: true, publicGraph: permission.publicGraph } });
@@ -85,16 +80,28 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     const calls = run.issueEffects(request => request.cap === "graph.get" && same(request.args, args));
     check(calls.length === 1 && run.frames.length === 2);
     const snapshot = structuredClone(records());
-    const result = await open(confirm, snapshot).resolve({ app, device, user: owner, query, context: "play", records: snapshot });
-    check(same(snapshot, records()));
-    const { target, binding } = result;
+    const candidates = new Map();
+    const live = new NamespaceOverrides(authority, {
+      ...trust, local,
+      eligible(row, request) {
+        if (!authorized() || !same(snapshot, records()) || row.name !== query.name ||
+          trust.eligible(row, request) !== true || takedowns.inspect({ target: row.target }).eligible !== true) return false;
+        candidates.set(row.binding, { target: row.target, version: row.version || null });
+        return true;
+      },
+      confirm: async change => authorized() && await confirm({ ...change, name: args.name }) === true && authorized(),
+    });
+    const result = await live.resolve({ app, device, user: owner, query, context: "play", records: snapshot });
+    const { target, binding, receipt: { event } } = result;
+    check(authorized() && same(snapshot, records()) && trust.historical(event.key, event.issued, result.id) === true);
     const { bytes, version, encoding, via } = fresh(result);
+    check(same(candidates.get(binding), { target, version }));
     const data = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
     // Resolver confirmation and the final host-side policy check both
     // precede the first and only delivery of the answer to this guest.
     calls[0].resolve({ ref: target, data, size: bytes.length, encoding, name: args.name, version, via });
     const effect = { role, issue: 2, completion: 3, object: target, ref: target, binding, version, via };
-    const guard = () => { check(fresh(result).version === version); };
+    const guard = () => { check(authorized() && fresh(result).version === version); };
     return Object.freeze({
       input(value) { guard(); run.input(value); },
       tick(...values) { guard(); run.tick(...values); },
@@ -146,6 +153,8 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
   // read. No cached "verified" result outlives a local withdrawal.
   function eligible(facts) {
     check(facts.owner === owner && facts.input === input && same(facts.release, release) && current(structuredClone(facts)) === true);
+    const permission = consent();
+    check(permission?.privateArchive === true && permission.publicGraph === true && !permission.replicate);
     const row = link(facts.runId), { target, binding, altered } = row.event;
     const status = local(target, row.ledger, "check");
     check(status?.eligible === true && status.held === true && status.safe === true && status.retracted === false &&
@@ -167,9 +176,41 @@ export function resolutionPlayer({ authority, trust, takedowns, owner, app, devi
     async read(facts) {
       const row = link(facts.runId);
       const exact = await archive.replay(row.ledger, "check");
-      check(exact.publishable && exact.target === row.effect.ref && exact.binding === row.effect.binding);
+      check(active() && exact.publishable && exact.target === row.effect.ref && exact.binding === row.effect.binding);
       return material(exact);
     },
   });
-  return Object.freeze({ start, replay, competition });
+  // Adapt a trusted input loop and private archive to mountResolutionPlay.
+  // Only summaries cross the host UI boundary. No evidence, keys or
+  // eligibility inputs are exposed to the guest or chosen by the browser.
+  function controls({ drive, save, load, verify }) {
+    async function play(confirm) {
+      let session;
+      try { session = await start(confirm); }
+      catch (error) {
+        if (error.code === "declined") return null;
+        throw error;
+      }
+      await drive({ input: session.input, tick: session.tick });
+      const { bundle, ...view } = session.finish();
+      await save(owner, view.runId, bundle);
+      check(active());
+      return view;
+    }
+    async function recorded(runId) {
+      const row = link(runId);
+      const bundle = await load(owner, runId);
+      check(active() && bundle?.header.runId === runId && row.digest === sha256HexSync(text(bundle)));
+      return bundle;
+    }
+    async function score(runId) {
+      const result = await verify(owner, runId, await recorded(runId));
+      const { event, ledger } = link(runId);
+      const status = local(event.target, ledger, "check");
+      check(status?.eligible === true && typeof status.retracted === "boolean");
+      return { verified: result.verified === true && status.retracted === false, retracted: status.retracted };
+    }
+    return Object.freeze({ play, replay: async runId => replay(await recorded(runId)), ...(verify ? { score } : {}) });
+  }
+  return Object.freeze({ start, replay, competition, controls });
 }

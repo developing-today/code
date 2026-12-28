@@ -110,13 +110,16 @@ export async function resolutionFixture(t, projected) {
     publishRunEvidence: () => assert.fail("No replication"),
   };
   const host = open();
-  async function play(confirm = () => assert.fail("Unexpected confirmation")) {
-    const session = await host.start(confirm);
+  function drive(session) {
     state.now += 800;
     session.input("a");
     state.now += 800;
     session.input("d");
     state.now += 700;
+  }
+  async function play(confirm = () => assert.fail("Unexpected confirmation")) {
+    const session = await host.start(confirm);
+    drive(session);
     return session.finish();
   }
   async function score({ bundle }, competition = open().competition) {
@@ -126,5 +129,5 @@ export async function resolutionFixture(t, projected) {
   const counts = () => ["namespace_resolution_ledgers", "namespace_run_resolutions"]
     .map(table => sql("SELECT count(*) AS n FROM " + table)[0].n);
   const select = (override = changed) => { state.records = [authored, override]; };
-  return { a, b, open, play, score, standings, select, counts, withdraw, same, state, sql, rows, env, trust };
+  return { a, b, open, play, drive, score, standings, select, counts, withdraw, same, state, sql, rows, env, trust };
 }
