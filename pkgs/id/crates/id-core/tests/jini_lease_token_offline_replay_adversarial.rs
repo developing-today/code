@@ -246,9 +246,8 @@ fn offline_replay_renewal_delegate_chain_enforces_attenuation_depth_and_pinning(
         .attenuate(del2.verifying_key().to_bytes(), 20_000, 30_000, 4, &del1)
         .unwrap();
     assert!(!child.capabilities_exercisable());
-    let leaf =
-        LeaseRenewalDelegate::verify_chain(&[root.clone(), child.clone()], &pinned_token, 4)
-            .unwrap();
+    let chain = [root.clone(), child.clone()];
+    let leaf = LeaseRenewalDelegate::verify_chain(&chain, &pinned_token, 4).unwrap();
     assert_eq!(leaf, &child);
 
     // Empty chain, depth cap exceeded, reversed order, and tampered signature fail closed.
