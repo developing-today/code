@@ -20,7 +20,7 @@ proptest! {
         probe_world in "[a-z0-9_-]{0,24}",
     ) {
         let def = DhtPolicy::default();
-        prop_assert_eq!(def, DhtPolicy::Off);
+        prop_assert_eq!(&def, &DhtPolicy::Off);
         prop_assert!(def.is_off());
         prop_assert!(!def.is_on());
         prop_assert!(!def.is_server_wide());
@@ -49,7 +49,7 @@ proptest! {
         let policy = DhtPolicy::from_worlds(worlds);
 
         if expected_set.is_empty() {
-            prop_assert_eq!(policy, DhtPolicy::Off);
+            prop_assert_eq!(&policy, &DhtPolicy::Off);
             prop_assert!(policy.is_off());
             prop_assert!(!policy.is_on());
             prop_assert!(!policy.is_server_wide());
