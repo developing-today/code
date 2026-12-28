@@ -391,18 +391,44 @@ test("a catalog exchange rejects ordinary checkout, substituted amounts, expired
 });
 
 test("withdrawal after both holds bars release and refunds both parties in their original units", async t => {
-  const { desk, signed, withdraw, exchange, decisions, checkDecision, give, take, treasury, buyer } = await listed(t);
+  const { desk, signed, withdraw, exchange, decisions, checkDecision, give, take, treasury, buyer, restart } = await listed(t);
   const order = await desk.authorize(await signed({}));
   const id = await decisions.begin(order);
   const proofs = [await exchange.prepare(order, "take"), await exchange.prepare(order, "give")];
   await withdraw();
   assert.equal(order.current(), false);
   await assert.rejects(decisions.decide(id, proofs, "release"));
-  const proof = await decisions.decide(id, proofs, "refund");
-  await exchange.apply(id, platform, "take");
-  await exchange.apply(id, goods, "give");
-  await checkDecision(decisions, order, proof, "refund");
+  const restored = await restart();
+  const proof = await restored.exchange.recoverListing(id);
+  await checkDecision(restored.decisions, order, proof, "refund");
+  assert.deepEqual(await restored.exchange.recoverListing(id), proof);
   assert.equal((await give.account(treasury.id)).available, "17");
   assert.equal((await take.account(buyer.id)).available, "9");
   for (const ledger of [give, take]) assert.equal((await ledger.account("escrow")).held, "0");
+});
+
+test("a committed listed exchange survives partial delivery, restart and subsequent delisting", async t => {
+  const { desk, signed, withdraw, exchange, decisions, restart, released } = await listed(t);
+  const order = await desk.authorize(await signed({}));
+  await assert.rejects(exchange.recoverListing(order.id));
+  const id = await decisions.begin(order);
+  const receipts = [await exchange.prepare(order, "take"), await exchange.prepare(order, "give")];
+  const decision = await decisions.decide(id, receipts, "release");
+  await exchange.apply(id, platform, "take");
+  assert.equal(decisions.complete(id), false);
+  await withdraw();
+  assert.equal(order.current(), false);
+  const restored = await restart();
+  assert.deepEqual(await restored.exchange.recoverListing(id), decision);
+  await released(order, false);
+  assert.deepEqual(await restored.exchange.recoverListing(id), decision);
+  await released(order, false);
+});
+
+test("listed recovery cannot finalize an ordinary desk order", async t => {
+  const { authorize, exchange, decisions } = await fixture(t);
+  const order = await authorize("balance");
+  await decisions.begin(order);
+  await assert.rejects(exchange.recoverListing(order.id));
+  assert.equal(decisions.decision(order.id), null);
 });
