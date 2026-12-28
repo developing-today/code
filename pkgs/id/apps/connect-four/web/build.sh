@@ -13,8 +13,8 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-web-wasm/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-web-wasm && bash ./build-host.sh >/dev/null)
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=connect-four-web.wasm
-$WASM_OPT -Os --all-features connect-four-web.wasm -o connect-four-web.wasm.opt
+"$ROC" build --no-cache main.roc --target=wasm32 --wasm-memory=8454144 --output=connect-four-web.wasm
+"$WASM_OPT" -Oz --all-features connect-four-web.wasm -o connect-four-web.wasm.opt
 mv connect-four-web.wasm.opt connect-four-web.wasm
 $WASM_TOOLS strip connect-four-web.wasm -o connect-four-web.wasm.stripped
 mv connect-four-web.wasm.stripped connect-four-web.wasm
