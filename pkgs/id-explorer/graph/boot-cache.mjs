@@ -10,7 +10,7 @@ const encoder = new TextEncoder();
 const encode = value => encoder.encode(JSON.stringify(value));
 const keyOf = value => digest(encode(value)).slice(-64);
 const indexBudget = 1 << 20;
-const contexts = new WeakMap();
+const contexts = new WeakMap(), inspections = new WeakMap();
 const scopeToken = value => typeof value === "string" && /^[A-Za-z0-9._:/-]{1,160}$/.test(value);
 
 // Protect the index as well as the bytes. The trusted host provides an
@@ -157,14 +157,25 @@ function metadata(options) {
   return { id:keyOf([tier,options.id]), byte:hash=>keyOf([tier,hash]) };
 }
 
+// A manual install and several independent release closures can share
+// a plan. Removing one attachment cannot evict another one's exact pin.
+function attachment(installation) {
+  check(installation === undefined || graphId(installation),"cache-scope");
+  return installation ?? "manual";
+}
+const attachments = row => row?.pins ?? (row?.pinned ? ["manual"] : []);
+
 export async function removeBootCache(cache, options) {
   const ctx = contexts.get(cache);
   check(ctx,"cache-host");
-  const { id } = metadata(options);
+  const { id } = metadata(options), pin = attachment(options.installation);
   return ctx.run(async () => {
-    const rows = await ctx.inventory();
+    const rows = await ctx.inventory(), prior = rows.find(row=>row.id===id);
+    if (!prior) return false;
+    const pins = attachments(prior);
+    if ((prior.pinned || options.installation !== undefined) && !pins.includes(pin)) return false;
     const next = rows.filter(row => row.id !== id);
-    if (next.length === rows.length) return false;
+    if (pins.length > 1) next.push({ ...prior,pins:pins.filter(item=>item!==pin) });
     await ctx.replace(next);
     check(await ctx.discard(removed(rows,next)) === 0,"cache-cleanup");
     return true;
@@ -181,7 +192,7 @@ export async function manageBoot(options, plan, load) {
   check(inspect || (options.store instanceof Map && !options.store.size &&
     options.local === undefined),"cache-stage");
   const policy = ctx.policy(), { settings, version } = policy;
-  const { id, byte } = metadata(options);
+  const { id, byte } = metadata(options), pin = attachment(options.installation);
   const { appId, buildSha256, variantHash } = plan.variant;
   check(scopeToken(appId) && [buildSha256,variantHash].every(value =>
     typeof value === "string" && /^[a-f0-9]{64}$/.test(value)), "cache-scope");
@@ -247,7 +258,9 @@ export async function manageBoot(options, plan, load) {
       }
     }
     if (!inspect && before?.pinned) check(policy.ceilings.pin?.value !== false,"pin-refused");
-    const entry = { id, app, items, pinned:intent === "install" || !!before?.pinned,
+    const pins = [...attachments(before)];
+    if (intent === "install" && !pins.includes(pin)) pins.push(pin);
+    const entry = { id, app, items, pins, pinned:pins.length>0,
       at:now, retainMs:settings.retainMs, checkedAt:status === "current" ? now : before.checkedAt,
       version, denied:false };
     const keep = entry.pinned || settings.retainMs > 0;
@@ -278,7 +291,8 @@ export async function manageBoot(options, plan, load) {
       }
       const state = prior && expired(prior,now,settings) ? "expired" :
         missing ? (prior ? "incomplete" : "missing") : prior?.pinned ? "pinned" : "cached";
-      return { state, missing, pinned:!!prior?.pinned, policyVersion:version, revalidation:status,
+      return { state, missing, pinned:!!prior?.pinned, attached:attachments(prior).includes(pin),
+        policyVersion:version, revalidation:status,
         requiredBytes:total([entry]), userBytes:total(rows), appBytes:total(rows.filter(row=>row.app===app)),
         quotaConflict, pinConflict:!!prior?.pinned && (!settings.pin || quotaConflict) };
     });
@@ -286,7 +300,8 @@ export async function manageBoot(options, plan, load) {
       await checkBundleSet(plan.rows,config);
       current();
       notify(summary.state);
-      return summary;
+      inspections.set(summary,{ ctx, entry, verified });
+      return Object.freeze(summary);
     }
     if (status === "stale" || options.offline === true) check(!missing,"missing");
     const result = await load({ ...config, store:staging });
@@ -335,4 +350,70 @@ export async function manageBoot(options, plan, load) {
     notify(reasons.includes(error.code) ? error.code : "failed");
     throw error;
   }
+}
+
+// The opaque inspected values bind the exact scopes, sizes and verified
+// holdings. Simulate all pins together before transferring the first body.
+export async function previewBootPins(cache, summaries) {
+  const ctx = contexts.get(cache);
+  check(ctx && Array.isArray(summaries) && summaries.length && summaries.length <= 64,"cache-scope");
+  const entries = [], held = new Set();
+  const { settings, version } = ctx.policy();
+  for (const summary of summaries) {
+    const proof = inspections.get(summary);
+    check(proof?.ctx === ctx && proof.entry.version === version,"cache-scope");
+    entries.push({ ...proof.entry, pinned:true });
+    for (const key of proof.verified) held.add(key);
+  }
+  return ctx.run(async () => {
+    let rows = await ctx.inventory(), quotaConflict = false;
+    try {
+      for (const entry of entries) rows = reserve(rows,entry,settings,ctx.deviceBytes);
+    } catch (error) {
+      if (error.code !== "cache-quota") throw error;
+      quotaConflict = true;
+    }
+    let missingBytes = 0;
+    for (const [key,size] of files(entries)) if (!held.has(key)) missingBytes+=size;
+    ctx.active();
+    return { requiredBytes:total(entries), missingBytes, quotaConflict, policyVersion:version };
+  });
+}
+
+// Only opaque immutable closure IDs go in this encrypted bookmark. A
+// bookmark is never accepted as a name authorization or an executable.
+export async function lastBootInstall(cache, slot, update) {
+  const ctx = contexts.get(cache);
+  check(ctx && graphId(slot) && (update === undefined || graphId(update)),"cache-scope");
+  return ctx.run(async () => {
+    const name = ctx.prefix + "last:" + keyOf(slot);
+    if (update !== undefined) await ctx.write(name,encoder.encode(update));
+    const saved = await ctx.read(name,128);
+    if (!saved) return null;
+    const id = new TextDecoder().decode(saved);
+    check(graphId(id) && (update===undefined || id===update),"cache-corrupt");
+    return id;
+  });
+}
+
+// The account can remove an entire install even after the host retracts
+// it. Other closures and manual pins referencing the same plan survive.
+export async function forgetBootInstall(cache, slot, installation) {
+  const ctx = contexts.get(cache);
+  check(ctx && graphId(slot) && graphId(installation),"cache-scope");
+  return ctx.run(async () => {
+    const rows = await ctx.inventory(), next = [];
+    for (const row of rows) {
+      const pins = attachments(row);
+      if (!pins.includes(installation)) next.push(row);
+      else if (pins.length>1) next.push({ ...row,pins:pins.filter(pin=>pin!==installation) });
+    }
+    await ctx.replace(next);
+    const last = "last:" + keyOf(slot);
+    const saved = await ctx.read(ctx.prefix+last,128);
+    const keys = removed(rows,next);
+    if (saved && new TextDecoder().decode(saved)===installation) keys.push(last);
+    const cleanupPending = await ctx.discard(keys);
+    return { removed:rows.length-next.length, cleanupPending };
+  });
 }
