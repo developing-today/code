@@ -464,6 +464,8 @@ function withdrawPlayer(query, viewer) {
   query("DELETE FROM wake_proofs WHERE id=?", viewer);
   query("DELETE FROM league_scores WHERE id=?", viewer);
   query("DELETE FROM league_entries WHERE id=?", viewer);
+  if (tableExists(query, "private_board_receipts"))
+    query("DELETE FROM private_board_receipts WHERE owner=?", viewer);
   query("DELETE FROM league_players WHERE id=?", viewer);
   query(
     `INSERT INTO league_optout(id, withdrawn_at) VALUES(?,?)
@@ -1040,6 +1042,8 @@ function boardSnapshot(query, host, viewer, opts, id) {
         trustFilter !== "verified_tier" && boardTrust(r) !== trustFilter ||
         build && build !== r.buildSha256 || revision && revision !== r.revision ||
         since !== null && r.receivedAt < since || until !== null && r.receivedAt > until) continue;
+    if (host.inputSetup({ owner, runId: run_id, appId: scope, buildSha256: r.buildSha256 }) !== r.board.input)
+      continue;
     const cutoff = cutoffs.get(owner);
     if (cutoff !== undefined && !(r.startedAt > cutoff && r.receivedAt > cutoff &&
         r.startedAt + r.elapsedMs > cutoff && updated_at > cutoff)) continue;
@@ -1738,8 +1742,14 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
         checkPageAccess(query, opts.scope, viewer, false);
       }
       if (host) {
-        const board = await privateStandings(query, host, env, viewer, opts, boardId);
-        return Response.json(board, { headers });
+        try {
+          const board = await privateStandings(query, host, env, viewer, opts, boardId);
+          return Response.json(board, { headers });
+        } catch (error) {
+          if (!committed) throw error;
+          return Response.json({ format: "id.leaderboard/v1", ok: true, standingsUnavailable: true,
+            board: boardId, scope: opts.scope, rows: [], viewerRank: null }, { headers });
+        }
       }
       if (committed) {
         try {

@@ -25,9 +25,12 @@ export function privateScoreHost({ competition, storage, inputSetup, issuer }) {
         sql("DELETE FROM private_board_receipts WHERE issuer=? AND owner=? AND run_id=?", issuer, owner, id);
     },
     list(scope, id) {
+      const [size] = sql(`SELECT count(*) AS n, sum(bytes) AS bytes FROM (
+        SELECT length(CAST(proof AS BLOB)) AS bytes FROM private_board_receipts
+        WHERE issuer=? AND app_id=? AND board_id=? LIMIT 513)`, issuer, scope, id);
+      if (size.n > 512 || size.bytes > 4 << 20) throw Error("Competition capacity exceeded");
       const rows = sql(`SELECT owner,run_id,result_id,proof,updated_at FROM private_board_receipts
         WHERE issuer=? AND app_id=? AND board_id=? ORDER BY owner,run_id LIMIT 513`, issuer, scope, id);
-      if (rows.length > 512) throw Error("Competition capacity exceeded");
       return rows;
     },
     async project(env, before, owner, row, receipt) {

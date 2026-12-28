@@ -54,18 +54,19 @@ async function capture(game, runId, data, consent) {
   return { header, frames };
 }
 
-function harness(t) {
+function harness(t, { featured = false, strengthen, inputSetup, onRead } = {}) {
   const catalog = catalogDb(), states = new Map(), keys = new Map();
   const signer = { get: k => keys.get(k), put: (k, v) => keys.set(k, v), transaction: fn => fn(signer) };
   const sql = (query, ...args) => catalog.sql.exec(query, ...args).toArray();
   t.after(() => { catalog.close(); for (const row of states.values()) row.storage.close(); });
   const held = new Map(), withdrawn = new Set(), publications = [];
   const competition = scoreBoards({
-    profiles: [current.profile, earlier.profile],
+    profiles: [{ ...current.profile, protection: { ...protection, featured } }, earlier.profile], strengthen,
     current: ({ runId }) => !withdrawn.has(runId),
     read(query) {
       assert.deepEqual(query.args, { name });
       assert.equal("data" in query || "answer" in query, false);
+      onRead?.(query);
       const data = held.get(query.owner + query.runId);
       if (data === undefined) return null;
       return { bytes: encode(data), binding: digest(encode("binding-" + data)), encoding: "utf8", version: "1", via: "newest" };
@@ -75,7 +76,7 @@ function harness(t) {
     ...runServices(signer, { put: () => publications.push("replication") }, issuer),
     RUN_VALIDATORS: { [appId]: { ...current.profile.release, module: current.module } },
     PRIVATE_SCORE_HOST: privateScoreHost({ storage: catalog, issuer, competition,
-      inputSetup: ({ runId }) => runId.startsWith("touch") ? "touch/v1" : "keyboard/v1" }),
+      inputSetup: inputSetup ?? (({ runId }) => runId.startsWith("touch") ? "touch/v1" : "keyboard/v1") }),
     STORE: {
       idFromName: name => name,
       get(id) {
@@ -111,7 +112,7 @@ function harness(t) {
     assert.equal(res.headers.get("cache-control"), "private, no-store");
     return reply;
   };
-  return { env, post, sql, submit, league, withdrawn, publications };
+  return { env, post, sql, submit, league, withdrawn, publications, held };
 }
 
 test("stored graph effects feed one signed public ranking without exposing the private run", async t => {
@@ -216,12 +217,66 @@ test("a concurrent deletion wins over a cached verification and a stale rank rea
   assert.deepEqual((await league()).rows, []);
 });
 
+test("featured public ranks still require a live stored witness and server attestation", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 5000 });
+  const { post, submit, league, held } = harness(t, { featured: true, strengthen: proof => {
+    assert.equal(proof.mode, "live");
+    return sha256HexSync(proof.evidenceSha256);
+  } });
+  const replay = await submit(alice, "protected");
+  assert.equal(replay.verified, false);
+  const { header, frames } = await capture(current, "protected-new", "standard");
+  // Use the server-issued challenges on a fresh run, never a resubmission
+  // of the first transcript with a client-asserted trust level.
+  held.set(bob + header.runId, "standard");
+  let { witnessToken } = await post(bob, "start", { ...header, liveWitness: true });
+  let outcome;
+  for (const frame of frames) {
+    t.mock.timers.tick(frame.dtMs || 10);
+    outcome = await post(bob, header.runId + "/frames", { frames: [frame], witnessToken });
+    witnessToken = outcome.witnessToken;
+  }
+  assert.equal(outcome.verified, true, outcome.verificationStatus);
+  assert.equal(outcome.receipt.mode, "live");
+  assert.match(outcome.receipt.board.attestation, /^[a-f0-9]{64}$/);
+  assert.deepEqual((await league("&trust=audited")).rows.map(r => r.playerId), [bob]);
+  assert.deepEqual((await league("&trust=verified")).rows, []);
+});
+
+test("an enrolled scope requires explicit consent and never serves partial or stale results", async t => {
+  let setup = "keyboard/v1";
+  const { env, submit, league, sql } = harness(t, { inputSetup: () => setup });
+  const { header } = await capture(current, "missing-consent", "standard");
+  delete header.consent;
+  const res = await routeRuns(new Request(issuer + "/try/runs/start", {
+    method: "POST", headers: { origin: issuer, "content-type": "application/json" }, body: JSON.stringify(header),
+  }), env, { id: alice });
+  assert.equal(res.status, 400);
+  assert.equal((await submit(alice, "valid-consent")).verified, true);
+  setup = null;
+  assert.deepEqual((await league()).rows, []);
+  setup = "keyboard/v1";
+  const validators = env.RUN_VALIDATORS;
+  delete env.RUN_VALIDATORS;
+  assert.deepEqual((await league()).rows, []);
+  env.RUN_VALIDATORS = validators;
+  assert.equal((await league()).totalPlayers, 1);
+  sql(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<512)
+    INSERT INTO private_board_receipts SELECT issuer,owner,run_id || n,app_id,board_id,result_id,proof,updated_at
+    FROM private_board_receipts,seq`);
+  await league("", null, 503);
+  assert.equal((await league("", alice, 200, { action: "withdraw" })).totalPlayers, 0);
+  assert.deepEqual(sql("SELECT owner FROM private_board_receipts"), []);
+});
+
 // Run automatically when the first-party archive helper is present. The
 // explicit switch turns a missing prerequisite into a failure in stack CI.
 if (process.env.ID_ARCHIVED_BOARD === "1" || existsSync(new URL("../score-validator-history.mjs", import.meta.url))) {
   test("an approved earlier graph validator shares an explicit default and loses rank on evidence loss", async t => {
     const { prepareScoreHistory } = await import("../score-validator-history.mjs");
-    const { env, submit, league, post, publications } = harness(t);
+    const { env, submit, league, post, publications } = harness(t, {
+      onRead: ({ runId }) => { if (runId === "midflight") allowed = false; },
+    });
     const { revision, appVersion, buildSha256 } = earlier.profile.release;
     const { descriptor, objects } = collect(revision, path => {
       if (path === "player/catalog.json")
@@ -255,7 +310,16 @@ if (process.env.ID_ARCHIVED_BOARD === "1" || existsSync(new URL("../score-valida
     assert.equal((await post(alice, "earlier-run/verify", {})).verified, false);
     descriptorBytes = doc;
     assert.equal((await league()).totalPlayers, 2);
-    allowed = false;
+    const index = env.RUN_VALIDATOR_HISTORY;
+    delete env.RUN_VALIDATOR_HISTORY;
+    assert.deepEqual((await league()).rows.map(r => r.score), [30]);
+    env.RUN_VALIDATOR_HISTORY = Object.freeze([index[0], index[0]]);
+    assert.deepEqual((await league()).rows.map(r => r.score), [30]);
+    env.RUN_VALIDATOR_HISTORY = index;
+    const sign = t.mock.method(env, "signRunReceipt");
+    assert.equal((await submit(bob, "midflight", { game: earlier })).verified, false);
+    assert.equal(allowed, false);
+    assert.equal(sign.mock.callCount(), 0);
     assert.deepEqual((await league()).rows.map(r => r.score), [30]);
     assert.equal((await post(alice, "earlier-run/verify", {})).verified, false);
     assert.equal((await submit(bob, "withdrawn-old", { game: earlier })).verified, false);

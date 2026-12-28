@@ -1888,6 +1888,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       if (read.error) return read.error;
       let body;
       try { body = JSON.parse(read.text); } catch { return fail(400, "Invalid JSON."); }
+      const raw = isPlain(body?.header) ? body.header : body;
+      if (raw?.appId && scoreHost(env, raw.appId) &&
+          (typeof raw.consent?.publicGraph !== "boolean" || typeof raw.consent?.privateArchive !== "boolean" ||
+           raw.consent.replicate !== undefined && typeof raw.consent.replicate !== "boolean"))
+        return fail(400, "Explicit competition consent required.");
 
       const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
         method: "POST",

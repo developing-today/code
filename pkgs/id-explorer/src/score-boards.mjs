@@ -143,6 +143,32 @@ function eligible(registry, profile, claims, env) {
   }));
 }
 
+// At the catalog boundary a previously installed release can become
+// historical. Require a unique, still-registered validator matching the
+// signed identity before consulting the archive. A mode change never
+// lets a score bypass its original historical authorization.
+function selectedHistory(env, claims) {
+  const { appId, buildSha256, board: { appVersion }, validatorRelease } = claims;
+  if (!env.PRIVATE_SCORE_HOST) return validatorRelease;
+  const installed = env.RUN_VALIDATORS?.[appId], index = env.RUN_VALIDATOR_HISTORY;
+  check(installed?.module instanceof WebAssembly.Module &&
+    (index === undefined || Array.isArray(index) && Object.isFrozen(index) && index.length <= 32));
+  const matches = (index ?? []).filter(({ evidence: e }) =>
+    e.appId === appId && e.buildSha256 === buildSha256 && e.appVersion === appVersion);
+  const key = releaseKey({ ...claims, appVersion });
+  if (installed.buildSha256 === buildSha256 &&
+      (installed.appVersion === undefined || installed.appVersion === appVersion)) {
+    check(!matches.length && !validatorRelease && releaseKey({ ...installed, appId, appVersion }) === key);
+    return null;
+  }
+  check(matches.length === 1);
+  const [entry] = matches, { evidence, module } = entry;
+  check(Object.isFrozen(entry) && Object.isFrozen(evidence) && module instanceof WebAssembly.Module &&
+    WebAssembly.Module.imports(module).length === 0 && evidence.schema === "id.score.history/v1" &&
+    releaseKey(evidence) === key && (!validatorRelease || text(evidence) === text(validatorRelease)));
+  return evidence;
+}
+
 // A signed historical result still needs the approved immutable descriptor.
 // Deduplicate lookups within one read only, never across retractions.
 async function historyAvailable(env, evidence, cache) {
@@ -272,15 +298,24 @@ export function scoreBoards({ profiles, current, read, strengthen }) {
       const accepted = [], history = new Map();
       for (const receipt of receipts) {
         const row = await candidate(registry, env, receipt, appId, id);
-        if (row && await historyAvailable(env, row.claims.validatorRelease, history)) accepted.push(row);
+        if (!row) continue;
+        try {
+          const archived = selectedHistory(env, row.claims);
+          if (eligible(registry, row.profile, row.claims, env) && await historyAvailable(env, archived, history))
+            accepted.push({ ...row, archived });
+        } catch { /* Missing authority or validator. */ }
       }
       // Recheck eligibility after the last asynchronous signature check.
       // A withdrawn score must not survive in a cached rank or as a loser
       // that suppresses a lower, still eligible score from the same player.
       const best = new Map();
       let included = false;
-      for (const { claims, profile, resultId } of accepted) {
-        if (!eligible(registry, profile, claims, env)) continue;
+      for (const { claims, profile, resultId, archived } of accepted) {
+        try {
+          if (selectedHistory(env, claims) !== archived ||
+              archived && env.allowHistoricalScore?.(copy(archived)) !== true ||
+              !eligible(registry, profile, claims, env)) continue;
+        } catch { continue; }
         if (resultId === target) included = true;
         const { playerId, score } = claims;
         const prior = best.get(playerId);
