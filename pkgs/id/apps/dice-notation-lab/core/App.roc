@@ -1211,7 +1211,7 @@ expect hinted.debt == 30 and hinted.hints == 1 and !hinted.picked
 expect hinted.message == "Hint 1/2 (+30 debt, now 30): try 4d6kh3 - exact 13.27%, expected 34.01 points. Enter it or roll your own."
 expect play(hinted, ["hint"]).debt == 60 and !play(hinted, ["hint", "hint"]).ok and play(hinted, ["hint", "hint"]).debt == 60
 expect Str.contains(play(hinted, ["hint", "hint"]).message, "ERROR:")
-expect !Str.contains(stdio_view(play(hinted, ["hint"])), "[hint]") and Str.contains(view(hinted), "Buttons: [4d6] [hint] [again] [lab] [help]")
+expect !Str.contains(stdio_view(play(hinted, ["hint"])), "[hint]") and Str.contains(stdio_view(hinted), "Buttons: [4d6] [hint] [again] [lab] [help]")
 expect play(hinted, ["again"]).debt == 30 and play(hinted, ["again"]).hints == 0 and play(hinted, ["reset"]).debt == 30
 expect play(hinted, ["lab"]).debt == 30 and play(hinted, ["lab", "seed 7", "challenge"]).debt == 30
 expect restore(snapshot(hinted)) == hinted and Str.contains(snapshot(hinted), "; hint; check ")
