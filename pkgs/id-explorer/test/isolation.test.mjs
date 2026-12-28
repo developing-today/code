@@ -434,6 +434,25 @@ test("oracle: a Roc Worker consumes exact verified frames, including after inter
   t.diagnostic(JSON.stringify({ payload: content.length, frames: expected.length, ...m }));
 });
 
+test("oracle: dropping the entire range journal and the effect step cannot satisfy a retained pin", async t => {
+  const { input, policy, ref } = await rangeFixture();
+  const request = await input([{ ref, start: 1, end: 4 }]);
+  const live = await runIsolated(request, policy());
+  assert.ok(live.ok && live.journalRef && live.events.length === 1);
+  const pull = t.mock.fn(assert.fail), resolve = t.mock.fn(assert.fail);
+  const truncated = { ...request, actions: [{ op: "records" }], replay: [] };
+  const pinned = { pull, resolve, replayRef: live.journalRef };
+  const result = await refused("replay", truncated, policy(pinned));
+  assert.equal(result.metering.bandwidthBytes, 0);
+  // Preflight refusals happen before a worker reports transfer counters.
+  const openPermissions = t.mock.fn(assert.fail);
+  await refused("replay", request, policy(pinned, {}, { openPermissions }));
+  await refused("replay", truncated, policy({ ...pinned, replayRef: "bad-pin" }));
+  assert.equal(openPermissions.mock.callCount(), 0);
+  assert.equal(pull.mock.callCount(), 0);
+  assert.equal(resolve.mock.callCount(), 0);
+});
+
 test("oracle: a short range never releases a bad fragment or reads outside the grant", async () => {
   const { ref, sizes, source, input, policy, file, range } = await rangeFixture();
   const request = await input([{ ref, start: 2, end: 9 }]);
@@ -816,6 +835,9 @@ test("isolated pages pin ordered public results and recheck every ID on offline 
     assert.equal(live.metering.bandwidthBytes, entry.bytes.length);
     const offline = { ...input, replay: live.events };
     const pin = { replayRef: live.journalRef };
+    assert.equal((await run(input, pin)).reason, "replay");
+    const truncated = await run({ ...input, actions: [], replay: [] }, pin, { bandwidthBytes: 0 });
+    assert.equal(truncated.reason, "replay");
     const again = await run(offline, pin, { bandwidthBytes: 0 });
     assert.equal(again.ok, true, again.reason);
     assert.equal(again.metering.bandwidthBytes, 0);
