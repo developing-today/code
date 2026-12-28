@@ -194,6 +194,24 @@ vendor revisions. The app descriptor points to its exact bytes. Adding,
 removing or changing the manifest requires renewed review. Inspection
 does not fetch or execute any referenced cartridge.
 
+### Verify a retained catalog without publishing
+
+Call `verifyReviewedCatalog(directory, { revision, catalogSha256, authorized,
+reviews, signal, rebuild })` from `scripts/publish-reviewed-catalog.mjs`.
+Supply the same independently approved slots and build inventory as for
+publication. Each slot also needs the previously recorded graph ID in
+`selection.evidence`. Require that value in the slot's current approval.
+The independent rebuild is mandatory. The reader needs the signer actor
+and scope, read access to both archives and the current policy. It needs
+neither a signing key nor a writable publication index.
+
+The check pins the staged bytes, resolves every exact release, rechecks
+the retained signatures and holds, and refuses missing objects. It does
+not run guests, fetch missing objects, or promote any slot. It returns
+`{ revision, catalogSha256, verifiedSlots }` only after the final catalog
+and authority checks. The result describes that instant. Recheck live
+authority before serving or promoting anything.
+
 ### Retain the reviewed source tree
 
 Each operator review also supplies `inputs`, the independent build inventory
