@@ -1279,5 +1279,39 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.equal(await button(subject, "Report an account").count(), 0);
     await Promise.all([pm.close(), id.close(), reporter.close(), subject.close()]);
   });
+  await t.test("operators navigate the authorized reports of a private case in mobile ID", async t => {
+    const kit = await fixture(t);
+    const { a, b, operator, send } = kit;
+    async function file(user, target, reason) {
+      return send(user, "reportUser", await submit(user, {
+        target: target.actor, reason, evidence: [{ kind: "support", id: proof(5) }],
+      }, { operation: "file-user-report" }));
+    }
+    const first = await file(a, b, "Earlier statement");
+    const second = await file(b, a, "Related private statement");
+    const id = await surface(operator, "id", "/account", true, undefined, null, kit);
+    await button(card(id, "Account report").last(), "Review report").tap();
+    await status(id, "verified private report");
+    const related = id.getByRole("region", { name: "Related account reports" });
+    assert.ok((await related.innerText()).includes(second.id));
+    assert.equal((await id.locator("main").innerText()).includes("Related private statement"), false);
+    await assertFits(id);
+    await button(related, "Open related report").tap();
+    await id.getByText("Related private statement", { exact: true }).waitFor();
+    assert.ok((await related.innerText()).includes(first.id));
+    await id.getByLabel("Account report decision").selectOption("dismiss");
+    await id.getByLabel("Review reason").fill("Insufficient evidence on this account");
+    await button(id, "Sign account review").tap();
+    await status(id, "Account review recorded.");
+    await button(related, "Open related report").tap();
+    await related.getByText("Dismissed", { exact: true }).waitFor();
+    await id.getByLabel("Account report decision").waitFor();
+    await send(operator, "revoke", second.id);
+    await button(related, "Open related report").tap();
+    await status(id, "Could not confirm");
+    assert.equal(await related.count(), 0);
+    assert.equal((await send(operator, "accountReport", first)).ruling, null);
+    await id.close();
+  });
   assert.deepEqual(errors, []);
 });

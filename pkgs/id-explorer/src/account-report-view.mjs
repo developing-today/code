@@ -35,8 +35,9 @@ export function showReportForm({ list, detail, candidates, element, labelled, se
     }, true));
 }
 
-export async function showAccountReport({ detail, element, labelled, select, button, call, commit, actor }, id) {
-  const { report, ruling } = await call("accountReport", { id });
+export async function showAccountReport(host, id, after = null) {
+  const { detail, element, labelled, select, button, call, commit, actor } = host;
+  const { report, ruling, related } = await call("accountReport", { id, ...(after && { after }) });
   if (report.id !== id) throw Error("Wrong account report");
   const { actor: reporter, data: { target, reason, evidence } } = report.signed.event;
   const heading = element("h2", "Account report");
@@ -47,6 +48,27 @@ export async function showAccountReport({ detail, element, labelled, select, but
   if (!evidence.length) detail.append(element("p", "Signed statement only."));
   for (const row of evidence) detail.append(element("p", row.kind + " · " + row.id, "hash"));
   detail.append(element("p", "Verified report · " + id, "hash"));
+  if (related) {
+    if (related.caseId !== report.review.caseId) throw Error("Wrong case");
+    detail.append(element("h3", "Private case"), element("p", related.caseId, "hash"));
+    if (related.reports.length) {
+      const group = element("section");
+      group.setAttribute("aria-label", "Related account reports");
+      group.append(element("h3", "Related account reports"),
+        element("p", "Each report has its own decision. Opening another report clears your draft."));
+      for (const row of related.reports) {
+        const item = element("div");
+        item.append(element("p", "Reported by", "byline"), element("p", row.reporter, "hash"),
+          element("p", "Reported account"), element("p", row.target, "hash"),
+          element("p", row.decision === "refer" ? "Referred" : row.decision === "dismiss" ? "Dismissed" : "Pending review"),
+          element("p", row.id, "hash"), button("Open related report", () => showAccountReport(host, row.id)));
+        group.append(item);
+      }
+      detail.append(group);
+    }
+    if (related.next) detail.append(button("Next related reports", () => showAccountReport(host, id, related.next)));
+    if (after) detail.append(button("First related reports", () => showAccountReport(host, id)));
+  }
   heading.focus();
   if (ruling) {
     const { actor: reviewer, data } = ruling.signed.event;
@@ -72,7 +94,7 @@ export async function showAccountReport({ detail, element, labelled, select, but
       const fresh = await call("accountReport", { id });
       if (fresh.report.id !== id || fresh.ruling) throw Error("Review changed");
       await commit("reviewUser", "review-user-report", { report: id, decision: action.value, reason: why.value.trim() });
-      await showAccountReport({ detail, element, labelled, select, button, call, commit, actor }, id);
+      await showAccountReport(host, id);
       return "Account review recorded.";
     }, true));
 }

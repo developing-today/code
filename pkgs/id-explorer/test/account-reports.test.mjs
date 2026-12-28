@@ -98,3 +98,64 @@ test("workerd: operator revocation, classification and interrupted account actio
   assert.deepEqual(await send(a, "reportUser", await file(a, b), "logout"), denied);
   assert.equal((await inbox(send, operator)).length, 1);
 });
+
+test("workerd: same-matter reports merge across reporters and targets with independent private rulings", async t => {
+  const { a, b, operator, send, login, restart } = await fixture(t);
+  const c = await login(await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]));
+  const first = await send(a, "reportUser", await file(a, b));
+  const other = await send(c, "reportUser", await file(c, b));
+  const reverse = await send(b, "reportUser", await file(b, a));
+  const separate = await send(a, "reportUser", await file(a, b, { evidence: [] }));
+  const read = (ref, after) => send(operator, "accountReport", { id: ref.id, after });
+  const group = (await read(first)).related;
+  assert.ok(group.caseId);
+  assert.deepEqual(group.reports, [
+    { id: other.id, reporter: c.actor, target: b.actor, decision: null },
+    { id: reverse.id, reporter: b.actor, target: a.actor, decision: null },
+  ]);
+  assert.equal(group.next, null);
+  assert.equal((await read(separate)).related, undefined);
+  assert.deepEqual(await read(first, separate.id), denied);
+  assert.deepEqual(await read(separate, other.id), denied);
+  assert.deepEqual(await read(first, first.id), denied);
+  assert.deepEqual(await send(a, "reportUser", await file(a, b, { caseId: group.caseId })), denied);
+  assert.deepEqual(await send(a, "reportUser", await file(a, b), "matter"), denied);
+  await restart();
+  const graph = await send(a, "file", await submit(a, note(a, "T4")));
+  assert.ok(graph.id);
+  assert.equal((await send(operator, "queue"))[0].id, group.caseId);
+  assert.ok((await send(operator, "reviewUser", await decide(operator, other.id))).id);
+  assert.ok((await send(operator, "reviewUser", await decide(operator, reverse.id, { decision: "dismiss" }))).id);
+  await restart();
+  const result = await read(first);
+  assert.equal(result.ruling, null);
+  assert.equal(result.related.caseId, group.caseId);
+  assert.deepEqual(result.related.reports.map(row => row.decision), ["refer", "dismiss"]);
+  assert.equal((await read(reverse)).related.caseId, group.caseId);
+  await send(operator, "revoke", other.id);
+  const restricted = await read(first);
+  assert.deepEqual(restricted.related.reports.map(row => row.id), [reverse.id]);
+  assert.ok(!JSON.stringify(restricted).includes(c.actor));
+  assert.deepEqual(await read(first, other.id), denied);
+  assert.deepEqual(await read(other), denied);
+  assert.equal((await inbox(send, operator)).some(row => Object.hasOwn(row, "caseId") && row.kind === "user"), false);
+  assert.deepEqual((await send(operator, "log")).cases, []);
+});
+
+test("workerd: private case pagination skips hidden siblings and rechecks the cursor", async t => {
+  const { a, b, operator, send } = await fixture(t);
+  const refs = [];
+  for (let i = 0; i < 12; ++i) refs.push((await send(a, "reportUser", await file(a, b))).id);
+  const read = after => send(operator, "accountReport", { id: refs[0], after });
+  await send(operator, "revoke", refs[1]);
+  const { related } = await read();
+  assert.deepEqual(related.reports.map(row => row.id), refs.slice(2, 10));
+  assert.equal(related.next, refs[9]);
+  const last = await read(related.next);
+  assert.deepEqual(last.related.reports.map(row => row.id), refs.slice(10));
+  assert.equal(last.related.next, null);
+  await send(operator, "revoke", related.next);
+  assert.deepEqual(await read(related.next), denied);
+  await send(operator, "restrict", true);
+  assert.deepEqual(await read(), denied);
+});

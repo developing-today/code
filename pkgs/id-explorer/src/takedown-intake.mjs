@@ -1,7 +1,8 @@
 // Private #32529 intake and #32530 operator decisions. Only the account
 // catalog supplies session, trust projections and signing authority.
 // Neither a report nor a notice can suspend a target or freeze control.
-import { accountReportRows, appendAccountReport, assessAccountReport, validateAccountReport } from "./account-reports.mjs";
+import { accountReportRows, appendAccountReport, assessAccountReport, relatedAccountReports,
+  validateAccountReport } from "./account-reports.mjs";
 import { validateTakedownRequest } from "./takedown-request.mjs";
 import { initializePeerNotices, issuePeerNotice, peerNotices, retainPeerNotice } from "./takedown-peers.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
@@ -166,32 +167,49 @@ export class TakedownIntake {
 
   // Re-verify both the original command and the home attestation before
   // revealing identities. Recheck the current review grant after every read.
-  async accountReport(request, id) {
+  async accountReport(request, id, after = null) {
     const session = await this.#authenticated(request);
     const { sql, atomic } = this.#authority;
     const read = () => atomic(() => {
       this.#session(session);
       const rows = accountReportRows(sql, this.#trust, session, id);
-      return { rows, home: sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home };
+      const related = relatedAccountReports(sql, this.#trust, session, rows[0], after);
+      return { rows, related, home: sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home };
     });
     const state = read();
-    const entries = [];
-    for (const row of state.rows) {
+    async function verify(row, filing) {
       const signed = snapshotControl(JSON.parse(row.signed));
       const review = JSON.parse(row.review), receipt = JSON.parse(row.receipt), stamp = receipt.event;
       const ruling = row.report !== null;
       validateAccountReport(signed.event, ruling);
       check(review.accountReport === true && review.classification === "private" && review.report === row.report &&
-        (!ruling || signed.event.data.report === id) && signed.event.actor === row.actor &&
+        (ruling ? signed.event.data.report === filing && row.report === filing : row.id === filing) &&
+        signed.event.actor === row.actor &&
         signed.event.nonce === row.nonce && eventId(signed, review, receipt) === row.id &&
         stamp.classification === "private" && stamp.action === requestId(signed) &&
         stamp.member === null && stamp.underDispute === undefined && stamp.chain === reviewId(review) &&
         stamp.timestamp >= signed.event.at && await verifyActionReceipt(receipt, state.home) &&
         await verifyControl(await key(stamp.key), signed));
-      entries.push({ id: row.id, signed, review, receipt });
+      return { id: row.id, signed, review, receipt };
+    }
+    const report = await verify(state.rows[0], id);
+    const ruling = state.rows[1] ? await verify(state.rows[1], id) : null;
+    const result = { report, ruling };
+    if (state.related) {
+      const { caseId, items, next } = state.related;
+      const reports = [];
+      for (const [filing, decision] of items) {
+        const linked = await verify(filing, filing.id);
+        check(linked.review.caseId === caseId);
+        const outcome = decision ? await verify(decision, filing.id) : null;
+        const { actor, data } = linked.signed.event;
+        reports.push({ id: filing.id, reporter: actor, target: data.target,
+          decision: outcome?.signed.event.data.decision ?? null });
+      }
+      result.related = { caseId, reports, next };
     }
     check(same(read(), state));
-    return { report: entries[0], ruling: entries[1] ?? null };
+    return result;
   }
 
   async #record(request, input, mode, contact = null) {

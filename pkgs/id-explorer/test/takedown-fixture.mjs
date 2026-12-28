@@ -74,6 +74,8 @@ export async function fixture(t, { circles = false } = {}) {
                   minAgeMs: 0, minActivity: 1, verification: null } };
             },
             ...(this.circles?.bindings() ?? { ...activity, notificationSource: activity.reviewSource }),
+            accountReportMatter: event => this.matterChanged ? proof(42) :
+              event.data.evidence.some(row => row.id === proof(5)) ? proof(40) : null,
             reportableAccount: (actor, id) => id !== this.unfollowable &&
               { id, proof: proof(39), classification: this.sealed === id ? "private" : "public" },
             canReadReview: (actor, ref) => ref !== this.revoked,
@@ -179,6 +181,7 @@ export async function fixture(t, { circles = false } = {}) {
               this.accounts.links.choose(session.sessionHash, session.root, "${operator}");
             }
             if (interrupt === "standing") this.badStanding = true;
+            if (interrupt === "matter") this.matterChanged = true;
             if (interrupt === "demote") this.demoted = true;
             if (interrupt === "scope") this.pervasive = false;
             if (interrupt === "fraud") this.fraud = false;
@@ -197,7 +200,7 @@ export async function fixture(t, { circles = false } = {}) {
             else if (op === "reports") return Response.json(await this.intake.reports(request, value.id, value.page));
             else if (op === "reportUser") return Response.json(await this.intake.reportUser(request, value));
             else if (op === "reviewUser") return Response.json(await this.intake.reviewUser(request, value));
-            else if (op === "accountReport") return Response.json(await this.intake.accountReport(request, value.id));
+            else if (op === "accountReport") return Response.json(await this.intake.accountReport(request, value.id, value.after));
             else if (op === "file") return Response.json(await this.intake.file(request, value));
             else if (op === "decide") return Response.json(await this.intake.decide(request, value));
             else if (op === "clock") offset = value;
