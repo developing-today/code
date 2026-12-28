@@ -18,7 +18,10 @@ import {
 } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
 import { rallyGame } from "../super/rally.mjs";
 import { advanceWitness, beginWitness, scoreGame, verifyScore } from "./score-verifier.mjs";
+import { isBoardReceipt, scoreHost } from "./score-host.mjs";
+import { privateBoardRank } from "./league.mjs";
 import { graphResponse } from "./graph.mjs";
+import { historyAvailable, ownerHistory } from "./history-routes.mjs";
 import { isPoolExcluded as isPoolApp } from "./pool-id.mjs";
 
 export const runsPath = "/try/runs";
@@ -114,12 +117,13 @@ async function initD1(db) {
 }
 
 /**
- * Compute an index-only run-row rank and count from D1 `runs_public` without a
- * temporary B-tree sort. Uses `runs_public_board_rank` for a specific settings
+ * Compute run-row rank and count from D1 `runs_public` without a temporary
+ * B-tree sort. Signed Bricks runs also check stored receipt fields. The
+ * index-only path uses `runs_public_board_rank` for a specific settings
  * cohort and `runs_public_board_all_rank` otherwise. (For deduplicated
  * distinct-player standings, `league.mjs` computes `viewerRank`/`totalPlayers`.)
  */
-export async function queryRunsPublicRank(db, { appId, settingsHash = null, score = null } = {}) {
+export async function queryRunsPublicRank(db, { appId, settingsHash = null, score = null, receipt } = {}) {
   if (!db || typeof db.prepare !== "function" || typeof appId !== "string" || !appId || isPoolApp(appId)) {
     return { rank: null, totalPlayers: 0 };
   }
@@ -135,10 +139,20 @@ export async function queryRunsPublicRank(db, { appId, settingsHash = null, scor
     settingsHash.length > 0 &&
     settingsHash !== "all" &&
     settingsHash !== "default";
-  const baseWhere = specificCohort
+  let baseWhere = specificCohort
     ? "app_id=? AND settings_hash=? AND status='ended' AND score IS NOT NULL"
     : "app_id=? AND status='ended' AND score IS NOT NULL";
   const baseArgs = specificCohort ? [appId, settingsHash] : [appId];
+  // The public verification response must use the same Bricks board as
+  // the signed receipt, including the distinction from unversioned rows.
+  if (appId === "bricks" && receipt) {
+    baseWhere += " AND build_sha256=?";
+    baseArgs.push(receipt.buildSha256);
+    for (const field of ["issuer", "revision", "abi", "validatorSha256", "gameMode", "scoringPolicy"]) {
+      baseWhere += " AND json_extract(header_json, '$.scoreProof.receipt." + field + "') IS ?";
+      baseArgs.push(receipt[field] ?? null);
+    }
+  }
   const totalPlayers = await readCount(`SELECT COUNT(*) AS n FROM runs_public WHERE ${baseWhere}`, baseArgs);
   if (totalPlayers === 0 || typeof score !== "number" || !Number.isFinite(score)) {
     return { rank: null, totalPlayers };
@@ -680,7 +694,9 @@ function evictOldestRunsIfNeeded(sql, neededRuns, neededBytes) {
 }
 
 async function deletePublicRuns(env, owner, runIds) {
-  if (!env.GRAPH || !Array.isArray(runIds) || !runIds.length) return;
+  if (!Array.isArray(runIds) || !runIds.length) return;
+  scoreHost(env)?.retire(owner, runIds);
+  if (!env.GRAPH) return;
   await initD1(env.GRAPH);
   for (let i = 0; i < runIds.length; i += 32) {
     const chunk = runIds.slice(i, i + 32);
@@ -706,7 +722,7 @@ function canExposePublicScore(row) {
 }
 
 async function syncPublicD1(env, owner, row, graphActionId = null) {
-  if (!env.GRAPH || !row.public_graph || isPoolApp(row.app_id) || (scoreGame(row.app_id) && !row.proof_json)) return;
+  if (privateScore(env, row) || !env.GRAPH || !row.public_graph || isPoolApp(row.app_id) || (scoreGame(row.app_id) && !row.proof_json)) return;
   await initD1(env.GRAPH);
   const effectiveActionId = graphActionId ?? row.graph_action_id ?? null;
   const result = await env.GRAPH.prepare(`
@@ -785,7 +801,7 @@ async function syncPublicD1(env, owner, row, graphActionId = null) {
 }
 
 async function publishGraphRunAction(requestOrigin, env, actor, row, suffix = "") {
-  if (!env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
+  if (privateScore(env, row) || !env.GRAPH || !env.GRAPH_BLOBS || !actor || actor.guest) return null;
   if (isPoolApp(row.app_id)) return null;
   if (scoreGame(row.app_id) && !row.proof_json) return null;
   const nonceBase = /^[a-zA-Z0-9_-]{12,68}$/.test(row.run_id)
@@ -1438,16 +1454,31 @@ export async function serveRuns(state, env, request) {
       args.push(cursor.ts, cursor.ts, cursor.id);
     }
     const rows = sql
-      .exec(`SELECT run_heads.*, proof_json FROM run_heads LEFT JOIN run_attestations USING(run_id) WHERE ${where} ORDER BY started_at DESC, run_id DESC LIMIT ?`, ...args, limit + 1)
+      .exec(`SELECT run_heads.*, proof_json, generation FROM run_heads LEFT JOIN run_attestations USING(run_id) WHERE ${where} ORDER BY started_at DESC, run_id DESC LIMIT ?`, ...args, limit + 1)
       .toArray();
     const hasMore = rows.length > limit;
     const pageRows = rows.slice(0, limit);
     const last = pageRows.at(-1);
     return jsonReply({
-      items: pageRows.map((r) => summarizeRow({ ...r, owner })),
+      items: pageRows.map(r => ({
+        ...summarizeRow({ ...r, owner }),
+        ...(payload.history && r.private_archive && r.status === "ended" && r.generation
+          ? { historyGeneration: r.generation } : {}),
+      })),
       nextCursor: hasMore && last ? `${last.started_at}_${last.run_id}` : null,
       ...(payload.appId && poolGuard(payload.appId) ? { leaderboard: poolGuard(payload.appId) } : {}),
     });
+  }
+
+  if (op === "history_binding" || (op === "read_bundle" && payload.historyGeneration !== undefined)) {
+    if (!validRunId(payload.runId)) return fail(400, "Invalid runId.");
+    const row = sql.exec(`SELECT generation, app_id AS appId, app_version AS appVersion,
+      build_sha256 AS buildSha256, frame_count AS frameCount, total_bytes AS totalBytes
+      FROM run_heads JOIN run_attestations USING(run_id)
+      WHERE run_id=? AND private_archive=1 AND status='ended'`, payload.runId).toArray()[0];
+    if (!row?.generation) return fail(404, "Run not found.");
+    if (op === "history_binding") return jsonReply(row);
+    if (payload.historyGeneration !== row.generation) return fail(409, "Run changed.");
   }
 
   if (op === "read_bundle") {
@@ -1461,7 +1492,7 @@ export async function serveRuns(state, env, request) {
     if (!data) return fail(404, "Run not found.");
     // Public consent is necessary but disclosure can only be checked on
     // the complete transcript. Never expose a partially uploaded solo run.
-    if (payload.publicOnly && (!data.row.public_graph ||
+    if (payload.publicOnly && (privateScore(env, data.row) || !data.row.public_graph ||
         (scoreGame(data.row.app_id) && !data.row.proof_json))) return fail(404, "Run not found.");
     return jsonReply({
       ...data.bundle,
@@ -1664,10 +1695,33 @@ async function safeQueryRunsRank(env, row) {
       appId: row.app_id,
       settingsHash: row.settings_hash,
       score: row.score,
+      receipt: scoreProof(row).receipt,
     });
   } catch {
     return { rank: null, totalPlayers: null };
   }
+}
+
+function privateScore(env, row) {
+  return isBoardReceipt(scoreProof(row).receipt) || Boolean(scoreHost(env, row.app_id));
+}
+
+async function competitionResponse(env, host, epoch, owner, row, run) {
+  const { receipt } = scoreProof(row);
+  const denied = status => ({ statusCode: 200, result: { ok: true, runId: row.run_id, verified: false,
+    status, score: null, rank: null, totalPlayers: null, syncState: "withheld" } });
+  try {
+    if (!host || !await host.project(env, epoch, owner, row, receipt)) return denied("ineligible_or_withdrawn");
+    const { eligible, rank, totalPlayers } = await privateBoardRank(env, host, owner, receipt);
+    if (!eligible || epoch !== host.epoch()) return denied("ineligible_or_withdrawn");
+    return {
+      statusCode: 200, result: {
+        ok: true, verified: true, replayed: true, status: "verified", trust: row.trust, score: row.score,
+        metric: row.metric, finalStateHash: row.final_state_hash, offline: Boolean(row.offline),
+        runId: row.run_id, rank, totalPlayers, syncState: "synced", receipt, run,
+      },
+    };
+  } catch { return denied("board_unavailable"); }
 }
 
 async function verifyAndPersistRun(
@@ -1678,6 +1732,7 @@ async function verifyAndPersistRun(
   verifyContext = {},
   { includeRank = true, bestEffortSync = false } = {},
 ) {
+  const epoch = scoreHost(env)?.epoch();
   const readRes = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
     method: "POST",
     headers: { "x-runs-owner": viewer },
@@ -1692,7 +1747,10 @@ async function verifyAndPersistRun(
     return { statusCode: 409, result: { error: "Only ended runs can be verified." } };
   }
 
+  const host = scoreHost(env, stored.row.app_id);
   if (stored.row.proof_json) {
+    if (privateScore(env, stored.row))
+      return competitionResponse(env, host, epoch, viewer, stored.row, stored.summary);
     let syncState = "synced";
     if (stored.row.public_graph) {
       if (bestEffortSync) {
@@ -1733,8 +1791,17 @@ async function verifyAndPersistRun(
     };
   }
 
+  let setup;
+  if (host) {
+    try {
+      setup = host.inputSetup({ owner: viewer, runId, appId: stored.row.app_id, buildSha256: stored.row.build_sha256 });
+    } catch { setup = null; }
+  }
   const outcome = scoreGame(stored.header.appId)
-    ? await verifyScore(stored, env, { owner: viewer, witness: stored.row.witness, receivedAt: stored.row.received_at })
+    ? await verifyScore(stored, env, {
+        owner: viewer, witness: stored.row.witness, receivedAt: stored.row.received_at,
+        ...(host ? { competition: host.competition, inputSetup: setup } : {}),
+      })
     : await verifyServerRun(stored, env, verifyContext);
   const proof = outcome.result.receipt
     ? {
@@ -1785,6 +1852,8 @@ async function verifyAndPersistRun(
     if (!updRes.ok || !updData?.row) {
       return { statusCode: updRes.ok ? 503 : updRes.status, result: { error: "Could not save verification." } };
     }
+    if (updData.row.proof_json && privateScore(env, updData.row))
+      return competitionResponse(env, host, epoch, viewer, updData.row, updData.run);
     let syncState = stored.row.public_graph && scoreGame(stored.row.app_id) && !updData.row.proof_json ? "pending" : "synced";
     if (stored.row.public_graph) {
       if (bestEffortSync) {
@@ -1823,6 +1892,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
   const url = new URL(request.url);
   const path = url.pathname;
   const viewer = actor && !actor.guest && validOwner(actor.id) ? actor.id : null;
+  if (env.PRIVATE_SCORE_HOST !== undefined) {
+    try {
+      if (scoreHost(env).issuer !== url.origin) return fail(403, "Board host mismatch.");
+    } catch { return fail(503, "Private board host unavailable."); }
+  }
 
   if (request.method === "POST") {
     if (!viewer) return fail(401, "Sign in at Launchpad to record runs.");
@@ -1842,6 +1916,11 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       if (read.error) return read.error;
       let body;
       try { body = JSON.parse(read.text); } catch { return fail(400, "Invalid JSON."); }
+      const raw = isPlain(body?.header) ? body.header : body;
+      if (raw?.appId && scoreHost(env, raw.appId) &&
+          (typeof raw.consent?.publicGraph !== "boolean" || typeof raw.consent?.privateArchive !== "boolean" ||
+           raw.consent.replicate !== undefined && typeof raw.consent.replicate !== "boolean"))
+        return fail(400, "Explicit competition consent required.");
 
       const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
         method: "POST",
@@ -2025,6 +2104,28 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       });
     }
 
+    const history = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})\/history$/);
+    if (history) {
+      if (!env.PRIVATE_HISTORY) return fail(404, "Unknown runs endpoint.");
+      if (expectedViewer !== viewer || url.search) return fail(400, "Select the signed-in ID.");
+      if (admit && !admit("runs-history:" + viewer, 60)) return fail(429, "Too many history requests.");
+      const read = await readBoundedText(request, 16384, "History command exceeds 16 KiB.");
+      if (read.error) return read.error;
+      let command;
+      try { command = JSON.parse(read.text); } catch { return fail(400, "Invalid JSON."); }
+      const runId = history[1];
+      return ownerHistory(request, env, viewer, runId, command, async (op, historyGeneration) => {
+        const response = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
+          method: "POST", headers: { "x-runs-owner": viewer },
+          body: JSON.stringify({ op, runId, historyGeneration }),
+        });
+        if (!response.ok) throw Object.assign(Error("History unavailable"), {
+          reason: response.status === 404 ? "missing-source" : "source-changed",
+        });
+        return response.json();
+      });
+    }
+
     const verifyMatch = path.match(/^\/try\/runs\/([a-zA-Z0-9_-]{8,128})\/verify$/);
     if (verifyMatch) {
       if (admit && !admit("runs-verify:" + viewer, 30)) {
@@ -2056,6 +2157,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
     });
     const delData = await delRes.json();
     if (!delRes.ok) return jsonReply(delData, delRes.status);
+    scoreHost(env)?.retire(viewer, [runId]);
     if (env.GRAPH) {
       await initD1(env.GRAPH);
       await env.GRAPH.prepare("DELETE FROM runs_public WHERE run_id = ? AND owner = ?").bind(runId, viewer).run();
@@ -2093,9 +2195,13 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
         method: "POST",
         headers: { "x-runs-owner": viewer },
-        body: JSON.stringify({ op: "list_mine", appId, worldId, limit, before }),
+        body: JSON.stringify({ op: "list_mine", appId, worldId, limit, before, history: Boolean(env.PRIVATE_HISTORY) }),
       });
-      return jsonReply(await res.json(), res.status);
+      const page = await res.json();
+      for (const item of page.items ?? []) {
+        if (item.historyGeneration && !historyAvailable(env, viewer, item)) delete item.historyGeneration;
+      }
+      return jsonReply(page, res.status);
     }
 
     if (!env.GRAPH) return fail(503, "Public graph unavailable.", undefined, !viewer);
@@ -2116,7 +2222,7 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       .bind(...args, limit + 1)
       .all();
     const hasMore = results.length > limit;
-    const pageRows = results.slice(0, limit);
+    const pageRows = results.slice(0, limit).filter(row => !privateScore(env, row));
     const last = pageRows.at(-1);
     return jsonReply(
       {
@@ -2178,7 +2284,8 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       }
     }
 
-    if (!storedBundle) return fail(404, "Run not found.", undefined, !viewer);
+    if (!storedBundle || (viewer !== ownerFound && privateScore(env, storedBundle.row)))
+      return fail(404, "Run not found.", undefined, !viewer);
     if (prefersHtml(request, url)) return viewerHtmlPage(runId);
 
     const guard = poolGuard(storedBundle.header.appId);

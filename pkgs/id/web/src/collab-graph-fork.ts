@@ -49,6 +49,47 @@ function same(bytes: Uint8Array, pm: unknown) {
   return bytes.length === expected.length && bytes.every((value, i) => value === expected[i]);
 }
 
+// Owner-local first divergence. The host reloads an authenticated native
+// projection on every catalog operation. A snapshot or a matching document
+// label alone cannot authorize the creation of a new fork relationship.
+export function graphDocumentBranches(load: (actor: string) => GraphDivergence, classification: string) {
+  function read(actor: string) {
+    const path = load(actor);
+    const revision = (tip: GraphDivergence["base"]) => ({
+      ...graphDocumentRevision(path.doc, tip),
+      document: path.doc,
+      classification,
+    });
+    const base = revision(path.base),
+      left = revision(path.left),
+      right = revision(path.right);
+    return { path, base, left, right };
+  }
+  const documentMerge = graphDocumentMerge((_pins, actor) => {
+    const { base, left, right, path } = read(actor);
+    return { path, objects: [base.id, left.id, right.id] };
+  });
+  type Input = { base: Revision; output: Omit<Revision, "document">; classification: string };
+  function documentRevision(input: Input, actor: string) {
+    const { path, base, left, right } = read(actor);
+    const { output } = input;
+    if (
+      input.base.document !== path.doc ||
+      input.classification !== classification ||
+      input.base.id !== base.id ||
+      !same(input.base.bytes, path.base.pm)
+    )
+      return false;
+    // Prove that both authenticated step paths fold from this exact base.
+    mergeGraphDocument(path);
+    return (
+      (output.id === left.id && same(output.bytes, path.left.pm)) ||
+      (output.id === right.id && same(output.bytes, path.right.pm))
+    );
+  }
+  return { read, documentRevision, documentMerge };
+}
+
 export function graphDocumentMerge(resolve: Resolve) {
   return ({ base, left, right, resolutions }: Request, actor: string) => {
     const pins = { doc: base.document, base: base.id, left: left.id, right: right.id };

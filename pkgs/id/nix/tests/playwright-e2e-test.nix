@@ -278,8 +278,10 @@ in
             scripts = re.findall("<script[^>]+src=\"([^\"]+\\.js)\"", html)
             assert scripts, f"{unit} served no manifest-referenced JS asset"
             asset = scripts[0]
-            assert not asset.startswith("/"), f"unexpected non-relative asset path: {asset}"
-            client.succeed(f"curl -fsS http://{host}:{port}/{asset}")
+            assert asset.startswith("/assets/") and ".." not in asset.split("/"), (
+                f"unexpected asset path: {asset}"
+            )
+            client.succeed(f"curl -fsS http://{host}:{port}{asset}")
             # Oracle: the normal Host middleware rejects an unlisted host.
             status = client.succeed(
                 f"curl -s -o /dev/null -w '%{{http_code}}' "
@@ -292,40 +294,104 @@ in
     # write test-results/ and playwright-report/ in the working directory.
     # Each run uses a unique directory (/tmp/e2e-{run_id}) to avoid conflicts
     # when the same client runs multiple sequential Playwright invocations.
-    def run_playwright(client, project, base_url_var, base_url, run_id):
+    #
+    # NOTE (#229): playwright.config.ts isolates browsers, not spec files.
+    # Running all specs against one shared ephemeral server lets earlier specs
+    # populate /files and push later alphabetically named files past page 1
+    # (DEFAULT_PER_PAGE = 50). Match flake.nix (test-e2e) and justfile
+    # (test-e2e*) by restarting the ephemeral server unit before each spec
+    # file and invoking Playwright with that single spec.
+    def run_playwright(client, server, unit, port, project, base_url_var, base_url, run_id):
+        import shlex
+
         work_dir = f"/tmp/e2e-{run_id}"
-        client.succeed(
-            f"cp -r {E2E_RUNNER} {work_dir} && "
-            f"chmod -R u+w {work_dir} && "
-            f"cd {work_dir} && "
-            f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
-            f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
-            f"PLAYWRIGHT_VM_TEST=1 "
-            f"{base_url_var}={base_url} "
-            f"node node_modules/@playwright/test/cli.js test "
-            f"--project={project} 2>&1"
-        )
+        client.succeed(f"cp -r {E2E_RUNNER} {work_dir} && chmod -R u+w {work_dir}")
+        spec_output = client.succeed(f"cd {work_dir} && ls -1 tests/*.spec.ts")
+        specs = [line.strip() for line in spec_output.splitlines() if line.strip()]
+        assert specs, f"[id-playwright-e2e] {run_id}: no spec files found in {work_dir}/tests"
+
+        failed_specs = []
+        for idx, spec in enumerate(specs, start=1):
+            print(
+                f"[id-playwright-e2e] {run_id} [{idx}/{len(specs)}]: "
+                f"restarting {unit} on {server.name} before {spec}",
+                flush=True,
+            )
+            server.succeed(f"systemctl restart {unit}")
+            server.wait_for_unit(unit)
+            server.wait_for_open_port(port)
+            wait_for_cross_vm_server(client, server, f"{base_url}/", unit)
+
+            quoted_spec = shlex.quote(spec)
+            status, output = client.execute(
+                f"cd {work_dir} && "
+                f"rm -rf test-results && "
+                f"PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 "
+                f"PLAYWRIGHT_BROWSERS_PATH={BROWSERS} "
+                f"PLAYWRIGHT_VM_TEST=1 "
+                f"{base_url_var}={base_url} "
+                f"node node_modules/@playwright/test/cli.js test "
+                f"--project={project} {quoted_spec} 2>&1",
+                check_return=False,
+            )
+            if status != 0:
+                failed_specs.append((spec, status))
+                print(
+                    f"--- [id-playwright-e2e] {run_id} failed spec: {spec} (exit {status}) ---\n"
+                    f"{output}\n"
+                    f"--- end {spec} ---",
+                    flush=True,
+                )
+                ctx_files = client.execute(
+                    f"find {work_dir}/test-results -name 'error-context.md' -type f | sort",
+                    check_return=False,
+                )[1].strip()
+                for ctx in ctx_files.splitlines():
+                    ctx = ctx.strip()
+                    if not ctx:
+                        continue
+                    ctx_body = client.execute(
+                        f"cat {shlex.quote(ctx)}", check_return=False
+                    )[1]
+                    print(
+                        f"--- [id-playwright-e2e] {run_id} error-context: {ctx} ---\n"
+                        f"{ctx_body}\n"
+                        f"--- end {ctx} ---",
+                        flush=True,
+                    )
+            else:
+                print(
+                    f"[id-playwright-e2e] {run_id} [{idx}/{len(specs)}]: {spec} passed",
+                    flush=True,
+                )
+
+        if failed_specs:
+            summary = ", ".join(f"{spec} (exit {code})" for spec, code in failed_specs)
+            raise AssertionError(
+                f"[id-playwright-e2e] {run_id} failed {len(failed_specs)}/{len(specs)} "
+                f"spec(s): {summary}"
+            )
 
     # ── Run Chromium tests against both server instances ───────────────────
     run_playwright(
-        chromium_client, "chromium",
+        chromium_client, chromium_server, "id-primary.service", 4173, "chromium",
         "CHROMIUM_BASE_URL", "http://chromium_server:4173",
         "chromium-primary"
     )
     run_playwright(
-        chromium_client, "chromium",
+        chromium_client, chromium_server, "id-secondary.service", 4175, "chromium",
         "CHROMIUM_BASE_URL", "http://chromium_server:4175",
         "chromium-secondary"
     )
 
     # ── Run Firefox tests against both server instances ────────────────────
     run_playwright(
-        firefox_client, "firefox",
+        firefox_client, firefox_server, "id-primary.service", 4174, "firefox",
         "FIREFOX_BASE_URL", "http://firefox_server:4174",
         "firefox-primary"
     )
     run_playwright(
-        firefox_client, "firefox",
+        firefox_client, firefox_server, "id-secondary.service", 4176, "firefox",
         "FIREFOX_BASE_URL", "http://firefox_server:4176",
         "firefox-secondary"
     )

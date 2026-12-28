@@ -54,6 +54,13 @@ function evidence(label, value) {
   return field;
 }
 
+function reviewMarks(field, marks = []) {
+  for (const mark of marks) {
+    const label = mark.state === "annotated" ? "under takedown review" : "suspended";
+    field.append(el("p", mark.scope + " · " + label + " · " + mark.rationale, "gf-review"));
+  }
+}
+
 function version(label, id) {
   const node = el("code", label + " · " + short(id));
   node.title = id;
@@ -134,6 +141,7 @@ const css = `
 .gf .gf-triple {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .gf .gf-proof,.gf .gf-branch {padding:9px 0;border-top:1px solid var(--rule)}
 .gf .gf-error {color:#903c1b;background:#fff3e7;padding:8px}
+.gf .gf-review {color:#70420b;background:#fff2d9;padding:8px;border-radius:5px;font-weight:600}
 .gf .gf-status:not(:empty) {margin-top:10px}
 .gf [hidden] {display:none}
 @container (max-width:750px){.gf .gf-body,.gf .gf-triple {grid-template-columns:1fr}
@@ -192,7 +200,7 @@ export function mountForkView(root, host) {
     function action(label, task, primary = false) {
       const button = el("button", label, primary ? "gf-main" : "");
       button.type = "button";
-      button.addEventListener("click", async () => {
+      button.addEventListener("click", async event => {
         if (busy || !live() || !panel.contains(button)) return;
         busy = true;
         panel.setAttribute("aria-busy", "true");
@@ -202,7 +210,7 @@ export function mountForkView(root, host) {
         for (const control of locked) control.disabled = true;
         notice.textContent = "";
         notice.className = "gf-status";
-        try { await task(); }
+        try { await task(event); }
         catch {
           if (live()) {
             notice.className = "gf-status gf-error";
@@ -249,6 +257,7 @@ export function mountForkView(root, host) {
 
     const proofs = el("details", null, "gf-box");
     proofs.append(el("summary", "Provenance and bindings"), evidence("Object evidence", object.proof));
+    reviewMarks(proofs, object.takedowns);
     if (object.document) proofs.append(evidence("Document", object.document));
     if (revision) {
       const event = revision.signed.event;
@@ -265,9 +274,24 @@ export function mountForkView(root, host) {
       const row = el("div", null, "gf-proof");
       row.append(el("strong", (b.current ? "Current" : "Historical") + " · " + b.path + (b.version ? " @ " + b.version : "")),
         evidence("Namespace", b.namespace), evidence("Binding", b.binding));
+      reviewMarks(row, b.takedowns);
       proofs.append(row);
     }
     main.append(proofs);
+    if (object.document && object.classification === "private" &&
+        revision?.signed.event.operation === "merge" && host.prepareDocument) {
+      const review = box("Confirm on the note owner’s device");
+      review.append(el("p", "The catalog has recorded this decision. The document still needs a signed merge."),
+        action("Prepare signed decision", async event => {
+          if (!event.isTrusted) return;
+          const prepared = await host.prepareDocument(id, revision.id);
+          if (!live()) return;
+          check(prepared === revision.id);
+          review.replaceChildren(el("h3", "Decision ready for owner review"),
+            evidence("Catalog decision", prepared), el("p", "Check both parents and the proposed text before signing."));
+        }, true));
+      main.append(review);
+    }
 
     const childIds = children.map(row => row.signed.event.data.target);
     const decisions = box("Saved choices");
@@ -332,7 +356,7 @@ export function mountForkView(root, host) {
       lineage.append(node);
     }
     side.append(lineage);
-    if (childIds.length) side.append(decisions);
+    if (childIds.length && (host.choices || (host.resolve && host.remember))) side.append(decisions);
     const links = box("Related posts");
     links.append(el("p", "Explicit links only. These do not establish ancestry.", "gf-meta"));
     for (const link of related) {
@@ -438,7 +462,7 @@ export function mountForkView(root, host) {
         return { label, select };
       };
       const left = chooseSide("Left revision", 0), right = chooseSide("Right revision", 1);
-      const compare = action("Review merge", async () => {
+      const compare = action(host.preview && host.commit ? "Review merge" : "Compare siblings", async () => {
         const ids = { base: id, left: left.select.value, right: right.select.value };
         check(ids.left !== ids.right);
         const [l, r] = await Promise.all([read(ids.left), read(ids.right)]);
@@ -452,7 +476,7 @@ export function mountForkView(root, host) {
           column.append(version(["Base", "Left", "Right"][i], item.id), revisionText(item));
           columns.append(column);
         }
-        const board = box("Three-way merge"), resolution = el("div");
+        const board = box(host.preview && host.commit ? "Three-way merge" : "Base and revisions"), resolution = el("div");
         board.append(columns);
         const changes = el("details");
         changes.append(el("summary", "Changes from the common parent"), diff(object, l.object), diff(object, r.object));

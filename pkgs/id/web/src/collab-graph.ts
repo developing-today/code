@@ -1,7 +1,7 @@
 // #32506. Private adapter for the existing ProseMirror editor. No URL,
 // public route, ambient identity or fallback to an unsigned WebSocket save.
 import { receiveTransaction } from "prosemirror-collab";
-import { type EditorInstance, getEditorState, getVersion, isEditable } from "./editor";
+import { type EditorInstance, getEditorState, getVersion, initEditor, isEditable } from "./editor";
 import { applyGraphFrame, graphFrame, graphNode, type GraphMode, index, requireGraph } from "./collab-graph-frame";
 
 type Classification = "public" | "internal" | "private" | "sensitive";
@@ -18,6 +18,7 @@ export interface Descriptor {
   editor: { schema: "richSchema" | "rawSchema"; build: string };
   classification: Classification;
 }
+type Opening = { session: string; host: string; initialHead: string; initialVersion: number };
 type Through = { session: string; sequence: number; operation: string; version: number };
 export interface Snapshot {
   schema: "id.collab.snapshot/v1";
@@ -124,7 +125,7 @@ export function savedPM(pm: unknown): Uint8Array {
   );
 }
 
-function settings(mode: GraphMode, options: GraphOptions, host: GraphHost) {
+function settings(mode: GraphMode, options: GraphOptions, host: GraphHost, encrypted = false) {
   enabled(host);
   const { owner, classification, build } = options;
   requireGraph(
@@ -137,7 +138,9 @@ function settings(mode: GraphMode, options: GraphOptions, host: GraphHost) {
   );
   // The private group default requires the #32510 encrypted body adapter.
   requireGraph(
-    owner.kind !== "group" || !["private", "sensitive"].includes(classification),
+    encrypted
+      ? owner.kind === "group" && classification === "private"
+      : owner.kind !== "group" || !["private", "sensitive"].includes(classification),
     "encrypted group required",
   );
   requireGraph(["raw", "rich", "plain", "markdown"].includes(mode), "mode");
@@ -146,10 +149,14 @@ function settings(mode: GraphMode, options: GraphOptions, host: GraphHost) {
 }
 
 export function graphDocumentId(value: Descriptor, host: GraphHost) {
+  return documentId(value, host, false);
+}
+
+function documentId(value: Descriptor, host: GraphHost, encrypted: boolean) {
   exact(value, "schema origin owner mode editor classification");
   exact(value.owner, "kind id");
   exact(value.editor, "schema build");
-  const fields = settings(value.mode, { ...value, build: value.editor.build }, host);
+  const fields = settings(value.mode, { ...value, build: value.editor.build }, host, encrypted);
   requireGraph(
     value.schema === "id.collab.descriptor/v1" && hash(value.origin) && fields.editor.schema === value.editor.schema,
     "descriptor",
@@ -182,9 +189,9 @@ function throughValues(value: Through | null) {
   return [value.session, value.sequence, value.operation, value.version];
 }
 
-async function verifySaved(host: GraphHost, saved: SavedDocument, pm: unknown) {
+async function verifySaved(host: GraphHost, saved: SavedDocument, pm: unknown, encrypted = false) {
   const { descriptor, snapshot: s, newVersion } = saved;
-  const doc = graphDocumentId(descriptor, host);
+  const doc = documentId(descriptor, host, encrypted);
   const bytes = savedPM(pm);
   exact(s, "schema doc classification head parents through snapshot bytes manifest");
   requireGraph(
@@ -242,11 +249,20 @@ export async function createGraphDocument(editor: EditorInstance, options: Graph
 
 // The trusted session admission supplies the opening head and version.
 // A checkpoint in that session resumes after its inclusive through pointer.
-export async function openGraphEditor(
+export async function openGraphEditor(editor: EditorInstance, saved: SavedDocument, opening: Opening, host: GraphHost) {
+  return openEditor(editor, saved, opening, host, false);
+}
+
+function unavailable(): never {
+  throw Error("Group document unavailable");
+}
+
+async function openEditor(
   editor: EditorInstance,
   saved: SavedDocument,
-  opening: { session: string; host: string; initialHead: string; initialVersion: number },
+  opening: Opening,
   host: GraphHost,
+  encrypted: boolean,
 ) {
   enabled(host);
   const author = host.author;
@@ -266,7 +282,7 @@ export async function openGraphEditor(
       (resume?.version ?? initialVersion) === initial.version,
     "opening",
   );
-  await verifySaved(host, start, initial.pm);
+  await verifySaved(host, start, initial.pm, encrypted);
   let parent = snapshot.head,
     pm = initial.pm,
     version = initial.version,
@@ -439,4 +455,158 @@ export async function openGraphEditor(
       return { version, pm: structuredClone(pm), through: structuredClone(through), status: "captured-only" as const };
     },
   };
+}
+
+// This interface is local to an authenticated native endpoint. The
+// serving relay is never a replica and must never receive editor bytes.
+// join runs SignedGroup.join_access, send signs and retains ciphertext,
+// and receive returns only the result of SignedGroup.receive. The native
+// component must abort the signal on sign-out or loss of access.
+export interface PrivateGroupReplica
+  extends Pick<GraphHost, "author" | "build" | "digest" | "descriptor" | "verifySnapshot"> {
+  signal: AbortSignal;
+  join(): Promise<{ doc: string; session: string; host: string; head: string; roster: string; writable: boolean }>;
+  initial(): Promise<{ saved: SavedDocument; pm: unknown }>;
+  send(frame: Uint8Array): Promise<Batch>;
+  receive(): Promise<{ batch: Batch; frame: Uint8Array }>;
+}
+
+// No loose flag on the ordinary editor, saved document or transport can
+// enable this path. Never offer a plaintext create/save operation here.
+export async function openPrivateGroupEditor(
+  parent: HTMLElement,
+  opening: Opening & { doc: string },
+  replica: PrivateGroupReplica,
+) {
+  const pin = structuredClone(opening);
+  const { author, build, signal } = replica;
+  const region = parent.ownerDocument.createElement("section");
+  const status = parent.ownerDocument.createElement("p");
+  const container = parent.ownerDocument.createElement("div");
+  status.setAttribute("role", "status");
+  region.append(status, container);
+  let active = true,
+    writable = false,
+    busy = false,
+    roster = "",
+    head = pin.initialHead;
+  let editor: EditorInstance | undefined;
+  let accepted: { batch: Batch; frame: Uint8Array } | undefined;
+  function stop() {
+    if (!active) return;
+    active = writable = false;
+    accepted = undefined;
+    signal.removeEventListener("abort", stop);
+    parent.ownerDocument.defaultView?.removeEventListener("pagehide", stop);
+    editor?.view.destroy();
+    editor = undefined;
+    region.replaceChildren();
+    region.remove();
+  }
+  function current() {
+    return active && !signal.aborted && parent.isConnected && author === replica.author && build === replica.build;
+  }
+  async function refresh() {
+    const target = await replica.join();
+    requireGraph(
+      current() &&
+        target.doc === pin.doc &&
+        target.host === pin.host &&
+        target.session === pin.session &&
+        target.head === head &&
+        graph(target.roster) &&
+        typeof target.writable === "boolean",
+      "group admission",
+    );
+    if (editor && !target.writable && getEditorState(editor.view).steps) unavailable();
+    roster = target.roster;
+    writable = target.writable;
+    status.textContent = writable ? "Private group · Can edit" : "Private group · Read only";
+    editor?.view.setProps({ editable: () => current() && writable });
+    return writable;
+  }
+  async function guarded<T>(run: () => Promise<T>) {
+    if (!current()) {
+      stop();
+      unavailable();
+    }
+    if (busy) unavailable();
+    busy = true;
+    try {
+      const result = await run();
+      if (!current()) unavailable();
+      return result;
+    } catch {
+      stop();
+      unavailable();
+    } finally {
+      accepted = undefined;
+      busy = false;
+    }
+  }
+  signal.addEventListener("abort", stop, { once: true });
+  parent.ownerDocument.defaultView?.addEventListener("pagehide", stop, { once: true });
+  const host: GraphHost = {
+    get enabled() {
+      return current();
+    },
+    author,
+    build,
+    digest: (bytes) => replica.digest(bytes),
+    descriptor: (file) => replica.descriptor(file),
+    verifySnapshot: (saved, bytes) => replica.verifySnapshot(saved, bytes),
+    create: unavailable,
+    checkpoint: unavailable,
+    async prepare({ frame }) {
+      requireGraph(current() && writable, "read only");
+      const batch = structuredClone(await replica.send(frame.slice()));
+      accepted = { batch, frame };
+      return { author, operation: batch.operation, submit: async () => batch };
+    },
+    async verify(batch, frame) {
+      return (
+        current() &&
+        batch.authority === roster &&
+        !!accepted &&
+        JSON.stringify(accepted.batch) === JSON.stringify(batch) &&
+        sameFrame(accepted.frame, frame)
+      );
+    },
+  };
+  return guarded(async () => {
+    await refresh();
+    const { saved, pm } = structuredClone(await replica.initial());
+    requireGraph(
+      current() &&
+        saved.snapshot.doc === pin.doc &&
+        saved.snapshot.through === null &&
+        saved.descriptor.owner.kind === "group" &&
+        saved.descriptor.classification === "private",
+      "group opening",
+    );
+    editor = initEditor(container, pm, pin.initialVersion, saved.descriptor.mode, undefined, undefined, "graph");
+    const live = await openEditor(editor, saved, pin, host, true);
+    await refresh();
+    parent.append(region);
+    return {
+      stop,
+      refresh: () => guarded(refresh),
+      flush: () =>
+        guarded(async () => {
+          if (!writable) return null;
+          const through = await live.flush();
+          if (through) head = through.operation;
+          return through;
+        }),
+      receive: () =>
+        guarded(async () => {
+          const reply = structuredClone(await replica.receive());
+          accepted = reply;
+          const through = await live.observe(reply.batch, reply.frame);
+          requireGraph(through, "missing delivery");
+          head = through.operation;
+          return through;
+        }),
+    };
+  });
 }

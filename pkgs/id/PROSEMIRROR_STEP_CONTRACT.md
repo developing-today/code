@@ -268,8 +268,9 @@ Neither client ID nor possession of a socket provides this evidence.
   framing. Reject duplicate fields, trailing data, overflow and any
   inconsistency with the signed header.
 - A private group uses DCGKA by default (#32510). Other tiers may opt in.
-  The header commits to the stored ciphertext. Cleared readers verify the
-  plaintext frame after decryption. A relay can check signatures and order
+  The p2panda header commits to the original editor frame. A second author
+  signature binds that header to the ciphertext bundle. Cleared readers
+  verify the frame after decryption. A relay can check signatures and order
   without getting plaintext. Retain classification restrictions even on
   group metadata and on the session roster.
 - Under [the document's version lock](crates/id-web/src/collab.rs), require
@@ -280,6 +281,48 @@ Neither client ID nor possession of a socket provides this evidence.
   before acknowledgment or broadcast. Refusal of any step commits nothing.
   A duplicate ID reuses the recorded outcome. A conflicting operation at
   one position is evidence to retain and report.
+
+#### Private group editor and relay
+
+The private host synchronizes its group event store and signed access
+history before opening the editor. Use `SignedGroup::join_access` for
+the authenticated target and current edit permission. Only a local
+endpoint with the matching device keys can open the session. Check the
+directory head and signed roster again after role or membership changes.
+On removal, immediately abort the affected editor and distribute the
+verified DCGKA removal controls before continuing on other devices.
+
+Use `openPrivateGroupEditor` with a trusted local replica. Bind its
+`join` callback to those checks and its initial snapshot to an independently
+authenticated opening. The host's send callback signs and encrypts the
+editor's exact frame. Return the authenticated batch only after successful
+retention. The receive callback must decrypt and verify the next packet
+with `SignedGroup::receive` before returning its batch and frame. Refresh
+the editor on a role change. Abort its signal on revocation or session
+loss. The ordinary editor and plaintext checkpoint paths still reject
+private group documents.
+
+Use one host-owned `OpaqueRelay` database per document. The host supplies
+a byte ceiling for retained wire packets and conflicting signed headers.
+`retain_packet` checks the writing account, actual signatures, roster,
+opening and both positions. Exact retries reuse the stored outcome.
+`relay_packet` rechecks the live reader and returns ciphertext only.
+An independently authorized auditor can call `audit` with the original
+admission pins and signed history after removal. The storage node needs
+no account keys. The relay cannot validate a PM fold, reconstruct a
+private snapshot or distribute group keys. Keep its metadata private.
+
+The signed membership test uses fixed frames by default. On a disposable
+Fleet worker with Node 24, Bun, Chromium and the pinned Rust toolchain,
+run from `pkgs/id` to exercise three independent browser contexts through
+the real editor, signed membership, opaque database reopen, role change,
+removal, key rotation and grant-holder read. It opens no listener.
+
+```sh
+(cd ../id-explorer && npm install --no-audit --no-fund && node node_modules/playwright-core/cli.js install --with-deps chromium)
+(cd web && bun install --frozen-lockfile)
+ID_GRAPH_GROUP_BROWSER=1 cargo test --locked -p id-web --lib test_signed_membership_and_cold_replica_gate_live_group_delivery -- --nocapture
+```
 
 ### 4. Session close
 
@@ -452,3 +495,34 @@ application in two Chromium processes and types into both editors. Both
 WS and iroh must reject stale admission, replay positions 2 and 3 and a
 lost acknowledgement at 5, resolve concurrent edits signed against the same version, then match both replica logs and the reopened
 host through version 8. Withdrawing the grant must remove each view.
+
+### Hosted session binding check (#34301)
+
+The hosted variant uses the front-door entry point and compatibility date
+from `hosted-worker/wrangler.deploy.toml` inside a private workerd runtime.
+It migrates a temporary D1 registry, provisions two ephemeral callers and
+routes each upgrade through a service binding to a separate Worker. One
+session actor holds the existing `GraphSessionService` and its membership
+grants. Only the harness has the actor stub for issuing or withdrawing
+grants. The browser receives single-use loopback paths from its replica.
+
+Use the Fleet checkout, Chromium, native authority and editor environment
+above. From `pkgs/id`, run
+
+```sh
+(cd hosted-worker && npm install --no-package-lock --include=dev)
+node --test hosted-worker/smoke/graph-binding.test.mjs
+(cd web && bun run build)
+ID_GRAPH_HOSTED=1 ID_GRAPH_PRESENCE=1 node web/scripts/collab-graph-app.mjs
+```
+
+The standalone test checks the unconfigured refusal, authority identity,
+fresh D1 decisions between upgrades, replay, stale membership and withdrawal.
+It echoes messages inside the actor. The browser run connects the actor to
+the native Rust authority and requires ten successful upgrades across five
+join attempts. Revoking one member closes that editor’s live connection.
+The other stays online until the host restarts. The iroh run remains
+independent of the Worker.
+
+These are private checks only. They neither provision a live caller
+directory nor activate a production graph session service.

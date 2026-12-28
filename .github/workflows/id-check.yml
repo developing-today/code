@@ -515,8 +515,8 @@ jobs:
           "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
           "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
 
-  # Dispatch-only coverage for suites outside the default Cargo members
-  # and the sandboxed Playwright config. Keep nightly costs unchanged.
+  # Dispatch-only coverage outside the regular Cargo and Playwright checks.
+  # Keep nightly costs unchanged.
   native-formats:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -530,6 +530,9 @@ jobs:
       - name: Run ID wire and capture contract tests
         working-directory: pkgs/id
         run: cargo test --locked -p id-wire -p id-pcap --tests
+      - name: Run local intake manifest tests
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-import-local --test manifest_intake_0009z
 
   firmware-host:
     if: github.event_name == 'workflow_dispatch'
@@ -591,11 +594,11 @@ jobs:
           extra-conf: |
             accept-flake-config = true
             fallback = true
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        continue-on-error: true
-        with:
-          use-flakehub: false
-          use-gha-cache: true
+      # magic-nix-cache-action is intentionally omitted here: in run 52234155777
+      # app-browsers spent 13m55s of 16m27s uploading 497 raw nixpkgs store
+      # paths and triggered GHA Cache ResourceExhausted, disabling the cache.
+      # cache.nixos.org, fallback = true, and the Bun/Playwright actions/cache
+      # above remain active.
       - name: Build Study Cards WebAssembly with pinned Roc
         run: nix develop ./pkgs/id --command bash pkgs/id/apps/study/web/build.sh
       - name: Exercise Study Cards browser exchange

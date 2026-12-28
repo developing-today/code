@@ -1,3 +1,4 @@
+import { androidEscalationPrompt } from "../player/isolation/android-prompt.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
@@ -38,11 +39,11 @@ const dependencies = process.env.ID_ESCALATION_LAUNCH === "1" ?
     verifyDecision: (key, proof) => verify(key, domain + proof.record, proof.signature),
   };
 
-async function fixture({ answer = () => [once], policy = {}, priv = zones, build = "e" } = {}) {
+async function fixture({ answer = () => [once], policy = {}, priv = zones, build = "e", libraries = [] } = {}) {
   const trace = { now: start, status: "active", sequence: [], prompts: [], retained: [] };
   const record = JSON.stringify({
     schema: "id.roc.admission/v1", app: "counter", publisher: "example", buildSha256: build.repeat(64),
-    expires, abi: "id.roc-web-wasm/v1", route: "first-party", approval: "1".repeat(64), libraries: [], priv,
+    expires, abi: "id.roc-web-wasm/v1", route: "first-party", approval: "1".repeat(64), libraries, priv,
   });
   const input = { record, signature: await sign(authority, record) };
   const host = {
@@ -237,4 +238,155 @@ test("user consent cannot override the host ceiling or loss of that ceiling duri
   assert.deepEqual(gate.trace.sequence, []);
   assert.deepEqual(await gate.request(effect()), deny);
   assert.deepEqual(gate.trace.sequence, ["pause", "prompt", "resume"]);
+});
+
+function androidFixture(t) {
+  const { port1, port2 } = new MessageChannel();
+  const win = {}; win.top = win;
+  const surface = { ownerDocument: { defaultView: win }, isConnected: true, inert: false, style: { opacity: "1" } };
+  const bridge = androidEscalationPrompt(surface, port1);
+  t.after(() => { bridge.disconnect(); port2.close(); });
+  const receive = () => new Promise(resolve => port2.addEventListener("message", e => resolve(JSON.parse(e.data)), { once: true }));
+  port2.start();
+  return { surface, ...bridge, receive, send: reply => port2.postMessage(JSON.stringify(reply)) };
+}
+
+test("the native prompt receives the signed identity and the host journals only a narrowed decision", async t => {
+  const a = androidFixture(t);
+  const { request, trace } = await fixture({ answer: a.prompt });
+  const before = a.receive();
+  const result = request(effect(read("b"), { reason: "<b>story</b>", context: "Private context" }));
+  const packet = await before;
+  assert.equal(packet.app, "counter");
+  assert.equal(packet.publisher, "example");
+  assert.equal(packet.buildSha256, "e".repeat(64));
+  assert.equal(packet.launch[0].key, "time.tick");
+  assert.equal(packet.later[0].key, read("a").ref);
+  assert.equal(packet.requests[0].warning, true);
+  assert.equal(packet.requests[0].reason, "<b>story</b>");
+  assert.ok(a.surface.inert);
+  assert.deepEqual(trace.sequence, ["pause", "prompt"]);
+  a.send({ id: crypto.randomUUID(), choices: [once] });
+  a.send({ id: packet.id, choices: [{ action: "session", maxUses: 2, expires: expires - 1000 }] });
+  const response = await result;
+  assert.equal(response.status, "grant");
+  assert.equal(response.capability.maxUses, 2);
+  assert.equal(response.capability.expires, expires - 1000);
+  assert.deepEqual(trace.sequence, ["pause", "prompt", "retain", "resume"]);
+  assert.equal(a.surface.inert, false);
+  assert.equal(a.surface.style.opacity, "1");
+  const event = await evidence(trace.retained[0]);
+  assert.ok(event.outOfCeiling);
+  assert.doesNotMatch(JSON.stringify(event), /story|Private context/);
+});
+
+test("Android dismissal, denial, never and excess authority all withhold the capability", async t => {
+  for (const choices of [null, [{ action: "deny" }], [{ action: "never" }], [{ action: "session", maxUses: 6 }]]) {
+    const a = androidFixture(t);
+    const { request } = await fixture({ answer: a.prompt });
+    const before = a.receive(), result = request(effect());
+    const { id } = await before;
+    a.send({ id, choices });
+    assert.deepEqual(await result, deny);
+    assert.equal(a.surface.inert, false);
+  }
+});
+
+test("native cancellation dismisses the matching prompt and restores the player", async t => {
+  const a = androidFixture(t);
+  const stop = new AbortController();
+  const { request } = await fixture({ answer: model => a.prompt(model, stop.signal) });
+  const before = a.receive(), result = request(effect());
+  const { id } = await before;
+  const cancellation = a.receive();
+  stop.abort();
+  assert.deepEqual(await cancellation, { id, cancel: true });
+  assert.deepEqual(await result, deny);
+  assert.equal(a.surface.inert, false);
+});
+
+test("the native host ending a lease cancels the ask and denies later prompts", async t => {
+  const a = androidFixture(t);
+  const { request, trace } = await fixture({ answer: a.prompt });
+  const before = a.receive(), result = request(effect());
+  await before;
+  a.send({ closed: true });
+  assert.deepEqual(await result, deny);
+  assert.equal(a.surface.inert, false);
+  assert.equal(await a.prompt(trace.prompts[0], new AbortController().signal), null);
+});
+
+const binding = { currency: "platform", app: read("a").ref, world: read("b").ref, path: ["shop"], expires };
+const charge = { ...binding, op: "currency.charge", per_tx: "9", total: "50", approval: "always" };
+const balance = { ...binding, op: "currency.balance.read" };
+const paymentAsk = (scope, extras) => effect({ op: scope.op, currency: scope.currency }, extras);
+
+function nativeWallet(a, state = escalationState(), noAdditional = false) {
+  const pin = "6".repeat(64);
+  return fixture({ answer: a.prompt, libraries: [{ id: "id.currency", sha256: pin }],
+    priv: { askedFor: [balance], canAskFor: [charge, read("a")], noAdditional },
+    policy: { state, pins: new Map([["id.currency", pin]]), currency: assert.fail,
+      grants: new Set(["currency.charge/platform", "currency.balance.read/platform", read("a").ref]) } });
+}
+
+test("oracle: Android receives signed currency terms and returns exact narrowed limits without guest labels", async t => {
+  const a = androidFixture(t);
+  const { request, trace } = await nativeWallet(a);
+  const before = a.receive();
+  const result = request(paymentAsk(charge, { reason: "approve 100", context: "guest text" }));
+  const packet = await before;
+  assert.deepEqual(packet.launch, [{ key: "currency.balance.read/platform", payment: balance }]);
+  assert.deepEqual(packet.later[0], { key: "currency.charge/platform", payment: charge });
+  assert.deepEqual(packet.later[1], { key: read("a").ref, limit: "" });
+  assert.deepEqual(packet.requests[0], { key: "currency.charge/platform", maxUses: 5, expires,
+    reason: "approve 100", context: "guest text", warning: false });
+  const caps = { per_tx: "3", total: "4" };
+  a.send({ id: packet.id, choices: [{ action: "once", caps, expires: expires - 5000 }] });
+  const answer = await result;
+  assert.equal(answer.status, "grant");
+  assert.deepEqual(answer.capability.caps, caps);
+  assert.deepEqual(answer.capability.scope, charge);
+  assert.equal(answer.capability.maxUses, 1);
+  const record = await evidence(trace.retained[0]);
+  assert.deepEqual(record.grant.caps, caps);
+  assert.equal(record.outOfCeiling, false);
+  assert.doesNotMatch(JSON.stringify(record), /approve 100|guest text/);
+  assert.deepEqual(trace.sequence, ["pause", "prompt", "retain", "resume"]);
+});
+
+test("oracle: Android charge asks honor zones, duplicates and cooldown without suppressing a balance ask", async t => {
+  const a = androidFixture(t);
+  const state = escalationState();
+  const blocked = await nativeWallet(a, state, true);
+  assert.deepEqual(await blocked.request(paymentAsk(charge)), deny);
+  assert.deepEqual(blocked.trace.prompts, []);
+  const gate = await nativeWallet(a, state);
+  const before = a.receive(), first = gate.request(paymentAsk(charge));
+  assert.deepEqual(await gate.request(paymentAsk(charge)), { status: "pending" });
+  const { id } = await before;
+  a.send({ id, choices: [{ action: "deny" }] });
+  assert.deepEqual(await first, deny);
+  const reopen = await nativeWallet(a, state);
+  assert.deepEqual(await reopen.request(paymentAsk(charge, { maxUses: 1, reason: "different" })), deny);
+  assert.deepEqual(reopen.trace.prompts, []);
+  const receive = a.receive(), current = reopen.request(paymentAsk(balance));
+  const next = await receive;
+  assert.equal(next.requests[0].key, "currency.balance.read/platform");
+  a.send({ id: next.id, choices: [once] });
+  const result = await current;
+  assert.equal(result.status, "grant");
+  assert.equal(result.capability.caps, undefined);
+});
+
+test("oracle: dropped, oversized or malformed charge caps cannot acquire the original ceiling", async t => {
+  for (const caps of [undefined, { per_tx: "10", total: "49" }, { per_tx: "3", total: "2" },
+    { per_tx: "2", total: "51" }, { per_tx: 1, total: "2" }]) {
+    const a = androidFixture(t);
+    const gate = await nativeWallet(a);
+    const before = a.receive(), result = gate.request(paymentAsk(charge));
+    const { id } = await before;
+    a.send({ id, choices: [{ action: "session", caps }] });
+    assert.deepEqual(await result, deny);
+    assert.equal((await evidence(gate.trace.retained[0])).decision, "deny");
+  }
 });

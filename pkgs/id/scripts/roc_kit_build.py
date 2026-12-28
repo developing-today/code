@@ -170,7 +170,7 @@ def build(root, args, hosts):
             subprocess.run(["bash", "build-host.sh"], cwd=root / "examples" / hosts[adapter],
                            env=dict(os.environ, ZIG=str(Path(zig).absolute())), check=True)
             artifact = Path(tmp).absolute() / ("native" if adapter == "stdio" else f"{adapter}.wasm")
-            flags = ["--target=x64musl"] if adapter == "stdio" else ["--target=wasm32", "--wasm-memory=8454144"]
+            flags = ["--target=x64musl", "--no-cache"] if adapter == "stdio" else ["--target=wasm32", "--wasm-memory=8454144"]
             subprocess.run([roc, "build", "main.roc", *flags, f"--output={artifact}"],
                            cwd=source, check=True)
             if target == "room":

@@ -121,20 +121,28 @@ function abi(r, types, functions, out, fuel) {
 }
 
 // The Roc compiler vectorizes fixed-size copies and integer operations in
-// Checklist. Only accept those SIMD encodings. Original validation already
+// owned browser builds. Only accept the observed encodings. The engine
 // checks lane bounds, alignments and types. Never scan literal or shuffle
 // bytes as instructions, even when they resemble a branch or a loop.
 const vectorOps = new Set([
-  0x11, 0x12, 0x26, 0x39, 0x4e, 0x50, 0x52, 0x6e, 0x71, 0x87, 0xab, 0xad, 0xae,
+  // No immediates. Each operation consumes one instruction of fuel.
+  0x0f, 0x10, 0x11, 0x12, // integer splats
+  0x23, 0x24, 0x25, 0x26, 0x28, 0x2c, 0x37, 0x39, // byte and word comparisons
+  0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, // vector logic and any_true
+  0x64, 0x66, 0x6b, 0x6c, 0x6d, 0x6e, 0x71, 0x79, // byte operations
+  0x83, 0x84, 0x86, 0x87, 0x89, 0x8b, 0x8c, 0x8d, // i16x8
+  0xa3, 0xa4, 0xa7, 0xa9, 0xab, 0xac, 0xad, 0xae, 0xb5, // i32x4
+  0xc7, 0xc9, 0xcb, 0xcc, 0xcd, 0xce, 0xd1, 0xd5, 0xd6, 0xd7, 0xd8, 0xd9, // i64x2
 ]);
+const memoryLane = new Set([0x54, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b]);
 function vectorInstruction(r) {
   const sub = r.uint();
   if (sub === 0x0c || sub === 0x0d) r.take(16);
-  else if ([0x16, 0x17, 0x19, 0x1b, 0x1c, 0x1d, 0x1e].includes(sub)) r.byte();
-  else if ([0, 0x0b, 0x56, 0x5a, 0x5c, 0x5d].includes(sub)) {
+  else if ([0x16, 0x17, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e].includes(sub)) r.byte();
+  else if (memoryLane.has(sub) || [0, 0x07, 0x09, 0x0b, 0x5c, 0x5d].includes(sub)) {
     check(r.uint() < 64);
     r.uint();
-    if (sub === 0x56 || sub === 0x5a) r.byte();
+    if (memoryLane.has(sub)) r.byte();
   } else check(vectorOps.has(sub));
 }
 
@@ -176,16 +184,23 @@ function instrumentBody(r, fuel, cap) {
     check(locals <= 50000 && [0x7f,0x7e,0x7d,0x7c,0x7b].includes(r.byte()));
   }
   out.put(r.bytes.subarray(0, r.at));
-  // Charge the function that the browser will actually compile. Each debit
-  // adds an if block, and memory.grow adds a further failure check.
+  // Count every block in the function that the browser will compile,
+  // including the failure check we insert after each memory.grow.
   function countBlocks(n) {
     controls += n;
     check(controls * (locals + 1) <= 12_000_000, "size");
   }
   const get = [0x23, ...u32(fuel)], set = [0x24, ...u32(fuel)];
   const save = [0x24, ...u32(fuel + 2)], load = [0x23, ...u32(fuel + 2)];
-  // i64.sub, global.set, global.get, i64.const 0, i64.lt_s, if, unreachable, end.
-  const debit = [0x7d, ...set, ...get, 0x42,0,0x53,0x04,0x40,0x00,0x0b];
+  // Record the new balance before testing it so a trap reports fuel.
+  // i32.div_u(1, balance >= 0) traps exactly on overdraft. Dropping the
+  // quotient leaves the guest stack unchanged. This avoids introducing
+  // thousands of extra structured control blocks into large functions.
+  const debit = [
+    0x7d, ...set,                         // i64.sub, global.set
+    0x41,1, ...get, 0x42,0,0x59,          // 1, balance, 0, i64.ge_s
+    0x6e,0x1a,                            // i32.div_u, drop
+  ];
   let start = r.at, cost = 0;
   while (r.left) {
     const at = r.at, op = r.byte(), bulk = instruction(r, op);
@@ -194,7 +209,7 @@ function instrumentBody(r, fuel, cap) {
     // Split at control flow, including ELSE/END and loop headers. Branches
     // always land at the next debit. A single cost fits signed LEB in one byte.
     if (op <= 0x11 || bulk || op === 0x40 || cost === 63) {
-      countBlocks(op === 0x40 ? 3 : bulk ? 2 : 1);
+      if (op === 0x40) countBlocks(1);
       out.put(get, [0x42, cost], debit, r.bytes.subarray(start, at));
       if (bulk || op === 0x40) {
         // Charge memory.copy/fill/init by bytes, grow by pages × 65536.

@@ -58,3 +58,10 @@ EVENTS_BROKER_URL = "https://queue-broker.security.cab"
 binding = "D1GW"
 service = "d1-gateway"
 entrypoint = "Gateway"
+
+# Optional GitHub App check-run orchestrator vars (all default safe/off):
+#   CHECK_ORCHESTRATOR_ENABLED   = "on" to auto-dispatch checks on push/PR webhooks
+#   CHECK_ORCHESTRATOR_REPOS     = comma-separated repo allowlist (defaults to FLEET_REPOS)
+#   CHECK_BLACKSMITH_FALLBACK_MS = queued-time ms before Blacksmith falls back to ubuntu-24.04 (default 300000)
+# Requires GitHub App (5612056) permissions: Checks (Read & Write) + webhook events
+# `check_run` and `check_suite` for GitHub UI "Re-run" manual triggers.

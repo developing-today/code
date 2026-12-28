@@ -200,6 +200,17 @@ export class ExchangeSettlement {
     return receipt;
   }
 
+  // Trusted coordinator recovery only. After a crash, complete the
+  // durable decision or refund both sides if none was made. Never use
+  // invalidated terms as authority for a new release.
+  async recoverListing(id) {
+    const units = await this.#decisions.listedUnits(id);
+    const final = this.#decisions.decision(id) ?? await this.#decisions.decide(id, [], "refund");
+    for (const side of ["give", "take"]) await this.apply(id, units[side], side);
+    check(this.#decisions.complete(id));
+    return final;
+  }
+
   async settle(order) {
     check(isExchangeOrder(order));
     const { id, record } = order;

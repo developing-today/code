@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { verifyPublicPayment } from "../src/payments/public-verification.mjs";
 import { putChunkedPack } from "../src/graph.mjs";
 import { graphRecord } from "../src/namespace-registry.mjs";
 import { ledgerContracts } from "../src/payments/contract-host.mjs";
@@ -101,6 +102,12 @@ async function fixture(t) {
       const verification = await verifyRecording(graph, { unit, operator: owner.id, authority: authority.id,
         tx_id: tx.tx_id, resolve, lookup: (name, key) => name === unit && currency.verify(key) });
       assert.equal(verification.verified, true, JSON.stringify(verification.elements));
+      const publicCheck = await verifyPublicPayment({
+        unit, operator: owner.id, tx_id: tx.tx_id, resolveName: async name => (await resolve(name)).binding,
+        readBlob: async id => (await object(id)).bytes, lookup: (name, key) => name === unit && currency.verify(key),
+      });
+      assert.equal(publicCheck.verified, true, JSON.stringify(publicCheck.elements));
+      assert.equal(publicCheck.elements.outputs, "verified");
       const text = new TextDecoder().decode(graph.bytes);
       const { record } = JSON.parse(text);
       assert.equal(record.digest, commitment("outputs", proof.record));

@@ -2,8 +2,19 @@
 // The embedding host supplies both the trusted request and a dedicated port.
 // No URL, store command, upload or publisher token creates one.
 import { storeCatalog } from "./store.mjs";
-import { releaseNames, releaseQuery, resolveRelease } from "./named-release.mjs";
+import { hasAppAdmission, releaseNames, releaseQuery, resolveRelease } from "./named-release.mjs";
 import { NamespaceDelegates } from "./namespace-delegates.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
+
+const sessions = new WeakMap();
+
+// Private host revalidation for mediated actions. No session hash or
+// browser credential crosses the release channel.
+export async function releaseReader(service, appRelease) {
+  const read = sessions.get(service);
+  requireLive(read);
+  return read(appRelease);
+}
 
 function requireLive(value) {
   if (!value) throw Error("release-unavailable");
@@ -16,16 +27,33 @@ function project(item) {
   return { file: structuredClone(item.file), bytes: new Uint8Array(item.bytes) };
 }
 
-export function serveRelease(port, request, {
+export function serveRelease(port, request, host) {
+  return connect(port, request, host, false);
+}
+
+// The publisher already admitted this exact release. Only the read-only
+// release handle comes here. The broker stays with the trusted host.
+export function serveAdmittedRelease(port, request, host, appRelease) {
+  return connect(port, request, host, true, appRelease);
+}
+
+function connect(port, request, {
   storage, accounts, home, authority, pins, archive, policy, signal,
-}) {
+}, bound, appRelease) {
   const catalog = storeCatalog(storage);
   // Only the committed history reader is used. No signing authority or
   // delegation-writing trust callbacks are assigned to this connection.
   const delegates = new NamespaceDelegates(accounts.namespaces, {});
+  const local = new TakedownPolicy(accounts.namespaces);
+  // Optional source is separate from the approved executable. Omit a
+  // withdrawn source on a new session. Prior offers remain in its guard.
+  const sourceEligible = (target, hash) =>
+    !local.provenance({ target, hash }).some(mark => mark.state === "suspended");
+  let delivery;
   const lifetime = new AbortController();
   const live = lifetime.signal;
   let account, release, signed, proofId, timer, busy = false, channel, serial = 0;
+  let ready = false;
   let remaining = 64 << 20;
   function close(reason = "disconnected") {
     if (live.aborted) return;
@@ -51,8 +79,15 @@ export function serveRelease(port, request, {
     requireLive(session.sessionHash === account.sessionHash && session.id === account.id &&
       session.root === account.root && session.expires === account.expires);
   }
+  function authorized() {
+    if (!bound) return true;
+    if (!release) return hasAppAdmission(appRelease);
+    return appRelease.binding === release.binding && appRelease.manifest === release.manifest &&
+      appRelease.namespace === release.namespace && appRelease.name === release.name &&
+      hasAppAdmission(appRelease, signed.record, catalog.publicationRevision(release.app));
+  }
   function permitted() {
-    return !live.aborted && account.expires > Date.now() &&
+    return !live.aborted && authorized() && account.expires > Date.now() && delivery.current() &&
       (!proofId || policy.evidenceAllowed(account.id, proofId) === true);
   }
   async function admission(artifact) {
@@ -74,7 +109,7 @@ export function serveRelease(port, request, {
     return result === "active" && permitted() ? "active" : "revoked";
   }
   async function refresh() {
-    requireLive(!live.aborted && release.current());
+    requireLive(!live.aborted && authorized() && release.current());
     await admission(release.artifact);
     requireLive(await status(release.app, release.buildSha256, live, signed.record) === "active");
     // The decision can rotate while its status is in flight.
@@ -86,7 +121,7 @@ export function serveRelease(port, request, {
     const query = releaseQuery(input);
     await authenticate();
     const reader = account.id;
-    requireLive(reader === expectedReader);
+    requireLive(reader === expectedReader && authorized());
     const names = releaseNames(delegates, {
       home, ceiling: () => policy.ceiling(reader),
       eligible: (ns, name) => policy.eligible(reader, ns, name),
@@ -97,12 +132,21 @@ export function serveRelease(port, request, {
     // publication, receipt and complete demo closure before releasing bytes.
     release = await resolveRelease(query, {
       ...names, authority, catalog, pins, admission, status, releaseSignal: live,
-      resolve(q) { return binding = names.resolve(q); },
-      sourceAllowed: id => policy.sourceAllowed(reader, id) === true,
+      servicesCurrent: policy.servicesCurrent,
+      resolve(q) {
+        binding = names.resolve(q);
+        delivery = local.watchDelivery({ ...q, binding: binding.id, target: binding.signed.event.target });
+        requireLive(delivery.current());
+        return binding;
+      },
+      sourceAllowed: id => policy.sourceAllowed(reader, id) === true && sourceEligible(id),
       async read(id) {
         const row = await archive.read(reader, id, live);
         if (row?.status === "denied" || row?.status === "unavailable") return { status: row.status };
         const object = project(row);
+        if (object.file.format === "text" && !sourceEligible(id, object.file.hash)) return { status: "denied" };
+        delivery.include(id, object.file.hash);
+        requireLive(delivery.current());
         if (object.file.format !== "text") objects.set(id, object);
         return object;
       },
@@ -110,6 +154,8 @@ export function serveRelease(port, request, {
         proofId = id;
         requireLive(permitted());
         const object = project(await archive.buildEvidence(reader, id, live));
+        delivery.include(id, object.file.hash);
+        requireLive(delivery.current());
         objects.set(id, object);
         return object;
       },
@@ -128,6 +174,7 @@ export function serveRelease(port, request, {
     return {
       reader, binding: { id, chain, receipt, signed: action }, admission: signed, files,
       source: release.source, revision: catalog.publicationRevision(release.app),
+      ...(release.services ? { services: release.services } : {}),
       ceiling: names.ceiling(),
     };
   }
@@ -156,8 +203,9 @@ export function serveRelease(port, request, {
           await refresh();
         } else value = true;
       }
-      requireLive(!live.aborted && release.current());
+      requireLive(permitted() && release.current());
       port.postMessage({ channel, seq, value });
+      ready = true;
       arm();
     } catch { close("revoked"); }
     finally { busy = false; }
@@ -169,7 +217,25 @@ export function serveRelease(port, request, {
   port.addEventListener("messageerror", off, { signal: live });
   port.addEventListener("close", off, { signal: live });
   signal?.addEventListener("abort", off, { signal: live, once: true });
-  if (signal?.aborted) close();
+  if (bound) {
+    if (!hasAppAdmission(appRelease)) close("revoked");
+    else appRelease.signal.addEventListener("abort", () =>
+      close(appRelease.signal.reason === "disconnected" ? "disconnected" : "revoked"),
+      { signal: live, once: true });
+  }
+  if (signal?.aborted || live.aborted) close();
   else port.start();
-  return Object.freeze({ signal: live, disconnect: off });
+  const service = Object.freeze({ signal: live, disconnect: off });
+  if (bound) sessions.set(service, async expected => {
+    requireLive(ready && release && !live.aborted && appRelease === expected);
+    try {
+      await refresh();
+      requireLive(permitted() && release.current());
+      return account.id;
+    } catch {
+      close("revoked");
+      throw Error("release-unavailable");
+    }
+  });
+  return service;
 }

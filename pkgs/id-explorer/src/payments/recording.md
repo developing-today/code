@@ -73,3 +73,92 @@ current host never enables this path.
 
 Run `node --test test/payments-recording.test.mjs` in `pkgs/id-explorer`
 on Fleet or CI.
+
+## Public owner conversion check
+
+Use `verifyPublicConversion` with a registry-pinned verified policy and
+the transaction IDs of the issuance, conversion and release. The lookup,
+name resolver and blob reader have the same interface as
+`verifyPublicPayment`. Use only public reads. No method credentials,
+buyer session, private order, or signing key belongs in this call.
+
+Check the three individual reports as well as `pair`. Each payment
+must independently pass its checkpoint and output verification. Pairing
+also requires a matching issuance ID and policy, the method window,
+opposing holds for one exchange, a shared time, exact amounts,
+and corresponding escrow debits, sink and recipient. Missing evidence
+cannot establish a pair. A verified historical pair confers no right to
+reserve funds, convert again or resume a contract. Those decisions
+still require current authority and a complete journal.
+
+When the two deliveries have different timestamps, supply the trusted
+coordinator public key as `coordinator` and the signed release evidence as
+`proof`. The proof contains only the coordinator's signed decision and
+the two ledger-signed application receipts. The decision must precede
+or coincide with both deliveries. Its time controls the method window.
+A supplied pin or proof always requires this full verification, even if
+the timestamps happen to coincide.
+
+## Historical owner releases
+
+The private purchase host admits both signed sets of terms through
+`ownerOrder` against a fresh, authenticated issuance trace. Reservation
+still requires that exact tip at the provisional participant. Recovery
+does not create an exchange or permit a fresh hold without admission.
+
+When an exchange coordinator is present, replay needs its completed
+release. `completedRelease` authenticates the original holder and owner,
+the two prepared proofs, the signed decision and both application
+receipts. The purchase host checks the signed terms and matches the
+decision time, exchange ID, unit authorities, purchase and descriptor
+pins against the same bytes verified by `verifyPublicConversion`.
+An incomplete decision or a missing counterpart recording prevents
+replay. Retry after the normal checkpoint publisher catches up. No
+replay step submits a settlement or publishes the private order nonce.
+
+## Public purchase return check
+
+For a hosted reversal, call `verifyPublicReturn` with the verified policy,
+buyer public key, purchase ID, issuance transaction ID and `revocations`
+in settlement order. Supply the same public readers as for conversion.
+The result reports each verification separately. Aggregate verification
+requires that the revocation postings cover the exact original amount,
+refer to that specific issuance descriptor and use one signed observation
+inside the method window. A delayed debit can still satisfy that rule.
+
+This check covers up to 64 revocation transactions per request. Missing
+batches, an incomplete amount or missing publications cannot establish
+the aggregate. Read each report's contest and signature status separately.
+The check covers currency postings only. Entitlement withdrawals and the
+complete private allocation trace have their own authorities.
+
+## Private receipt inbox
+
+A trusted wallet can mount `mountReceiptInbox` from `receipt-inbox.mjs`.
+Supply the authenticated `account`, currency `unit`, pinned `authority`,
+an abort `signal` and a synchronous `current(account, unit)`. Abort on
+logout, permission loss or wallet change. The host's `phase(tx_id)`
+supplies the existing review loader, phase signer and optional successor
+intent. The user may explicitly contest even a matching result. The
+separate `signEscalation(record)` signs only the
+`escalate` domain on a direct user action.
+
+Bind `privateReceipts` from `private-receipts.mjs` at the same origin's
+private POST path `/private/receipts`. A host provides its account catalog,
+wallet resolver, LedgerCore, pinned unit operator and authority, public
+graph readers, a synchronous per-wallet `allowed(account, unit, tx_id)`
+check and `audiences(account, unit, tx_id)` returning permitted escalation
+destinations. Use only world review until an applicable referral.
+The ledger independently enforces routing. A late acknowledgment and an
+escalation retain the original settlement. An escalation or an elapsed
+deadline never removes a pending item.
+
+Queue responses contain only receipt coordinates, timing, publication
+reference and audience status. Select a receipt to check the published
+recording against the operator namespace and current authority response.
+The verification panel reports each element separately. A missing
+checkpoint leaves the receipt available for review. Neither publication
+nor settlement waits for an acknowledgment. The inbox never exposes
+private intent, admin identities or signing material to an app. Amounts
+remain public by default. This adapter does not activate withholding or
+install any route on a public worker.

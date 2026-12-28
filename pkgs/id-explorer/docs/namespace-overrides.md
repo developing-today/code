@@ -127,3 +127,6 @@ eligible and safe. The `check` purpose additionally requires authoritative
 material. Publication always requires a separate explicit host verdict
 covering #32445 build, validator, evidence and board checks and is always
 blocked for retracted material.
+
+For the private player surface, stored replay association and score checks,
+see [Confirming a changed dependency in a private player](private-resolution-play.md).

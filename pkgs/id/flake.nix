@@ -278,6 +278,7 @@
             rustToolchain
             pkgs.pkg-config
             pkgs.cmake
+            pkgs.jq
             pkgs.rustPlatform.cargoSetupHook
           ];
           inherit cargoDeps;
@@ -293,16 +294,30 @@
 
             ${stageWebDist}
 
-            # Build the integration test binary (--no-run: compile only, don't execute)
-            # --all-features includes web feature for serve web port tests
-            cargo test --all-features --test cli_integration --no-run 2>&1
+            # Build only the root `id` package's integration test binary (--no-run:
+            # compile only, don't execute). Other workspace members (e.g. id-store)
+            # also define a `cli_integration` test target, so capture the exact
+            # executable emitted by cargo instead of globbing target/debug/deps.
+            # --all-features includes web feature for serve web port tests.
+            cargo test -p id --all-features --test cli_integration --no-run \
+              --message-format=json-render-diagnostics > "$TMPDIR/cargo-messages.jsonl"
+            TEST_BIN=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "cli_integration" and .executable != null) | .executable' "$TMPDIR/cargo-messages.jsonl")
+            if [ -z "$TEST_BIN" ]; then
+              echo "ERROR: Could not find cli_integration executable in cargo JSON output"
+              exit 1
+            fi
+            if [ "$(printf '%s\n' "$TEST_BIN" | wc -l)" -ne 1 ]; then
+              echo "ERROR: Expected exactly one cli_integration executable, got:"
+              printf '%s\n' "$TEST_BIN"
+              exit 1
+            fi
+            printf '%s\n' "$TEST_BIN" > "$TMPDIR/cli_integration_test_bin"
           '';
           installPhase = ''
             mkdir -p $out/bin $out/share/id-test
-            # The test binary is in target/debug/deps/cli_integration-<hash>
-            TEST_BIN=$(find target/debug/deps -name 'cli_integration-*' -executable -type f | head -1)
-            if [ -z "$TEST_BIN" ]; then
-              echo "ERROR: Could not find cli_integration test binary"
+            TEST_BIN=$(cat "$TMPDIR/cli_integration_test_bin")
+            if [ -z "$TEST_BIN" ] || [ ! -x "$TEST_BIN" ]; then
+              echo "ERROR: cli_integration test binary missing or not executable: '$TEST_BIN'"
               exit 1
             fi
             cp "$TEST_BIN" $out/bin/cli_integration_test
@@ -360,8 +375,13 @@
               bun install --frozen-lockfile --linker=hoisted
           '';
           installPhase = ''
-            mkdir -p $out
+            mkdir -p $out/web/src
             cp -r . $out/
+            # offline-service-worker.spec.ts imports ../../web/src/sw-policy (pure, zero imports).
+            # Bundle it into $out/web/src so id-e2e-runner stays self-contained inside NixOS VMs.
+            cp ${./web/src/sw-policy.ts} $out/web/src/sw-policy.ts
+            substituteInPlace $out/tests/offline-service-worker.spec.ts \
+              --replace-fail '"../../web/src/sw-policy"' '"../web/src/sw-policy"'
           '';
         };
 
@@ -932,19 +952,29 @@
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json
-                  # Collab web tests import the canonical sibling Explorer pack codec
-                  # and fork/registry modules. The ID-only source being unpacked does
-                  # not include them.
-                  mkdir -p ../id-explorer/graph ../id-explorer/src
-                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  # Collab web tests and private fork review tests import the
+                  # canonical sibling Explorer pack codec and signed catalog
+                  # modules. Stage the exact import closure beside the ID source,
+                  # keeping unrelated service files out.
+                  mkdir -p ../id-explorer/graph ../id-explorer/player ../id-explorer/src
+                  cp ${../id-explorer/graph/batch.mjs} ../id-explorer/graph/batch.mjs
                   cp ${../id-explorer/graph/blake3.mjs} ../id-explorer/graph/blake3.mjs
+                  cp ${../id-explorer/graph/bundle-manifest.mjs} ../id-explorer/graph/bundle-manifest.mjs
+                  cp ${../id-explorer/graph/cache-summary.mjs} ../id-explorer/graph/cache-summary.mjs
+                  cp ${../id-explorer/graph/chunks.mjs} ../id-explorer/graph/chunks.mjs
+                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  cp ${../id-explorer/graph/read-pull.mjs} ../id-explorer/graph/read-pull.mjs
+                  cp ${../id-explorer/player/graph-read.mjs} ../id-explorer/player/graph-read.mjs
+                  cp ${../id-explorer/player/graph-stream.mjs} ../id-explorer/player/graph-stream.mjs
                   cp ${../id-explorer/src/graph-forks.mjs} ../id-explorer/src/graph-forks.mjs
                   cp ${../id-explorer/src/graph-names.mjs} ../id-explorer/src/graph-names.mjs
                   cp ${../id-explorer/src/linked-ids.mjs} ../id-explorer/src/linked-ids.mjs
                   cp ${../id-explorer/src/namespace-control-signatures.mjs} ../id-explorer/src/namespace-control-signatures.mjs
                   cp ${../id-explorer/src/namespace-policy.mjs} ../id-explorer/src/namespace-policy.mjs
+                  cp ${../id-explorer/src/namespace-ranking.mjs} ../id-explorer/src/namespace-ranking.mjs
                   cp ${../id-explorer/src/namespace-registry.mjs} ../id-explorer/src/namespace-registry.mjs
                   cp ${../id-explorer/src/namespace-state.mjs} ../id-explorer/src/namespace-state.mjs
+                  cp ${../id-explorer/src/takedown-policy.mjs} ../id-explorer/src/takedown-policy.mjs
                 '';
               };
               test-web-typecheck = mkCheckWebOnly "test-web-typecheck" "test-web-typecheck";

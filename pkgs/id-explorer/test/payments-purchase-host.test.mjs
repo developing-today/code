@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { verifyPublicPayment } from "../src/payments/public-verification.mjs";
 import { purchaseFixture } from "./payments/purchase-fixture.mjs";
 import { proposal } from "./payments/conformance.mjs";
 
 test("hosted purchase: confirmation, publication, restart, private references, and one exact chargeback", async t => {
-  const { buyer, owner, ledger, currency, host, begin, restart, journal, object, state, steamId, transid } =
+  const { buyer, owner, ledger, currency, host, begin, restart, journal, object, resolve, state, steamId, transid } =
     await purchaseFixture(t);
   const { purchase_id: id, url, status } = await begin();
   assert.equal(status, "pending");
@@ -48,6 +49,11 @@ test("hosted purchase: confirmation, publication, restart, private references, a
   const internal = journal.sql.exec("SELECT reference FROM hosted_purchases WHERE id=?", id).toArray()[0];
   assert.ok(internal.reference);
   for (const tx of after.settlements) {
+    const check = await verifyPublicPayment({
+      unit: ledger.unit, operator: owner.id, tx_id: tx, resolveName: async name => (await resolve(name)).binding,
+      readBlob: async id => (await object(id)).bytes, lookup: (name, key) => name === ledger.unit && ledger.verify(key),
+    });
+    assert.equal(check.verified, true, JSON.stringify(check.elements));
     const { recording } = await ledger.verify(tx);
     const bytes = new TextDecoder().decode((await object(recording)).bytes);
     const published = JSON.stringify([bytes, await ledger.transaction(tx), paid, reversed, await ledger.log(0, 100)]);

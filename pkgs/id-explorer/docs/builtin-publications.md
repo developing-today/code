@@ -1,0 +1,102 @@
+# Built-in graph publication
+
+The private publisher supplies a first-party admission and a signed
+namespace binding. The manifest may opt into built-in publication with
+a platform object ID and a list of reusable art and code. Each shared
+entry identifies its exact graph descriptor, author, license and kind.
+These fields travel in the signed target. They do not grant access or
+prove a license. Older manifest bytes retain their identities.
+
+The authenticated host supplies the plan and classification for each
+object. The direct manifest dependencies include the platform, source,
+boot record and shared objects. The boot record in turn names a wire
+bundle and its members. The graph's usual transitive checks cover the
+rest of the source and any dynamic inputs. Authorizing a boot member
+does not authorize source.
+
+Use `builtInPublications(storage).promote(release, host, expected)`
+with the current promoted binding or null for the first entry. A
+different binding wins a race only if the old binding is still current
+when the transaction appends the new row. The trusted host opens the
+signed pack, rechecks access to source and replays each demo before
+writing the closure. The independent verifier reopens the retained
+objects. A missing asset or failed check leaves the previous row intact.
+
+The private host calls `latest({ namespace, name }, host)` to resolve
+the promoted target. A newer name binding can be staged independently.
+Callers check `proof.current()` at use and disconnect the returned
+release when finished. `open(release, host, { pinned: true })` accepts
+an exact historical release with current authority. Withdrawal and
+admission expiry still apply. SQL stores only pointers. This integration
+adds no public endpoint or deployment configuration.
+
+## Local takedown decisions
+
+Open the release through the local `releaseNames` adapter. The publication
+and rank verifier uses that adapter's account catalog, including when
+takedown intake is installed after a release opens. A custom resolver can
+still support ordinary play but cannot mint publication or rank evidence.
+
+With intake installed, `host.describe(id, policy)` must also return the
+authorized graph file descriptor as `file`. Preflight verifies its ID and
+checks both descriptor and byte hash for every transitive member before
+demo replay or transfer. The manifest also carries the exact signed binding,
+name and namespace scope. No field on a manifest, client request or upload
+selects the catalog or supplies the takedown result.
+
+An annotation alone permits otherwise eligible publication. A suspension
+blocks verification, promotion, rank and further use of the retained proof,
+including pinned and in-flight reads. An observed suspension ends that proof.
+After restoration, reopen the evidence to recheck the full closure and any
+independent decisions. No retained bytes or publication rows are deleted.
+
+## Check a staged release directory
+
+The private Node release host can supply the already parsed entries from
+`built/try/player/catalog.json` to `stagedPlayer` in
+`scripts/staged-builtins.mjs`. The first argument is the absolute player
+directory, the second is its array of browser entries. Keep the directory
+immutable during the release. Duplicate IDs and service rows are refused.
+
+For each app, call the returned function with the catalog ID, verified
+named release, publication index, trusted host and
+`{ revision, previous }`. Use the full Git commit and the previous
+promoted binding, or null for the first release. This reads one module,
+checks its actual size and SHA-256 against both the selected release and
+the stage, and matches the numeric version to the signed binding.
+
+The host must provide a synchronous `approveStage(selection)` that returns
+true only for a separately approved, current candidate. Match the revision
+and successful catalog gate, the intended predecessor, the catalog slot
+and version, artifact and build hash, app, publisher, storage scope,
+namespace, name, signed binding, manifest, source and platform. Compare
+against independent release records. Never derive this approval from the
+submitted catalog or the ability to read an object. Revocation must take
+effect during verification. Do not start a nested storage transaction.
+
+A lost acknowledgement can be retried with the same approval. A current
+match reopens the original evidence without a second upload or history
+entry. Every other head change requires fresh review. Record the returned
+binding, manifest and evidence ID against the release revision in private
+operator logs. This operation does not deploy a Worker or allow a failed
+catalog gate to be marked successful.
+
+## Confirm a staged catalog
+
+Call `stageCatalog(directory, { revision, catalogSha256, authorized, resolve, signal })`
+from the private release host with a trusted, immutable staging directory.
+Pin the exact catalog bytes and source revision in a separate approval record.
+The synchronous `authorized(scope)` checks that record and the current release
+gate. For each non-service slot, `resolve(entry, scope)` supplies the independently
+admitted release, index, host and expected previous binding. Its per-slot
+approval has the same requirements as a single promotion. Service rows with
+no module are counted separately. Duplicate IDs or targets fail the check.
+
+The operator reads and verifies all module files before publishing the first
+slot. Each promotion then reads its file again and reopens its current proof.
+The receipt covers every slot and the final catalog digest. Check `current()`
+again at handoff and discard a stale receipt. The staging directory must
+remain immutable through handoff. Each app commits independently. A later
+failure leaves earlier commits in place and returns no catalog receipt.
+Retry against the same reviewed selection to reuse those commits. A changed
+binding needs new approval. This private check does not authorize deployment.

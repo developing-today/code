@@ -1,5 +1,6 @@
 // Host-only view over createRunMeter.report handles. Never pass a guest,
 // a receipt stream or a cross-principal index to this surface.
+import { stageLabel, viewLabel } from "./run-trace.mjs";
 import { checkedReleaseSizes } from "./release-sizes.mjs";
 
 const mounted = new WeakMap();
@@ -59,15 +60,20 @@ function snapshot({ appId, buildSha256, source, variants, windowMs, signal }) {
   const states = variants.some(v => v.unknown) ? Object.keys(caches) : ["cold", "warm"];
   const rows = variants.map(({ variantHash, ...reports }, index) => {
     if (!hash(variantHash)) throw Error("invalid variant");
-    const row = { variantHash, label: "V" + (index + 1) };
+    const row = { variantHash, views: {}, tuning: {}, label: "V" + (index + 1) };
     for (const cache of states) {
       if (!reports[cache]) continue;
-      signal.throwIfAborted();
-      const report = reports[cache](windowMs), tags = report.tags;
-      if (tags.appId !== appId || tags.buildSha256 !== buildSha256 || tags.source !== source ||
-          tags.variantHash !== variantHash || tags.cache !== cache || report.through - report.since !== windowMs)
-        throw Error("meter mismatch");
-      row[cache] = report;
+      function read(handle) {
+        signal.throwIfAborted();
+        const report = handle(windowMs), tags = report.tags;
+        if (tags.appId !== appId || tags.buildSha256 !== buildSha256 || tags.source !== source ||
+            tags.variantHash !== variantHash || tags.cache !== cache || report.through - report.since !== windowMs)
+          throw Error("meter mismatch");
+        return report;
+      }
+      row[cache] = read(reports[cache]);
+      if (reports.views?.[cache]) row.views[cache] = read(reports.views[cache]);
+      if (reports.tuning?.[cache]) row.tuning[cache] = read(reports.tuning[cache]);
     }
     return row;
   });
@@ -131,11 +137,11 @@ export function showRunDashboard(region, options) {
         ...["p50", "p90", "p99"].map(rank => percentile(metric, rank))]);
     }
   }
-  function control(parent, label, choices) {
+  function control(parent, label, choices, change = () => render(false)) {
     const field = add(parent, "label", label);
     const select = add(field, "select");
     for (const [key, value] of Object.entries(choices)) add(select, "option", value).value = key;
-    select.addEventListener("change", () => render(false));
+    select.addEventListener("change", change);
     return select;
   }
 
@@ -187,6 +193,66 @@ export function showRunDashboard(region, options) {
       insert(row.label + " · " + caches[key], cells);
     }
   }
+  function linkedStages(window) {
+    const { lifetimeLoss: lost, views, since, through, truncated } = window;
+    add(detail, "h3", "Linked stages");
+    add(detail, "p", "All passes for this principal and release after " + new Date(since).toISOString() +
+      " through " + new Date(through).toISOString() + ". Stages can overlap. Compare bytes within a stage.", "run-note");
+    if (truncated) add(detail, "p", "Incomplete window due to overwritten spans.", "run-warning");
+    add(detail, "p", "Meter lifetime losses · Dropped spans " + number(lost.droppedSpans) +
+      " · Overwritten spans " + number(lost.overwrittenSpans), "run-note");
+    const labels = views.map(viewLabel);
+    const select = control(detail, "Stage view", labels, () => {
+      if (!content.isConnected || mounted.get(region) !== clear) return;
+      try { draw(); } catch { clear(); }
+    });
+    const content = add(detail, "div");
+    function draw() {
+      content.replaceChildren();
+      const view = views[select.selectedIndex];
+      if (!view.n) return add(content, "p", "No stages observed");
+      const insert = table(content, "Stage costs", ["Component · stage", "Samples", "Failed",
+        "p50 (ms)", "p90 (ms)", "p99 (ms)", "Requests", "Bytes transferred", "Cache hits", "Bytes from cache"]);
+      for (const series of view.series) {
+        const { metrics } = series;
+        insert(stageLabel(series), [number(metrics.elapsedMs.n), number(series.failed),
+          ...["p50", "p90", "p99"].map(rank => percentile(metrics.elapsedMs, rank)),
+          ...["requests", "transferredBytes", "cacheHits", "cacheBytes"].map(key => total(series, key))]);
+      }
+    }
+    draw();
+  }
+  function transferOverview(window) {
+    const { since, through, lifetimeLoss, rates, compression } = window;
+    add(detail, "h3", "Graph transfers");
+    add(detail, "p", "All passes after " + new Date(since).toISOString() +
+      " through " + new Date(through).toISOString() + ". Transfer measurements can overlap run counters.",
+      "run-note");
+    add(detail, "p", "Meter lifetime losses · Dropped observations " + number(lifetimeLoss.dropped) +
+      " · Overwritten observations " + number(lifetimeLoss.overwritten),
+      lifetimeLoss.dropped || lifetimeLoss.overwritten ? "run-warning" : "run-note");
+    distribution(detail, "Transfer measurements", {
+      load: "Server load fraction", assemblyMs: "Assembly (ms)", assembledBytes: "Assembly input (bytes)",
+      latencyMs: "Client latency (ms)", bandwidth: "Body read rate (bytes/ms)", diffBytes: "Changed chunks (bytes)",
+    }, window);
+    const insert = table(detail, "Transfer ratios", ["Measure", "Samples", "Numerator", "Denominator", "Ratio"]);
+    function rate(label, value) {
+      const text = n => value.overflow ? "Overflow" : value.n ? number(n) : "Missing";
+      insert(label, [number(value.n), text(value.numerator), text(value.denominator), text(value.ratio)]);
+    }
+    rate("Edge hits / lookups", rates.edge);
+    rate("Unused / reusable bytes", rates.waste);
+    rate("False hits / absent probes", rates.bloom);
+    rate("Changed / whole bytes", rates.diff);
+    if (compression.length) {
+      add(detail, "p", "Compression shows packed bytes divided by original bytes for verified members.", "run-note");
+      for (const group of compression) {
+        if (!["text", "json", "wasm", "image", "video", "audio", "other"].includes(group.type) ||
+            !["raw", "brotli", "zstd"].includes(group.codec)) throw Error("unknown compression group");
+        rate(group.type + " · " + group.codec, group);
+      }
+    }
+  }
   function details() {
     detail.replaceChildren();
     const row = state.rows[variant.selectedIndex], window = row[cache.value];
@@ -223,6 +289,8 @@ export function showRunDashboard(region, options) {
     distribution(detail, "Stage timings (ms)", stages, report);
     distribution(detail, "Transfers", transfers, report, true);
     distribution(detail, "Worker counters", resources, report);
+    if (pass.value === "all" && row.views[cache.value]) linkedStages(row.views[cache.value]);
+    if (pass.value === "all" && row.tuning[cache.value]) transferOverview(row.tuning[cache.value]);
   }
   function render(refresh) {
     if (mounted.get(region) !== clear) return;
@@ -232,8 +300,8 @@ export function showRunDashboard(region, options) {
         // Pin the approved list on first render. A changed authorization
         // context requires a new mount, never a refresh of the old view.
         scope ??= { signal, appId, buildSha256, source, windowMs,
-          variants: options.variants.map(({ variantHash, cold, warm, unknown }) =>
-            ({ variantHash, cold, warm, unknown })) };
+          variants: options.variants.map(({ variantHash, cold, warm, unknown, views, tuning }) =>
+            ({ variantHash, cold, warm, unknown, views: { ...views }, tuning: { ...tuning } })) };
         const next = snapshot(scope);
         if (signal.aborted || mounted.get(region) !== clear) return;
         state = next;
@@ -247,6 +315,8 @@ export function showRunDashboard(region, options) {
       if (!signal.aborted && mounted.get(region) === clear) region.textContent = "Run metrics unavailable";
     }
   }
+  // Refresh a mounted view without losing the host's filter selection.
+  clear.refresh = () => render(true);
   render(true);
   return clear;
 }

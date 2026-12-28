@@ -38,3 +38,118 @@ and touch commands, text-only output, restart, signed demo verification,
 authorized source access and immediate withdrawal. The test bridge's byte
 count includes its own encoding. It is unsuitable for release download
 estimates.
+
+## Checklist in a private Store
+
+The private stage uses the actual Store, its signed-in catalog projection
+and Launchpad selection UI. Host it on a dedicated trusted origin with
+`data-private-checklist` on the initial top-level Store body. Keep its
+private modules outside the public asset build. Load
+[the private entry](../store/private-checklist.mjs) with the same Store
+module instance, and bundle the existing sandbox worker alongside it.
+The private page skips Store service worker registration.
+
+```js
+const detach = installChecklist({
+  signal: accountSession.signal,
+  reader: accountSession.id,
+  publisher,
+  app,
+  approval,
+  home,
+  authority,
+  budget,
+  query: { namespace, name: "apps/checklist", version, pin: { binding, target } },
+  wallet: { owner: accountSession.id, keys, append },
+  connect,
+  mountMetrics,
+});
+```
+
+The host provisions every value independently of the listing. `app` is
+the exact Store release UUID. The signed name, manifest target, publisher,
+approval digest, version and owned module digest must all match. This
+stage accepts only the pinned first-party Checklist binary. It excludes
+publisher links, unapproved copies, libraries, late requests and external
+effects. A normal Checklist build requests no clock input. A signed
+profile that asks for clock input gets a host permission prompt before
+the worker starts. Supply the authenticated wallet's signing pair and
+an `append` which returns true only after accepting a signed decision.
+Choices last for this connection. See [host launch decisions](launch-privileges.md).
+
+A trusted click calls `connect(signal)` for a fresh private MessagePort.
+The peer runs [serveRelease](../src/release-service.mjs) with the original
+authenticated request, scoped archive and current policy. Keep signing
+credentials and session values on their respective hosts. Abort the stage
+on principal change. A different selection, loss of the live connection
+or a withdrawal clears the player, source and session snapshot. Restoring
+publication requires a fresh open. There is no disconnected execution grant.
+
+The trusted service also checks the signed name, namespace, binding,
+manifest, build, demos and other delivered files against its local
+account catalog. It verifies descriptor and byte-hash decisions before
+delivery and on subsequent status checks. The channel carries no
+filing or operator data. A local suspension ends the affected session
+even if admission and publication are otherwise current. A fresh session
+may still run an independently authorized build without optional source.
+
+The optional synchronous `mountMetrics({ region, signal, record, budget })`
+runs after verification. It receives a dedicated host container and the
+signed admission record text. Return `{ observe(receipt, metrics), close() }`.
+The host owns authorization and retention. Use warm timing for interactions
+with this already verified release. The signal aborts and the view closes
+when the listing ends. The app can run without this observer.
+
+In Fleet, stage both `apps/checklist-web.wasm` and `apps/launchpad-web.wasm`
+plus the matching Checklist catalog in the owned player directory. Run
+`ID_OWNED_PLAYER=/tmp/owned-32438 node test/store-checklist-browser.mjs`.
+The private Chromium exercise uses an in-memory account, ephemeral keys
+and a signed test profile requesting optional clock access. It verifies
+both wallet choices, the real Store and worker, replay, live withdrawal
+and host cleanup without contacting a deployed service.
+
+### Private Checklist dashboard
+
+The authenticated host can pass `mountMetrics: checklistMetrics({ signal,
+allowed, publish })` from `store/checklist-metrics.mjs` to `installChecklist`.
+The host owns a separate abort signal for permission to measure. Abort it
+on withdrawal, sign-out or a change of account. The synchronous `allowed`
+callback checks eligibility for the admitted app, build, variant and
+budget source before display and collection. A page with no measurement
+permission can run with the observer omitted.
+
+This view measures warm interactions with the already verified module.
+It reports worker outcomes and first interactivity for this session. The
+startup download belongs to the boot report. The local window defaults
+to 15 minutes. An optional trusted `publish(tags, row, signal)` callback
+receives only the checked measurements, outcome and scope. Honor its
+abort signal during delivery. Use a separately authenticated private
+collector and apply its own access checks. Collector failure cannot
+unlock a grant or interrupt the app. No public upload is configured.
+
+### Visible frame timing
+
+The private Checklist host calls `listingMeter.trackFrames()` only around
+an admitted command or touch. The meter records intervals in milliseconds
+between consecutive animation callbacks in the visible page. The resulting
+FPS measures browser scheduling during the action. It cannot establish
+guest rendering throughput. Start and restart prompts, hidden periods
+and idle time between commands contribute no interval. An action shorter
+than two animation callbacks can leave the count at zero.
+
+To retain intervals outside the local dashboard provide a separate
+`publishFrames(tags, batch, signal)` callback to `checklistMetrics`.
+Each batch contains one to 256 numbers without wall times, command text,
+viewer identity or release contents. Keep uploads in the private host,
+respect the signal and derive the destination from its authenticated
+assignment. Inside the existing SQLite actor call
+`collectListingFrames(ctx, options, observedTags, batch)`. It requires
+both listing and write grants and the exact assigned release and cache
+tags. It validates the entire batch before writing. A failed observation
+never changes the execution result.
+
+The Fleet Store check spans several Chromium frames during one private
+command, verifies the same intervals in a fresh actor read and withdraws
+measurement permission while Checklist continues running. The test
+intentionally holds a worker response across frames. Treat these results
+as wiring and counting checks, never a performance benchmark.

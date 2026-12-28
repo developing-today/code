@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { getGraphBlobRange } from "../src/graph.mjs";
+import { getGraphBlobRange, graphResponse } from "../src/graph.mjs";
 import { resolveName } from "../src/graph-names.mjs";
 import { NamespaceAuthority, operatorClaim } from "../src/namespace-registry.mjs";
 import { AppBindings } from "../src/payments/app-bindings.mjs";
-import { boundApp } from "../src/payments/app-policy.mjs";
+import { boundApp, shopPayment } from "../src/payments/app-policy.mjs";
 import { paymentAuthority, paymentTokenHash } from "../src/payments/authority.mjs";
 import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
 import { createCurrencyLibrary } from "../src/payments/currency-library.mjs";
 import { CurrencyRegistry } from "../src/payments/currency-registry.mjs";
+import { publishCurrency } from "../src/payments/publish-currency.mjs";
+import { readCurrency, readCurrencySupply, readPaymentCurrency } from "../src/payments/read-currency.mjs";
 import { circulation, openRegisteredUnit, unitSettings } from "../src/payments/registered-unit.mjs";
 import { commitment, hex, sign, verifies } from "../src/payments/signing.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -144,6 +146,7 @@ async function fixture(t) {
     return { ...await new Response(stream).json(), binding };
   }
   return { env, root, record, registry, control, ledger, main, actor, buyer, operator, treasury, shop,
+    catalog, home: primary.claim.event.home,
     api, request, issue, mint, resolve, balance: name => wallet.balance.readOwn({ unit: name }),
     replaceTreasury: () => { controller = null; } };
 }
@@ -273,4 +276,125 @@ test("oracle: a freeze before SQLite commit preserves funds, reads and cap until
   const last = await ledger.verify(settled.at(-1).record.tx_id);
   assert.equal(last.record.registry_head, lifted.head);
   assert.equal(last.record.currency_id, lifted.id);
+});
+
+test("oracle: a world mint and a later transaction independently resolve the signed registry chain", async t => {
+  const { env, catalog, home, operator, treasury, mint, buyer, control, ledger, api, record, replaceTreasury } = await fixture(t);
+  const original = await mint(unit, treasury, buyer, "25");
+  // Deliberately withhold all private bindings, including the registry, from the graph reader.
+  const graph = { GRAPH: env.GRAPH, GRAPH_BLOBS: env.GRAPH_BLOBS };
+  async function get(query) {
+    const url = "https://example.test/try/graph/api?" + new URLSearchParams(query);
+    const response = await graphResponse(new Request(url), graph);
+    assert.equal(response.status, 200);
+    return response;
+  }
+  const reader = { operator: operator.id, home, platform, unit,
+    treasury: id => id === world ? treasury.id : null,
+    resolveName: async name => (await get({ name })).json(),
+    readBlob: async blob => new Uint8Array(await (await get({ blob })).arrayBuffer()) };
+  const pins = ({ currency_id, registry_head }) => ({ ...reader, currency_id, registry_head });
+  const publish = limit => publishCurrency(catalog, env, unit, limit);
+  const first = await publish();
+  assert.equal(first.pending, false);
+  assert.deepEqual((await readCurrency(pins(original))).published, record);
+  await assert.rejects(readCurrency({ ...pins(original), treasury: () => operator.id }));
+  const frozen = await control("freeze", operator);
+  const challenged = await control("appeal", treasury);
+  const resumed = await control("lift", operator);
+  assert.equal(await api.charge(move("purchased", "7")), "success");
+  const entry = (await ledger.log(0, 100)).findLast(row => row.record.state === "settled");
+  const current = (await ledger.verify(entry.record.tx_id)).record;
+  assert.equal(current.registry_head, resumed.head);
+  // A partially published chain cannot satisfy a pin from a newer payment.
+  const partial = await publish(1);
+  assert.equal(partial.pending, true);
+  assert.equal(partial.binding.target, frozen.head);
+  await assert.rejects(readCurrency(pins(current)));
+  const last = await publish(2);
+  assert.equal(last.pending, false);
+  assert.deepEqual(await publish(), last);
+  assert.deepEqual((await readCurrency(pins(current))).published, resumed);
+  await assert.rejects(readCurrency(pins(original)));
+  async function lookup(currency, tx) {
+    const request = new Request("https://example.test/payments/" + currency + "/verify/" + encodeURIComponent(tx));
+    const result = await paymentAuthority(request, env);
+    assert.equal(result.status, 200);
+    return result.json();
+  }
+  const receipt = { ...reader, lookup, authority: env.LEDGER_UNITS[unit].authority, tx_id: original.tx_id };
+  const prior = await readPaymentCurrency(receipt);
+  await assert.rejects(readPaymentCurrency({ ...receipt, authority: operator.id }));
+  await assert.rejects(readPaymentCurrency({ ...receipt, lookup: () => lookup(unit, current.tx_id) }));
+  const forged = await lookup(unit, original.tx_id);
+  forged.record.registry_head = resumed.head;
+  forged.digest = commitment("outputs", forged.record);
+  await assert.rejects(readPaymentCurrency({ ...receipt, lookup: () => forged }));
+  assert.deepEqual(prior.requested, record);
+  assert.deepEqual(prior.published, resumed);
+  const appeal = await readCurrency({ ...pins(original), mode: "receipt", registry_head: challenged.head });
+  assert.deepEqual(appeal.requested, challenged);
+  const history = await (await get({ name: last.binding.name, history: "1" })).json();
+  assert.deepEqual(history.items.map(item => item.target), [resumed.head, challenged.head, frozen.head, record.id]);
+  assert.ok(history.items.every(item => item.currencyRegistry && item.namespaceId === record.namespace));
+  assert.equal((await ledger.account(buyer.id)).available, "18");
+  const checkpoint = await ledger.checkpoint();
+  const supply = { ...pins(current), authority: receipt.authority, count: checkpoint.record.count };
+  assert.deepEqual(await readCurrencySupply(supply), { unit, currency_id: record.id,
+    checkpoint: checkpoint.binding.target, issued: "25", circulating: "25", revoked: "0", escrow: "0" });
+  await assert.rejects(readCurrencySupply({ ...supply, authority: operator.id }));
+  await assert.rejects(readCurrencySupply({ ...supply, resolveName: async name => name === checkpoint.binding.name ?
+    { ...checkpoint.binding, ledgerCheckpoint: true, claimId: record.id } : reader.resolveName(name) }));
+  await assert.rejects(readCurrencySupply({ ...supply, readBlob: async id => id === checkpoint.binding.target ?
+    reader.readBlob(record.id) : reader.readBlob(id) }));
+  replaceTreasury();
+  await assert.rejects(publish());
+});
+
+test("a platform-only shop refuses world credit before signing and at the commit boundary", async t => {
+  const { env, actor, ledger, mint, treasury, buyer, shop, api, balance } = await fixture(t);
+  await mint(unit, treasury, buyer, "20");
+  // The map identifies a receiving store. The app does not supply it.
+  env.WORLD_STORE_UNITS = { [world]: platform };
+  await assert.rejects(api.charge(move("platform-only", "4")), denied);
+  assert.equal((await balance(unit)).available, "20");
+  assert.equal((await ledger.account(shop.id)).available, "0");
+  env.WORLD_STORE_UNITS[world] = "missing";
+  await assert.rejects(api.charge(move("missing", "4")), denied);
+  env.WORLD_STORE_UNITS[world] = unit;
+  const schedule = actor.schedule.bind(actor);
+  let raced = false;
+  actor.schedule = async at => {
+    actor.schedule = schedule;
+    raced = true;
+    env.WORLD_STORE_UNITS[world] = platform;
+    await schedule(at);
+  };
+  await assert.rejects(api.charge(move("switched", "4")), denied);
+  assert.equal(raced, true);
+  assert.equal((await balance(unit)).available, "20");
+  assert.equal((await ledger.account(shop.id)).available, "0");
+  env.WORLD_STORE_UNITS[world] = unit;
+  assert.equal(await api.charge(move("local", "10")), "success");
+  assert.equal((await balance(unit)).available, "10");
+  assert.equal((await ledger.account(shop.id)).available, "10");
+});
+
+test("shop policy uses the pinned world and actual registry identity, independent of display labels", async t => {
+  const { env, registry, root, record, control, operator } = await fixture(t);
+  const other = id("other-world");
+  assert.equal(shopPayment(env, other, platform), root.id);
+  assert.throws(() => shopPayment(env, other, unit));
+  assert.equal(shopPayment(env, world, unit), record.id);
+  env.WORLD_STORE_UNITS = { [other]: unit, [world]: unit };
+  assert.throws(() => shopPayment(env, other, unit));
+  assert.throws(() => shopPayment(env, other, platform));
+  assert.equal(shopPayment(env, world, platform), record.id);
+  assert.equal(registry.accepts(unit, platform), true);
+  await control("freeze", operator);
+  assert.throws(() => shopPayment(env, world, platform));
+  env.WORLD_STORE_UNITS[world] = platform;
+  assert.equal(shopPayment(env, world, platform), root.id);
+  assert.throws(() => shopPayment(env, world, unit));
+  assert.throws(() => shopPayment({ ...env, CURRENCY_REGISTRY: null }, world, platform));
 });

@@ -264,3 +264,27 @@ prerequisite binaries available in PATH. The script restores below
 incomplete Drive restore as an error. It does not silently read R2. Compare
 the recovered data and newest snapshot receipts for each individual Muse seat
 before making Drive the production default or retiring R2.
+
+#### One-time missing Hatch config snapshots
+
+`hatch_config_drive_delta.py` handles only the two exact, operator-selected
+`/home/hatch/.config` snapshots absent from the existing private December 21
+migration repository. Check the folder ACL and obtain each repository ID and
+the full current source snapshot IDs from read-only Restic metadata. Supply
+the source read credential and both Restic passwords in the environment
+(`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `RESTIC_FROM_PASSWORD`,
+`RESTIC_PASSWORD`) and the established writer-scoped `backupdrive` remote.
+Never print or pass credentials as shell arguments.
+
+Run the default read-only plan first with `--source-repo-id`,
+`--target-repo-id`, and one or two `--snapshot` flags. It rejects wrong
+repositories, non-config paths, or an aggregate restored-size estimate over
+256 MiB. This is not an exact wire-byte cap: independent Restic repositories
+may not share chunking and selected snapshots can require a full read. Add
+`--execute` only once the identified transfer is approved. Copy processes
+only missing snapshots, skips the R2 read lock (keep source pruning paused
+during copy), uses the Drive append lock, and does not initialize, synchronize or prune either
+repo, and verifies the destination tree and snapshot linkage while retaining
+all previous Drive snapshots. Treat a successful tree readback as metadata
+and integrity evidence, not a full restore rehearsal; nothing in this command
+deletes R2 or proves coverage of the home and OpenCode repositories.
