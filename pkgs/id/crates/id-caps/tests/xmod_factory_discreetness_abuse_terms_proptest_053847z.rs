@@ -162,9 +162,9 @@ proptest! {
     ) {
         // ExternalIo/CrossAppBridge takes precedence over StateWrite in verify_factory_discreetness.
         let used_caps: &[&str] = if include_state_write {
-            &["layout.self", "net.http", "fs.sandbox.write"]
+            &["layout.self", "http.fetch", "fs.sandbox.write"]
         } else {
-            &["layout.self", "net.http"]
+            &["layout.self", "http.fetch"]
         };
         let used = parse_certified(used_caps)?;
         let declared = names(used_caps);
@@ -173,7 +173,7 @@ proptest! {
             matches!(
                 res,
                 Err(DiscreetnessRefusal::ExfiltrationReachable { ref capabilities })
-                    if capabilities.contains("net.http")
+                    if capabilities.contains("http.fetch")
             ),
             "expected ExfiltrationReachable refusal"
         );

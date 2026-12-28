@@ -445,7 +445,10 @@ proptest! {
             LeaseDomain::Capability,
             agent_id.0,
             lease_ttl,
-            false,
+            // A grant carrying max_renew_ttl and a renewer delegate is
+            // renewable by construction (LeaseGrant::validate refuses
+            // the inconsistent non-renewable form).
+            true,
             lease_ttl,
             Some(relay_pk),
             digest,
@@ -634,7 +637,7 @@ proptest! {
             LeaseDomain::WorldSession,
             holder_pk,
             60_000,
-            false,
+            true,
             60_000,
             None,
             digest,

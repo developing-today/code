@@ -22,7 +22,7 @@ fn valid_charter_strategy() -> impl Strategy<Value = Charter> {
     (
         (
             1u8..=100,
-            1u8..=100,
+            51u8..=100,
             0u8..=100,
             0u8..=100,
             1u64..=MAX_PERIOD_MS,
@@ -33,7 +33,7 @@ fn valid_charter_strategy() -> impl Strategy<Value = Charter> {
             1u64..=MAX_PERIOD_MS,
             1u64..=MAX_PERIOD_MS,
             1u8..=100,
-            1u8..=100,
+            51u8..=100,
             any::<bool>(),
             1u8..=MAX_PRE_APPROVAL_REVIEWERS,
         ),
@@ -80,11 +80,9 @@ fn valid_charter_strategy() -> impl Strategy<Value = Charter> {
                     moderator_term_ms,
                     recall,
                     pre_approval,
-                    pre_approval_reviewers: if pre_approval {
-                        pre_approval_reviewers
-                    } else {
-                        0
-                    },
+                    // Current Charter::validate requires 1..=MAX
+                    // reviewers regardless of the pre_approval flag.
+                    pre_approval_reviewers,
                 }
             },
         )

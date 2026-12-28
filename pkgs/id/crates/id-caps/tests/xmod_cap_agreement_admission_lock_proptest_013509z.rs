@@ -225,7 +225,14 @@ proptest! {
             verb,
         };
         let root_expr = LockExpr::Lock(root.clone());
-        let ref_check = validate_references(&root, &root_expr, &map);
+        // `at` is the lock the expression is being saved as; the chain
+        // lives in the resolver map, so the admission expression is
+        // saved under a fresh ref outside the chain.
+        let saving = LockRef {
+            domain: "room:admission".to_owned(),
+            verb,
+        };
+        let ref_check = validate_references(&saving, &root_expr, &map);
         let facts = AdmissionFacts {
             agent: [0u8; 32],
             keys: BTreeSet::new(),

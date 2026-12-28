@@ -144,7 +144,7 @@ proptest! {
         let err = tampered.verify_signature();
         prop_assert_eq!(err, Err(DeclarationRefusal::BadSignature));
         if let Err(ref refusal) = err {
-            prop_assert_eq!(refusal.code(), "bad_signature");
+            prop_assert_eq!(refusal.code(), "declaration.bad_signature");
         }
     }
 
@@ -207,7 +207,7 @@ proptest! {
     ) {
         let req = subset_from_mask(req_mask);
         let used = subset_from_mask(used_mask);
-        let scan = UsedCaps::new(used, false, BTreeSet::new(), partial, BTreeSet::new())
+        let scan = UsedCaps::new(used, false, ["main.init".to_owned()].into_iter().collect(), partial, BTreeSet::new())
             .map_err(|e| TestCaseError::fail(format!("UsedCaps::new failed: {e:?}")))?;
 
         let disclosure = CapabilityDisclosure::from_scan(req, Some(&scan))
@@ -266,7 +266,7 @@ proptest! {
         prop_assert!(no_scan.disclosure().is_unknown());
 
         // Matching bound scan records 64-hex analyzer digest.
-        let used = UsedCaps::new(BTreeSet::new(), false, BTreeSet::new(), false, BTreeSet::new())
+        let used = UsedCaps::new(BTreeSet::new(), false, ["main.init".to_owned()].into_iter().collect(), false, BTreeSet::new())
             .map_err(|e| TestCaseError::fail(format!("UsedCaps::new failed: {e:?}")))?;
         let bound_ok = BoundCapabilityScan {
             target,

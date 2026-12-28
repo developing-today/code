@@ -29,7 +29,8 @@ proptest! {
         prop_assert_eq!(cap_class(entry.id), Some(entry));
         prop_assert_eq!(resolve_cap_class(entry.id), entry);
         prop_assert!(is_known_cap_class(entry.id));
-        prop_assert!(!entry.is_unknown());
+        // The shipped table ends with the unknown sentinel row itself.
+        prop_assert_eq!(entry.is_unknown(), entry.id == UNKNOWN_CAP_CLASS.id);
 
         let synthetic = format!("nonexistent.prop.{unknown_suffix}");
         prop_assert_eq!(cap_class(&synthetic), None);

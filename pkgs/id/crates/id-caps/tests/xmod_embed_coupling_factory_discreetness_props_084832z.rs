@@ -143,6 +143,12 @@ proptest! {
         }
 
         let parsed = parse_used_caps_record(&used_set, certified, partial);
+        // Current record invariants: a partial-scope record cannot be
+        // certified, so that combination is refused at parse time.
+        if certified && partial {
+            prop_assert!(parsed.is_err());
+            return;
+        }
         prop_assert!(parsed.is_ok());
         if let Ok(used_caps) = parsed {
             let res = verify_factory_discreetness(&used_caps, &declared);

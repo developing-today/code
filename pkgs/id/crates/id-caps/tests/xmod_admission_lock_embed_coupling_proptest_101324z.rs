@@ -71,7 +71,13 @@ proptest! {
         })));
         prop_assert_eq!(validate_lock(&neg_lock), Err(LockError::NegatedPresentedFact));
 
-        let scopes = has_scope.then(|| WorldScopes::from_bits(held_bits)).flatten();
+        // AdmissionFacts.scopes are the *effective* scopes of the
+        // presented chain: implication (CHAT -> HISTORY) is applied
+        // when the facts are built, not inside evaluate.
+        let scopes = has_scope
+            .then(|| WorldScopes::from_bits(held_bits))
+            .flatten()
+            .map(|s| s.implied());
         let facts = AdmissionFacts {
             agent: [1; 32],
             keys: BTreeSet::new(),
@@ -81,7 +87,7 @@ proptest! {
             scopes,
         };
         let decision = evaluate(&scope_expr, &facts, &NoLocks);
-        let expected = scopes.is_some_and(|s| s.implied().contains(req_scope));
+        let expected = scopes.is_some_and(|s| s.contains(req_scope));
         prop_assert_eq!(decision.admitted, expected);
     }
 

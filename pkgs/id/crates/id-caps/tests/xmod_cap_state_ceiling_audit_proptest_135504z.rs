@@ -56,7 +56,9 @@ fn arb_cap_state_optional() -> impl Strategy<Value = CapStateOptional> {
         .prop_map(|(granted, reason, degrade_note)| CapStateOptional {
             granted,
             reason: if granted { None } else { reason },
-            degrade_note,
+            // A granted optional clause carries neither a reason nor a
+            // degrade note (enforced by CapStateEvent::from_json).
+            degrade_note: if granted { None } else { degrade_note },
         })
 }
 

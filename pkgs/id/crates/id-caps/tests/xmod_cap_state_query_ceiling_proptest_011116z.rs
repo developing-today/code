@@ -69,7 +69,12 @@ proptest! {
                 } else {
                     Some(ShortfallReason::NotOfferedByHost)
                 },
-                degrade_note: Some(degrade_note.clone()),
+                // A granted optional clause carries no degrade note.
+                degrade_note: if opt_granted {
+                    None
+                } else {
+                    Some(degrade_note.clone())
+                },
             },
         );
 
@@ -99,7 +104,10 @@ proptest! {
         prop_assert_eq!(decoded.granted_count(), granted_caps.len());
         prop_assert_eq!(decoded.optional_count(), 1);
         prop_assert_eq!(decoded.optional_granted(&opt_id), opt_granted);
-        prop_assert_eq!(decoded.optional_degrade_note(&opt_id), Some(degrade_note.as_str()));
+        prop_assert_eq!(
+            decoded.optional_degrade_note(&opt_id),
+            if opt_granted { None } else { Some(degrade_note.as_str()) }
+        );
         for cap in &granted_caps {
             prop_assert!(decoded.cap_granted(cap));
             prop_assert!(decoded.granted_params(cap).is_some());
