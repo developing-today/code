@@ -9,6 +9,7 @@ import { connectedRelease } from "./connected-release.mjs";
 import { splitName, versionRank } from "./graph-names.mjs";
 import { actionId, chainId, recordId, verifyActor } from "./namespace-delegates.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
+import { TakedownPolicy } from "./takedown-policy.mjs";
 import { stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { admitAppRelease } from "./payments/app-admission.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
@@ -18,7 +19,8 @@ const encode = value => new TextEncoder().encode(JSON.stringify(value));
 const text = bytes => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 const graph = id => typeof id === "string" && stableId.test(id);
 const hex = id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
-const verified = new WeakSet();
+const verified = new WeakMap();
+const localPolicies = new WeakMap();
 const admitted = new WeakMap();
 const brokers = new WeakSet();
 export const isAdmissionBroker = value => brokers.has(value);
@@ -61,6 +63,9 @@ export function releaseNames(delegates, { home, ceiling, eligible }) {
       return item;
     });
   }
+  // Preserve the catalog that actually verified the binding, even when
+  // host adapters spread the resolver or change after opening a release.
+  localPolicies.set(resolve, new TakedownPolicy({ sql }));
   return Object.freeze({ home, ceiling, resolve, current(projection) {
     try {
       const row = resolve(projection);
@@ -71,8 +76,8 @@ export function releaseNames(delegates, { home, ceiling, eligible }) {
 
 async function authorizedName(input, host) {
   const request = releaseQuery(input);
-  const { home } = host;
-  const { id, signed, receipt, chain } = structuredClone(await host.resolve(request));
+  const { home, resolve } = host;
+  const { id, signed, receipt, chain } = structuredClone(await resolve.call(host, request));
   const event = signed.event, stamp = receipt.event;
   requireRelease(hex(home) && graph(id) && recordId({ signed, receipt, chain }) === id &&
     event.operation === "publish" && event.namespace === request.namespace && event.path === request.name &&
@@ -88,7 +93,7 @@ async function authorizedName(input, host) {
   const current = () => host.home === home && canReadNamespace(stamp.classification, host.ceiling()) &&
     host.current(projection) === true;
   requireRelease(current());
-  return { projection, event, current, timestamp: stamp.timestamp };
+  return { projection, event, current, timestamp: stamp.timestamp, policy: localPolicies.get(resolve) };
 }
 
 // The audit reader is a separate host permission. Knowing a public name
@@ -227,6 +232,18 @@ async function sourceAccess(host, manifest, claim, sourcePath, active) {
 
 export const isNamedRelease = release => verified.has(release);
 
+// Only a local catalog resolver can authorize publication or rank. Keep
+// the private policy and SQL authority off the release returned to players.
+export function publicationGuard(release, files) {
+  const policy = verified.get(release);
+  if (!policy) return () => false;
+  const { namespace, binding, name, manifest } = release;
+  const nameId = digest(new TextEncoder().encode(name));
+  return policy.watchPublication(files.map(({ target, file }) => ({
+    target, file, hash: file?.hash, ...(target === manifest ? { namespace, binding, nameId } : {}),
+  })));
+}
+
 // Only the trusted publication path can mint an app-bound lease. An
 // ordinary release with identical public fields cannot stand in for it.
 export function hasAppAdmission(release, record, revision) {
@@ -252,7 +269,7 @@ export async function admitNamedRelease(input, host, trusted) {
 }
 
 async function open(input, host, trusted) {
-  const { projection: slot, event, current: bound } = await authorizedName(input, host);
+  const { projection: slot, event, current: bound, policy } = await authorizedName(input, host);
   const stop = new AbortController();
   requireRelease(host.releaseSignal instanceof AbortSignal);
   const signal = AbortSignal.any([stop.signal, host.releaseSignal, ...(host.signal ? [host.signal] : [])]);
@@ -415,7 +432,7 @@ async function open(input, host, trusted) {
       return execution;
     },
   });
-  verified.add(release);
+  verified.set(release, policy);
   if (broker) admitted.set(release, { record: first.record, revision });
   if (!broker) return release;
   const admissionBroker = Object.freeze({ ...broker, release });

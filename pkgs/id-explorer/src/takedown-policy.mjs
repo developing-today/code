@@ -3,7 +3,7 @@
 // claimed mappings. A policy can restrict the host's existing permissions,
 // never grant them. Remote notices have no effect on these reads.
 import { serveBatch } from "../graph/batch.mjs";
-import { pack, unpack } from "../graph/pack.mjs";
+import { descriptor, pack, unpack } from "../graph/pack.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { rankNamespaces } from "./namespace-ranking.mjs";
 import { stableId } from "./namespace-registry.mjs";
@@ -61,6 +61,33 @@ export class TakedownPolicy {
   canPublish(closure, admit) {
     check(Array.isArray(closure) && closure.length > 0 && typeof admit === "function");
     return closure.every(row => admit(row) === true && this.inspect(row).eligible);
+  }
+
+  // A signed decision or a counter review can change eligibility. Cache
+  // only between identical append-only heads, so checking each fragment
+  // does not rescan the entire closure. A blocked proof stays blocked.
+  watchPublication(closure) {
+    let installed = false, live = true, decisions, reviews;
+    return () => {
+      if (!live) return false;
+      try {
+        // Some local catalogs predate intake. Detect a later installation
+        // even for open proofs. Never silently downgrade an installed one.
+        if (!installed) {
+          installed = this.#sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='takedown_items'").length > 0;
+          if (!installed) return true;
+        }
+        const head = this.#sql(`SELECT
+          (SELECT id FROM takedown_decisions ORDER BY seq DESC LIMIT 1) AS decisions,
+          (SELECT id FROM takedown_review_events ORDER BY seq DESC LIMIT 1) AS reviews`)[0];
+        if (decisions !== head.decisions || reviews !== head.reviews) {
+          live = this.canPublish(closure, row => row.file?.kind === "file" &&
+            graph(row.hash) && descriptor(row.file) === row.target);
+          ({ decisions, reviews } = head);
+        }
+      } catch { live = false; }
+      return live;
+    };
   }
 
   // rankNamespaces retains authority for visibility, ranking and ordering.

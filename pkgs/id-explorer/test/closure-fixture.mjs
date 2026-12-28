@@ -48,7 +48,7 @@ export async function scenario(t, bucket = memory(), route = "reviewed", owned) 
     f.graph.set(item.id, item);
     const note = await observeGraphFile(item, "upload", [], author, policy);
     await store.retain(note, { scope, object: item.id, hash: item.file.hash }, policy);
-    rows.set(item.id, { roles, dependencies: deps.map(x => x.id), upload: note.id, grant: author.grant,
+    rows.set(item.id, { file: item.file, roles, dependencies: deps.map(x => x.id), upload: note.id, grant: author.grant,
       uploader: author.actor, visibility: "public", state: "active", transfer: true, retain: true });
   }
   await add(f.manifest, ["manifest"]);
