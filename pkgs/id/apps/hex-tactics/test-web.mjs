@@ -49,11 +49,24 @@ resumed.restore('{"version":1,"seed":4,"history":["move 1,1 0,0"],"hash":"0"}');
 assert.equal(resumed.records().history_length, 0);
 assert.equal(resumed.records().round, 1);
 
-// 3-round shrine hold victory.
+// 3-round shrine hold victory, including closing and reopening after each action.
 app.reset(4);
+let resumedMatch = await WebWasmApp.instantiate(bytes);
+resumedMatch.restore(app.snapshot());
 for (const cmd of ["move 1,1 0,0", "end", "end", "end", "end", "end", "end"]) {
   app.update(1, cmd);
+  resumedMatch.update(1, cmd);
+
+  const uninterrupted = app.snapshot();
+  assert.equal(resumedMatch.snapshot(), uninterrupted);
+  const nextGuest = await WebWasmApp.instantiate(bytes);
+  nextGuest.restore(resumedMatch.snapshot());
+  assert.equal(nextGuest.snapshot(), uninterrupted);
+  assert.deepEqual(nextGuest.records(), app.records());
+  assert.equal(nextGuest.view(), app.view());
+  resumedMatch = nextGuest;
 }
+assert.equal(resumedMatch.records().app_result.outcome, "A");
 rec = app.records();
 assert.equal(rec.shrine_holder, "A");
 assert.equal(rec.shrine_hold, 3);
