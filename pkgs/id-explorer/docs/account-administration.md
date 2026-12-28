@@ -45,3 +45,27 @@ namespace resolution before and after a signed policy change.
 
 No public routes, live roles, PM infrastructure controls, payment approvals,
 external messages or production services are enabled here.
+
+## Private sign-in decisions
+
+Network access and user sign-in are separate permissions. A trusted
+host supplies the permitted subjects from `loginSubjects(actor)`. Each
+row contains a display label, a kind of `ip` or `user` and a stable ID.
+A network ID is an opaque reference to a verified address, never an
+address copied from an input or a forwarded header. A user ID identifies
+a current account. The administrator cannot block their own ID.
+
+Only a directly signed-in administrator with private clearance and
+`network` or `accounts` authority can see or change the corresponding
+subjects. The panel requires a reason. IP blocks can expire or remain
+until explicitly lifted. A user sign-in block requires an explicit
+restoration. Both start off. Each signed decision names its predecessor.
+
+The private host binds a source to a trusted connection and passes
+`actor => administration.loginAllowed(source, actor)` as the fourth
+argument to `PublisherAccounts.handle`. The source is checked at entry,
+and source and verified account are checked again immediately before
+granting a session. An unknown source in this opted-in host fails closed.
+The fixture uses two synthetic sources and the real ID sign-in flow.
+No public caller opts in. This gate covers new sign-ins only. It leaves
+existing sessions, account visibility and appeals unchanged.

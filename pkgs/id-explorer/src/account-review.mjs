@@ -70,7 +70,8 @@ export function mountAccountReview(root, { app, host, signal }) {
     const signed = await host.sign({ schema: "id.namespace.control/v1", actor, namespace, era, operation,
       at: Date.now(), nonce: crypto.randomUUID(), data }, signal);
     live();
-    const result = await call(op, op === "administration" ? { owner: actor, op: "curate", signed } : signed);
+    const change = operation === "set-login-access" ? "admission" : "curate";
+    const result = await call(op, op === "administration" ? { owner: actor, op: change, signed } : signed);
     if (!result.id) throw Error("Missing decision");
     return result;
   }
@@ -273,12 +274,12 @@ export function mountAccountReview(root, { app, host, signal }) {
   }
 
   let managing = false;
-  let releaseId, context;
+  let releaseId, context, subjectId;
   async function administration() {
     list.replaceChildren();
     detail.replaceChildren();
     const send = data => call("administration", { owner: actor, ...data });
-    const { releases, policies } = await send({ op: "overview" });
+    const { releases, policies, subjects = [] } = await send({ op: "overview" });
     const reason = () => {
       const input = element("input");
       input.maxLength = 512;
@@ -315,6 +316,51 @@ export function mountAccountReview(root, { app, host, signal }) {
       list.append(labelled("Publisher release", release), editor);
       editRelease();
     } else list.append(element("p", "No releases available to manage."));
+    if (subjects.length) {
+      const choices = select(subjects.map(row => [row.id, (row.kind === "ip" ? "IP" : "User") + " · " + row.label]));
+      if (subjects.some(row => row.id === subjectId)) choices.value = subjectId;
+      const area = element("div");
+      function editAccess() {
+        const row = subjects.find(entry => entry.id === choices.value);
+        subjectId = row.id;
+        const state = row.blocked ? (row.until ? "Blocked until " + new Date(row.until).toLocaleString() :
+          "Blocked until restored") : "Sign-in permitted";
+        const why = reason();
+        area.replaceChildren(element("p", state), element("p", row.id, "hash"));
+        const duration = select([["", "Choose duration"], ["manual", "Until manually restored"],
+          ["minutes", "Set a timeout"]]);
+        const minutes = element("input");
+        minutes.type = "number";
+        minutes.min = "1";
+        minutes.step = "1";
+        const expires = labelled("Timeout in minutes", minutes);
+        expires.hidden = true;
+        const timed = !row.blocked && row.kind === "ip";
+        if (timed) {
+          duration.addEventListener("change", () => { expires.hidden = duration.value !== "minutes"; });
+          area.append(labelled("Block duration", duration), expires);
+        }
+        area.append(labelled("Access reason", why),
+          button(row.blocked ? "Sign restoration" : "Sign block", async () => {
+            if (!why.value.trim()) return "Give a reason for the sign-in change.";
+            if (timed && !duration.value) return "Choose how long to block this connection.";
+            let until = null;
+            if (timed && duration.value === "minutes") {
+              const count = minutes.valueAsNumber;
+              until = Date.now() + count * 60000;
+              if (count < 1 || !Number.isSafeInteger(count) || !Number.isSafeInteger(until) ||
+                !Number.isFinite(new Date(until).valueOf())) return "Enter a valid number of minutes.";
+            }
+            await commit("administration", "set-login-access", { id: row.id, kind: row.kind,
+              prior: row.prior, blocked: !row.blocked, until, reason: why.value.trim() });
+            await administration();
+            return row.blocked ? "Sign-in restored." : "Sign-in blocked.";
+          }, true));
+      }
+      choices.addEventListener("change", editAccess);
+      list.append(element("h2", "Sign-in access"), labelled("Sign-in subject", choices), area);
+      editAccess();
+    }
     if (!policies.length) return;
     const contexts = select(policies.map(row => [row.context, row.context]));
     if (policies.some(row => row.context === context)) contexts.value = context;

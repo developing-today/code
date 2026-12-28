@@ -12,6 +12,7 @@ export class AdministrationFixture {
     this.authority = accounts.namespaces;
     const { sql } = this.authority;
     sql("CREATE TABLE IF NOT EXISTS fixture_releases(id TEXT PRIMARY KEY,kind TEXT,classification TEXT)");
+    sql("CREATE TABLE IF NOT EXISTS fixture_people(id TEXT PRIMARY KEY)");
     this.catalog = new Catalog(storage.sql, [], { localPackageDecision: () => this.decision });
     this.admin = new AccountAdministration(accounts, this.catalog, {
       policies: [{ context: "play", pin: operator.slice(2), classification: "internal" }],
@@ -24,6 +25,10 @@ export class AdministrationFixture {
       },
       ceiling: () => this.ceiling ?? "private",
       authorize: (actor, area) => actor === operator && (!this.role || this.role === area),
+      loginSubjects: () => [
+        { kind: "ip", id: proof(201), label: "Example connection" },
+        ...sql("SELECT id FROM fixture_people").map(({ id }) => ({ kind: "user", id, label: "Example account" })),
+      ],
       release: (actor, id) => sql("SELECT kind,classification FROM fixture_releases WHERE id=?", id)[0],
     });
   }
@@ -39,6 +44,10 @@ export class AdministrationFixture {
           ["control", "policy"].includes(error.code)) return { refused: true };
         throw error;
       }
+    }
+    if (op === "admin:person") {
+      sql("INSERT OR IGNORE INTO fixture_people VALUES(?)", actor.id);
+      return {};
     }
     if (op === "admin:access") {
       this.role = value.role;
