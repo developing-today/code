@@ -30,13 +30,15 @@ fn arb_topology() -> impl Strategy<Value = PartialTopology> {
         proptest::collection::btree_set(arb_peer(), 0..5),
         proptest::collection::btree_set(arb_peer(), 0..5),
     )
-        .prop_map(|(links, down, current_observers, stale_observers, unobserved)| PartialTopology {
-            links,
-            down,
-            current_observers,
-            stale_observers,
-            unobserved,
-        })
+        .prop_map(
+            |(links, down, current_observers, stale_observers, unobserved)| PartialTopology {
+                links,
+                down,
+                current_observers,
+                stale_observers,
+                unobserved,
+            },
+        )
 }
 
 proptest! {

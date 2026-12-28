@@ -9,9 +9,10 @@ import { chromium } from "playwright-core";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 import { sqliteMeter } from "./run-meter-fixture.mjs";
+import { transferOverview } from "../src/transfer-overview.mjs";
 import { loadBatch, serveBatch } from "../graph/batch.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
-import { matchRunParent, measureRunStage, newRunSpan } from "../player/run-trace.mjs";
+import { matchRunParent, measureRunStage, newRunSpan, stageViews } from "../player/run-trace.mjs";
 
 // The route is the private app host. Read the exact content-addressed
 // module through a checked batch and return only the verified bytes.
@@ -194,6 +195,15 @@ try {
       show([failed], lease.signal);
     };
     window.reopen = () => show(variants, lease.signal);
+    window.refusalReport = () => {
+      const stopped = createRunMeter({ ...control, source, cache: "unknown" });
+      for (const outcome of ["cursor", "bad_page", "maxObjectBytes", "not_found", "duplicate-scope"])
+        if (!stopped.observe({ ...receipt, outcome })) throw Error("missing refusal");
+      if (stopped.observe({ ...receipt, outcome: "private/error" })) throw Error("unknown refusal");
+      show([{ variantHash: control.variantHash, unknown: stopped.report }], lease.signal);
+    };
+    window.transferOnly = (tuning, views) => show([{ variantHash: control.variantHash,
+      tuning: { unknown: () => tuning }, views: views && { unknown: () => views } }], lease.signal);
     window.fromStore = (report, views, tuning) => show([{ ...variants[0], cold: () => report,
       views: { cold: () => views }, tuning: tuning && { cold: () => tuning } }, variants[1]], lease.signal);
     // The private harness supplies the channel and the approved parent
@@ -337,6 +347,56 @@ try {
   await page.evaluate(args => window.fromStore(...args), [persisted, views,
     { ...tuning, tags: { ...tags, variantHash: "2".repeat(64) } }]);
   assert.equal(await region.innerText(), "Run metrics unavailable");
+  await page.evaluate(() => window.refusalReport());
+  assert.deepEqual(await region.locator(".run-outcomes li").allTextContents(),
+    ["Invalid page cursor", "Invalid page", "Object size limit", "Object missing", "Duplicate permission scope"]
+      .map(label => label + " · 1"));
+  assert.doesNotMatch(await region.textContent(), /private\/error/);
+  // The control partition has transfer observations but no run handle.
+  // Keep its synthetic load curve separate from the recorded transport.
+  const curve = {
+    tags: { ...proof.control, source: tags.source, cache: "unknown" },
+    since: tuning.since, through: tuning.through, lifetimeLoss: { dropped: 0, overwritten: 0 },
+    ...transferOverview([[0.3, 2, 14], [0.39, 3, 12], [1, 42, 1],
+      ...Array.from({ length: 100 }, (_, i) => [0.01, 100 - i, 2 * (100 - i)])]
+      .map(([load, assemblyMs, assembledBytes]) =>
+        ({ data: JSON.stringify({ load, assemblyMs, assembledBytes }) })), () => false),
+  };
+  // Sparse observations are deliberate. Only requests cover all 100 spans.
+  const controlViews = {
+    tags: curve.tags, since: curve.since, through: curve.through, truncated: false,
+    lifetimeLoss: { droppedSpans: 0, overwrittenSpans: 0 },
+    views: stageViews(Array.from({ length: 100 }, (_, i) => ({
+      ...site("server"), component: "server", stage: "fetch", elapsedMs: 1, outcome: "complete",
+      requests: 100 - i, cacheHits: i < 10 ? i : undefined, transferredBytes: i < 2 ? i * 4 : undefined,
+    }))),
+  };
+  await page.evaluate(args => window.transferOnly(...args), [curve, controlViews]);
+  assert.equal(await select("Cache").inputValue(), "unknown");
+  assert.match(await status.innerText(), /No run meter connected/);
+  assert.deepEqual(await row("All runs by variant", "V1 · Unknown"), Array(5).fill("Missing"));
+  const measure = key => select("Transfer measure").selectOption(key);
+  const transfer = (counter, component) => row("Stage transfers · " + counter, component);
+  assert.deepEqual(await transfer("Requests", "server · fetch"), ["5,050", "100", "50", "90", "99"]);
+  await measure("transferredBytes");
+  assert.deepEqual(await transfer("Transferred bytes", "server · fetch"), ["4", "2", "0", "Too few", "Too few"]);
+  await measure("cacheHits");
+  assert.deepEqual(await transfer("Cache hits", "server · fetch"), ["45", "10", "4", "8", "Too few"]);
+  await measure("cacheBytes");
+  assert.deepEqual(await transfer("Bytes from cache", "server · fetch"),
+    ["Missing", "0", "Missing", "Missing", "Missing"]);
+  assert.deepEqual(await row("Assembly by server load", "0% to under 10%"),
+    ["100", "100", "180", "198", "50", "90", "99"]);
+  assert.deepEqual(await row("Assembly by server load", "30% to under 40%"),
+    ["2", "12", "Too few", "Too few", "2", "Too few", "Too few"]);
+  assert.deepEqual(await row("Assembly by server load", "90% to 100%"), ["1", ...Array(6).fill("Too few")]);
+  await select("Pass").selectOption("run");
+  assert.equal(await region.getByRole("table", { name: "Assembly by server load" }).count(), 0);
+  assert.equal(await select("Transfer measure").count(), 0);
+  await select("Pass").selectOption("all");
+  assert.equal(await region.getByRole("table", { name: "Assembly by server load" }).count(), 1);
+  await page.evaluate(value => window.transferOnly(value), { ...curve, tags: { ...curve.tags, cache: "cold" } });
+  assert.equal(await region.innerText(), "Run metrics unavailable");
   await page.evaluate(args => window.fromStore(...args), [persisted, views, tuning]);
   const rank = label => row("Stage timings (ms)", label);
   const count = n => n.toLocaleString("en-US");
@@ -345,7 +405,13 @@ try {
   const peerCost = ["1", "0", "Too few", "Too few", "Too few", "3", count(sent.bytes), "0", "0"];
   assert.deepEqual(await stage("peer · sync"), peerCost);
   assert.equal((await stage("server · fetch"))[6], count(bytes.length));
+  await measure("transferredBytes");
+  assert.deepEqual(await transfer("Transferred bytes", "server · fetch"),
+    [count(bytes.length), "1", "Too few", "Too few", "Too few"]);
   await choose("Deployment 1 · Instance 1");
+  assert.deepEqual(await transfer("Transferred bytes", "server · fetch"), []);
+  assert.deepEqual(await transfer("Transferred bytes", "peer · sync"),
+    [count(sent.bytes), "1", "Too few", "Too few", "Too few"]);
   assert.deepEqual(await stage("peer · sync"), peerCost);
   assert.deepEqual(await stage("graph · query"), []);
   await choose("Deployment 2");
@@ -358,6 +424,9 @@ try {
   await choose("Query · batch");
   assert.deepEqual(await stage("peer · sync"), []);
   assert.equal((await stage("graph · query"))[5], "1");
+  assert.deepEqual(await transfer("Transferred bytes", "peer · sync"), []);
+  assert.deepEqual(await transfer("Transferred bytes", "graph · query"),
+    [count(proof.linked.graphWireBytes), "1", "Too few", "Too few", "Too few"]);
   assert.equal((await region.textContent()).includes(scopeHash("graph")), false);
   assert.equal((await region.textContent()).includes(scopeHash("fleet-proof")), false);
   await page.evaluate(([report, stages]) => window.fromStore(report, stages),

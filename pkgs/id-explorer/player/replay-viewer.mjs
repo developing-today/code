@@ -195,15 +195,24 @@ export function createLocalRunStore({
   maxBytes = RUN_CACHE_MAX_BYTES,
   maxRuns = RUN_CACHE_MAX_RUNS,
   ownerId = () => "local",
+  activityScope,
+  guestProgress = false,
 } = {}) {
   // Bind a store to the profile that opened it. Losing that profile locks
   // the handle, including reads already waiting for IndexedDB to complete.
   // Standalone viewers cannot enumerate a signed-in player's local runs.
   const owner = ownerId();
-  const belongs = row => Boolean(row && owner && ownerId() === owner &&
+  const scope = activityScope ?? owner;
+  const scoped = scope === "local" || scope === owner && accountScope.test(owner);
+  const cacheProfile = Object.freeze({
+    current: () => Boolean(owner && ownerId() === owner),
+    activity: scoped ? scope : null,
+    progress: !scoped ? null : owner !== "local" ? owner : guestProgress ? "guest" : "device",
+  });
+  const belongs = row => Boolean(row && cacheProfile.current() &&
     (row.header ? row.header.participants?.[0]?.playerId : "local") === owner);
   if (!idb || typeof idb.open !== "function") {
-    return createMemoryRunStore({ maxBytes, maxRuns, belongs });
+    return { ...createMemoryRunStore({ maxBytes, maxRuns, belongs }), cacheProfile };
   }
   const open = () =>
     openIdb(idb, RUN_CACHE_DB, (db) => {
@@ -215,6 +224,7 @@ export function createLocalRunStore({
 
   return {
     volatile: false,
+    cacheProfile,
     async putRun(record) {
       const db = await open();
       try {
@@ -357,6 +367,55 @@ export function createLocalRunStore({
   };
 }
 
+const localProfile = Object.freeze({ current: () => true, activity: "local", progress: "device" });
+const accountScope = /^u-[a-f0-9]{64}$/;
+
+function checkProfile(profile) {
+  if (!profile.current()) throw Error("Profile changed. Reopen to manage this cache.");
+}
+
+// Match the exact slot written by enableRecovery, including fixed deals.
+// Unverified, directed and unrecognizable legacy slots have no provable owner.
+function activityHeads(storage, profile) {
+  const heads = [];
+  if (!storage || !(profile.activity === "local" || accountScope.test(profile.activity))) return heads;
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (!key?.startsWith(ACTIVITY_LS_PREFIX)) continue;
+    const slot = key.slice(ACTIVITY_LS_PREFIX.length);
+    const match = /^[a-z0-9][a-z0-9-]{0,79}(?:\/(local|u-[a-f0-9]{64})(\.deal-\d{1,16})?)?$/.exec(slot);
+    if (!match || (match[1] ?? "local") !== profile.activity || (match[1] === "local" && !match[2])) continue;
+    const value = storage.getItem(key);
+    if (value === null) continue;
+    // Follow only this slot's immutable body. A bare key, an orphan, or
+    // another slot's pointer cannot establish ownership of a stored body.
+    const prefix = "@body/" + slot + "/";
+    const body = value.startsWith(prefix) &&
+      /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.slice(prefix.length));
+    heads.push({ key, value, body });
+  }
+  return heads;
+}
+
+async function pendingProgress(idb, profile) {
+  const rows = [];
+  if (!["guest", "device"].includes(profile.progress) && !accountScope.test(profile.progress)) return rows;
+  await withExistingStore(idb, PROGRESS_DB, PROGRESS_STORE, "readonly", store => {
+    const keys = store.getAllKeys();
+    keys.onsuccess = () => {
+      if (!profile.current()) return;
+      for (const key of keys.result) {
+        if (!Array.isArray(key) || key.length !== 3 || key[0] !== profile.progress) continue;
+        const get = store.get(key);
+        get.onsuccess = () => {
+          if (profile.current() && get.result?.unsent && !get.result.claimed) rows.push(get.result);
+        };
+      }
+    };
+  });
+  return rows;
+}
+
 /**
  * Exact byte usage meter across id-runs-v1, id-activity-v1/id-activity/v1/*,
  * and unsent id-player-progress rows. Never touches id-launchpad-device or manual saves.
@@ -366,6 +425,8 @@ export async function measureLocalCache({
   storage = safeStorage(),
   runStore = null,
 } = {}) {
+  const profile = runStore?.cacheProfile ?? localProfile;
+  checkProfile(profile);
   let runsCount = 0, runsBytes = 0;
   let syncedCount = 0, syncedBytes = 0;
   let unsyncedCount = 0, unsyncedBytes = 0;
@@ -394,34 +455,29 @@ export async function measureLocalCache({
     }
   }
 
-  let activityCount = 0, activityBytes = 0;
-  const bodyRows = await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readonly", (s) => s.getAll()).catch(() => null);
-  if (Array.isArray(bodyRows)) {
-    activityCount += bodyRows.length;
-    for (const v of bodyRows) activityBytes += byteLengthOf(v);
-  }
-  if (storage) {
-    try {
-      for (let i = 0; i < storage.length; i++) {
-        const k = storage.key(i);
-        if (k && k.startsWith(ACTIVITY_LS_PREFIX)) {
-          activityCount++;
-          activityBytes += byteLengthOf(k) + byteLengthOf(storage.getItem(k));
-        }
+  checkProfile(profile);
+  const heads = activityHeads(storage, profile);
+  let activityCount = heads.length;
+  let activityBytes = heads.reduce((n, head) => n + byteLengthOf(head.key) + byteLengthOf(head.value), 0);
+  if (heads.some(head => head.body)) {
+    await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readonly", store => {
+      if (!profile.current()) return;
+      for (const { value, body } of heads) if (body) {
+        const get = store.get(value);
+        get.onsuccess = () => {
+          if (profile.current() && get.result !== undefined) {
+            activityCount++;
+            activityBytes += byteLengthOf(get.result);
+          }
+        };
       }
-    } catch { /* ignore unavailable storage */ }
+    });
   }
-
-  let unsentProgressCount = 0, unsentProgressBytes = 0;
-  const progressRows = await withExistingStore(idb, PROGRESS_DB, PROGRESS_STORE, "readonly", (s) => s.getAll()).catch(() => null);
-  if (Array.isArray(progressRows)) {
-    for (const row of progressRows) {
-      if (row?.unsent) {
-        unsentProgressCount++;
-        unsentProgressBytes += byteLengthOf(row);
-      }
-    }
-  }
+  checkProfile(profile);
+  const progress = await pendingProgress(idb, profile);
+  checkProfile(profile);
+  const unsentProgressCount = progress.length;
+  const unsentProgressBytes = progress.reduce((n, row) => n + byteLengthOf(row), 0);
 
   return {
     runsCount,
@@ -454,7 +510,10 @@ export async function clearLocalCache({
   onBeforeClearCache = null,
   onAfterClearCache = null,
 } = {}) {
+  const profile = runStore?.cacheProfile ?? localProfile;
+  includeActivity &&= profile.activity === "local" || accountScope.test(profile.activity);
   const before = await measureLocalCache({ idb, storage, runStore });
+  checkProfile(profile);
   if (typeof confirmFn === "function") {
     const parts = [];
     if (before.unsyncedCount > 0) {
@@ -466,7 +525,8 @@ export async function clearLocalCache({
     const warning = parts.length
       ? `Warning: ${parts.join(" and ")} have not uploaded yet. Clear cached local run logs${includeActivity ? " and temporary activity state" : ""}? Your Launchpad ID (id-launchpad-device), manual saves, and notebooks stay untouched.`
       : `Clear ${formatBytes(before.runsBytes + (includeActivity ? before.activityBytes : 0))} of cached local run logs${includeActivity ? " and activity bodies" : ""}? Your Launchpad ID, manual saves, and notebooks stay untouched.`;
-    const ok = await confirmFn(warning, before);
+    const ok = await confirmFn(warning + " Only this profile’s cache is affected.", before);
+    checkProfile(profile);
     if (!ok) return { cleared: false, cancelled: true, before, after: before };
   }
 
@@ -477,25 +537,31 @@ export async function clearLocalCache({
     await onBeforeClearCache();
   }
   try {
+    checkProfile(profile);
     if (runStore && typeof runStore.clearRuns === "function") {
       await runStore.clearRuns().catch(() => null);
     } else {
       await createLocalRunStore({ idb }).clearRuns().catch(() => null);
     }
 
+    checkProfile(profile);
     if (includeActivity) {
-      await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readwrite", (s) => s.clear()).catch(() => null);
-      if (storage) {
-        const toRemove = [];
-        for (let i = 0; i < storage.length; i++) {
-          const k = storage.key(i);
-          if (k && k.startsWith(ACTIVITY_LS_PREFIX)) toRemove.push(k);
+      const heads = activityHeads(storage, profile);
+      const remove = store => {
+        checkProfile(profile);
+        for (const { key, value, body } of heads) {
+          if (storage.getItem(key) !== value) continue;
+          storage.removeItem(key);
+          if (body) store.delete(value);
         }
-        for (const k of toRemove) storage.removeItem(k);
-      }
+      };
+      if (heads.some(head => head.body)) {
+        await withExistingStore(idb, ACTIVITY_DB, ACTIVITY_STORE, "readwrite", remove);
+      } else remove();
     }
 
     after = await measureLocalCache({ idb, storage, runStore });
+    checkProfile(profile);
     const runsClean = after.runsCount === 0 && after.runsBytes === 0;
     const activityClean = !includeActivity || (after.activityCount === 0 && after.activityBytes === 0);
     activityCleared = includeActivity && activityClean;
@@ -1769,7 +1835,16 @@ export function mountReplayPanel({
   let inReplayMode = false;
 
   async function refreshCacheMeter() {
-    const m = await measureLocalCache({ runStore, storage });
+    let m;
+    try {
+      m = await measureLocalCache({ runStore, storage });
+      checkProfile(runStore?.cacheProfile ?? localProfile);
+    } catch {
+      cacheMeter.replaceChildren();
+      cacheSummary.textContent = "Local Cache";
+      cacheStatus.textContent = "Cache unavailable. Check this profile and reopen.";
+      return null;
+    }
     cacheMeter.replaceChildren();
     const lines = [
       ["Local run logs (id-runs-v1)", `${m.runsCount} runs · ${formatBytes(m.runsBytes)}`],
@@ -1791,6 +1866,7 @@ export function mountReplayPanel({
 
   cacheRefreshBtn.onclick = async () => {
     const m = await refreshCacheMeter();
+    if (!m) return;
     cacheStatus.textContent = `Measured ${formatBytes(m.totalCacheBytes)} across local run and activity caches.`;
   };
 
@@ -1805,7 +1881,7 @@ export function mountReplayPanel({
         onBeforeClearCache,
         onAfterClearCache,
       });
-      await refreshCacheMeter();
+      if (!await refreshCacheMeter()) return;
       if (res.cancelled) {
         cacheStatus.textContent = "Cache clear cancelled. Stored data is unchanged.";
       } else {
@@ -1823,6 +1899,11 @@ export function mountReplayPanel({
 
   let historyVersion = 0, historyKey, closeArchive;
   function clearHistory() {
+    if (runStore?.cacheProfile && !runStore.cacheProfile.current()) {
+      cacheMeter.replaceChildren();
+      cacheSummary.textContent = "Local Cache";
+      cacheStatus.textContent = "Reopen to manage this profile’s cache.";
+    }
     historyVersion++;
     historyKey = null;
     closeArchive?.();

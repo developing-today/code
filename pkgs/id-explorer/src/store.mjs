@@ -2000,6 +2000,20 @@ export async function semanticSearchResponse(request, env, options = {}) {
   }
 }
 
+// Select one trusted server transport before sending anything. Never retry
+// a bound request (including its credential and query) over the network.
+function atlasDoorTransport(env, options) {
+  const service = env?.PM_SEARCH_DOOR_SVC;
+  if (service !== undefined) {
+    if (typeof service?.fetch !== "function") return null;
+    return (init) => service.fetch("https://pm-search-door.internal/search", init);
+  }
+  const base = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  if (!base) return null;
+  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
+  return (init) => fetchFn(`${base}/search`, init);
+}
+
 /**
  * GET / POST /try/store/api/atlas
  * Same-origin proxy to pm-search door (/search) using Launchpad scope (#30921).
@@ -2016,6 +2030,7 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], error: "Method not allowed" }, { status: 405, headers: privateHeaders });
   }
 
+  const native = request.method === "POST" && request.headers.get("accept") === "application/vnd.launchpad.atlas+json";
   const reqUrl = new URL(request.url);
   if (request.method === "POST") {
     const originHeader = request.headers.get("origin");
@@ -2043,9 +2058,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     return Response.json({ results: [], authenticated: false }, { status: 401, headers: privateHeaders });
   }
 
-  const doorBase = isValidHttpsDoorUrl(env?.ATLAS_DOOR_URL);
+  const requestDoor = atlasDoorTransport(env, options);
   const doorToken = isValidSecretToken(env?.ATLAS_DOOR_TOKEN) ? env.ATLAS_DOOR_TOKEN.trim() : null;
-  if (!doorBase || !doorToken) {
+  if (!requestDoor || !doorToken) {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });
   }
 
@@ -2074,6 +2089,11 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
     if (!isPlainObject(parsedBody)) {
       return Response.json({ results: [], error: "Expected JSON object" }, { status: 400, headers: privateHeaders });
     }
+    // The native viewer expects this actor. Never forward a stale query on
+    // behalf of a new account. The session alone sets the upstream scope.
+    if (native && parsedBody.launchpad_user !== launchpadUser) {
+      return Response.json({ results: [], error: "account_changed" }, { status: 409, headers: privateHeaders });
+    }
     if (parsedBody.q !== undefined && parsedBody.q !== null && typeof parsedBody.q !== "string") {
       return Response.json({ results: [], error: "Expected string query" }, { status: 400, headers: privateHeaders });
     }
@@ -2085,18 +2105,22 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
   }
 
   if (!query) {
+    if (native) {
+      return Response.json({ results: [], error: "Expected non-empty query" }, { status: 400, headers: privateHeaders });
+    }
     return Response.json({ results: [], source: "atlas-live" }, { status: 200, headers: privateHeaders });
   }
 
-  const fetchFn = typeof options.fetch === "function" ? options.fetch : globalThis.fetch;
   const timeoutMs = clampInt(options.timeoutMs, ATLAS_DEFAULT_TIMEOUT_MS, 50, 30000);
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs) : null;
 
   try {
-    const upstream = await fetchFn(`${doorBase}/search`, {
+    const upstream = await requestDoor({
       method: "POST",
-      redirect: "error",
+      // The deployed Worker compatibility date rejects the "error" mode.
+      // Return redirects to the non-OK refusal below, never to another host.
+      redirect: "manual",
       signal: controller?.signal,
       headers: {
         authorization: `Bearer ${doorToken}`,
@@ -2138,6 +2162,9 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
     }
 
+    if (native && !Array.isArray(atlasGroup.results)) {
+      return Response.json({ results: [], unavailable: true }, { status: 502, headers: privateHeaders });
+    }
     const rawRows = Array.isArray(atlasGroup.results) ? atlasGroup.results : [];
     const results = [];
     for (const row of rawRows) {
@@ -2166,6 +2193,14 @@ export async function atlasSearchResponse(request, env, actor, options = {}) {
       if (results.length >= perSource) break;
     }
 
+    if (native) {
+      // Preserve the verified upstream echo and only the sanitized Atlas
+      // results. Other clients continue to receive the flat Store response.
+      return Response.json({
+        launchpadUser: body.launchpadUser,
+        groups: [{ source: atlasGroup.source, status: atlasGroup.status, results }],
+      }, { headers: privateHeaders });
+    }
     return Response.json({ results, source: "atlas-live" }, { status: 200, headers: privateHeaders });
   } catch {
     return Response.json({ results: [], unavailable: true }, { status: 503, headers: privateHeaders });

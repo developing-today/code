@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { descriptor, digest, MAX_PACK } from "../graph/pack.mjs";
-import { browserSources } from "../scripts/browser-sources.mjs";
+import { browserRebuild, browserSources } from "../scripts/browser-sources.mjs";
 
 test("the browser review accepts only local, complete first-party package headers", async t => {
   const root = await mkdtemp(join(tmpdir(), "source-review-"));
@@ -48,6 +48,9 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
     assert.equal(inputs.length, files.length);
     const prefix = id === "notes-wall" ? "examples/tutorials/notes-wall/" : "apps/" + id + "/";
     assert.ok(files.some(item => item.path === prefix + "app.toml"));
+    const driver = files.find(item => item.path === "examples/roc-web-wasm/build-apps.sh");
+    assert.equal(Boolean(driver), id !== "notes-wall", id);
+    if (driver) assert.ok(inputs.find(item => item.id === source).dependencies.includes(driver.id));
     const reached = new Set([source]);
     const edges = new Map(inputs.map(input => [input.id, input.dependencies]));
     for (const key of reached) for (const child of edges.get(key)) reached.add(child);
@@ -65,6 +68,15 @@ if (process.env.ID_BUILTIN_SOURCES === "1") test("inventory the browser registry
     if (["pacifism", "sprite-studio"].includes(id)) {
       const gallery = files.find(item => item.path === "packages/id-sprites/Gallery.roc");
       assert.ok(gallery.dependencies.includes(files.find(item => item.path === "packages/id-sprites/generate.mjs").id));
+    }
+    if (id === "chip8") {
+      const provenance = files.find(item => item.path === prefix + "cartridges/manifest.json");
+      assert.ok(provenance);
+      assert.deepEqual(files.find(item => item.path === prefix + "app.toml").dependencies, [provenance.id]);
+      const vendor = JSON.parse(new TextDecoder().decode(provenance.bytes));
+      const row = rows.find(entry => entry.id === id);
+      assert.equal(vendor.upstreamRevision, row.upstreamRevision);
+      assert.equal(vendor.vendorRevision, row.vendorRevision);
     }
     if (id === "abyss-ledger") assert.ok(files.some(item => item.path === "scripts/build-midway.sh"));
     if (id === "rain-harvest-calc") {
@@ -111,12 +123,30 @@ test("the private module digest selects Rain Harvest Calc's linked host and resp
     "host/src/host.zig", "host/src/roc_platform_abi.zig"]) await put(web + "/" + name, name);
   for (const name of [base + "/web/build.sh", "nix/roc-version", "examples/roc-toolchain.sh",
     "examples/wasm-size-budget.sh", "examples/wasm-size-budgets.txt"]) await put(name, name);
+  const driver = web + "/build-apps.sh";
+  await put(driver, "cold compiler cache");
   const host = base + "/web/.review-host-" + build + ".wasm";
   await put(host, "private linked host");
   const inspect = await browserSources(root);
   await assert.rejects(inspect(id, undefined, "0".repeat(64)), /builtin-source: .*rain-harvest-calc-web.wasm/);
   const { files, platform } = await inspect(id, undefined, build);
   assert.deepEqual(files.find(row => row.id === platform).dependencies, [files.find(row => row.path === host).id]);
+  // Reconstruct the same catalog and keep the output, platform and Roc
+  // sources unchanged. A different driver still invalidates this review.
+  const app = "edcba123-3210-4ffe-9012-4bc9917ab999";
+  const reviewed = await inspect(id, app, build);
+  const registry = [{ id, version: "1", service: false, sourceCommit: "a".repeat(40), sourcePath: "pkgs/id/" + base }];
+  const catalog = createHash("sha256").update(JSON.stringify([{ ...registry[0], wasmSha256: build }])).digest("hex");
+  const pins = new Map([[id, { id, app, version: "1", revision: registry[0].sourceCommit, wasmSha256: build,
+    source: reviewed.source, platform: reviewed.platform }]]);
+  const verify = async () => (await browserRebuild({ root, registry }, pins, catalog))(id, reviewed.inputs);
+  await verify();
+  await put(driver, "shared compiler cache");
+  await assert.rejects(verify(), /builtin-source: rain-harvest-calc/);
+  await rm(join(root, driver));
+  await assert.rejects(verify(), /ENOENT/);
+  await symlink(join(root, base, "web/build.sh"), join(root, driver));
+  await assert.rejects(verify(), /builtin-source: .*build-apps/);
   await truncate(join(root, output), (24 << 20) + 1);
   await assert.rejects((await browserSources(root))(id), /builtin-source: .*rain-harvest-calc-web.wasm/);
 });

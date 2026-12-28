@@ -95,7 +95,20 @@ addition to the installation inputs above, supply the authenticated
 `owner`, a synchronous `account()` accessor, a lifetime `signal` and
 `forListing({ id, sha256, version }, signal)` returning the approved
 installation ID or null. The Store cross-checks that ID's app, build and
-version. The catalog may provide a plain-text title. Abort the lifetime
+version. If the Store advertises a different version, the library checks
+the account's last-used bookmark for that exact namespace and name. It
+shows an attached copy of the same app first. **View Store version**
+inspects the advertised version without moving the bookmark. Only
+**Open offline** remembers another copy. Each copy still requires its
+own signed release, admission, complete dependencies and permission.
+
+When the advertised release is outside a private host's permit,
+`forListing` returns null. An optional `bookmarkQuery(listing, signal)`
+can identify the trusted name to check for an existing last-used copy.
+The single-release host only does this for the same app and byte hash.
+This cannot authorize a download of the new release.
+
+The catalog may provide a plain-text title. Abort the lifetime
 immediately on sign-out, account change or loss of the private host.
 Invalidate release access on a takedown and keep the owner's removal
 path available.

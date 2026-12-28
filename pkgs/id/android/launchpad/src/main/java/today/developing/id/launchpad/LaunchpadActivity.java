@@ -432,11 +432,7 @@ public final class LaunchpadActivity extends Activity {
     }
 
     private void atlas() {
-        Intent intent = new Intent(this, AtlasSearchActivity.class);
-        AppSession current = badge == null ? null : badge.current();
-        String userId = current == null ? null : current.userId();
-        if (userId != null) intent.putExtra(AtlasSearchActivity.EXTRA_USER_ID, userId);
-        startActivity(intent);
+        startActivity(new Intent(this, AtlasSearchActivity.class));
     }
 
     private void hosted(String url) {

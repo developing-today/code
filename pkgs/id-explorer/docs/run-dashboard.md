@@ -71,6 +71,13 @@ table. The stage snapshot has its own displayed time bounds and loss
 counters. A failed stage contributes to elapsed time and the failure
 count. Bytes and requests only include explicit observations.
 
+Use **Transfer measure** under **Stage costs** to compare requests,
+transferred bytes, cache hits or bytes from cache across the selected
+components and stages. Each row shows the total, observation count and
+p50, p90 and p99 for that counter. A span without a reported counter
+contributes to elapsed time only. A reported zero counts as a sample.
+Switching site or query updates both tables together.
+
 ## Fleet verification
 
 From `pkgs/id-explorer`, run with the staged Checklist player and Chromium.
@@ -104,8 +111,9 @@ framing. The browser receives only the verified module payload.
 A trusted host may supply a `tuning` reader for an existing variant and
 cache class. Give its dedicated [transfer meter](transfer-meter.md) a
 synchronous `tagsFor(scope)` lookup into the host's authenticated,
-immutable assignment. Return the same approved run tags as the companion
-run meter. Throw for an unassigned, expired or mismatched partition.
+immutable assignment. Return the approved tags for this partition. If a
+run meter is connected, its tags must agree. Throw for an unassigned,
+expired or mismatched partition.
 Keep the assignment independent of the request and local to the service.
 
 For an in-process reader, add `tuning: { cold: transfer.overview }` to
@@ -114,6 +122,17 @@ snapshot on the server first, then pass a synchronous handle to that
 snapshot for its approved window. Refresh snapshots through authenticated
 host calls. Abort the dashboard lease immediately on loss of access.
 The host must retire a stale handle even when the window has yet to expire.
+
+A variant can supply only `tuning` or `views`, including the unknown cache
+class. Its run comparison cells remain missing. Select **All runs** to
+see the independently authorized tables. Selecting a particular demo pass
+hides them because they summarize the entire window.
+
+The **Assembly by server load** table groups observed bundle assembly
+times by ten percentage points of load. Each occupied group shows p50,
+p90 and p99 for input bytes and elapsed milliseconds over the same
+observations. Compare these distributions before attributing a change
+in cost to load.
 
 The **Graph transfers** section appears under **All runs**. Each read
 covers a single ingestion window in the transfer actor. Its bounds can

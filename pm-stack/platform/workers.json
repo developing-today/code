@@ -40,7 +40,7 @@
       "workflow": "pm-search-door-deploy.yml",
       "address": "https://pm-search-door.developing-today.workers.dev",
       "next": "The PM Console Android app calls this door. Worker source changes use pm-search-door-deploy.yml and the shared staged versions gate; the Android APK release is handled separately by pm-search-release.yml.",
-      "lastDeployedCommit": "4a17601c9ffeed7ec33ff7a663b0119f8a2f016c"
+      "lastDeployedCommit": "11c5c622f4cb4742411ae43dd35df7d13ee0340d"
     },
     {
       "name": "pm-dispatch-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "cc871a8f9f1815c4724aac6ab1ddd45a02f7fa1e"
+      "lastDeployedCommit": "5adb1951e0958fb287f714ccfcb7de552dde8af1"
     },
     {
       "name": "fleet-conductor-hosted",

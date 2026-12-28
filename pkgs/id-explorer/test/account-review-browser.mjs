@@ -25,7 +25,7 @@ const app = `
   window.exitReview = () => life.abort();
   const host = {
     principal: () => config.principal,
-    topics: config.topics,
+    topics: config.topics, circleFollows: config.circles,
     reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
     administration: config.administration,
@@ -92,7 +92,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "thread", subject: proof(20), label: "Thread one" },
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
-  const reviewOps = new Set(["reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
+  const reviewOps = new Set(["circle-choices", "circle-topics", "reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
     "deliverPeerNotice", "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
@@ -216,12 +216,29 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
 
   await t.test("follow all topic kinds, deduplicate, page and mark across two surfaces", async () => {
     const reader = await surface(a, "id", "/account", true);
+    const labels = page => page.getByLabel("Follow activity").locator("option").allTextContents();
+    const following = topics.map(({ kind, label }) => "Following · " + kind + " · " + label);
+    const inactive = topics.map(({ kind, label }) => "Not following · " + kind + " · " + label);
+    assert.deepEqual(await labels(reader), inactive);
+    assert.equal(await button(reader, "Unfollow").count(), 0);
     for (const [i] of topics.entries()) {
       await reader.getByLabel("Follow activity").selectOption(String(i));
       await button(reader, "Follow").tap();
       await ready(reader);
       await status(reader, "Following.");
+      assert.equal(await reader.getByLabel("Follow activity").inputValue(), String(i));
+      assert.equal(await button(reader, "Follow").count(), 0);
+      assert.equal(await button(reader, "Unfollow").count(), 1);
     }
+    await reader.reload();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), following);
+    await send(operator, "unfollowable", topics[1].subject);
+    await button(reader, "Refresh").tap();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), [following[0], following[2]]);
+    assert.equal((await reader.locator("main").textContent()).includes(topics[1].label), false);
+    await send(operator, "unfollowable", null);
     for (let n = 101; n < 118; n++) {
       const shared = n === 101;
       await send(operator, "source", { ref: proof(n), source: "community", actor: b.actor,
@@ -240,6 +257,8 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(reader, "Mark read").tap();
     await ready(reader);
     const pm = await surface(a, "pm", "/account");
+    assert.deepEqual(await labels(pm), following);
+    assert.equal(await button(pm, "Follow").count(), 0);
     await button(pm, "Older notifications").click();
     await button(card(pm, "New comment"), "Mark unread").waitFor();
     await assertFits(reader);
@@ -248,7 +267,20 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
       await button(reader, "Unfollow").tap();
       await ready(reader);
       assert.equal(await reader.getByRole("article").count(), i === 2 ? 0 : 1);
+      assert.equal(await button(reader, "Unfollow").count(), 0);
     }
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.deepEqual(await labels(pm), inactive);
+    await button(pm, "Follow").click();
+    await ready(pm);
+    assert.equal(await button(pm, "Unfollow").count(), 1);
+    await button(reader, "Refresh").tap();
+    await ready(reader);
+    assert.deepEqual(await labels(reader), [following[0], inactive[1], inactive[2]]);
+    await button(pm, "Unfollow").click();
+    await ready(pm);
+    assert.deepEqual(await labels(pm), inactive);
     await reader.close();
     await pm.close();
   });
@@ -949,6 +981,73 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     assert.ok((await pm.locator(".byline").innerText()).includes(filer.actor));
     await Promise.all([pm.close(), id.close()]);
   });
+  await t.test("ID and PM choose Circle follows without any preselected host topics", async t => {
+    const { a, b, send, circle, restart } = await fixture(t, { circles: true });
+    await circle(a, { op: "list" });
+    const room = await circle(b, { op: "create", name: "Photo walks" });
+    await circle(b, { op: "create", name: "Other members only" });
+    await circle(b, { op: "add", circle: room.id, member: a.actor });
+    const post = (text, replyTo) => circle(b, { op: "post", circle: room.id, text, replyTo, nonce: crypto.randomUUID() });
+    const original = await post("Private original");
+    const activity = {
+      send, topics: [],
+      async open(item) {
+        const route = await send(a, "circle-open", { owner: a.actor, id: item.id });
+        return { text: (await circle(a, route)).object.text };
+      },
+    };
+    async function chooseThread(page) {
+      await button(page, "Circle follows").click();
+      await ready(page);
+      const rooms = await page.getByLabel("Choose a circle").locator("option").allTextContents();
+      assert.deepEqual(rooms, ["Photo walks · " + room.id.slice(-6)]);
+      await button(page, "Show discussions").click();
+      await ready(page);
+      const picker = page.getByLabel("Choose a discussion");
+      const option = picker.locator("option").filter({ hasText: original.id.slice(-8) });
+      await picker.selectOption(await option.getAttribute("value"));
+      assert.equal(await page.getByLabel("Follow activity").count(), 0);
+      await button(page, "Show follow options").click();
+      await ready(page);
+      assert.equal((await page.locator("main").textContent()).includes("Private original"), false);
+      const choices = page.getByLabel("Follow activity");
+      assert.equal(await choices.locator("option").count(), 3);
+      await choices.selectOption("1");
+      assert.match(await choices.locator("option:checked").textContent(), /thread · Replies to post/);
+    }
+    const id = await surface(a, "id", "/account", true, undefined, activity);
+    await chooseThread(id);
+    await button(id, "Follow").tap();
+    await ready(id);
+    await status(id, "Following.");
+    await assertFits(id);
+    await post("Unrelated activity");
+    await post("Selected thread reply", original.id);
+    await button(id, "Back to inbox").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 1);
+    await restart();
+    const pm = await surface(a, "pm", "/account", false, undefined, activity);
+    await button(pm, "Open activity").click();
+    const selected = pm.getByRole("dialog", { name: "Selected circle post" });
+    await selected.waitFor();
+    assert.equal(await selected.locator("p").innerText(), "Selected thread reply");
+    await button(selected, "Close post").click();
+    await selected.waitFor({ state: "detached" });
+    await chooseThread(pm);
+    await button(pm, "Unfollow").click();
+    await ready(pm);
+    await status(pm, "Stopped following.");
+    await button(id, "Refresh").tap();
+    await ready(id);
+    assert.equal(await id.getByRole("article").count(), 0);
+    await circle(b, { op: "remove", circle: room.id, member: a.actor });
+    await button(pm, "Refresh").click();
+    await ready(pm);
+    assert.equal((await pm.locator("main").textContent()).includes("Photo walks"), false);
+    await pm.getByText("No available circles.", { exact: true }).waitFor();
+    await Promise.all([pm.close(), id.close()]);
+  });
   await t.test("real Circle activity crosses ID and PM once and closes on membership withdrawal", async t => {
     const { a, b, send, circle, restart } = await fixture(t, { circles: true });
     await circle(a, { op: "list" });
@@ -1001,6 +1100,14 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await button(pm, "Refresh").click();
     await ready(pm);
     assert.equal(await pm.getByRole("article").count(), 0);
+    for (const page of [id, pm]) {
+      assert.equal(await page.getByLabel("Follow activity").count(), 0);
+      assert.equal((await page.locator("main").textContent()).includes("Camera group"), false);
+    }
+    await pm.reload();
+    await ready(pm);
+    assert.equal(await pm.getByLabel("Follow activity").count(), 0);
+    assert.equal((await pm.locator("main").textContent()).includes("Camera group"), false);
     await Promise.all([pm.close(), id.close()]);
   });
   await t.test("reviewers see scoped peer decisions without a local enforcement control", async t => {

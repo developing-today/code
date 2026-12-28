@@ -458,7 +458,10 @@ start_challenge = |model| {
     if model.round > 0 {
         Commands.fail(model, "A challenge is already running. Enter again to restart it or lab to leave.")
     } else {
-        fresh_challenge(model, ["seed ${model.seed.to_str()}", "challenge"], round_intro(model, 1))
+        ## Re-entering from the lab keeps the previous runs, debt and
+        ## tier. Replay needs those same commands to rebuild the next RNG.
+        history = if List.is_empty(model.history) { ["seed ${model.seed.to_str()}"] } else { model.history }
+        fresh_challenge(model, List.append(history, "challenge"), round_intro(model, 1))
     }
 }
 
@@ -1231,6 +1234,10 @@ expect play(won, ["again"]).tier == 2 and win_at(play(won, ["again"]).tier) == 3
 expect play(won, ["lab", "challenge"]).tier == 2
 expect play(lost, ["again"]).tier == 0 and win_at(play(lost, ["again"]).tier) == 325
 expect play(lost, ["lab", "challenge"]).tier == 0
+# Re-entry must replay the same run index, tier, debt and generator.
+expect restore(snapshot(play(won, ["lab", "play"]))) == play(won, ["lab", "play"])
+expect restore(snapshot(play(lost, ["lab", "retry"]))) == play(lost, ["lab", "retry"])
+expect restore(snapshot(play(hinted, ["lab", "seed 7", "challenge"]))) == play(hinted, ["lab", "seed 7", "challenge"])
 expect grade_at(600, 1) == "S" and grade_at(600, 2) == "A" and grade_at(325, 0) == "C" and grade_at(324, 0) == "D"
 # Junk is a loud ERROR with zero state change, snapshot included,
 # in the lab and mid-challenge with debt on the books.

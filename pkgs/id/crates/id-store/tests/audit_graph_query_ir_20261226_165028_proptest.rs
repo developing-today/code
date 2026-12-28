@@ -46,7 +46,13 @@ impl GraphReadPolicy for TestPolicy {
     }
 }
 
-fn make_row(graph: [u8; 32], record: u8, index: u32, subject_tag: u8, object_tag: u8) -> IndexedTriple {
+fn make_row(
+    graph: [u8; 32],
+    record: u8,
+    index: u32,
+    subject_tag: u8,
+    object_tag: u8,
+) -> IndexedTriple {
     IndexedTriple {
         key: AssertionKey {
             record: [record; 32],

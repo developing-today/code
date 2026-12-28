@@ -137,8 +137,7 @@ fn run_id_genesis_and_merkle_commitments_are_deterministic_and_canonical() -> Re
     };
     let ob_ab = compute_output_bundle_cid(&[o1.clone(), o2.clone()], &c1, &c2)
         .map_err(|e| e.to_string())?;
-    let ob_ba =
-        compute_output_bundle_cid(&[o2, o1], &c1, &c2).map_err(|e| e.to_string())?;
+    let ob_ba = compute_output_bundle_cid(&[o2, o1], &c1, &c2).map_err(|e| e.to_string())?;
     assert_eq!(ob_ab, ob_ba);
     Ok(())
 }

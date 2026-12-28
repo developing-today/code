@@ -117,6 +117,20 @@ ID_EXCHANGE_REPLAY=local node test/local-launchpad-exchange.mjs
 ID_EXCHANGE_REPLAY=cloudflare node test/local-launchpad-exchange.mjs
 ```
 
+The default pin always means the historical 184,139-byte release.
+For the 185,295-byte first-party build with an isolated compiler cache
+verified on Fleet at `a741ccb750ef`, stage that module and select its
+exact digest locally before starting the exchange.
+
+```sh
+ID_EXCHANGE_REPLAY_SHA256=70040c3eb6339248501986413d9ed0bab31d0a3e8458c4d758b9b5d9b2f6fbab \
+  ID_EXCHANGE_REPLAY=local node test/local-launchpad-exchange.mjs
+```
+
+Only those two fixture digests are recognized. A mismatched local file
+or remote catalog fails the test. A digest cannot be chosen by a peer
+or inferred from downloaded bytes. Each build has a separate demo ID.
+
 Both modes exercise disk, direct HTTPS, receiver restart with the sender
 absent and sender rejoin. They compare the board with the app's recorded
 opening, verify one content-addressed demo, and check fuel, memory,
@@ -132,3 +146,31 @@ the download. An updated module fails this pinned comparison until its
 independent review and fixture are updated together. This checks hosted
 distribution only. It performs no hosted writes, name registration,
 private receipt exchange or public score submission.
+
+## Verify and repair an entire release across two local stores
+
+From `pkgs/id-explorer` in Fleet, use the approved player directory that
+contains `catalog.json` and `apps/checklist-web.wasm`.
+
+```sh
+ID_OWNED_PLAYER=/path/to/player node --test test/ordered-peer-closure.mjs
+```
+
+The [private exchange test](../test/ordered-peer-closure.mjs) checks the
+compiled Checklist digest before creating an isolated first-party admission.
+It uses the signed namespace fixture and sends individually verified graph
+members and signed upload records between two workerd homes. Small reads
+use the ordered reader. The larger payloads use its underlying bounded batch
+protocol, keeping the guest's scalar answer limit unchanged.
+
+Both R2 directories persist across runtime restarts. With the sender stopped,
+a fresh receiver opens the retained boot members, rechecks the closure and
+replays the exact demo. Removing just the platform file invalidates the
+closure even with its signed hold. The receiver rejects damaged replacement
+bytes, repairs only that member after rejoin and rechecks the original
+evidence. Withdrawing the catalog entry invalidates the proof.
+
+This exercise runs on one machine. The signed namespace ledger, review
+decisions and admission keys remain local test authorities. The private
+Worker has no public route. Hosted distribution and a physical device
+exchange need separate evidence.

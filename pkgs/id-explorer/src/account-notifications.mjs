@@ -86,6 +86,21 @@ export class AccountNotifications {
     });
   }
 
+  #followState(actor, command) {
+    exact(command, ["owner", "op", "topics"]);
+    check(Array.isArray(command.topics) && command.topics.length <= 64);
+    // Return only positional states. Never enumerate stored follows or
+    // distinguish a withdrawn subscription from any other hidden topic.
+    return Array.from(command.topics, topic => {
+      exact(topic, ["kind", "subject"]);
+      const { kind, subject: id } = topic;
+      check(subject(kind, id));
+      if (this.#trust.canFollow?.(actor, kind, id) !== true) return null;
+      return this.#authority.sql("SELECT 1 FROM notification_follows WHERE owner=? AND kind=? AND subject=?",
+        actor, kind, id).length === 1;
+    });
+  }
+
   #follow(actor, command) {
     exact(command, ["owner", "op", "kind", "subject", "enabled"]);
     const { kind, subject: id, enabled } = command, { sql } = this.#authority;
@@ -232,6 +247,7 @@ export class AccountNotifications {
     return atomic(() => {
       live();
       if (transactions?.enabled) transactions = savedFilter(sql, actor, transactions);
+      if (command.op === "follow-state") return this.#followState(actor, command);
       if (command.op === "follow") return this.#follow(actor, command);
       if (command.op === "resolve") {
         exact(command, ["op", "owner", "id"]);
