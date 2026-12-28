@@ -319,7 +319,7 @@ proptest! {
             impurities,
             certified: true,
             certified_pure: ambient_only.is_empty(),
-            derived_level: PurityLevel::Pure,
+            derived_level: PurityLevel::L1Pure,
         };
         let proj = sense_key_projection(&partition);
         prop_assert!(proj.is_ok());
