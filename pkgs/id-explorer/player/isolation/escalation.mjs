@@ -62,6 +62,10 @@ async function journal(host, event, signal) {
   const id = descriptor(file);
   signal.throwIfAborted();
   if (await host.retain({ id, file, bytes }, signal) !== id) throw Error("decision not retained");
+  if (host.kept && event.grant?.lifetime === "standing") {
+    signal.throwIfAborted();
+    await host.kept.keep({ id, file, bytes }, event);
+  }
   return id;
 }
 
@@ -135,6 +139,22 @@ export async function createEscalation(input, host) {
     await current();
     if (batch.some(item => !stillPermitted(item) || !permitted(item.ask) ||
         item.ask.expires <= now())) return;
+    // The declaration, user rules, rate and cooldown have already passed.
+    // A remembered decision can only narrow this exact live ask.
+    if (host.kept) {
+      const visible = [];
+      for (const item of batch) {
+        try {
+          const saved = await host.kept.recall(item.ask, recordId);
+          if (!saved) visible.push(item);
+          else item.result = saved;
+        } catch { item.result = denied; }
+      }
+      if (!visible.length) return;
+      batch = visible;
+      await current();
+      if (batch.some(item => !stillPermitted(item) || !permitted(item.ask) || item.ask.expires <= now())) return;
+    }
     const model = Object.freeze({
       app, publisher, buildSha256, priv, limits, allowStanding: host.allowStanding !== false,
       requests: Object.freeze(batch.map(item => item.ask)),
