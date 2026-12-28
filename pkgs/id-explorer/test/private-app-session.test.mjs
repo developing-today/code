@@ -239,3 +239,29 @@ test("#32555 remote withdrawal during an external signature prevents a secret ha
   assert.equal(f.records.size, 0);
   assert.ok(service.signal.aborted);
 });
+
+for (const route of ["reviewed", "first-party", "service-roc"]) {
+  test("#32555 " + route + " requires the live namespace owner and the signed publication scope", async t => {
+    const f = await identityFixture(t, await fixture(t, route, true));
+    const scope = f.trusted.namespaceOf(owner, f.app);
+    for (const change of [{ signer: "a".repeat(64) }, { path: ["apps", "other"] }]) {
+      await assert.rejects(publisherApp(t, f, { admission: {
+        ...f.trusted, namespaceOf: () => ({ ...scope, ...change }),
+      } }));
+      assert.equal(f.registry.head(f.id), null);
+    }
+    assert.equal(f.db.sql.exec("SELECT * FROM app_wrapped_keys").toArray().length, 0);
+    const app = await publisherApp(t, f);
+    const { release, service } = await openApp(t, f, app);
+    assert.equal(release.route, route);
+    assert.ok((await release.run({ actions: [{ op: "view" }] })).ok);
+    const { era } = f.row.event;
+    f.db.sql.exec(`INSERT INTO namespace_eras(namespace,prior,owner,era,reason,started)
+      VALUES(?,?,?,?,?,?)`, f.query.namespace, era, "u-" + "4".repeat(64), f.demo.id, "transfer", Date.now());
+    await assert.rejects(app.rotate());
+    assert.ok(service.signal.aborted);
+    await assert.rejects(publisherApp(t, f));
+    assert.equal(f.registry.history(f.id).length, 1);
+    assert.equal(f.registry.provenance(app.binding).id, app.binding);
+  });
+}

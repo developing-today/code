@@ -12,7 +12,12 @@ as `accounts`. Supply the signed publication resolver as `publication` and
 the namespace, world, registry, custody and signing policy as `admission`.
 An optional synchronous `admission.currentPublisher(publisher, listing)`
 can narrow the permitted publisher further. The actor must match the
-signed admission. The publisher's namespace signer authorizes the app's
+signed admission and a directly owner-signed publication in the account
+authority's namespace journal. The live owner, era, public key and path
+must match. A third-party alias or a delegated publication cannot create
+an app signing identity on the owner's behalf. This private path accepts
+reviewed, first-party and service-compiled releases.
+The publisher's namespace signer authorizes the app's
 binding after verification of the release. Session, namespace and app
 publication are rechecked before the binding write.
 

@@ -4,6 +4,8 @@
 import { appGenesis } from "./payments/app-admission.mjs";
 import { graphId } from "./payments/evidence.mjs";
 import { identifier } from "./payments/stage.mjs";
+import { activeAccount, catalogRoot } from "./namespace-state.mjs";
+import { decode } from "./namespace-delegates.mjs";
 import { admitNamedRelease } from "./named-release.mjs";
 import { serveAdmittedRelease } from "./release-service.mjs";
 import { releaseCurrency, releaseCurrencyEffects } from "./payments/release-currency.mjs";
@@ -17,6 +19,33 @@ function current(accounts, request, session) {
   if (request.signal.aborted || !(session?.expires > Date.now())) return false;
   const active = accounts.links.identity(session.sessionHash);
   return active?.id === session.id && active.root === session.root;
+}
+
+// The named verifier authenticates the exact receipt before current().
+// Require the same immutable row at this account authority. Historical
+// name resolution alone cannot grant authority to sign as today's owner.
+function ownerPublication(publication, accounts, publisher) {
+  const { sql } = accounts.namespaces;
+  let publicationRow;
+  function current(projection) {
+    if (!publication.current(projection)) return false;
+    publicationRow ??= decode(sql("SELECT * FROM namespace_actions WHERE id=?", projection.binding)[0]);
+    const { id, event } = publicationRow;
+    const root = catalogRoot(sql, event.namespace);
+    return id === projection.binding && event.target === projection.target &&
+      event.namespace === projection.namespace && event.path === projection.name &&
+      event.owner === publisher && event.actor === publisher && event.grant === null &&
+      root?.owner === publisher && root.era === event.era && root.freeze !== "full" &&
+      activeAccount(sql, publisher);
+  }
+  return {
+    host: { ...publication, current },
+    matches(scope) {
+      const { event, receipt } = publicationRow;
+      return scope.namespace === event.namespace && scope.signer === receipt.event.key &&
+        Array.isArray(scope.path) && scope.path.every(identifier) && scope.path.join("/") === event.path;
+    },
+  };
 }
 
 function approvedPublisher(accounts, request, session, admission) {
@@ -62,11 +91,14 @@ export async function admitPublisherApp(query, {
   try {
     const session = await accounts.sessionInfo(request);
     const approved = approvedPublisher(accounts, request, session, admission);
-    broker = await admitNamedRelease(query, publication, {
+    const source = ownerPublication(publication, accounts, session.id);
+    broker = await admitNamedRelease(query, source.host, {
       ...admission, currentPublisher: approved,
       async namespaceOf(actor, listing) {
         check(approved(actor, listing));
-        return admission.namespaceOf(actor, listing);
+        const scope = structuredClone(await admission.namespaceOf(actor, listing));
+        check(source.matches(scope));
+        return scope;
       },
       async signPublisher(record) {
         check(current(accounts, request, session));
