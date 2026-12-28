@@ -77,22 +77,14 @@ impl BlockList for StubBlocks {
     }
 
 
-    fn peer_lookup(&self, peer_bytes: &[u8; 32]) -> BlockLookup {
+    // The distinguishing seam is lookup() (the pattern production's own
+    // FailingBlocks stub uses in pull_policy.rs tests): the trait's
+    // peer_lookup/topic_tag_lookup defaults derive from it.
+    fn lookup(&self, kind: BlockKind, value: &[u8]) -> BlockLookup {
         if self.indeterminate {
             return BlockLookup::Indeterminate(BlockLookupFailure::Storage);
         }
-        if self.blocked_peer.as_ref() == Some(peer_bytes) {
-            BlockLookup::Blocked
-        } else {
-            BlockLookup::Unblocked
-        }
-    }
-
-    fn topic_tag_lookup(&self, tag: &[u8]) -> BlockLookup {
-        if self.indeterminate {
-            return BlockLookup::Indeterminate(BlockLookupFailure::Storage);
-        }
-        if self.blocked_topic.as_deref() == Some(tag) {
+        if self.is_blocked(kind, value) {
             BlockLookup::Blocked
         } else {
             BlockLookup::Unblocked
