@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { publishReviewedCatalog } from "../scripts/publish-reviewed-catalog.mjs";
 import { stageCatalog, stagedPlayer } from "../scripts/staged-builtins.mjs";
@@ -102,11 +102,10 @@ test("a withdrawal during independent readback prevents the append", async t => 
   assert.equal(new Set(f.transfers).size, f.transfers.length);
 });
 
-// Same source roots as the isolated Checklist build. The platform has
-// a separate edge to the compiled wasm32 host.
-async function checklistInputs(f) {
-  const inventory = await browserSources("../id");
-  const { source, platform, files, inputs } = await inventory("checklist", f.app);
+// The platform has a separate edge to the compiled wasm32 host.
+async function reviewedTree(f, id, root) {
+  const inventory = await browserSources(root);
+  const { source, platform, files, inputs } = await inventory(id, f.app);
   assert.equal(source, f.source.id);
   assert.equal(platform, f.platform.id);
   for (const { id, bytes, file, dependencies } of files) {
@@ -129,7 +128,7 @@ if (process.env.ID_OWNED_PLAYER) test("the actual staged Checklist matches its v
   ] });
   const release = await f.issue(row.version);
   const approvedSlot = review(f, row.id, release, row.version);
-  if (process.env.ID_BUILTIN_SOURCES === "1") approvedSlot.inputs = await checklistInputs(f);
+  if (process.env.ID_BUILTIN_SOURCES === "1") approvedSlot.inputs = await reviewedTree(f, "checklist", "../id");
   const host = { ...f.host, approveStage: approved(f, release, null, row.id, row.version) };
   const promote = stagedPlayer(directory, catalog);
   const selection = { revision, previous: null };
@@ -337,4 +336,53 @@ test("a thin entry point cannot substitute for the reviewed source tree", async 
   assert.equal(second.transfers.filter(id => id === lib.id).length, 1);
   row.dependencies = [];
   await assert.rejects(publish(inputs), /builtin-inputs/);
+});
+
+test("Notes Wall requires matching independent metadata, module and complete build inputs before append", async t => {
+  const id = "notes-wall", base = "examples/tutorials/" + id, web = "examples/roc-web-wasm";
+  const source = new TextEncoder().encode(
+    'app [program] { pf: platform "../../../roc-web-wasm/platform.roc", core: "../core/main.roc" }');
+  const f = await builtIn(t, { source, storeName: id });
+  const tmp = await mkdtemp(join(tmpdir(), "id-rebuild-"));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const root = join(tmp, "independent"), directory = join(tmp, "stage");
+  const put = async (name, data) => {
+    const path = join(root, name);
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, data);
+  };
+  const output = base + "/web/notes-wall-web.wasm";
+  const manifest = '[app]\nid = "notes-wall"\nversion = "2"';
+  await put(base + "/app.toml", manifest);
+  await put(base + "/web/main.roc", source);
+  await put(base + "/core/main.roc", "package [App] {}");
+  await put(base + "/core/App.roc", "value = 1");
+  await put(web + "/platform.roc", f.platform.bytes);
+  for (const name of ["targets/wasm32/host.wasm", "build-host.sh", "host/build.zig", "host/build.zig.zon",
+    "host/src/host.zig", "host/src/roc_platform_abi.zig"]) await put(web + "/" + name, name);
+  for (const name of [base + "/web/build.sh", "nix/roc-version", "examples/roc-toolchain.sh"]) await put(name, name);
+  const slot = review(f, id);
+  slot.inputs = await reviewedTree(f, id, root);
+  const entry = { id, service: false, version: slot.selection.version, sourcePath: "pkgs/id/" + base,
+    sourceCommit: revision, permissions: [] };
+  const catalog = JSON.stringify([{ ...entry, wasmSha256: sha(f.wasm.bytes) }]);
+  await mkdir(join(directory, "apps"), { recursive: true });
+  await writeFile(join(directory, "apps/notes-wall-web.wasm"), f.wasm.bytes);
+  await writeFile(join(directory, "catalog.json"), catalog);
+  const publish = (row = entry) => publishReviewedCatalog(directory, { revision, catalogSha256: sha(catalog),
+    authorized: () => true, reviews: [slot], rebuild: { root, registry: [{ id: "relay", service: true }, row] } });
+  for (const change of [{ permissions: ["graph"] }, { sourceCommit: "b".repeat(40) },
+    { sourcePath: "pkgs/id/apps/notes-wall" }, { wasmSha256: sha(f.wasm.bytes) }])
+    await assert.rejects(publish({ ...entry, ...change }), /builtin-source: registry/);
+  await put(output, "different build");
+  await assert.rejects(publish(), /builtin-source: .*notes-wall-web.wasm/);
+  await put(output, f.wasm.bytes);
+  await put(base + "/app.toml", manifest + "\n# changed");
+  await assert.rejects(publish(), /builtin-source: notes-wall/);
+  assert.equal(f.transfers.length, 0);
+  await put(base + "/app.toml", manifest);
+  const receipt = await publish();
+  t.after(receipt.disconnect);
+  assert.ok(receipt.current());
+  assert.equal(receipt.entries[0].source, f.source.id);
 });

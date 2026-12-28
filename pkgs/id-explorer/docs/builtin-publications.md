@@ -143,8 +143,8 @@ independent review before handing `inputs` to the publication host.
 Each path starts under `pkgs/id`. Share identical objects by ID after
 classification and review.
 
-The inventory covers the first-party Roc headers, the capitalized modules
-in each package, the web recipe and shared build helpers, the linked host,
+The inventory includes the registry manifest `app.toml`, the first-party Roc
+headers, capitalized package modules, web recipe, shared helpers, linked host,
 its Zig sources and the generated gallery inputs where applicable.
 It includes sibling modules conservatively. Review their visibility too.
 The reader rejects unknown package paths, missing exposed modules, symlinks
@@ -157,6 +157,32 @@ On Fleet, set `ID_BUILTIN_SOURCES=1` and run
 `node --test test/browser-sources.test.mjs` to inspect every non-service
 app in `src/packaged.json`. The separate staged Checklist test also
 publishes those inputs in a private fixture and reads them back by ID.
+
+### Compare a complete independent build
+
+Pass `rebuild: { root, registry }` to `publishReviewedCatalog` to check the
+candidate against a second build before any promotion. Use the independent
+checkout's absolute `pkgs/id` directory for `root`. Build every browser
+target there, including the Notes Wall tutorial and the compact host above.
+Keep each final module in the app's own `web` directory. Regenerate
+`pkgs/id-explorer/src/packaged.json` with `python3 catalog.py --write` at
+the approved revision and pass its parsed array as `registry`. Check that
+`GITHUB_SHA`, if set, matches the independent checkout. Keep the tree
+immutable and separate from the staged candidate.
+
+The check recreates the exact player catalog bytes from the independent
+registry and approved module digests. It skips services as the player
+build does. It checks the source revision, paths and versions, then
+compares every local module digest, source, platform and dependency edge
+against the review. A different permissions list, build, generated file
+or manifest stops publication before the first append. Modules may exceed
+one graph pack up to the execution policy's module limit.
+
+This option compares existing outputs without running build scripts.
+The release authority remains responsible for independence and toolchain
+verification. Omitting `rebuild` keeps the existing review and stage checks
+without proving a second build. Older inventories need a new review to
+include the exact `app.toml` descriptor.
 
 ### Retain the reviewed source tree
 
