@@ -10,7 +10,7 @@ import { paymentTokenHash } from "../src/payments/authority.mjs";
 import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
 import { cloudflareLedger } from "../src/payments/ledger-core.mjs";
 import { releaseCurrency } from "../src/payments/release-currency.mjs";
-import { hex, sign } from "../src/payments/signing.mjs";
+import { commitment, hex, sign } from "../src/payments/signing.mjs";
 
 const unit = "platform", refused = /Currency request denied/;
 const charge = key => ({ unit, amount: "3", idempotency_key: key, valid_until: Date.now() + 45_000 });
@@ -84,9 +84,16 @@ test("a connected app uses its admitted key and a separate wallet grant on the l
   await assert.rejects(api.balance.read(lookup), refused);
   grants.set("balance.read", await link(user, { ...f.scope, id: "read", kinds: ["balance.read"] }));
   assert.deepEqual(await api.balance.read(lookup), { unit, available: "27", held: "0" });
-  const tx = await ledger.transaction((await ledger.log()).at(-1).record.tx_id);
+  // The rejected over-cap attempt may also have a log entry. Select
+  // the settled debit by its signed submission rather than log position.
+  const submission = calls.find(p => p.intent.idempotency_key === "shop");
+  const intentHash = commitment("intent", submission.intent);
+  const tx = await ledger.transaction(commitment("transaction", {
+    unit, caller: user.id, nonce: "shop", intentHash,
+  }));
+  assert.equal(tx.status, "settled");
   assert.equal(tx.app_bindings[0].binding_id, binding.id);
-  const evidence = { tx, proposal: calls.find(p => p.intent.idempotency_key === "shop") };
+  const evidence = { tx, proposal: submission };
   await f.transition("revoke");
   assert.ok(f.service.signal.aborted);
   await assert.rejects(api.balance.read(lookup), refused);
@@ -96,6 +103,9 @@ test("a connected app uses its admitted key and a separate wallet grant on the l
 test("the reader, active wallet and original service must still match", async t => {
   const f = await setup(t);
   const other = await f.admit();
+  const waiting = f.pair({ appRelease: f.broker.release });
+  await assert.rejects(releaseCurrency(waiting.service, f.broker, f.host));
+  waiting.service.disconnect();
   await assert.rejects(releaseCurrency(f.service, other, f.host));
   await assert.rejects(releaseCurrency(f.service, { ...f.broker }, f.host));
   await assert.rejects(releaseCurrency((await f.open()).service, f.broker, f.host));
