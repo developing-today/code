@@ -1,3 +1,13 @@
+//! ABI drift-audit boundary (`Refs #20792`, `Refs #20785`): this Rust
+//! integration test exercises in-process `id-core` admission gate receipt
+//! contracts (`pkgs/id/crates/id-core/src/admission_gate.rs`) with zero
+//! `extern "C"`, `#[no_mangle]`, or `roc_fx_*` FFI exports; Roc host ABI
+//! contracts remain governed by `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-world/platform.roc`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/platform.roc`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use ed25519_dalek::SigningKey;
