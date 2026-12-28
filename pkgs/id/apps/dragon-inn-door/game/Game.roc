@@ -45,8 +45,17 @@ ShopItem : {
 
 # Share large combat and equipment records across turns that only change
 # a notice, map location or log. Saves still contain the DI1 command tape.
-exploring : Box(ActiveMode) -> Bool
-exploring = |mode| match Box.unbox(mode) {
+# An empty encounter list is free exploration. Starting a fight stores
+# exactly one active encounter. A fresh hero uses the initial loadout
+# until a transaction writes the first inventory revision.
+active_mode : List(ActiveMode) -> ActiveMode
+active_mode = |mode| List.first(mode) ?? Explore
+
+equipment : Model -> Inventory.State
+equipment = |m| List.first(m.inv) ?? init_inventory
+
+exploring : List(ActiveMode) -> Bool
+exploring = |mode| match active_mode(mode) {
     Explore => Bool.True
     _ => Bool.False
 }
@@ -55,14 +64,14 @@ Model : {
     seed : U64,
     rng : U64,
     location : Location,
-    mode : Box(ActiveMode),
+    mode : List(ActiveMode),
     inn_state : Inn.State,
     fights_left : U64,
     max_fights : U64,
     level : U64,
     xp : U64,
     hero_hp : Health.State,
-    inv : Box(Inventory.State),
+    inv : List(Inventory.State),
     bank : Currency.Bank,
     npcs : List(Npc.State),
     journal : Quest.Journal,
@@ -600,14 +609,14 @@ init = |seed| {
         seed: clean_seed,
         rng: rng0,
         location: Inn,
-        mode: Box.box(Explore),
+        mode: [],
         inn_state: Inn.start({}),
         fights_left: daily_max_fights,
         max_fights: daily_max_fights,
         level: 1,
         xp: 0,
         hero_hp: make_health(base_max_hp(1), 3),
-        inv: Box.box(init_inventory),
+        inv: [],
         bank: init_bank,
         npcs: initial_npcs,
         journal: init_journal,
@@ -672,28 +681,28 @@ add_stat_i64 = |base, delta| {
 }
 
 hero_attack : Model -> U64
-hero_attack = |m| add_stat_i64(base_attack(m.level), Inventory.total_stats(Box.unbox(m.inv)).attack)
+hero_attack = |m| add_stat_i64(base_attack(m.level), Inventory.total_stats(equipment(m)).attack)
 
 hero_defense : Model -> U64
-hero_defense = |m| add_stat_i64(base_defense(m.level), Inventory.total_stats(Box.unbox(m.inv)).defense)
+hero_defense = |m| add_stat_i64(base_defense(m.level), Inventory.total_stats(equipment(m)).defense)
 
 hero_speed : Model -> U64
-hero_speed = |m| add_stat_i64(base_speed(m.level), Inventory.total_stats(Box.unbox(m.inv)).speed)
+hero_speed = |m| add_stat_i64(base_speed(m.level), Inventory.total_stats(equipment(m)).speed)
 
 weapon_name : Model -> Str
-weapon_name = |m| match Box.unbox(m.inv).equipment.weapon {
+weapon_name = |m| match equipment(m).equipment.weapon {
     Equipped(stack) => stack.def.name
     Empty => "Fists"
 }
 
 armor_name : Model -> Str
-armor_name = |m| match Box.unbox(m.inv).equipment.armor {
+armor_name = |m| match equipment(m).equipment.armor {
     Equipped(stack) => stack.def.name
     Empty => "Rags"
 }
 
 tonic_count : Model -> U64
-tonic_count = |m| Inventory.count_by_id(Box.unbox(m.inv), "tonic")
+tonic_count = |m| Inventory.count_by_id(equipment(m), "tonic")
 
 append_event : List(Str), Str -> List(Str)
 append_event = |events, msg| {
@@ -1025,7 +1034,7 @@ apply_death_penalty = |m, killer| {
     if m.hero_hp.lives == 0 {
         {
             ..m,
-            mode: Box.box(Explore),
+            mode: [],
             location: Inn,
             phase: "lost",
             events: append_event(m.events, "Slain permanently by ${killer}."),
@@ -1043,7 +1052,7 @@ apply_death_penalty = |m, killer| {
         }
         {
             ..m,
-            mode: Box.box(Explore),
+            mode: [],
             location: Inn,
             hero_hp: revived,
             bank: next_bank,
@@ -1310,7 +1319,7 @@ cmd_go = |m, dest| {
 
 cmd_forest : Model -> Model
 cmd_forest = |m| {
-    match Box.unbox(m.mode) {
+    match active_mode(m.mode) {
         Explore => {
             if m.fights_left == 0 {
                 { ..m, location: Forest, notice: "No forest fights left today! Rest at the Inn or type 'nextday'." }
@@ -1322,7 +1331,7 @@ cmd_forest = |m| {
                     location: Forest,
                     rng: picked.rng,
                     fights_left: m.fights_left - 1,
-                    mode: Box.box(ForestFight(enc)),
+                    mode: [ForestFight(enc)],
                     notice: "A ${enc.name} ambushes you! (HP ${enc.hp.to_str()}/${enc.max_hp.to_str()}) Type 'attack', 'heal', or 'flee'.",
                 }
             }
@@ -1332,7 +1341,7 @@ cmd_forest = |m| {
 }
 
 cmd_attack : Model -> Model
-cmd_attack = |m| match Box.unbox(m.mode) {
+cmd_attack = |m| match active_mode(m.mode) {
     Explore => { ..m, notice: "Nothing to attack here. Type 'forest' to hunt or 'dragon' for the boss." }
     ForestFight(enc) => resolve_forest_attack(m, enc)
     MasterDuel(duel) => resolve_duel_attack(m, duel)
@@ -1347,7 +1356,7 @@ resolve_forest_attack = |m, enc| {
         next_journal = Quest.record_event(m.journal, Defeated(enc.quest_tag, 1))
         {
             ..m,
-            mode: Box.box(Explore),
+            mode: [],
             xp: m.xp + enc.xp,
             kills: m.kills + 1,
             bank: next_bank,
@@ -1359,7 +1368,7 @@ resolve_forest_attack = |m, enc| {
         next_enc = { ..enc, hp: enc.hp - dmg }
         foe_dmg = Combat.compute_damage(enc.attack, hero_defense(m), 100)
         hit = Health.apply_damage(m.hero_hp, foe_dmg)
-        updated = { ..m, hero_hp: hit.state, mode: Box.box(ForestFight(next_enc)) }
+        updated = { ..m, hero_hp: hit.state, mode: [ForestFight(next_enc)] }
         if hit.died {
             apply_death_penalty(updated, enc.name)
         } else {
@@ -1374,7 +1383,7 @@ resolve_forest_attack = |m, enc| {
 resolve_duel_attack : Model, Combat.DuelState -> Model
 resolve_duel_attack = |m, duel| {
     match Combat.duel_step_round(duel) {
-        Err(_) => { ..m, mode: Box.box(Explore), notice: "Duel ended." }
+        Err(_) => { ..m, mode: [], notice: "Duel ended." }
         Ok(next_duel) => {
             synced = { ..m, hero_hp: next_duel.challenger.health, rng: next_duel.seed }
             match next_duel.outcome {
@@ -1382,7 +1391,7 @@ resolve_duel_attack = |m, duel| {
                     last = List.last(next_duel.history) ?? { round: next_duel.round, first: Challenger, first_damage: 0, second_damage: 0 }
                     {
                         ..synced,
-                        mode: Box.box(MasterDuel(next_duel)),
+                        mode: [MasterDuel(next_duel)],
                         notice: "Duel R${last.round.to_str()}: You ${next_duel.challenger.health.hp.to_str()} HP, Turgon ${next_duel.opponent.health.hp.to_str()} HP. ('attack', 'heal', 'flee')",
                     }
                 }
@@ -1395,7 +1404,7 @@ resolve_duel_attack = |m, duel| {
                         next_journal = Quest.record_event(m.journal, Defeated("master", 1))
                         {
                             ..synced,
-                            mode: Box.box(Explore),
+                            mode: [],
                             location: Master,
                             level: next_level,
                             hero_hp: next_hp,
@@ -1413,7 +1422,7 @@ resolve_duel_attack = |m, duel| {
                         }
                         {
                             ..synced,
-                            mode: Box.box(Explore),
+                            mode: [],
                             hero_hp: { ..revived, lives: m.hero_hp.lives },
                             events: append_event(m.events, "Sparred with Master Turgon and was defeated."),
                             notice: "Master Turgon bests you in training. No lives lost — gear up and try again!",
@@ -1428,11 +1437,11 @@ resolve_duel_attack = |m, duel| {
 resolve_dragon_attack : Model, Combat.BossFight -> Model
 resolve_dragon_attack = |m, fight| {
     match Combat.boss_party_attack(fight, "hero", 100) {
-        Err(_) => { ..m, mode: Box.box(Explore), notice: "The dragon battle has ended." }
+        Err(_) => { ..m, mode: [], notice: "The dragon battle has ended." }
         Ok(res1) => {
             if res1.fight.status == Defeated {
                 next_bank = treasury_transfer_to_hero(m.bank, 500, "red dragon hoard")
-                next_inv = grant_loot_items(Box.unbox(m.inv), res1.fight.dropped_loot)
+                next_inv = grant_loot_items(equipment(m), res1.fight.dropped_loot)
                 next_journal = Quest.record_event(m.journal, Defeated("red_dragon", 1))
                 loot_note = if List.len(res1.fight.dropped_loot) > 0 {
                     " Loot: " |> Str.concat(Str.join_with(List.map(res1.fight.dropped_loot, |g| "${g.quantity.to_str()}x ${g.item_id}"), ", "))
@@ -1441,9 +1450,9 @@ resolve_dragon_attack = |m, fight| {
                 }
                 {
                     ..m,
-                    mode: Box.box(Explore),
+                    mode: [],
                     location: DragonLair,
-                    inv: Box.box(next_inv),
+                    inv: [next_inv],
                     bank: next_bank,
                     journal: next_journal,
                     xp: m.xp + 200,
@@ -1469,7 +1478,7 @@ resolve_dragon_attack = |m, fight| {
                     Charging(_) => res1.fight
                 }
                 match Combat.boss_tick(f_tele) {
-                    Err(_) => { ..m, mode: Box.box(Explore), notice: "The dragon battle has ended." }
+                    Err(_) => { ..m, mode: [], notice: "The dragon battle has ended." }
                     Ok(res2) => {
                         synced = sync_hero_from_party(m, res2.fight.party)
                         # Standard claw counter-attack on non-telegraph resolution ticks
@@ -1509,7 +1518,7 @@ resolve_dragon_attack = |m, fight| {
                             }
                             {
                                 ..after_claw.model,
-                                mode: Box.box(DragonFight(after_claw.fight)),
+                                mode: [DragonFight(after_claw.fight)],
                                 rng: after_claw.fight.seed,
                                 notice: "You deal ${res1.damage.to_str()} to Vermithrax (${after_claw.fight.boss.health.hp.to_str()}/${after_claw.fight.boss.health.max_hp.to_str()})${phase_note}.${after_claw.msg}${tele_note}",
                             }
@@ -1523,7 +1532,7 @@ resolve_dragon_attack = |m, fight| {
 
 cmd_heal : Model -> Model
 cmd_heal = |m| {
-    match Box.unbox(m.mode) {
+    match active_mode(m.mode) {
         Explore => {
             if m.location == Healer {
                 if m.hero_hp.hp >= m.hero_hp.max_hp {
@@ -1549,7 +1558,7 @@ cmd_heal = |m| {
         }
         ForestFight(enc) => {
             after = drink_tonic(m)
-            { ..after, mode: Box.box(ForestFight(enc)) }
+            { ..after, mode: [ForestFight(enc)] }
         }
         MasterDuel(duel) => {
             if duel.challenger.health.hp >= duel.challenger.health.max_hp {
@@ -1557,17 +1566,17 @@ cmd_heal = |m| {
             } else if tonic_count(m) == 0 {
                 { ..m, notice: "No Red Tonics left! Buy more at the Armory." }
             } else {
-                next_inv = match Inventory.remove_item(Box.unbox(m.inv), "tonic", 1) {
+                next_inv = match Inventory.remove_item(equipment(m), "tonic", 1) {
                     Ok(s) => s
-                    Err(_) => Box.unbox(m.inv)
+                    Err(_) => equipment(m)
                 }
                 healed = Health.heal(duel.challenger.health, tonic_heal_amount)
                 next_duel = { ..duel, challenger: { ..duel.challenger, health: healed.state } }
                 {
                     ..m,
-                    inv: Box.box(next_inv),
+                    inv: [next_inv],
                     hero_hp: healed.state,
-                    mode: Box.box(MasterDuel(next_duel)),
+                    mode: [MasterDuel(next_duel)],
                     notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP) during the duel!",
                 }
             }
@@ -1578,9 +1587,9 @@ cmd_heal = |m| {
             } else if tonic_count(m) == 0 {
                 { ..m, notice: "No Red Tonics left! Buy more at the Armory." }
             } else {
-                next_inv = match Inventory.remove_item(Box.unbox(m.inv), "tonic", 1) {
+                next_inv = match Inventory.remove_item(equipment(m), "tonic", 1) {
                     Ok(s) => s
-                    Err(_) => Box.unbox(m.inv)
+                    Err(_) => equipment(m)
                 }
                 healed = Health.heal(m.hero_hp, tonic_heal_amount + 5)
                 next_party = match List.first(fight.party) {
@@ -1590,9 +1599,9 @@ cmd_heal = |m| {
                 next_fight = { ..fight, party: next_party }
                 {
                     ..m,
-                    inv: Box.box(next_inv),
+                    inv: [next_inv],
                     hero_hp: healed.state,
-                    mode: Box.box(DragonFight(next_fight)),
+                    mode: [DragonFight(next_fight)],
                     notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP) facing the dragon!",
                 }
             }
@@ -1607,32 +1616,32 @@ drink_tonic = |m| {
     } else if m.hero_hp.hp >= m.hero_hp.max_hp {
         { ..m, notice: "You are already at full HP." }
     } else {
-        next_inv = match Inventory.remove_item(Box.unbox(m.inv), "tonic", 1) {
+        next_inv = match Inventory.remove_item(equipment(m), "tonic", 1) {
             Ok(s) => s
-            Err(_) => Box.unbox(m.inv)
+            Err(_) => equipment(m)
         }
         healed = Health.heal(m.hero_hp, tonic_heal_amount)
         {
             ..m,
-            inv: Box.box(next_inv),
+            inv: [next_inv],
             hero_hp: healed.state,
-            notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP). ${tonic_count({ ..m, inv: Box.box(next_inv) }).to_str()} left.",
+            notice: "You drink a Red Tonic (+${healed.restored.to_str()} HP). ${tonic_count({ ..m, inv: [next_inv] }).to_str()} left.",
         }
     }
 }
 
 cmd_flee : Model -> Model
-cmd_flee = |m| match Box.unbox(m.mode) {
+cmd_flee = |m| match active_mode(m.mode) {
     Explore => { ..m, notice: "You are not in combat." }
     ForestFight(enc) => {
-        { ..m, mode: Box.box(Explore), location: Inn, notice: "You flee from ${enc.name} back to the Red Dragon Inn." }
+        { ..m, mode: [], location: Inn, notice: "You flee from ${enc.name} back to the Red Dragon Inn." }
     }
     MasterDuel(duel) => {
         _ = Combat.duel_forfeit(duel, Challenger)
-        { ..m, mode: Box.box(Explore), location: Inn, notice: "You forfeit the duel with Master Turgon and return to the Inn." }
+        { ..m, mode: [], location: Inn, notice: "You forfeit the duel with Master Turgon and return to the Inn." }
     }
     DragonFight(_) => {
-        { ..m, mode: Box.box(Explore), location: Inn, notice: "You escape Vermithrax's fiery breath and retreat to the Inn!" }
+        { ..m, mode: [], location: Inn, notice: "You escape Vermithrax's fiery breath and retreat to the Inn!" }
     }
 }
 
@@ -1660,7 +1669,7 @@ cmd_buy = |m, raw_item| {
                 match buy_check {
                     Err(msg) => { ..m, location: Armory, notice: msg }
                     Ok(next_armorer) => {
-                        match Inventory.add_item(Box.unbox(m.inv), item.def, 1) {
+                        match Inventory.add_item(equipment(m), item.def, 1) {
                             Err(DuplicateUnique) => { ..m, location: Armory, notice: "You already own the unique ${item.def.name}!" }
                             Err(BagFull) => { ..m, location: Armory, notice: "Your bag is full!" }
                             Err(OverWeight) => { ..m, location: Armory, notice: "Your bag cannot carry that weight!" }
@@ -1673,7 +1682,7 @@ cmd_buy = |m, raw_item| {
                                         {
                                             ..m,
                                             location: Armory,
-                                            inv: Box.box(next_inv),
+                                            inv: [next_inv],
                                             bank: next_bank,
                                             npcs: next_npcs,
                                             events: append_event(m.events, "Bought ${item.def.name} (-${item.price.to_str()}g)."),
@@ -1698,7 +1707,7 @@ cmd_equip = |m, raw_item| {
         { ..m, notice: "Usage: equip <item> (type 'inv' to see your bag)." }
     } else {
     key = normalize_item_key(raw_item)
-    found = List.fold_until(Box.unbox(m.inv).bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
+    found = List.fold_until(equipment(m).bag, { idx: 0.U64, hit: Bool.False, target: 0.U64 }, |acc, stack| {
         if stack.def.id == key {
             Break({ idx: acc.idx, hit: Bool.True, target: acc.idx })
         } else {
@@ -1708,9 +1717,9 @@ cmd_equip = |m, raw_item| {
     if !found.hit {
         { ..m, notice: "No '${raw_item}' found in your bag. Type 'inv' to inspect." }
     } else {
-        match Inventory.equip_from_bag(Box.unbox(m.inv), found.target) {
+        match Inventory.equip_from_bag(equipment(m), found.target) {
             Ok(next_inv) => {
-                next_m = { ..m, inv: Box.box(next_inv) }
+                next_m = { ..m, inv: [next_inv] }
                 { ..next_m, notice: "Equipped ${key}! ATK=${hero_attack(next_m).to_str()}, DEF=${hero_defense(next_m).to_str()}." }
             }
             Err(NotEquippable) => { ..m, notice: "'${raw_item}' cannot be equipped." }
@@ -1899,7 +1908,7 @@ cmd_challenge = |m| {
                         Ok(active) => {
                             ..m,
                             location: Master,
-                            mode: Box.box(MasterDuel(active)),
+                            mode: [MasterDuel(active)],
                             notice: "Duel begun vs Master Turgon (HP ${master_c.health.hp.to_str()})! Type 'attack', 'heal', or 'flee'.",
                         }
                         Err(_) => { ..m, location: Master, notice: "Master Turgon is not ready." }
@@ -1923,7 +1932,7 @@ cmd_dragon = |m| {
         {
             ..m,
             location: DragonLair,
-            mode: Box.box(DragonFight(fight)),
+            mode: [DragonFight(fight)],
             notice: "Vermithrax the Red roars! (HP ${fight.boss.health.hp.to_str()}/${fight.boss.health.max_hp.to_str()}, Phase 1) Type 'attack', 'heal', or 'flee'.",
         }
     }
@@ -2032,7 +2041,7 @@ hint_text = |m| {
     } else if m.phase == "lost" {
         "This hero's tale has ended. Type 'next' for a new hero on day 1 (prestige and wins carry over), or 'reset'."
     } else {
-        match Box.unbox(m.mode) {
+        match active_mode(m.mode) {
             ForestFight(enc) => {
                 if m.hero_hp.hp * 4 <= m.hero_hp.max_hp and tonic_count(m) > 0 {
                     "Objective: survive ${enc.name} (${enc.hp.to_str()} HP) - 'heal' now, then 'attack'."
@@ -2133,7 +2142,7 @@ danger_line = |m| {
     } else {
         w2
     }
-    w3 = match Box.unbox(m.mode) {
+    w3 = match active_mode(m.mode) {
         ForestFight(enc) => {
             if Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp {
                 List.append(w2b, "${enc.name}'s next hit can kill you")
@@ -2164,7 +2173,7 @@ danger_line = |m| {
     } else {
         w4
     }
-    severe_mode = match Box.unbox(m.mode) {
+    severe_mode = match active_mode(m.mode) {
         DragonFight(fight) => fight.enraged or fight.telegraph != None
         ForestFight(enc) => Combat.compute_damage(enc.attack, hero_defense(m), 100) >= m.hero_hp.hp
         _ => Bool.False
@@ -2195,7 +2204,7 @@ buttons_list = |m| {
     base = if m.phase == "won" or m.phase == "lost" {
         ["next", "reset", "hint", "help"]
     } else {
-        match Box.unbox(m.mode) {
+        match active_mode(m.mode) {
             ForestFight(_) => ["attack", "heal", "flee", "hint", "help"]
             MasterDuel(_) => ["attack", "heal", "flee", "hint", "help"]
             DragonFight(_) => ["attack", "heal", "flee", "hint", "help"]
@@ -2308,7 +2317,7 @@ status_header = |m| {
 view_main : Model -> Str
 view_main = |m| {
     header = status_header(m)
-    body = match Box.unbox(m.mode) {
+    body = match active_mode(m.mode) {
         ForestFight(enc) => {
             "--- FOREST ENCOUNTER ---\nFoe: ${enc.name}  HP ${enc.hp.to_str()}/${enc.max_hp.to_str()}  ATK ${enc.attack.to_str()}  DEF ${enc.defense.to_str()}\nYour ATK ${hero_attack(m).to_str()} | DEF ${hero_defense(m).to_str()} | Tonics ${tonic_count(m).to_str()}\nActions: attack (a) | heal (h) | flee"
         }
@@ -2353,15 +2362,15 @@ view_main = |m| {
 
 view_inventory : Model -> Str
 view_inventory = |m| {
-    bag_lines = if List.len(Box.unbox(m.inv).bag) == 0 {
+    bag_lines = if List.len(equipment(m).bag) == 0 {
         ["  (bag empty)"]
     } else {
-        List.map(Box.unbox(m.inv).bag, |s| "  - ${s.def.id}: ${s.def.name} x${s.quantity.to_str()} (wt ${s.def.weight.to_str()})")
+        List.map(equipment(m).bag, |s| "  - ${s.def.id}: ${s.def.name} x${s.quantity.to_str()} (wt ${s.def.weight.to_str()})")
     }
     lines = List.concat(
         [
             status_header(m),
-            "--- INVENTORY (${Inventory.used_slots(Box.unbox(m.inv)).to_str()}/${Box.unbox(m.inv).max_slots.to_str()} slots, wt ${Inventory.bag_weight(Box.unbox(m.inv)).to_str()}/${Box.unbox(m.inv).max_weight.to_str()}) ---",
+            "--- INVENTORY (${Inventory.used_slots(equipment(m)).to_str()}/${equipment(m).max_slots.to_str()} slots, wt ${Inventory.bag_weight(equipment(m)).to_str()}/${equipment(m).max_weight.to_str()}) ---",
             "Equipped: Weapon=${weapon_name(m)}, Armor=${armor_name(m)} (ATK ${hero_attack(m).to_str()}, DEF ${hero_defense(m).to_str()})",
         ],
         bag_lines,
@@ -2628,7 +2637,7 @@ same_model = |a, b| {
 expect {
     s = init(0)
     s.inn_state.day == 1 and s.fights_left == 10 and s.level == 1 and hero_gold(s) == 120 and
-        vault_gold(s) == 0 and Health.invariants_hold(s.hero_hp) and Inventory.invariants_hold(Box.unbox(s.inv)) and
+        vault_gold(s) == 0 and Health.invariants_hold(s.hero_hp) and Inventory.invariants_hold(equipment(s)) and
         Currency.conserved(s.bank)
 }
 
@@ -2688,21 +2697,21 @@ expect {
 # 10. Armory purchase deducts gold, updates vendor stock, adds to bag, and conserves currency.
 expect {
     s = update(init(0), 1, "buy dagger")
-    hero_gold(s) == 80 and Inventory.count_by_id(Box.unbox(s.inv), "dagger") == 1 and Currency.conserved(s.bank) and
-        Inventory.invariants_hold(Box.unbox(s.inv))
+    hero_gold(s) == 80 and Inventory.count_by_id(equipment(s), "dagger") == 1 and Currency.conserved(s.bank) and
+        Inventory.invariants_hold(equipment(s))
 }
 
 # 11. Equipping bought weapon increases hero attack and swaps old weapon to bag.
 expect {
     s0 = update(init(0), 1, "buy short_sword")
     s1 = update(s0, 1, "equip short_sword")
-    hero_attack(s1) > hero_attack(s0) and weapon_name(s1) == "Short Sword" and Inventory.count_by_id(Box.unbox(s1.inv), "stick") == 1
+    hero_attack(s1) > hero_attack(s0) and weapon_name(s1) == "Short Sword" and Inventory.count_by_id(equipment(s1), "stick") == 1
 }
 
 # 12. Buying an unaffordable item fails cleanly without altering gold or conservation.
 expect {
     s = update(init(0), 1, "buy dragon_bane")
-    hero_gold(s) == 120 and Inventory.count_by_id(Box.unbox(s.inv), "dragon_bane") == 0 and Currency.conserved(s.bank)
+    hero_gold(s) == 120 and Inventory.count_by_id(equipment(s), "dragon_bane") == 0 and Currency.conserved(s.bank)
 }
 
 # 13. Buying duplicate unique item is rejected cleanly.
@@ -2710,7 +2719,7 @@ expect {
     rich = { ..init(0), bank: treasury_transfer_to_hero(init(0).bank, 1000, "test") }
     s1 = update(rich, 1, "buy dragon_bane")
     s2 = update(s1, 1, "buy dragon_bane")
-    Inventory.count_by_id_total(Box.unbox(s2.inv), "dragon_bane") == 1 and Str.contains(s2.notice, "sold out")
+    Inventory.count_by_id_total(equipment(s2), "dragon_bane") == 1 and Str.contains(s2.notice, "sold out")
 }
 
 # 14. Bank deposit and withdraw conserve total supply across hero and vault.
@@ -2796,7 +2805,7 @@ expect {
 # 24. Red Dragon boss fight starts with 3 phases and telegraph/phase mechanics.
 expect {
     s = update(init(0), 1, "dragon")
-    match Box.unbox(s.mode) {
+    match active_mode(s.mode) {
         DragonFight(f) => f.status == Active and List.len(f.phases) == 3 and f.boss.health.hp == 140
         _ => Bool.False
     }
@@ -2813,7 +2822,7 @@ expect {
     geared = play(champ, ["buy dragon_bane", "equip dragon_bane", "buy plate", "equip plate", "dragon"])
     won = play(geared, ["a", "a", "a", "a", "a", "a", "a", "a"])
     won.dragon_slain == 1 and won.phase == "won" and won.prestige == 100 and
-        Inventory.count_by_id(Box.unbox(won.inv), "dragon_scale") >= 1 and Currency.conserved(won.bank)
+        Inventory.count_by_id(equipment(won), "dragon_scale") >= 1 and Currency.conserved(won.bank)
 }
 
 # 26. Nextday rolls over day via Inn.tomorrow, resets fights_left, and refreshes inn turns.
@@ -2964,7 +2973,7 @@ expect {
     won = { ..init(0), phase: "won", dragon_slain: 1, prestige: 100 }
     n1 = update(won, 1, "next")
     lair = update(n1, 1, "dragon")
-    harder = match Box.unbox(lair.mode) {
+    harder = match active_mode(lair.mode) {
         DragonFight(f) => f.boss.health.hp == 180 and f.boss.attack == 23
         _ => Bool.False
     }
@@ -3021,7 +3030,7 @@ expect {
         restore(snapshot(undone)).hero_hp.hp == undone.hero_hp.hp and
         Str.contains(undone.notice, "Undid 'attack'") and
         redone.hero_hp.hp == fought.hero_hp.hp and redone.command_log == ["talk", "forest", "assist", "attack"] and redone.assist_debt == 25 and
-        hero_gold(unbought) == 120 and Inventory.count_by_id(Box.unbox(unbought.inv), "dagger") == 0 and
+        hero_gold(unbought) == 120 and Inventory.count_by_id(equipment(unbought), "dagger") == 0 and
         Str.contains(empty_undo.notice, "Nothing to undo") and empty_undo.command_log == []
 }
 
