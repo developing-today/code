@@ -24,6 +24,9 @@ const bytes = new Uint8Array(await readFile(join(root, "apps/checklist-web.wasm"
 const catalog = JSON.parse(await readFile(join(root, "catalog.json"), "utf8"));
 assert.equal(catalog.find(row => row.id === "checklist")?.wasmSha256, sha(bytes));
 const launchpad = await readFile(join(root, "apps/launchpad-web.wasm"));
+const settingsHash = sha(JSON.stringify({ mode: "local", list: "shared" }));
+const sourceLengths = await Promise.all(["web/main.roc", "core/main.roc", "core/App.roc"].map(async path =>
+  (await readFile(join("../id/apps/checklist", path))).byteLength));
 const source = new Uint8Array(await readFile("../id/apps/checklist/web/main.roc"));
 const actions = [{ op: "input", participant: 1, text: "add one Milk" },
   { op: "touch", participant: 1, text: "check one" }];
@@ -35,6 +38,7 @@ const host = await bundle({
   stdin: { resolveDir: process.cwd(), contents: [
     'export { installChecklist } from "./store/private-checklist.mjs";',
     'export { installPrivateRelease } from "./store/private-release.mjs";',
+    'export { measureReleaseSizes } from "./player/release-sizes.mjs";',
     'export { checklistMetrics } from "./store/checklist-metrics.mjs";',
     'export { verifyDecision } from "./player/isolation/launch.mjs";',
   ].join("\n") },
@@ -137,8 +141,11 @@ try {
       throw error;
     });
     if (errors.length) throw Error(errors.join(", "));
-    await page.evaluate(async ({ pub, ...config }) => {
-      const { installChecklist, installPrivateRelease, verifyDecision, checklistMetrics } = await import("./private.mjs");
+    await page.evaluate(async ({ pub, module64, sourceLengths, settingsHash, ...config }) => {
+      const { installChecklist, installPrivateRelease, verifyDecision, checklistMetrics, measureReleaseSizes } =
+        await import("./private.mjs");
+      const sizes = await measureReleaseSizes({ appId: config.app, buildSha256: config.buildSha256,
+        bytes: Uint8Array.from(atob(module64), char => char.charCodeAt(0)), sourceLengths });
       const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
       const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
       const ports = new Map();
@@ -182,7 +189,7 @@ try {
             return channel.port1;
           },
           mountMetrics: mode === "measured" ? checklistMetrics({
-            signal: window.measurementGrant.signal,
+            signal: window.measurementGrant.signal, sizes, settingsHash,
             allowed: tags => tags.appId === config.app && tags.source === config.budget.source,
             publishFrames(tags, batch, signal) {
               window.intervals.push({ tags, batch });
@@ -208,7 +215,7 @@ try {
           },
         }));
       };
-    }, config);
+    }, { ...config, module64: Buffer.from(bytes).toString("base64"), settingsHash, sourceLengths });
   }
   const install = mode => page.evaluate(mode => window.install(mode), mode);
   const state = () => page.evaluate(() => window.testState);
@@ -330,6 +337,17 @@ try {
   await open.tap();
   const dashboard = detail.getByRole("region", { name: "Run metrics" });
   await dashboard.waitFor();
+  const size = async label => {
+    const row = dashboard.getByRole("row", { name: label });
+    const value = await row.locator("td").last().textContent();
+    return Number(value.replaceAll(",", ""));
+  };
+  assert.equal(await size(/App source .3 files/), sourceLengths.reduce((total, n) => total + n, 0));
+  assert.equal(await size(/Compiled Wasm/), bytes.length);
+  const gzipBytes = await size(/Gzip of Wasm/);
+  assert.ok(gzipBytes > 0 && gzipBytes < bytes.length);
+  const scope = demoMeterScope(f.status.packet.record, settingsHash);
+  assert.notEqual(scope.variantHash, demoMeterScope(f.status.packet.record).variantHash);
   await start.tap();
   await prompt.getByRole("button", { name: "Open without access" }).tap();
   await ready();
@@ -348,6 +366,7 @@ try {
     assert.equal(tags.buildSha256, sha(bytes));
     assert.equal(tags.source, f.runtime.budget.source);
     assert.equal(tags.cache, "warm");
+    assert.equal(tags.variantHash, scope.variantHash);
     assert.ok(row.fuel > 0);
     assert.equal(row.outcome, "complete");
   }
@@ -355,7 +374,7 @@ try {
   const intervals = await page.evaluate(() => window.intervals);
   const frames = intervals.flatMap(row => row.batch);
   assert.ok(frames.length >= 2 && frames.every(ms => Number.isFinite(ms) && ms > 0));
-  const tags = { ...demoMeterScope(f.status.packet.record), source: f.runtime.budget.source, cache: "warm" };
+  const tags = { ...scope, source: f.runtime.budget.source, cache: "warm" };
   const collect = await sqliteMeter({ after: close => clean.push(close) }, tags);
   const options = { retentionMs: 900_000, capacity: 16, frameCapacity: 4096 };
   for (const row of intervals) {
@@ -390,7 +409,7 @@ try {
   assert.equal(await open.count(), 0);
   assert.deepEqual(errors, []);
   console.log("PASS private Store", admissionRoute, JSON.stringify({ build: sha(bytes), bytes: bytes.length,
-    workers, signedChoices: 3, measured: samples.length, frames: frames.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
+    gzipBytes, workers, signedChoices: 3, measured: samples.length, frames: frames.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));
 } finally {
   await browser.close();
   for (const close of clean.reverse()) close();

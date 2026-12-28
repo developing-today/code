@@ -118,6 +118,20 @@ callback checks eligibility for the admitted app, build, variant and
 budget source before display and collection. A page with no measurement
 permission can run with the observer omitted.
 
+Pass a trusted `settingsHash` when settings affect the variant. Use the
+same SHA-256 in `demoMeterScope(record, settingsHash)` on the private
+collector. A different setting receives a different variant partition.
+Omitting the hash preserves the default variant.
+
+To show sizes alongside the timings, pass the result of
+`measureReleaseSizes({ appId, buildSha256, bytes, sourceLengths })`
+from `player/release-sizes.mjs` as `sizes`. Compute it in the same host
+module instance for the exact admitted app and build. Include only source
+lengths the reader may see, or omit those lengths entirely. The dashboard
+checks the measured object against both identifiers and keeps compiled
+and gzip bytes separate from observed transfer costs. The host never
+sends the module or source contents to the measurement collector.
+
 This view measures warm interactions with the already verified module.
 It reports worker outcomes and first interactivity for this session. The
 startup download belongs to the boot report. The local window defaults
