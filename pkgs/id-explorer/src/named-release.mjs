@@ -18,6 +18,7 @@ const text = bytes => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 const graph = id => typeof id === "string" && stableId.test(id);
 const hex = id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
 const verified = new WeakSet();
+const admitted = new WeakMap();
 const unavailable = () => Error("release-unavailable");
 function requireRelease(ok) {
   if (!ok) throw unavailable();
@@ -176,6 +177,14 @@ async function sourceAccess(host, manifest, claim, sourcePath, active) {
 }
 
 export const isNamedRelease = release => verified.has(release);
+
+// Only the trusted publication path can mint an app-bound lease. An
+// ordinary release with identical public fields cannot stand in for it.
+export function hasAppAdmission(release, record, revision) {
+  const pin = admitted.get(release);
+  return !!pin && release.current() && (record === undefined ||
+    (pin.record === record && pin.revision === revision));
+}
 
 export async function resolveRelease(input, host) {
   try { return await open(input, host); }
@@ -346,5 +355,6 @@ async function open(input, host, trusted) {
     },
   });
   verified.add(release);
+  if (broker) admitted.set(release, { record: first.record, revision });
   return broker ? Object.freeze({ ...broker, release }) : release;
 }
