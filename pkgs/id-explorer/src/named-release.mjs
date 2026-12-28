@@ -19,6 +19,8 @@ const graph = id => typeof id === "string" && stableId.test(id);
 const hex = id => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
 const verified = new WeakSet();
 const admitted = new WeakMap();
+const brokers = new WeakSet();
+export const isAdmissionBroker = value => brokers.has(value);
 const unavailable = () => Error("release-unavailable");
 function requireRelease(ok) {
   if (!ok) throw unavailable();
@@ -356,5 +358,8 @@ async function open(input, host, trusted) {
   });
   verified.add(release);
   if (broker) admitted.set(release, { record: first.record, revision });
-  return broker ? Object.freeze({ ...broker, release }) : release;
+  if (!broker) return release;
+  const result = Object.freeze({ ...broker, release });
+  brokers.add(result);
+  return result;
 }

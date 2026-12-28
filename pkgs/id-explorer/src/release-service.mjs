@@ -5,6 +5,16 @@ import { storeCatalog } from "./store.mjs";
 import { hasAppAdmission, releaseNames, releaseQuery, resolveRelease } from "./named-release.mjs";
 import { NamespaceDelegates } from "./namespace-delegates.mjs";
 
+const sessions = new WeakMap();
+
+// Private host revalidation for mediated actions. No session hash or
+// browser credential crosses the release channel.
+export async function releaseReader(service, appRelease) {
+  const read = sessions.get(service);
+  requireLive(read);
+  return read(appRelease);
+}
+
 function requireLive(value) {
   if (!value) throw Error("release-unavailable");
 }
@@ -194,5 +204,17 @@ function connect(port, request, {
   }
   if (signal?.aborted || live.aborted) close();
   else port.start();
-  return Object.freeze({ signal: live, disconnect: off });
+  const service = Object.freeze({ signal: live, disconnect: off });
+  if (bound) sessions.set(service, async expected => {
+    requireLive(release && !live.aborted && appRelease === expected);
+    try {
+      await refresh();
+      requireLive(permitted() && release.current());
+      return account.id;
+    } catch {
+      close("revoked");
+      throw Error("release-unavailable");
+    }
+  });
+  return service;
 }
