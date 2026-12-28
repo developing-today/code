@@ -1429,6 +1429,7 @@ export function mountReplayPanel({
   defaultPrivate = false,
   hosted = false,
   canSync = () => false,
+  historyOwner = () => null,
   getActiveBundle = null,
   getCreateGuest = null,
   getWasmBytes = null,
@@ -1689,9 +1690,12 @@ export function mountReplayPanel({
     details.open = true;
   }
 
+  const historyRoot = el(doc, "div");
+  historyRoot.hidden = true;
   stack.append(
     consentRow,
     sourceRow,
+    historyRoot,
     picker,
     playRow,
     scrubber,
@@ -1817,6 +1821,43 @@ export function mountReplayPanel({
     }
   };
 
+  let historyVersion = 0, historyKey, closeArchive;
+  function clearHistory() {
+    historyVersion++;
+    historyKey = null;
+    closeArchive?.();
+    closeArchive = null;
+    historyRoot.replaceChildren();
+    historyRoot.hidden = true;
+  }
+  async function updateHistory() {
+    const item = availableRuns.find(row => row.id === sourceSelect.value)?.archive;
+    if (!item || !hosted || item.owner !== historyOwner() || !canSync()) return clearHistory();
+    const key = JSON.stringify([item.owner, item.runId, item.historyGeneration]);
+    if (historyKey === key) return;
+    clearHistory();
+    historyKey = key;
+    const version = historyVersion;
+    try {
+      const modulePath = "/try/player/private-history.mjs";
+      const { mountOwnerHistory } = await import(modulePath);
+      const runtime = await resolveDeps(deps);
+      if (version !== historyVersion || item.owner !== historyOwner()) return;
+      closeArchive = mountOwnerHistory(historyRoot, {
+        item, current: () => item.owner === historyOwner() && canSync(),
+        render: runtime.renderSurface,
+        download: (name, text) => downloadBlob(doc, name, text, "application/json"),
+        active(value) {
+          if (value) controller?.pause();
+          if (!inReplayMode) onReplayModeChange?.(value);
+        },
+      });
+    } catch {
+      if (version === historyVersion) clearHistory();
+    }
+  }
+  sourceSelect.onchange = () => void updateHistory();
+
   let listRevision = 0;
 
   async function refreshRunList() {
@@ -1847,12 +1888,23 @@ export function mountReplayPanel({
     }
     if (syncClient && hosted) {
       try {
-        const res = await syncClient.listRuns({ appId, mine: canSync(), limit: 20 });
+        const mine = canSync();
+        const owner = historyOwner();
+        const res = await syncClient.listRuns({ appId, mine, limit: 20 });
+        if (owner !== historyOwner()) return clearHistory();
         if (rev !== listRevision) return;
         for (const r of res.items || []) {
-          if (options.some((o) => o.id === r.runId)) continue;
+          const archive = mine && owner && r.owner === owner && r.appId === appId &&
+            /^[a-zA-Z0-9_-]{8,128}$/.test(r.runId) && typeof r.historyGeneration === "string" ? r : null;
+          const local = options.find(o => o.id === r.runId);
+          if (local) {
+            const header = local.record?.header ?? local.bundle?.header;
+            if (archive && header?.buildSha256 === r.buildSha256 && header.appVersion === r.appVersion)
+              local.archive = archive;
+            continue;
+          }
           options.push({
-            kind: "remote",
+            kind: "remote", archive,
             id: r.runId,
             label: `Server · ${r.appId}${r.offline ? " *" : ""} · ${r.frameCount} frames (${r.trust})`,
           });
@@ -1860,6 +1912,7 @@ export function mountReplayPanel({
       } catch { /* offline / unauthenticated fallback */ }
     }
     if (rev !== listRevision) return;
+    const previous = sourceSelect.value;
     availableRuns = options;
     sourceSelect.replaceChildren(
       ...options.map((o) => {
@@ -1868,6 +1921,8 @@ export function mountReplayPanel({
         return opt;
       }),
     );
+    if (previous && options.some(row => row.id === previous)) sourceSelect.value = previous;
+    await updateHistory();
   }
 
   function renderBadges(bundle, verification) {
@@ -1980,6 +2035,7 @@ export function mountReplayPanel({
     }
     const reducer = !getCreateGuest && standaloneRoot ? await jsReducerFor(bundle.header).catch(() => null) : null;
     if (generation !== openGeneration) return superseded;
+    clearHistory();
     controller?.close();
     activeViewerBundle = bundle;
     activePeerPin = peerPin;
@@ -2115,6 +2171,7 @@ export function mountReplayPanel({
   }
 
   function exitReplay() {
+    clearHistory();
     openGeneration++;
     controller?.close();
     controller = null;
@@ -2300,6 +2357,7 @@ export function mountReplayPanel({
     cacheDetails,
     openBundle,
     exitReplay,
+    clearHistory,
     refreshRunList,
     refreshCacheMeter,
     setValidatorVersions: (versions) => syncVersionOptions(activeViewerBundle, versions),

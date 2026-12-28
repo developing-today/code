@@ -21,7 +21,7 @@ import { advanceWitness, beginWitness, scoreGame, verifyScore } from "./score-ve
 import { isBoardReceipt, scoreHost } from "./score-host.mjs";
 import { privateBoardRank } from "./league.mjs";
 import { graphResponse } from "./graph.mjs";
-import { ownerHistory } from "./history-routes.mjs";
+import { historyAvailable, ownerHistory } from "./history-routes.mjs";
 import { isPoolExcluded as isPoolApp } from "./pool-id.mjs";
 
 export const runsPath = "/try/runs";
@@ -1454,13 +1454,17 @@ export async function serveRuns(state, env, request) {
       args.push(cursor.ts, cursor.ts, cursor.id);
     }
     const rows = sql
-      .exec(`SELECT run_heads.*, proof_json FROM run_heads LEFT JOIN run_attestations USING(run_id) WHERE ${where} ORDER BY started_at DESC, run_id DESC LIMIT ?`, ...args, limit + 1)
+      .exec(`SELECT run_heads.*, proof_json, generation FROM run_heads LEFT JOIN run_attestations USING(run_id) WHERE ${where} ORDER BY started_at DESC, run_id DESC LIMIT ?`, ...args, limit + 1)
       .toArray();
     const hasMore = rows.length > limit;
     const pageRows = rows.slice(0, limit);
     const last = pageRows.at(-1);
     return jsonReply({
-      items: pageRows.map((r) => summarizeRow({ ...r, owner })),
+      items: pageRows.map(r => ({
+        ...summarizeRow({ ...r, owner }),
+        ...(payload.history && r.private_archive && r.status === "ended" && r.generation
+          ? { historyGeneration: r.generation } : {}),
+      })),
       nextCursor: hasMore && last ? `${last.started_at}_${last.run_id}` : null,
       ...(payload.appId && poolGuard(payload.appId) ? { leaderboard: poolGuard(payload.appId) } : {}),
     });
@@ -2191,9 +2195,13 @@ export async function routeRuns(request, env, actor = null, admit = null, verify
       const res = await env.STORE.get(tenantId(env.STORE, viewer)).fetch("https://runs.internal" + runsInternal, {
         method: "POST",
         headers: { "x-runs-owner": viewer },
-        body: JSON.stringify({ op: "list_mine", appId, worldId, limit, before }),
+        body: JSON.stringify({ op: "list_mine", appId, worldId, limit, before, history: Boolean(env.PRIVATE_HISTORY) }),
       });
-      return jsonReply(await res.json(), res.status);
+      const page = await res.json();
+      for (const item of page.items ?? []) {
+        if (item.historyGeneration && !historyAvailable(env, viewer, item)) delete item.historyGeneration;
+      }
+      return jsonReply(page, res.status);
     }
 
     if (!env.GRAPH) return fail(503, "Public graph unavailable.", undefined, !viewer);

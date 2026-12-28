@@ -264,7 +264,8 @@ export function historicalPlayer({ archive, local, allow, adapter, current, desc
         eligible();
         const viewText = guest.view();
         check(viewText.length <= 262144, "view-budget");
-        return { viewText, decisions: clone(decisions), retracted, publishable: false };
+        const intervals = parseTickIntervals(guest.wants()).slice(0, 8);
+        return { viewText, intervals, decisions: clone(decisions), retracted, publishable: false };
       } catch (error) {
         closed = true;
         throw error;
