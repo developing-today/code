@@ -8,14 +8,14 @@ function requireBoot(ok) {
   if (!ok) throw Error("boot-unavailable");
 }
 
-export async function prepareBootRelease({ artifact, demos, source = null, ...options }) {
+export async function prepareBootRelease({ artifact, demos, source = null, builtIn = null, ...options }) {
   const { record } = options.release;
   const media = [artifact, ...demos];
   const listed = [...new Set([...media, ...(options.authorRefs ?? [])])];
   const authorize = (row, scope) => row.object !== source && options.authorize(row, scope);
   const result = await publishBootPack({ ...options, authorRefs: listed, authorize });
   requireBoot(media.every(id => result.plan.rows.some(row => row.object === id)));
-  const manifest = releaseManifest({ record, artifact, demos, source, boot: result.id });
+  const manifest = releaseManifest({ record, artifact, demos, source, boot: result.id, builtIn });
   return { ...result, manifest };
 }
 
