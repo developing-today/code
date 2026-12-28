@@ -4,6 +4,11 @@
 //! and Unicode NFKC equivalence; `RegistryFilter` and `StandingView` JSON serde
 //! round-trips and `From<&Standing>` conversion; `detail` `NotHex`/`NotFound`
 //! guards; and `query`/`statements` empty-slice invariants.
+//!
+//! ABI.md drift audit (20261228-020454, base `e8fb7a73bdd0`, Refs #20792, Refs #20785):
+//! Verified pure safe Rust with zero `unsafe` blocks, zero `extern "C"` or
+//! `#[no_mangle]` FFI exports, and zero Roc host ABI shims; no drift against
+//! `pkgs/id/examples/roc-world/ABI.md` or `pkgs/id/examples/roc-web-wasm/ABI.md`.
 
 use id_sync::announcement::Occupancy;
 use id_sync::registry_query::Standing;
