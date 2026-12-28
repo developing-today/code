@@ -320,7 +320,8 @@ export async function verifyScore(bundle, env, context = null) {
     ...effectProvenance,
     ...(live ? { observation: { from: witness.start, to: witness.last, batches: witness.count, chain: witness.chain } } : {}),
   };
-  if (competition) return finishCompetition(competition, details, env);
+  if (competition) return finishCompetition(competition,
+    { ...details, recordedOffline: Boolean(replay.offline || header.offline) }, env);
   try {
     // No archived effect can produce a legacy signature or publication.
     if (historical && mocked.count) return reject("ineligible_practice");

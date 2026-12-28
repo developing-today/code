@@ -50,3 +50,11 @@ Read `/try/league/api?scope=trio-drop` for the primary competition. Supply `&boa
 The catalog holds a private SQL projection keyed by issuer, owner and run. Verification retries are idempotent. Deletion and quota eviction retire the projection. A read checks at most 512 receipts totaling up to 4 MiB, with a 64 KiB per-receipt limit. Exceeding the read bound fails the query. Any change to the selected rows or visibility during verification requires a new read.
 
 Run `node --experimental-transform-types --test test/score-host.test.mjs test/score-boards.test.mjs` under Node 24. Set `ID_ARCHIVED_BOARD=1` to require the historical registry integration test explicitly. With the classic and combo scoring adapters present, point `ID_EARLIER_BRICKS_WASM` and `ID_BRICKS_WASM` at the first-party Bricks guests built from `7c22207c7d58` and `bc149e7c4a89` respectively to exercise both run and league routes. These are private test descriptors assembled for this check.
+
+## Signed scorebook pages
+
+The online scorebook sends a fresh random challenge on each standings read. An enrolled catalog signs the requested path and filters, the challenge and the canonical digest of the public page. It checks the page again after signing. A changed selection, rank, viewer window, page or signature fails verification. The browser uses the active issuer's existing public keys. Private competition receipts, legacy replay receipts and standings pages have distinct signed formats.
+
+The scorebook displays server ranks across compatible releases. The optional Board ID field selects altered or non-primary settings explicitly. Navigation replaces a signed page so a previously withdrawn result does not survive in appended rows. Eligible offline runs use the same verified tier with an offline replay label. They cannot receive live trust. The public display offers no link to private replay evidence.
+
+Set `ID_BOARD_BROWSER=1` with Playwright Chromium available and run `node --experimental-transform-types --test test/score-host.test.mjs` for the mobile-width scorebook integration.

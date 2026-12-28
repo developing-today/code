@@ -255,6 +255,7 @@ async function candidate(registry, env, receipt, appId, id) {
     const { board, settings, settingsHash, score } = claims;
     check(claims.format === format && claims.issuer === env.RUN_ISSUER && claims.appId === appId &&
       token(board.input) && ["live", "replay"].includes(claims.mode) &&
+      typeof claims.recordedOffline === "boolean" && (!claims.recordedOffline || claims.mode === "replay") &&
       signature.algorithm === "Ed25519" && hex(signature.keyId) && /^[0-9a-f]{128}$/.test(signature.signature) &&
       claims.metric === "points" && Number.isSafeInteger(score) && score >= 0 && board.id === id &&
       hashSettingsSync(settings) === settingsHash && resultId === hash(claims) &&

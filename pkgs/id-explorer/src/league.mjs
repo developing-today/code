@@ -1091,6 +1091,7 @@ async function privateStandings(query, host, env, viewer, opts, id, target) {
     // evidence, settings, bindings, inputs and full receipt stay private.
     return { ...row, runId: r.runId, trust: boardTrust(r), metric: r.metric, cohort: id,
       source: "competition", buildSha256: r.buildSha256, revision: r.revision, receivedAt: r.receivedAt,
+      recordedOffline: r.recordedOffline, ...(r.scoringPolicy ? { scoringPolicy: r.scoringPolicy } : {}),
       nextTickAssisted: false, adjusted: false, replayed: true };
   });
   const totalPlayers = full.length;
@@ -1734,12 +1735,24 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
 
     if (hasScope) {
       const host = scoreHost(env, params.get("scope"));
+      const challenge = host && !write ? request.headers.get("x-id-standings") : null;
       let boardId;
       if (host) {
         check(host.storage === storage && host.issuer === origin, "Board host mismatch.", 403);
         boardId = params.get("board") ?? host.defaults.get(params.get("scope"));
         check(params.getAll("board").length <= 1 && /^[a-f0-9]{64}$/.test(boardId), "Invalid board.");
         params.delete("board");
+        if (challenge !== null) {
+          check(/^[a-f0-9]{32}$/.test(challenge), "Invalid standings challenge.");
+          // The scorebook requests all tiers by default. Only independently
+          // verified results exist here, including eligible offline replays.
+          if (params.get("trust") === "all" && params.get("includeOffline") === "1") {
+            check(params.getAll("trust").length === 1 && params.getAll("includeOffline").length === 1,
+              "Repeated trust filter.");
+            params.set("trust", "verified_tier");
+            params.delete("includeOffline");
+          }
+        }
       }
       const opts = parseGeneralizedParams(params);
       if (host) check(["all", "default"].includes(opts.cohort) && opts.mode === "continuous" &&
@@ -1774,8 +1787,20 @@ export async function leagueResponse(request, storage, actor, admit, env = null)
       }
       if (host) {
         try {
-          const board = await privateStandings(query, host, env, viewer, opts, boardId);
-          return Response.json(board, { headers });
+          const standings = () => privateStandings(query, host, env, viewer, opts, boardId);
+          const board = await standings();
+          if (challenge === null) return Response.json(board, { headers });
+          // Sign only the public projection. Bind the full selection,
+          // positions, viewer window and page to this one browser request.
+          const { pathname, search } = new URL(request.url);
+          const digest = obj => sha256HexSync(canonicalRunJson(obj));
+          const claims = { format: "id.score.page/v1", issuer: host.issuer, challenge,
+            request: pathname + search, evidenceSha256: digest(board) };
+          const signed = { ...claims, resultId: digest(claims) };
+          const signature = await env.signRunReceipt(canonicalRunJson(signed));
+          check(digest(await standings()) === claims.evidenceSha256,
+            "Standings changed. Please retry.", 503);
+          return Response.json({ ...board, pageProof: { ...signed, signature } }, { headers });
         } catch (error) {
           if (!committed) throw error;
           return Response.json({ format: "id.leaderboard/v1", ok: true, standingsUnavailable: true,
