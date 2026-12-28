@@ -4,6 +4,7 @@ import { Worker } from "node:worker_threads";
 import { descriptor, digest, unpack } from "../graph/pack.mjs";
 import { captureDemo } from "../player/isolation/release-demo.mjs";
 import { Catalog } from "../src/catalog.mjs";
+import { putPackage, reserve } from "../src/r2.mjs";
 import { releaseManifest, releaseNames, resolveRelease } from "../src/named-release.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
 import { NamespaceAuthority } from "../src/namespace-registry.mjs";
@@ -62,6 +63,27 @@ async function build({ app, source, wasm, admission }) {
   } };
 }
 
+async function publishBuild(db, catalog, listing, bytes) {
+  const who = { id: owner };
+  const command = { listing, filename: "app.wasm", sha256: sha(bytes), size: bytes.length };
+  if (bytes.length <= (1 << 20))
+    return db.transactionSync(() => catalog.write(who, { op: "publish", ...command, bytes: bytes.buffer }));
+  const { upload } = db.transactionSync(() => reserve(catalog, who, command));
+  const origin = "https://release.invalid";
+  const request = new Request(origin + "/package?upload=" + upload, {
+    method: "PUT", body: bytes, headers: { origin,
+      "content-type": "application/octet-stream", "content-length": String(bytes.length) },
+  });
+  return putPackage(request, catalog, db, who, {
+    async put(path, stream, { sha256 }) {
+      assert.equal(path, "launchpad/v1/" + upload);
+      const received = new Uint8Array(await new Response(stream).arrayBuffer());
+      assert.equal(sha(received), hex(sha256));
+      return { size: received.length };
+    },
+  });
+}
+
 async function setup(t, route = "reviewed", backing = false, owned) {
   const db = catalogDb();
   t.after(db.close);
@@ -73,11 +95,8 @@ async function setup(t, route = "reviewed", backing = false, owned) {
   const name = owned?.checklist ? "apps/checklist" : "apps/arcade";
   const catalog = new Catalog(db.sql, []);
   const wasm = file("id.roc.result/v1", owned?.bytes ?? buildSyntheticRocWasmBytes({}, { wants: "{}" }));
-  const { id: app } = db.transactionSync(() => catalog.write({ id: owner }, {
-    op: "publish", listing: { namespace: owner, shards: 1, name: "test",
-      ...(owned?.checklist && { name: "checklist", title: "Checklist", version: "1", kind: "app" }) },
-    filename: "app.wasm", bytes: wasm.bytes.buffer, sha256: sha(wasm.bytes),
-  }));
+  const { id: app } = await publishBuild(db, catalog, { namespace: owner, shards: 1, name: "test",
+    ...(owned?.checklist && { name: "checklist", title: "Checklist", version: "1", kind: "app" }) }, wasm.bytes);
   const source = file("apps/" + app + "/web/main.roc", owned?.source ?? encode(
     'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc" }\n# <b>private</b>'), "text");
   const graph = new Map([[wasm.id, wasm], [source.id, source]]);

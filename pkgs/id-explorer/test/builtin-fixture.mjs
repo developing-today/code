@@ -7,7 +7,7 @@ import { scenario } from "./closure-fixture.mjs";
 import { encode, file, key } from "./release-fixture.mjs";
 
 export async function builtIn(t, owned) {
-  const f = await scenario(t, undefined, "first-party", owned);
+  const f = await scenario(t, owned?.bucket, "first-party", owned);
   const platform = file("examples/roc-web-wasm/platform.roc",
     new Uint8Array(await readFile("../id/examples/roc-web-wasm/platform.roc")), "text");
   const art = owned?.art ?? file("shared/icon.svg", encode('<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>'), "text");

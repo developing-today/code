@@ -6,7 +6,8 @@ import { graphId, natural } from "../graph/read-pull.mjs";
 import { checkedGraphFile, observeGraphFile, reviewObservations } from "./graph-provenance.mjs";
 import { isNamedRelease, publicationGuard, releaseBindingEvidence } from "./named-release.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
-import { privateChunks, retainTree, verifyTree } from "./closure-tree.mjs";
+import { defaultBudget } from "../player/isolation/sandbox.mjs";
+import { privateChunks, readBuild, retainBuild, retainTree, verifyTree } from "./closure-tree.mjs";
 
 const schema = "id.graph.public-closure/v1";
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -23,6 +24,14 @@ function document(value) {
   return { id: descriptor(file), file, bytes };
 }
 
+// Only a released module may use the larger materialization budget. Keep
+// the flat pack ceiling intact, including its canonical descriptor header.
+function buildStorage(id, file, buildLimit) {
+  requireProof(natural(buildLimit) && file.format === "bytes" && file.label !== "id.chunked/v1" &&
+    file.size <= Math.min(buildLimit, defaultBudget.moduleBytes), "closure-budget");
+  return file.size + pack({ objects: new Map([[id, file]]) }).length > MAX_PACK;
+}
+
 // Single-file packs retain the exact descriptor as well as the payload.
 // An absent pack differs from a malformed or inaccessible one. Never
 // overwrite the latter, or substitute bytes from a transient cache.
@@ -32,7 +41,7 @@ export function closureArchive(bucket, scope) {
     requireProof(graphId(id), "closure-object");
     return "id-private/closure/v1/" + scope.slice(-64) + "/" + id.slice(-64);
   }
-  async function read(id) {
+  async function read(id, { buildLimit = 0, fresh = () => {} } = {}) {
     const row = await bucket.get(key(id));
     if (row === null) return null;
     requireProof(natural(row?.size) && row.size > 0 && row.size <= MAX_PACK, "closure-archive");
@@ -40,13 +49,21 @@ export function closureArchive(bucket, scope) {
     requireProof(bytes.length === row.size, "closure-archive");
     const { objects, blobs } = unpack(bytes);
     const file = objects.get(id);
-    requireProof(objects.size === 1 && file?.kind === "file", "closure-archive");
+    requireProof(file?.kind === "file", "closure-archive");
+    if (objects.size === 2 && !blobs.size) {
+      requireProof(buildStorage(id, file, buildLimit), "closure-archive");
+      objects.delete(id);
+      fresh();
+      const tree = objects.values().next().value;
+      return { id, file, bytes: await readBuild(file, tree, bucket, scope, fresh) };
+    }
+    requireProof(objects.size === 1, "closure-archive");
     if (file.label === "id.chunked/v1" && !blobs.size)
       return { id, file, chunks: privateChunks(bucket, scope, () => {}) };
     requireProof(blobs.size === 1, "closure-archive");
     return checkedGraphFile(id, { file, bytes: blobs.get(file.hash) }, MAX_PACK);
   }
-  return Object.freeze({ scope, read, async retain(item, fresh) {
+  return Object.freeze({ scope, read, async retain(item, fresh, buildLimit = 0) {
     if (item.streamed) {
       await retainTree(item, bucket, scope, fresh);
       const data = pack({ objects: new Map([[item.id, item.file]]), blobs: new Map() });
@@ -54,8 +71,19 @@ export function closureArchive(bucket, scope) {
       await bucket.put(key(item.id), data, { onlyIf: { etagDoesNotMatch: "*" } });
       return;
     }
-    const { id, file, bytes } = checkedGraphFile(item.id, item, MAX_PACK);
-    const data = pack({ objects: new Map([[id, file]]), blobs: new Map([[file.hash, bytes]]) }, true);
+    const { id, file, bytes } = checkedGraphFile(item.id, item,
+      buildLimit ? Math.min(buildLimit, defaultBudget.moduleBytes) : MAX_PACK);
+    const objects = new Map([[id, file]]);
+    if (buildLimit && buildStorage(id, file, buildLimit)) {
+      // Commit the root only after reading every chunk back. The ordinary
+      // verifier then reopens that root independently before signing a hold.
+      const tree = await retainBuild({ file, bytes }, bucket, scope, fresh);
+      objects.set(tree.id, tree.file);
+      fresh();
+      await bucket.put(key(id), pack({ objects }), { onlyIf: { etagDoesNotMatch: "*" } });
+      return;
+    }
+    const data = pack({ objects, blobs: new Map([[file.hash, bytes]]) }, true);
     await bucket.put(key(id), data, { onlyIf: { etagDoesNotMatch: "*" } });
   } });
 }
@@ -164,7 +192,9 @@ async function walk(release, host, restore, retained) {
   for (const [id, { decision, roles, dependencies, upload }] of rows) {
     fresh();
     if (restore) requireProof(restore.has(id), "closure-history");
-    let item = await archive.read(id);
+    const ceiling = Math.min(remaining, policy.maxBytes);
+    const buildLimit = roles.includes("build") ? ceiling : 0;
+    let item = await archive.read(id, { buildLimit, fresh });
     fresh();
     const absent = item === null;
     if (absent && !restore) {
@@ -176,7 +206,6 @@ async function walk(release, host, restore, retained) {
     requireProof(!item.status, item.status === "denied" ? "closure-denied" : "closure-unavailable");
     if (restore) requireProof(item.file?.size === restore.get(id).size, "closure-history");
     requireProof(item.file?.size <= remaining, "closure-budget");
-    const ceiling = Math.min(remaining, policy.maxBytes);
     requireProof(Boolean(item.chunks) === (item.file.label === "id.chunked/v1"), "closure-format");
     if (item.chunks) requireProof(roles.every(role => ["dependency", "effect"].includes(role)) &&
       item.file.label === "id.chunked/v1", "closure-stream-role");
@@ -216,11 +245,11 @@ async function walk(release, host, restore, retained) {
     if (roles.includes("build")) requireProof(sha === release.buildSha256, "closure-build");
     if (roles.includes("validator")) requireProof(sha === plan.validatorSha256, "closure-validator");
     fresh();
-    if (absent) await archive.retain(exact, fresh);
+    if (absent) await archive.retain(exact, fresh, buildLimit);
     fresh();
     // Reopen through the actual verifier adapter even after a successful
     // write. A signed hold never substitutes for this independent read.
-    const verified = await host.verifier.read(id);
+    const verified = await host.verifier.read(id, { buildLimit, fresh });
     fresh();
     requireProof(verified, "closure-unavailable");
     requireProof(verified.file?.size === size, "closure-history");
@@ -322,7 +351,9 @@ async function verify(release, id, host, remaining) {
     async read(object) {
       fresh();
       requireProof(restore.has(object), "closure-denied");
-      const item = await host.verifier.read(object);
+      const row = restore.get(object);
+      const buildLimit = row.roles.includes("build") ? Math.min(row.size, host.policy.maxBytes) : 0;
+      const item = await host.verifier.read(object, { buildLimit, fresh });
       fresh();
       requireProof(item, "closure-missing");
       if (item.chunks) return verifyTree(object, item, host.policy.maxBytes, fresh);

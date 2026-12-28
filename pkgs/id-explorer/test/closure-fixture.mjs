@@ -34,7 +34,7 @@ export async function scenario(t, bucket = memory(), route = "reviewed", owned) 
   const author = { actor: owner, grant: hash("author"), scope, key: uploader.privateKey };
   const policy = {
     takedowns: new TakedownPolicy(f.authority),
-    maxBytes: 1 << 20, visible: () => true, retain: () => true,
+    maxBytes: owned?.maxBytes ?? 1 << 20, visible: () => true, retain: () => true,
     trust(record) {
       if (record.scope !== scope) return null;
       if (record.actor === owner && record.operation === "upload" && record.grant === author.grant)

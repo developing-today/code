@@ -287,3 +287,36 @@ test("workerd R2 serves only the requested range, stops on revocation and requir
   f.stop();
   await assert.rejects(iterator.next(), /closure-stale/);
 });
+
+test("#32442 interrupted or damaged build storage cannot commit a large root or return a partial read", async t => {
+  const f = await scenario(t);
+  const size = 16 << 20; // The module alone fits. Its canonical pack header does not.
+  const item = file("id.roc.result/v1", new Uint8Array(size));
+  const archive = closureArchive(f.bucket, f.host.store.scope);
+  const root = "id-private/closure/v1/" + f.host.store.scope.slice(-64) + "/" + item.id.slice(-64);
+  const touched = () => [...f.bucket.data.keys()].find(k => k.includes("/body/"));
+  const fresh = () => { if (touched()) throw Error("withdrawn"); };
+  await assert.rejects(archive.retain(item, fresh, size), /withdrawn/);
+  assert.ok(!f.bucket.data.has(root));
+  const damaged = f.bucket.data.get(touched());
+  damaged[0] ^= 1;
+  await assert.rejects(archive.retain(item, () => {}, size), /chunk|digest/);
+  assert.ok(!f.bucket.data.has(root));
+  damaged[0] ^= 1;
+  await archive.retain(item, () => {}, size);
+  await assert.rejects(archive.read(item.id), /closure-budget/);
+  await assert.rejects(archive.read(item.id, { buildLimit: size - 1 }), /closure-budget/);
+  let reads = 0;
+  const verifier = closureArchive({
+    get(key) {
+      if (key.includes("/body/")) ++reads;
+      return f.bucket.get(key);
+    },
+  }, f.host.store.scope);
+  await assert.rejects(verifier.read(item.id, { buildLimit: size, fresh() {
+    if (reads) throw Error("withdrawn");
+  } }), /withdrawn/);
+  assert.equal(reads, 1);
+  f.bucket.data.delete(touched());
+  await assert.rejects(archive.read(item.id, { buildLimit: size }), /closure-tree/);
+});

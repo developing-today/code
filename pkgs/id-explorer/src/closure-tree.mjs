@@ -76,6 +76,32 @@ export async function verifyTree(id, item, maxBytes, fresh) {
   return Object.freeze({ id, file, streamed, range });
 }
 
+// An ordinary build keeps its signed descriptor. Its chunk descriptor
+// exists only inside the private archive and has to agree on both the
+// complete digest and length. Do not expose a partially verified module.
+export async function readBuild(file, tree, bucket, scope, fresh) {
+  const id = descriptor(tree);
+  const index = snapshot(id, tree, file.size);
+  check(index.size === file.size && index.hash === file.hash);
+  const bytes = new Uint8Array(file.size);
+  let offset = 0;
+  for await (const chunk of readChunkedObject(privateChunks(bucket, scope, fresh), id, index,
+    { maxBytes: file.size })) {
+    fresh();
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  fresh();
+  check(offset === file.size);
+  return bytes;
+}
+
+export function retainBuild({ file, bytes }, bucket, scope, fresh) {
+  return storeChunkedObject([bytes], privateChunks(bucket, scope, fresh), {
+    maxBytes: file.size, expectedHash: file.hash,
+  });
+}
+
 // Recompute CDC and verify every stored byte. Commit the root only if
 // both the whole hash and the original descriptor match after readback.
 export async function retainTree(item, bucket, scope, fresh) {
