@@ -101,23 +101,22 @@ still return to it — because they would compute the answer; the last
 calculator result and saved ratios are hidden for the same reason.
 
 Scoring is exact: a correct answer pays `50 + 50 x level + streak bonus
-+ 10 x tier`, where the streak bonus is `10 x current streak` capped at
+
+- 10 x tier`, where the streak bonus is `10 x current streak`capped at
 50 and tier is 0 on the first run, and pays any debt tab before it
-scores. The goal is `600 + 150 x tier` net points, with tier capped at
+scores. The goal is`600 + 150 x tier`net points, with tier capped at
 5 for both goal and bonus, so a perfect first run scores 1650 against a
-goal of 600. `hint` costs 25 points once per round; any part the score
-cannot cover becomes debt instead of a free hint. `undo` takes back the
+goal of 600.`hint`costs 25 points once per round; any part the score
+cannot cover becomes debt instead of a free hint.`undo`takes back the
 last answer, hint or skip (including the move that ended the run) for
 100 debt, so it never refunds what a move revealed or charged. The
 end-of-run grade is on the net score: S at 200% of goal, A at 150%,
 B at 125%, C at 100% (a win), D at 50%, otherwise F; every band is
-reachable in play. The view shows `GOAL:`, `DANGER:` (while running),
-`SCORE:` (with debt and net) and `GRADE:` lines, plus a verbatim
-state-aware `Buttons:` row of exact tokens that currently fire (for
-example `Buttons: 1 2 hint next restart quit help` in a level-1 round,
-`Buttons: challenge example help reset` at idle, with `save`/`forget`
-only when they would succeed) for the default-controls deck, auto text
-box and Quake terminal.
+reachable in play. The view shows`GOAL:`, `DANGER:`(while running),`SCORE:`(with debt and net) and`GRADE:`lines, plus a verbatim
+state-aware`Buttons:`row of exact tokens that currently fire (for
+example`Buttons: 1 2 hint next restart quit help`in a level-1 round,`Buttons: challenge example help reset`at idle, with`save`/`forget`
+  only when they would succeed) for the default-controls deck, auto text
+  box and Quake terminal.
 
 `next` skips a round without revealing the answer. After a win it banks
 the net score and starts a harder run (next seed, tier + 1, higher goal,
@@ -144,6 +143,7 @@ bank/tier/undo/debt/attempt off. Snapshot fields are bounds-checked
 against reachable play before any arithmetic: score by the rounds that
 can have paid it, bank by 1740 per tier, streak by rounds played, and a
 win only at round 9 with the goal met net of debt.
+
 ## Host ABI & Platform Contracts
 
 `color-contrast-palette` targets three Roc platform bindings (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) alongside multi-protocol adapter delivery declared in `app.toml` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/color-contrast-palette"`, `wasm_bundle = "web/color-contrast-palette-web.wasm"`):
@@ -157,3 +157,10 @@ win only at round 9 with the goal met net of debt.
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
 - **Runtime `wants` (`core/App.roc:56-57`)**: `wants = |_model| "{}"` emits an empty capability request object on every state.
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
+
+## Scheduled CI & Fleet Registry
+
+- **Canonical schedule registry:** [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+- **Scheduled `pkgs/id` workflows:**
+  - [`id-roc-game.yml`](../../../../.github/workflows/id-roc-game.yml) (`17 7 * * *`)
+  - [`id-check.yml`](../../../../.github/workflows/id-check.yml) (`41 8 * * *`)

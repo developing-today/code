@@ -47,7 +47,7 @@ makes the game completable from an empty deck. Reference-only cards are never
 used, since their answers are unavailable offline.
 
 Each run starts at 100 points (the quarter credit) and 3 lives. Rounds
-escalate: a correct answer in round *r* awards `100 + (r − 1) × 50` plus a
+escalate: a correct answer in round _r_ awards `100 + (r − 1) × 50` plus a
 10-point streak bonus per consecutive correct answer, while a hint costs
 `20 + (r − 1) × 10` points, deducted immediately and only once per round —
 a hint is never free, and it shows only the answer's initial (for answers
@@ -137,8 +137,11 @@ fields. Legacy session-1 snapshots without those fields still restore.
 A [metric-prefix practice deck and Anki Basic text export walkthrough](examples/README.md) show how to transfer authored cards. Session snapshots include both deck and review progress for private host restarts.
 
 After running the web build, serve the ID directory with `python3 -m http.server --directory pkgs/id` from the repository root and open `http://localhost:8000/apps/study/web/`. The browser keeps the full session in local storage. To transfer to another device, export the deck and personal progress separately.
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:124`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/study-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
-- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/study"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).
+- **World (`program/main.roc`)**: binds [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) (`App.program`) targeting the Wasm32 8-callback Plaza guest ABI v1 (`plaza_*`, `plaza_abi_version() -> 1`) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) (`App.program`, bundle `web/study-web.wasm`) targeting the Web Wasm ABI v1 (`web_*`) specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`; see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: [`core/App.roc`](core/App.roc) lines 123–124 implement `wants = |_model| "{}"` (no host subscriptions or requests under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+- **Web & text-protocol routing**: `[interfaces.web]` declares `mode = "adapter"` at `route = "/study"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

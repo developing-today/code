@@ -143,6 +143,7 @@ the current winner), use `Register.merge_checked(current, changes, limit)`
 (hard-capped at 256 changes, returning `Err(TooManyChanges)` or
 `Err(StampReused)`) or `Register.merge_checked_with_limits(current, changes, { changes, text_bytes })`
 (which also bounds scanned UTF-8 payload bytes with `Err(TextBudgetExceeded)`).
+
 - `Cursor`
   - Functions: `inspect`, `contiguous_through`, `contiguous_in_window`, `advance`, `resume`, `replay_window`, `lag`, `is_caught_up`, `needs_snapshot`, `window_len`, `next_expected` (saturating `committed + 1`), `is_in_window` (inclusive `[first, last]` check), `replay_pages` (ceiling replay page count, `0` when caught up or `limit == 0`), `advance_if_next` (advances `committed` only on the immediate next sequence ID), `remaining_after_window` (events left up to `head` after an inclusive replay window), `retained_count` (retained events after `pruned_through` through `head`, saturating at `0`), `is_pruned` (`Bool.True` when a positive sequence ID is `<= pruned_through`), `gap_size` (missing sequence IDs strictly between `committed` and `incoming`), `sync_progress_permille` (overflow-safe `0..=1000` progress of `committed` toward `head`), `clamp_window` (clamps an inclusive replay window so `last <= head`, returning `{ first: 1, last: 0 }` when empty), `is_valid_bounds`, `can_replay`, `is_window_empty`, `shift_window` (saturating forward shift), `is_ahead_of`, `is_retained`, `windows_overlap`, `intersect_windows`, `is_duplicate`, `is_gap`, `merge_windows`, `split_window`.
 - `LogicalClock`

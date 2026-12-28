@@ -1,5 +1,7 @@
 // SQL and all mutations stay synchronous. The owning Durable Object wraps
 // each write or download in storage.transactionSync, including quota checks.
+import { refreshPageIndex, selectPage } from "./catalog-pages.mjs";
+import { PublicationAllowances } from "./publication-allowances.mjs";
 import { DEFAULT_ALIASES } from "./default-aliases.mjs";
 
 const PERSONAL = /^u-[a-f0-9]{64}$/;
@@ -119,6 +121,7 @@ export class Catalog {
   #sql;
   #localPackageDecision;
   #counted = false;
+  #allowances;
   #retiredKeys;
   #replaysRefreshed = null;
 
@@ -226,11 +229,14 @@ export class Catalog {
     };
   }
 
-  #projection(admin, now) {
+  #projection(admin, now, ids = null) {
+    const args = ids ? [JSON.stringify(ids)] : [];
+    const subset = ids ? " WHERE id IN (SELECT value FROM json_each(?))" : "";
+    const releaseSubset = ids ? " WHERE r.id IN (SELECT value FROM json_each(?))" : "";
     const hidden = new Set();
     const releases = this.rows(`SELECT r.id, r.namespace, r.name, r.manifest, r.filename, r.sha256,
       NOT (${visiblePackage}) AS withheld, coalesce(o.size, length(r.package)) AS size FROM releases r
-      LEFT JOIN package_objects o ON o.release_id = r.id ORDER BY r.namespace, r.name`)
+      LEFT JOIN package_objects o ON o.release_id = r.id${releaseSubset} ORDER BY r.namespace, r.name`, ...args)
       .filter(row => {
         if (row.withheld) hidden.add(row.id);
         return admin || !row.withheld;
@@ -238,17 +244,18 @@ export class Catalog {
       .map(({ manifest, withheld, ...row }) => ({ ...JSON.parse(manifest), ...row, hidden:!!withheld }));
     // Read independent counter sets together within the fixed catalog read budget.
     const counters = new Map(), users = new Map();
-    const counts = this.#counted ? "SELECT id, n FROM visit_users" :
-      "SELECT id, count(*) AS n FROM visits GROUP BY id";
-    for (const row of this.rows(`SELECT id, featured, downloads, peak, shardPeak, NULL AS n FROM counters
-      UNION ALL SELECT id, NULL, NULL, NULL, NULL, n FROM (${counts})`)) {
+    const counts = this.#counted ? `SELECT id, n FROM visit_users${subset}` :
+      `SELECT id, count(*) AS n FROM visits${subset} GROUP BY id`;
+    for (const row of this.rows(`SELECT id, featured, downloads, peak, shardPeak, NULL AS n FROM counters${subset}
+      UNION ALL SELECT id, NULL, NULL, NULL, NULL, n FROM (${counts})`, ...args, ...args)) {
       if (row.n === null) counters.set(row.id, row);
       else users.set(row.id, row.n);
     }
     const usage = new Map();
     const replays = new Map();
     for (const row of this.rows(
-      "SELECT id, opens, play_ms, guest_opens, NULL AS replays FROM app_usage UNION ALL SELECT id, 0, 0, 0, replays FROM replay_counts"
+      `SELECT id, opens, play_ms, guest_opens, NULL AS replays FROM app_usage${subset}
+      UNION ALL SELECT id, 0, 0, 0, replays FROM replay_counts${subset}`, ...args, ...args
     )) {
       if (row.replays !== null) replays.set(row.id, row.replays);
       else usage.set(row.id, row);
@@ -256,13 +263,15 @@ export class Catalog {
     const live = new Map();
     let expires = Infinity;
     for (const { id, shard, n, oldest } of this.rows(
-      "SELECT id, shard, count(*) AS n, min(seen) AS oldest FROM visits WHERE seen > ? GROUP BY id, shard", now - TTL
+      `SELECT id, shard, count(*) AS n, min(seen) AS oldest FROM visits
+      ${subset || " WHERE 1"} AND seen > ? GROUP BY id, shard`, ...args, now - TTL
     )) {
       expires = Math.min(expires, oldest + TTL);
       if (!live.has(id)) live.set(id, {});
       live.get(id)[shard] = n;
     }
-    const listings = [...this.seeds.values(), ...releases].map(listing => {
+    const seeds = ids ? ids.map(id => this.seeds.get(id)).filter(Boolean) : this.seeds.values();
+    const listings = [...seeds, ...releases].map(listing => {
       const { id } = listing;
       const stats = counters.get(id);
       const appUsage = usage.get(id);
@@ -281,8 +290,8 @@ export class Catalog {
         activeByShard, peak: stats?.peak ?? 0, shardPeak: stats?.shardPeak ?? 0,
       };
     });
-    const aliases = new Map(this.defaults);
     const available = new Set(listings.map(row => row.id));
+    const aliases = ids ? new Map([...this.defaults].filter(([, id]) => available.has(id))) : new Map(this.defaults);
     const publishers = new Set(listings.filter(row=>!row.hidden).map(row=>row.namespace));
     for (const { name, id } of this.rows("SELECT * FROM aliases")) {
       if (available.has(id)) aliases.set(name, id);
@@ -291,14 +300,91 @@ export class Catalog {
     return { aliases:Object.fromEntries(aliases), listings, publishers, available, hidden, expires };
   }
 
-  #preferences(actor, { publishers, available, hidden }) {
+  #preferences(actor, { publishers, available, hidden }, scoped = false) {
+    const restrict = field => scoped ? ` AND ${field} IN (SELECT value FROM json_each(?))` : "";
+    const args = values => scoped ? [JSON.stringify([...values])] : [];
     return {
       following: actor.guest ? [] : this.rows(
-        "SELECT namespace FROM follows WHERE actor=? ORDER BY namespace", actor.id
+        `SELECT namespace FROM follows WHERE actor=?${restrict("namespace")} ORDER BY namespace`, actor.id, ...args(publishers)
       ).map(row=>row.namespace).filter(ns=>publishers.has(ns)),
       library: actor.guest ? [] : this.rows(
-        "SELECT id,version,digest FROM library WHERE actor=? ORDER BY id", actor.id
+        `SELECT id,version,digest FROM library WHERE actor=?${restrict("id")} ORDER BY id`, actor.id, ...args(available)
       ).filter(row=>available.has(row.id) && !hidden.has(row.id)),
+    };
+  }
+
+  // Only published rows are discoverable, even for curators. The host
+  // wraps this in transactionSync for consistent counts and first-use setup.
+  page(actor, query = {}, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest, "Sign in to browse the private catalog.", 403);
+    const { ids, ...page } = selectPage(this, query, visiblePackage, now);
+    const view = this.#projection(false, now, ids);
+    const byId = new Map(view.listings.map(row => [row.id, row]));
+    return {
+      schema: "id.catalog-page/v1", ...page, ...this.#account(actor),
+      listings: ids.map(id => byId.get(id)).filter(Boolean), aliases: view.aliases,
+      ...this.#preferences(actor, view, true),
+    };
+  }
+
+  // The landing view keeps the finite, checked-in set (including app links
+  // and saved launch targets). Arbitrarily many uploads never enter a GET.
+  // Subsequent pages and filtered results each contain at most 40 rows.
+  storeWindow(actor, query = {}, now = Date.now()) {
+    checkActor(actor);
+    requireValue(!actor.guest, "Sign in to browse the private catalog.", 403);
+    const { q, category, genre, cursor, mode = "catalog", publisher = "" } = query;
+    const landing = mode === "catalog" && !q && !category && !genre && !cursor;
+    const admin = mode === "moderate";
+    requireValue(!admin || actor.admin === true, "Administrator required.", 403);
+    requireValue(!publisher || mode === "publisher", "Invalid catalog view.");
+    let page;
+    if (mode === "publisher") {
+      requireValue(personal(publisher) || GROUP.test(publisher) || publisher === "id", "Invalid publisher.");
+      page = selectPage(this, { q, category, genre, cursor, publisher, limit: 40 }, visiblePackage, now);
+    } else if (mode === "catalog") {
+      page = selectPage(this, { q, category, genre, cursor, limit: 40 }, visiblePackage, now, landing);
+      // A link, newly published listing or saved selection may lie outside
+      // the first release window. Resolve just that target, through the
+      // same visibility filter. Never change the window's continuation.
+      if (landing) {
+        const { alias, namespace, name } = query;
+        let id = query.id;
+        if (namespace && name && name.length <= 512 && namespace.length <= 66) {
+          id = this.one("SELECT id FROM releases WHERE namespace=? AND name=?",
+            namespace, name.normalize("NFC"))?.id;
+        } else if (alias && alias.length <= 512) {
+          const key = alias.normalize("NFC");
+          const row = this.one("SELECT id FROM aliases WHERE name=?", key);
+          id = row ? row.id : this.defaults.get(key);
+        }
+        if (typeof id === "string" && id.length <= 256 && id && !page.ids.includes(id)) page.ids.push(id);
+      }
+    } else {
+      requireValue(!q && !category && !genre, "Invalid catalog view.");
+      requireValue(admin || mode === "saved", "Invalid catalog view.");
+      const encode = value => btoa(encodeURIComponent(JSON.stringify([mode, publisher, value])));
+      let key = "";
+      if (cursor) {
+        try { key = JSON.parse(decodeURIComponent(atob(cursor)))[2]; }
+        catch { requireValue(false, "Invalid continuation."); }
+        requireValue(typeof key === "string" && key.length <= 512 && encode(key) === cursor,
+          "Invalid continuation.");
+      }
+      const rows = mode === "saved" ? this.rows(
+        "SELECT id, id AS key FROM library WHERE actor=? AND id>? ORDER BY id LIMIT 41", actor.id, key
+      ) : this.rows("SELECT id, id AS key FROM releases WHERE id>? ORDER BY id LIMIT 41", key);
+      page = { ids: rows.slice(0,40).map(row => row.id), nextCursor: rows.length > 40 ? encode(rows[39].key) : null };
+    }
+    const { ids, ...metadata } = page;
+    const view = this.#projection(admin, now, ids);
+    const byId = new Map(view.listings.map(row => [row.id, row]));
+    return {
+      ...this.#account(actor), aliases: view.aliases,
+      listings: ids.map(id => byId.get(id)).filter(Boolean),
+      ...this.#preferences(actor, view, true),
+      window: { mode, publisher, ...metadata },
     };
   }
 
@@ -364,7 +450,7 @@ export class Catalog {
     if (prior?.suspended !== suspended) {
       shared.delete(this.#sql);
       for (const row of this.rows("SELECT id FROM releases WHERE sha256 = ?", sha256))
-        this.#publicationChanged(row.id);
+        this.#visibilityChanged(row.id);
     }
     return true;
   }
@@ -394,6 +480,11 @@ export class Catalog {
     };
   }
 
+  #visibilityChanged(id) {
+    refreshPageIndex(this, id, visiblePackage);
+    this.#publicationChanged(id);
+  }
+
   #publicationChanged(id) {
     // A hide and restore can both commit before a queued watcher executes.
     // Old leases must still expire. A rolled-back change leaves no revision.
@@ -405,6 +496,33 @@ export class Catalog {
     if (watchers) queueMicrotask(() => {
       for (const refresh of watchers) refresh();
     });
+  }
+
+  // Enabled only by the trusted private store host, never a request field.
+  enablePrivateAllowances() {
+    this.#allowances ??= new PublicationAllowances(this);
+  }
+
+  publicationAllowance(actor, command, now = Date.now()) {
+    checkActor(actor);
+    const { namespace, op, limits } = command;
+    requireValue(this.#allowances && !actor.guest && !actor.apiToken, "Private membership required.", 403);
+    requireValue(typeof namespace === "string" && (personal(namespace) || GROUP.test(namespace)),
+      "Choose a personal or group namespace.");
+    if (op === "set_allowance") {
+      requireValue(actor.admin === true, "Administrator required.", 403);
+      this.#allowances.configure(namespace, limits);
+    } else {
+      requireValue(op === "allowance", "Unknown allowance command.");
+      requireValue(actor.admin === true || actor.id === namespace || (GROUP.test(namespace) &&
+        this.one("SELECT 1 FROM publishers WHERE namespace=? AND member=?", namespace, actor.id)),
+      "Publisher membership required.", 403);
+    }
+    return this.#allowances.describe(namespace, now);
+  }
+
+  reservePublication(namespace, name, size, now) {
+    this.#allowances?.admit(namespace, name, size, now, true);
   }
 
   checkPublisher(actor, listing, token = "") {
@@ -455,7 +573,9 @@ export class Catalog {
       coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes,
       coalesce(sum(length(CAST(manifest AS BLOB))) FILTER(WHERE namespace = ?), 0) AS ownedBytes
       FROM releases WHERE id != ?`, namespace, namespace, id);
-    requireValue(usage.total < 256 && usage.owned < 64 && usage.ownedBytes + size <= 524288 && usage.bytes + size <= 4194304,
+    this.#allowances?.admit(namespace, name, totalSize, now, !token);
+    requireValue(usage.total < 256 && (this.#allowances || usage.owned < 64) &&
+      usage.ownedBytes + size <= 524288 && usage.bytes + size <= 4194304,
       "Catalog capacity reached.", 409);
     // Invalidate before writing. A rollback costs one cold read, never an
     // uncommitted view. Both inline publication and finalized R2 uploads pass here.
@@ -476,6 +596,7 @@ export class Catalog {
       this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND shard > ?", id, listing.shards);
       this.rows("DELETE FROM single_occupancy WHERE id = ?", id);
     }
+    refreshPageIndex(this, id, visiblePackage);
     if (existing?.sha256 !== sha256) this.#publicationChanged(id);
     return { id };
   }
@@ -530,6 +651,7 @@ export class Catalog {
     requireValue(target, "Release version not found.", 404);
     this.#checkPackage(target.sha256);
     const targetManifest = JSON.parse(target.manifest);
+    this.#allowances?.admit(current.namespace, current.name, target.size, now, false);
     this.checkPublisher(actor, {
       namespace: current.namespace,
       name: current.name,
@@ -557,6 +679,7 @@ export class Catalog {
       manifest: target.manifest, filename: target.filename, sha256: target.sha256,
       bytes: target.package, r2Token: target.r2_token, size: target.size, created: now,
     });
+    refreshPageIndex(this, id, visiblePackage);
     if (current.sha256 !== target.sha256) this.#publicationChanged(id);
     return { id, rolledBackTo: seq, version: target.version, sha256: target.sha256 };
   }
@@ -728,7 +851,7 @@ export class Catalog {
         actor.id, id, version, digest);
       return {id, saved:true, version, digest};
     }
-    if (op === "publish") return this.publish(actor, command);
+    if (op === "publish") return this.publish(actor, command, undefined, now);
     if (["grant", "revoke", "feature", "alias", "hide"].includes(op)) {
       requireValue(actor.admin === true, "Administrator required.", 403);
     }
@@ -750,7 +873,7 @@ export class Catalog {
       const changed = this.one(command.hidden ?
         "INSERT OR IGNORE INTO hidden_releases(id) VALUES(?) RETURNING id" :
         "DELETE FROM hidden_releases WHERE id=? RETURNING id", id);
-      if (changed) this.#publicationChanged(id);
+      if (changed) this.#visibilityChanged(id);
       return {id};
     }
     if (op === "alias") {

@@ -9,25 +9,25 @@ replays via `id-roguelike` (`RunHistory`) and `id-replay-overlay` (`Overlay`).
 
 ## Controls
 
-| Command                     | Action                                                                     |
-| --------------------------- | -------------------------------------------------------------------------- |
-| `w` / `up`, `s` / `down`    | Shift depth lane (`L0` back, `L1` mid, `L2` front)                         |
-| `a` / `left`, `d` / `right` | Move horizontally and face direction                                       |
-| `j` / `jab`                 | Light jab (range 1, builds combo & meter, cancels into `j -> j -> k -> u`) |
-| `k` / `heavy`               | Heavy hook (range 2, breaks `[ ]` guard, knockback bowling)                |
-| `u` / `special`             | Special / uppercut (meter cost, launches, AoE for Brutus)                  |
-| `b` / `block` / `parry`     | Guard + 1-tick parry window (negates hit, stuns foe, opens counter!)       |
-| `r` / `roll` / `dodge`      | Dodge roll (12 STM, up to 2 cols, 1 invulnerability frame)                 |
-| `t` / `throw` / `grapple`   | Throw (range 1, ignores guard, 3-col knockback bowling)                    |
-| `e` / `pickup` / `gear`     | Equip weapon on current cell (`+` food and `$` tokens auto-collect)        |
-| `p` / `wait`                | Catch breath (+15 STM, +5 meter)                                           |
-| `char kira\|brutus\|vex` (or bare name)    | Select fighter (preserves best score & history)                            |
-| `mode arcade\|duel`         | Switch between 3-stage Arcade and Best-of-3 Arena Duel                     |
-| `seed <0..999999>`          | Switch deterministic seed (preserves best score & history)                 |
-| `hint`                      | Contextual advice (telegraphs, guard, gear, meter, goal); first 3 per run free, then +25 debt each |
-| `reset` / `restart`         | Restart current seed/mode/fighter; abandoning a started run adds +150 debt, retrying after a loss grants capped assist, after a win it escalates the cycle |
-| `next`                      | After a run ends, start the next seed: a win escalates the cycle (+10% foe HP, +1 ATK, bell 5 ticks sooner per cycle), a loss eases it (mid-run it is an ERROR, no turn taken) |
-| `help` / `legend`           | Show command reference or symbol legend                                    |
+| Command                                 | Action                                                                                                                                                                         |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `w` / `up`, `s` / `down`                | Shift depth lane (`L0` back, `L1` mid, `L2` front)                                                                                                                             |
+| `a` / `left`, `d` / `right`             | Move horizontally and face direction                                                                                                                                           |
+| `j` / `jab`                             | Light jab (range 1, builds combo & meter, cancels into `j -> j -> k -> u`)                                                                                                     |
+| `k` / `heavy`                           | Heavy hook (range 2, breaks `[ ]` guard, knockback bowling)                                                                                                                    |
+| `u` / `special`                         | Special / uppercut (meter cost, launches, AoE for Brutus)                                                                                                                      |
+| `b` / `block` / `parry`                 | Guard + 1-tick parry window (negates hit, stuns foe, opens counter!)                                                                                                           |
+| `r` / `roll` / `dodge`                  | Dodge roll (12 STM, up to 2 cols, 1 invulnerability frame)                                                                                                                     |
+| `t` / `throw` / `grapple`               | Throw (range 1, ignores guard, 3-col knockback bowling)                                                                                                                        |
+| `e` / `pickup` / `gear`                 | Equip weapon on current cell (`+` food and `$` tokens auto-collect)                                                                                                            |
+| `p` / `wait`                            | Catch breath (+15 STM, +5 meter)                                                                                                                                               |
+| `char kira\|brutus\|vex` (or bare name) | Select fighter (preserves best score & history)                                                                                                                                |
+| `mode arcade\|duel`                     | Switch between 3-stage Arcade and Best-of-3 Arena Duel                                                                                                                         |
+| `seed <0..999999>`                      | Switch deterministic seed (preserves best score & history)                                                                                                                     |
+| `hint`                                  | Contextual advice (telegraphs, guard, gear, meter, goal); first 3 per run free, then +25 debt each                                                                             |
+| `reset` / `restart`                     | Restart current seed/mode/fighter; abandoning a started run adds +150 debt, retrying after a loss grants capped assist, after a win it escalates the cycle                     |
+| `next`                                  | After a run ends, start the next seed: a win escalates the cycle (+10% foe HP, +1 ATK, bell 5 ticks sooner per cycle), a loss eases it (mid-run it is an ERROR, no turn taken) |
+| `help` / `legend`                       | Show command reference or symbol legend                                                                                                                                        |
 
 The view declares one state-aware `Buttons: [a] [w] [s] [d] ...` row whose labels are exact lowercase commands (sent verbatim by the default-controls deck, text box, and terminal alike) and only lists commands that do something right now — no `[e]` with nothing underfoot, no `[u]` without meter and a target, no edge moves, no tired `[k]`/`[b]`/`[r]`/`[t]`; it swaps to `[next] [reset] [hint] [help] [legend]` once a run ends. Typed aliases (`Left`, `Jab`, `Gear`, any case) still work. A `GOAL:` line states the win/lose terms, a `DANGER:` line names telegraphing foes, critical HP, or the approaching bell, and the score line shows an S–F `GRADE` (effective score is score minus anti-farm debt; assist caps at B, deep debt at D), the escalation `CYCLE`, and `DEBT`. Guard costs stamina and parry/wait rewards diminish, so holding one button cannot farm score or meter; unfinished score never banks into best score, and debt/cycle/assist survive reset, seed/char/mode switches, and snapshot restore. Junk commands are a loud `ERROR:` with no turn taken. Clearing the last foe on the final tick wins instead of timing out; out-of-range seeds are refused with usage text rather than wrapping. The seed rolls stage-1 archetypes, lane rotation, and pickup cells, so a memorised line does not port between seeds.
 

@@ -85,9 +85,15 @@ describe("usage-meter fleet aggregation, budget ladder, and reconciliation (1453
 
     // Tie-break order: blobs > kv > bridge.
     assert.equal(dominantUsagePlane(EMPTY_USAGE_METER), "none");
-    assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 1, blobBytes: 100, bridgeBytes: 100 }), "blobs");
+    assert.equal(
+      dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 1, blobBytes: 100, bridgeBytes: 100 }),
+      "blobs",
+    );
     assert.equal(dominantUsagePlane({ kvCount: 1, kvBytes: 100, blobCount: 0, blobBytes: 0, bridgeBytes: 100 }), "kv");
-    assert.equal(dominantUsagePlane({ kvCount: 0, kvBytes: 0, blobCount: 0, blobBytes: 0, bridgeBytes: 100 }), "bridge");
+    assert.equal(
+      dominantUsagePlane({ kvCount: 0, kvBytes: 0, blobCount: 0, blobBytes: 0, bridgeBytes: 100 }),
+      "bridge",
+    );
 
     const shares = usagePlaneShares(before);
     assert.deepEqual(shares, { kv: 0.2, blobs: 0.5, bridge: 0.3 });
@@ -95,7 +101,12 @@ describe("usage-meter fleet aggregation, budget ladder, and reconciliation (1453
   });
 
   it("reads and reconciles trigger-maintained usage_meter rows against actual table sums", () => {
-    function makeFakeSql(meterRows: Record<string, unknown>[], actualKv = { n: 3, bytes: 150 }, actualBlobs = { n: 2, bytes: 800 }, actualBridge = { bytes: 50 }) {
+    function makeFakeSql(
+      meterRows: Record<string, unknown>[],
+      actualKv = { n: 3, bytes: 150 },
+      actualBlobs = { n: 2, bytes: 800 },
+      actualBridge = { bytes: 50 },
+    ) {
       return {
         exec(query: string) {
           if (query.includes("FROM usage_meter")) return { toArray: () => meterRows };

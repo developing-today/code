@@ -36,6 +36,6 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/tile-grout-calc/stdio/build.sh
 
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** [`core/App.roc`](core/App.roc) exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:37`, per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **Core entrypoint & purity:** [`core/App.roc`](core/App.roc) exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:36-37`, per [`roc-world` Capability Protocol](../../examples/roc-world/ABI.md#capability-protocol)), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
 - **Host adapters:** `program/main.roc` ([`roc-world`](../../examples/roc-world/ABI.md)) and `web/main.roc` ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/tile-grout-calc-web.wasm`) bind `App.program`; `stdio/main.roc` ([`roc-stdio`](../../examples/roc-stdio/README.md)) binds `App.stdio_program`.
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/tile-grout-calc"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

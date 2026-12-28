@@ -1,0 +1,32 @@
+[
+  {
+    "schema": "id.cartridge-manifest/v1",
+    "cartridgeId": "snes/homebrew-beacon",
+    "systemId": "snes",
+    "profileId": "snes-homebrew",
+    "title": "Homebrew Beacon (SNES)",
+    "creator": "developing.today",
+    "releaseDate": "2026-12-28",
+    "spdx": "MIT",
+    "upstreamUrl": "https://github.com/developing-today/code",
+    "upstreamRevision": "original",
+    "sha256": "6c1a3c26cc11972f3a67e82421fa1e23fd19c9806cd89f475706f773959d9d63",
+    "sizeBytes": 32768,
+    "description": "Original clean-room WDC 65816 SNES LoROM homebrew fixture exercising Mode 1 4bpp BG1 tilemaps, BGR555 CGRAM palette uploads, VBlank NMI dispatch, Joypad 1 ($4218/$4219) scroll/color controls, and cartridge SRAM persistence. Zero proprietary BIOS or copyrighted ROM bytes.",
+    "licenseEvidence": "pkgs/id-explorer/platforms/notices/snes.json",
+    "quirks": {
+      "romMapping": "lorom",
+      "videoMode": 1,
+      "zeroProprietaryBytes": true
+    },
+    "keyMap": {
+      "ArrowLeft": "Scroll BG1 left",
+      "ArrowRight": "Scroll BG1 right",
+      "ArrowUp": "Scroll BG1 up",
+      "ArrowDown": "Scroll BG1 down",
+      "z": "Button B (cycle backdrop palette & persist SRAM)",
+      "x": "Button A (cycle backdrop palette & persist SRAM)"
+    },
+    "deepLink": "/try/system/snes/cart/homebrew-beacon/?sha256=6c1a3c26cc11"
+  }
+]

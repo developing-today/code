@@ -48,7 +48,10 @@ fn build_body_entries(suite_id: u64, fields: &EnvelopeFields) -> Vec<(&'static s
         ("key_id", Value::Text(fields.key_id.clone())),
         ("event_id", Value::Bytes(fields.event_id.clone())),
         ("object_id", Value::Bytes(fields.object_id.clone())),
-        ("payload_digest", Value::Bytes(fields.payload_digest.clone())),
+        (
+            "payload_digest",
+            Value::Bytes(fields.payload_digest.clone()),
+        ),
         ("payload_len", Value::UInt(fields.payload_len)),
         ("issued_at", Value::UInt(fields.issued_at)),
         ("scope", Value::Text(fields.scope.clone())),

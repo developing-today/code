@@ -208,7 +208,9 @@ export class Launchpad {
   }
   async fetch(request: Request) {
     const actor = { id: request.headers.get("x-publisher"), admin: request.headers.get("x-curator") === "1" };
-    return storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
+    return storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES, {
+      privatePages: true,
+    });
   }
 }
 

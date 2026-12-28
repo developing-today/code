@@ -26,7 +26,8 @@ export async function graphSessionFetch(
   if (
     request.method !== "GET" ||
     (url.pathname !== "/ws/graph/data" && url.pathname !== "/ws/graph/control") ||
-    url.search || url.hash ||
+    url.search ||
+    url.hash ||
     request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
     !/^[0-9a-f]{64}$/.test(pair)
   ) {
@@ -39,20 +40,31 @@ export async function graphSessionFetch(
   const audience = env.GRAPH_CALLER_CONTEXT_AUDIENCE;
   const secret = env.GRAPH_CALLER_CONTEXT_SECRET;
   if (
-    !service || typeof service.fetch !== "function" ||
-    typeof issuer !== "string" || !issuer.trim() ||
-    typeof audience !== "string" || !audience.trim() ||
-    typeof secret !== "string" || new TextEncoder().encode(secret).byteLength < 32
-  ) throw unavailable();
+    !service ||
+    typeof service.fetch !== "function" ||
+    typeof issuer !== "string" ||
+    !issuer.trim() ||
+    typeof audience !== "string" ||
+    !audience.trim() ||
+    typeof secret !== "string" ||
+    new TextEncoder().encode(secret).byteLength < 32
+  )
+    throw unavailable();
 
   let response: Response;
   try {
     // Reuse the service-context verifier with a separate audience and key.
     // This attests the account, never document access. The service must
     // independently verify membership, the pair and its one-use lifetime.
-    const context = await mintWorldCallerContext(caller, {
-      issuer, audience, secret: new TextEncoder().encode(secret),
-    }, Math.floor(Date.now() / 1000));
+    const context = await mintWorldCallerContext(
+      caller,
+      {
+        issuer,
+        audience,
+        secret: new TextEncoder().encode(secret),
+      },
+      Math.floor(Date.now() / 1000),
+    );
     const upgrade = new Request("https://graph-session.internal" + url.pathname, {
       redirect: "manual",
       headers: {

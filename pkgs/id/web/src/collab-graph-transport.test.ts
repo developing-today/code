@@ -51,15 +51,21 @@ async function setup(presence = false) {
   const joining = replicaTransport(async () => ({ ...pair, presence })).join(opening, resume, controller.signal);
   await Promise.resolve();
   const [data, meta] = Socket.all;
-  return { data, meta, controller, joining, async admit(changed = target) {
-    meta.open();
-    expect(meta.sent).toEqual([]);
-    data.open();
-    await Promise.resolve();
-    expect(meta.sent).toEqual([{ type: "join", resume }]);
-    meta.reply({ type: "start", start, target: changed });
-    return joining;
-  } };
+  return {
+    data,
+    meta,
+    controller,
+    joining,
+    async admit(changed = target) {
+      meta.open();
+      expect(meta.sent).toEqual([]);
+      data.open();
+      await Promise.resolve();
+      expect(meta.sent).toEqual([{ type: "join", resume }]);
+      meta.reply({ type: "start", start, target: changed });
+      return joining;
+    },
+  };
 }
 
 describe("paired replica transport", () => {
@@ -104,10 +110,18 @@ describe("paired replica transport", () => {
     expect(data.sent).toHaveLength(1);
   });
 
-  it.each([
-    [4, 1, -1, 2], [4, 0, 1, 2], [4, 1, 1, 1, {}], [4, 1, 2, 3, "A", -3],
-    [6, "spoof"], [6, 42, 1], [4, 1, 1, 1, "x".repeat(513)], [4, 2, 1, 2, "bad\nname"],
-  ].map(fields => ({ fields })))("refuses malformed presence without consuming evidence %#", async ({ fields }) => {
+  it.each(
+    [
+      [4, 1, -1, 2],
+      [4, 0, 1, 2],
+      [4, 1, 1, 1, {}],
+      [4, 1, 2, 3, "A", -3],
+      [6, "spoof"],
+      [6, 42, 1],
+      [4, 1, 1, 1, "x".repeat(513)],
+      [4, 2, 1, 2, "bad\nname"],
+    ].map((fields) => ({ fields })),
+  )("refuses malformed presence without consuming evidence %#", async ({ fields }) => {
     const { admit, data, meta } = await setup(true);
     const link = await admit();
     const receive = vi.fn();
@@ -151,7 +165,7 @@ describe("paired replica transport", () => {
     expect(data.readyState).toBe(3);
   });
 
-  it.each(["host", "doc", "session", "head"])("rejects a changed %s from the connection", async key => {
+  it.each(["host", "doc", "session", "head"])("rejects a changed %s from the connection", async (key) => {
     const { admit, data, meta } = await setup();
     await expect(admit({ ...target, [key]: "changed" })).rejects.toThrow();
     expect([data.readyState, meta.readyState]).toEqual([3, 3]);

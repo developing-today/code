@@ -215,3 +215,10 @@ what remains unverified about the successor.
   task's limits: no drops, no default flips; both hold.
 - Nothing else: the sink, the primitives, the writer flips, and
   the health fields are built and default-safe today.
+## Schedule-registry cross-reference
+
+For current schedule definitions and retirement states of the writers, readers, and cutover timers referenced above, see [doc/fleet-schedule-registry.md](../fleet-schedule-registry.md):
+
+- **Surface 1 (Muse cron):** `fleet-watchdog` (`interval@15m`, enabled — R2 health reader).
+- **Surface 2 (systemd timers):** `fleet-fetch.timer` (`OnCalendar=*:3/10`, `Persistent=true`, runtime unverified — runs `/home/hatch/tools/fleet-fetch.py`, W4 writer); `fleet-queue-sweeper.timer` (`OnCalendar=*-*-* 05:17:00` + `RandomizedDelaySec=10m`, installed and enabled — daily fleet-queue prune and park revalidation, `#6803`, replacing the retired PG `pg_cron` jobs `agent-prune-events` and `park-revalidation-daily` in C3/C6); and `supabase-backup.timer` (retired `2026-11-18 21:47:24Z` — supersedes R4's PG dump expectation alongside the 2026-12-05 `muse-dev2` deletion note).
+- **Surface 7 (Cloudflare Worker cron triggers):** `github-ci ci_events retention prune` (`17 4 * * *` daily UTC, live — prunes `ci_events` rows older than 90 days from `fleet-platform` via D1 gateway, `#6581`).

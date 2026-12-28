@@ -725,14 +725,30 @@ fn test_cli_parse_cat() {
 #[test]
 fn test_cli_parse_cat_graph_document() {
     let cli = parse_on_big_stack([
-        "id", "cat", "--document-store", "workspace", "--document-key", "principal", "--document-owner", "publisher",
-        "--document-head", "revision", "notes/work",
+        "id",
+        "cat",
+        "--document-store",
+        "workspace",
+        "--document-key",
+        "principal",
+        "--document-owner",
+        "publisher",
+        "--document-head",
+        "revision",
+        "notes/work",
     ]);
     match cli.command {
         Some(Command::Cat {
-            sources, document_store, document_owner, document_head, ..
+            sources,
+            document_store,
+            document_owner,
+            document_head,
+            ..
         }) => {
-            assert_eq!(document_store.as_deref(), Some(std::path::Path::new("workspace")));
+            assert_eq!(
+                document_store.as_deref(),
+                Some(std::path::Path::new("workspace"))
+            );
             assert_eq!(document_owner.as_deref(), Some("publisher"));
             assert_eq!(document_head.as_deref(), Some("revision"));
             assert_eq!(sources, vec!["notes/work"]);

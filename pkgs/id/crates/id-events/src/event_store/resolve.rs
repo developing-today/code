@@ -372,7 +372,7 @@ fn fold_projection_checked(nodes: &[Node]) -> Result<Option<Projection>, crate::
     crate::groups::fold(&events).map(Some)
 }
 
-/// The bridged operations `node` causally follows: walk its `after` links through every stored
+/// The bridged operations `node` causally follows: walk its `after` and backlink edges through each
 /// node, collecting bridged operations and passing through anything else (content, fork proof
 /// headers, operations that did not bridge), so causal reachability between bridged operations
 /// is preserved exactly.
@@ -385,6 +385,9 @@ fn bridged_after(
     let mut found: Vec<Hash> = Vec::new();
     let mut seen: HashSet<Hash> = HashSet::new();
     let mut stack: Vec<Hash> = node.after.clone();
+    // Writers leave their own predecessor out of after. The admission
+    // layer follows that signed backlink, including through content.
+    stack.extend(node.backlink);
     while let Some(id) = stack.pop() {
         if !seen.insert(id) {
             continue;
@@ -395,6 +398,7 @@ fn bridged_after(
         }
         if let Some(&index) = position.get(&id) {
             stack.extend(nodes[index].after.iter().copied());
+            stack.extend(nodes[index].backlink);
         }
     }
     found

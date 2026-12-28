@@ -24,8 +24,7 @@ fn host_label_strategy() -> impl Strategy<Value = String> {
 }
 
 fn fqdn_strategy() -> impl Strategy<Value = String> {
-    (host_label_strategy(), host_label_strategy())
-        .prop_map(|(a, b)| format!("{a}.{b}.example"))
+    (host_label_strategy(), host_label_strategy()).prop_map(|(a, b)| format!("{a}.{b}.example"))
 }
 
 fn safe_secret_name_strategy() -> impl Strategy<Value = String> {

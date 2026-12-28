@@ -24,7 +24,9 @@ fn tap_pointer_frames_and_device_input_manifest_satisfy_contract() -> Result<(),
     for (x, y, held) in [(0u16, 0u16, 40u64), (120, 80, TAP_CLICK_THRESHOLD_MS + 100)] {
         let frames = tap_pointer_frames(x, y, held);
         if frames.is_empty() {
-            return Err(format!("tap_pointer_frames({x}, {y}, {held}) returned empty"));
+            return Err(format!(
+                "tap_pointer_frames({x}, {y}, {held}) returned empty"
+            ));
         }
         for frame in &frames {
             check_client_frame(frame)
@@ -34,7 +36,9 @@ fn tap_pointer_frames_and_device_input_manifest_satisfy_contract() -> Result<(),
 
     let manifest = device_input_manifest();
     if !manifest.is_object() {
-        return Err(format!("expected JSON object from device_input_manifest, got {manifest}"));
+        return Err(format!(
+            "expected JSON object from device_input_manifest, got {manifest}"
+        ));
     }
     Ok(())
 }
@@ -69,7 +73,9 @@ fn server_frame_parsing_and_endpoint_addr_validation_fail_closed() -> Result<(),
 
     for bad_addr in ["", "not-an-endpoint", "127.0.0.1:99999"] {
         if parse_endpoint_addr(bad_addr).is_ok() {
-            return Err(format!("expected parse_endpoint_addr error for {bad_addr:?}"));
+            return Err(format!(
+                "expected parse_endpoint_addr error for {bad_addr:?}"
+            ));
         }
     }
     Ok(())
