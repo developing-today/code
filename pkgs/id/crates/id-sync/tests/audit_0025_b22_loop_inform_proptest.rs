@@ -50,7 +50,7 @@ proptest! {
         prop_assert!(informer.inform_duplicates());
 
         let first = informer.arrive(&query, &[], true, now);
-        prop_assert_eq!(first, Arrival::Run);
+        prop_assert_eq!(first.clone(), Arrival::Run);
         prop_assert!(first.should_run());
         prop_assert!(first.notice().is_none());
 
@@ -153,7 +153,7 @@ proptest! {
         let mut informer_a = LoopInformer::new(a_sk, 4, 60);
 
         let unaddressed = informer_a.arrive(&query, &[], false, now);
-        prop_assert_eq!(unaddressed, Arrival::Refused(Refusal::NotAddressed));
+        prop_assert_eq!(unaddressed.clone(), Arrival::Refused(Refusal::NotAddressed));
         prop_assert!(unaddressed.notice().is_none());
 
         let g_to_b = RelayGrant::issue(&SigningKey::from_bytes(&a_seed), &query, None, b_pk, query.binding.expires_at);
