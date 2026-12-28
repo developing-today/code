@@ -59,7 +59,7 @@ After the Stage 3 clear, `next` begins lap 2 at seed 1 with the victory score ca
 
 ## Platforms and verification
 
-`app.toml` (`id = "glimmer-otter"`, `name = "Glimmer Otter"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/glimmer-otter"`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 104 `expect` checks).
+`app.toml` (`id = "glimmer-otter"`, `name = "Glimmer Otter"`, `version = "0.1.0"`, `primary_genre = "adventure"`, `genres = ["adventure", "puzzle"]`, `[program]` `kind = "roc-world"` with `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/glimmer-otter"`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/glimmer-otter-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and contains 104 `expect` checks).
 
 From this app's directory inside the pinned `pkgs/id` Nix development shell:
 
@@ -81,5 +81,5 @@ bash stdio/build.sh
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:1195-1196`)**: `wants = |_m| "{}"` emits an empty capability request object on every state.
+- **Runtime `wants` (`game/Game.roc:1195-1196`)**: `wants = |_m| "{}"` emits an empty capability request object on every state, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.

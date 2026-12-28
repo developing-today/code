@@ -190,19 +190,21 @@ export async function authenticateCloudflareAccess(
     const tenancyDb = env.TENANCY_DB;
     const tenantPin = options.tenantPin;
 
-    if (
-      !teamDomain ||
-      !expectedAud ||
-      !ownerEmails ||
-      !ownerAccount ||
-      !ownerBinding ||
-      !ownerSub ||
-      issuer !== GOOGLE_ISSUER ||
-      !tenancyDb ||
-      !tenantPin ||
-      tenantPin.bindingId !== ownerBinding
-    ) {
+    if (!teamDomain || !expectedAud || !ownerEmails || !tenancyDb || !tenantPin) {
       return null;
+    }
+
+    const hasExplicitMcpxOwner = Boolean(ownerAccount || ownerBinding || ownerSub);
+    if (hasExplicitMcpxOwner) {
+      if (
+        !ownerAccount ||
+        !ownerBinding ||
+        !ownerSub ||
+        issuer !== GOOGLE_ISSUER ||
+        tenantPin.bindingId !== ownerBinding
+      ) {
+        return null;
+      }
     }
 
     const token = extractAccessToken(req);
@@ -268,13 +270,6 @@ export async function authenticateCloudflareAccess(
     const email = claims.email.trim().toLowerCase();
     if (!email || !ownerEmails.has(email)) return null;
 
-    const resolver = createD1LivePrincipalResolver(tenancyDb, "google");
-    const resolvedAccountId = await resolver.resolveAccountId(ownerSub);
-    if (resolvedAccountId !== ownerAccount) return null;
-
-    const roles = await resolver.loadRoles(ownerAccount, ownerBinding);
-    if (roles.length === 0) return null;
-
     const tokenId =
       typeof claims.jti === "string" && claims.jti.length > 0
         ? claims.jti
@@ -282,13 +277,53 @@ export async function authenticateCloudflareAccess(
           ? claims.sub
           : "cf-access";
 
+    if (hasExplicitMcpxOwner) {
+      const resolver = createD1LivePrincipalResolver(tenancyDb, "google");
+      const resolvedAccountId = await resolver.resolveAccountId(ownerSub);
+      if (resolvedAccountId !== ownerAccount) return null;
+
+      const roles = await resolver.loadRoles(ownerAccount, ownerBinding);
+      if (roles.length === 0) return null;
+
+      return {
+        accountId: ownerAccount,
+        bindingId: ownerBinding,
+        roles,
+        providerSub: ownerSub,
+        tokenId,
+        issuer,
+      };
+    }
+
+    // Fallback when PM_MCPX_OWNER_* / Google link are not configured:
+    // resolve the pinned binding's active account and require a live "owner" role.
+    const bindingRow = await tenancyDb
+      .prepare(
+        `SELECT binding.account_id AS account_id
+         FROM binding
+         JOIN account ON account.account_id = binding.account_id
+         WHERE binding.binding_id = ?
+           AND binding.status = 'active'
+           AND account.state = 'active'
+         LIMIT 1`,
+      )
+      .bind(tenantPin.bindingId)
+      .all<{ account_id: string }>();
+    if (bindingRow.success !== true || !Array.isArray(bindingRow.results)) return null;
+    const accountId = bindingRow.results[0]?.account_id;
+    if (typeof accountId !== "string" || accountId.length === 0) return null;
+
+    const roles = await createD1LivePrincipalResolver(tenancyDb, "devtoday").loadRoles(accountId, tenantPin.bindingId);
+    if (!roles.includes("owner")) return null;
+
+    const providerSub = typeof claims.sub === "string" && claims.sub.length > 0 ? claims.sub : email;
     return {
-      accountId: ownerAccount,
-      bindingId: ownerBinding,
+      accountId,
+      bindingId: tenantPin.bindingId,
       roles,
-      providerSub: ownerSub,
+      providerSub,
       tokenId,
-      issuer,
+      issuer: expectedIssuer,
     };
   } catch {
     return null;

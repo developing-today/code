@@ -46,9 +46,10 @@ import {
 import { renderSurface } from "./renderer.mjs";
 import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diagnostics-panel.mjs";
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
+import { isFirstLoadNoticeHidden, setFirstLoadNoticeHidden, showWebNoticeToast } from "../platforms/first-load-notice.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
-import { browserObjects, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
+import { browserObjects, canDeliverGraph, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
@@ -2310,8 +2311,8 @@ function deliverGraph() {
   for (const { session, call, value, error } of graphAnswers.splice(0)) {
     // The app may have restarted or withdrawn its request since it asked.
     if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
-    const asked = app.wants().requests.some(r => r?.id === call.request.id && r.cap === "graph.get");
-    if (!asked) continue;
+    if (!canDeliverGraph(meta.permissions, call.request, app.wants().requests,
+      liveSessionApi.canonicalRunJson)) continue;
     update(() => {
       const before = suppressAppHook;
       suppressAppHook = true;
@@ -4210,18 +4211,135 @@ async function start() {
     });
     diagMount.replaceChildren(renderDiagnosticsDom(initSnap, document));
   }
+  const safeExternalUrl = (value) => {
+    if (typeof value !== "string") return null;
+    const s = value.trim();
+    if (!s || /[\u0000-\u001f\u007f\\\s"'<>]/.test(s)) return null;
+    try {
+      const parsed = new URL(s);
+      if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || parsed.username || parsed.password) {
+        return null;
+      }
+      return s;
+    } catch {
+      return null;
+    }
+  };
+  const appLicense = meta.license || "MIT OR Apache-2.0";
+  const appAuthor = meta.author || "developing.today LLC & contributors";
+  const appCopyright = meta.copyright || "Copyright developing.today LLC & contributors to the project.";
+  const appTrueSourceUrl = safeExternalUrl(meta.upstreamSourceUrl) || safeExternalUrl(meta.sourceUrl);
+  const appVendorUrl = safeExternalUrl(meta.vendorUrl);
+  const appSourceSection = $("app-source-license");
+  if (appSourceSection) {
+    appSourceSection.replaceChildren();
+    const h = document.createElement("h3");
+    h.textContent = "License & Source Code";
+    appSourceSection.appendChild(h);
+    const licP = document.createElement("p");
+    licP.textContent = `License: ${appLicense}${meta.licenseSource === "repo-default" ? " (repo default)" : ""} · Author: ${appAuthor}`;
+    appSourceSection.appendChild(licP);
+    const copyP = document.createElement("p");
+    copyP.textContent = appCopyright;
+    appSourceSection.appendChild(copyP);
+    if (appTrueSourceUrl || appVendorUrl) {
+      const linksDiv = document.createElement("div");
+      linksDiv.className = "source-links";
+      linksDiv.setAttribute("data-source-links", "");
+      if (appTrueSourceUrl) {
+        const row = document.createElement("p");
+        row.setAttribute("data-link-role", "true-source");
+        row.appendChild(document.createTextNode("True Source: "));
+        const a = document.createElement("a");
+        a.href = appTrueSourceUrl;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.setAttribute("data-notice-link", "true-source");
+        a.textContent = appTrueSourceUrl;
+        row.appendChild(a);
+        linksDiv.appendChild(row);
+      }
+      if (appVendorUrl) {
+        const row = document.createElement("p");
+        row.setAttribute("data-link-role", "vendor-mirror");
+        row.appendChild(document.createTextNode("Vendor Mirror: "));
+        const a = document.createElement("a");
+        a.href = appVendorUrl;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.setAttribute("data-notice-link", "vendor-mirror");
+        a.textContent = appVendorUrl;
+        row.appendChild(a);
+        linksDiv.appendChild(row);
+      }
+      appSourceSection.appendChild(linksDiv);
+    }
+    appSourceSection.hidden = false;
+  }
+  const hideNoticeCb = $("hide-first-load-notice");
+  const syncHideNoticeCb = () => {
+    if (hideNoticeCb) hideNoticeCb.checked = isFirstLoadNoticeHidden();
+  };
+  if (hideNoticeCb) {
+    syncHideNoticeCb();
+    hideNoticeCb.addEventListener("change", () => setFirstLoadNoticeHidden(hideNoticeCb.checked));
+    const noticesDetails = $("third-party-notices");
+    noticesDetails?.addEventListener("toggle", () => {
+      if (noticesDetails.open) syncHideNoticeCb();
+    });
+  }
+  const appNoticeEntry = {
+    id,
+    title: meta.title || id,
+    license: appLicense,
+    author: appAuthor,
+    copyright: appCopyright,
+    sourceUrl: meta.sourceUrl,
+    upstreamSourceUrl: meta.upstreamSourceUrl,
+    upstreamRevision: meta.upstreamRevision,
+    sourceCommit: meta.sourceCommit,
+    vendorUrl: meta.vendorUrl,
+    vendorRevision: meta.vendorRevision,
+    licenseSource: meta.licenseSource,
+  };
   const noticesMount = $("third-party-notices-mount");
   if (noticesMount) {
-    noticesMount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document));
+    noticesMount.replaceChildren(
+      renderNoticesDom(buildRegistryFallbackNotices(), document, { appNotice: appNoticeEntry }),
+    );
     void loadNotices("/try/platforms/notices/")
       .then((entries) => {
         if (noticesMount.isConnected) {
-          noticesMount.replaceChildren(renderNoticesDom(entries, document));
+          noticesMount.replaceChildren(
+            renderNoticesDom(entries, document, { appNotice: appNoticeEntry }),
+          );
         }
       })
       .catch(() => {});
   }
   document.body.dataset.state = "ready";
+  if (!presentation.has("cabinet")) {
+    showWebNoticeToast({
+      container: document.body,
+      title: meta.title || id,
+      license: appLicense,
+      author: appAuthor,
+      copyright: appCopyright,
+      sourceUrl: appTrueSourceUrl || undefined,
+      vendorUrl: appVendorUrl || undefined,
+      onHideChange: () => syncHideNoticeCb(),
+      onOpenNotices: () => {
+        if (document.body.dataset.cabinet === "play") {
+          document.querySelector("header button[aria-expanded]")?.click();
+        }
+        const details = $("third-party-notices");
+        if (details) {
+          details.open = true;
+          details.scrollIntoView?.({ block: "nearest" });
+        }
+      },
+    });
+  }
   playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
     void flushQueuedRuns();

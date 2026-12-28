@@ -1369,7 +1369,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 100,
-      "description": "",
+      "description": "High-resolution Super-CHIP arcade action game where you guide Applejak through fast-paced obstacles and collect targets.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1423,7 +1423,7 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Atmospheric Super-CHIP action-adventure game set across monochrome high-resolution stages with tight movement and hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1454,7 +1454,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 100,
-      "description": "",
+      "description": "Super-CHIP puzzle game built around lighting bulbs and solving compact spatial logic challenges.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1481,7 +1481,7 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Super-CHIP nonogram logic puzzle where you reveal hidden pixel pictures on a grid using row and column numeric clues.",
       "auditNotes": "Original title; write original desc avoiding Nintendo 'Picross' trademark."
     },
     {
@@ -1512,7 +1512,7 @@
         "touchInputMode": "swipe"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "Fast-reflex Super-CHIP survival arcade game where you weave through incoming waves of falling hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1539,7 +1539,7 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "High-resolution Super-CHIP reflex and pattern-evasion arcade game with crisp monochrome visuals.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1564,7 +1564,7 @@
       },
       "keyMap": {},
       "tickrate": 200,
-      "description": "",
+      "description": "Super-CHIP arcade game starring Eaty the Alien as you chomp pickups and outmaneuver stage hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1588,7 +1588,7 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Tongue-in-cheek Super-CHIP life-simulation game about balancing research, stamina, and deadlines in graduate school.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1613,7 +1613,7 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Super-CHIP jumping arcade game where you time leaps over approaching hurdles to chase a high score.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1640,7 +1640,7 @@
       },
       "keyMap": {},
       "tickrate": 200,
-      "description": "",
+      "description": "Super-CHIP grid-movement puzzle and action game inspired by classic knight-move board challenges.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1664,7 +1664,7 @@
       },
       "keyMap": {},
       "tickrate": 100,
-      "description": "",
+      "description": "Super-CHIP geometric puzzle and visual art toy inspired by modernist grid compositions.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1688,7 +1688,7 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "Super-CHIP arcade tunnel-runner where you steer a growing worm through winding caves without colliding.",
       "auditNotes": "Original title; write original desc avoiding TI-89 reference if desired."
     },
     {
@@ -1748,7 +1748,7 @@
         "touchInputMode": "swipe"
       },
       "tickrate": 200,
-      "description": "",
+      "description": "High-speed Super-CHIP geometric survival game where you rotate around a central polygon to slip through closing walls.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1798,7 +1798,7 @@
       },
       "keyMap": {},
       "tickrate": 120,
-      "description": "",
+      "description": "Super-CHIP arcade survival game where you devour targets and evade hazards across a high-resolution playfield.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1870,7 +1870,7 @@
       },
       "keyMap": {},
       "tickrate": 15,
-      "description": "",
+      "description": "High-resolution Super-CHIP rendition of the classic growing-serpent food-collection arcade game.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1901,7 +1901,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 500,
-      "description": "",
+      "description": "Super-CHIP tactical arcade action game where you maneuver a unit through waves of enemies.",
       "auditNotes": "Archive CC0-1.0; requires #31680 SCHIP conformance."
     },
     {
@@ -1955,7 +1955,7 @@
       },
       "keyMap": {},
       "tickrate": 500,
-      "description": "",
+      "description": "Relentless Super-CHIP geometric reflex game where you rotate around a spinning center to dodge closing square barriers.",
       "auditNotes": "Original title; write original desc avoiding 'Super Hexagon' trademark."
     },
     {
@@ -2057,7 +2057,7 @@
       },
       "keyMap": {},
       "tickrate": 500,
-      "description": "",
+      "description": "XO-CHIP murder-mystery deduction adventure where you explore rooms, gather clues, and identify the culprit before time runs out.",
       "auditNotes": "Original title; write original desc avoiding 'Sleuth' reference."
     },
     {
@@ -2088,7 +2088,7 @@
         "touchInputMode": "gamepad"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP satirical strategy and arcade game about managing a rapidly spreading corporate craze.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2119,7 +2119,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 500,
-      "description": "",
+      "description": "XO-CHIP multi-color maze-chase arcade game where you dash through corridors collecting pellets while dodging pursuing foes.",
       "auditNotes": "Original title; write original desc avoiding 'Pac-Man' trademark."
     },
     {
@@ -2146,7 +2146,7 @@
       },
       "keyMap": {},
       "tickrate": 100,
-      "description": "",
+      "description": "XO-CHIP turn-based miniature empire-building strategy game with resource management and map expansion.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2177,7 +2177,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP exploration and survival adventure charting unknown terrain with multi-plane pixel art and audio.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2204,7 +2204,7 @@
       },
       "keyMap": {},
       "tickrate": 7,
-      "description": "",
+      "description": "XO-CHIP arcade flight game guiding a nimble butterfly through scrolling obstacles with colorful multi-plane graphics.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2235,7 +2235,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP whimsical action-adventure journeying through a quirky multi-color world packed with puzzles and hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2424,7 +2424,7 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP arcade flight challenge starring Kesha navigating airborne hazards with crisp multi-plane sprites.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2449,7 +2449,7 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP colorful arcade game featuring Kesha flapping and dodging through tight aerial courses.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2476,7 +2476,7 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP fast-paced ninja action platformer featuring Kesha leaping and dashing through trap-filled stages.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2507,7 +2507,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 10000,
-      "description": "",
+      "description": "XO-CHIP top-down tile-based fantasy role-playing adventure with overworld exploration, dungeons, and turn-based encounters.",
       "auditNotes": "Original title; write original desc avoiding 'Ultima' trademark."
     },
     {
@@ -2563,7 +2563,7 @@
         "touchInputMode": "swipe"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP rapid-fire microgame anthology challenging your reflexes across a quick succession of quirky mini-challenges.",
       "auditNotes": "Original title; write original desc avoiding 'WarioWare' trademark."
     },
     {
@@ -2594,7 +2594,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 200,
-      "description": "",
+      "description": "XO-CHIP relaxing incremental gardening simulation where you plant, tend, and expand a thriving pixel garden.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2621,7 +2621,7 @@
       },
       "keyMap": {},
       "tickrate": 10000,
-      "description": "",
+      "description": "Original XO-CHIP fantasy role-playing adventure featuring multi-plane graphics, exploration, and party combat.",
       "auditNotes": "RPG; verify title does not imply Tom Clancy endorsement."
     },
     {
@@ -2646,7 +2646,7 @@
       },
       "keyMap": {},
       "tickrate": 20,
-      "description": "",
+      "description": "XO-CHIP retro 1988-styled skateboarding arcade game with tricks, ramps, and scrolling street obstacles.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2673,7 +2673,7 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP vertical ascent platformer where you climb ever higher through floating ledges and aerial hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2704,7 +2704,7 @@
         "touchInputMode": "none"
       },
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP precision action platformer with tight wall-jumps, hazards, and bite-sized obstacle courses.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2729,7 +2729,7 @@
       },
       "keyMap": {},
       "tickrate": 100,
-      "description": "",
+      "description": "XO-CHIP rhythm and music-tracker showcase with multi-plane visuals and custom waveform audio playback.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {
@@ -2779,7 +2779,7 @@
       },
       "keyMap": {},
       "tickrate": 1000,
-      "description": "",
+      "description": "XO-CHIP highway driving and cargo-delivery simulation game with multi-plane road visuals and traffic hazards.",
       "auditNotes": "Archive CC0-1.0; requires #31680 XO-CHIP conformance."
     },
     {

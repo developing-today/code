@@ -20,4 +20,4 @@ default_surface = "semantic"
 line_mode = true
 wasm_bundle = "web/core-graph-web.wasm"
 purity = "impure"
-permissions = ["graph", "graph.read"]
+permissions = ["graph", "graph.read", "graph.get"]

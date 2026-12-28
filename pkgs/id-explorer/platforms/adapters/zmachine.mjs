@@ -1689,6 +1689,70 @@ export function createZmachineAdapter(systemDescriptor = ZMACHINE_SYSTEM_DESCRIP
     getTextOutput: () => (state ? state.textOutput : ""),
     getInputHistory: () => Object.freeze(state ? [...state.inputHistory] : []),
     isWaitingForInput: () => Boolean(state && state.waitingForInput),
+    getDebugState() {
+      if (!loaded || !state) {
+        return {
+          pc: 0,
+          sp: 0,
+          registers: {},
+          flags: {},
+          cycleCount: 0,
+          frameCount: 0,
+          memorySize: 0,
+          regions: [],
+        };
+      }
+      const memLen = state.mem.length;
+      const staticBase = Math.min(state.staticMemBase, memLen);
+      return {
+        pc: state.pc,
+        sp: state.stack.length,
+        registers: {
+          version: state.version,
+          callDepth: state.frames.length,
+          evalStackLen: state.stack.length,
+          staticMemBase: state.staticMemBase,
+          globalsAddr: state.globalsAddr,
+          objTableAddr: state.objTableAddr,
+          dictAddr: state.dictAddr,
+          rngState: state.rngState,
+        },
+        flags: {
+          waitingForInput: state.waitingForInput,
+          halted: state.halted,
+          paused,
+        },
+        cycleCount: state.cycles,
+        frameCount: state.frameCount,
+        memorySize: memLen,
+        regions: [
+          { name: "header", offset: 0x0000, size: Math.min(64, memLen) },
+          { name: "dynamic_mem", offset: 0x0000, size: staticBase },
+          { name: "static_high_mem", offset: staticBase, size: Math.max(0, memLen - staticBase) },
+        ],
+      };
+    },
+    readMemory(offset, length) {
+      if (!loaded || !state) return new Uint8Array(0);
+      const totalSize = state.mem.length;
+      if (!Number.isFinite(offset) || !Number.isFinite(length) || totalSize <= 0) {
+        return new Uint8Array(0);
+      }
+      const start = Math.trunc(offset);
+      const len = Math.trunc(length);
+      if (start < 0 || len <= 0 || start >= totalSize) {
+        return new Uint8Array(0);
+      }
+      const end = Math.min(totalSize, start + len);
+      return state.mem.slice(start, end);
+    },
+    getVramSnapshot() {
+      return {
+        width: ZM_PREVIEW_WIDTH,
+        height: ZM_PREVIEW_HEIGHT,
+        pixels: loaded && state ? new Uint8Array(rgbaOut) : new Uint8Array(0),
+      };
+    },
   });
 }
 

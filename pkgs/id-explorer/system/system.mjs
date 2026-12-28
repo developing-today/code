@@ -26,6 +26,11 @@ import {
   renderNoticesDom,
 } from "../platforms/notices-panel.mjs";
 import { sha256Hex } from "../platforms/sha256.mjs";
+import {
+  createDebuggerController,
+  formatHexAddress,
+  renderDebuggerDom,
+} from "./debugger-panel.mjs";
 
 const FIXTURE_FILES = Object.freeze({
   wasm4: [
@@ -59,6 +64,14 @@ const FIXTURE_FILES = Object.freeze({
   gb: [{ slug: "homebrew-beacon", cartridgeId: "gb/homebrew-beacon", title: "Homebrew Beacon (DMG)", file: "homebrew.gb" }],
   gbc: [{ slug: "homebrew-prism", cartridgeId: "gbc/homebrew-prism", title: "Homebrew Prism (CGB)", file: "homebrew.gbc" }],
   gba: [{ slug: "homebrew-beacon", cartridgeId: "gba/homebrew-beacon", title: "Homebrew Beacon (GBA)", file: "homebrew.gba" }],
+  dos: [{ slug: "homebrew-vga-beacon", cartridgeId: "dos/homebrew-vga-beacon", title: "VGA Beacon (DOS .COM)", file: "homebrew.com" }],
+  snes: [
+    { slug: "homebrew-beacon", cartridgeId: "snes/homebrew-beacon", title: "Homebrew Beacon (SNES .sfc)", file: "homebrew.sfc" },
+    { slug: "homebrew-beacon-smc", cartridgeId: "snes/homebrew-beacon-smc", title: "Homebrew Beacon (SNES .smc)", file: "homebrew.smc" },
+  ],
+  genesis: [{ slug: "homebrew-beacon", cartridgeId: "genesis/homebrew-beacon", title: "Homebrew Beacon (Genesis / Mega Drive)", file: "homebrew.md" }],
+  psx: [{ slug: "homebrew-beacon", cartridgeId: "psx/homebrew-beacon", title: "Homebrew Beacon (PSX)", file: "homebrew.exe" }],
+  n64: [{ slug: "homebrew-beacon", cartridgeId: "n64/homebrew-beacon", title: "Homebrew Beacon (N64)", file: "homebrew.z64" }],
 });
 
 const CORE_WASM_PATHS = Object.freeze({
@@ -66,6 +79,11 @@ const CORE_WASM_PATHS = Object.freeze({
   gb: { url: "/try/platforms/fixtures/gb/core/gb_core.wasm", optionKey: "coreWasm" },
   gbc: { url: "/try/platforms/fixtures/gb/core/gb_core.wasm", optionKey: "coreWasm", extra: { systemId: "gbc" } },
   gba: { url: "/try/platforms/fixtures/gba/core/gba_core.wasm", optionKey: "coreWasmBytes" },
+  dos: { url: "/try/platforms/fixtures/dos/core/dos_core.wasm", optionKey: "coreWasmBytes" },
+  snes: { url: "/try/platforms/fixtures/snes/core/snes_core.wasm", optionKey: "coreWasmBytes" },
+  genesis: { url: "/try/platforms/fixtures/genesis/core/genesis_core.wasm", optionKey: "coreWasmBytes" },
+  psx: { url: "/try/platforms/fixtures/psx/core/psx_core.wasm", optionKey: "coreWasmBytes" },
+  n64: { url: "/try/platforms/fixtures/n64/core/n64_core.wasm", optionKey: "coreWasmBytes" },
 });
 
 const CHIP8_SMOKE_FIXTURES = Object.freeze({
@@ -110,12 +128,25 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const SHA256_PREFIX_RE = /^[0-9a-f]{4,64}$/;
 const adapterModuleCache = new Map();
 const coreBytesCache = new Map();
+const publishedCartsCache = new Map();
 const saveStore = createMemorySaveStore({ maxEntries: 128 });
+const debuggerController = createDebuggerController({ open: false, pageSize: 256, throttleMs: 100 });
+
+export const FIRST_LOAD_NOTICE_STORAGE_KEY = "id.hideFirstLoadNotice";
+const CART_SLUG_QUERY_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const APP_ID_QUERY_RE = /^[a-zA-Z0-9._:/-]{1,128}$/;
 
 let activeSystem = null;
 let activeAdapter = null;
 let activeCartEntry = null;
 let activeCartDigest = null;
+let activeCatalogState = {
+  sys: null,
+  builtIn: [],
+  published: [],
+  framingParams: null,
+  onLoadEntry: null,
+};
 let runningTimer = null;
 let supportMode = "supported";
 let degradedReason = null;
@@ -155,6 +186,427 @@ export function stripCabinetFraming(search) {
   }
   const rest = params.toString();
   return { cleanSearch: rest ? `?${rest}` : "", framingParams };
+}
+
+/**
+ * Extract Launchpad cartridge launch query params (`?cart=<slug>&appId=<id>`)
+ * alongside cabinet framing params BEFORE invoking strict `parseConsoleRoute()`.
+ */
+export function extractLaunchQueryParams(search) {
+  const { cleanSearch: afterFraming, framingParams } = stripCabinetFraming(search);
+  if (!afterFraming) {
+    return { cleanSearch: "", framingParams, cartSlug: null, appId: null };
+  }
+  const raw = afterFraming.startsWith("?") ? afterFraming.slice(1) : afterFraming;
+  const params = new URLSearchParams(raw);
+  let cartSlug = null;
+  let appId = null;
+
+  if (params.has("cart")) {
+    const val = (params.get("cart") || "").trim().toLowerCase();
+    if (CART_SLUG_QUERY_RE.test(val)) {
+      cartSlug = val;
+    }
+    params.delete("cart");
+  }
+  if (params.has("appId")) {
+    const val = (params.get("appId") || "").trim();
+    if (APP_ID_QUERY_RE.test(val)) {
+      appId = val;
+    }
+    params.delete("appId");
+  }
+
+  const rest = params.toString();
+  return {
+    cleanSearch: rest ? `?${rest}` : "",
+    framingParams,
+    cartSlug,
+    appId,
+  };
+}
+
+/**
+ * Sanitize a local filename into a safe kebab-case cartridge slug.
+ */
+export function sanitizeLocalFilenameToSlug(filename) {
+  if (typeof filename !== "string" || !filename.trim()) return "local-cart";
+  const base = filename.split(/[/\\]/).pop() || "";
+  const withoutExt = base.replace(/\.[^.]+$/, "");
+  const slug = withoutExt
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "local-cart";
+}
+
+/**
+ * Construct local cartridge metadata for user-uploaded bytes (never manifest-pinned).
+ */
+export function buildLocalCartridgeEntry(bytes, filename, sys) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) {
+    return { ok: false, code: "empty_file", reason: "Uploaded file is empty." };
+  }
+  const maxBytes = sys?.limits?.maxRomBytes ?? sys?.limits?.maxCartridgeBytes;
+  if (Number.isInteger(maxBytes) && maxBytes > 0 && bytes.byteLength > maxBytes) {
+    return {
+      ok: false,
+      code: "rom_too_large",
+      reason: `Uploaded file (${bytes.byteLength} B) exceeds ${sys.displayName || sys.systemId} limit (${maxBytes} B).`,
+    };
+  }
+  const slug = sanitizeLocalFilenameToSlug(filename);
+  const systemId = sys?.systemId || "unknown";
+  const profileId = sys?.profileId || systemId;
+  const digest = sha256Hex(bytes);
+  const safeName =
+    typeof filename === "string" && filename.trim()
+      ? filename.split(/[/\\]/).pop().trim()
+      : "Local Cartridge";
+
+  return {
+    ok: true,
+    entry: {
+      isLocal: true,
+      isPublished: false,
+      slug,
+      cartridgeId: `${systemId}/local-${slug}`,
+      systemId,
+      profileId,
+      title: safeName,
+      sha256: digest,
+      sizeBytes: bytes.byteLength,
+      spdx: "local-upload",
+      url: null,
+    },
+    digest,
+  };
+}
+
+/**
+ * Validate and load a user-uploaded local cartridge through an adapter without
+ * requiring a pre-pinned manifest SHA-256. Save isolation is keyed by sha256Hex(bytes).
+ */
+export async function loadLocalCartridgeWithAdapter({ adapter, bytes, filename, sys }) {
+  if (!adapter || typeof adapter.validate !== "function" || typeof adapter.load !== "function") {
+    return { ok: false, code: "no_adapter", reason: "Active console adapter is unavailable." };
+  }
+  const built = buildLocalCartridgeEntry(bytes, filename, sys);
+  if (!built.ok) return built;
+
+  const { entry } = built;
+  const val = adapter.validate(bytes, {
+    cartId: entry.cartridgeId,
+    profileId: entry.profileId,
+  });
+  if (val && val.ok === false) {
+    return {
+      ok: false,
+      code: val.code || "invalid_rom",
+      reason: val.reason || val.code || "invalid_rom",
+    };
+  }
+
+  const loadRes = await adapter.load(bytes, {
+    cartId: entry.cartridgeId,
+    profileId: entry.profileId,
+  });
+  if (loadRes && loadRes.ok === false) {
+    return {
+      ok: false,
+      code: loadRes.code || "load_failed",
+      reason: loadRes.reason || loadRes.code || "load_failed",
+    };
+  }
+
+  const valid64Hex = (v) =>
+    typeof v === "string" && SHA256_RE.test(v.toLowerCase()) ? v.toLowerCase() : null;
+  const digest = valid64Hex(loadRes?.digest) || valid64Hex(val?.digest) || entry.sha256;
+
+  return {
+    ok: true,
+    entry: { ...entry, sha256: digest },
+    digest,
+  };
+}
+
+/**
+ * Extract normalized published cartridges (`kind === "cartridge"`) for `systemId`
+ * from Launchpad `/try/store/api` response payloads.
+ */
+export function extractPublishedCartridgesFromStore(payload, systemId) {
+  const listings = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.listings)
+      ? payload.listings
+      : [];
+  const out = [];
+  for (const item of listings) {
+    if (!item || typeof item !== "object") continue;
+    if (item.kind !== "cartridge") continue;
+    const itemSystemId = item.systemId || item.cartridge?.systemId || null;
+    if (systemId && itemSystemId !== systemId) continue;
+    const appId = typeof item.id === "string" && item.id.trim() ? item.id.trim() : null;
+    if (!appId) continue;
+    const rawSlugCandidate =
+      typeof item.cartridgeSlug === "string" && item.cartridgeSlug.trim()
+        ? item.cartridgeSlug.trim().toLowerCase()
+        : typeof item.slug === "string" && item.slug.trim()
+          ? item.slug.trim().toLowerCase()
+          : extractCartridgeSlug(item.cartridgeId || appId);
+    const safeSlug = CART_SLUG_QUERY_RE.test(rawSlugCandidate)
+      ? rawSlugCandidate
+      : sanitizeLocalFilenameToSlug(rawSlugCandidate || appId);
+    const cartridgeId =
+      typeof item.cartridgeId === "string" && item.cartridgeId.trim()
+        ? item.cartridgeId.trim()
+        : `${itemSystemId || systemId}/${safeSlug}`;
+    const rawSha = item.cartridgeSha256 || item.sha256 || null;
+    const safeSha256 =
+      typeof rawSha === "string" && SHA256_RE.test(rawSha.trim().toLowerCase())
+        ? rawSha.trim().toLowerCase()
+        : null;
+    const rawRomUrl = item.romUrl || item.cartridgeUrl || item.url || null;
+    let safeRomUrl = null;
+    if (typeof rawRomUrl === "string") {
+      const trimmedUrl = rawRomUrl.trim();
+      if (trimmedUrl && !/[\u0000-\u001f\u007f]/.test(trimmedUrl)) {
+        if (trimmedUrl.startsWith("/") && !trimmedUrl.startsWith("//")) {
+          safeRomUrl = trimmedUrl;
+        } else {
+          try {
+            const parsedRom = new URL(trimmedUrl);
+            if (parsedRom.protocol === "https:" && !parsedRom.username && !parsedRom.password) {
+              safeRomUrl = parsedRom.href;
+            }
+          } catch {
+            safeRomUrl = null;
+          }
+        }
+      }
+    }
+    out.push({
+      slug: safeSlug,
+      cartridgeId,
+      systemId: itemSystemId || systemId,
+      profileId: item.profileId || item.cartridge?.profileId || itemSystemId || systemId,
+      title: item.title || item.name || appId,
+      author: item.author || item.creator || "",
+      description: item.description || "",
+      spdx: item.spdx || item.license || "unknown",
+      sha256: safeSha256,
+      url: safeRomUrl,
+      appId,
+      appUrl: `/try/store/?id=${encodeURIComponent(appId)}`,
+      isPublished: true,
+      source: "published",
+      upstreamUrl: item.upstreamUrl || item.upstreamSourceUrl || null,
+      vendorUrl: item.vendorUrl || null,
+    });
+  }
+  return out;
+}
+
+/**
+ * Fetch raw cartridge bytes for either a static/fixture URL entry or a
+ * Launchpad-published cartridge (`POST /try/store/api` with `{ op: "download", id }`).
+ *
+ * @param {object} entry
+ * @param {typeof fetch} [fetchImpl=fetch]
+ * @returns {Promise<Uint8Array>}
+ */
+export async function fetchCartridgeBytes(entry, fetchImpl = fetch) {
+  if (!entry || typeof entry !== "object") {
+    throw new Error("invalid cartridge entry");
+  }
+  const url = typeof entry.url === "string" && entry.url.trim() ? entry.url.trim() : null;
+  const isPublishedDownload =
+    (entry.source === "published" || entry.isPublished === true) &&
+    !url &&
+    typeof entry.appId === "string" &&
+    entry.appId.trim().length > 0;
+
+  let res;
+  let sourceLabel;
+  if (isPublishedDownload) {
+    sourceLabel = `/try/store/api (download ${entry.appId.trim()})`;
+    res = await fetchImpl("/try/store/api", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op: "download", id: entry.appId.trim() }),
+    });
+  } else if (url) {
+    sourceLabel = url;
+    res = await fetchImpl(url);
+  } else {
+    throw new Error(`no ROM path configured for '${entry.cartridgeId || entry.slug || "cartridge"}'`);
+  }
+
+  if (!res || !res.ok) {
+    const status = res?.status ?? 0;
+    const err = new Error(`fixture ${sourceLabel} returned HTTP ${status}`);
+    err.status = status;
+    err.sourceLabel = sourceLabel;
+    throw err;
+  }
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/**
+ * Merge built-in/vendored cartridges and Launchpad-published cartridges,
+ * deduplicating by `cartridgeId` and filtering by live search query.
+ */
+export function mergeAndFilterCartridges({ builtIn = [], published = [], query = "" } = {}) {
+  const byId = new Map();
+  const order = [];
+
+  for (const entry of Array.isArray(builtIn) ? builtIn : []) {
+    if (!entry || typeof entry !== "object") continue;
+    const key = entry.cartridgeId || entry.slug;
+    if (!key) continue;
+    const normalized = { ...entry, isPublished: Boolean(entry.isPublished) };
+    if (!byId.has(key)) {
+      byId.set(key, normalized);
+      order.push(key);
+    }
+  }
+
+  for (const entry of Array.isArray(published) ? published : []) {
+    if (!entry || typeof entry !== "object") continue;
+    const key = entry.cartridgeId || entry.slug;
+    if (!key) continue;
+    if (byId.has(key)) {
+      const prev = byId.get(key);
+      byId.set(key, {
+        ...prev,
+        ...entry,
+        url: entry.url || prev.url || null,
+        sha256: entry.sha256 || prev.sha256 || null,
+        isPublished: true,
+        appId: entry.appId || prev.appId || null,
+        appUrl: entry.appUrl || prev.appUrl || null,
+      });
+    } else {
+      byId.set(key, { ...entry, isPublished: true });
+      order.push(key);
+    }
+  }
+
+  const merged = order.map((k) => byId.get(k));
+  const needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+  if (!needle) return merged;
+
+  return merged.filter((entry) => {
+    const haystack = [
+      entry.title,
+      entry.cartridgeId,
+      entry.slug,
+      entry.author,
+      entry.description,
+      entry.spdx,
+      entry.appId,
+    ]
+      .filter((v) => typeof v === "string" && v.length > 0)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
+}
+
+/**
+ * Defensively load `../platforms/first-load-notice.mjs` (owned by M2) and show
+ * the website banner toast unless hidden by user preference. Never throws if
+ * `first-load-notice.mjs` is absent.
+ */
+export async function maybeShowFirstLoadNotice({
+  container,
+  sys,
+  cartEntry,
+  onOpenNotices,
+  loadNoticeModule = () => import("../platforms/first-load-notice.mjs"),
+  storage,
+} = {}) {
+  let mod = null;
+  try {
+    mod = await loadNoticeModule();
+  } catch {
+    return { shown: false, reason: "module_unavailable" };
+  }
+  if (!mod || typeof mod.showWebNoticeToast !== "function") {
+    return { shown: false, reason: "module_unavailable" };
+  }
+  try {
+    if (typeof mod.isFirstLoadNoticeHidden === "function" && mod.isFirstLoadNoticeHidden(storage)) {
+      return { shown: false, reason: "hidden_by_user" };
+    }
+    mod.showWebNoticeToast({
+      container,
+      title: cartEntry?.title || sys?.displayName || "Cartridge Machine Console",
+      license: cartEntry?.spdx || sys?.license?.spdx || "MIT OR Apache-2.0",
+      author: cartEntry?.author || "developing.today LLC & contributors",
+      copyright: "Copyright developing.today LLC & contributors to the project.",
+      sourceUrl: cartEntry?.upstreamUrl || sys?.license?.upstreamUrl || null,
+      vendorUrl: cartEntry?.vendorUrl || null,
+      autoDismissMs: 3500,
+      onOpenNotices,
+      storage,
+    });
+    return { shown: true, reason: null };
+  } catch {
+    return { shown: false, reason: "toast_error" };
+  }
+}
+
+/**
+ * Read or update `id.hideFirstLoadNotice` preference via `first-load-notice.mjs`
+ * when present, falling back to direct `storage` access.
+ */
+export async function syncFirstLoadNoticePreference({
+  checkbox,
+  loadNoticeModule = () => import("../platforms/first-load-notice.mjs"),
+  storage = typeof localStorage !== "undefined" ? localStorage : null,
+} = {}) {
+  let mod = null;
+  try {
+    mod = await loadNoticeModule();
+  } catch {
+    mod = null;
+  }
+
+  const readHidden = () => {
+    try {
+      if (mod && typeof mod.isFirstLoadNoticeHidden === "function") {
+        return Boolean(mod.isFirstLoadNoticeHidden(storage));
+      }
+      return storage?.getItem?.(FIRST_LOAD_NOTICE_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  };
+
+  const writeHidden = (hidden) => {
+    try {
+      if (mod && typeof mod.setFirstLoadNoticeHidden === "function") {
+        mod.setFirstLoadNoticeHidden(Boolean(hidden), storage);
+        return;
+      }
+      if (hidden) {
+        storage?.setItem?.(FIRST_LOAD_NOTICE_STORAGE_KEY, "1");
+      } else {
+        storage?.removeItem?.(FIRST_LOAD_NOTICE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota or privacy-mode errors.
+    }
+  };
+
+  if (checkbox) {
+    checkbox.checked = !readHidden();
+    checkbox.addEventListener("change", () => {
+      writeHidden(!checkbox.checked);
+    });
+  }
+  return { hidden: readHidden(), writeHidden };
 }
 
 export function verifyShaPrefix(digest, requestedShaPrefix) {
@@ -430,11 +882,11 @@ function appendFraming(route, framingParams) {
 }
 
 function resolveRouteFromLocation() {
-  const { cleanSearch, framingParams } = stripCabinetFraming(location.search);
+  const { cleanSearch, framingParams, cartSlug, appId } = extractLaunchQueryParams(location.search);
   if (location.pathname === "/try/system/" || location.pathname === "/try/system/index.html") {
     return {
       ok: true,
-      value: { kind: "system", systemId: "wasm4", slug: null, sha256Prefix: null },
+      value: { kind: "system", systemId: "wasm4", slug: cartSlug, sha256Prefix: null, appId },
       framingParams,
     };
   }
@@ -442,7 +894,15 @@ function resolveRouteFromLocation() {
   if (!parsed.ok) {
     return { ok: false, reason: parsed.reason, framingParams };
   }
-  return { ok: true, value: parsed.value, framingParams };
+  return {
+    ok: true,
+    value: {
+      ...parsed.value,
+      slug: parsed.value.slug || cartSlug,
+      appId,
+    },
+    framingParams,
+  };
 }
 
 function setStatus(message, mode = "supported") {
@@ -660,15 +1120,137 @@ async function fetchCoreBytes(systemId) {
   return { ...(spec.extra || {}), [spec.optionKey]: bytes };
 }
 
-function renderCartridgeList(sys, entries, framingParams, onLoadEntry) {
+async function fetchPublishedCartridges(systemId) {
+  if (!systemId) return [];
+  if (publishedCartsCache.has(systemId)) {
+    return publishedCartsCache.get(systemId);
+  }
+  let entries = [];
+  try {
+    const resp = await fetch(`/try/store/api?kind=cartridge&systemId=${encodeURIComponent(systemId)}`);
+    if (resp.ok) {
+      const json = await resp.json();
+      entries = extractPublishedCartridgesFromStore(json, systemId);
+    } else {
+      const fallback = await fetch("/try/store/api");
+      if (fallback.ok) {
+        const json = await fallback.json();
+        entries = extractPublishedCartridgesFromStore(json, systemId);
+      }
+    }
+  } catch {
+    entries = [];
+  }
+  publishedCartsCache.set(systemId, entries);
+  return entries;
+}
+
+function updateActiveAppBanner(entry) {
+  const banner = $("active-app-banner");
+  const label = $("active-app-label");
+  const link = $("active-app-link");
+  if (!banner || !label || !link) return;
+  if (entry && entry.isPublished && entry.appId) {
+    label.textContent = `Published Launchpad cartridge: ${entry.title || entry.appId}`;
+    link.setAttribute("href", entry.appUrl || `/try/store/?id=${encodeURIComponent(entry.appId)}`);
+    banner.hidden = false;
+  } else {
+    banner.hidden = true;
+  }
+}
+
+function refreshDebuggerPanel(force = false) {
+  const mount = $("debugger-mount");
+  const toggleBtn = $("btn-toggle-debugger");
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", String(debuggerController.state.open));
+  }
+  if (!mount) return;
+  if (!force && typeof document !== "undefined") {
+    const activeEl = document.activeElement;
+    if (
+      activeEl &&
+      typeof mount.contains === "function" &&
+      mount.contains(activeEl) &&
+      (activeEl.tagName === "INPUT" || activeEl.tagName === "TEXTAREA" || activeEl.tagName === "SELECT")
+    ) {
+      return;
+    }
+  }
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (!debuggerController.shouldRefreshNow(now, force)) return;
+
+  const vm = debuggerController.getViewModel(activeAdapter, {
+    running: runningTimer !== null,
+    systemName: activeSystem?.displayName || "",
+  });
+  const dom = renderDebuggerDom(vm, document, {
+    onToggleOpen(isOpen) {
+      debuggerController.setOpen(isOpen);
+      if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(isOpen));
+      if (isOpen) refreshDebuggerPanel(true);
+    },
+    onRun() {
+      $("btn-run")?.click();
+    },
+    onPause() {
+      $("btn-pause")?.click();
+    },
+    onStep() {
+      $("btn-step")?.click();
+    },
+    onAddBreakpoint(raw) {
+      debuggerController.addBreakpoint(raw);
+      refreshDebuggerPanel(true);
+    },
+    onRemoveBreakpoint(addr) {
+      debuggerController.removeBreakpoint(addr);
+      refreshDebuggerPanel(true);
+    },
+    onToggleBreakpoint(addr) {
+      debuggerController.toggleBreakpoint(addr);
+      refreshDebuggerPanel(true);
+    },
+    onClearBreakpoints() {
+      debuggerController.clearBreakpoints();
+      refreshDebuggerPanel(true);
+    },
+    onJumpAddress(raw) {
+      debuggerController.jumpTo(raw, vm.memorySize || 0xffffffff);
+      refreshDebuggerPanel(true);
+    },
+    onPrevPage() {
+      debuggerController.prevPage();
+      refreshDebuggerPanel(true);
+    },
+    onNextPage() {
+      debuggerController.nextPage(vm.memorySize || 0);
+      refreshDebuggerPanel(true);
+    },
+    onSearchMemory(query) {
+      debuggerController.search(activeAdapter, query);
+      refreshDebuggerPanel(true);
+    },
+  });
+  mount.replaceChildren(dom);
+}
+
+function renderCartridgeList(sys, entries, framingParams, onLoadEntry, totalCount = null) {
   const listEl = $("cartridge-list");
+  const countEl = $("cartridge-count");
   if (!listEl) return;
   listEl.replaceChildren();
+
+  const shown = Array.isArray(entries) ? entries.length : 0;
+  if (countEl) {
+    const total = Number.isInteger(totalCount) ? totalCount : shown;
+    countEl.textContent = shown === total ? `${shown} cartridges` : `${shown} of ${total} cartridges`;
+  }
 
   if (!entries || entries.length === 0) {
     const li = document.createElement("li");
     li.className = "cart-item";
-    li.textContent = "No verified cartridges bundled for this console yet.";
+    li.textContent = "No matching cartridges found for this console.";
     listEl.appendChild(li);
     return;
   }
@@ -677,9 +1259,27 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry) {
     const li = document.createElement("li");
     li.className = "cart-item";
 
+    const meta = document.createElement("div");
+    meta.className = "cart-meta";
+
     const label = document.createElement("span");
     label.textContent = `${entry.title} (${entry.cartridgeId})`;
-    li.appendChild(label);
+    meta.appendChild(label);
+
+    const kindBadge = document.createElement("span");
+    kindBadge.className = "cart-badge";
+    kindBadge.setAttribute("data-kind", entry.isPublished ? "published" : "builtin");
+    kindBadge.textContent = entry.isPublished ? "Published" : "Built-in";
+    meta.appendChild(kindBadge);
+
+    if (entry.spdx) {
+      const spdxBadge = document.createElement("span");
+      spdxBadge.className = "cart-badge";
+      spdxBadge.textContent = entry.spdx;
+      meta.appendChild(spdxBadge);
+    }
+
+    li.appendChild(meta);
 
     const actions = document.createElement("div");
     actions.className = "cart-actions";
@@ -689,6 +1289,14 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry) {
       ? entry.sha256.slice(0, 12)
       : null;
     const deepLink = appendFraming(buildCartRoute(sys.systemId, slug, shaPrefix), framingParams);
+
+    if (entry.isPublished && entry.appId) {
+      const appLink = document.createElement("a");
+      appLink.className = "cart-app-link";
+      appLink.setAttribute("href", entry.appUrl || `/try/store/?id=${encodeURIComponent(entry.appId)}`);
+      appLink.textContent = "Go to App →";
+      actions.appendChild(appLink);
+    }
 
     const a = document.createElement("a");
     a.className = "cart-link";
@@ -716,6 +1324,93 @@ function renderCartridgeList(sys, entries, framingParams, onLoadEntry) {
     li.appendChild(actions);
     listEl.appendChild(li);
   }
+}
+
+function rerenderActiveCartridgeCatalog() {
+  if (!activeCatalogState.sys) return;
+  const searchInput = $("cartridge-search");
+  const query = searchInput ? searchInput.value : "";
+  const allMerged = mergeAndFilterCartridges({
+    builtIn: activeCatalogState.builtIn,
+    published: activeCatalogState.published,
+    query: "",
+  });
+  const filtered = query
+    ? mergeAndFilterCartridges({
+        builtIn: activeCatalogState.builtIn,
+        published: activeCatalogState.published,
+        query,
+      })
+    : allMerged;
+  renderCartridgeList(
+    activeCatalogState.sys,
+    filtered,
+    activeCatalogState.framingParams,
+    activeCatalogState.onLoadEntry,
+    allMerged.length,
+  );
+}
+
+async function loadLocalFile(bytes, filename) {
+  if (!activeSystem || !activeAdapter) {
+    setStatus("Console adapter is not ready yet.", "degraded");
+    return;
+  }
+  if (CHIP8_SYSTEMS.has(activeSystem.systemId) && supportMode === "degraded" && degradedReason?.includes("chip8-web.wasm")) {
+    setStatus(`Cannot load local CHIP-8 file in degraded preview: ${degradedReason}`, "degraded");
+    return;
+  }
+  stopRunLoop();
+  debuggerController.clearHit();
+  const loadId = (activeLoadSeq += 1);
+  const loadStart = performance.now();
+
+  const res = await loadLocalCartridgeWithAdapter({
+    adapter: activeAdapter,
+    bytes,
+    filename,
+    sys: activeSystem,
+  });
+  if (loadId !== activeLoadSeq) return;
+  if (!res.ok) {
+    supportMode = "degraded";
+    degradedReason = `local upload failed: ${res.reason}`;
+    setStatus(`Local cartridge rejected: ${res.reason}`, "degraded");
+    renderDiagnostics();
+    refreshDebuggerPanel(true);
+    return;
+  }
+
+  const tGuest0 = performance.now();
+  if (CHIP8_SYSTEMS.has(activeSystem.systemId)) {
+    if (activeSystem.systemId === "superchip" && bytes.byteLength <= 128 && typeof activeAdapter.step === "function") {
+      activeAdapter.step(10);
+    } else {
+      activeAdapter.runFrame({ force: true });
+    }
+  } else {
+    let frameRes = activeAdapter.runFrame();
+    if (frameRes && frameRes.ok === true && frameRes.completed === false) {
+      activeAdapter.runFrame();
+    }
+  }
+  lastGuestMs = performance.now() - tGuest0;
+  lastColdLaunchMs = performance.now() - loadStart;
+
+  activeCartEntry = res.entry;
+  activeCartDigest = res.digest;
+  supportMode = "supported";
+  degradedReason = null;
+
+  updateActiveAppBanner(activeCartEntry);
+  renderFrameToDom();
+  lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
+  setStatus(
+    `Loaded local cartridge ${res.entry.title} (SHA-256 ${res.digest.slice(0, 12)}…) on ${activeSystem.displayName}.`,
+    "supported",
+  );
+  renderDiagnostics();
+  refreshDebuggerPanel(true);
 }
 
 async function tryInitChip8Host() {
@@ -750,7 +1445,7 @@ async function tryInitChip8Host() {
   }
 }
 
-async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
+async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq, requestedAppId = null) {
   const tStart = performance.now();
   const mod = await importAdapterModule(sys);
   let allArchiveCarts = [];
@@ -806,12 +1501,26 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   });
   activeAdapter = adapter;
 
-  const allCatalogCarts = smokeEntry ? [smokeEntry, ...allArchiveCarts] : allArchiveCarts;
-  const { matched, displayedCarts, notFound } = selectChip8CatalogEntry(
+  const publishedCarts = await fetchPublishedCartridges(sys.systemId);
+  if (seq !== switchSeq) return;
+
+  const builtInCatalogCarts = smokeEntry ? [smokeEntry, ...allArchiveCarts] : allArchiveCarts;
+  const allCatalogCarts = mergeAndFilterCartridges({
+    builtIn: builtInCatalogCarts,
+    published: publishedCarts,
+    query: "",
+  });
+  let matchedByAppId = null;
+  if (requestedAppId) {
+    matchedByAppId = allCatalogCarts.find((c) => c && c.appId === requestedAppId) || null;
+  }
+  const { matched: slugMatched, displayedCarts, notFound: slugNotFound } = selectChip8CatalogEntry(
     allCatalogCarts,
-    requestedSlug,
-    12,
+    matchedByAppId ? null : requestedSlug,
+    allCatalogCarts.length || 12,
   );
+  const matched = matchedByAppId || slugMatched;
+  const notFound = matchedByAppId ? false : slugNotFound;
 
   const loadChip8Cart = async (entry, expectedShaPrefix = null) => {
     stopRunLoop();
@@ -834,27 +1543,42 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       return;
     }
 
-    const romUrl = resolveChip8RomUrl(entry);
-    if (!romUrl) {
-      supportMode = "degraded";
-      degradedReason = `no ROM path configured for '${entry.cartridgeId}'`;
-      setStatus(degradedReason, "degraded");
-      renderDiagnostics();
-      return;
+    const isPublishedStoreCart =
+      (entry.source === "published" || entry.isPublished === true) &&
+      !entry.url &&
+      typeof entry.appId === "string" &&
+      entry.appId.trim().length > 0;
+
+    let romEntry = entry;
+    if (!isPublishedStoreCart) {
+      const romUrl = resolveChip8RomUrl(entry);
+      if (!romUrl) {
+        supportMode = "degraded";
+        degradedReason = `no ROM path configured for '${entry.cartridgeId}'`;
+        setStatus(degradedReason, "degraded");
+        renderDiagnostics();
+        return;
+      }
+      romEntry = { ...entry, url: romUrl };
     }
 
-    const romResp = await fetch(romUrl);
-    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
-    if (!romResp.ok) {
+    let romBytes;
+    try {
+      romBytes = await fetchCartridgeBytes(romEntry);
+    } catch (err) {
+      if (seq !== switchSeq || loadId !== activeLoadSeq) return;
       supportMode = "degraded";
-      degradedReason = `fixture ${romUrl} returned HTTP ${romResp.status}`;
-      setStatus(`Failed to fetch CHIP-8 ROM ${entry.title}: HTTP ${romResp.status}`, "degraded");
+      degradedReason = err?.message || `failed to fetch CHIP-8 ROM '${entry.cartridgeId}'`;
+      setStatus(
+        err?.status
+          ? `Failed to fetch CHIP-8 ROM ${entry.title}: HTTP ${err.status}`
+          : degradedReason,
+        "degraded",
+      );
       renderFrameToDom();
       renderDiagnostics();
       return;
     }
-
-    const romBytes = new Uint8Array(await romResp.arrayBuffer());
     if (seq !== switchSeq || loadId !== activeLoadSeq) return;
 
     const val = adapter.validate(romBytes, {
@@ -926,6 +1650,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     supportMode = "supported";
     degradedReason = null;
 
+    updateActiveAppBanner(activeCartEntry);
     renderFrameToDom();
     lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
     setStatus(
@@ -933,11 +1658,18 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
       "supported",
     );
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   };
 
-  renderCartridgeList(sys, displayedCarts, framingParams, (entry) =>
-    loadChip8Cart(entry, entry?.sha256 || null),
-  );
+  const onLoadChip8Entry = (entry) => loadChip8Cart(entry, entry?.sha256 || null);
+  activeCatalogState = {
+    sys,
+    builtIn: builtInCatalogCarts,
+    published: publishedCarts,
+    framingParams,
+    onLoadEntry: onLoadChip8Entry,
+  };
+  renderCartridgeList(sys, displayedCarts, framingParams, onLoadChip8Entry, allCatalogCarts.length);
 
   if (notFound) {
     activeCartEntry = null;
@@ -975,7 +1707,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
     supportMode = "degraded";
     degradedReason = hostRes.reason;
     setStatus(
-      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${displayedCarts.length} shown of ${allArchiveCarts.length || 40} CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
+      `${sys.displayName} degraded preview (${hostRes.reason}). Catalog (${displayedCarts.length} shown of ${allArchiveCarts.length || 76} CC0-1.0 cartridges), switcher, diagnostics, and notices remain active.`,
       "degraded",
     );
     renderFrameToDom();
@@ -999,7 +1731,7 @@ async function activateChip8Family(sys, requestedSlug, requestedShaPrefix, frami
   }
 }
 
-async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq) {
+async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq, requestedAppId = null) {
   const tStart = performance.now();
   const dirName = sys.systemId === "gbc" ? "gb" : sys.systemId;
   const fixtureSpecs = FIXTURE_FILES[sys.systemId] || [];
@@ -1019,7 +1751,7 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     manifestEntries = [];
   }
 
-  const cartEntries = fixtureSpecs.map((spec) => {
+  const builtInEntries = fixtureSpecs.map((spec) => {
     const match = manifestEntries.find((m) => m.cartridgeId === spec.cartridgeId);
     return {
       ...spec,
@@ -1028,6 +1760,13 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
       spdx: match?.spdx || sys.license.spdx,
       url: `/try/platforms/fixtures/${dirName}/${spec.file}`,
     };
+  });
+
+  const publishedCarts = await fetchPublishedCartridges(sys.systemId);
+  const cartEntries = mergeAndFilterCartridges({
+    builtIn: builtInEntries,
+    published: publishedCarts,
+    query: "",
   });
 
   if (seq !== switchSeq) return;
@@ -1043,16 +1782,23 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     stopRunLoop();
     const loadId = (activeLoadSeq += 1);
     const loadStart = performance.now();
-    const romResp = await fetch(entry.url);
-    if (seq !== switchSeq || loadId !== activeLoadSeq) return;
-    if (!romResp.ok) {
+    let romBytes;
+    try {
+      romBytes = await fetchCartridgeBytes(entry);
+    } catch (err) {
+      if (seq !== switchSeq || loadId !== activeLoadSeq) return;
       supportMode = "degraded";
-      degradedReason = `fixture ${entry.url} returned HTTP ${romResp.status}`;
-      setStatus(`Failed to fetch fixture ${entry.title}: HTTP ${romResp.status}`, "degraded");
+      degradedReason =
+        err?.message || `failed to fetch fixture '${entry.cartridgeId || entry.slug || "cartridge"}'`;
+      setStatus(
+        err?.status
+          ? `Failed to fetch fixture ${entry.title}: HTTP ${err.status}`
+          : degradedReason,
+        "degraded",
+      );
       renderDiagnostics();
       return;
     }
-    const romBytes = new Uint8Array(await romResp.arrayBuffer());
     if (seq !== switchSeq || loadId !== activeLoadSeq) return;
     const val = adapter.validate(romBytes, { cartId: entry.cartridgeId, profileId: sys.profileId });
     if (val && val.ok === false) {
@@ -1116,6 +1862,7 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
     supportMode = "supported";
     degradedReason = null;
 
+    updateActiveAppBanner(activeCartEntry);
     renderFrameToDom();
     lastFrameMs = (lastGuestMs || 0) + (lastRenderMs || 0);
     setStatus(
@@ -1123,13 +1870,28 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
       "supported",
     );
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   };
 
-  renderCartridgeList(sys, cartEntries, framingParams, (entry) =>
-    loadCart(entry, entry?.sha256 || null),
-  );
+  const onLoadStandardEntry = (entry) => loadCart(entry, entry?.sha256 || null);
+  activeCatalogState = {
+    sys,
+    builtIn: builtInEntries,
+    published: publishedCarts,
+    framingParams,
+    onLoadEntry: onLoadStandardEntry,
+  };
+  renderCartridgeList(sys, cartEntries, framingParams, onLoadStandardEntry, cartEntries.length);
 
-  const { matched: initialCart, notFound } = selectStandardCartEntry(cartEntries, requestedSlug);
+  const matchedByAppId = requestedAppId
+    ? cartEntries.find((c) => c && c.appId === requestedAppId) || null
+    : null;
+  const { matched: slugCart, notFound: slugNotFound } = selectStandardCartEntry(
+    cartEntries,
+    matchedByAppId ? null : requestedSlug,
+  );
+  const initialCart = matchedByAppId || slugCart;
+  const notFound = matchedByAppId ? false : slugNotFound;
   if (notFound) {
     activeCartEntry = null;
     activeCartDigest = null;
@@ -1236,15 +1998,20 @@ export function formatRuntimeClassification(sys) {
   return { runtimeKind, rocAppPlatform, tier, badge, upstreamName, guestFormat, meta, scope };
 }
 
-async function activateSystem(systemId, requestedSlug, requestedShaPrefix, framingParams) {
+async function activateSystem(systemId, requestedSlug, requestedShaPrefix, framingParams, requestedAppId = null) {
   stopRunLoop();
+  debuggerController.resetForSystem();
   const seq = (switchSeq += 1);
   const sys = defaultRegistry.get(systemId);
   if (!sys) {
     supportMode = "degraded";
     degradedReason = `unknown system '${systemId}'`;
-    setStatus(`Unknown system console '${systemId}'. Select one of the 20 registered consoles above.`, "degraded");
+    setStatus(
+      `Unknown system console '${systemId}'. Select one of the ${defaultRegistry.list().length} registered consoles above.`,
+      "degraded",
+    );
     renderDiagnostics();
+    refreshDebuggerPanel(true);
     return;
   }
 
@@ -1272,6 +2039,16 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   lastFrameMs = null;
   lastGuestMs = null;
   lastRenderMs = null;
+
+  updateActiveAppBanner(null);
+
+  const fileInput = $("cartridge-file-input");
+  if (fileInput) {
+    fileInput.accept = Array.isArray(sys.extensions) ? sys.extensions.join(",") : "";
+    fileInput.value = "";
+  }
+  const searchInput = $("cartridge-search");
+  if (searchInput) searchInput.value = "";
 
   document.title = `${sys.displayName} — Cartridge Machine Console`;
   const heading = $("system-heading");
@@ -1301,12 +2078,13 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
   updateSwitcherSelection(sys.systemId);
   setStatus(`Loading ${sys.displayName}…`, "supported");
   renderDiagnostics();
+  refreshDebuggerPanel(true);
 
   try {
     if (CHIP8_SYSTEMS.has(sys.systemId)) {
-      await activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq);
+      await activateChip8Family(sys, requestedSlug, requestedShaPrefix, framingParams, seq, requestedAppId);
     } else {
-      await activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq);
+      await activateStandardSystem(sys, requestedSlug, requestedShaPrefix, framingParams, seq, requestedAppId);
     }
   } catch (err) {
     if (seq !== switchSeq) return;
@@ -1315,11 +2093,13 @@ async function activateSystem(systemId, requestedSlug, requestedShaPrefix, frami
     setStatus(`${sys.displayName} degraded mode: ${degradedReason}`, "degraded");
     renderFrameToDom();
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   }
 }
 
 function stepOnce() {
   if (!activeAdapter) return;
+  debuggerController.clearHit();
   const t0 = performance.now();
   const res =
     activeSystem?.capabilities?.stepMode === "instruction" && typeof activeAdapter.step === "function"
@@ -1332,13 +2112,26 @@ function stepOnce() {
     setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
     stopRunLoop();
   }
+  const bpHit = debuggerController.checkBreakpointHit(activeAdapter);
+  if (bpHit.hit) {
+    stopRunLoop();
+    if (typeof activeAdapter.pause === "function") {
+      activeAdapter.pause();
+    }
+    setStatus(
+      `Breakpoint hit at ${formatHexAddress(bpHit.pc)} on ${activeSystem?.displayName || "console"}.`,
+      supportMode,
+    );
+  }
   renderDiagnostics();
+  refreshDebuggerPanel(true);
 }
 
 function wireControls() {
   $("btn-run")?.addEventListener("click", () => {
     if (!activeAdapter) return;
     stopRunLoop();
+    debuggerController.clearHit();
     if (typeof activeAdapter.resume === "function") {
       const resumeRes = activeAdapter.resume();
       if (resumeRes && resumeRes.ok === false) {
@@ -1347,6 +2140,7 @@ function wireControls() {
           "degraded",
         );
         renderDiagnostics();
+        refreshDebuggerPanel(true);
         return;
       }
     }
@@ -1361,13 +2155,37 @@ function wireControls() {
       if (res && res.ok === false) {
         stopRunLoop();
         setStatus(`Execution paused: ${res.reason || res.code || "halted"}`, "degraded");
+        renderDiagnostics();
+        refreshDebuggerPanel(true);
+        return;
       } else if (res && (res.halted === true || res.records?.halted === true)) {
         stopRunLoop();
         setStatus(`Execution halted on ${activeSystem?.displayName || "console"}.`, supportMode);
+        renderDiagnostics();
+        refreshDebuggerPanel(true);
+        return;
       }
+
+      const bpHit = debuggerController.checkBreakpointHit(activeAdapter);
+      if (bpHit.hit) {
+        stopRunLoop();
+        if (typeof activeAdapter.pause === "function") {
+          activeAdapter.pause();
+        }
+        setStatus(
+          `Breakpoint hit at ${formatHexAddress(bpHit.pc)} on ${activeSystem?.displayName || "console"}.`,
+          supportMode,
+        );
+        renderDiagnostics();
+        refreshDebuggerPanel(true);
+        return;
+      }
+
       renderDiagnostics();
+      refreshDebuggerPanel(false);
     }, Math.round(1000 / hz));
     setStatus(`Running ${activeSystem?.displayName || "console"} at ${hz} Hz.`, supportMode);
+    refreshDebuggerPanel(true);
   });
 
   $("btn-pause")?.addEventListener("click", () => {
@@ -1377,6 +2195,7 @@ function wireControls() {
     }
     setStatus(`Paused ${activeSystem?.displayName || "console"}.`, supportMode);
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   });
 
   $("btn-step")?.addEventListener("click", () => {
@@ -1386,6 +2205,7 @@ function wireControls() {
 
   $("btn-reset")?.addEventListener("click", () => {
     stopRunLoop();
+    debuggerController.clearHit();
     if (!activeAdapter || typeof activeAdapter.resetSameRom !== "function") return;
     const res = activeAdapter.resetSameRom();
     if (res && res.ok === false) {
@@ -1409,6 +2229,7 @@ function wireControls() {
       setStatus(`Reset ${activeCartEntry?.title || activeSystem?.displayName} (same ROM).`, supportMode);
     }
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   });
 
   $("btn-save")?.addEventListener("click", () => {
@@ -1468,19 +2289,82 @@ function wireControls() {
       setStatus("Restored saved state.", supportMode);
     }
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   });
 
   $("btn-eject")?.addEventListener("click", () => {
     stopRunLoop();
+    debuggerController.clearHit();
     if (activeAdapter && typeof activeAdapter.eject === "function") {
       activeAdapter.eject();
     }
     activeCartEntry = null;
     activeCartDigest = null;
+    updateActiveAppBanner(null);
     renderFrameToDom();
     setStatus(`Ejected cartridge from ${activeSystem?.displayName || "console"}.`, supportMode);
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   });
+
+  $("btn-toggle-debugger")?.addEventListener("click", () => {
+    debuggerController.toggleOpen();
+    refreshDebuggerPanel(true);
+  });
+
+  $("cartridge-search")?.addEventListener("input", () => {
+    rerenderActiveCartridgeCatalog();
+  });
+
+  const handleUploadedFile = async (file) => {
+    if (!file) return;
+    const maxBytes = activeSystem?.limits?.maxRomBytes ?? activeSystem?.limits?.maxCartridgeBytes;
+    if (
+      Number.isInteger(maxBytes) &&
+      maxBytes > 0 &&
+      typeof file.size === "number" &&
+      file.size > maxBytes
+    ) {
+      setStatus(
+        `Uploaded file (${file.size} B) exceeds ${activeSystem.displayName || activeSystem.systemId} limit (${maxBytes} B).`,
+        "degraded",
+      );
+      return;
+    }
+    try {
+      const buf = await file.arrayBuffer();
+      await loadLocalFile(new Uint8Array(buf), file.name || "local-cartridge");
+    } catch (err) {
+      setStatus(
+        `Failed to read local file: ${err instanceof Error ? err.message : "read error"}`,
+        "degraded",
+      );
+    }
+  };
+
+  $("cartridge-file-input")?.addEventListener("change", (ev) => {
+    const file = ev.target?.files?.[0];
+    if (file) void handleUploadedFile(file);
+  });
+
+  const wireDropTarget = (el) => {
+    if (!el) return;
+    el.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      el.setAttribute("data-drag-active", "true");
+    });
+    el.addEventListener("dragleave", () => {
+      el.removeAttribute("data-drag-active");
+    });
+    el.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      el.removeAttribute("data-drag-active");
+      const file = ev.dataTransfer?.files?.[0];
+      if (file) void handleUploadedFile(file);
+    });
+  };
+  wireDropTarget($("cartridge-dropzone"));
+  wireDropTarget(document.querySelector(".viewport-wrap"));
 
   $("text-input-form")?.addEventListener("submit", (ev) => {
     ev.preventDefault();
@@ -1497,6 +2381,7 @@ function wireControls() {
       setStatus(`Command failed: ${res.reason || res.code}`, "degraded");
     }
     renderDiagnostics();
+    refreshDebuggerPanel(true);
   });
 }
 
@@ -1504,10 +2389,12 @@ async function boot() {
   const parsed = resolveRouteFromLocation();
   mountSwitcher(parsed.framingParams);
   wireControls();
+  void syncFirstLoadNoticePreference({ checkbox: $("toggle-first-load-notice") });
 
   // Render immediate privacy-safe diagnostics & fallback notices synchronously
   // before async network fetches resolve.
   renderDiagnostics();
+  refreshDebuggerPanel(true);
   const noticesMount = $("notices-mount");
   if (noticesMount) {
     noticesMount.replaceChildren(renderNoticesDom(buildRegistryFallbackNotices(), document));
@@ -1530,10 +2417,19 @@ async function boot() {
       parsed.value.slug,
       parsed.value.sha256Prefix,
       parsed.framingParams,
+      parsed.value.appId,
     );
   }
 
   await noticesPromise;
+  void maybeShowFirstLoadNotice({
+    container: $("first-load-notice-mount"),
+    sys: activeSystem,
+    cartEntry: activeCartEntry,
+    onOpenNotices: () => {
+      $("notices-mount")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    },
+  });
   document.body.dataset.state = "ready";
 
   window.addEventListener("popstate", () => {
@@ -1544,6 +2440,7 @@ async function boot() {
         next.value.slug,
         next.value.sha256Prefix,
         next.framingParams,
+        next.value.appId,
       );
     }
   });
