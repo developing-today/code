@@ -605,8 +605,8 @@ proptest! {
         if let Some(last) = session.audit_events().last() {
             prop_assert_eq!(last.quota_charged, Quota::zero());
             prop_assert_eq!(
-                last.outcome,
-                AuditOutcome::RefusedStaleInput { token: stale, current: rev }
+                &last.outcome,
+                &AuditOutcome::RefusedStaleInput { token: stale, current: rev }
             );
         } else {
             return Err(TestCaseError::fail("audit event must be recorded"));
@@ -695,7 +695,7 @@ proptest! {
         );
         if let Some(last) = session.audit_events().last() {
             prop_assert_eq!(last.quota_charged, Quota::zero());
-            prop_assert_eq!(last.outcome, AuditOutcome::Executed);
+            prop_assert_eq!(&last.outcome, &AuditOutcome::Executed);
         } else {
             return Err(TestCaseError::fail("world.leave must be audited"));
         }
