@@ -62,6 +62,36 @@ the table when the run ends. It refuses overlapping launch permissions.
 Only a host with a verified kept-grant handler offers a standing choice.
 Replay of a permission effect remains unsupported.
 
+## Choose the admitted reader's display
+
+In the private `openPlayer` host, set `runtime.escalation.display` alongside
+the existing `pause` and `retain` functions. Omit `runtime.escalation.prompt`
+when using a display. The harness takes the graph app, publisher, build
+and name from the verified release. Only a live, authenticated top-level
+host can display a request. Neither the guest nor a catalog entry can
+select the renderer.
+
+For the web use `{ kind: "web", surface }`. On an explicitly provisioned
+private Android host use `{ kind: "android", surface, attach }`. Register
+the listener before initiating native admission. The harness calls
+`attach(ticket, signal)` on the first eligible ask with the exact
+`app`, `publisher`, `buildSha256`, packaged `slug` and fresh 64-hex
+`nonce`. Hand these values to the trusted admission owner through the
+host's private integration. Keep them out of URLs and app messages.
+The owner must verify the ticket independently, close this admission on
+abort and reject if it cannot bind the current packaged build.
+
+The Android handoff accepts one native port on the exact packaged
+player page within five seconds. The private marker is
+`id.permissions/v1/` followed by the nonce. Only the receiving host
+uses this marker. A synthetic event, a message from another window
+or a replacement port cannot take over. A missing handoff denies the
+request. There is no fallback to a browser dialog on Android.
+
+The standard packaged player does not load this private host. Its
+normal page loads, intents and guest calls never establish admission.
+Keep the original offline content policy and asset allowlist intact.
+
 ## Private Android host
 
 The trusted admission owner must bind the exact publisher, app, build
@@ -183,3 +213,15 @@ timers and scope identifiers only and supply no authorization.
 
 Independent wallet stores require a shared authority for cross-device
 limits. Standalone hosts still supply their own `escalationState`.
+
+## Check the Android reader across runtimes
+
+On Fleet with Gradle, JDK 17, Android SDK 35 and Node 24, run
+`bash test/android/reader-wire.sh` in `pkgs/id-explorer`. This runs
+the Launchpad debug unit tests before using the compiled
+Android admission and sheet classes and the JSON library from Gradle.
+The private test reader hands off its ticket, guest bytes and permission
+message. The Java fixture selects a one-use limit. The reader verifies
+the signed grant and the resulting balance for limits on either side
+of the purchase amount. This checks the protocol. WebView dispatch
+and a physical touch still require a device check.

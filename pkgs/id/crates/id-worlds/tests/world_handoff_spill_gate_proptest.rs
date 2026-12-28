@@ -60,9 +60,9 @@ proptest! {
         probe_delta in 0u64..=120_000,
     ) {
         let mut coordinator = Coordinator::new(region_map_epoch);
-        coordinator
-            .register_owner("entity-1", "region-a", owner_epoch)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        if let Err(err) = coordinator.register_owner("entity-1", "region-a", owner_epoch) {
+            return Err(TestCaseError::fail(format!("register initial owner: {err:?}")));
+        }
         let mut ops = HandoffOperations::new(coordinator);
 
         // Gate defaults to disabled and refuses new handoffs without mutating coordinator state.
@@ -84,23 +84,32 @@ proptest! {
         // Enabling allows starting a handoff; before export observation, current owner serves.
         ops.set_enabled(true);
         prop_assert!(ops.handoffs_enabled());
-        ops.begin_handoff(
+        if let Err(err) = ops.begin_handoff(
             "h-0001",
             "entity-1",
             "region-b",
             "mod-hash-1",
             "entity-payload/v1",
             requested_at,
-        )
-        .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        ) {
+            return Err(TestCaseError::fail(format!("begin handoff when enabled: {err:?}")));
+        }
 
         let source_route = ClientRoute {
             region: "region-a".to_owned(),
             owner_epoch,
         };
+        let serve_decision = match ops.route_operation(
+            "entity-1",
+            Some(&source_route),
+            OperationKind::Write,
+            requested_at,
+        ) {
+            Ok(decision) => decision,
+            Err(err) => return Err(TestCaseError::fail(format!("serve during Started: {err:?}"))),
+        };
         prop_assert_eq!(
-            ops.route_operation("entity-1", Some(&source_route), OperationKind::Write, requested_at)
-                .map_err(|error| TestCaseError::fail(error.to_string()))?,
+            serve_decision,
             RouteDecision::Serve {
                 region: "region-a".to_owned(),
                 owner_epoch,
@@ -111,15 +120,16 @@ proptest! {
             region: "region-a".to_owned(),
             owner_epoch: owner_epoch.saturating_sub(1),
         };
-        match ops
-            .route_operation(
-                "entity-1",
-                Some(&stale_epoch_route),
-                OperationKind::Read,
-                requested_at,
-            )
-            .map_err(|error| TestCaseError::fail(error.to_string()))?
-        {
+        let stale_decision = match ops.route_operation(
+            "entity-1",
+            Some(&stale_epoch_route),
+            OperationKind::Read,
+            requested_at,
+        ) {
+            Ok(decision) => decision,
+            Err(err) => return Err(TestCaseError::fail(format!("stale route decision: {err:?}"))),
+        };
+        match stale_decision {
             RouteDecision::StaleRoute(stale) => {
                 prop_assert!(stale.retryable);
                 prop_assert_eq!(stale.current_region, "region-a");
@@ -130,9 +140,12 @@ proptest! {
         }
 
         // Dispatch and observe export -> entity enters in-transit and fails closed for reads & writes.
-        let _permit = ops
-            .mark_export_dispatched("h-0001")
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        let _permit = match ops.mark_export_dispatched("h-0001") {
+            Ok(permit) => permit,
+            Err(err) => {
+                return Err(TestCaseError::fail(format!("mark export dispatched: {err:?}")));
+            }
+        };
         let export_at = requested_at.saturating_add(export_delta);
         let export_receipt = ExportReceipt {
             destination_jurisdiction: None,
@@ -145,17 +158,24 @@ proptest! {
             payload_schema: "entity-payload/v1".to_owned(),
             payload_digest: "digest-1".to_owned(),
         };
-        ops.coordinator_mut()
+        if let Err(err) = ops
+            .coordinator_mut()
             .observe_export(&export_receipt, export_at)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        {
+            return Err(TestCaseError::fail(format!("observe export: {err:?}")));
+        }
 
         // Disabling the gate mid-flight must never strand routing/status observability.
         ops.set_enabled(false);
         let now_ms = export_at.saturating_add(probe_delta);
         for kind in [OperationKind::Read, OperationKind::Write] {
-            let decision = ops
-                .route_operation("entity-1", Some(&source_route), kind, now_ms)
-                .map_err(|error| TestCaseError::fail(error.to_string()))?;
+            let decision =
+                match ops.route_operation("entity-1", Some(&source_route), kind, now_ms) {
+                    Ok(decision) => decision,
+                    Err(err) => {
+                        return Err(TestCaseError::fail(format!("in-transit decision: {err:?}")));
+                    }
+                };
             prop_assert!(matches!(decision, RouteDecision::InTransit(_)));
         }
 
@@ -191,17 +211,30 @@ proptest! {
             payload_schema: "entity-payload/v1".to_owned(),
             payload_digest: "digest-1".to_owned(),
         };
-        ops.coordinator_mut()
+        if let Err(err) = ops
+            .coordinator_mut()
             .observe_import(&import_receipt, now_ms)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
-        ops.coordinator_mut()
-            .complete("h-0001")
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
-
-        match ops
-            .route_operation("entity-1", Some(&source_route), OperationKind::Write, now_ms)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?
         {
+            return Err(TestCaseError::fail(format!("observe import: {err:?}")));
+        }
+        if let Err(err) = ops.coordinator_mut().complete("h-0001") {
+            return Err(TestCaseError::fail(format!("complete handoff: {err:?}")));
+        }
+
+        let stale_after_completion = match ops.route_operation(
+            "entity-1",
+            Some(&source_route),
+            OperationKind::Write,
+            now_ms,
+        ) {
+            Ok(decision) => decision,
+            Err(err) => {
+                return Err(TestCaseError::fail(format!(
+                    "stale source after completion: {err:?}"
+                )));
+            }
+        };
+        match stale_after_completion {
             RouteDecision::StaleRoute(stale) => {
                 prop_assert!(stale.retryable);
                 prop_assert_eq!(stale.current_region, "region-b");
@@ -214,9 +247,17 @@ proptest! {
             region: "region-b".to_owned(),
             owner_epoch: new_epoch,
         };
+        let target_decision = match ops.route_operation(
+            "entity-1",
+            Some(&target_route),
+            OperationKind::Write,
+            now_ms,
+        ) {
+            Ok(decision) => decision,
+            Err(err) => return Err(TestCaseError::fail(format!("serve at destination: {err:?}"))),
+        };
         prop_assert_eq!(
-            ops.route_operation("entity-1", Some(&target_route), OperationKind::Write, now_ms)
-                .map_err(|error| TestCaseError::fail(error.to_string()))?,
+            target_decision,
             RouteDecision::Serve {
                 region: "region-b".to_owned(),
                 owner_epoch: new_epoch,
@@ -238,23 +279,23 @@ proptest! {
         // The bootstrap lease is held by the DO at epoch 0, so the spill
         // host takes the lease by handoff (a grant is legal only while
         // no holder stands).
-        lease
-            .apply_handoff(
-                DO_WRITE_LEASE_HOLDER,
-                "spill-a",
-                1,
-                Some(now_ms + lease_ttl_ms),
-                grant_pos,
-            )
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
-        lease
-            .apply_renew(
-                "spill-a",
-                1,
-                now_ms + lease_ttl_ms + 5_000,
-                grant_pos + renew_delta,
-            )
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        if let Err(err) = lease.apply_handoff(
+            DO_WRITE_LEASE_HOLDER,
+            "spill-a",
+            1,
+            Some(now_ms + lease_ttl_ms),
+            grant_pos,
+        ) {
+            return Err(TestCaseError::fail(format!("handoff epoch 1: {err:?}")));
+        }
+        if let Err(err) = lease.apply_renew(
+            "spill-a",
+            1,
+            now_ms + lease_ttl_ms + 5_000,
+            grant_pos + renew_delta,
+        ) {
+            return Err(TestCaseError::fail(format!("renew epoch 1: {err:?}")));
+        }
 
         let verifier = StaticVerifier {
             valid_sig: true,
@@ -335,12 +376,16 @@ proptest! {
         let mut lease = WriteLease::bootstrap();
         // The bootstrap lease is held by the DO at epoch 0; the spill
         // host takes it by handoff, as in the single-writer test above.
-        lease
-            .apply_handoff(DO_WRITE_LEASE_HOLDER, "spill-eu", 1, Some(now_ms + 30_000), 10)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
-        lease
-            .apply_handoff("spill-eu", "spill-eu-2", 2, Some(now_ms + 60_000), 20)
-            .map_err(|error| TestCaseError::fail(error.to_string()))?;
+        if let Err(err) =
+            lease.apply_handoff(DO_WRITE_LEASE_HOLDER, "spill-eu", 1, Some(now_ms + 30_000), 10)
+        {
+            return Err(TestCaseError::fail(format!("handoff epoch 1: {err:?}")));
+        }
+        if let Err(err) =
+            lease.apply_handoff("spill-eu", "spill-eu-2", 2, Some(now_ms + 60_000), 20)
+        {
+            return Err(TestCaseError::fail(format!("handoff to epoch 2: {err:?}")));
+        }
 
         let expired_ev = make_evidence(
             "spill-eu",
@@ -387,6 +432,10 @@ proptest! {
         let sent = Cell::new(false);
         let res = dispatch_spill(&decision, b"never-crosses", |_| sent.set(true));
         prop_assert!(!sent.get());
-        prop_assert_eq!(res, Err(decision.denial_reasons().to_vec()));
+        let err = match res {
+            Ok(val) => return Err(TestCaseError::fail(format!("must refuse: {val:?}"))),
+            Err(err) => err,
+        };
+        prop_assert_eq!(err, decision.denial_reasons().to_vec());
     }
 }

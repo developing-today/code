@@ -467,13 +467,34 @@ try {
     ["grant", ["time.tick"]], ["revoke", ["time.tick"]], ["grant", ["time.tick"]], ["grant", ["time.tick"]],
   ]);
   await end();
+
+  // A reader can revoke from the original listing without reconnecting
+  // to the release service or starting the app. Identical bytes confer no authority.
+  const beforeReview = { ports: pairs.length, workers };
+  await choose(copy);
+  assert.equal(await permissions.count(), 0);
+  await choose(f.app);
+  assert.match(await grant.innerText(), /Receive clock ticks/);
+  assert.equal(await grant.locator("dd").nth(1).innerText(), "1");
+  await grant.getByRole("button", { name: /Revoke access for/ }).tap();
+  await permissions.getByText("Grant revoked.", { exact: true }).waitFor();
+  assert.equal(await grant.count(), 0);
+  assert.equal(await player.count(), 0);
+  assert.deepEqual({ ports: pairs.length, workers }, beforeReview);
+  assert.deepEqual((await state()).decisions.slice(7), [["revoke", ["time.tick"]]]);
+  await open.tap();
+  await start.tap();
+  assert.equal(await prompt.getByRole("checkbox", { name: "Receive clock ticks" }).isChecked(), false);
+  await allowClock();
+  await end();
   await install("no-metrics");
+  assert.equal(await permissions.count(), 0, "a replacement installation has no prior wallet controls");
   await open.tap();
   await start.tap();
   await prompt.waitFor();
   await install("no-metrics");
   await prompt.waitFor({ state: "detached" });
-  assert.equal((await state()).decisions.length, 7);
+  assert.deepEqual((await state()).decisions.slice(8), [["grant", ["time.tick"]]]);
   assert.deepEqual(errors, []);
   console.log("PASS private Store", admissionRoute, JSON.stringify({ build: sha(bytes), bytes: bytes.length,
     gzipBytes, workers, signedChoices: (await state()).decisions.length, silentReopens: 2, measured: samples.length, frames: frames.length, sessions: pairs.length, dashboardClosures: 2, withdrawn: true }));

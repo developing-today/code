@@ -37,7 +37,8 @@ final class PermissionDialog implements AutoCloseable {
     };
     private final Activity activity;
     private final WebView view;
-    private final String app, publisher, build, page;
+    private final PermissionAdmission.Session session;
+    private final String app, publisher, build;
     private final WebMessagePort port;
     private AlertDialog dialog;
     private PermissionSheet pending;
@@ -46,17 +47,14 @@ final class PermissionDialog implements AutoCloseable {
         if (pending != null) finish(pending, null);
     };
 
-    PermissionDialog(Activity owner, WebView trusted, String app, String publisher, String build) {
+    PermissionDialog(Activity owner, WebView trusted, PermissionAdmission.Session session) {
         this.activity = owner;
         this.view = trusted;
-        this.app = app;
-        this.publisher = publisher;
-        this.build = build;
-        page = OfflineAssets.page(app);
-        if (page == null || !publisher.matches("[A-Za-z0-9._-]{1,128}") ||
-                !build.matches("[0-9a-f]{64}") || !current()) {
-            throw new IllegalArgumentException("Admitted player required");
-        }
+        this.session = session;
+        app = session.request.app;
+        publisher = session.request.publisher;
+        build = session.request.build;
+        if (!current()) throw new IllegalArgumentException("Admitted player required");
         WebMessagePort[] pair = trusted.createWebMessageChannel();
         port = pair[0];
         try {
@@ -70,7 +68,8 @@ final class PermissionDialog implements AutoCloseable {
                     }
                 }
             });
-            trusted.postWebMessage(new WebMessage(PermissionSheet.PROTOCOL, new WebMessagePort[]{pair[1]}),
+            if (!current()) throw new IllegalStateException("Binding withdrawn");
+            trusted.postWebMessage(new WebMessage(session.request.protocol(), new WebMessagePort[]{pair[1]}),
                     Uri.parse("https://appassets.androidplatform.net"));
         } catch (RuntimeException unavailable) {
             close();
@@ -80,7 +79,7 @@ final class PermissionDialog implements AutoCloseable {
 
     private boolean current() {
         return !closed && !activity.isFinishing() && !activity.isDestroyed() && view.isAttachedToWindow()
-                && page.equals(view.getUrl());
+                && session.current();
     }
 
     private void receive(String data) throws JSONException {
@@ -229,5 +228,6 @@ final class PermissionDialog implements AutoCloseable {
         dismiss();
         try { port.postMessage(new WebMessage("{\"closed\":true}")); } catch (RuntimeException ignored) {}
         try { port.close(); } catch (RuntimeException ignored) {}
+        session.close();
     }
 }

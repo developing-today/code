@@ -96,22 +96,21 @@ public final class PlayerActivity extends Activity {
     private ViewerControls viewer;
     private LaunchpadAudio audio;
     private AudioBridge audioBridge;
-    private PermissionDialog permissions;
+    private final PermissionAdmission permissions = new PermissionAdmission(this::runOnUiThread);
+    private boolean resumed;
 
-    // Called only by the trusted native admission host. No intent, URL,
-    // guest message or normal offline page load can provision this port.
-    void attachPermissions(String app, String publisher, String build) {
-        detachPermissions();
-        if (history == null || app == null || !app.equals(history.current()) || player == null || !hasWindowFocus()) {
+    // The private reader calls this after admission and module load.
+    // Ordinary offline navigation never installs a permission channel.
+    PermissionAdmission.Session admitPermissions(PermissionAdmission.Request request) {
+        if (Looper.myLooper() != Looper.getMainLooper() || !hasWindowFocus())
             throw new IllegalStateException("No active admitted player");
-        }
-        permissions = new PermissionDialog(this, player, app, publisher, build);
+        return permissions.admit(request, () -> {
+            if (!resumed || player == null || history == null || !request.slug.equals(history.current()))
+                return null;
+            return player.getUrl();
+        }, session -> new PermissionDialog(this, player, session)::close);
     }
 
-    void detachPermissions() {
-        if (permissions != null) permissions.close();
-        permissions = null;
-    }
     private GamepadBridge gamepad;
     private Object backCallback;
     private WebView player;
@@ -720,7 +719,7 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
-            detachPermissions();
+            permissions.navigate(view == player ? url : null);
             cancelExit();
             files.detach();
             if (downloads != null) downloads.detach();
@@ -767,6 +766,7 @@ public final class PlayerActivity extends Activity {
                     InputStream content = BuildConfig.PRIVATE_MODULES && path.endsWith(".wasm")
                             ? bundles.openAssetPath(path) : assets.open(path);
                     if (content == null) throw new IOException("Offline module is not installed");
+                    if (path.endsWith(".wasm")) content = permissions.module(path, content);
                     if (path.endsWith("player.css")) {
                         // Hide HTTP shelf downloads (.shelf-download), browser-only file transfers,
                         // and public deal URLs that have no destination in offline mode.
@@ -812,7 +812,8 @@ public final class PlayerActivity extends Activity {
     }
 
     @Override protected void onPause() {
-        detachPermissions();
+        resumed = false;
+        permissions.detach();
         if (audio != null) audio.pause();
         if (gamepad != null) gamepad.resetMotionCache();
         if (player != null) player.onPause();
@@ -826,6 +827,7 @@ public final class PlayerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        resumed = true;
         if (audio != null) audio.resume();
         NativeAppearance.apply(this);
         if (player != null) {
@@ -836,7 +838,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private void destroyPlayer() {
-        detachPermissions();
+        permissions.navigate(null);
         cancelExit();
         files.destroy();
         if (downloads != null) downloads.destroy();

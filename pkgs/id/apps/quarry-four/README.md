@@ -39,3 +39,8 @@ bash stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & capability parity**: `app.toml` declares `purity = "pure"` and
+  `permissions = []`, matching `game/Game.roc:296-297` (`wants = |_m| "{}"`,
+  wired into `Game.program` at `game/Game.roc:24`) per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  — no host capability requests or runtime subscriptions.

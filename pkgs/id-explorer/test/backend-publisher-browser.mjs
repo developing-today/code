@@ -83,6 +83,10 @@ test("Chromium: mobile publisher submits evidence and a separate reviewer accept
   };
   const mobile = await open(true);
   const submit = button(mobile, "Submit for admission");
+  await submit.waitFor();
+  const disclosed = await mobile.locator("main").textContent();
+  assert.ok(disclosed.includes("Maximum steps " + form.maxSteps));
+  assert.ok(disclosed.includes("Step duration " + form.stepMs + " ms"));
   await submit.tap();
   await status(mobile, "Complete the required");
   assert.equal(identity.started, 0);

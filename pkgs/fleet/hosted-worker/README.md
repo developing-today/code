@@ -279,8 +279,10 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   membership never enables production access. The binding is kept
   separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
 - **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
-  the PM stack's hosted path to the message bridge, over the same
-  service binding and PM credential the console's edge Worker uses.
+  the PM stack's hosted path to the message bridge, over the
+  `BRIDGE` service binding (`service = "message-bridge"` in
+  `wrangler.toml`) and `BRIDGE_PM_TOKEN` secret (the same service
+  binding and PM credential pattern the console's edge Worker uses).
   `POST /v1/bridge/send` takes `{to, body, kind?}` — one message or
   command to an agent, a group, or all — delivered by the bridge as
   `service:pm-stack`; `GET /v1/bridge/agents` answers the registered
@@ -348,7 +350,12 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   refused here, and a decisions-scoped token is refused at every
   other door. Store: namespaced `decisions_*` tables in the
   `QUEUE_D1` binding's database when declared, else the fixture
-  store (local/dev semantics); no store wired → 503. The
+  store (local/dev semantics); no store wired → 503. Event
+  publishing (#18231): when `DECISION_EVENTS_WEBHOOK_URL` and the
+  `DECISION_EVENTS_WEBHOOK_SECRET` Worker secret are configured,
+  set definitions and `set.created` push events are dispatched
+  through the `DECISION_EVENTS` service binding (`service =
+  "decision-events"` in `wrangler.toml`, `src/worker.ts`). The
   seat-side client is `decisions-cli.ts` (submit resolution
   order: this door → local aggregator → laptop; plus the
   door-only `list`, `import --store <path>`, `draft` and

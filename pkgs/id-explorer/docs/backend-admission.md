@@ -71,11 +71,13 @@ and admission never activate live infrastructure.
 The host mounts `mountBackendSubmission` with an authenticated account,
 a proposed server project and an abort signal. Load `publisher-form.css`
 in the same private, top-level document. The form shows the immutable
-artifact, clients, requested interval and privileged dependencies.
-The service `describe` call returns an acknowledgment bound to the
-publisher, scope and signed origin. Any change to the disclosed request
-invalidates that acknowledgment. The server independently checks
-licenses, evidence, privileges and review requirements on submission.
+artifact, clients, idle behavior, step limits, requested interval and
+privileged dependencies. The service `describe` call binds the
+acknowledgment to the publisher, signed origin and exact server scope.
+Changing a client, caller or simulation setting requires a fresh
+acknowledgment for privileged access. Reordering the same clients or
+callers preserves it. The server independently checks licenses, evidence,
+privileges and review requirements on submission.
 
 Use `mountBackendDecision` for the independent reviewer. Render private
 evidence only in the host's protected viewer after a fresh evidence
