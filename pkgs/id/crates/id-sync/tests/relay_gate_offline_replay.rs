@@ -216,5 +216,8 @@ fn bounded_dedupe_capacity_tracks_occupancy_and_evictions_deterministically() {
     assert!(gate.decide(&m2, 5_002).is_forward());
     assert_eq!(gate.dedupe_len(), 2);
     assert_eq!(gate.evicted_count(), 1);
-    assert_eq!(gate.decide(&m2, 5_003), GateDecision::Refuse(GateRefusal::Duplicate));
+    assert_eq!(
+        gate.decide(&m2, 5_003),
+        GateDecision::Refuse(GateRefusal::Duplicate)
+    );
 }
