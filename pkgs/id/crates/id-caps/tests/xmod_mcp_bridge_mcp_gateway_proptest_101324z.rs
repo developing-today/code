@@ -87,17 +87,23 @@ proptest! {
         drifted[idx].ceiling = format!("mutated-{mutated_ceiling}");
 
         let drift_res = session.verify_definitions(&drifted);
-        prop_assert!(matches!(
-            drift_res,
-            Err(BridgeError::DefinitionChanged { expected, actual }) if expected == pinned && actual != pinned
-        ));
+        prop_assert!(
+            matches!(
+                drift_res,
+                Err(BridgeError::DefinitionChanged { expected, actual }) if expected == pinned && actual != pinned
+            ),
+            "expected DefinitionChanged"
+        );
         prop_assert!(session.is_terminated());
 
         // Even presenting the original definitions again cannot un-terminate the session.
-        prop_assert!(matches!(
-            session.verify_definitions(&base_defs),
-            Err(BridgeError::DefinitionChanged { .. })
-        ));
+        prop_assert!(
+            matches!(
+                session.verify_definitions(&base_defs),
+                Err(BridgeError::DefinitionChanged { .. })
+            ),
+            "expected DefinitionChanged"
+        );
         prop_assert_eq!(
             session.tool_action("world.join", &json!({})),
             Err(BridgeError::Terminated)
@@ -166,9 +172,11 @@ proptest! {
         let client = FakeClient::default();
         client.set_tools(&endpoint, vec![tool_name.clone()]);
 
-        let mut registry = McpAttachRegistry::new(RemovabilityPolicy::AllRemovable);
-        let attach_res = registry.attach(&target, AttachOrigin::Manual, &StaticResolver);
-        prop_assert!(attach_res.is_ok());
+        let mut registry = McpAttachRegistry::new(
+            RemovabilityPolicy::default().with(AttachOrigin::Config, true),
+        );
+        let attach_res = registry.attach([target.as_str()], AttachOrigin::AdminRuntime, &StaticResolver);
+        prop_assert_eq!(attach_res.staged, vec![target.clone()]);
 
         let mut gw = McpGateway::new(
             registry,
