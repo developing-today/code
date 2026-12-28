@@ -44,9 +44,14 @@ export function appEscrow({ env, market, escrow, agreement, milestone, current, 
       !access.policy.currency_frozen && !access.policy.disabled_keys?.includes(account));
     const shop = opening && shopPayment(env, world, unit);
     const snapshot = escrow.evidence.snapshot(id);
+    const delivered = snapshot.delivery.find(x => x.milestone === milestone);
+    // A prompt left open across the confirmation window cannot turn a
+    // scheduled timeout into a fresh buyer confirmation.
+    const deadline = release && delivered ?
+      Math.min(valid_until, agreement.expires, delivered.at + agreement.confirmation_ms) : valid_until;
     const scope = Object.freeze({ app, world, key, account, unit, kind, order_id, milestone });
     const live = () => env.MARKET_ESCROW === escrow && env.MARKET_ORDERS === orders &&
-      Date.now() < valid_until && current(scope) === true && access.current() &&
+      Date.now() < deadline && current(scope) === true && access.current() &&
       (!opening || shopPayment(env, world, unit) === shop) && orders.current(order) &&
       snapshot.current() && !market.caseFor(id)?.blocked;
     check(snapshot.agreement === agreement.id && !snapshot.dispute && live() &&
@@ -62,11 +67,9 @@ export function appEscrow({ env, market, escrow, agreement, milestone, current, 
     } else {
       check(["funded", "delivered"].includes(order.state) &&
         escrow.evidence.deliverable(id, milestone) && !snapshot.refund.some(x => x.milestone === milestone));
-      const delivered = snapshot.delivery.find(x => x.milestone === milestone);
       // Split orders already release each milestone on delivery. Only a
       // single allocation can require the buyer to confirm a delivery.
-      if (release) check(agreement.milestones.length === 1 && delivered && !snapshot.confirmation.length &&
-        Date.now() < Math.min(agreement.expires, delivered.at + agreement.confirmation_ms));
+      if (release) check(agreement.milestones.length === 1 && delivered && !snapshot.confirmation.length);
       body = { agreement: agreement.id, order: id, actor: account, milestone,
         action: release ? "confirm" : "refund", proof: release ? delivered.id : null,
         previous: snapshot.head, nonce, at: Date.now() };

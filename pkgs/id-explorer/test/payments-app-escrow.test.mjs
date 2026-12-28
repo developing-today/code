@@ -21,7 +21,8 @@ const month = 30 * 86_400_000;
 
 async function fixture(t, { external = false, split = false } = {}) {
   const at = Date.now();
-  t.mock.method(Date, "now", () => at);
+  const clock = { now: at };
+  t.mock.method(Date, "now", () => clock.now);
   const f = await purchaseFixture(t);
   const { currency, owner, buyer, catalog, env, actors, object, resolve, names, registry } = f;
   const seller = await signer(), unit = currency.unit, amount = "20";
@@ -103,7 +104,7 @@ async function fixture(t, { external = false, split = false } = {}) {
       agreement: agreement.id, order: id, actor: seller.id, action: "deliver", proof: receipt,
       milestone: "first", previous: null, nonce: "delivered", at }));
   }
-  return { ...f, call, deliver, market, escrow, adapter, authorization, host, state, seller, id, restart };
+  return { ...f, clock, call, deliver, market, escrow, adapter, authorization, host, state, seller, id, restart };
 }
 
 test("#32554 buyer separately approves the hold and the exact delivery, only a request ID reaches the app", async t => {
@@ -210,4 +211,15 @@ test("#32554 split terms release only the delivered milestone under the original
   await assert.rejects(call("release"), denied);
   assert.equal(state.prompts.length, 1);
   assert.equal((await escrow.settle(id)).proof.remaining, "15");
+});
+
+test("#32554 authorization crossing the confirmation deadline leaves settlement to the signed timeout", async t => {
+  const { call, id, deliver, escrow, clock, state } = await fixture(t);
+  await call("open");
+  await deliver();
+  state.afterApproval = () => { clock.now += month; };
+  await assert.rejects(call("release", { valid_until: clock.now + month + 1 }), denied);
+  assert.deepEqual(escrow.evidence.snapshot(id).confirmation, []);
+  const { proof } = await escrow.settle(id);
+  assert.equal(proof.entries.at(-1).reason, "timeout");
 });
