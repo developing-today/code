@@ -476,7 +476,7 @@ test("#32571 a session permitting two uses still obeys its signed charge rate", 
   assert.equal(await f.balance(), "27");
 });
 
-async function walletPlayer(t, { read = false, later = false, duration = "once",
+async function walletPlayer(t, { display, read = false, later = false, duration = "once",
   fail, selected = [read ? balanceKey : spendKey] } = {}) {
   const op = read ? "currency.balance.read" : "currency.charge";
   const requests = [{ id: "do", cap: op, args: read ? { unit } : { ...charge("worker-launch"), purpose: "gear" } }];
@@ -514,8 +514,8 @@ async function walletPlayer(t, { read = false, later = false, duration = "once",
   } };
   const app = await publisherApp(t, f, { currency, harness() {
     return { wallet, runtime: { ...f.runtime, grants: new Set([balanceKey, spendKey]),
-      escalation: { pause: () => () => {}, prompt(model) { asks.push(model); return [{ action: "once" }]; },
-        retain: item => item.id } } };
+      escalation: { pause: () => () => {}, ...(display ? { display } :
+        { prompt(model) { asks.push(model); return [{ action: "once" }]; } }), retain: item => item.id } } };
   } });
   const player = await app.openPlayer(f.request);
   t.after(player.disconnect);
@@ -579,3 +579,43 @@ test("#32571 a connected reader can issue a mid-run receipt for its separately i
   assert.equal(result.metering.effects, 2);
   assert.equal(await f.balance(), "27");
 });
+
+test("#32571 an admitted Android reader hands off a real mid-run charge through its dedicated port",
+  { timeout: 15000 }, async t => {
+    const win = new EventTarget();
+    win.top = win;
+    win.location = new URL("https://appassets.androidplatform.net/try/player/?app=arcade&offline=1");
+    const surface = { ownerDocument: { defaultView: win, body: { contains: el => el === surface } },
+      style: { opacity: "1" }, inert: false, isConnected: true };
+    let attached, shown;
+    const display = { kind: "android", surface, attach(ticket, lifetime) {
+      attached = ticket;
+      assert.ok(!lifetime.aborted);
+      const { port1, port2 } = new MessageChannel();
+      t.after(() => port2.close());
+      port2.onmessage = event => {
+        shown = JSON.parse(event.data);
+        port2.postMessage(JSON.stringify({ id: shown.id, choices: [
+          { action: "once", caps: { per_tx: "3", total: "3" } },
+        ] }));
+      };
+      win.receiver({ data: "id.permissions/v1/" + ticket.nonce, ports: [port1], source: null, isTrusted: true });
+    } };
+    win.addEventListener = (name, listener, options) => {
+      if (name === "message") win.receiver = listener;
+      else EventTarget.prototype.addEventListener.call(win, name, listener, options);
+    };
+    const f = await walletPlayer(t, { later: true, display });
+    assert.equal(attached, undefined);
+    const result = await f.run();
+    assert.ok(result.ok, result.reason);
+    assert.equal(attached.slug, "arcade");
+    assert.equal(shown.app, attached.app);
+    assert.equal(shown.publisher, attached.publisher);
+    assert.equal(shown.buildSha256, attached.buildSha256);
+    assert.equal(shown.requests.length, 1);
+    assert.equal(shown.later[0].payment.op, "currency.charge");
+    assert.equal(await f.balance(), "27");
+    assert.equal(f.records.length, 1);
+    assert.equal(surface.inert, false);
+  });
