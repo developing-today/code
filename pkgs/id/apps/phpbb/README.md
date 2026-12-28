@@ -27,7 +27,7 @@ Type `challenge` (or tap `[Challenge]`) to play 6 escalating forum-moderation ro
 - **App:** `phpbb` (`name = "Forums"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at route `/phpbb`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/phpbb-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["boards", "stream.post"]` (`core/App.roc` currently subscribes to `["boards"]` with empty `requests`; 20 `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["boards", "stream.post"]` ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md): `core/App.roc:1258-1259` subscribes to `["boards"]` with empty `requests`, so `"stream.post"` is not currently requested; 20 `expect` tests in `core/App.roc`)
 
 ## Hosts and checks
 
@@ -45,4 +45,4 @@ bash stdio/build.sh
 - **Server / multi-surface host (`program/main.roc` -> `App.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 - **Browser WebAssembly (`web/main.roc` -> `App.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
 - **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface backed by the same `core/App.roc` state machine.
-- **Host subscriptions & capability requests**: `core/App.roc` defines `wants = |_model| "{\"v\":1,\"subscribe\":[\"boards\"],\"requests\":[]}"`, subscribing to the `boards` host stream while declaring `permissions = ["boards", "stream.post"]` and `purity = "impure"` in `app.toml`.
+- **Host subscriptions & capability requests ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `core/App.roc:1258-1259` defines `wants = |_model| "{\"v\":1,\"subscribe\":[\"boards\"],\"requests\":[]}"`, subscribing to the `boards` host stream with empty `requests` (the `"stream.post"` permission declared in `app.toml` is not currently requested by `wants`).
