@@ -94,9 +94,18 @@ test("#32555 private publisher rotation preserves wallet consent and retires sta
   assert.equal(await current.charge(charge("renewed")), "success");
   assert.equal((await f.ledger.account(next.key)).available, "3");
   assert.equal((await f.ledger.account(f.user.id)).available, "27");
+  const submission = f.calls.find(p => p.intent.idempotency_key === "renewed");
+  const signed = f.custody.log(f.id).find(row => row.key === next.key && row.domain === "intent");
+  assert.ok(await f.custody.verify(signed, submission.intent));
+  const lookup = { unit, account: f.user.id };
+  await assert.rejects(current.balance.read(lookup), refused);
+  f.grants.set("balance.read", await link(f.user, { ...f.scope, id: "read", kinds: ["balance.read"] }));
+  assert.deepEqual(await current.balance.read(lookup), { unit, available: "27", held: "0" });
   assert.ok(f.custody.log(f.id).some(row => row.key === next.key && row.domain === "currency-call"));
   await f.transition("suspend");
+  await assert.rejects(current.balance.read(lookup), refused);
   await assert.rejects(current.charge(charge("suspended")), refused);
+  assert.ok(await f.custody.verify(signed, submission.intent));
   assert.equal((await f.ledger.account(f.user.id)).available, "27");
 });
 
