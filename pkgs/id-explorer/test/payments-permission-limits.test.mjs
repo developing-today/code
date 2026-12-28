@@ -53,6 +53,8 @@ test("#32571 dismissal cooldown survives a new authenticated wallet and app key"
   f.advance(1);
   assert.ok((await second.run()).ok);
   assert.deepEqual(f.shown, [1, 1]);
+  assert.equal(f.records()[0].pending_until, 0);
+  assert.equal(f.records()[0].blocked_until, 0);
   assert.equal(f.records().length, 1);
 });
 

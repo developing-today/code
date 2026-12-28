@@ -98,7 +98,7 @@ export async function createEscalation(input, host) {
     return host.grants?.has(ask.key) === true && (!scope || activeScope(scope, admission, host, now()));
   }
   const appId = JSON.stringify([actor, publisher, app]);
-  const limits = host.requestLimits?.(publisher, app, maxRequests, windowMs);
+  const queue = host.requestLimits?.(publisher, app, maxRequests, windowMs);
   const entries = [], lifetime = new AbortController();
   const signal = AbortSignal.any([lifetime.signal, host.signal, host.releaseSignal].filter(Boolean));
   let running = false;
@@ -246,7 +246,7 @@ export async function createEscalation(input, host) {
     const pair = JSON.stringify([appId, ask.key]), blocked = state.denials.get(pair);
     if (blocked === "never" || at < blocked) return denied;
     if (state.waiting.has(pair)) return pending;
-    const status = limits?.inspect([ask.key], at);
+    const status = queue?.inspect([ask.key], at);
     if (status) return status === "pending" ? pending : denied;
     if (charge) {
       const history = recent(at);
@@ -280,8 +280,8 @@ export async function createEscalation(input, host) {
   }
 
   function reserve(items, at) {
-    if (!limits) return;
-    const { tickets, status } = limits.reserve(items.map(item => item.ask.key), at);
+    if (!queue) return;
+    const { tickets, status } = queue.reserve(items.map(item => item.ask.key), at);
     if (status) return status === "pending" ? pending : denied;
     items.forEach((item, index) => { item.finish = tickets[index]; });
   }
@@ -305,7 +305,7 @@ export async function createEscalation(input, host) {
       try { item = prepare(effect, at, false); } catch { break; }
       if (!item.share || seen.has(item.pair)) break;
       try {
-        if (limits?.inspect([...group.map(row => row.ask.key), item.ask.key], at)) break;
+        if (queue?.inspect([...group.map(row => row.ask.key), item.ask.key], at)) break;
       } catch { break; }
       seen.add(item.pair);
       group.push(item);
