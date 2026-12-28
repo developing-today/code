@@ -80,8 +80,17 @@ try {
       const broken=JSON.stringify({...JSON.parse(envelope),state:JSON.stringify({...JSON.parse(raw),unknown:1})});
       await page.evaluate(([k,value]) => localStorage.setItem(k,value), [key,broken]);
       await page.reload();
-      await page.locator("#activity-original").waitFor({ state:"visible" });
+      const recovery = page.locator("#recovery");
+      await recovery.waitFor({ state:"visible" });
+      if (!await recovery.evaluate(el => el.open)) await recovery.locator(":scope > summary").click();
+      const original = page.getByRole("button", { name:"Download original save", exact:true });
+      await original.waitFor({ state:"visible" });
       assert.equal(await page.evaluate(k => localStorage.getItem(k),key),broken,"an incompatible original is protected");
+      const pending = page.waitForEvent("download");
+      await original.click();
+      const download = await pending;
+      assert.equal(download.suggestedFilename(),"subnet-cidr.activity.json");
+      assert.equal(await readFile(await download.path(),"utf8"),broken,"download preserves the exact original");
       assert.deepEqual(errors,[]);
       console.log("SUBNET_LEGACY_BROWSER_OK");
     } finally { await page.close(); }
