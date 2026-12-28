@@ -34,6 +34,12 @@ test("inventory separates authored inputs from missing previews and service rows
   }
   for (const id of [...groups.missing, ...groups.services, "toString", "__proto__"])
     assert.throws(() => catalogDemo(id), /builtin-preview/);
+  const steps = id => catalogDemo(id).actions.map(a => a.text ?? a.interval);
+  assert.deepEqual(steps("cal-shared").slice(2), ["as bob", "sync alice bob", "move ev1 2026-12-01 10:00 60"]);
+  assert.deepEqual(steps("aurora-reach"), ["rescue 0", "a", "A"]);
+  assert.deepEqual(steps("echo-bats"), ["d", 440, "x", 440]);
+  assert.equal(catalogDemo("irc").seed, "18446744073709551615");
+  assert.equal(catalogDemo("irc").clock, undefined);
   const slot = { id: "not-in-the-registry", service: false, actions: ["do this"] };
   assert.deepEqual(previewCoverage([slot]).missing, [slot.id]);
   assert.throws(() => previewCoverage([slot, slot]), /builtin-preview-entry/);
