@@ -366,7 +366,7 @@ proptest! {
         prop_assert!(matches!(
             verify(&wrong_owner, &tampered, valid_from),
             Err(ReceiptError::Binding(BindingError::IdentityMismatch { .. }))
-        ));
+        ), "expected IdentityMismatch for wrong owner");
 
         // 3. Properly bound key rejects corrupted signature as BadSignature.
         let mut good_reg = BindingRegistry::new();
