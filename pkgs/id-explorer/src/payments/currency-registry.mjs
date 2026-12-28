@@ -55,6 +55,31 @@ function capture(input, anchor) {
   return Object.freeze(record);
 }
 
+// Keep catalog admission and independent graph replay on the same wire
+// shape, signer checks and control transitions.
+export async function verifiedRegistration(input, anchor) {
+  const { record, signature, issuerSignature } = exact(input, ["record", "signature", "issuerSignature"]);
+  const row = capture(record, anchor), signer = anchor.operator;
+  check(await verifies(signer, signature, "currency-registration", row));
+  if (row.kind === "world") check(await verifies(row.issuer, issuerSignature, "currency-issuer", row));
+  else check(issuerSignature === null);
+  return { schema: registration, record: row, signer, signature, issuerSignature };
+}
+
+export function currencyControl(record, namespace) {
+  const row = Object.freeze(exact(record, ["namespace", "unit", "action", "previous", "rationale", "at"]));
+  check(row.namespace === namespace && unitName(row.unit) && graph(row.previous) &&
+    ["freeze", "appeal", "deny", "lift"].includes(row.action) && identifier(row.rationale) && clock(row.at));
+  return row;
+}
+
+export function checkTransition(row, current, previousAt) {
+  requireLedger(current.head === row.previous, "stale-currency-control");
+  check(previousAt <= row.at && (row.action === "freeze") === (current.status === "active"));
+  if (row.action === "appeal") check(!current.appeal_id);
+  if (row.action === "deny") check(current.appeal_id);
+}
+
 function pack(body) {
   const bytes = utf8.encode(JSON.stringify(body));
   const file = { kind: "file", format: "record", label: body.schema, hash: digest(bytes),
@@ -118,13 +143,8 @@ export class CurrencyRegistry {
   }
 
   async register(input) {
-    const { record, signature, issuerSignature } = exact(input, ["record", "signature", "issuerSignature"]);
-    const row = capture(record, this.#anchor);
-    const signer = this.#anchor.operator;
-    check(await verifies(signer, signature, "currency-registration", row));
-    if (row.kind === "world") check(await verifies(row.issuer, issuerSignature, "currency-issuer", row));
-    else check(issuerSignature === null);
-    const body = { schema: registration, record: row, signer, signature, issuerSignature };
+    const body = await verifiedRegistration(input, this.#anchor);
+    const row = body.record;
     return this.#storage.transactionSync(() => {
       const prior = this.head(row.unit);
       if (prior) {
@@ -175,10 +195,8 @@ export class CurrencyRegistry {
     const keys = ["record", "signature"];
     if (input && Object.hasOwn(input, "appellant")) keys.push("appellant");
     const { record, signature, appellant } = exact(input, keys);
-    const row = Object.freeze(exact(record, ["namespace", "unit", "action", "previous", "rationale", "at"]));
-    const { unit, action, previous } = row;
-    check(row.namespace === this.#anchor.namespace && unitName(unit) && graph(previous) &&
-      ["freeze", "appeal", "deny", "lift"].includes(action) && identifier(row.rationale) && clock(row.at));
+    const row = currencyControl(record, this.#anchor.namespace);
+    const { unit, action } = row;
     const prior = this.head(unit);
     check(prior && (keys.length === 2 || (action === "appeal" && publicKey(appellant))));
     const signer = action === "appeal" ? appellant ?? prior.issuer : this.#anchor.operator;
@@ -189,10 +207,8 @@ export class CurrencyRegistry {
     return this.#storage.transactionSync(() => {
       const current = this.head(unit);
       if (current.head === pack(body).id) return current;
-      requireLedger(current.head === previous, "stale-currency-control");
-      check(this.#latest(unit).record.at <= row.at && (action === "freeze") === (current.status === "active"));
-      if (action === "appeal") check(!current.appeal_id && allowed());
-      if (action === "deny") check(current.appeal_id);
+      checkTransition(row, current, this.#latest(unit).record.at);
+      if (action === "appeal") check(allowed());
       return this.#append(body);
     });
   }
@@ -202,6 +218,16 @@ export class CurrencyRegistry {
       limit > 0 && limit <= 100);
     return Object.freeze(this.#sql("SELECT * FROM currency_registry WHERE unit=? AND seq>? ORDER BY seq LIMIT ?",
       unit, after, limit).map(event));
+  }
+
+  // A graph binding is the durable publication cursor. Only a named
+  // predecessor in this unit's immutable history can advance it.
+  successors(unit, previous, limit) {
+    if (previous === null) return this.history(unit, 0, limit);
+    check(graph(previous) && unitName(unit));
+    const prior = event(this.#sql("SELECT * FROM currency_registry WHERE unit=? AND id=?", unit, previous)[0]);
+    check(prior);
+    return this.history(unit, prior.seq, limit);
   }
 
   provenance(id) {
