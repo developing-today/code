@@ -46,7 +46,7 @@ export function publishedAppSearch(authority, trust, lookup) {
       current: () => [...prepared.values()].every(item => item.current()),
       evidence(scope, actor) {
         const item = prepared.get(scope.binding);
-        if (actor !== reader || !item || !item.current() ||
+        if (actor !== reader || !item ||
           !Object.keys(item.base).every(key => item.base[key] === scope[key])) return null;
         const proof = item.objects.get(scope.id);
         return proof ? { ...scope, ...proof } : null;

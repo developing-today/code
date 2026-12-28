@@ -196,8 +196,10 @@ export class NamespaceSearch {
     function active() {
       if (prepare) check(prepared?.current() === true, "stale");
     }
-    return atomic(() => {
-      active();
+    // A live release can read its own catalog transaction. Check
+    // immediately around this synchronous one, with no intervening await.
+    active();
+    const answer = atomic(() => {
       check(same(before, context(trust, query, reader, pin)), "stale");
       const { policy, weights, snapshot, ceiling } = before;
       const now = Date.now(), candidates = [], admitted = new Map(), canonical = new Set();
@@ -226,8 +228,9 @@ export class NamespaceSearch {
       const release = Date.now();
       for (const { item, expires } of admitted.values())
         check(release < expires && current(sql, trust, item, reader, pin, release), "stale");
-      active();
       return Object.freeze({ ...result, trace: Object.freeze({ ...result.trace, policy, pin: pin !== null }) });
     });
+    active();
+    return answer;
   }
 }
