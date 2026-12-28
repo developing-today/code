@@ -513,7 +513,7 @@ proptest! {
             prop_assert_eq!(queue.deny(req_id, "owner", T0 + 1), Ok(()));
             prop_assert_eq!(queue.deny(req_id, "owner", T0 + 2), Err(DecideError::NotPending));
             prop_assert_eq!(queue.resolutions().len(), 1);
-            prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Denied);
+            prop_assert_eq!(queue.resolutions()[0].decision.clone(), SharedDecision::Denied);
         }
         prop_assert!(queue.pending().is_empty());
     }
@@ -550,7 +550,7 @@ proptest! {
         if check_at >= exp {
             prop_assert_eq!(expired_ids, vec![req_id]);
             prop_assert!(queue.pending().is_empty());
-            prop_assert_eq!(queue.resolutions()[0].decision, SharedDecision::Expired);
+            prop_assert_eq!(queue.resolutions()[0].decision.clone(), SharedDecision::Expired);
         } else {
             prop_assert!(expired_ids.is_empty());
             prop_assert_eq!(queue.pending().len(), 1);

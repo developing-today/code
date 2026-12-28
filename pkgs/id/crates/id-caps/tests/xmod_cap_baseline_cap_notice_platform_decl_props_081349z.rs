@@ -361,7 +361,7 @@ proptest! {
         let uncomp = uncomputable_notice(&world_name, policy);
         prop_assert!(uncomp.uncomputable);
         prop_assert!(uncomp.should_prompt());
-        prop_assert_eq!(uncomp.world_name, world_name);
+        prop_assert_eq!(uncomp.world_name, world_name.clone());
         prop_assert_eq!(uncomp.grant_on_use, policy == "grant-on-use");
         prop_assert_eq!(uncomp.client_side.len(), 1);
         prop_assert!(uncomp.client_side[0].deniable);
