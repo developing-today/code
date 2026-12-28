@@ -77,7 +77,7 @@ cd "$ID_DIR" || exit 2
 SUITES_voiding_authority="cargo test --test voiding_scenarios --test voiding_properties"
 SUITES_delegation_voiding="cargo test --test delegation_voiding_scenarios"
 SUITES_frontier_mapping="cargo test -p id-core --lib membership::frontier && cargo test --test membership_properties --test membership_scenarios"
-SUITES_tag_fold_clear="cargo test --lib tag_claims && cargo test --test tag_claims --test tag_index"
+SUITES_tag_fold_clear="cargo test -p id-store --lib tag_claims && cargo test --test tag_claims --test tag_index"
 
 run_suites() {
   # $1 = space-separated suite commands joined by &&

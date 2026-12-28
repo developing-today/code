@@ -1578,9 +1578,7 @@ use atlas_core::embed::QueryEmbedder;
 use atlas_core::embed_cache::{
     CachingEmbedder, QueryEmbeddingCache, RawQueryEmbedder, SharedEmbeddingStore, cache_key,
 };
-use atlas_core::shards::{
-    MergeProof, ShardEmbeddingStore, fanout_scan_streaming,
-};
+use atlas_core::shards::{MergeProof, ShardEmbeddingStore, fanout_scan_streaming};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
 /// #34352 oracle: the monolith (union store, identical statement).
@@ -1648,14 +1646,26 @@ fn fanout_ties_at_the_cutoff_are_resolved_by_pulling() {
     write_shard(
         &dir,
         "atlas-core-internal-work-01",
-        &[Chunk { id: 100, sens: "personal", vec: q.clone() }],
+        &[Chunk {
+            id: 100,
+            sens: "personal",
+            vec: q.clone(),
+        }],
     );
     write_shard(
         &dir,
         "atlas-core-internal-work-02",
         &[
-            Chunk { id: 1, sens: "personal", vec: q.clone() },
-            Chunk { id: 2, sens: "personal", vec: Rng(9).vec() },
+            Chunk {
+                id: 1,
+                sens: "personal",
+                vec: q.clone(),
+            },
+            Chunk {
+                id: 2,
+                sens: "personal",
+                vec: Rng(9).vec(),
+            },
         ],
     );
     let set = discover(
@@ -1702,7 +1712,12 @@ fn streaming_pages_match_one_shot_and_cancellation_stops_work() {
     let c = corpus("streaming", 53);
     let conn = LogConnector::new(vec![]);
     let set = Arc::new(c.discover(&conn, Tier::Internal).unwrap());
-    let be = ShardedBackend::new(Monolith { seen: Mutex::new(vec![]) }, Arc::clone(&set));
+    let be = ShardedBackend::new(
+        Monolith {
+            seen: Mutex::new(vec![]),
+        },
+        Arc::clone(&set),
+    );
     let f = filters("personal");
     let q = Rng(4).vec();
     let bq = BranchQuery {
@@ -1731,9 +1746,7 @@ fn streaming_pages_match_one_shot_and_cancellation_stops_work() {
             events.lock().unwrap().push(format!("done:{branch}"));
         }
     };
-    let (pools, proofs) = be
-        .branch_pools_streaming(&bq, &f, &cancel, &sink)
-        .unwrap();
+    let (pools, proofs) = be.branch_pools_streaming(&bq, &f, &cancel, &sink).unwrap();
     assert_eq!(pools.vector, one_shot.vector);
     assert!(!proofs.is_empty() && proofs.iter().all(|p| p.shards.iter().all(|s| s.settled)));
     let ev = events.lock().unwrap();
@@ -1747,7 +1760,11 @@ fn streaming_pages_match_one_shot_and_cancellation_stops_work() {
         .flat_map(|(_, ids)| ids.iter().copied())
         .collect();
     for h in &pools.vector {
-        assert!(paged.contains(&h.chunk_id), "hit {} never streamed", h.chunk_id);
+        assert!(
+            paged.contains(&h.chunk_id),
+            "hit {} never streamed",
+            h.chunk_id
+        );
     }
 
     // Cancel before the call: no page is emitted, the error is the
@@ -1771,7 +1788,12 @@ fn streaming_pages_match_one_shot_and_cancellation_stops_work() {
     let mut slow = LogConnector::new(vec![]);
     slow.scan_delay = Duration::from_millis(300);
     let slow_set = Arc::new(c.discover(&slow, Tier::Internal).unwrap());
-    let slow_be = ShardedBackend::new(Monolith { seen: Mutex::new(vec![]) }, slow_set);
+    let slow_be = ShardedBackend::new(
+        Monolith {
+            seen: Mutex::new(vec![]),
+        },
+        slow_set,
+    );
     let flag = Arc::new(AtomicBool::new(false));
     let flag2 = Arc::clone(&flag);
     let started = std::time::Instant::now();
@@ -1810,14 +1832,9 @@ fn fanout_scan_streaming_matches_one_shot() {
     };
     let one_shot = fanout_scan(&set, &fq).unwrap();
     let pages = AtomicU32::new(0);
-    let streamed = fanout_scan_streaming(
-        &set,
-        &fq,
-        &AtomicBool::new(false),
-        &mut |_page| {
-            pages.fetch_add(1, Ordering::SeqCst);
-        },
-    )
+    let streamed = fanout_scan_streaming(&set, &fq, &AtomicBool::new(false), &mut |_page| {
+        pages.fetch_add(1, Ordering::SeqCst);
+    })
     .unwrap();
     assert_eq!(streamed.hits, one_shot.hits);
     assert!(pages.load(Ordering::SeqCst) > 0);
@@ -1884,8 +1901,7 @@ fn in_shard_embedding_cache_skips_the_embedder_on_repeat() {
     let probe = ShardEmbeddingStore::new(Arc::clone(&set));
     let key = cache_key("snowflake-arctic-embed-m-v2.0", "test-rev", "hello atlas");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while SharedEmbeddingStore::get(&probe, &key).is_none()
-        && std::time::Instant::now() < deadline
+    while SharedEmbeddingStore::get(&probe, &key).is_none() && std::time::Instant::now() < deadline
     {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1905,7 +1921,9 @@ fn in_shard_embedding_cache_skips_the_embedder_on_repeat() {
     for (name, _) in &c.all {
         let con = rusqlite::Connection::open(c.dir.join(format!("{name}.db"))).unwrap();
         let n: i64 = con
-            .query_row("SELECT COUNT(*) FROM query_embedding_cache", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM query_embedding_cache", [], |r| {
+                r.get(0)
+            })
             .unwrap_or(0);
         found += n;
     }

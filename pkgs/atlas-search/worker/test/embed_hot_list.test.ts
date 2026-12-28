@@ -139,10 +139,9 @@ describe("worker hot list (#34352)", () => {
     expect(counts.search).toBe(s0 + 2);
     expect(counts.embed).toBe(e0 + 1);
 
-    const inspect = await SELF.fetch(
-      "https://worker.test/v1/cache/inspect?query=hot%20list%20e2e&k=11",
-      { headers: GATE },
-    );
+    const inspect = await SELF.fetch("https://worker.test/v1/cache/inspect?query=hot%20list%20e2e&k=11", {
+      headers: GATE,
+    });
     expect(inspect.status).toBe(200);
     const meta = (await inspect.json()) as Record<string, unknown>;
     expect(meta.has_embedding).toBe(true);

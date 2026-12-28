@@ -1988,7 +1988,10 @@ impl JobManager {
                 // A search that stopped because the client went
                 // away is a clean stop, not a failure.
                 if cancel.load(Ordering::SeqCst)
-                    && e.body.error.message.contains(atlas_core::shards::FANOUT_CANCELLED)
+                    && e.body
+                        .error
+                        .message
+                        .contains(atlas_core::shards::FANOUT_CANCELLED)
                 {
                     return Err(ServerError::stream_cancelled());
                 }
@@ -5100,210 +5103,207 @@ mod tests {
         assert!(parse_cursor("+a").is_err());
     }
 
-use super::server_ws::accept_key;
-use super::*;
-use std::io::{Read, Write};
+    use super::server_ws::accept_key;
+    use super::*;
+    use std::io::{Read, Write};
 
-/// An engine whose streaming search blocks until its cancel
-/// flag is set (or a 30 s backstop), then reports the
-/// cancellation — the observable stand-in for a fan-out that
-/// stops when told.
-struct CancellableEngine {
-    observed_cancel: Arc<AtomicBool>,
-    started: Arc<AtomicBool>,
-}
-
-impl SearchEngine for CancellableEngine {
-    fn search(
-        &self,
-        _request: &SearchRequest,
-        _filters: &Filters,
-        _branch_states: &Arc<Mutex<BranchStates>>,
-    ) -> Result<Json, ServerError> {
-        Ok(json!({"results": []}))
+    /// An engine whose streaming search blocks until its cancel
+    /// flag is set (or a 30 s backstop), then reports the
+    /// cancellation — the observable stand-in for a fan-out that
+    /// stops when told.
+    struct CancellableEngine {
+        observed_cancel: Arc<AtomicBool>,
+        started: Arc<AtomicBool>,
     }
 
-    fn search_streaming(
-        &self,
-        _request: &SearchRequest,
-        _filters: &Filters,
-        cancel: &AtomicBool,
-        _sink: &(dyn Fn(BranchStreamEvent) + Sync),
-    ) -> Result<(Json, Vec<MergeProof>), ServerError> {
-        self.started.store(true, Ordering::SeqCst);
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !cancel.load(Ordering::SeqCst) {
-            if Instant::now() >= deadline {
-                return Ok((json!({"results": []}), Vec::new()));
+    impl SearchEngine for CancellableEngine {
+        fn search(
+            &self,
+            _request: &SearchRequest,
+            _filters: &Filters,
+            _branch_states: &Arc<Mutex<BranchStates>>,
+        ) -> Result<Json, ServerError> {
+            Ok(json!({"results": []}))
+        }
+
+        fn search_streaming(
+            &self,
+            _request: &SearchRequest,
+            _filters: &Filters,
+            cancel: &AtomicBool,
+            _sink: &(dyn Fn(BranchStreamEvent) + Sync),
+        ) -> Result<(Json, Vec<MergeProof>), ServerError> {
+            self.started.store(true, Ordering::SeqCst);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !cancel.load(Ordering::SeqCst) {
+                if Instant::now() >= deadline {
+                    return Ok((json!({"results": []}), Vec::new()));
+                }
+                std::thread::sleep(Duration::from_millis(5));
             }
+            self.observed_cancel.store(true, Ordering::SeqCst);
+            Err(ServerError::new(
+                500,
+                "search_failed",
+                atlas_core::shards::FANOUT_CANCELLED,
+            ))
+        }
+
+        fn chunk(
+            &self,
+            _chunk_id: i64,
+            _neighbors: usize,
+            _ceiling: ProtoSensitivity,
+            _scope: Option<&atlas_core::launchpad::LaunchpadScope>,
+        ) -> Result<Json, ServerError> {
+            Err(ServerError::new(404, "chunk_not_found", "no chunks"))
+        }
+
+        fn embedder_state(&self) -> String {
+            "ready".to_string()
+        }
+    }
+
+    fn ws_connect(addr: SocketAddr, token: &str) -> (TcpStream, String) {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        let key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let req = format!(
+            "GET /v1/search/stream HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\n\r\n"
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            s.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        assert!(head.contains("101"), "{head}");
+        assert!(head.contains(&accept_key(key)), "{head}");
+        (s, head)
+    }
+
+    fn ws_send_text(s: &mut TcpStream, text: &str) {
+        let mask = [0xAA, 0xBB, 0xCC, 0xDD];
+        let payload = text.as_bytes();
+        assert!(payload.len() < 126);
+        let mut frame = vec![0x81u8, 0x80 | payload.len() as u8];
+        frame.extend_from_slice(&mask);
+        frame.extend(
+            payload
+                .iter()
+                .enumerate()
+                .map(|(i, b)| b ^ mask[i % 4])
+                .collect::<Vec<_>>(),
+        );
+        s.write_all(&frame).unwrap();
+    }
+
+    fn ws_send_close(s: &mut TcpStream) {
+        let mask = [1u8, 2, 3, 4];
+        let mut frame = vec![0x88u8, 0x80];
+        frame.extend_from_slice(&mask);
+        s.write_all(&frame).unwrap();
+    }
+
+    fn ws_read_text(s: &mut TcpStream) -> Json {
+        let mut h = [0u8; 2];
+        s.read_exact(&mut h).unwrap();
+        assert_eq!(h[0] & 0x0F, 0x1, "expected a text frame, got {h:?}");
+        let mut len = (h[1] & 0x7F) as usize;
+        if len == 126 {
+            let mut ext = [0u8; 2];
+            s.read_exact(&mut ext).unwrap();
+            len = u16::from_be_bytes(ext) as usize;
+        } else if len == 127 {
+            let mut ext = [0u8; 8];
+            s.read_exact(&mut ext).unwrap();
+            len = u64::from_be_bytes(ext) as usize;
+        }
+        let mut payload = vec![0u8; len];
+        s.read_exact(&mut payload).unwrap();
+        serde_json::from_slice(&payload).unwrap()
+    }
+
+    #[test]
+    fn streaming_search_flows_meta_then_final_with_the_one_shot_page() {
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let (mut s, _) = ws_connect(handle.addr, PERSONAL_TOKEN);
+        ws_send_text(&mut s, r#"{"query":"alpha","mode":"hybrid"}"#);
+        let meta = ws_read_text(&mut s);
+        assert_eq!(meta["type"], "meta");
+        // Shallow, unfiltered, default depth: the rule says
+        // one-shot is the right transport; the socket still works.
+        assert_eq!(meta["activated"], false);
+        let final_frame = ws_read_text(&mut s);
+        assert_eq!(final_frame["type"], "final");
+        let page = &final_frame["page"];
+        assert_eq!(page["status"], "done");
+        assert_eq!(page["total_results"], 2);
+        assert_eq!(page["results"].as_array().unwrap().len(), 2);
+        assert!(final_frame["merge_proofs"].is_array());
+    }
+
+    #[test]
+    fn streaming_activation_rule_reports_filtered_searches() {
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let (mut s, _) = ws_connect(handle.addr, PERSONAL_TOKEN);
+        ws_send_text(&mut s, r#"{"query":"alpha","filters":{"kind":["chat"]}}"#);
+        let meta = ws_read_text(&mut s);
+        assert_eq!(meta["type"], "meta");
+        assert_eq!(meta["activated"], true);
+        let final_frame = ws_read_text(&mut s);
+        assert_eq!(final_frame["type"], "final");
+    }
+
+    #[test]
+    fn closing_the_socket_cancels_the_search() {
+        let observed_cancel = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(AtomicBool::new(false));
+        let engine = Arc::new(CancellableEngine {
+            observed_cancel: Arc::clone(&observed_cancel),
+            started: Arc::clone(&started),
+        });
+        let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
+        let (mut s, _) = ws_connect(handle.addr, PERSONAL_TOKEN);
+        ws_send_text(&mut s, r#"{"query":"alpha"}"#);
+        let meta = ws_read_text(&mut s);
+        assert_eq!(meta["type"], "meta");
+        // Wait until the search is actually running, then close:
+        // the user cancelling, editing, selecting or leaving are
+        // all this same close on the wire.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !started.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "search never started");
             std::thread::sleep(Duration::from_millis(5));
         }
-        self.observed_cancel.store(true, Ordering::SeqCst);
-        Err(ServerError::new(
-            500,
-            "search_failed",
-            atlas_core::shards::FANOUT_CANCELLED,
-        ))
+        ws_send_close(&mut s);
+        drop(s);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !observed_cancel.load(Ordering::SeqCst) {
+            assert!(
+                Instant::now() < deadline,
+                "the search never observed the socket close as a cancellation"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
-    fn chunk(
-        &self,
-        _chunk_id: i64,
-        _neighbors: usize,
-        _ceiling: ProtoSensitivity,
-        _scope: Option<&atlas_core::launchpad::LaunchpadScope>,
-    ) -> Result<Json, ServerError> {
-        Err(ServerError::new(404, "chunk_not_found", "no chunks"))
+    #[test]
+    fn streaming_requires_auth() {
+        let (handle, _calls) = start(RuntimeLimits::default(), None);
+        let mut s = TcpStream::connect(handle.addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+        let req = "GET /v1/search/stream HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+        s.write_all(req.as_bytes()).unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            s.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        assert!(head.contains("401"), "{head}");
     }
-
-    fn embedder_state(&self) -> String {
-        "ready".to_string()
-    }
-}
-
-fn ws_connect(addr: SocketAddr, token: &str) -> (TcpStream, String) {
-    let mut s = TcpStream::connect(addr).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
-    let key = "dGhlIHNhbXBsZSBub25jZQ==";
-    let req = format!(
-        "GET /v1/search/stream HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Bearer {token}\r\n\r\n"
-    );
-    s.write_all(req.as_bytes()).unwrap();
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        s.read_exact(&mut byte).unwrap();
-        head.push(byte[0]);
-    }
-    let head = String::from_utf8(head).unwrap();
-    assert!(head.contains("101"), "{head}");
-    assert!(head.contains(&accept_key(key)), "{head}");
-    (s, head)
-}
-
-fn ws_send_text(s: &mut TcpStream, text: &str) {
-    let mask = [0xAA, 0xBB, 0xCC, 0xDD];
-    let payload = text.as_bytes();
-    assert!(payload.len() < 126);
-    let mut frame = vec![0x81u8, 0x80 | payload.len() as u8];
-    frame.extend_from_slice(&mask);
-    frame.extend(
-        payload
-            .iter()
-            .enumerate()
-            .map(|(i, b)| b ^ mask[i % 4])
-            .collect::<Vec<_>>(),
-    );
-    s.write_all(&frame).unwrap();
-}
-
-fn ws_send_close(s: &mut TcpStream) {
-    let mask = [1u8, 2, 3, 4];
-    let mut frame = vec![0x88u8, 0x80];
-    frame.extend_from_slice(&mask);
-    s.write_all(&frame).unwrap();
-}
-
-fn ws_read_text(s: &mut TcpStream) -> Json {
-    let mut h = [0u8; 2];
-    s.read_exact(&mut h).unwrap();
-    assert_eq!(h[0] & 0x0F, 0x1, "expected a text frame, got {h:?}");
-    let mut len = (h[1] & 0x7F) as usize;
-    if len == 126 {
-        let mut ext = [0u8; 2];
-        s.read_exact(&mut ext).unwrap();
-        len = u16::from_be_bytes(ext) as usize;
-    } else if len == 127 {
-        let mut ext = [0u8; 8];
-        s.read_exact(&mut ext).unwrap();
-        len = u64::from_be_bytes(ext) as usize;
-    }
-    let mut payload = vec![0u8; len];
-    s.read_exact(&mut payload).unwrap();
-    serde_json::from_slice(&payload).unwrap()
-}
-
-#[test]
-fn streaming_search_flows_meta_then_final_with_the_one_shot_page() {
-    let (handle, _calls) = start(RuntimeLimits::default(), None);
-    let (mut s, _) = ws_connect(handle.addr, PERSONAL_TOKEN);
-    ws_send_text(&mut s, r#"{"query":"alpha","mode":"hybrid"}"#);
-    let meta = ws_read_text(&mut s);
-    assert_eq!(meta["type"], "meta");
-    // Shallow, unfiltered, default depth: the rule says
-    // one-shot is the right transport; the socket still works.
-    assert_eq!(meta["activated"], false);
-    let final_frame = ws_read_text(&mut s);
-    assert_eq!(final_frame["type"], "final");
-    let page = &final_frame["page"];
-    assert_eq!(page["status"], "done");
-    assert_eq!(page["total_results"], 2);
-    assert_eq!(page["results"].as_array().unwrap().len(), 2);
-    assert!(final_frame["merge_proofs"].is_array());
-}
-
-#[test]
-fn streaming_activation_rule_reports_filtered_searches() {
-    let (handle, _calls) = start(RuntimeLimits::default(), None);
-    let (mut s, _) = ws_connect(handle.addr, PERSONAL_TOKEN);
-    ws_send_text(
-        &mut s,
-        r#"{"query":"alpha","filters":{"kind":["chat"]}}"#,
-    );
-    let meta = ws_read_text(&mut s);
-    assert_eq!(meta["type"], "meta");
-    assert_eq!(meta["activated"], true);
-    let final_frame = ws_read_text(&mut s);
-    assert_eq!(final_frame["type"], "final");
-}
-
-#[test]
-fn closing_the_socket_cancels_the_search() {
-    let observed_cancel = Arc::new(AtomicBool::new(false));
-    let started = Arc::new(AtomicBool::new(false));
-    let engine = Arc::new(CancellableEngine {
-        observed_cancel: Arc::clone(&observed_cancel),
-        started: Arc::clone(&started),
-    });
-    let handle = start_server(settings(RuntimeLimits::default()), engine).unwrap();
-    let (mut s, _) = ws_connect(handle.addr, PERSONAL_TOKEN);
-    ws_send_text(&mut s, r#"{"query":"alpha"}"#);
-    let meta = ws_read_text(&mut s);
-    assert_eq!(meta["type"], "meta");
-    // Wait until the search is actually running, then close:
-    // the user cancelling, editing, selecting or leaving are
-    // all this same close on the wire.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !started.load(Ordering::SeqCst) {
-        assert!(Instant::now() < deadline, "search never started");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    ws_send_close(&mut s);
-    drop(s);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !observed_cancel.load(Ordering::SeqCst) {
-        assert!(
-            Instant::now() < deadline,
-            "the search never observed the socket close as a cancellation"
-        );
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-#[test]
-fn streaming_requires_auth() {
-    let (handle, _calls) = start(RuntimeLimits::default(), None);
-    let mut s = TcpStream::connect(handle.addr).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
-    let req = "GET /v1/search/stream HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
-    s.write_all(req.as_bytes()).unwrap();
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        s.read_exact(&mut byte).unwrap();
-        head.push(byte[0]);
-    }
-    let head = String::from_utf8(head).unwrap();
-    assert!(head.contains("401"), "{head}");
-}
 }

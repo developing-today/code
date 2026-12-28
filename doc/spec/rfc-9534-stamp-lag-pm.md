@@ -37,12 +37,12 @@ RFC 9534 extends STAMP with a **Micro-session ID TLV** so that per-member-link S
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
 ```
 
-| Field | Size | Description |
-| --- | --- | --- |
-| `STAMP TLV Flags` | 1 octet | Standard STAMP TLV flags per RFC 8972 (U, M, I bits). |
-| `Type` | 1 octet | `11` (IANA-allocated `Micro-session ID` TLV). |
-| `Length` | 2 octets | Fixed value `4` (octets). |
-| `Sender Micro-session ID` | 2 octets | Locally unique identifier for the micro session at the Session-Sender. |
+| Field                        | Size     | Description                                                                                              |
+| ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------- |
+| `STAMP TLV Flags`            | 1 octet  | Standard STAMP TLV flags per RFC 8972 (U, M, I bits).                                                    |
+| `Type`                       | 1 octet  | `11` (IANA-allocated `Micro-session ID` TLV).                                                            |
+| `Length`                     | 2 octets | Fixed value `4` (octets).                                                                                |
+| `Sender Micro-session ID`    | 2 octets | Locally unique identifier for the micro session at the Session-Sender.                                   |
 | `Reflector Micro-session ID` | 2 octets | Locally unique identifier for the micro session at the Session-Reflector (`0` if unknown to the Sender). |
 
 ## 4. Operational Procedures
@@ -70,6 +70,6 @@ RFC 9534 assumes a directly connected one-hop LAG between mutually identified pe
 
 ## 6. IANA Considerations
 
-| Registry | Value | Description | Reference |
-| --- | --- | --- | --- |
-| `STAMP TLV Types` | `11` | `Micro-session ID` | RFC 9534 |
+| Registry          | Value | Description        | Reference |
+| ----------------- | ----- | ------------------ | --------- |
+| `STAMP TLV Types` | `11`  | `Micro-session ID` | RFC 9534  |
