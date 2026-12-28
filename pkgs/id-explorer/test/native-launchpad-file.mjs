@@ -70,14 +70,14 @@ async function exercise() {
   const actions = [{ op: "restore", text: start.results[2] },
     { op: "input", participant: 1, text: "add m1 Milk" }, { op: "records" },
     { op: "touch", participant: 1, text: "check m1" }, { op: "records" }];
-  const run = await launch(rows(bytes), fixture.key, actions);
+  const playback = await launch(rows(bytes), fixture.key, actions);
   for (const [i, done] of [false, true].entries()) {
-    assert.ok(JSON.parse(run.results[i]).tasks.some(x => x.id === "m1" && x.text === "Milk" && x.done === done));
+    assert.ok(JSON.parse(playback.results[i]).tasks.some(x => x.id === "m1" && x.text === "Milk" && x.done === done));
   }
   async function replay(module) {
     const delivered = rows(module);
     assert.deepEqual((await launch(delivered, fixture.key, firstFrame, start.events)).results, start.results);
-    assert.deepEqual((await launch(delivered, fixture.key, actions, run.events)).results, run.results);
+    assert.deepEqual((await launch(delivered, fixture.key, actions, playback.events)).results, playback.results);
   }
   const label = "Checklist", name = "apps/checklist", hash = digest(bytes);
   const file = { kind: "file", label, format: "bytes", size: bytes.length, hash, sources: [] };
@@ -166,6 +166,6 @@ async function exercise() {
   const rebound = (await load(selected)).blobs.get(hash);
   assert.deepEqual(rebound, bytes);
   await replay(rebound);
-  console.log(JSON.stringify({ mode: mode ?? "owned", replay: "cold and rebound", fuel: run.metering.fuel }));
+  console.log(JSON.stringify({ mode: mode ?? "owned", replay: "cold and rebound", fuel: playback.metering.fuel }));
   console.log(JSON.stringify({ build, root, coldBytes: bytes.length, warmBytes: 0, reboundBytes: 0 }));
 }
