@@ -206,7 +206,9 @@ export function placedExecutor({ storage, pool, local, route, edgeRegion }) {
     output.receipt.bandwidthBytes = Math.max(output.receipt.bandwidthBytes, wire);
     check(held(instance, sequence));
     clear(instance, sequence);
-    return output;
+    // Keep actual request and reply bytes separate from the budget charge.
+    // The receiving service cannot set this field in its receipt.
+    return { ...output, wireBytes: wire };
   }
   async function drain(instance) {
     const slot = pool.reservation(instance);

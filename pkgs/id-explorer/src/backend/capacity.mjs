@@ -261,10 +261,23 @@ export function backendCapacity({ storage, policy, allowed, now = Date.now }) {
     }));
   }
 
+  // A roster lookup must not roll over the budget window, grant activity
+  // credit or require the authority to reconcile unsettled reservations.
+  function meter(instance) {
+    const slot = lookup(instance);
+    permit("meter", slot);
+    const [{ policy: pinned, state: text }] = sql("SELECT * FROM backend_pool WHERE id=1");
+    const state = JSON.parse(text), at = now();
+    check(pinned === policyText && natural(at) && at >= state.at);
+    const app = state.apps[p.budgets.findIndex(row => row.backend === slot.backend)];
+    permit("meter", slot);
+    return app.pause ? null : slot.tags;
+  }
+
   function report() {
     return commit("aggregate", null, state => ({
       at: state.at, window: state.window, backends: summarize(state), history: state.history,
     }));
   }
-  return Object.freeze({ pulse, demand, reserve, settle, recover, reservation, report });
+  return Object.freeze({ pulse, demand, reserve, settle, recover, reservation, meter, report });
 }
