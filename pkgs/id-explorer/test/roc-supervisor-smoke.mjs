@@ -1,6 +1,6 @@
 // Explicit Fleet integration target. Requires the pinned static Linux compiler
-// and the trusted, prebuilt wasm32 platform host. Never scans an upload.
-// ROC [--save-receipt FILE | --check-receipt FILE SHA256], absolute paths only.
+// and the trusted, prebuilt wasm32 platform host. Owned fixtures only.
+// ROC [--submit | --save-receipt FILE | --check-receipt FILE SHA256], absolute paths only.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
@@ -9,14 +9,16 @@ import { descriptor, digest } from "../graph/pack.mjs";
 import { rocReleaseArchive } from "../src/roc-release-archive.mjs";
 import { fixtureArchive, installRebuild, loadReceipt, receipt, saveReceipt } from "./roc-supervisor-reproduction.mjs";
 import { checklistPublication, replayRebuild } from "./roc-supervisor-release.mjs";
+import { submitRocEntry } from "../scripts/roc-submission.mjs";
 import { buildOrReuseAuthorized } from "../scripts/roc-builder.mjs";
 
 const [compiler, mode, file, pin] = process.argv.slice(2);
 const absolute = path => typeof path === "string" && isAbsolute(path);
 if (!absolute(compiler) || !(process.argv.length === 3 ||
+    (mode === "--submit" && process.argv.length === 4) ||
     (mode === "--save-receipt" && absolute(file) && process.argv.length === 5) ||
     (mode === "--check-receipt" && absolute(file) && /^[a-f0-9]{64}$/.test(pin) && process.argv.length === 6))) {
-  console.error("Usage: node test/roc-supervisor-smoke.mjs ROC [--save-receipt FILE | --check-receipt FILE SHA256]");
+  console.error("Usage: node test/roc-supervisor-smoke.mjs ROC [--submit | --save-receipt FILE | --check-receipt FILE SHA256]");
   process.exit(2);
 }
 const previous = mode === "--check-receipt" ? await loadReceipt(file, pin) : null;
@@ -53,7 +55,7 @@ const pins = {
   compiler: sha(await readFile(compiler)),
   isolate: sha(await readFile(new URL("../scripts/roc-supervisor.py", import.meta.url))),
 };
-const publication = await checklistPublication(inputs.get(source).bytes);
+const publication = await checklistPublication(inputs.get(source).bytes, mode === "--submit");
 try {
   await compileAndReplay();
 } finally {
@@ -80,11 +82,32 @@ async function compileAndReplay() {
     builder: Buffer.from(await crypto.subtle.exportKey("raw", builder.publicKey)).toString("hex") }, cache);
   const runner = { compiler, signingKey: builder.privateKey };
   console.log("Owned build inputs", inputs.size, service.compiler, service.isolate);
-  const { packet: built, candidate: proof, cacheHit } = await buildOrReuseAuthorized(source, service, runner);
+  let build = runner => buildOrReuseAuthorized(source, service, runner);
+  if (mode === "--submit") {
+    const { file, bytes, ...decision } = inputs.get(source);
+    inputs.delete(source);
+    const { origin, cookie, ...host } = publication.upload;
+    const profile = { ...service, authorizeEntry(grant) {
+      assert.equal(grant.actor, publication.publisher);
+      assert.equal(grant.id, source);
+      assert.deepEqual(grant.file, file);
+      return decision;
+    } };
+    build = runner => submitRocEntry(new Request(origin + "/owned", {
+      method: "POST", headers: { origin, cookie, "content-type": "text/plain",
+        "content-length": String(bytes.length) }, body: bytes,
+    }), { origin, ...host, profile }, runner);
+  }
+  const { packet: built, candidate: proof, cacheHit } = await build(runner);
   assert.equal(cacheHit, false);
   console.log("Isolated compiler", JSON.parse(proof.record).used, "sha256", sha(proof.bytes));
   // A valid authorized reuse needs no Linux compiler or signing key.
-  const reused = await buildOrReuseAuthorized(source, service);
+  const reused = await build();
+  if (mode === "--submit") {
+    assert.equal(reused.source, source);
+    assert.notEqual(JSON.parse(proof.record).recipe.scope, service.scope);
+    console.log("Authenticated publisher entry", source);
+  }
   assert.equal(reused.cacheHit, true);
   assert.equal("candidate" in reused, false);
   const hit = reused.packet;
@@ -93,7 +116,7 @@ async function compileAndReplay() {
   assert.deepEqual(hit.bytes, proof.bytes);
   assert.equal(cache.size, 1);
   const { demo, manifest } = await publication.verify({ source, hit, proof, archive: cache.values().next().value,
-    authority: admission.publicKey, openArchive: access => rocReleaseArchive(source, service, access) });
+    authority: admission.publicKey, openArchive: reused.openArchive ?? (access => rocReleaseArchive(source, service, access)) });
   const fresh = receipt({ proof, cache, hit });
   console.log("Checklist compiler inputs", fresh.inputs, fresh.host, fresh.count);
   console.log("Checklist authorized build", fresh.key, fresh.archive, fresh.result);
