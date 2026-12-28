@@ -48,6 +48,20 @@ pub struct Output {
     pub receipt: String,
 }
 
+// Debug output may reach service logs. Omit both the launch material
+// and the private answer, including the view and verification receipt.
+impl std::fmt::Debug for Launch<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Launch").finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Output {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Output").finish_non_exhaustive()
+    }
+}
+
 impl Launch<'_> {
     fn public(&self, id: &str) -> bool {
         (self.classify)(id).is_some_and(QuerySensitivity::is_public)
@@ -464,6 +478,8 @@ mod tests {
             let expected = &web[id.as_str()];
             assert_eq!(expected["view"], live.view);
             assert!(live.view.contains("café"));
+            assert_eq!(format!("{host:?}"), "Launch { .. }");
+            assert_eq!(format!("{live:?}"), "Output { .. }");
             let save = live.snapshot.as_deref().context("snapshot")?;
             assert_eq!(expected["snapshot"], save);
             assert!(!save.contains("café"));
