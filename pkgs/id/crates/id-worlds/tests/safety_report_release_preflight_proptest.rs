@@ -37,7 +37,11 @@ fn hex_of(bytes: &[u8]) -> String {
     out
 }
 
-fn make_signed_bundle(seed: [u8; 32], version: u64, payload_extra: &[u8]) -> Result<ProgramBundle, String> {
+fn make_signed_bundle(
+    seed: [u8; 32],
+    version: u64,
+    payload_extra: &[u8],
+) -> Result<ProgramBundle, String> {
     let author = SigningKey::from_bytes(&seed);
     let mut payload = b"\0asm\x01\0\0\0".to_vec();
     payload.extend_from_slice(payload_extra);

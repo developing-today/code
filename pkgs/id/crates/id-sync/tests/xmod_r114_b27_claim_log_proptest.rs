@@ -5,7 +5,9 @@
 //! observability summaries, and B05 signer-binding/validation error paths.
 
 use ed25519_dalek::SigningKey;
-use id_sync::federation::slices::b05_signer_binding::{BindingError, BindingRegistry, key_fingerprint};
+use id_sync::federation::slices::b05_signer_binding::{
+    BindingError, BindingRegistry, key_fingerprint,
+};
 use id_sync::federation::slices::b27_claim_log::{
     CLAIM_DOMAIN, ClaimError, ClaimLog, EventBody, EventId, EventKind, MAX_STATEMENT_BYTES,
     SignedEvent, sign_event,

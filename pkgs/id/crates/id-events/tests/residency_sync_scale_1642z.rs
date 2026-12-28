@@ -48,7 +48,11 @@ fn make_evidence(
 
 fn eu_policy() -> Policy {
     Policy::new(["fleet-root-ca".to_owned()])
-        .allow(Plane::Storage, &["eu-central"], &["store-eu-a", "store-eu-b"])
+        .allow(
+            Plane::Storage,
+            &["eu-central"],
+            &["store-eu-a", "store-eu-b"],
+        )
         .allow(Plane::Transport, &["eu-central"], &["nats-eu-1"])
         .trust_evidence_source(Plane::Storage, "fleet-inventory")
         .trust_evidence_source(Plane::Transport, "fleet-inventory")
@@ -61,12 +65,40 @@ fn eu_residency(verifier: Arc<dyn EvidenceVerifier + Send + Sync>) -> SyncReside
         peer_store: ResourceId("store-eu-b".to_owned()),
         transport: ResourceId("nats-eu-1".to_owned()),
         local_evidence: vec![
-            make_evidence("store-eu-a", Plane::Storage, "eu-central", "fleet-inventory", SESSION_START + 60, "loc-s1"),
-            make_evidence("nats-eu-1", Plane::Transport, "eu-central", "fleet-inventory", SESSION_START + 60, "loc-t1"),
+            make_evidence(
+                "store-eu-a",
+                Plane::Storage,
+                "eu-central",
+                "fleet-inventory",
+                SESSION_START + 60,
+                "loc-s1",
+            ),
+            make_evidence(
+                "nats-eu-1",
+                Plane::Transport,
+                "eu-central",
+                "fleet-inventory",
+                SESSION_START + 60,
+                "loc-t1",
+            ),
         ],
         peer_evidence: vec![
-            make_evidence("store-eu-b", Plane::Storage, "eu-central", "fleet-inventory", SESSION_START + 60, "peer-s1"),
-            make_evidence("nats-eu-1", Plane::Transport, "eu-central", "fleet-inventory", SESSION_START + 60, "peer-t1"),
+            make_evidence(
+                "store-eu-b",
+                Plane::Storage,
+                "eu-central",
+                "fleet-inventory",
+                SESSION_START + 60,
+                "peer-s1",
+            ),
+            make_evidence(
+                "nats-eu-1",
+                Plane::Transport,
+                "eu-central",
+                "fleet-inventory",
+                SESSION_START + 60,
+                "peer-t1",
+            ),
         ],
         verifier,
     }

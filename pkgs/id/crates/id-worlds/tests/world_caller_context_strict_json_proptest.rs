@@ -39,11 +39,7 @@ fn unknown_field_key_strategy() -> impl Strategy<Value = String> {
     })
 }
 
-fn sign_raw_json(
-    secret: &[u8],
-    header: &Value,
-    claims: &Value,
-) -> Result<String, TestCaseError> {
+fn sign_raw_json(secret: &[u8], header: &Value, claims: &Value) -> Result<String, TestCaseError> {
     let header_bytes = serde_json::to_vec(header)
         .map_err(|err| TestCaseError::fail(format!("header serialize failed: {err}")))?;
     let claims_bytes = serde_json::to_vec(claims)

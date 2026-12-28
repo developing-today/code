@@ -24,10 +24,8 @@ fn arb_control_request() -> impl Strategy<Value = ControlRequest> {
         (slug(), slug()).prop_map(|(world, actor)| ControlRequest::Stop { world, actor }),
         (slug(), slug()).prop_map(|(world, actor)| ControlRequest::Archive { world, actor }),
         (slug(), slug()).prop_map(|(world, actor)| ControlRequest::Restore { world, actor }),
-        (slug(), any::<bool>()).prop_map(|(world, pinned)| ControlRequest::SetPinned {
-            world,
-            pinned,
-        }),
+        (slug(), any::<bool>())
+            .prop_map(|(world, pinned)| ControlRequest::SetPinned { world, pinned }),
         (slug(), proptest::option::of(any::<u64>()))
             .prop_map(|(world, bytes)| ControlRequest::SetDiskLimit { world, bytes }),
         (slug(), slug()).prop_map(|(world, jurisdiction)| ControlRequest::BindJurisdiction {

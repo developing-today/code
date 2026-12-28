@@ -16,7 +16,12 @@ use id_sync::listing::{
 };
 use proptest::prelude::*;
 
-fn make_signed_facts(operator_bytes: [u8; 32], world: &str, epoch: u64, now: u64) -> SignedWorldFacts {
+fn make_signed_facts(
+    operator_bytes: [u8; 32],
+    world: &str,
+    epoch: u64,
+    now: u64,
+) -> SignedWorldFacts {
     let operator = SigningKey::from_bytes(&operator_bytes);
     SignedWorldFacts::sign(
         WorldFacts {

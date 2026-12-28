@@ -12,7 +12,10 @@ use id_caps::account_quota::{
 fn account_quotas_defaults_validate_and_spawn_matching_budget() {
     let defaults = AccountQuotas::default();
     assert_eq!(defaults.max_worlds, DEFAULT_ACCOUNT_MAX_WORLDS);
-    assert_eq!(defaults.max_storage_bytes, DEFAULT_ACCOUNT_MAX_STORAGE_BYTES);
+    assert_eq!(
+        defaults.max_storage_bytes,
+        DEFAULT_ACCOUNT_MAX_STORAGE_BYTES
+    );
     assert_eq!(
         defaults.max_fuel_per_second,
         DEFAULT_ACCOUNT_MAX_FUEL_PER_SECOND

@@ -20,18 +20,14 @@ struct Step {
 }
 
 fn step_strategy() -> impl Strategy<Value = Step> {
-    (
-        0u8..=8u8,
-        0u8..=4u8,
-        -40i16..=40i16,
-        -5i16..=25i16,
-    )
-        .prop_map(|(id_tag, payload_tag, issued_offset, now_delta)| Step {
+    (0u8..=8u8, 0u8..=4u8, -40i16..=40i16, -5i16..=25i16).prop_map(
+        |(id_tag, payload_tag, issued_offset, now_delta)| Step {
             id_tag,
             payload_tag,
             issued_offset,
             now_delta,
-        })
+        },
+    )
 }
 
 proptest! {

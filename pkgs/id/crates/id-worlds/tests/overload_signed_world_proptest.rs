@@ -2,8 +2,8 @@
 //! and `id_worlds::world::signed` (`Refs #20785`).
 
 use id_worlds::chain::ChainError;
-use id_worlds::world::hotness::{HotnessBand, HotnessReport};
 use id_worlds::world::HostCapacitySnapshot;
+use id_worlds::world::hotness::{HotnessBand, HotnessReport};
 use id_worlds::world::overload::{
     OVERLOAD_POLICY_VERSION, OverloadActions, OverloadController, OverloadLevel, OverloadReport,
 };
@@ -31,8 +31,11 @@ fn arb_world_id() -> impl Strategy<Value = String> {
 }
 
 fn arb_blank_string() -> impl Strategy<Value = String> {
-    prop::collection::vec(prop_oneof![Just(' '), Just('\t'), Just('\n'), Just('\r')], 0..8)
-        .prop_map(|chars| chars.into_iter().collect())
+    prop::collection::vec(
+        prop_oneof![Just(' '), Just('\t'), Just('\n'), Just('\r')],
+        0..8,
+    )
+    .prop_map(|chars| chars.into_iter().collect())
 }
 
 proptest! {

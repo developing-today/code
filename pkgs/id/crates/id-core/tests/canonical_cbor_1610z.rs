@@ -12,7 +12,10 @@ fn canonical_round_trip_sorts_map_keys_and_exposes_typed_accessors() -> Result<(
         (Value::Text("zeta".to_owned()), Value::Bool(true)),
         (Value::Text("a".to_owned()), Value::UInt(42)),
         (Value::Text("neg".to_owned()), Value::Int(-7)),
-        (Value::Text("raw".to_owned()), Value::Bytes(vec![0xde, 0xad])),
+        (
+            Value::Text("raw".to_owned()),
+            Value::Bytes(vec![0xde, 0xad]),
+        ),
         (Value::Text("empty".to_owned()), Value::Null),
     ]);
 
@@ -31,7 +34,10 @@ fn canonical_round_trip_sorts_map_keys_and_exposes_typed_accessors() -> Result<(
 
     assert_eq!(decoded.get_text("a").and_then(Value::as_u64), Some(42));
     assert_eq!(decoded.get_text("neg").and_then(Value::as_i64), Some(-7));
-    assert_eq!(decoded.get_text("zeta").and_then(Value::as_bool), Some(true));
+    assert_eq!(
+        decoded.get_text("zeta").and_then(Value::as_bool),
+        Some(true)
+    );
     assert_eq!(
         decoded.get_text("raw").and_then(Value::as_bytes),
         Some(&[0xde, 0xad][..])
@@ -43,11 +49,17 @@ fn canonical_round_trip_sorts_map_keys_and_exposes_typed_accessors() -> Result<(
 #[test]
 fn strict_decoder_rejects_non_canonical_indefinite_trailing_and_deep_inputs() {
     // Non-shortest form: 0 encoded with 1-byte argument (0x18 0x00).
-    assert_eq!(decode_canonical(&[0x18, 0x00]), Err(CborError::NonShortestForm));
+    assert_eq!(
+        decode_canonical(&[0x18, 0x00]),
+        Err(CborError::NonShortestForm)
+    );
     assert_eq!(CborError::NonShortestForm.code(), "non_shortest_form");
 
     // Indefinite-length array (0x9f 0xff).
-    assert_eq!(decode_canonical(&[0x9f, 0xff]), Err(CborError::IndefiniteLength));
+    assert_eq!(
+        decode_canonical(&[0x9f, 0xff]),
+        Err(CborError::IndefiniteLength)
+    );
 
     // CBOR tag (major 6, 0xc0) is outside the closed value model.
     assert_eq!(
@@ -56,7 +68,10 @@ fn strict_decoder_rejects_non_canonical_indefinite_trailing_and_deep_inputs() {
     );
 
     // Trailing byte after valid integer 1 (0x01 0x00).
-    assert_eq!(decode_canonical(&[0x01, 0x00]), Err(CborError::TrailingBytes));
+    assert_eq!(
+        decode_canonical(&[0x01, 0x00]),
+        Err(CborError::TrailingBytes)
+    );
 
     // Out-of-order map keys: { "b": 1, "a": 2 } -> 0xa2 0x61 'b' 0x01 0x61 'a' 0x02.
     assert_eq!(
@@ -73,7 +88,10 @@ fn strict_decoder_rejects_non_canonical_indefinite_trailing_and_deep_inputs() {
     // Nesting beyond MAX_NESTING_DEPTH rejects without stack overflow.
     let mut deep_bytes = vec![0x81; (MAX_NESTING_DEPTH as usize) + 2];
     deep_bytes.push(0xf6);
-    assert_eq!(decode_canonical(&deep_bytes), Err(CborError::TooDeeplyNested));
+    assert_eq!(
+        decode_canonical(&deep_bytes),
+        Err(CborError::TooDeeplyNested)
+    );
 }
 
 #[test]
@@ -88,15 +106,24 @@ fn validate_record_enforces_text_keys_and_critical_fields() {
 
     // Unknown non-critical field is tolerated for forward compatibility.
     let ok_record = Value::Map(vec![
-        (Value::Text("kind".to_owned()), Value::Text("note".to_owned())),
+        (
+            Value::Text("kind".to_owned()),
+            Value::Text("note".to_owned()),
+        ),
         (Value::Text("future_hint".to_owned()), Value::UInt(1)),
     ]);
     assert_eq!(validate_record(&ok_record, &spec), Ok(()));
 
     // Unknown critical field rejects.
     let bad_critical = Value::Map(vec![
-        (Value::Text("kind".to_owned()), Value::Text("note".to_owned())),
-        (Value::Text("sig_v2".to_owned()), Value::Bytes(vec![1, 2, 3])),
+        (
+            Value::Text("kind".to_owned()),
+            Value::Text("note".to_owned()),
+        ),
+        (
+            Value::Text("sig_v2".to_owned()),
+            Value::Bytes(vec![1, 2, 3]),
+        ),
     ]);
     assert_eq!(
         validate_record(&bad_critical, &spec),

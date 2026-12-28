@@ -65,8 +65,9 @@ fn thin_client_enforces_single_room_occupancy_and_clean_unsubscribe() -> Result<
     let resub_bytes = client
         .subscribe(sender, "room/next", 1_040)
         .map_err(|err| err.to_string())?;
-    let reencoded = encode_thin_frame(&decode_thin_frame(&resub_bytes).map_err(|err| err.to_string())?)
-        .map_err(|err| err.to_string())?;
+    let reencoded =
+        encode_thin_frame(&decode_thin_frame(&resub_bytes).map_err(|err| err.to_string())?)
+            .map_err(|err| err.to_string())?;
     assert_eq!(resub_bytes, reencoded);
     assert_eq!(client.subscribed_room(), Some("room/next"));
     Ok(())

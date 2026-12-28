@@ -65,13 +65,19 @@ fn keyset_cursor_v3_resume_and_bounds_table() {
 
     // Empty or over-limit keysets are rejected on decode.
     let empty_ks = Cursor::keyset(f1, q1, 9, s1, &[]);
-    assert_eq!(empty_ks.resume_keyset(f1, q1, 9, s1), Err(CursorError::Mismatch));
+    assert_eq!(
+        empty_ks.resume_keyset(f1, q1, 9, s1),
+        Err(CursorError::Mismatch)
+    );
 
     let too_many: Vec<AssertionRef> = (0..=MAX_KEYSET_ENTRIES)
         .map(|i| aref(u32::try_from(i).unwrap()))
         .collect();
     let big_ks = Cursor::keyset(f1, q1, 9, s1, &too_many);
-    assert_eq!(big_ks.resume_keyset(f1, q1, 9, s1), Err(CursorError::Mismatch));
+    assert_eq!(
+        big_ks.resume_keyset(f1, q1, 9, s1),
+        Err(CursorError::Mismatch)
+    );
 }
 
 #[test]

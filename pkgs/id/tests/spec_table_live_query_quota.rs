@@ -92,17 +92,29 @@ fn live_charge_refreshes_changes_pause_and_window_rollover() {
     let mut charge = LiveCharge::new([7; 32], &q, quota, 1_000).unwrap();
     let mut journal = ExhaustionJournal::new();
 
-    assert_eq!(charge.usage(), LiveUsage { refreshes: 0, changes: 0 });
+    assert_eq!(
+        charge.usage(),
+        LiveUsage {
+            refreshes: 0,
+            changes: 0
+        }
+    );
     assert_eq!(charge.admit(1_100), Ok(()));
 
     // Refresh 1 and 2 stay within quota.
     assert_eq!(
         charge.charge(&outcome(2, 1), 1_100, &mut journal),
-        Ok(LiveUsage { refreshes: 1, changes: 3 })
+        Ok(LiveUsage {
+            refreshes: 1,
+            changes: 3
+        })
     );
     assert_eq!(
         charge.charge(&outcome(1, 2), 1_200, &mut journal),
-        Ok(LiveUsage { refreshes: 2, changes: 6 })
+        Ok(LiveUsage {
+            refreshes: 2,
+            changes: 6
+        })
     );
 
     // Refresh 3 crosses max_refreshes -> Exhausted(Pages) and pauses until 2_000.
@@ -120,11 +132,20 @@ fn live_charge_refreshes_changes_pause_and_window_rollover() {
     assert!(journal.verify_chain());
 
     // While inside the window, admit returns Paused { until_ms: 2_000 }.
-    assert_eq!(charge.admit(1_999), Err(LiveQuotaError::Paused { until_ms: 2_000 }));
+    assert_eq!(
+        charge.admit(1_999),
+        Err(LiveQuotaError::Paused { until_ms: 2_000 })
+    );
 
     // Rolling past window end clears usage and lifts the pause.
     assert_eq!(charge.admit(2_000), Ok(()));
-    assert_eq!(charge.usage(), LiveUsage { refreshes: 0, changes: 0 });
+    assert_eq!(
+        charge.usage(),
+        LiveUsage {
+            refreshes: 0,
+            changes: 0
+        }
+    );
 
     // Crossing max_changes in the new window journals BudgetDimension::Rows.
     let err_changes = charge
@@ -140,5 +161,8 @@ fn live_charge_refreshes_changes_pause_and_window_rollover() {
     assert_eq!(rec1.prev, rec0.digest());
     assert_eq!(journal.appended(), 2);
     assert!(journal.verify_chain());
-    assert_eq!(charge.admit(2_500), Err(LiveQuotaError::Paused { until_ms: 3_000 }));
+    assert_eq!(
+        charge.admit(2_500),
+        Err(LiveQuotaError::Paused { until_ms: 3_000 })
+    );
 }

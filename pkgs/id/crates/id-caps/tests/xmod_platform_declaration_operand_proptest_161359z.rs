@@ -11,9 +11,7 @@ use id_caps::declaration::ProviderIdentity;
 use id_caps::platform_declaration::{
     SignedPlatformDeclaration, gemini_platform_declaration, roc_world_platform_declaration,
 };
-use id_caps::platform_operand::{
-    Absence, Fallback, OptionalSpecialization, evaluate_on_platform,
-};
+use id_caps::platform_operand::{Absence, Fallback, OptionalSpecialization, evaluate_on_platform};
 use id_caps::world_caps::PROVIDER_REGISTRY;
 use proptest::prelude::*;
 

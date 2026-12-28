@@ -5,9 +5,7 @@
 //! Refs #20785.
 
 use ed25519_dalek::SigningKey;
-use id_worlds::compile_credits::{
-    Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS,
-};
+use id_worlds::compile_credits::{Admission, BucketLimits, CompileResult, CreditLedger, DAY_SECS};
 use id_worlds::world::spill_controller::{
     AuthenticatedReplayCursor, SignedCursorAuthenticator, SpillDispatchRefusal, sign_cursor_proof,
 };
