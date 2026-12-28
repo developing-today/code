@@ -116,7 +116,7 @@ proptest! {
         prop_assert_eq!(listing.content_address, *blake3::hash(&packet).as_bytes());
         prop_assert_eq!(listing.world_id(), world_key.verifying_key().to_bytes());
         prop_assert_eq!(listing.subject, ListingSubject::World { node_id });
-        prop_assert_eq!(listing.facts, ListingFacts::Verified(facts.clone()));
+        prop_assert_eq!(&listing.facts, &ListingFacts::Verified(facts.clone()));
         prop_assert_eq!(
             listing.operator(),
             Some(&ProviderIdentity::from_verifying_key(&op_key.verifying_key()))
@@ -150,7 +150,7 @@ proptest! {
             Err(ListingRefusal::FactsMismatch)
         );
         let unbound_listing = verify_listing(&unbound, None, ListingSource::Direct, BASE_NOW).unwrap();
-        prop_assert_eq!(unbound_listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&unbound_listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(unbound_listing.operator(), None);
 
         // Unlisted world is refused from Registry but accepted via Direct.
@@ -189,7 +189,7 @@ proptest! {
         );
         let listing = verify_listing(&app_ok, None, ListingSource::Registry, BASE_NOW).unwrap();
         prop_assert_eq!(listing.subject, ListingSubject::App { content_hash });
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(&listing.facts, &ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         let app_with_facts = make_announcement(
