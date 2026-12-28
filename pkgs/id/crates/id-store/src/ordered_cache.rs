@@ -57,6 +57,28 @@ impl OrderedCache {
         Ok(row.map(|entry| entry.value().to_vec()))
     }
 
+    /// Read a raw binary row written by the native ordered reader. Check its
+    /// tag and exact payload length before copying from the database. The
+    /// caller still verifies the bytes against its admitted content hash.
+    ///
+    /// # Errors
+    /// Rejects invalid keys, malformed or mismatched rows and storage errors.
+    pub fn get_binary(&self, key: &str, expected: usize) -> Result<Option<Vec<u8>>> {
+        checked(key)?;
+        ensure!(expected < MAX_ENTRY, "invalid binary length");
+        let tx = self.db.begin_read()?;
+        let data = tx.open_table(DATA)?;
+        let Some(row) = data.get(key)? else {
+            return Ok(None);
+        };
+        // native-ordered-cache.mjs prefixes bytes with 0 and JSON with 1.
+        let Some(bytes) = row.value().strip_prefix(&[0]) else {
+            anyhow::bail!("expected a binary cache entry");
+        };
+        ensure!(bytes.len() == expected, "wrong binary length");
+        Ok(Some(bytes.to_vec()))
+    }
+
     /// Write one row or leave the entire cache unchanged. The count is the
     /// number of unkept rows evicted. Kept rows cannot be overwritten.
     pub fn put(&self, key: &str, value: &[u8]) -> Result<usize> {

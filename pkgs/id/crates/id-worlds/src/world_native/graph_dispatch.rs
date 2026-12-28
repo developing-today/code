@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use anyhow::{Context, Result, ensure};
 use id_caps::query_policy::QuerySensitivity;
 use id_core::portable_graph::{cid, validate};
+use id_store::ordered_cache::OrderedCache;
 
 use super::graph_reads::scalar;
 use super::{NativeLimits, NativeProgram, OP_GRAPH_RESULT, OP_VIEW};
@@ -223,6 +224,33 @@ impl NativeProgram {
         launch.file_turn(grant, |worker, scoped| {
             let journal = scalar::read(worker, scoped, fetch)?;
             Ok((journal.reference()?, journal))
+        })
+    }
+
+    /// Serve one admitted file from the host's existing public ordered cache.
+    /// The host pins the descriptor and uses its current account, server and
+    /// eligibility epoch scope as the grant policy. Both request forms use
+    /// that descriptor's content hash. A miss never triggers a network read.
+    /// Keep the returned journal private for [Self::replay_graph].
+    ///
+    /// # Errors
+    /// Refuses mismatched admissions, authority loss and extra guest effects.
+    /// Missing and invalid rows are ordinary, replayable guest refusals.
+    pub fn dispatch_cached_graph(
+        launch: &Launch<'_>,
+        grant: &graph_reads::Grant<'_>,
+        cache: &OrderedCache,
+    ) -> Result<(Output, scalar::Journal)> {
+        Self::dispatch_graph(launch, grant, |_, size| {
+            // The scalar reader has checked the signed launch, request,
+            // descriptor, current classifications and budget before this call.
+            let hash = grant.file["hash"]
+                .as_str()
+                .ok_or(io::ErrorKind::InvalidData)?;
+            let key = serde_json::to_string(&["id.ordered/v1", grant.policy, "public", hash])?;
+            cache
+                .get_binary(&key, size)
+                .map_err(|_| io::Error::other("graph cache unavailable"))
         })
     }
 
@@ -534,6 +562,104 @@ mod tests {
             Ok(Some(bytes.to_vec()))
         });
         assert!(withdrawn.is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn test_cached_graph_binary_format() -> Result<()> {
+        // Native cache wire oracle: tag 0 followed by exactly the requested
+        // number of bytes, including the zero-length file and scalar limit.
+        let dir = tempfile::tempdir()?;
+        let cache = OrderedCache::open(&dir.path().join("graph.redb"), 1 << 20)?;
+        assert!(cache.get_binary("row", 0)?.is_none());
+        cache.put("row", &[])?;
+        assert!(cache.get_binary("row", 0).is_err());
+        for size in [0_usize, 1, 44 * 1024] {
+            for tag in [0, 1, 255] {
+                let mut row = vec![42; size + 1];
+                row[0] = tag;
+                cache.put("row", &row)?;
+                for expected in [size.saturating_sub(1), size, size + 1, usize::MAX] {
+                    let result = cache.get_binary("row", expected);
+                    if tag == 0 && size == expected {
+                        assert_eq!(result?.as_deref(), Some(&row[1..]));
+                    } else {
+                        assert!(result.is_err());
+                    }
+                }
+                assert_eq!(cache.get("row")?, Some(row));
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(all(feature = "sandbox-exec", target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[ignore = "requires the Core Graph worker and Linux Landlock"]
+    fn test_cached_graph_native_turn_and_offline_replay() -> Result<()> {
+        let path = std::env::var_os("ID_GRAPH_CORE_NATIVE").context("missing Core Graph")?;
+        let bundle = bundle(std::fs::read(path)?, "core-graph", "graph.get")?;
+        let pin = release_manifest_identity(&bundle.record().manifest);
+        let content = cid(b"hello");
+        let file = file(&content, 5, "text", &[], "text")?;
+        let descriptor = validate(&file)?;
+        // Golden orderedKey and native-ordered-cache.mjs binary encoding.
+        let key = format!(r#"["id.ordered/v1","viewer-v1","public","{content}"]"#);
+        let dir = tempfile::tempdir()?;
+        let cache = OrderedCache::open(&dir.path().join("graph.redb"), 1 << 20)?;
+        cache.put(&key, b"\0hello")?;
+
+        let mut turns = Vec::new();
+        for id in [&content, &descriptor] {
+            let input = format!("inspect {id}");
+            let host = launch(&bundle, &pin, &input);
+            let grant = grant(&bundle, id, &file)?;
+            let (live, journal) = NativeProgram::dispatch_cached_graph(&host, &grant, &cache)?;
+            // Oracle: the exact verified bytes delivered by the direct host.
+            let (direct, _) =
+                NativeProgram::dispatch_graph(&host, &grant, |_, _| Ok(Some(b"hello".to_vec())))?;
+            assert!(live.view.contains("hello"));
+            assert_eq!(live.view, direct.view);
+            assert_eq!(live.receipt, direct.receipt);
+            assert_eq!(journal.bandwidth, 5);
+            turns.push((id, live, journal));
+        }
+
+        let input = format!("inspect {content}");
+        let mut host = launch(&bundle, &pin, &input);
+        let mut access = grant(&bundle, &content, &file)?;
+        access.policy = "viewer-v2";
+        let (miss, _) = NativeProgram::dispatch_cached_graph(&host, &access, &cache)?;
+        assert!(miss.view.contains("Graph object unavailable"));
+        access.policy = "viewer-v1";
+        host.classify = &|_| None;
+        assert!(NativeProgram::dispatch_cached_graph(&host, &access, &cache).is_err());
+        host.classify = &|_| Some(QuerySensitivity::S0);
+        assert_eq!(cache.get(&key)?.as_deref(), Some(b"\0hello".as_slice()));
+
+        for row in [b"\x01hello".as_slice(), b"\0hello!", b"\0wrong"] {
+            cache.put(&key, row)?;
+            let (failed, log) = NativeProgram::dispatch_cached_graph(&host, &access, &cache)?;
+            assert!(failed.view.contains("Graph object unavailable"));
+            assert_eq!(cache.get(&key)?.as_deref(), Some(row));
+            let offline = NativeProgram::replay_graph(&host, &access, &log, &failed.receipt)?;
+            assert_eq!(failed.view, offline.view);
+        }
+        drop(cache);
+        dir.close()?;
+        for (id, live, journal) in turns {
+            let input = format!("inspect {id}");
+            let host = launch(&bundle, &pin, &input);
+            let mut access = grant(&bundle, id, &file)?;
+            access.limits.bandwidth = 0;
+            let offline = NativeProgram::replay_graph(&host, &access, &journal, &live.receipt)?;
+            assert_eq!(live.view, offline.view);
+            assert_eq!(live.snapshot, offline.snapshot);
+            assert_eq!(live.records, offline.records);
+            assert_eq!(live.receipt, offline.receipt);
+            access.active = &|| false;
+            assert!(NativeProgram::replay_graph(&host, &access, &journal, &live.receipt).is_err());
+        }
         Ok(())
     }
 
