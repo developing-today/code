@@ -258,7 +258,7 @@ proptest! {
         prop_assert_eq!(draft_entry.state, ProgramPublishState::Draft);
         prop_assert!(!draft_entry.installed);
         prop_assert!(!draft_entry.active);
-        prop_assert_eq!(draft_entry.description, None);
+        prop_assert_eq!(draft_entry.description.as_ref(), None);
         prop_assert!(draft_entry.tags.is_empty());
     }
 
@@ -336,15 +336,15 @@ proptest! {
 
         let staleness = index.staleness(&current);
         prop_assert_eq!(
-            staleness.changed,
+            staleness.changed.clone(),
             if mutate_w1 { vec!["w1".to_owned()] } else { Vec::new() }
         );
         prop_assert_eq!(
-            staleness.removed,
+            staleness.removed.clone(),
             if remove_w2 { vec!["w2".to_owned()] } else { Vec::new() }
         );
         prop_assert_eq!(
-            staleness.added,
+            staleness.added.clone(),
             if include_added { vec!["w3".to_owned()] } else { Vec::new() }
         );
         prop_assert_eq!(staleness.is_fresh(), !mutate_w1 && !remove_w2 && !include_added);
@@ -385,7 +385,7 @@ proptest! {
         .map_err(|e| TestCaseError::fail(format!("fresh call: {e}")))?;
         prop_assert!(!called);
         prop_assert_eq!(status, IndexStatus::Fresh);
-        prop_assert_eq!(got, index);
+        prop_assert_eq!(got, index.clone());
 
         // 2. Missing.
         let (_, status_missing) = fresh_or_rebuild::<&str>(None, &author, &current, || Ok(index.clone()))
