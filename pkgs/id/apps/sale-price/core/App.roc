@@ -1,5 +1,6 @@
 import kit.Commands
 import kit.Panel
+import lib.RocJson
 import shared.Portions
 import util.Workspace
 import util.WorkspaceView
@@ -65,12 +66,16 @@ layout = |model, _w, _h| {
             { id: "reset", action: "reset", label: "Reset" },
         ]
     }
-    body = Panel.render(panel(model), buttons)
-    "${body}\n${footer(model)}"
+    guidance = if model.challenge_phase == 1 {
+        "Goal: enter the exact total each round before your lives run out. Enter answer <total>; the calculator is locked mid-round."
+    } else {
+        "Goal: clear all 5 challenge rounds by entering each exact total. Calculator: sale <price> <discount%> <tax%>."
+    }
+    Panel.render(Panel.append_line(panel(model), guidance), buttons)
 }
 
-## Verbatim state-aware command row, shared by the deck layout and the
-## line-based (stdio/terminal) view so every host lists the exact tokens
+## Verbatim state-aware command row for the line-based terminal view.
+## It lists the exact tokens
 ## valid right now, including the argument commands answer and sale.
 footer : Model -> Str
 footer = |model| if model.challenge_phase == 1 {
@@ -930,6 +935,20 @@ expect lines(update(example(init(0)), 1, "sale 0")) == []
 expect restore(snapshot(example(init(0)))) == example(init(0))
 expect restore("trip 300 30 3.5 2") == init(0)
 expect snapshot(update(example(init(0)), 1, "reset")) == ""
+semantic_view_ok : Model, Str -> Bool
+semantic_view_ok = |m, expected| {
+    rendered = view(m)
+    match RocJson.decode(rendered) {
+        Ok(doc) => RocJson.get(doc, "kind") == Ok(RocJson.String("semantic")) and Str.contains(rendered, expected) and !Str.contains(rendered, "Buttons:")
+        Err(_) => Bool.False
+    }
+}
+
+expect semantic_view_ok(init(0), "Calculator: sale")
+expect semantic_view_ok(example(init(0)), "Goal: clear all 5 challenge rounds")
+expect semantic_view_ok(update(init(0), 1, "challenge"), "the calculator is locked mid-round")
+expect Str.contains(stdio_view(update(init(0), 1, "challenge")), "Buttons: answer")
+
 expect Str.contains(view(example(init(0))), "Sale Price")
 expect Str.contains(records(example(init(0))), "$56.70")
 
