@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { resolutionFixture } from "./namespace-play-fixture.mjs";
+
+test("signed app confirmation precedes delivery, saves a distinct ledger and changes the private board", async t => {
+  const { a, b, select, counts, play, open, score, sql, state } = await resolutionFixture(t);
+  const original = await play();
+  assert.equal(original.target, a.target);
+  assert.equal(original.rule, "app");
+  const first = await score(original);
+  assert.equal(first.status, "verified");
+  assert.equal(first.receipt.board.key.altered, false);
+  select();
+  const reads = state.reads;
+  await assert.rejects(play(change => {
+    assert.equal(change.previous, a.target);
+    assert.equal(change.target, b.target);
+    assert.deepEqual(counts(), [1, 1]);
+    return false;
+  }), { code: "declined" });
+  assert.equal(state.reads, reads);
+  assert.deepEqual(counts(), [1, 1]);
+  const altered = await play(() => true);
+  assert.equal(altered.altered, true);
+  assert.equal(altered.bundle.frames[2].payload.event.value.data, b.data);
+  assert.deepEqual(counts(), [2, 2]);
+  assert.notEqual(altered.runId, original.runId);
+  assert.notEqual(altered.ledger, original.ledger);
+  const { event } = JSON.parse(sql("SELECT record FROM namespace_resolution_ledgers WHERE id=?", altered.ledger)[0].record);
+  assert.equal(event.confirmed, true);
+  assert.equal(event.previous, original.ledger);
+  assert.equal(event.rule, "user");
+  const changed = await score(altered);
+  assert.equal(changed.status, "verified");
+  assert.equal(changed.receipt.board.key.altered, true);
+  assert.notEqual(first.receipt.board.id, changed.receipt.board.id);
+  assert.equal(changed.receipt.board.effects[0].binding, b.binding);
+  state.rank = false;
+  for (const run of [original, altered]) {
+    const exact = await open().replay(run.bundle);
+    assert.equal(exact.replayed, true);
+    assert.equal(exact.finalStateHash, run.bundle.frames.at(-1).stateHash);
+    assert.equal(exact.target, run.target);
+    assert.equal(exact.ledger, run.ledger);
+  }
+  assert.deepEqual(counts(), [2, 2]);
+  assert.throws(() => sql("DELETE FROM namespace_run_resolutions"), /immutable/);
+  assert.throws(() => sql("UPDATE namespace_run_resolutions SET owner='other'"), /immutable/);
+});
+
+test("catalog withdrawal invalidates scores at issue and read while preserving exact safe local replay", async t => {
+  const { a, b, select, open, play, score, standings, withdraw, state } = await resolutionFixture(t);
+  const original = await play();
+  select();
+  const changed = await play(() => true);
+  const { receipt } = await score(original);
+  assert.equal((await standings(receipt)).rows.length, 1);
+  withdraw(a);
+  state.rank = false;
+  assert.deepEqual((await standings(receipt)).rows, []);
+  assert.equal((await score(original)).verified, false);
+  assert.equal(state.signatures, 1);
+  assert.equal((await score(changed)).verified, true);
+  const exact = await open().replay(original.bundle);
+  assert.equal(exact.replayed, true);
+  assert.equal(exact.retracted, true);
+  assert.equal(exact.target, a.target);
+  assert.notEqual(exact.target, b.target);
+  state.held = false;
+  let reads = state.reads;
+  const missing = await open().replay(original.bundle);
+  assert.equal(missing.missing, true);
+  assert.equal(missing.replayed, false);
+  state.held = true;
+  state.safe = false;
+  assert.equal((await open().replay(original.bundle)).replayed, false);
+  assert.equal(reads, state.reads);
+  state.safe = true;
+  state.stale = true;
+  assert.equal((await open().replay(original.bundle)).replayed, false);
+  state.stale = false;
+  withdraw(a, "restore");
+  assert.equal((await standings(receipt)).rows.length, 1);
+  state.duringSign = () => withdraw(a);
+  assert.equal((await score(original)).verified, false);
+  assert.deepEqual((await standings(receipt)).rows, []);
+});
+
+test("cross-account, modified evidence, stale admission, absent authority and same-hash override fail closed", async t => {
+  const { play, score, standings, state, open, same, select } = await resolutionFixture(t);
+  const original = await play();
+  const { receipt } = await score(original);
+  const other = open({ owner: "u-" + "b".repeat(64) });
+  await assert.rejects(other.replay(original.bundle));
+  assert.equal((await score(original, other.competition)).verified, false);
+  const edit = structuredClone(original);
+  edit.bundle.header.runId = "other";
+  assert.equal((await score(edit)).verified, false);
+  const modified = structuredClone(original);
+  const terminal = modified.bundle.frames.at(-1);
+  terminal.nowMs++;
+  terminal.dtMs++;
+  await assert.rejects(open().replay(modified.bundle));
+  assert.equal((await score(modified)).verified, false);
+  select(same);
+  const duplicate = await play();
+  assert.equal(duplicate.target, original.target);
+  assert.equal(duplicate.altered, true);
+  assert.equal((await score(duplicate)).verified, false);
+  for (const key of ["active", "authoritative", "current", "pin", "safe", "held"]) {
+    state[key] = false;
+    assert.equal((await score(original)).verified, false, key);
+    assert.deepEqual((await standings(receipt)).rows, [], key);
+    state[key] = true;
+  }
+  assert.equal(state.signatures, 1);
+});
+
+test("the prompt cannot approve changed records, withdrawn data, revoked access or a competing resolution", async t => {
+  const { b, play, select, counts, state, withdraw, same } = await resolutionFixture(t);
+  state.permission = false;
+  await assert.rejects(play());
+  state.permission = true;
+  select();
+  await assert.rejects(play(() => { state.active = false; return true; }));
+  state.active = true;
+  await assert.rejects(play(() => { select(same); return true; }));
+  select();
+  await assert.rejects(play(() => { withdraw(b); return true; }));
+  assert.deepEqual(counts(), [0, 0]);
+  assert.equal(state.reads, 0);
+  withdraw(b, "restore");
+  await assert.rejects(play(async () => {
+    await play(() => true);
+    return true;
+  }), { code: "stale" });
+  assert.deepEqual(counts(), [1, 1]);
+});
