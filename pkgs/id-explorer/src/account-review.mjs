@@ -347,7 +347,9 @@ export function mountAccountReview(root, { app, host, signal }) {
     selected();
     target.addEventListener("change", selected);
     detail.append(outbox, rule);
-    if (!held) detail.append(caseReview(item.caseId, { element, labelled, button, call, commit }));
+    if (!held) detail.append(caseReview(item.caseId, {
+      element, labelled, select, button, call, commit, peers: host.deliveryPeers,
+    }));
     requestAnimationFrame(() => { if (!signal.aborted) heading.focus(); });
   }
 

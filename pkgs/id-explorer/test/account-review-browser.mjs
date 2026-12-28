@@ -6,7 +6,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { chromium } from "playwright-core";
+import { peerDeliveryPath } from "../src/takedown-delivery.mjs";
+import { chromium, request } from "playwright-core";
 import { signOverridePolicy } from "../src/namespace-override-policy.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { fixture, note, object, proof, submit } from "./takedown-fixture.mjs";
@@ -24,7 +25,7 @@ const app = `
     reportTargets: config.reportTargets,
     sign: event => window.signEvent(event),
     administration: config.administration,
-    peerNotices: true,
+    peerNotices: true, deliveryPeers: config.deliveryPeers,
     signPolicy: event => window.signPolicy(event),
     submit: (path, packet) => window.sendForm(path, packet),
     resolveClaim: (actor, claim) => window.resolveClaim(actor, claim),
@@ -88,7 +89,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     { kind: "chatroom", subject: proof(21), label: "Music room" },
   ];
   const reviewOps = new Set(["reportUser", "reviewUser", "accountReport", "notifications", "pending", "reports", "history", "notices",
-    "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
+    "deliverPeerNotice", "contact", "moderate", "decide", "review", "reviews", "administration", "logReview", "peerNotices"]);
   const example = "Example Creator", address = "One Example Street";
   const statement = "My original work <img src=x>";
   async function surface(user, app, path, mobile = false, beforeRead = async () => {}, activity = null, kit = null) {
@@ -104,7 +105,7 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     page.on("pageerror", error => errors.push(error.message));
     const principal = { actor: user.actor, era: user.era, namespace: user.id };
     await page.exposeFunction("hostConfig", () => ({ principal, circles: !!activity,
-      reportTargets: kit?.reportTargets,
+      reportTargets: kit?.reportTargets, deliveryPeers: kit?.deliveryPeers,
       topics: activity?.topics ?? (user === a ? topics : []),
       administration: user === (kit?.operator ?? operator) }));
     await page.exposeFunction("signPolicy", event => signOverridePolicy(user.keys.privateKey, event));
@@ -956,8 +957,23 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await Promise.all([pm.close(), id.close()]);
   });
   await t.test("reviewers see scoped peer decisions without a local enforcement control", async t => {
-    const source = await fixture(t), peer = await fixture(t);
+    const channel = crypto.randomUUID(), peer = await fixture(t, { channel });
+    const transport = await request.newContext({ ignoreHTTPSErrors: true });
+    t.after(() => transport.dispose());
+    let sent = 0;
+    const source = await fixture(t, { outlet: async outgoing => {
+      sent++;
+      const response = await transport.post((await peer.endpoint()) + peerDeliveryPath, {
+        data: await outgoing.text(), timeout: 5000, maxRedirects: 0,
+        headers: { "content-type": "application/json", "x-fixture-channel": channel },
+      });
+      return new Response(await response.body(), { status: response.status(),
+        headers: { "content-type": "application/json" } });
+    } });
     const { a, operator, send } = source;
+    await send(operator, "peer", peer.a.home);
+    await peer.send(peer.operator, "peer", a.home);
+    source.deliveryPeers = [{ home: peer.a.home, label: "Peer home" }];
     const target = { scope: "name", namespace: a.id, id: proof(8) };
     const filing = await send(a, "file", await submit(a, note(a, "T1", [target])));
     const signed = await submit(operator, { filing: filing.id, item: 0, prior: null, rationale: "impersonation",
@@ -969,10 +985,15 @@ test("Chromium and workerd: private filing, shared review, follows and revocatio
     await ready(pm);
     const preview = pm.getByRole("region", { name: "Public log preview" });
     assert.ok((await preview.innerText()).includes("Namespace · " + a.id));
+    await button(preview, "Send peer notice").click();
+    await status(pm, "Choose a server first");
+    assert.equal(sent, 0);
+    await preview.getByLabel("Send notice to").selectOption(peer.a.home);
+    await button(preview, "Send peer notice").click();
+    await status(pm, "receiving server retained");
+    assert.equal(sent, 1);
+    assert.ok((await preview.innerText()).includes("Receipt verified"));
     await pm.close();
-    const packet = await send(operator, "peerNotice", decision.id);
-    await peer.send(peer.operator, "peer", a.home);
-    assert.ok((await peer.send(null, "receivePeerNotice", packet)).id);
     const id = await surface(peer.operator, "id", "/account", true, undefined, null, peer);
     const user = await surface(peer.a, "pm", "/account", false, undefined, null, peer);
     assert.equal(await button(user, "Peer notices").count(), 0);

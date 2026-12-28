@@ -34,7 +34,7 @@ export async function deliverPeerNotice(authority, trust, peer, provenance, sign
     active();
     const response = await channel.dispatch(new Request(url, {
       method: "POST", headers, credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
-      redirect: "error", signal: stop, body: JSON.stringify({ peer, nonce, packet }),
+      redirect: "manual", signal: stop, body: JSON.stringify({ peer, nonce, packet }),
     }));
     active();
     check(!stop.aborted && response.status === 200 && !response.redirected && (!response.url || response.url === url) &&
