@@ -1,6 +1,7 @@
 // Private #32571 host boundary. The only guest input is a structured effect.
 // The admission verifier, user policy, signer, UI and journal belong to the
 // host. Do not expose these functions or the decision store to a guest.
+import { issuePermission } from "./escalation-capability.mjs";
 import { paymentKey, paymentOp, narrower } from "./currency-scope.mjs";
 import { activeScope, keyOf, scopeText } from "./scopes.mjs";
 import { checkRideAlong } from "./conditions.mjs";
@@ -135,7 +136,10 @@ export async function createEscalation(input, host) {
       signal.addEventListener("abort", cancel, { once: true });
     });
     let id;
-    try { id = await Promise.race([journal(host, event, signal), aborted]); }
+    try {
+      const decision = await issuePermission(event, host, declared.get(ask.key));
+      id = await Promise.race([journal(host, decision, signal), aborted]);
+    }
     finally { signal.removeEventListener("abort", cancel); }
     await current(ask);
     return grant && grant.expires > now() && stillPermitted(item) ? { status: "grant", capability: { id, ...grant } } : denied;

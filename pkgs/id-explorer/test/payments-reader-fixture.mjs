@@ -13,7 +13,7 @@ export async function harnessFixture(t, options = {}) {
   // The recorded one-step demo has no user authority. Only a subsequent
   // real interaction can introduce the privileged operation.
   const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}", wantsAfterSteps: 2,
-    afterUpdateWants: JSON.stringify(wants) });
+    afterUpdateWants: JSON.stringify(wants), afterPermissionWants: JSON.stringify(options.after) });
   const priv = options.priv ?? { askedFor: [{ op: "time.tick", maxUses: 2 }], canAskFor: [], noAdditional: true };
   const f = await identityFixture(t, await fixture(t, "reviewed", true, {
     bytes, privileges: () => ({ priv }),

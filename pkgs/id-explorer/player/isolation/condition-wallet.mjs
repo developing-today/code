@@ -68,7 +68,7 @@ export async function conditionWallet(input) {
       };
       const graph = controls.publicGraph?.policy ?? null;
       controls.escalation = { ...extra, ...bind({ publisher, app, appKey, prompt, retain }),
-        kept: kept?.bind({ publisher, app, appKey, graph, authority }) };
+        kept: kept?.bind({ publisher, app, appKey, graph, authority, delegate: controls.launchDelegate }) };
     }
     return { ...controls, launchPolicy, releaseSignal };
   }
