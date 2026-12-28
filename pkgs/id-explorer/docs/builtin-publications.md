@@ -319,9 +319,15 @@ from `scripts/builtin-game-demos.mjs`. The same private admission, slot
 review, graph retention and boot steps apply. Pass the preview seed from
 `BigInt(gameDemo(id).seed)` when tracing that preview. Input comes from
 the existing authored portable playthroughs. Single keys, whole commands
-and participant-issued ticks keep their original meaning. A tape that
-requires a host clock, a presence event or an adaptive practice move is
-ineligible here. Do not trim or substitute inputs.
+and participant-issued ticks keep their original meaning. Practice matches
+include the actual computer turns. Chess and Checkers use two local
+participants. The Reef Rush listing demonstrates the first kelp bed.
+The complete four-bed run exceeds the preview fuel budget.
+
+For a recipe marked `clock: "recorded"`, use the explicitly authorized
+[recorded clock](roc-build-evidence.md) profile. No wall clock or
+presence events are available. Never replace a refused subscription
+with an implicit grant.
 
 In Fleet, build the listed games from the same trusted checkout. Run
 `ID_GAME_DEMOS=all node --test test/builtin-game-demos.test.mjs` or set
