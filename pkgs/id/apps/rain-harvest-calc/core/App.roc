@@ -43,15 +43,17 @@ panel = |model| { app_id, title, lines: display_lines(model), message: model.mes
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
-    title_text = if model.game_status == 1 { "Challenge" } else if model.game_status == 0 { "Try an example" } else { "Challenge complete" }
-    body = Panel.with_actions(panel(model), title_text, actions_for(model))
-    goal = if model.game_status == 0 { "Goal: clear all 8 challenge jobs with exact answers.\n" } else { "" }
-    "${body}\n${goal}${buttons_line(model)}"
+    data = panel(model)
+    shown = if model.game_status == 0 {
+        Panel.append_line(data, "Goal: clear all 8 challenge jobs with exact answers.")
+    } else {
+        data
+    }
+    Panel.render(shown, actions_for(model))
 }
 
-## Panel actions mirror the Buttons row exactly: id, action and label are
-## the verbatim command, and only commands that work in the current
-## state are offered (no dead Hint/Next/Undo buttons).
+## Use the same verbatim commands as stdio, but emit them once as
+## semantic buttons and only when they work in the current state.
 ## [+] is only offered while the next grid pick fits the answer cap.
 can_up : Model -> Bool
 can_up = |model| ((model.game_pick / job_step(model.game_level)) + 1) * job_step(model.game_level) <= 99999
@@ -1190,7 +1192,7 @@ game_lines = |m| {
 }
 
 ## Calculator rows untouched while idle (records stay exact); game rows
-## during/after a campaign. The Buttons row rides in layout/stdio_view.
+## during/after a campaign. The plaintext Buttons row is stdio-only.
 display_lines : Model -> List(Str)
 display_lines = |m| if m.game_status == 0 {
     lines(m)
@@ -1506,7 +1508,7 @@ expect {
     third = update(won2, 1, "next")
     t2 = update(third, 1, "answer 1620")
     m1.game_status == 1 and m1.game_set == 0
-        and Str.contains(view(m1), "Buttons: [+] [answer] [hint] [quit] [help]")
+        and Str.contains(stdio_view(m1), "Buttons: [+] [answer] [hint] [quit] [help]")
         and Str.contains(view(init(0)), "Goal: clear all 8 challenge jobs")
         and Str.contains(view(m1), "Goal: clear all 8 jobs")
         and Str.contains(Commands.arg(display_lines(m1), 1), "yield from 50 m2, 20 mm rain, 90% efficiency")
@@ -1519,7 +1521,7 @@ expect {
         and harder.game_status == 1 and harder.game_set == 1
         and harder.game_score == 1980 and harder.game_banked == 1980 and harder.game_lives == 3
         and Str.contains(Commands.arg(display_lines(harder), 1), "yield from 70 m2")
-        and Str.contains(view(won), "Buttons: [next] [challenge] [quit] [help] [reset]")
+        and Str.contains(stdio_view(won), "Buttons: [next] [challenge] [quit] [help] [reset]")
         and won2.game_status == 2 and won2.game_score == 3960
         and Str.contains(view(won2), "grade S")
         and third.game_set == 2 and third.game_banked == 3960
@@ -1561,7 +1563,7 @@ expect {
     and retried.game_status == 1 and retried.game_set == 0 and retried.game_level == 1
     and retried.game_lives == 3 and retried.game_score == 0 and retried.game_banked == 0
     and retried.game_seed == 3 and restarted.game_seed == 3
-    and Str.contains(view(lost), "Buttons: [next] [challenge] [quit] [help] [reset]")
+    and Str.contains(stdio_view(lost), "Buttons: [next] [challenge] [quit] [help] [reset]")
     and !update(lost, 1, "undo").ok and update(lost, 1, "undo").game_status == 3
     and restarted.game_status == 1 and restarted.game_lives == 3
 }
@@ -1612,7 +1614,7 @@ expect {
     snapshot(init(0)) == ""
         and snapshot(example(init(0))) == "yield 50.0 20.0 90"
         and lines(example(init(0))) == ["Catchment yield: 900.0 litres"]
-        and Str.contains(view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
+        and Str.contains(stdio_view(init(0)), "Buttons: [challenge] [example] [help] [reset]")
         and legacy.game_status == 0 and legacy.game_set == 0
         and snapshot(legacy) == "yield 50.0 20.0 90"
         and lines(legacy) == ["Catchment yield: 900.0 litres"]
@@ -1642,7 +1644,7 @@ expect {
     won = update(press(j8, "+", 189), 1, "answer")
     lost = press(start, "answer", 9)
     start.game_pick == 10 and bumped.game_pick == 20
-        and Str.contains(view(bumped), "Buttons: [+] [-] [answer] [hint] [undo] [quit] [help]")
+        and Str.contains(stdio_view(bumped), "Buttons: [+] [-] [answer] [hint] [undo] [quit] [help]")
         and update(bumped, 1, "-").game_pick == 10
         and j2.game_level == 2 and j2.game_score == 125
         and won.game_status == 2 and won.game_score == 1980
@@ -1711,11 +1713,11 @@ expect {
     hinted = press(start, "hint", 3)
     bumped.game_pick == 30 and undone.ok and undone.game_pick == 20
         and !update(undone, 1, "undo").ok
-        and !Str.contains(view(undone), "[undo]")
+        and !Str.contains(stdio_view(undone), "[undo]")
         and missed.game_tries == 2 and !update(missed, 1, "undo").ok
         and update(missed, 1, "undo").game_tries == 2
         and hinted.game_hints == 3 and !update(hinted, 1, "hint").ok
-        and !Str.contains(view(hinted), "[hint]")
+        and !Str.contains(stdio_view(hinted), "[hint]")
         and !update(start, 1, "answer 0").ok
         and update(start, 1, "answer 0").game_tries == 3
         and !update(start, 1, "100000").ok
