@@ -31,7 +31,7 @@ def verify(path, counts, exported_at, scratch, *, meta_table=fq_common.META_TABL
             for name in counts
         }
         meta = db.execute(
-            'SELECT value FROM "' + fq_common.META_TABLE + '" WHERE key = ?',
+            'SELECT value FROM "' + meta_table.replace('"', '""') + '" WHERE key = ?',
             ("export",),
         ).fetchone()
         if (
