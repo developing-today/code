@@ -3303,7 +3303,7 @@ function browse(prefer = app.snapshot()) {
     const art = artwork(x,true);
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
-    const caption = privateChecklist(x) ? "Private preview" :
+    const caption = privateRelease(x) ? "Private preview" :
       x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
       isOfficialPlatformListing(x) ? "Browser platform" :
       isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
@@ -3457,22 +3457,25 @@ function modeGuide(x) {
 
 // Only a separately provisioned top-level host imports the private player.
 // Nothing in the URL, listing or API response supplies a connection.
-const privateChecklistHost = document.body.hasAttribute("data-private-checklist") &&
+const checklistHost = document.body.hasAttribute("data-private-checklist");
+const approvedHost = document.body.hasAttribute("data-private-approved");
+const privateStoreHost = checklistHost !== approvedHost &&
   window === top && !community && !hasOverride(new URL(location.href).searchParams);
-let checklistStage, selectedChecklist;
-function privateChecklist(x) {
-  return checklistStage && x.namespace !== "id" && !data.actor.guest && !x.hidden &&
-    checklistStage.reader === data.actor.id && checklistStage.matches(x);
+let releaseStage, selectedRelease;
+function privateRelease(x) {
+  return releaseStage && x.namespace !== "id" && !data.actor.guest && !x.hidden &&
+    releaseStage.reader === data.actor.id && releaseStage.matches(x);
 }
-export function attachPrivateChecklist(stage) {
-  if (!privateChecklistHost || checklistStage || !(stage.signal instanceof AbortSignal) ||
+export function attachPrivateRelease(stage) {
+  if (!privateStoreHost || releaseStage || stage.mode !== (approvedHost ? "approved" : "checklist") ||
+      !(stage.signal instanceof AbortSignal) ||
       stage.signal.aborted) throw Error("private-store-required");
-  checklistStage = stage;
+  releaseStage = stage;
   const detach = () => {
-    if (checklistStage !== stage) return;
+    if (releaseStage !== stage) return;
     stage.signal.removeEventListener("abort",detach);
-    checklistStage = undefined;
-    selectedChecklist?.abort();
+    releaseStage = undefined;
+    selectedRelease?.abort();
     if (app && data && visible) browse();
   };
   stage.signal.addEventListener("abort",detach,{ once:true });
@@ -3493,7 +3496,7 @@ function launchGuide(x, privatePreview) {
   const fixturePreview = isOfficialFixtureSubsetListing(x);
   const launchUrl = !builtIn ? safeHttpUrl(x.launch) : null;
   if (privatePreview) {
-    panel.append(el("strong","Private Checklist preview","edition"),
+    panel.append(el("strong",approvedHost ? "Private app preview" : "Private Checklist preview","edition"),
       el("p","Open the signed build here while connected. The downloaded file runs separately."));
     return panel;
   }
@@ -3595,8 +3598,8 @@ function show() {
     b.setAttribute("aria-current",String(current));
     b.tabIndex = current ? 0 : -1;
   }
-  selectedChecklist?.abort();
-  selectedChecklist = undefined;
+  selectedRelease?.abort();
+  selectedRelease = undefined;
   root.replaceChildren();
   if (!x) {
     let message = "No releases match these filters.";
@@ -3736,7 +3739,7 @@ function show() {
     });
     actions.append(collection);
   }
-  const privatePreview = privateChecklist(x);
+  const privatePreview = privateRelease(x);
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
   if (x.filename && !x.hidden) {
@@ -3776,10 +3779,10 @@ function show() {
   }
   body.append(actions);
   if (privatePreview) {
-    selectedChecklist = new AbortController();
+    selectedRelease = new AbortController();
     const preview = el("div");
     body.append(preview);
-    checklistStage.listing(preview,selectedChecklist.signal);
+    releaseStage.listing(preview,selectedRelease.signal);
   }
   const usageStrip = el("section", null, "usage-stats");
   usageStrip.setAttribute("aria-label", "Usage statistics");
@@ -4686,7 +4689,7 @@ async function start() {
     },
   });
   if (
-    !privateChecklistHost && "serviceWorker" in navigator &&
+    !privateStoreHost && "serviceWorker" in navigator &&
     /^https?:$/.test(location.protocol) &&
     !hasOverride(new URLSearchParams(location.search))
   ) {

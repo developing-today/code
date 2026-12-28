@@ -255,8 +255,21 @@ export class CurrencyLedger {
         "submission-conflict");
       authenticated = true;
       requireLedger(at < intent.valid_until, "expired");
-      for (const [id, { amount, cap }] of usage) {
-        const n = BigInt(this.load("spent:" + id) ?? 0) + amount;
+      for (const [id, { amount, cap, rateWindowMs }] of usage) {
+        const previous = this.load("spent:" + id);
+        if (rateWindowMs !== undefined) {
+          // One durable row per signed condition. Only a later authority
+          // time window resets it. Never trust a client or proposal clock.
+          const period = Number(BigInt(at) / BigInt(rateWindowMs));
+          if (previous !== null) requireLedger(Number.isSafeInteger(previous.period) &&
+            previous.period >= 0 && previous.period <= period && Number.isSafeInteger(previous.count) &&
+            previous.count > 0 && BigInt(previous.count) <= cap, "charge-rate-limit");
+          const used = previous?.period === period ? BigInt(previous.count) : 0n;
+          requireLedger(used + amount <= cap, "charge-rate-limit");
+          spent.set(id, { period, count: Number(used + amount) });
+          continue;
+        }
+        const n = BigInt(previous ?? 0) + amount;
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }

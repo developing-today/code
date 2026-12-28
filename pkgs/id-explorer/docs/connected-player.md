@@ -153,3 +153,32 @@ command, verifies the same intervals in a fresh actor read and withdraws
 measurement permission while Checklist continues running. The test
 intentionally holds a worker response across frames. Treat these results
 as wiring and counting checks, never a performance benchmark.
+
+### Private Store for additional approved releases
+
+On a separately provisioned top-level Store, use only
+`data-private-approved` on the initial body. Bundle
+`store/private-release.mjs` with the same Store instance. Call
+`installPrivateRelease` with the account signal, reader, publisher, Store
+UUID, home, authority, budget, wallet, connection and optional metrics
+defined above. The trusted release host must additionally supply
+
+- The Store `name` and exact signed `query` for `apps/<name>`, version,
+  binding and target.
+- The admitted `route` of `reviewed` or `service-roc`, the exact module
+  `buildSha256` and the graph `admissionId` computed with `digest` on
+  the UTF-8 bytes of the independently verified admission record.
+- A `Set` of host permission ceilings in `grants` and a `Map` of exact
+  library digests in `pins`. These are snapshotted on installation.
+  The signed policy and interactive wallet still govern each launch.
+
+Provision the selection independently of the catalog. Discard it on
+account change or admission renewal. Detach before installing another
+selection. The original Checklist-only stage stays separate. Neither
+private entry ships in the public Store. A catalog field or URL cannot
+enable either stage.
+
+Run the same Fleet browser exercise with the `reviewed` and `service-roc`
+arguments separately. These tests use the owned Checklist module and
+temporary signing authorities. The service fixture tests the signed
+archive protocol. The supervisor suite exercises the isolated compiler.
